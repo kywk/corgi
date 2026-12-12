@@ -203,6 +203,12 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	input := json.RawMessage(`{"text":"` + ea3Input + `"}`)
 	taskID := f.seedTaskInput(alpha, snapshot, "diagnose-task", input)
 	betaID := f.seedTaskInput(beta, snapshot, "diagnose-task", input)
+	// Direct task seeding bypasses the task.create event that records queue readiness.
+	if err := f.app.evaluationTx(t.Context(), func(op *operation) error {
+		return op.observeQueuedTask(taskID)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	diagPath := "/admin/tasks/" + taskID + "/diagnostics"
 	diagnose := func() taskDiagnostic {
 		t.Helper()

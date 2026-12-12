@@ -2,13 +2,16 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/artifact"
 	corgiruntime "github.com/whippet/corgi/runtime"
 )
 
@@ -26,6 +29,8 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		RuntimeCapabilities: capabilities,
 	}}
 	f := newPostgresFixture(t)
+	f.config.PublicBaseURL = "https://example.invalid"
+	f.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir()}
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	f = f.withReleaseAdmin(admin)
 	p := basicPolicy()
@@ -61,9 +66,11 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	agentResourcePolicyTestPublish(f, path, f.releaseWant(200, "PUT", path+"/draft", policyTestAuthor,
 		agentResourcePolicyTestDraft(0, 0, rule)), "publish-required-step")
 
-	for _, workspaceID := range []string{"qa", "other"} {
-		publishResourceTestAgents(t, f, Scope{WorkspaceID: workspaceID, ProjectID: project}, 0, testAgent)
-	}
+	// Keep the artifact readable after successful delivery to exercise tampering and revocation.
+	contract := aliasTestContract()
+	contract.Retention = map[string]json.RawMessage{"mode": json.RawMessage(`"timed"`), "seconds": json.RawMessage("600")}
+	publishResourceBindings(t, f, Scope{WorkspaceID: "qa", ProjectID: project}, 0, contract, "", testAgent)
+	publishResourceBindings(t, f, Scope{WorkspaceID: "other", ProjectID: project}, 0, contract, "other-", testAgent)
 
 	proj := NodeProject{WorkspaceID: "qa", ProjectID: project}
 	otherProj := NodeProject{WorkspaceID: "other", ProjectID: project}
@@ -82,16 +89,18 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		return unpack[struct{ Assignment corgiruntime.Assignment }](t, out).Assignment
 	}
 	id := f.invoke(consumer, resourceTaskInput("verified-task", testAgent), nil)
-	other := f.invoke(otherConsumer, resourceTaskInput("other-project", testAgent), nil)
+	other := f.invoke(otherConsumer, resourceTaskInput("other-project", "other-"+testAgent), nil)
 	claim(204, "unapproved-runner", unapproved, id, "unapproved-denied")
 	a := claim(200, approvedNode, approved, id, "protected-accepted")
-	if a.PolicyResources == nil || !a.PolicyResources.VerifyText() || a.PolicyResources.ResultMode != agentresources.GatewayVerified ||
+	if !a.OutputRequired || a.PolicyResources == nil || !a.PolicyResources.VerifyText() || a.PolicyResources.ResultMode != agentresources.GatewayVerified ||
 		len(a.Tools) != 0 || len(a.PolicyResources.InstructionLayers[0].Entries) != 1 ||
 		*a.PolicyResources.InstructionLayers[0].Entries[0].Ref != ref {
 		t.Fatalf("wrong protected assignment: %+v", a.PolicyResources)
 	}
 	operationPath := "/nodes/" + approvedNode + "/attempts/" + a.AttemptID
-	finish := map[string]any{"lease_version": a.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": "Customer fixture-account 903."}
+	const raw = `{"result":"Customer fixture-account 903."}`
+	const masked = `{"result":"Customer [REDACTED]."}`
+	finish := map[string]any{"lease_version": a.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": raw}
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_load_required")
 	f.want(200, "POST", operationPath+"/agent-resources/loaded", approved, "", map[string]any{
 		"lease_version": a.LeaseVersion, "event_id": "loaded", "status": "loaded",
@@ -105,46 +114,33 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		jsonHash(unpack[Task](t, again)), jsonHash(unpack[Task](t, result))) {
 		t.Fatal("finish replay changed the receipt")
 	}
-	readResult := func(token string, want error) verifiedTaskResult {
+	readResult := func(token string, want error) {
 		t.Helper()
-		var result verifiedTaskResult
-		err := f.app.evaluationTx(t.Context(), func(op *operation) error {
-			a, err := op.resolveConsumer(token)
-			if err != nil {
-				return err
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		delivered := false
+		err := f.app.DeliverArtifacts(req, testAgent, id, func(results []artifact.Result) error {
+			delivered = true
+			if len(results) != 1 || results[0].Artifact != "answer" || len(results[0].Parts) != 1 {
+				t.Fatal("expected one answer part")
 			}
-			op.actor = a
-			pub, err := op.invocationTarget(testAgent, "read")
-			if err != nil {
-				return err
+			part := results[0].Parts[0]
+			if part.Kind != "data" || string(part.Body) != masked || part.SHA256 != textSHA256(masked) {
+				t.Fatal("incorrect verified artifact or digest")
 			}
-			if _, err := op.lockInvocation(pub, id); err != nil {
-				return err
-			}
-			task, err := op.task(id)
-			if err != nil {
-				return err
-			}
-			if err = op.checkTaskResourcePolicy(task); err != nil {
-				return err
-			}
-			result, err = op.readVerifiedTaskResult(task)
-			return err
+			return nil
 		})
-		if err != want {
-			t.Fatalf("verified result: got %v, want %v", err, want)
+		if err != want || delivered != (want == nil) {
+			t.Fatalf("artifact delivery: delivered=%t, got %v, want %v", delivered, err, want)
 		}
-		return result
 	}
-	refOutput := readResult(consumer, nil)
-	if refOutput.Output != "Customer [REDACTED]." || refOutput.OutputSHA256 != textSHA256(refOutput.Output) {
-		t.Fatalf("wrong verified delivery: %+v", refOutput)
-	}
-	releaseExec(t, db, `UPDATE gateway_agent_resource_verified_results SET output=$2 WHERE attempt_id=$1`,
-		a.AttemptID, []byte("substituted fixture output"))
-	readResult(consumer, errResourcePolicyResultMismatch)
-	releaseExec(t, db, `UPDATE gateway_agent_resource_verified_results SET output=$2 WHERE attempt_id=$1`, a.AttemptID, []byte(refOutput.Output))
-	readResult(otherConsumer, errNotFound)
+	readResult(consumer, nil)
+	const replaceBody = `UPDATE gateway_artifact_parts SET inline_body=$2 WHERE task_id=$1 AND artifact_id='answer' AND part_no=0`
+	releaseExec(t, db, replaceBody, id, bytes.ReplaceAll([]byte(masked), []byte("Customer"), []byte("Attacker")))
+	readResult(consumer, artifact.ErrStorage)
+	releaseExec(t, db, replaceBody, id, []byte(masked))
+	readResult(otherConsumer, artifact.ErrDenied)
+	readResult(consumer, nil)
 	diagnostics := f.want(200, "GET", "/admin/tasks/"+id+"/agent-configuration", testAdmin, "", nil)
 	if bytes.Contains(diagnostics.body, []byte("fixture-account")) || bytes.Contains(diagnostics.body, []byte("Protect the final output.")) {
 		t.Fatal("diagnostics leaked payload")
@@ -154,6 +150,10 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		t.Fatal("diagnostics lost trusted evidence")
 	}
 
+	step := comparison.AgentResourcePolicyDeliveries[0].StepEvidence[0]
+	if step.InputSHA256 != textSHA256(raw) || step.OutputSHA256 != textSHA256(masked) {
+		t.Fatal("redaction evidence does not match the delivered artifact")
+	}
 	trace := unpack[taskDiagnostic](t, f.want(200, "GET", "/admin/tasks/"+id+"/diagnostics", testAdmin, "", nil))
 	if trace.Config.PolicySnapshotDigest != a.PolicyResources.PolicySnapshotDigest || len(trace.Attempts) != 1 ||
 		trace.Attempts[0].PolicyDelivery == nil || len(trace.Attempts[0].PolicyDelivery.StepEvidence) != 1 {
@@ -166,7 +166,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	disable := unpack[agentResourcePolicyDisable](t, f.releaseWant(202, "POST", path+"/emergency-disable", policyTestAuthor,
 		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: project}}},
 			"confirm": true, "reason": "fixture-incident", "idempotency_key": "disable-once"}))
-	readResult(consumer, errResourcePolicyEmergencyDisabled)
+	readResult(consumer, artifact.ErrDenied)
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_emergency_disabled")
 	if task := f.adminTask(queued); task.Status != "cancelled" {
 		t.Fatalf("queued task not stopped: %s", task.Status)
@@ -185,9 +185,9 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	if task := f.adminTask(other); task.Status != "queued" || task.ReasonCode == errResourcePolicyEmergencyDisabled.Code {
 		t.Fatalf("emergency escaped its Workspace: %+v", task)
 	}
-	for _, want := range []string{"cancel_confirmed", "claim_blocked", "result_revoked"} {
+	for taskID, want := range map[string]string{running: "cancel_confirmed", queued: "claim_blocked", id: "result_revoked"} {
 		if !slices.ContainsFunc(progress.Targets, func(target agentResourcePolicyEmergencyTarget) bool {
-			return target.State == want && target.WorkspaceID == "qa" && target.ProjectID == project
+			return target.TaskID == taskID && target.State == want && target.WorkspaceID == "qa" && target.ProjectID == project
 		}) {
 			t.Fatalf("missing %s in %+v", want, progress.Targets)
 		}
