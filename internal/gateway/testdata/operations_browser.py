@@ -76,6 +76,10 @@ def exercise(browser, base):
     panel.get_by_role("checkbox", name="確認建立此 Workspace。").check()
     panel.get_by_role("button", name="確認建立 Workspace").click()
     expect(panel.get_by_text("已建立空 Workspace。")).to_be_visible()
+    with page.expect_response(lambda r: r.url.endswith("/projects/pr-records/workflow-definitions")) as definitions:
+        page.goto(base + "#projects/pr-records/designer?workspace_id=ws-records")
+    assert definitions.value.ok, definitions.value.status
+    expect(page.get_by_role("heading", name="單線流程設計器")).to_be_visible()
     assert not errors, errors
     page.close()
 

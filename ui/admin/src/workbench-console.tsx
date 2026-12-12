@@ -24,7 +24,7 @@ import { KeyReviewsPage } from './key-reviews';
 import { NodesPage, ProjectNodeAvailability } from './nodes';
 import { ProjectPage, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
-import { loginReturn, useRoute } from './routes';
+import { loginReturn, projectHref, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry, rudyDiagnosisAction, rudyScopeAllowed } from './rudy-context';
 import { RudyGatewayPage } from './rudy-gateway';
@@ -259,7 +259,12 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
     case 'tasks': return route.detail === 'agent-configuration' && !canCompare ? <Notice message="目前無法存取任務配置比對。" />
       : <DiagnosticsPage resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost}
         canCompare={canCompare} canReadCosts={canReadCosts} />;
-    case 'workflows': return <WorkflowPage reads={resources.workflows!} id={route.id} query={route.query} scope={scope} onAccessLost={onAccessLost} />;
+    case 'workflows': return <>
+      {!injectedResources && !route.id && scope.workspace_id && scope.project_id && session.actor.kind === 'human' &&
+        workbenchAction(session, 'agent.write', scope) ? <a className="button"
+          href={projectHref({ workspace_id: scope.workspace_id, project_id: scope.project_id }, 'designer')}>流程設計器</a> : null}
+      <WorkflowPage reads={resources.workflows!} id={route.id} query={route.query} scope={scope} onAccessLost={onAccessLost} />
+    </>;
     case 'nodes':
       return scope.project_id && scope.workspace_id
         ? <ProjectNodeAvailability request={request} scope={scope} />

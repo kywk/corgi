@@ -87,6 +87,7 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
       if (current && routeDetail) {
         const has = (...actions: string[]) => hasScopedAction(session, scope, ...actions);
         switch (routeDetail) {
+          case 'designer': return session.actor.kind === 'human' && has('agent.write');
           case 'keys': return has('key.issue', 'key.suspend', 'key.approve', 'key.review');
           case 'agents': return has('agent.write', 'release.publish', 'settings.read', 'project.write', 'roles.assign');
           case 'agent-resources': return Boolean(resourceLibraryAccess(session, scope));

@@ -38,7 +38,8 @@ function Designer({ request, session, scope }: Props & { scope: Required<AdminSc
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [base, setBase] = useState<Definition>();
-  const [id, setId] = useState('');
+  const [newId, setNewId] = useState(() => 'wf-' + crypto.randomUUID());
+  const [id, setId] = useState(newId);
   const [graph, setGraph] = useState(initialGraph);
   const [check, setCheck] = useState<Check>();
   const [validationFailed, setValidationFailed] = useState(false);
@@ -55,7 +56,7 @@ function Designer({ request, session, scope }: Props & { scope: Required<AdminSc
   const revision = base?.revision ?? 0;
   const published = base?.published_version ?? 0;
   const changes = differences(base?.graph ?? initialGraph, graph);
-  if (id !== (base?.definition_id ?? '')) changes.unshift({ id: '流程 ID', label: '流程 ID', before: '無', after: id });
+  if (id !== (base?.definition_id ?? newId)) changes.unshift({ id: '流程 ID', label: '流程 ID', before: '無', after: id });
   const dirty = changes.length > 0;
   useUnsavedChanges(dirty);
 
@@ -80,7 +81,9 @@ function Designer({ request, session, scope }: Props & { scope: Required<AdminSc
   function load(def?: Definition) {
     setBase(def);
     setGraph(def?.graph ?? initialGraph);
-    setId(def?.definition_id ?? '');
+    const nextId = def?.definition_id ?? 'wf-' + crypto.randomUUID();
+    if (!def) setNewId(nextId);
+    setId(nextId);
     setVersion(def?.published_version ?? 0);
     setSnapshot(undefined);
     setLatest(undefined);

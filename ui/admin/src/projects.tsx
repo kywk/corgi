@@ -3,7 +3,7 @@ import { ProjectSetup } from './project-setup';
 import { ProjectListLink } from './project-list-link';
 import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
 import { ListSearch } from './list-search';
-import { useCallback, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, AdminScope, AdminSession, Policy, Project } from './api';
 import { AgentResourcesPage } from './agent-resource-route';
@@ -152,10 +152,13 @@ export function ProjectsPage({ client, session, scope }: {
   </>;
 }
 
+const WorkflowDesigner = lazy(() => import('./workflow-designer').then(m => ({ default: m.WorkflowDesigner })));
+
 const projectTabs = [
   ['', '概覽與發布', 'workbench'],
   ['setup', '啟用設定', 'workbench'],
   ['keys', 'Keys 與治理', 'key'],
+  ['designer', '流程設計器', 'workflows'],
   ['agents', 'Agent 分配', 'company-agents'],
   ['agent-resources', 'Harness 與 Skill', 'agent-resources'],
   ['policy', '政策與設定', 'shield'],
@@ -194,6 +197,7 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
   const tabs = projectTabs.filter(([tab]) => {
     switch (tab) {
       case '': return canPublish;
+      case 'designer': return !archived && session.actor.kind === 'human' && workbenchAction(session, 'agent.write', scope);
       case 'setup': return !archived && workbenchAction(session, 'settings.read', scope);
       case 'keys': return canKeys;
       case 'agents': return canAgents && !archived;
@@ -217,6 +221,9 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
       <SectionNav label="Project 功能分頁" items={tabs.map(([tab, label, icon]) => ({
         label, icon, href: tab === 'setup' ? projectHref(scope, undefined, { setup: '1' }) : projectHref(scope, tab || undefined), current: active === tab,
       }))} />
+      {active === 'designer' ? <Suspense fallback={<p role="status">正在載入流程設計器…</p>}>
+        <WorkflowDesigner key={JSON.stringify(scope)} request={client.request} scope={scope} session={session} />
+      </Suspense> : null}
       {active === 'setup' && project && !resource.error ? <ProjectSetup key={`${workspaceId}/${projectId}`}
         client={client} session={session} project={project} resume={route.query.get('resume')}
         reloadProject={resource.reload} reloading={resource.loading} /> : null}
