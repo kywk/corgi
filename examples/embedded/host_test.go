@@ -2,53 +2,79 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
-	"reflect"
-	"strings"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
-	"github.com/whippet/corgi/runtime"
+	"github.com/whippet/corgi"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
-func TestHostSuspendedSubmission(t *testing.T) {
-	const key = "first-note"
-	calls := 0
-	suspended := true
-	h := host{client: &http.Client{Transport: localTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/v1/targets" {
-			w.Write([]byte(`{"publication_revision":1,"targets":[{"type":"agent","id":"embedded-notes"}]}`))
-			return
-		}
-		calls++
-		var body map[string]any
-		want := map[string]any{
-			"target": map[string]any{"type": "agent", "id": agentID},
-			"input":  map[string]any{"task": "Synthetic input"}, "idempotency_key": key,
-		}
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/tasks" ||
-			json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, want) {
-			t.Error("unexpected submission")
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if suspended {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "credential_suspended"}})
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(map[string]string{"task_id": "task-sample"})
-	})}}}
-	id, err := h.submit(context.Background(), key, "Synthetic input")
-	var fault *runtime.APIError
-	if id != "" || !errors.As(err, &fault) || fault.Code != "credential_suspended" ||
-		!strings.Contains(err.Error(), "沿用原冪等鍵") || calls != 1 {
-		t.Fatal("host did not stop submission and identify the suspension")
+func TestEmbeddedGateway(t *testing.T) {
+	cfg := gateway.Config{
+		DatabaseURL: testdb.New(t), EncryptionKey: make([]byte, 32),
+		PublicBaseURL: "https://gateway.example.invalid",
+		Artifacts:     &gateway.ArtifactConfig{Backend: "local", LocalDir: t.TempDir()},
 	}
-	suspended = false
-	if id, err := h.submit(context.Background(), key, "Synthetic input"); err != nil || id != "task-sample" || calls != 2 {
-		t.Fatal("host could not explicitly resubmit after the Key was resumed")
+	rand.Read(cfg.EncryptionKey)
+	app, err := gateway.OpenWithAdmin(t.Context(), cfg, gateway.AdminConfig{Identity: hostAdminIdentity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, cfg.PublicBaseURL+"/v1/admin/workspaces", nil)
+	req.Header.Set("X-Admin-Role", "superadmin")
+	check := func(r *http.Request, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("admin HTTP %d, want %d", w.Code, want)
+		}
+	}
+	check(req, http.StatusUnauthorized)
+	check(req.WithContext(context.WithValue(req.Context(), adminKey{}, "host-admin")), http.StatusOK)
+}
+
+func TestPublishedTask(t *testing.T) {
+	base := url.URL{Scheme: "https", Host: "gateway.example.invalid", Path: "/prefix"}
+	const wire = `{"id":"task-1","status":{"state":"TASK_STATE_COMPLETED"}}`
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sample" || r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Accept") != "application/a2a+json" {
+			t.Error("missing consumer credentials or protocol headers")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /agents/notes/http/message:send":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := json.Marshal(body)
+			if r.Header.Get("Content-Type") != "application/a2a+json" || string(data) != `{"message":{"messageId":"msg-1","parts":[{"data":{"text":"hello"}}],"role":"ROLE_USER"}}` {
+				t.Errorf("unexpected message %s", data)
+			}
+			fmt.Fprintf(w, `{"task":%s}`, wire)
+		case "GET /agents/notes/http/tasks/task-1":
+			fmt.Fprint(w, wire)
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
+	h := host{handler: handler, base: base, alias: "notes", token: "sample"}
+	sent, err := h.call(t.Context(), "run", "msg-1", "hello")
+	if err != nil || sent.ID != "task-1" {
+		t.Fatalf("send: %+v %v", sent, err)
+	}
+	got, err := h.call(t.Context(), "status", sent.ID, "")
+	if err != nil || got.Status.State != "TASK_STATE_COMPLETED" {
+		t.Fatalf("status: %+v %v", got, err)
 	}
 }

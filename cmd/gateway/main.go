@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -43,18 +42,6 @@ func run() error {
 	}
 	if bucket != "" {
 		storage = &gateway.ArtifactConfig{Backend: "s3", Bucket: bucket, Region: os.Getenv("AWS_REGION"), Endpoint: os.Getenv("GATEWAY_ARTIFACT_ENDPOINT")}
-	}
-	var a2a *gateway.A2AConfig
-	if raw := os.Getenv("GATEWAY_A2A_CONFIG"); raw != "" {
-		a2a = new(gateway.A2AConfig)
-		decoder := json.NewDecoder(strings.NewReader(raw))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(a2a); err != nil {
-			return fmt.Errorf("decode GATEWAY_A2A_CONFIG: %w", err)
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
-		}
 	}
 	remote, err := remoteTargets(os.Getenv("GATEWAY_REMOTE_TARGETS"))
 	if err != nil {
@@ -110,7 +97,7 @@ func run() error {
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
 		PublicBaseURL: os.Getenv("GATEWAY_PUBLIC_BASE_URL"), Artifacts: storage,
-		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a, OAuth: oauth, RemoteConfig: remote,
+		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), OAuth: oauth, RemoteConfig: remote,
 		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
 	if err != nil {
@@ -131,10 +118,8 @@ func run() error {
 		mux.Handle("/v1/", handler)
 		mux.Handle("/healthz", handler)
 		mux.Handle("/artifacts/", handler)
-		if a2a != nil {
-			mux.Handle(gateway.A2APath, handler)
-			mux.Handle(gateway.A2APath+"/{$}", handler)
-			mux.Handle(gateway.A2AAgentCardPath, handler)
+		for _, path := range []string{"/agents/", "/mcp", "/.well-known/oauth-protected-resource/mcp"} {
+			mux.Handle(path, handler)
 		}
 		mux.Handle("/", http.FileServer(http.Dir(dir)))
 		handler = mux

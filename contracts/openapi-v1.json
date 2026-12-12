@@ -80,11 +80,11 @@
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/trial": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "trialLinearDefinition", "summary": "隔離試跑單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "evaluation.run", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "隔離試跑單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/approve": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "approveLinearDefinition", "summary": "覆核單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "workflow.approve", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "覆核單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/publish": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "publishLinearDefinition", "summary": "發布單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "release.publish", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "發布單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs": {"post": {"operationId": "startLinearRun", "summary": "依固定版本啟動單線執行", "security": [{"ProjectBearer": [], "GatewayUserID": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"definition_id": {"$ref": "#/components/schemas/Identifier"}, "version": {"type": "integer", "minimum": 1}, "input": {}, "idempotency_key": {"$ref": "#/components/schemas/Identifier"}}, "required": ["definition_id", "version", "input", "idempotency_key"]}}}}, "responses": {"200": {"description": "依固定版本啟動單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "get": {"operationId": "getLinearRun", "summary": "讀取單線執行", "security": [{"ProjectBearer": [], "GatewayUserID": []}], "responses": {"200": {"description": "讀取單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/dispatch": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "dispatchLinearRun", "summary": "派送目前節點", "security": [{"ProjectBearer": [], "GatewayUserID": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"node_id": {"$ref": "#/components/schemas/Identifier"}}, "required": ["node_id"]}}}}, "responses": {"200": {"description": "派送目前節點", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/cancel": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "cancelLinearRun", "summary": "停止後續派工", "security": [{"ProjectBearer": [], "GatewayUserID": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {}}}}}, "responses": {"200": {"description": "停止後續派工", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/reports": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "reportLinearRun", "summary": "對帳已領取工作", "security": [{"ProjectBearer": [], "GatewayUserID": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"task_id": {"$ref": "#/components/schemas/Identifier"}, "attempt_id": {"$ref": "#/components/schemas/Identifier"}, "outcome": {"type": "string", "enum": ["unknown", "applied", "not_applied"]}}, "required": ["task_id", "attempt_id", "outcome"]}}}}, "responses": {"200": {"description": "對帳已領取工作", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/linear-runs": {"post": {"operationId": "startLinearRun", "summary": "依固定版本啟動單線執行", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"definition_id": {"$ref": "#/components/schemas/Identifier"}, "version": {"type": "integer", "minimum": 1}, "input": {}, "idempotency_key": {"$ref": "#/components/schemas/Identifier"}}, "required": ["definition_id", "version", "input", "idempotency_key"]}}}}, "responses": {"200": {"description": "依固定版本啟動單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/linear-runs/{run_id}": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "get": {"operationId": "getLinearRun", "summary": "讀取單線執行", "security": [{"ProjectBearer": []}], "responses": {"200": {"description": "讀取單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/linear-runs/{run_id}/dispatch": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "dispatchLinearRun", "summary": "派送目前節點", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"node_id": {"$ref": "#/components/schemas/Identifier"}}, "required": ["node_id"]}}}}, "responses": {"200": {"description": "派送目前節點", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/linear-runs/{run_id}/cancel": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "cancelLinearRun", "summary": "停止後續派工", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {}}}}}, "responses": {"200": {"description": "停止後續派工", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/linear-runs/{run_id}/reports": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "reportLinearRun", "summary": "對帳已領取工作", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"task_id": {"$ref": "#/components/schemas/Identifier"}, "attempt_id": {"$ref": "#/components/schemas/Identifier"}, "outcome": {"type": "string", "enum": ["unknown", "applied", "not_applied"]}}, "required": ["task_id", "attempt_id", "outcome"]}}}}, "responses": {"200": {"description": "對帳已領取工作", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/linear-runs/{run_id}/approval": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "approveLinearRun", "summary": "核准指定工作結果", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "workflow.approve", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"node_id": {"$ref": "#/components/schemas/Identifier"}, "task_id": {"$ref": "#/components/schemas/Identifier"}, "approval_version": {"type": "integer", "minimum": 1}}, "required": ["node_id", "task_id", "approval_version"]}}}}, "responses": {"200": {"description": "核准指定工作結果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/actors/{actor_id}/offboard": {
       "parameters": [
@@ -20799,8 +20799,7 @@
         "description": "依 Workspace、節點、Project 和資源池授權及可用席位核配。以相同 Project、使用者、Workspace、node_id 及冪等鍵重送，回傳原租約的目前狀態。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -20870,8 +20869,7 @@
         "operationId": "getResourceLease",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "responses": {
@@ -20926,8 +20924,7 @@
         "description": "宿主確認領域程序已回收後，可釋放版本相符的 active 或 cancelling 租約。已釋放租約可用同版本重送。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -20998,8 +20995,7 @@
         "description": "只有版本相符的 active 租約可續租。續租延長到期時間並沿用 lease_version。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -21055,625 +21051,6 @@
         }
       }
     },
-    "/v1/targets": {
-      "get": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "列出 Project 可派工的發布目標",
-        "operationId": "listWorkbenchTargets",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "目前的發布版與可用 Agent、Group。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Targets"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkbenchDispatchUnavailable"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
-    "/v1/tasks": {
-      "post": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "向已發布的 Agent 或 Group 送件",
-        "operationId": "createTask",
-        "description": "Project Key 固定 Workspace 與 Project 範圍。Agent 與 Group 目標共用同一送件入口；Group 的目標類型與 ID 參與冪等比對。模型及併行額度在領件時檢查，超額工作保留在佇列。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TaskSubmission"
-              },
-              "example": {
-                "target": {
-                  "type": "group",
-                  "id": "pw01-chain"
-                },
-                "input": {
-                  "text": "合成筆記"
-                },
-                "idempotency_key": "pw01-chain-first"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "已受理，回傳新建或既有任務 ID。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AcceptedTask"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/TaskSubmitDenied"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/TaskSubmitConflict"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkbenchDispatchUnavailable"
-          },
-          "413": {
-            "$ref": "#/components/responses/AgentResourceError413"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
-    "/v1/tasks/{id}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/TaskId"
-        }
-      ],
-      "get": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "讀取自己的任務與調度軌跡",
-        "operationId": "getTask",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "任務以確認後的 Workbench scope 呈現，typed 任務另含調度軌跡。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchDispatchTaskView"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
-    "/v1/tasks/{id}/cancel": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/TaskId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "取消自己的任務",
-        "operationId": "cancelTask",
-        "description": "執行中任務標記為 cancelling，節點確認回收後才釋放席位。排隊或等待輸入的任務立即標記為 cancelled。其他狀態回傳目前任務。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "description": "可省略請求本文，或傳入空 JSON 物件。",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmptyObject"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "取消請求處理後的任務。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Task"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
-    "/v1/tasks/{id}/result": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/TaskId"
-        }
-      ],
-      "get": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "讀取 Gateway 驗證且已交付的任務結果",
-        "operationId": "getVerifiedTaskResult",
-        "description": "只供原使用者。即時核對政策封鎖及實際位元組摘要。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "原使用者已獲准讀取的結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentResourcePolicyVerifiedResult"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/AgentResourcePolicyError403"
-          },
-          "404": {
-            "$ref": "#/components/responses/AgentResourcePolicyError404"
-          },
-          "409": {
-            "$ref": "#/components/responses/AgentResourcePolicyError409"
-          },
-          "500": {
-            "$ref": "#/components/responses/AgentResourcePolicyError500"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
-    "/v1/tasks/{id}/resume": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/TaskId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端"
-        ],
-        "summary": "續行等待輸入的任務",
-        "operationId": "resumeTask",
-        "description": "補充輸入後沿用原任務執行快照重新入列，下一次實際執行使用新的 attempt。冪等範圍為該任務。工作流試點僅原使用者可補充摘要步驟，須符合 run 額度。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResumeTaskRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "已受理，回傳原任務 ID。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AcceptedTask"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-          },
-          "403": {
-            "description": "角色或管理請求的 Origin 不符合授權。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Error"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "const": "forbidden"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/AgentResourceError"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "type": "string",
-                                  "enum": [
-                                    "forbidden",
-                                    "policy_denied"
-                                  ]
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "資源不存在或在目前身分的授權範圍外。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Error"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "const": "not_found"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/AgentResourceError"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "type": "string",
-                                  "enum": [
-                                    "not_found"
-                                  ]
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "續行內容與原冪等請求不同、任務無法續行，或工作流試點的剩餘額度不足。 包含平台政策或執行閘門拒絕。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "anyOf": [
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/components/schemas/Error"
-                            },
-                            {
-                              "properties": {
-                                "error": {
-                                  "properties": {
-                                    "code": {
-                                      "enum": [
-                                        "idempotency_conflict",
-                                        "invalid_state",
-                                        "model_budget_exhausted"
-                                      ]
-                                    }
-                                  }
-                                }
-                              }
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/components/schemas/AgentResourceError"
-                            },
-                            {
-                              "properties": {
-                                "error": {
-                                  "properties": {
-                                    "code": {
-                                      "type": "string",
-                                      "enum": [
-                                        "version_conflict",
-                                        "invalid_state",
-                                        "idempotency_conflict",
-                                        "stale_lease",
-                                        "resource_reference_conflict",
-                                        "resource_archived",
-                                        "resource_revoked",
-                                        "resource_digest_mismatch",
-                                        "resource_attachment_missing"
-                                      ]
-                                    }
-                                  }
-                                }
-                              }
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/AgentResourcePolicyError"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "type": "string",
-                                  "enum": [
-                                    "version_conflict",
-                                    "invalid_state",
-                                    "idempotency_conflict",
-                                    "stale_lease",
-                                    "resource_reference_conflict",
-                                    "resource_archived",
-                                    "resource_revoked",
-                                    "resource_digest_mismatch",
-                                    "resource_attachment_missing",
-                                    "resource_policy_selection_locked",
-                                    "resource_policy_requirements_conflict",
-                                    "resource_policy_emergency_disabled",
-                                    "resource_policy_runtime_unavailable",
-                                    "resource_policy_load_required",
-                                    "resource_policy_step_failed",
-                                    "resource_policy_result_mismatch"
-                                  ]
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "413": {
-            "$ref": "#/components/responses/AgentResourceError413"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          }
-        }
-      }
-    },
     "/v1/tool-grants/{id}/consume": {
       "parameters": [
         {
@@ -21689,8 +21066,7 @@
         "description": "領域後端以原 Project、Workspace 範圍與使用者身分送出相同參數，核對工具及領域權限後執行。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -21746,6 +21122,150 @@
         }
       }
     },
+    "/v1/agents": {
+      "get": {
+        "summary": "列出目前主體可探索的目標",
+        "operationId": "listPublishedAgents",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "發布目錄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "alias": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "card_url": {
+                            "type": "string",
+                            "format": "uri"
+                          }
+                        },
+                        "required": [
+                          "alias",
+                          "card_url"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          }
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkflowRunId"
+        }
+      ],
+      "post": {
+        "operationId": "cancelWorkflowRun",
+        "summary": "取消流程",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/WorkflowRunView"
+          }
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/steps/1/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkflowRunId"
+        }
+      ],
+      "post": {
+        "operationId": "resumeWorkflowSummary",
+        "summary": "補交流程摘要輸入",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "idempotency_key": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "input": {}
+                },
+                "required": [
+                  "idempotency_key",
+                  "input"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/WorkflowRunView"
+          }
+        }
+      }
+    },
     "/v1/workflow-runs": {
       "post": {
         "tags": [
@@ -21756,8 +21276,7 @@
         "description": "原使用者提交宿主流程版本及三個已獲配 Agent 的授權參照。Gateway 固定兩個直接子任務，並保存限域授權。正式宿主待簽認。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -21815,8 +21334,7 @@
         "operationId": "getWorkflowRun",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "responses": {
@@ -21859,8 +21377,7 @@
         "description": "原使用者的宿主身分以持久事件 ID 回報。必須符合已核發的第二步 task 與 attempt。可於取消或重啟後回報並更新對帳狀態。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -21928,8 +21445,7 @@
         "description": "摘要步驟須提供 input。草稿步驟使用核准摘要的參照且請求須省略 input。重送不會重複派工。超過期限或 E2 版本改變時，不接受新派工。",
         "security": [
           {
-            "ProjectBearer": [],
-            "GatewayUserID": []
+            "ProjectBearer": []
           }
         ],
         "requestBody": {
@@ -22227,13 +21743,7 @@
       "ProjectBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Project 的消費端 Key，授權其所屬的 Workspace 與 Project。搭配 GatewayUserID。"
-      },
-      "GatewayUserID": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Gateway-User-ID",
-        "description": "宿主已驗證的使用者 ID。搭配 ProjectBearer，每次請求均須提供符合 Identifier 格式的值。"
+        "description": "專案 Key 或 OAuth 存取權杖，授權依消費端及主體判斷。"
       },
       "ModelProviderBearer": {
         "type": "http",
@@ -22643,13 +22153,18 @@
         }
       },
       "TaskStatus": {
-        "name": "status",
-        "in": "query",
-        "description": "依任務狀態精確比對。空值代表所有狀態，且仍啟用分頁。",
-        "schema": {
-          "$ref": "#/components/schemas/TaskStatus"
-        },
-        "allowEmptyValue": true
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "waiting_input",
+          "cancelling",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "waiting_auth",
+          "rejected"
+        ]
       },
       "TaskSearch": {
         "name": "q",
@@ -30102,35 +29617,7 @@
             "$ref": "#/components/schemas/AgentResourceDelivery"
           }
         },
-        "description": "管理端可讀取的任務中繼資料。值班投影省略 user_id。消費端原使用者可透過 GET /v1/tasks/{id} 查詢結果參照。"
-      },
-      "AcceptedTask": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "task_id"
-        ],
-        "properties": {
-          "task_id": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      },
-      "ResumeTaskRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "input",
-          "idempotency_key"
-        ],
-        "properties": {
-          "input": {
-            "$ref": "#/components/schemas/JSONValue"
-          },
-          "idempotency_key": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
+        "description": "管理端可讀取的任務中繼資料。值班投影省略 user_id。下游透過已發布的任務介面讀取成果。"
       },
       "ToolGrant": {
         "type": "object",
@@ -30723,6 +30210,9 @@
           },
           "agent_resources": {
             "$ref": "#/components/schemas/AgentResourcePolicyManifestV2"
+          },
+          "output_required": {
+            "type": "boolean"
           }
         },
         "dependentRequired": {
@@ -43412,134 +42902,6 @@
           }
         }
       },
-      "WorkbenchDispatchTaskView": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "task"
-        ],
-        "properties": {
-          "task": {
-            "$ref": "#/components/schemas/Task"
-          },
-          "dispatch": {
-            "$ref": "#/components/schemas/WorkbenchDispatchTrace"
-          }
-        }
-      },
-      "WorkbenchDispatchTrace": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "target",
-          "publication_revision",
-          "candidate_agent_ids",
-          "skipped",
-          "attempts",
-          "pending_reconciliation"
-        ],
-        "properties": {
-          "target": {
-            "$ref": "#/components/schemas/TaskTarget"
-          },
-          "publication_revision": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "candidate_agent_ids": {
-            "$ref": "#/components/schemas/IdentifierList"
-          },
-          "skipped": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "agent_id",
-                "reason_code"
-              ],
-              "properties": {
-                "agent_id": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "reason_code": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "attempts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkbenchDispatchAttempt"
-            }
-          },
-          "pending_reconciliation": {
-            "type": "boolean"
-          }
-        }
-      },
-      "WorkbenchDispatchAttempt": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "attempt_id",
-          "agent_id",
-          "provider_id",
-          "model_id",
-          "model_version",
-          "company_revision",
-          "assignment_revision",
-          "policy_version",
-          "outcome",
-          "pending_reconciliation"
-        ],
-        "properties": {
-          "attempt_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "agent_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "provider_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "model_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "model_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "company_revision": {
-            "$ref": "#/components/schemas/NonNegativeInteger"
-          },
-          "assignment_revision": {
-            "$ref": "#/components/schemas/NonNegativeInteger"
-          },
-          "policy_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "running",
-              "succeeded",
-              "failed",
-              "not_sent",
-              "unknown",
-              "waiting_input",
-              "cancelled"
-            ]
-          },
-          "reason_code": {
-            "type": "string"
-          },
-          "pending_reconciliation": {
-            "type": "boolean"
-          }
-        }
-      },
       "OperationsNode": {
         "type": "object",
         "additionalProperties": false,
@@ -46393,69 +45755,6 @@
         },
         "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
       },
-      "TaskSubmission": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "target",
-          "input",
-          "idempotency_key"
-        ],
-        "properties": {
-          "target": {
-            "$ref": "#/components/schemas/TaskTarget"
-          },
-          "input": {
-            "$ref": "#/components/schemas/JSONValue"
-          },
-          "idempotency_key": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      },
-      "Targets": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "publication_revision",
-          "targets"
-        ],
-        "properties": {
-          "publication_revision": {
-            "$ref": "#/components/schemas/NonNegativeInteger"
-          },
-          "targets": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "type",
-                "id"
-              ],
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "enum": [
-                    "agent",
-                    "group"
-                  ]
-                },
-                "id": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "strategy": {
-                  "type": "string",
-                  "enum": [
-                    "ordered",
-                    "round_robin"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
       "Scope": {
         "type": "object",
         "additionalProperties": false,
@@ -46634,26 +45933,6 @@
           },
           "revoked": {
             "type": "boolean"
-          }
-        }
-      },
-      "TaskTarget": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "id"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "agent",
-              "group"
-            ]
-          },
-          "id": {
-            "$ref": "#/components/schemas/Identifier"
           }
         }
       },

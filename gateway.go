@@ -12,12 +12,9 @@ type (
 	Gateway                         = core.Gateway
 	Config                          = core.Config
 	SessionConfig                   = core.SessionConfig
-	A2AConfig                       = core.A2AConfig
 	OAuthConfig                     = core.OAuthConfig
 	RemoteConfig                    = core.RemoteConfig
 	RemoteTarget                    = core.RemoteTarget
-	Identity                        = core.Identity
-	IdentityProvider                = core.IdentityProvider
 	AdminConfig                     = core.AdminConfig
 	AgentResourcePolicyHostApproval = core.AgentResourcePolicyHostApproval
 	RudySandboxTestSite             = core.RudySandboxTestSite
@@ -63,8 +60,6 @@ type (
 const (
 	PermissionAuditExport   = core.PermissionAuditExport
 	PermissionKeyLeakReport = core.PermissionKeyLeakReport
-	A2APath                 = core.A2APath
-	A2AAgentCardPath        = core.A2AAgentCardPath
 )
 
 // Open migrates the configured database and starts lease expiration.

@@ -23,27 +23,20 @@ func TestWorkbench(t *testing.T) {
 	revision := h.publish(t, primary, agent)
 	primaryKeys := projectPath(primary.workspace, primary.id) + "/keys"
 	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", primaryKeys, governanceKeyBody("workbench-key")))
-	primary.consumer = api{base: h.admin.base, client: h.admin.client, token: key.Token, user: owner}
+	primary.consumer = h.serviceKey(key.Token)
 	other.consumer = h.projectKey(t, other)
-	type target struct{ Type, ID string }
-	type catalog struct {
-		Revision int64 `json:"publication_revision"`
-		Targets  []target
-	}
-	list := readJSON[catalog](t, primary.consumer.want(t, 200, "GET", "/v1/targets", nil))
-	expect(t, "discovery publication revision", list.Revision, revision)
-	if len(list.Targets) != 1 || list.Targets[0] != (target{"agent", agent}) {
-		t.Fatal("discovery did not return the published Agent")
-	}
-	list = readJSON[catalog](t, other.consumer.want(t, 200, "GET", "/v1/targets", nil))
-	expect(t, "unpublished Project discovery", len(list.Targets), 0)
-	wantError(t, other.consumer, 404, "not_found", "POST", "/v1/tasks", taskRequest("outside", agent))
+	primary.requireAgentTarget(t, revision, agent)
+	other.consumer.want(t, 404, "GET", primary.cardPath(agent), nil)
+	base := primary.httpPath(agent)
+	other.consumer.want(t, 404, "POST", base+"/message:send", noteMessage("outside"))
+	primary.consumer.want(t, 400, "POST", base+"/message:send", message("invalid", object{"note_id": "welcome", "model_id": modelID}))
 
 	id := primary.submit(t, "workbench-submit", agent)
-	wantError(t, other.consumer, 404, "not_found", "GET", "/v1/tasks/"+id, nil)
+	other.consumer.want(t, 404, "GET", base+"/tasks/"+id, nil)
 	node := registerGatewayFixtureNode(t, h, primary, nodeID)
 	assignmentResult := claimFixtureTask(t, node, nodeID, id)
 	finishFixtureTask(t, node, nodeID, assignmentResult, "succeeded")
+	primary.checkState(t, agent, id, "TASK_STATE_COMPLETED")
 	completed := primary.task(t, id)
 	expect(t, "finished task", completed.Status, "succeeded")
 	expect(t, "task's Workspace", completed.Workspace, workspace)
@@ -52,12 +45,12 @@ func TestWorkbench(t *testing.T) {
 	assertTaskCharge(t, h.admin, id, 1, priceMinor, priceCurrency)
 
 	unrelated := h.projectKey(t, primary)
-	wantError(t, unrelated, 404, "not_found", "GET", "/v1/tasks/"+id, nil)
+	unrelated.want(t, 404, "GET", base+"/tasks/"+id, nil)
 	rotated := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", primaryKeys+"/"+key.Key.ID+"/rotate", nil))
 	expect(t, "rotation preserves lineage", rotated.Key.LineageID, key.Key.LineageID)
 	primary.consumer.token = rotated.Token
 	expect(t, "resubmission keeps the original task", primary.submit(t, "workbench-submit", agent), id)
-	expect(t, "rotated Key can read the original task", primary.task(t, id).ID, id)
+	primary.checkState(t, agent, id, "TASK_STATE_COMPLETED")
 
 	actions := make(map[string]bool)
 	for _, event := range h.audit(t, primary.workspace, primary.id) {

@@ -14,53 +14,97 @@ from opencode import host
 
 
 class ClassroomSubmission(unittest.TestCase):
-    def classroom(self):
+    def setUp(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "project.key").write_text("example-key")
-            env = {"STEM_STATE_DIR": folder, "GATEWAY_URL": "https://gateway.example.invalid"}
+            env = {"STEM_STATE_DIR": folder, "STEM_A2A_URL": "https://gateway.example.invalid/site/agents/tutor/http/"}
             with patch.dict(os.environ, env, clear=True):
                 server = runpy.run_path(str(Path(__file__).parent / "site" / "server.py"))
-        classroom = object.__new__(server["Classroom"])
-        classroom.reply = Mock()
-        return classroom, server
+        self.app = object.__new__(server["Classroom"])
+        self.app.reply = Mock()
+        self.app.headers = Mock()
+        self.app.headers.get_content_type.return_value = "application/json"
+        self.app.user = Mock(return_value="visitor")
+        self.conn = Mock()
+        self.ns = server["gateway"].__globals__
+        self.ns["HTTPSConnection"] = Mock(return_value=self.conn)
+        self.task = {"id": "t", "contextId": "c", "status": {"state": "TASK_STATE_WORKING"}}
 
-    def test_discovery_and_submission_share_the_visitor_identity(self):
-        classroom, server = self.classroom()
-        body = json.dumps({"question": " 1 + 1 ", "request_id": "00000000-0000-0000-0000-000000000001"}).encode()
-        classroom.path = "/api/tasks"
-        classroom.headers = Mock()
-        classroom.headers.get.side_effect = {
-            "Origin": server["ORIGIN"], "Content-Length": str(len(body)), "Cookie": "",
-        }.get
-        classroom.headers.get_content_type.return_value = "application/json"
-        classroom.rfile = io.BytesIO(body)
-        target = {"type": "agent", "id": server["AGENT_ID"]}
-        response = Mock()
-        response.__enter__ = Mock(side_effect=[io.StringIO(json.dumps({"targets": [target]})), io.StringIO('{"task_id":"task-example"}')])
-        response.__exit__ = Mock(return_value=False)
-        with patch.dict(classroom.gateway.__globals__, {"urlopen": Mock(return_value=response)}) as namespace:
-            classroom.do_POST()
-            discovery, submission = [call.args[0] for call in namespace["urlopen"].call_args_list]
+    def call(self, path, response, data=None):
+        app = self.app
+        app.path = "/api/lessons" + path
+        app.command = "GET" if data is None else "POST"
+        body = json.dumps(data).encode()
+        app.headers.get.side_effect = {"Origin": self.ns["ORIGIN"], "Content-Length": str(len(body))}.get
+        app.rfile = io.BytesIO(body)
+        stream = io.BytesIO(json.dumps(response).encode())
+        stream.status = 200
+        self.conn.getresponse.return_value = stream
+        app.reply.reset_mock()
+        getattr(app, "do_" + app.command)()
+        return app.reply.call_args.args
 
-        self.assertEqual(discovery.full_url, "https://gateway.example.invalid/v1/targets")
-        self.assertEqual(submission.full_url, "https://gateway.example.invalid/v1/tasks")
-        self.assertEqual(discovery.headers["X-gateway-user-id"], submission.headers["X-gateway-user-id"])
-        self.assertEqual(discovery.headers["Authorization"], submission.headers["Authorization"])
-        self.assertEqual(json.loads(submission.data), {
-            "target": target, "input": {"question": "1 + 1"}, "idempotency_key": "00000000-0000-0000-0000-000000000001",
-        })
-        classroom.reply.assert_called_once_with(202, {"task_id": "task-example"})
+    def test_immediate_followup_cancel_and_owner(self):
+        request = {"question": " 1 + 1 ", "request_id": "a" * 36}
+        self.task["status"]["state"] = "TASK_STATE_INPUT_REQUIRED"
+        code, result = self.call("", {"task": self.task}, request)
+        self.assertEqual((code, result["status"]), (200, "input_required"))
+        path = "/" + result["lesson"]
+        method, url, body, headers = self.conn.request.call_args.args
+        self.assertEqual((method, url), ("POST", "/site/agents/tutor/http/message:send"))
+        self.assertEqual(headers, {"Authorization": "Bearer example-key", "A2A-Version": "1.0",
+                                   "Content-Type": "application/a2a+json", "Accept": "application/a2a+json"})
+        sent = json.loads(body)
+        first = sent["message"]["messageId"]
+        self.assertEqual(sent, {"message": {"messageId": first, "role": "ROLE_USER",
+                                            "parts": [{"data": {"question": "1 + 1"}}]},
+                                "configuration": {"returnImmediately": True}})
+        self.app.user.return_value = "other"
+        self.assertEqual(self.call(path, self.task)[0], 404)
+        self.assertEqual(self.call(path + "/cancel", self.task, {})[0], 404)
+        self.conn.request.assert_called_once()
+        self.app.user.return_value = "visitor"
+        self.task["status"]["state"] = "TASK_STATE_WORKING"
+        self.call(path + "/reply", {"task": self.task}, {"question": "十進位", "request_id": "b" * 36})
+        followup = json.loads(self.conn.request.call_args.args[2])["message"]
+        self.assertNotEqual(first, followup["messageId"])
+        self.assertEqual((followup["taskId"], followup["contextId"]), ("t", "c"))
+        self.assertEqual(self.call(path + "/cancel", self.task, {}), (200, {"status": "working"}))
+        self.assertEqual(self.conn.request.call_args.args[:2], ("POST", "/site/agents/tutor/http/tasks/t:cancel"))
+        self.task["status"]["state"] = "TASK_STATE_CANCELED"
+        self.assertEqual(self.call(path, self.task), (200, {"status": "canceled"}))
 
-    def test_task_status_uses_the_task_envelope(self):
-        classroom, _ = self.classroom()
-        classroom.path = "/api/tasks/task-example"
-        classroom.user = Mock(return_value="example-user")
-        classroom.gateway = Mock(return_value={"task": {"status": "queued"}, "dispatch": {}})
+    def test_wait_retry_keeps_message_id(self):
+        self.ns["MODE"] = "wait"
+        request = {"question": "1+1", "request_id": "d" * 36}
+        done = dict(self.task, status={"state": "TASK_STATE_COMPLETED"},
+                    artifacts=[{"artifactId": "answer", "parts": [{"text": "2"}]}])
+        self.assertEqual(self.call("", {}, request)[0], 502)
+        code, out = self.call("", {"task": done}, request)
+        self.assertEqual((code, out["answer"]), (200, "2"))
+        first, retry = self.conn.request.call_args_list
+        self.assertEqual(first.args, retry.args)
+        self.assertNotIn("configuration", json.loads(first.args[2]))
 
-        classroom.do_GET()
-
-        classroom.gateway.assert_called_once_with("example-user", "/tasks/task-example")
-        classroom.reply.assert_called_once_with(200, {"status": "queued"})
+    def test_stream_reads_validated_snapshot(self):
+        stream = io.BytesIO(("data: " + json.dumps({"task": self.task}) + "\n\n"
+                             'data: {"statusUpdate":{"status":{"state":"TASK_STATE_COMPLETED"}}}\n\n').encode())
+        stream.status = 200
+        stream.headers = Mock()
+        stream.headers.get_content_type.return_value = "text/event-stream"
+        done = dict(self.task, status={"state": "TASK_STATE_COMPLETED"}, history=["private"],
+                    artifacts=[{"artifactId": "answer", "parts": [{"data": {"answer": "2"}}]}])
+        snapshot = io.BytesIO(json.dumps(done).encode())
+        snapshot.status = 200
+        self.conn.getresponse.side_effect = [stream, snapshot]
+        self.ns["MODE"] = "stream"
+        code, out = self.call("", None, {"question": "1+1", "request_id": "c" * 36})
+        self.assertEqual(code, 200)
+        self.assertEqual(out, {"lesson": out["lesson"], "status": "completed", "answer": "2"})
+        first, second = self.conn.request.call_args_list
+        self.assertEqual(first.args[1], "/site/agents/tutor/http/message:stream")
+        self.assertEqual(first.args[3]["Accept"], "text/event-stream")
+        self.assertEqual(second.args[:2], ("GET", "/site/agents/tutor/http/tasks/t"))
 
 
 class OpenCodeManifest(unittest.TestCase):
@@ -77,12 +121,13 @@ class OpenCodeManifest(unittest.TestCase):
                     {"layer": "platform_required", "entries": [entry("platform instruction", "platform_resource")]},
                     {"layer": "standard", "entries": [entry("first rule", "manual_harness"), entry("second rule", "manual_skill")]},
                 ],
-                "result_mode": "host_reference",
+                "result_mode": "gateway_verified",
             },
         }
 
     def test_load_receipt_precedes_inference_and_preserves_instruction_layers(self):
         task = self.assignment()
+        task["resume_input"] = {"question": "十進位"}
         calls = []
 
         def tool(name, **args):
@@ -112,6 +157,7 @@ class OpenCodeManifest(unittest.TestCase):
             self.assertNotIn("platform instruction", prompt)
             self.assertLess(prompt.index("first rule"), prompt.index("second rule"))
             self.assertIn("1 + 1", prompt)
+            self.assertIn("十進位", prompt)
         self.assertEqual(calls[-1][1]["status"], "succeeded")
 
     def test_unsupported_manifest_reports_failed_load(self):

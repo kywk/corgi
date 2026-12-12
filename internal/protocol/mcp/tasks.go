@@ -48,7 +48,7 @@ type taskFields struct {
 
 func snapshot(t protocol.Task, kind string) *taskResult {
 	// The service currently exposes only the snapshot timestamp.
-	f := &taskFields{ID: t.ID, Created: t.UpdatedAt, Updated: t.UpdatedAt}
+	f := &taskFields{ID: t.ID, Created: t.CreatedAt, Updated: t.UpdatedAt}
 	switch t.Status {
 	case "queued", "running", "cancelling":
 		f.Status = "working"

@@ -32,7 +32,7 @@ type Message struct {
 }
 type Task struct {
 	ID, ContextID, Alias, Status, Reason string
-	UpdatedAt                            time.Time
+	CreatedAt, UpdatedAt                 time.Time
 	Version                              int64
 	Artifacts                            []artifact.Result
 }

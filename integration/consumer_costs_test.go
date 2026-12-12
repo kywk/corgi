@@ -17,7 +17,7 @@ func TestGA14CostLineage(t *testing.T) {
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
 	const agent, nodeID = "cost-agent", "cost-worker"
 	p := project{id: ga10Project, workspace: governanceWorkspace, pool: "default"}
-	h := openHarness(t, cfg, adminDir, nil, fixtureResourceHost(p, nodeID, "gateway"))
+	h := openHarness(t, cfg, adminDir, fixtureResourceHost(p, nodeID, "gateway"))
 	admin, base := h.admin, h.admin.base
 	h.createWorkspace(t, p.workspace)
 	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
@@ -33,7 +33,7 @@ func TestGA14CostLineage(t *testing.T) {
 	node := registerGatewayFixtureNode(t, h, p, nodeID)
 	expected := make(map[string]consumerEventKey)
 	for i, key := range []consumerEventKey{first, rotated, second} {
-		p.consumer = api{base: base, client: admin.client, token: key.Token, user: owner}
+		p.consumer = h.serviceKey(key.Token)
 		id := p.submit(t, "sample-task-"+strconv.Itoa(i), agent)
 		work := claimFixtureTask(t, node, nodeID, id)
 		finishFixtureTask(t, node, nodeID, work, "succeeded")

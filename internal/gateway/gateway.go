@@ -21,16 +21,12 @@ import (
 	schema "github.com/whippet/corgi/db"
 )
 
-// Identity is a consumer assertion from a trusted host's authentication layer.
-// The empty identity defers to Gateway credentials.
+// Identity records a resolved project principal.
 type Identity struct {
 	WorkspaceID string
 	ProjectID   string
 	UserID      string
 }
-
-// IdentityProvider returns an empty identity to defer to Gateway credentials.
-type IdentityProvider func(*http.Request) (Identity, error)
 
 // defaultDBMaxOpenConns sizes the pool for the capacity baseline: 4,000 idle
 // sessions plus request traffic on one instance.
@@ -47,8 +43,6 @@ type Config struct {
 	BootstrapToken    string
 	EncryptionKey     []byte
 	AdminOrigin       string
-	Identity          IdentityProvider
-	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
 	// DBMaxOpenConns is GATEWAY_DB_MAX_OPEN_CONNS, the PostgreSQL pool size of
@@ -94,12 +88,10 @@ type Gateway struct {
 	mux              *http.ServeMux
 	cipher           cipher.AEAD
 	adminOrigin      string
-	identity         IdentityProvider
 	adminIdentity    AdminIdentityProvider
 	adminBasePath    string
 	bootstrap        []bootstrapCredential
 	ldap             *ldapLogin
-	a2a              *a2aAgent
 	heartbeat        time.Duration
 	leaseTTL         time.Duration
 	clock            func() time.Time
@@ -207,11 +199,6 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		cfg.ModelCallTimeout%time.Second != 0 {
 		return nil, fmt.Errorf("configure a model call timeout of 10 to 3600 whole seconds")
 	}
-	a2a, err := newA2AAgent(cfg.A2A, cfg.EncryptionKey)
-	if err != nil {
-		return nil, err
-	}
-
 	block, err := aes.NewCipher(cfg.EncryptionKey)
 	if err != nil {
 		return nil, err
@@ -232,8 +219,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	db.SetMaxIdleConns(maxConns)
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
-		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
-		remoteConfig: cfg.RemoteConfig, oauth: oauth, bootstrap: bootstrap, ldap: ldap, a2a: a2a,
+		adminOrigin: adminOrigin, adminBasePath: basePath, adminIdentity: admin.Identity,
+		remoteConfig: cfg.RemoteConfig, oauth: oauth, bootstrap: bootstrap, ldap: ldap,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL, clock: clock,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,
@@ -275,6 +262,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.startKeyHandoverSweep(runCtx)
 	g.startKeyReviews(runCtx)
 	g.startArtifactSweep(runCtx)
+	g.startProtocolWorkers(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())
 	})

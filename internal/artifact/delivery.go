@@ -127,12 +127,28 @@ func (s *Store) link(o Owner, a *record, n int) string {
 // send only after full transmission. Progress, history and push must never use
 // this method to create persisted copies.
 func (s *Store) Deliver(ctx context.Context, o Owner, task string, send func([]Result) error) error {
-	if task == "" || send == nil {
+	if send == nil {
 		return ErrInvalid
+	}
+	results, ack, err := s.StageDelivery(ctx, o, task)
+	if err != nil {
+		return err
+	}
+	if err = send(results); err != nil {
+		return err
+	}
+	return ack()
+}
+
+// StageDelivery lets protocol handlers acknowledge metadata-only delivery
+// after the SDK has written the response. An abandoned response expires by TTL.
+func (s *Store) StageDelivery(ctx context.Context, o Owner, task string) ([]Result, func() error, error) {
+	if task == "" {
+		return nil, nil, ErrInvalid
 	}
 	records, err := s.load(ctx, o, Ref{Task: task})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var results []Result
 	for _, a := range records {
@@ -147,19 +163,18 @@ func (s *Store) Deliver(ctx context.Context, o Owner, task string, send func([]R
 		results = append(results, result)
 
 		if a.expiry.Valid && !s.now().Before(a.expiry.Time) {
-			return ErrDenied
+			return nil, nil, ErrDenied
 		}
 	}
-	if err := send(results); err != nil {
-		return err
-	}
-	var errs []error
-	for _, a := range records {
-		if a.mode == "metadata" {
-			errs = append(errs, s.complete(context.WithoutCancel(ctx), a.ref, -1))
+	return results, func() error {
+		var errs []error
+		for _, a := range records {
+			if a.mode == "metadata" {
+				errs = append(errs, s.complete(context.WithoutCancel(ctx), a.ref, -1))
+			}
 		}
-	}
-	return errors.Join(errs...)
+		return errors.Join(errs...)
+	}, nil
 }
 
 func (s *Store) parse(o Owner, q url.Values) (Ref, int, time.Time, error) {

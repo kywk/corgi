@@ -16,14 +16,14 @@ import (
 )
 
 const trafficProject = governanceProjectPath
-const trafficTargetList = "/v1/targets"
 
 type rateLimitProbe struct {
 	retryAfter chan int
+	transport  http.RoundTripper
 }
 
 func (probe rateLimitProbe) RoundTrip(request *http.Request) (*http.Response, error) {
-	result, err := http.DefaultTransport.RoundTrip(request)
+	result, err := probe.transport.RoundTrip(request)
 	if err == nil && result.StatusCode == http.StatusTooManyRequests {
 		seconds, _ := strconv.Atoi(result.Header.Get("Retry-After"))
 		probe.retryAfter <- seconds
@@ -40,9 +40,14 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 	apps := make([]*gateway.Gateway, 2)
 	servers := make([]*httptest.Server, len(apps))
 	for index := range apps {
-		app, err := gateway.OpenWithMetrics(ctx, cfg, gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
+		server := publicServer(t, &cfg)
+		app, err := gateway.OpenWithMetrics(ctx, cfg, gateway.AdminConfig{Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
+			actor := "load-fixture-operator"
+			if r.Header.Get("X-Integration-Actor") == "fixture-reviewer" {
+				actor = "fixture-reviewer"
+			}
 			return gateway.AdminIdentity{
-				Actor:       gateway.Actor{Kind: "human", ID: "load-fixture-operator"},
+				Actor:       gateway.Actor{Kind: "human", ID: actor},
 				Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}},
 			}, nil
 		}})
@@ -50,23 +55,34 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 			t.Fatal("could not open the two measured Gateway instances")
 		}
 		t.Cleanup(func() { app.Close() })
-		server := httptest.NewServer(app.Handler())
-		t.Cleanup(server.Close)
+		server.Config.Handler = app.Handler()
+		server.StartTLS()
 		apps[index], servers[index] = app, server
 	}
-	key := setupGovernanceKey(t, ctx, servers[0].URL)
+	admin := httptest.NewServer(apps[0].Handler())
+	t.Cleanup(admin.Close)
+	h := harness{admin: api{base: admin.URL, client: admin.Client(), actor: "fixture-author"}}
+	h.createWorkspace(t, governanceWorkspace)
+	p := h.createProject(t, governanceWorkspace, ga10Project, "default", []string{modelID}, nil)
+	const agent = "traffic-agent"
+	h.configureGatewayModel(t, p.workspace)
+	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, nil)
+	h.assignAgent(t, p, agent)
+	h.publish(t, p, agent)
+	cardPath := p.cardPath(agent)
+	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", trafficProject+"/keys", governanceKeyBody("fixture-key")))
 	var project gateway.Project
-	ga10API(t, ctx, servers[0].URL, http.MethodGet, trafficProject, nil, 200, &project)
+	ga10API(t, ctx, admin.URL, http.MethodGet, trafficProject, nil, 200, &project)
 	ceiling := int64(4)
 	project.Limits.RateLimitRPS = &ceiling
-	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
+	ga10API(t, ctx, admin.URL, http.MethodPut, trafficProject+"/policy", object{
 		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
 	}, 200, &project)
 	keyPath := trafficProject + "/keys/" + key.Key.ID
-	ga10API(t, ctx, servers[0].URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 4}, 200, nil)
+	ga10API(t, ctx, admin.URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 4}, 200, nil)
 	ceiling = 1
 	project.Limits.RateLimitRPS = &ceiling
-	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
+	ga10API(t, ctx, admin.URL, http.MethodPut, trafficProject+"/policy", object{
 		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
 	}, 200, nil)
 
@@ -75,16 +91,16 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		result   response
 		err      error
 	}
-	probe := rateLimitProbe{retryAfter: make(chan int, requests*len(apps))}
-	client := &http.Client{Transport: probe}
+	retryAfter := make(chan int, requests*len(apps))
 	results := make(chan completedRequest, requests*len(apps))
 	begin := make(chan struct{})
 	for index, server := range servers {
-		caller := api{base: server.URL, client: client, token: key.Token, user: "load-fixture-user"}
+		client := &http.Client{Transport: rateLimitProbe{retryAfter: retryAfter, transport: server.Client().Transport}}
+		caller := api{base: server.URL, client: client, token: key.Token}
 		for range requests {
 			go func() {
 				<-begin
-				result, err := caller.request(ctx, http.MethodGet, trafficTargetList, nil)
+				result, err := caller.request(ctx, http.MethodGet, cardPath, nil)
 				results <- completedRequest{index, result, err}
 			}()
 		}
@@ -111,10 +127,10 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		}
 	}
 	elapsed := time.Since(start)
-	close(probe.retryAfter)
+	close(retryAfter)
 	headers := 0
 	minDelay, maxDelay := 2, 0
-	for seconds := range probe.retryAfter {
+	for seconds := range retryAfter {
 		if seconds < 1 || seconds > 2 {
 			t.Fatal("expected a whole-second Retry-After within the local refill interval")
 		}
@@ -133,9 +149,9 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 	t.Logf("Total: %d requests, %d HTTP 429 with Retry-After from %d to %d seconds, elapsed %s",
 		requests*len(apps), headers, minDelay, maxDelay, elapsed.Round(time.Millisecond))
 
-	ga10API(t, ctx, servers[1].URL, http.MethodPost, keyPath+"/suspend", object{"reason": "GA17 fixture"}, 200, nil)
-	caller := api{base: servers[0].URL, client: http.DefaultClient, token: key.Token, user: "load-fixture-user"}
-	wantError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficTargetList, nil)
+	api{base: servers[1].URL, client: servers[1].Client()}.want(t, 200, http.MethodPost, keyPath+"/suspend", object{"reason": "GA17 fixture"})
+	caller := api{base: servers[0].URL, client: servers[0].Client(), token: key.Token}
+	wantError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, cardPath, nil)
 	for index, app := range apps {
 		checkTrafficMetrics(t, app, denied[index])
 	}

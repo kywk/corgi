@@ -86,10 +86,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
-		g.handleA2A(w, r)
-		return
-	}
 	if r.Method == http.MethodPut {
 		_, pattern := g.mux.Handler(r)
 		if strings.HasSuffix(pattern, agentResourceUploadRoute) {
@@ -162,7 +158,7 @@ func (g *Gateway) routes() {
 	g.rudySandboxRoutes()
 	g.rudyResourceEvidenceRoutes()
 	g.taskRoutes()
-	g.route("GET /v1/tasks/{id}/result", gateConsumer, "", getVerifiedTaskResult)
+
 	g.workflowRoutes()
 	g.linearRoutes()
 	g.enterpriseDiagnosticsRoutes()
@@ -174,11 +170,8 @@ func (g *Gateway) routes() {
 	g.agentResourceRoutes()
 	g.agentResourcePackageRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
-	if g.a2a != nil {
-		g.route("GET "+A2AAgentCardPath, gateConsumer, "", a2aAgentCard)
-	}
+	g.protocolRoutes()
 }
-
 func (g *Gateway) route(pattern string, gate Gate, action string, handle endpoint) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
 		return g.execute(r, gate, action, handle)

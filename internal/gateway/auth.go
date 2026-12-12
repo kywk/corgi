@@ -35,8 +35,7 @@ type principal struct {
 
 func (p principal) kind() string { return p.Actor.Kind }
 
-// hostIdentity reads the trusted host's assertion: an administrator's role
-// assignments for admin gates, a consumer Workspace, Project and user otherwise.
+// hostIdentity only delegates administrator authentication.
 func (g *Gateway) hostIdentity(r *http.Request, gate Gate) (principal, error) {
 	if gate == "" || gate == gateNode || r.Header.Get("Authorization") != "" {
 		return principal{}, nil
@@ -68,19 +67,8 @@ func (g *Gateway) hostIdentity(r *http.Request, gate Gate) (principal, error) {
 		identity.Actor.Role = displayRole(identity.Assignments)
 		return principal{AdminIdentity: identity}, nil
 	}
-	if g.identity == nil {
-		return principal{}, nil
-	}
-	identity, err := g.identity(r)
-	if err != nil {
-		return principal{}, errUnauthenticated
-	}
-	if identity == (Identity{}) {
-		return principal{}, nil
-	}
-	return principal{Identity: identity, AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"}}}, nil
+	return principal{}, nil
 }
-
 func (op *operation) authenticate(gate Gate) (principal, error) {
 	r := op.request
 	actor := op.host
@@ -91,7 +79,14 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || strings.ContainsAny(token, " \t") {
 			return principal{}, errUnauthenticated
 		}
-		actor, err = op.bearer(token)
+		if gate == gateConsumer {
+			if len(r.Header.Values("Authorization")) != 1 {
+				return principal{}, errUnauthenticated
+			}
+			actor, err = op.resolveConsumer(token)
+		} else {
+			actor, err = op.bearer(token)
+		}
 	} else if admin {
 		if cookie, cookieErr := r.Cookie(adminCookie); cookieErr == nil {
 			if !op.validAdminOrigin() {
@@ -164,27 +159,6 @@ func (op *operation) bearer(token string) (principal, error) {
 	}
 	var actor principal
 	switch {
-	case validProjectKeyV2(token):
-		var suspended bool
-		err := op.row(`WITH matched AS (
-			SELECT id,lineage_id,workspace_id,project_id,suspended_at,rate_limit_rps
-			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>$2 FOR UPDATE
-		), used AS (
-			UPDATE gateway_keys SET last_used_at=$2 FROM matched
-			WHERE gateway_keys.id=matched.id AND matched.suspended_at IS NULL
-		)
-		SELECT id,lineage_id,workspace_id,project_id,suspended_at IS NOT NULL, `+effectiveKeyRateLimit+`
-		FROM matched`, hash, op.now).
-			Scan(&actor.keyID, &actor.keyLineageID, &actor.WorkspaceID, &actor.ProjectID, &suspended, &actor.keyRateLimitRPS)
-		if err != nil {
-			return principal{}, authFailure(err)
-		}
-		if suspended {
-			return principal{}, errCredentialSuspended
-		}
-		actor.credentialID = actor.keyID
-		actor.UserID = op.request.Header.Get("X-Gateway-User-ID")
-		actor.Actor = Actor{Kind: "consumer", ID: actor.UserID, Role: "consumer"}
 	case strings.HasPrefix(token, "gw_node_"):
 		err := op.row(`UPDATE gateway_node_credentials SET last_used_at=$2
 			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
