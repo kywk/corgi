@@ -247,6 +247,33 @@ func (flow *oidcLogin) exchange(ctx context.Context, code, verifier, nonce strin
 	return oidcBrowserIdentity{idToken.Subject, groups, idToken.IssuedAt, idToken.Expiry}, nil
 }
 
+// Only a top-level browser navigation returns to the login screen. Never
+// reflect callback parameters or an IdP error description in the Location.
+func (g *Gateway) oidcFailure(w http.ResponseWriter, r *http.Request, fault *apiError, returnTo string) {
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" {
+		writeError(w, fault)
+		return
+	}
+	reason := "server_error"
+	if fault.status == http.StatusUnauthorized {
+		reason = "expired"
+		if returnTo != "" {
+			reason = "unauthenticated"
+			switch code := r.URL.Query().Get("error"); code {
+			case "access_denied", "temporarily_unavailable", "server_error":
+				reason = code
+			}
+		}
+	} else if fault.status == http.StatusForbidden {
+		reason = "forbidden"
+	}
+	target := url.URL{Path: g.adminBasePath + "/", RawQuery: "oidc_error=" + reason}
+	if saved, err := url.Parse(returnTo); err == nil && saved.Path == target.Path {
+		target.Fragment, target.RawFragment = saved.Fragment, saved.RawFragment
+	}
+	writeReply(w, reply{status: http.StatusSeeOther, location: target.String()})
+}
+
 func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 	if !g.oidcGET(w, r) {
 		return
@@ -255,7 +282,7 @@ func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 	browser, cookieErr := r.Cookie(oidcBrowserCookie)
 	state := query.Get("state")
 	if err != nil || cookieErr != nil || len(query["state"]) != 1 || len(state) != 43 {
-		writeError(w, errUnauthenticated)
+		g.oidcFailure(w, r, errUnauthenticated, "")
 		return
 	}
 	var nonce, verifier, returnTo string
@@ -268,7 +295,7 @@ func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, sql.ErrNoRows) {
 			fault = errUnauthenticated
 		}
-		writeError(w, fault)
+		g.oidcFailure(w, r, fault, "")
 		return
 	}
 	http.SetCookie(w, g.adminCookie(r, oidcBrowserCookie, "", -1, http.SameSiteLaxMode))
@@ -291,7 +318,7 @@ func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		if !errors.As(err, &fault) {
 			fault = errInternal
 		}
-		writeError(w, fault)
+		g.oidcFailure(w, r, fault, returnTo)
 		return
 	}
 	writeReply(w, out)

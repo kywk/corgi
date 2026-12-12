@@ -1,0 +1,48 @@
+"""Operations workbench acceptance with the Gateway OIDC test issuer."""
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(browser, base):
+    page = browser.new_page(viewport={"width": 1366, "height": 900})
+    page.set_default_timeout(7000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # A stale callback must never echo its parameters or redirect to an external origin.
+    page.goto(base + "v1/admin/session/oidc/callback?state=stale&code=discard&error_description=private")
+    assert page.url == base + "?oidc_error=expired", page.url
+    expect(page.get_by_text("OIDC_TIMEOUT", exact=True)).to_be_visible()
+    page.get_by_role("link", name="重新使用企業帳號登入").click()
+    page.wait_for_url("**/#overview")
+    expect(page.locator(".overview-services")).to_contain_text("Atlas")
+    for width in (1366, 1100, 390, 320):
+        page.set_viewport_size({"width": width, "height": 860})
+        page.get_by_role("button", name="Rudy", exact=True).click()
+        panel = page.get_by_role("dialog", name="Rudy", exact=True)
+        expect(panel.locator("textarea")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+    page.set_viewport_size({"width": 1366, "height": 900})
+    page.goto(base + "#governance-settings")
+    field = page.locator("input[name=rotation_overlap_default_days]")
+    original = field.input_value()
+    maximum = int(page.locator("input[name=rotation_overlap_max_days]").input_value())
+    field.fill(str(maximum + 1))
+    expect(page.get_by_text("輪替重疊期預設不得超過上限", exact=False)).to_be_visible()
+    field.fill(str(int(original) + 1 if int(original) < maximum else maximum - 1))
+    page.get_by_role("button", name="還原未儲存變更").click()
+    expect(field).to_have_value(original)
+    assert not errors, errors
+    page.close()
+
+
+with sync_playwright() as pw:
+    for engine in (pw.chromium, pw.webkit):
+        browser = engine.launch()
+        try:
+            exercise(browser, sys.argv[1])
+            print(engine.name, "operations acceptance passed")
+        finally:
+            browser.close()

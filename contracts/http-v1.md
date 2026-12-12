@@ -183,6 +183,8 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 瀏覽器用整頁導向前往相對網址 `./v1/admin/session/oidc`。選用 `return_to` 傳入 URL 編碼的頁面 hash，例如 `%23tasks%2Ftask-notes-b`。Gateway 以 302 送往 IdP，經 Authorization Code 與 S256 PKCE 回到 `GET /v1/admin/session/oidc/callback`。成功時回 303、設定管理 cookie，並返回部署根和原 hash。前端返回後重查 session。未設定 OIDC 時，兩條入口回 404。登入交易存續 10 分鐘，state 綁定瀏覽器且只能使用一次。Gateway 驗證 ID Token 的簽章、issuer、audience、nonce 與有效期，以已驗證的 `(iss, sub)` 對應固定 actor ID。已驗證但沒有任何有效角色指派時回 403。
 
+對頂層瀏覽器回呼（`Sec-Fetch-Mode: navigate` 且 `Sec-Fetch-Dest: document`），進入登入交易後的驗證失敗以 303 回到部署登入頁。只附固定的 `oidc_error`（expired、unauthenticated、access_denied、forbidden、temporarily_unavailable 或 server_error）。只有已驗證的交易可沿用原頁 hash。其他 API 請求維持原 HTTP 狀態與 JSON 錯誤。
+
 獨立部署從 `GATEWAY_ADMIN_CONFIG` 讀取 JSON。下例為根路徑部署。若管理台位於 `/corgi/`，將 `redirect_url` 設為 `https://gateway.example/corgi/v1/admin/session/oidc/callback`，並在 IdP 登記相同的完整 URL。Gateway 由此推導公開前綴。反向代理可以移除前綴再轉送，也可將前綴保留給獨立服務。未設定 OIDC 時可透過 `base_path` 指定公開前綴。
 
 ```json

@@ -8391,7 +8391,7 @@
         ],
         "responses": {
           "303": {
-            "description": "設定具名管理 cookie，返回公開部署根與原 hash。",
+            "description": "成功時設定具名管理 cookie，返回公開部署根與原 hash。頂層瀏覽器導覽驗證失敗時回登入頁，僅傳回固定 oidc_error 及已驗證交易的原 hash。",
             "headers": {
               "Location": {
                 "required": true,
