@@ -47,6 +47,7 @@ type workbenchPublicationSettings struct {
 }
 
 type workbenchGroup struct {
+	AllowFailover bool `json:"allow_failover,omitempty"`
 	WorkbenchGroupRoute
 	Disabled  bool                    `json:"disabled,omitempty"`
 	Resources workbenchResourceMounts `json:"resources,omitempty"`

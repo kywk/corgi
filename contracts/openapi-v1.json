@@ -42607,6 +42607,10 @@
                   "maxItems": 64,
                   "uniqueItems": true
                 },
+                "allow_failover": {
+                  "type": "boolean",
+                  "default": false
+                },
                 "disabled": {
                   "type": "boolean",
                   "default": false,

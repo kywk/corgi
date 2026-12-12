@@ -1,0 +1,365 @@
+package gateway
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/lib/pq"
+)
+
+// Action auth is supplied only after the adapter verifies the authorization.
+type invocationMessage struct {
+	Alias, MessageID, ContextID, TaskID, Action string
+	Input                                       json.RawMessage
+}
+
+type invocationPublication struct {
+	EffectivePublication
+	scope Scope
+	id    string
+}
+
+func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
+	a := op.actor
+	if a.consumerID == "" || a.principalID == "" || !a.allows(action, alias) {
+		return invocationPublication{}, errForbidden
+	}
+	s := Scope{WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID}
+	entries, err := op.effectivePublications(s, alias)
+	if err != nil {
+		return invocationPublication{}, err
+	}
+	if len(entries) != 1 {
+		return invocationPublication{}, errNotFound
+	}
+	e := entries[0]
+	return invocationPublication{e, s, publicationBinding{Target: e.Target}.id()}, nil
+}
+
+func (op *operation) invokePublished(m invocationMessage) (string, error) {
+	permission := "invoke"
+	switch m.Action {
+	case "send":
+		if m.TaskID != "" {
+			return "", invalid("New messages cannot specify a task")
+		}
+	case "input", "auth":
+		permission = "resume"
+		if !validID(m.TaskID) || !validID(m.ContextID) {
+			return "", invalid("Continuation requires task and context")
+		}
+	default:
+		return "", invalid("Invalid message action")
+	}
+	pub, err := op.invocationTarget(m.Alias, permission)
+	if err != nil {
+		return "", err
+	}
+	if !validID(m.MessageID) || m.ContextID != "" && !validID(m.ContextID) || !json.Valid(m.Input) {
+		return "", invalid("Invalid message")
+	}
+	m.Input, err = canonicalJSON(m.Input)
+	if err != nil {
+		return "", err
+	}
+	a := op.actor
+	p, err := op.project(a.WorkspaceID, a.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if err = p.checkCreation(); err != nil {
+		return "", err
+	}
+	if !slices.Contains(p.Policy.Capabilities, pub.Contract.capability()) {
+		return "", errPolicy
+	}
+	op.event.WorkspaceID, op.event.ProjectID, op.event.UserID = p.WorkspaceID, p.ID, a.principalID
+	key, _ := json.Marshal([]string{a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID})
+	// Serialize even a missing row. Read the winner in a fresh READ COMMITTED statement.
+	if _, err = op.exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", string(key)); err != nil {
+		return "", err
+	}
+	hash := jsonHash(m)
+	var id string
+	var prior []byte
+	err = op.row(`SELECT task_id,request_hash FROM gateway_messages WHERE workspace_id=$1 AND project_id=$2
+ AND consumer_id=$3 AND principal_id=$4 AND publication_id=$5 AND message_id=$6`,
+		a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID).Scan(&id, &prior)
+	if err == nil {
+		if !bytes.Equal(hash, prior) {
+			return "", errConflict
+		}
+		op.event.TaskID = id
+		return id, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+	if m.Action == "send" {
+		id, err = op.startInvocation(p, pub, m)
+	} else {
+		id = m.TaskID
+		err = op.resumeInvocation(p, pub, m)
+	}
+	if err != nil {
+		return "", err
+	}
+	// The new or locked task serializes sequence allocation across different message IDs.
+	_, err = op.exec(`INSERT INTO gateway_messages(workspace_id,project_id,consumer_id,principal_id,publication_id,message_id,task_id,seq,action,request_hash)
+ VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(seq),0)+1 FROM gateway_messages WHERE task_id=$7),$8,$9)`,
+		a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID, id, m.Action, hash)
+	if err != nil {
+		return "", err
+	}
+	op.event.TaskID = id
+	return id, nil
+}
+
+func (op *operation) startInvocation(p Project, pub invocationPublication, m invocationMessage) (string, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(pub.Contract.Input, &schema); err != nil {
+		return "", err
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return "", err
+	}
+	var input any
+	if json.Unmarshal(m.Input, &input) != nil || resolved.Validate(input) != nil {
+		return "", invalid("Input does not match the publication contract")
+	}
+	a := op.actor
+	if m.ContextID == "" {
+		m.ContextID, err = randomID("ctx-")
+		if err != nil {
+			return "", err
+		}
+		_, err = op.exec(`INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id)
+ VALUES($1,$2,$3,$4,$5)`, p.WorkspaceID, p.ID, a.consumerID, a.principalID, m.ContextID)
+	} else {
+		err = op.row(`SELECT context_id FROM gateway_contexts WHERE workspace_id=$1 AND project_id=$2
+ AND consumer_id=$3 AND principal_id=$4 AND context_id=$5`, p.WorkspaceID, p.ID, a.consumerID, a.principalID, m.ContextID).Scan(&m.ContextID)
+	}
+	if err != nil {
+		return "", missing(err)
+	}
+	snapshot, remote, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	id, err := randomID("task-")
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", err
+	}
+	var model any
+	if !remote {
+		model = snapshot.managedModelID()
+	}
+	_, err = op.exec(`INSERT INTO gateway_tasks(id,workspace_id,project_id,user_id,key_id,key_lineage_id,consumer_id,principal_id,
+ publication_id,publication_revision,a2a_context_id,agent_id,agent_snapshot,capability,tools,model_id,model_requests,
+ input,background,policy_version,status,created_at,updated_at)
+ VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$4,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'queued',$20,$20)`,
+		id, p.WorkspaceID, p.ID, a.principalID, a.keyID, a.keyLineageID, a.consumerID, pub.id, pub.Revision, m.ContextID, snapshot.AgentID, raw,
+		snapshot.Capability, pq.Array(snapshot.Tools), model, snapshot.ModelRequests, []byte(m.Input), p.Background, p.PolicyVersion, op.now)
+	if err != nil {
+		return "", err
+	}
+	op.event.AgentID, op.event.PolicyVersion = snapshot.AgentID, p.PolicyVersion
+	if !remote {
+		if _, err = op.exec(`INSERT INTO gateway_task_model_bindings(task_id,provider_id,model_id) VALUES($1,$2,$3)`, id, snapshot.ProviderID, snapshot.ModelID); err != nil {
+			return "", err
+		}
+		if err = op.checkTaskResourcePolicyByID(id); err != nil {
+			return "", err
+		}
+		if err = op.notifyQueuedTask(p.ID, p.WorkspaceID, snapshot.Capability, snapshot.ModelRoute); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
+}
+
+// Continuations check current membership but keep the original revision and never rotate.
+func (op *operation) invocationMember(p Project, pub invocationPublication, selected string, revision int64, admitted time.Time) (CompanyAgentSnapshot, bool, error) {
+	var empty CompanyAgentSnapshot
+	_, settings, err := op.workbenchPublishedSettings(pub.scope, pub.Revision)
+	if err != nil {
+		return empty, false, err
+	}
+	members := settings.members(pub.Target)
+	if selected != "" {
+		if !slices.Contains(members, selected) {
+			return empty, false, errNotFound
+		}
+		members = []string{selected}
+		if revision != pub.Revision {
+			_, settings, err = op.workbenchPublishedSettings(pub.scope, revision)
+			if err != nil {
+				return empty, false, err
+			}
+			if !slices.Contains(settings.members(pub.Target), selected) {
+				return empty, false, errNotFound
+			}
+		}
+	} else if pub.Target.Type == "group" {
+		members, err = op.workbenchCandidateOrder(pub.scope, revision, workbenchTargetRoute{WorkbenchTaskTarget: pub.Target, Strategy: settings.Groups[pub.Target.ID].Strategy, Agents: members})
+		if err != nil {
+			return empty, false, err
+		}
+	}
+	last := error(errNotFound)
+	for _, id := range members {
+		pin := settings.Agents[id]
+		grant, err := op.checkPublicationMember(pub.scope, id, pin)
+		if err != nil {
+			return empty, false, err
+		}
+		if grant == 0 {
+			continue
+		}
+		if pin.RemoteRevision != 0 {
+			return CompanyAgentSnapshot{AgentID: id, AssignmentRevision: pin.AssignmentRevision, Capability: pin.Contract.capability(), PolicyVersion: p.PolicyVersion, Tools: []string{}}, true, nil
+		}
+		config, err := op.workbenchConfiguration(p, pub.scope, settings, revision, pub.Target, id, admitted)
+		if err == nil {
+			_, err = (workbenchDispatchOwners{}).binding(op, pub.scope, config.Snapshot)
+		}
+		if err == nil {
+			if !budgetFits(p, config.Snapshot.ModelRequests) {
+				last = errBudget
+				continue
+			}
+			return config.Snapshot, false, nil
+		}
+		if !workbenchCandidateDenied(err) {
+			return empty, false, err
+		}
+		last = err
+	}
+	return empty, false, last
+}
+
+type invocationTask struct {
+	taskState
+	contextID                    string
+	revision                     int64
+	pending, reconciling, remote bool
+	attemptID, nodeID            string
+}
+
+func (op *operation) lockInvocation(pub invocationPublication, id string) (invocationTask, error) {
+	a := op.actor
+	var t invocationTask
+	var raw []byte
+	err := op.row(`SELECT t.id,t.workspace_id,t.project_id,t.user_id,t.agent_id,t.capability,t.policy_version,t.created_at,
+ t.status,t.a2a_context_id,t.publication_revision,t.cancel_requested_at IS NOT NULL,t.reconciliation_pending,
+ t.model_id IS NULL,coalesce(t.attempt_id,''),coalesce(a.node_id,''),t.result_ref,t.agent_snapshot
+ FROM gateway_tasks t LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.consumer_id=$3 AND t.principal_id=$4
+ AND t.publication_id=$5 AND t.id=$6 FOR UPDATE OF t`, a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, id).
+		Scan(&t.ID, &t.WorkspaceID, &t.ProjectID, &t.UserID, &t.AgentID, &t.Capability, &t.PolicyVersion, &t.CreatedAt,
+			&t.Status, &t.contextID, &t.revision, &t.pending, &t.reconciling, &t.remote, &t.attemptID, &t.nodeID, &t.ResultRef, &raw)
+	if err != nil {
+		return t, missing(err)
+	}
+	var snapshot CompanyAgentSnapshot
+	if err = json.Unmarshal(raw, &snapshot); err != nil {
+		return t, err
+	}
+	t.setAgentSnapshot(&snapshot)
+	op.setTaskScope(t.taskState)
+	op.event.AttemptID, op.event.NodeID = t.attemptID, t.nodeID
+	return t, nil
+}
+
+func (op *operation) resumeInvocation(p Project, pub invocationPublication, m invocationMessage) error {
+	t, err := op.lockInvocation(pub, m.TaskID)
+	if err != nil {
+		return err
+	}
+	if t.contextID != m.ContextID {
+		return errNotFound
+	}
+	if t.pending || t.reconciling || t.Status != "waiting_"+m.Action {
+		return errState
+	}
+	if m.Action == "input" && !pub.Contract.Capabilities["input_required"] {
+		return errPolicy
+	}
+	if !slices.Contains(p.Policy.Capabilities, t.Capability) {
+		return errPolicy
+	}
+	_, remote, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if remote != t.remote {
+		return errPolicy
+	}
+	if err = op.checkTaskResourcePolicyByID(t.ID); err != nil {
+		return err
+	}
+	if err = op.checkTaskResultReference(t.taskState); err != nil {
+		return err
+	}
+	if t.attemptID != "" {
+		if _, err = op.exec(`UPDATE gateway_attempts SET continuation_at=coalesce(continuation_at,$2) WHERE id=$1`, t.attemptID, op.now); err != nil {
+			return err
+		}
+	}
+	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
+ result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3,
+ queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`, t.ID, []byte(m.Input), op.now)
+	if err != nil || remote {
+		return err
+	}
+	return op.notifyQueuedTask(p.ID, p.WorkspaceID, t.Capability, t.ModelRoute)
+}
+
+func (op *operation) cancelPublished(alias, id string) error {
+	pub, err := op.invocationTarget(alias, "cancel")
+	if err != nil {
+		return err
+	}
+	t, err := op.lockInvocation(pub, id)
+	if err != nil {
+		return err
+	}
+	if !pub.Contract.Capabilities["cancel"] {
+		return errState
+	}
+	switch t.Status {
+	case "cancelled", "cancelling":
+		return nil
+	case "queued", "running", "waiting_input", "waiting_auth":
+	default:
+		return errState
+	}
+	if t.pending {
+		return nil
+	}
+	// A remote task can still be waiting upstream between dispatches.
+	needsConfirmation := t.Status == "running" || t.reconciling ||
+		(t.remote && (t.attemptID != "" || t.Status != "queued"))
+	if !needsConfirmation {
+		_, err = op.exec(`UPDATE gateway_tasks SET status='cancelled',reason_code='cancelled',result_ref='',
+ cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
+		return err
+	}
+	_, err = op.exec(`UPDATE gateway_tasks SET cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
+	if err != nil || t.remote || t.attemptID == "" {
+		return err
+	}
+	if err = op.interruptManagedModels(t.attemptID); err != nil {
+		return err
+	}
+	return op.notifyNode(t.nodeID, WakeLease)
+}

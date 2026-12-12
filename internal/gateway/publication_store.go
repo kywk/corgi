@@ -80,8 +80,8 @@ func (op *operation) publishAliases(v ReleaseRevision, p *workbenchPublicationSe
 			strategy, enabled = g.Strategy, !g.Disabled
 		}
 		if _, err := op.exec(`INSERT INTO gateway_publication_revisions
- (workspace_id,project_id,publication_id,revision,contract_id,contract_version,agent_id,group_id,strategy,member_count,published_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, w, project, b.id(), v.Revision, c.ID, c.Version, agent, group, strategy, len(members), v.PublishedAt); err != nil {
+ (workspace_id,project_id,publication_id,revision,contract_id,contract_version,agent_id,group_id,strategy,member_count,published_at,policy)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,jsonb_build_object('allow_failover',$12::boolean))`, w, project, b.id(), v.Revision, c.ID, c.Version, agent, group, strategy, len(members), v.PublishedAt, group != nil && p.Groups[b.Target.ID].AllowFailover); err != nil {
 			return err
 		}
 		for i, id := range members {

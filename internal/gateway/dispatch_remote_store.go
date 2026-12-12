@@ -1,0 +1,271 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/whippet/corgi/internal/artifact"
+)
+
+// Evaluate the current grants against the pinned revision, never the latest
+// endpoint. Matching the principal's scoped message is the ingress's job.
+func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
+	var w, p string
+	var key schedulingKeyLimit
+	var stored AgentPricing
+	action := "invoke"
+	if j.attempt != "" {
+		action = "resume"
+	}
+	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.key_lineage_id,''),coalesce(k.max_concurrency,0),
+ a.pricing_kind,a.price_amount_minor,a.price_currency
+ FROM gateway_tasks t
+ JOIN gateway_workspaces w ON w.id=t.workspace_id AND w.status='active'
+ JOIN gateway_projects p ON p.workspace_id=w.id AND p.id=t.project_id AND p.status='active'
+ JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id) AND b.enabled
+ JOIN gateway_consumers c ON c.workspace_id=w.id AND c.project_id=p.id AND c.id=t.consumer_id AND c.enabled
+ JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
+ JOIN gateway_company_agents a ON a.id=g.agent_id AND a.enabled AND a.deleted_at IS NULL AND a.capability=t.capability
+ JOIN gateway_remote_agents r ON r.agent_id=a.id AND r.approved_revision=$3 AND NOT r.incompatible AND r.health='healthy'
+ JOIN gateway_project_agents x ON x.workspace_id=w.id AND x.project_id=p.id AND x.agent_id=a.id AND x.remote_revision=$3
+ JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision,m.agent_id,m.remote_revision)=
+ (w.id,p.id,b.id,t.publication_revision,x.agent_id,x.remote_revision)
+ LEFT JOIN gateway_keys k ON k.id=t.key_id
+ WHERE t.id=$1 AND $4=ANY(c.actions) AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets))
+ AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
+ SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
+ AND h.revision>m.assignment_revision AND h.settings IS NULL)
+ AND ((t.key_id IS NOT NULL AND k.revoked_at IS NULL AND k.suspended_at IS NULL AND k.expires_at>$5
+ AND (k.revoke_after IS NULL OR k.revoke_after>$5)) OR (t.key_id IS NULL AND EXISTS
+ (SELECT FROM gateway_oauth_clients o WHERE o.consumer_id=c.id AND o.enabled)))
+ FOR SHARE OF w,p,b,c,g,a,r,x`, j.task, j.AgentID, j.Revision, action, op.now).
+		Scan(&w, &p, &key.lineageID, &key.limit, &stored.Kind, &stored.AmountMinor, &stored.Currency)
+	if err == sql.ErrNoRows {
+		return "remote_denied", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if stored != price || (j.attempt != "" && j.evidence.Price != price) {
+		return "remote_price_changed", nil
+	}
+	// No remote hard-budget reservation ledger exists in V11. Fail closed
+	// for paid routes until the governance layer can reserve their cost.
+	if price.Kind != "free" {
+		hard, err := op.hasHardCostBudget(w, p)
+		if err != nil {
+			return "", err
+		}
+		if hard {
+			return "remote_budget_unavailable", nil
+		}
+	}
+	project, err := op.project(w, p)
+	if err != nil {
+		return "", err
+	}
+	view := schedulingProject{project: project}
+	if j.attempt != "" {
+		// This continuation already owns one project and lineage slot.
+		occupied, err := op.projectOccupied(Scope{WorkspaceID: w, ProjectID: p})
+		if err != nil {
+			return "", err
+		}
+		occupied--
+		view.occupied = &occupied
+		if key.limit > 0 {
+			n, err := view.lineageOccupancy(op, key.lineageID)
+			if err != nil {
+				return "", err
+			}
+			view.lineageOccupied[key.lineageID] = n - 1
+		}
+	}
+	return view.taskBlocker(op, 0, key)
+}
+
+func (j *remoteJob) assign(op *operation) error {
+	var err error
+	if j.attempt, err = randomID("attempt-"); err != nil {
+		return err
+	}
+	if j.DispatchID, err = randomID("dispatch-"); err != nil {
+		return err
+	}
+	_, err = op.exec(`INSERT INTO gateway_attempts(id,task_id,kind,attempt_no,key_id,key_lineage_id)
+ SELECT $2,id,'remote',(SELECT coalesce(max(attempt_no),0)+1 FROM gateway_attempts WHERE task_id=t.id),key_id,key_lineage_id
+ FROM gateway_tasks t WHERE id=$1`, j.task, j.attempt)
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`INSERT INTO gateway_remote_attempts(attempt_id,agent_id,remote_revision,dispatch_id)
+ VALUES($1,$2,$3,$4)`, j.attempt, j.AgentID, j.Revision, j.DispatchID)
+	return err
+}
+
+func (j remoteJob) deferCheck(op *operation, reason string) error {
+	_, err := op.exec(`UPDATE gateway_tasks SET reason_code=$2,queue_observed_at=$3,updated_at=$4 WHERE id=$1`, j.task, reason, op.now.Add(5*time.Second), op.now)
+	return err
+}
+
+func (j remoteJob) stop(op *operation, status, reason string) error {
+	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,updated_at=$4,reconciliation_pending=false,
+ queue_observed_at=NULL WHERE id=$1`, j.task, status, reason, op.now)
+	if err != nil {
+		return err
+	}
+	return j.audit(op, status, reason)
+}
+
+// The managed audit projection requires a non-NULL model. Remote tasks
+// have none, so retain the audit table's default for model_id.
+func (j remoteJob) audit(op *operation, outcome, reason string) error {
+	_, err := op.exec(`INSERT INTO gateway_audit(`+auditEventFields+`,reason_code)
+ SELECT $2,'task.remote',$3,project_id,workspace_id,user_id,id,$4,'','',policy_version,$5,'',$6,$7
+ FROM gateway_tasks WHERE id=$1`, j.task, op.now, outcome, j.attempt, j.DispatchID, j.AgentID, reason)
+	return err
+}
+
+func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepared) error {
+	var risk bool
+	err := op.row(`SELECT a.started_at IS NOT NULL OR a.side_effect_at IS NOT NULL OR a.continuation_at IS NOT NULL OR a.partial_delivery_at IS NOT NULL
+ FROM gateway_tasks t JOIN gateway_attempts a ON a.id=t.attempt_id
+ JOIN gateway_remote_attempts d ON d.attempt_id=a.id
+ WHERE t.id=$1 AND t.version=$2 AND t.attempt_id=$3 AND t.status=$4 AND t.agent_id=$5
+ AND a.reclaimed_at IS NULL AND d.agent_id=t.agent_id AND d.remote_revision=$6 AND d.dispatch_id=$7
+ AND coalesce(d.remote_task_id,'')=$8 AND coalesce(d.remote_context_id,'')=$9
+ FOR UPDATE OF t,a,d`, j.task, j.version, j.attempt, j.status, j.AgentID, j.Revision, j.DispatchID, j.RemoteTaskID, j.RemoteContextID).Scan(&risk)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	j.unsafe = j.unsafe || risk
+	// Negative delivery of a control operation says nothing about the
+	// original task. Only an explicit upstream terminal status can end it.
+	if r.Delivery != "delivered" && (j.cancel || j.evidence.Sequence > 1 || j.RemoteTaskID != "") {
+		r.Delivery = "unknown"
+		r.Status = ""
+	}
+	pending := r.Delivery == "unknown"
+	waiting := r.Status == "waiting_input" || r.Status == "waiting_auth"
+	if waiting {
+		j.evidence.Waiting = r.Status
+	}
+	terminal := !pending && !waiting && r.Status != "running"
+	raw, _ := json.Marshal(j.evidence)
+	_, err = op.exec(`UPDATE gateway_remote_attempts SET delivery_state=$2,delivery_evidence=$3,
+ remote_task_id=coalesce(remote_task_id,nullif($4,'')),remote_context_id=coalesce(remote_context_id,nullif($5,'')),
+ reconciliation_state=CASE WHEN $6 OR ($8 AND coalesce($7::bigint,usage_count) IS NULL) THEN 'pending' ELSE 'resolved' END,
+ usage_source=CASE WHEN $7::bigint IS NULL THEN usage_source ELSE 'remote' END,usage_count=coalesce($7,usage_count)
+ WHERE attempt_id=$1`, j.attempt, r.Delivery, string(raw), r.RemoteTaskID, r.RemoteContextID, pending, r.Usage, terminal && r.Delivery == "delivered")
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`UPDATE gateway_attempts SET
+ started_at=CASE WHEN $3 THEN coalesce(started_at,$2) ELSE started_at END,
+ side_effect_at=CASE WHEN $4 THEN coalesce(side_effect_at,$2) ELSE side_effect_at END,
+ partial_delivery_at=CASE WHEN $5 THEN coalesce(partial_delivery_at,$2) ELSE partial_delivery_at END,
+ continuation_at=CASE WHEN $6 THEN coalesce(continuation_at,$2) ELSE continuation_at END,
+ reclaimed_at=CASE WHEN $7 THEN $2 ELSE NULL END WHERE id=$1`,
+		j.attempt, op.now, r.Started || r.Status == "running" || r.Status == "succeeded", r.SideEffect, r.Partial, waiting, terminal)
+	if err != nil {
+		return err
+	}
+	if j.canSwitch(r) {
+		switched, err := j.reselect(op)
+		if err != nil || switched {
+			return err
+		}
+	}
+	if terminal {
+		if r.Status == "succeeded" {
+			if err = output.Attach(op.ctx, op.tx); err != nil {
+				return err
+			}
+			if _, err = op.exec("UPDATE gateway_tasks SET result_ref=$2 WHERE id=$1", j.task, j.attempt); err != nil {
+				return err
+			}
+			if err = op.chargeTask(taskState{Task: Task{ID: j.task}, AgentSnapshot: &CompanyAgentSnapshot{Pricing: j.evidence.Price}}); err != nil {
+				return err
+			}
+		}
+		reason := ""
+		if r.Delivery != "delivered" {
+			reason = r.Delivery
+		}
+		return j.stop(op, r.Status, reason)
+	}
+	reason := ""
+	var next *time.Time
+	if pending || j.cancel || !waiting {
+		at := op.now.Add(5 * time.Second)
+		next = &at
+	}
+	if pending {
+		r.Status = j.status
+		reason = "remote_unknown"
+	}
+	_, err = op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,reconciliation_pending=$4,updated_at=$5,
+ queue_observed_at=$6 WHERE id=$1`, j.task, r.Status, reason, pending, op.now, next)
+	if err != nil {
+		return err
+	}
+	if j.Operation == "reconcile" && j.status == r.Status && !pending {
+		return nil
+	}
+	return j.audit(op, r.Status, reason)
+}
+
+// Pick only untried remote members from the same revision. Admission runs
+// here after reclaim, then again in the transaction that commits the new send.
+func (j remoteJob) reselect(op *operation) (bool, error) {
+	rows, err := op.rows(`SELECT m.agent_id,m.remote_revision,m.assignment_revision,d.card_url,d.connection_mode,
+ coalesce(d.credential_ref,''),d.timeout_seconds,d.cost_policy_id,d.endpoint
+ FROM gateway_tasks t JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision)=
+ (t.workspace_id,t.project_id,t.publication_id,t.publication_revision)
+ JOIN gateway_remote_revisions d ON d.agent_id=m.agent_id AND d.revision=m.remote_revision
+ WHERE t.id=$1 AND m.kind='remote' AND NOT EXISTS (SELECT FROM gateway_attempts a JOIN gateway_remote_attempts r
+ ON r.attempt_id=a.id WHERE a.task_id=t.id AND r.agent_id=m.agent_id) ORDER BY m.position`, j.task)
+	if err != nil {
+		return false, err
+	}
+	type candidate struct {
+		agent, endpoint      string
+		revision, assignment int64
+		cfg                  remoteSettings
+	}
+	candidates, err := collect(rows, func(row scanner) (candidate, error) {
+		var c candidate
+		err := row.Scan(&c.agent, &c.revision, &c.assignment, &c.cfg.CardURL, &c.cfg.ConnectionMode, &c.cfg.CredentialRef, &c.cfg.Timeout, &c.cfg.CostPolicyID, &c.endpoint)
+		return c, err
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, c := range candidates {
+		target, err := op.gateway.remoteConfig.target(c.cfg)
+		if err != nil || !slices.Contains(target.AllowedEndpoints, c.endpoint) {
+			continue
+		}
+		candidate := remoteJob{task: j.task, RemoteRequest: RemoteRequest{AgentID: c.agent, Revision: c.revision}}
+		reason, err := candidate.admit(op, target.Pricing)
+		if err != nil {
+			return false, err
+		}
+		if reason != "" {
+			continue
+		}
+		snapshot, _ := json.Marshal(map[string]any{"agent_id": c.agent, "remote_revision": c.revision, "assignment_revision": c.assignment, "pricing": target.Pricing})
+		_, err = op.exec(`UPDATE gateway_tasks SET agent_id=$2,agent_snapshot=$3,attempt_id=NULL,status='queued',
+   reason_code='remote_failover',reconciliation_pending=false,updated_at=$4,queue_observed_at=NULL WHERE id=$1`, j.task, c.agent, string(snapshot), op.now)
+		if err != nil {
+			return false, err
+		}
+		return true, j.audit(op, "failover", "remote_failover")
+	}
+	return false, nil
+}

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 case "${1:-}" in
-  B1|AT-0[3-7]) ;;
-  *) echo "Usage: $0 B1|AT-03…AT-07" >&2; exit 2 ;;
+  B1|B2|AT-0[3-9]|AT-1[0-3]) ;;
+  *) echo "Usage: $0 B1|B2|AT-03…AT-13" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 export GOPROXY=off
@@ -57,4 +57,21 @@ fi
 if [[ $1 == AT-07 || $1 == B1 ]]; then
   require_tests ./internal/gateway '^Test(PublicationAliasCompatibility|PostgresPublicationAliases)$' TestPublicationAliasCompatibility TestPostgresPublicationAliases
   echo 'PASS AT-07'
+fi
+if [[ $1 == AT-08 || $1 == AT-09 || $1 == B2 ]]; then
+  require_tests ./internal/testdb '^TestAgentTasksSchema$' TestAgentTasksSchema
+  require_tests ./internal/gateway '^TestPostgresInvocation$' TestPostgresInvocation
+  echo 'PASS AT-08/09 transaction checks'
+fi
+if [[ $1 == AT-10 || $1 == B2 ]]; then
+  require_tests ./internal/event '^TestAT10$' TestAT10
+  echo 'PASS AT-10'
+fi
+if [[ $1 == AT-11 || $1 == AT-12 || $1 == B2 ]]; then
+  require_tests ./internal/artifact '^TestAT1[12]' TestAT11ValidationAndStorage TestAT12RetentionAndLinks TestAT11AT12Postgres/local TestAT11AT12Postgres/s3
+  echo 'PASS AT-11/12 storage checks'
+fi
+if [[ $1 == AT-13 || $1 == B2 ]]; then
+  require_tests ./internal/gateway '^TestRemoteDispatch' TestRemoteDispatchProof TestRemoteDispatchPostgres
+  echo 'PASS AT-13 remote dispatch checks'
 fi

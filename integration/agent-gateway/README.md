@@ -1,4 +1,4 @@
-# Agent Gateway B1 驗收
+# Agent Gateway B1、B2 驗收
 
 從專案根目錄執行 `./integration/agent-gateway/run.sh AT-03` 可單驗 EG02。
 `./integration/agent-gateway/run.sh B1` 涵蓋 AT-03～07。AT-04～07 需設定指向隔離測試庫且具 CREATEDB 權限的 `GATEWAY_TEST_DATABASE_URL`，分別檢查資料約束、身分、遠端探索與覆核、發布契約。缺少必驗案例或略過即失敗。
@@ -19,3 +19,5 @@
 本批未掛載測試處理器至產品，也未新增對外能力。網路、反向代理及跨範圍拒絕另驗。
 
 完整條件見[驗收規格](../../docs/requirements/agent-gateway/acceptance.md)。
+
+執行 `./integration/agent-gateway/run.sh B2` 需要同一組隔離資料庫設定。AT-08／09 共用送件交易案例，AT-10 驗事件排序與重試，AT-11／12 以本機目錄與 AWS SDK 連線至測試用 TLS 物件伺服器，AT-13 驗遠端改派與對帳。這些檢查不代表實際 S3、企業 IdP 或外部上游驗收。
