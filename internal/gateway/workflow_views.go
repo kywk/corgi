@@ -30,6 +30,7 @@ type workflowApproval struct {
 }
 
 type workflowStep struct {
+	ResultRef          string `json:"result_ref,omitempty"`
 	Number             int    `json:"step"`
 	AgentID            string `json:"agent_id"`
 	AgentRevision      int64  `json:"agent_revision"`
@@ -42,7 +43,6 @@ type workflowStep struct {
 type storedWorkflow struct {
 	view            workflowRun
 	userID          string
-	keyID           string
 	approverID      string
 	parentAgentID   string
 	parentStatus    string
@@ -51,7 +51,7 @@ type storedWorkflow struct {
 }
 
 const workflowSelect = `SELECT r.id,r.project_id,r.workspace_id,r.workflow_id,r.workflow_version,p.id,p.policy_version,
-	p.status,p.reason_code,p.agent_id,r.user_id,COALESCE(p.key_id,''),r.approver_id,r.approval_deadline,
+	p.status,p.reason_code,p.agent_id,r.user_id,r.approver_id,r.approval_deadline,
 	COALESCE(r.approved_version,0),r.approved_at,r.reconciliation,r.created_at,
 	GREATEST(r.updated_at,p.updated_at,t1.updated_at,t2.updated_at),r.closed_at IS NOT NULL,
 	s1.agent_id,s1.agent_revision,s1.assignment_revision,COALESCE(t1.status,'undispatched'),
@@ -72,7 +72,7 @@ func scanWorkflow(row scanner) (storedWorkflow, error) {
 	first, second := &v.Steps[0], &v.Steps[1]
 	first.Number, second.Number = 1, 2
 	err := row.Scan(&v.ID, &v.Scope.ProjectID, &v.Scope.WorkspaceID, &v.WorkflowID, &v.WorkflowVersion,
-		&v.ParentTaskID, &v.PolicyVersion, &run.parentStatus, &v.ReasonCode, &run.parentAgentID, &run.userID, &run.keyID,
+		&v.ParentTaskID, &v.PolicyVersion, &run.parentStatus, &v.ReasonCode, &run.parentAgentID, &run.userID,
 		&run.approverID, &v.Approval.Deadline, &run.approvedVersion, &v.Approval.ApprovedAt, &v.Reconciliation,
 		&v.CreatedAt, &v.UpdatedAt, &run.closed,
 		&first.AgentID, &first.AgentRevision, &first.AssignmentRevision, &first.Status, &first.TaskID, &first.AttemptID, &summaryVersion,
@@ -126,8 +126,8 @@ func (op *operation) workflow(id string) (storedWorkflow, error) {
 	return scanWorkflow(op.row(workflowSelect+" WHERE r.id=$1", id))
 }
 
-func (op *operation) ownedWorkflow() (storedWorkflow, error) {
-	p, err := op.consumerProject()
+func (op *operation) ownedWorkflow(action string) (storedWorkflow, error) {
+	p, err := op.workflowProject()
 	if err != nil {
 		return storedWorkflow{}, err
 	}
@@ -135,8 +135,15 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	if !validID(id) {
 		return storedWorkflow{}, errNotFound
 	}
-	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2 AND r.project_id=$3
-		AND r.user_id=$4 AND p.key_lineage_id=$5`, id, p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID))
+	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2 AND r.project_id=$3
+		AND r.user_id=$4 AND r.consumer_id=$5`, id, p.WorkspaceID, p.ID, op.actor.UserID, op.actor.consumerID))
+	if err != nil {
+		return storedWorkflow{}, err
+	}
+	if !op.allowsWorkflow(action, run.parentAgentID, run.view.Steps[0].AgentID, run.view.Steps[1].AgentID) {
+		return storedWorkflow{}, errForbidden
+	}
+	return run, nil
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
@@ -159,7 +166,23 @@ func getWorkflowRun(op *operation) (reply, error) {
 	if op.request.URL.RawQuery != "" {
 		return reply{}, invalid("Workflow lookup does not accept query parameters")
 	}
-	run, err := op.ownedWorkflow()
+	run, err := op.ownedWorkflow("read")
+	if err != nil {
+		return reply{}, err
+	}
+	for i, step := range run.view.Steps {
+		if step.Status != "succeeded" && step.Status != "waiting_input" {
+			continue
+		}
+		t, err := op.task(step.TaskID)
+		if err != nil {
+			return reply{}, err
+		}
+		run.view.Steps[i].ResultRef, err = op.taskResultReference(t)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	return respond(http.StatusOK, run.view), err
 }
 

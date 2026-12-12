@@ -15,33 +15,9 @@ func TestPostgresInvocation(t *testing.T) {
 	policy.ModelRequestBudget = 8
 	f.project(s.WorkspaceID, policy, policy, s.ProjectID)
 	db := f.releaseDB()
-	seedReleaseFixtureModel(t, db, s.WorkspaceID)
-	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", releaseFixtureAgent("local"))
 	c := aliasTestContract()
 	c.Capabilities["multi_turn"], c.Capabilities["input_required"] = true, true
-	releaseExec(t, db, `INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
- VALUES ('remote','Remote',true,'work','free',0,'','remote');
- INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id)
- VALUES ('remote','https://example.invalid/card','direct',60,'fixed');
- INSERT INTO gateway_remote_revisions(agent_id,revision,card_url,connection_mode,timeout_seconds,cost_policy_id,endpoint,protocol_version,capabilities,digest)
- VALUES ('remote',1,'https://example.invalid/card','direct',60,'fixed','https://example.invalid/http','1.0','{"streaming":false}','digest')`)
-	releaseExec(t, db, `INSERT INTO gateway_remote_approvals(agent_id,revision,approved_by,review)
- VALUES ('remote',1,'reviewer',jsonb_build_object('contract',$1::jsonb))`, string(c.json()))
-	releaseExec(t, db, `UPDATE gateway_remote_agents SET approved_revision=1 WHERE agent_id='remote';
- INSERT INTO gateway_agent_grants VALUES ('team','local',true,1,'approved'),('team','remote',true,1,'approved');
- INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,kind,allow_project_customization,remote_revision)
- VALUES ('team','work','remote','remote',false,1);
- INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,provider_id,model_id,company_revision,allow_project_customization)
- SELECT 'team','work',id,provider_id,model_id,1,false FROM gateway_company_agents WHERE id='local'`)
-	settings := workbenchPublicationSettings{
-		DirectAgentIDs: []string{"local", "remote"},
-		Groups:         map[string]workbenchGroup{"local": {WorkbenchGroupRoute: WorkbenchGroupRoute{"ordered", []string{"remote", "local"}}}},
-		Agents:         map[string]workbenchAgentPin{"local": {CompanyRevision: 1, AssignmentRevision: 1, Contract: &c}, "remote": {RemoteRevision: 1, AssignmentRevision: 1, Contract: &c}},
-		Aliases: []publicationBinding{
-			{WorkbenchTarget{"agent", "local"}, "direct", "direct", c},
-			{WorkbenchTarget{"agent", "remote"}, "upstream", "upstream", c},
-			{WorkbenchTarget{"group", "local"}, "mixed", "mixed", c}},
-	}
+	settings := aliasFixture(t, f, db, c)
 	path := pw07PublicationPath(s)
 	draft := func(base int64) ReleaseDraft {
 		return unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "publish", settings)))

@@ -25,7 +25,7 @@ Graph 格式依範例。nodes 最多 64 個，可選填數字 x、y，順序只�
 
 ## 宿主
 
-R = `/v1/linear-runs/{run_id}`，Project Key 與 X-Gateway-User-ID，限同範圍、原使用者及 Key lineage。均回 200 Run。宿主輪詢 GET R，依 status 推進，禁止盲目重建。
+R = `/v1/linear-runs/{run_id}`，以 Bearer 傳送 Project Key 或 OAuth 存取權杖。Gateway 解析 Workspace、Project、消費端及主體，四者須與啟動時一致。每次操作檢查所有 target 節點的目標 ID，啟動、派工與對帳需 invoke，查詢需 read，取消需 cancel。均回 200 Run。宿主輪詢 GET R，依 status 推進，禁止盲目重建。
 
 | 路徑 | POST body |
 |---|---|
@@ -35,11 +35,11 @@ R = `/v1/linear-runs/{run_id}`，Project Key 與 X-Gateway-User-ID，限同範�
 | R/reports | `{"task_id":"task-1","attempt_id":"attempt-1","outcome":"unknown"}`，可再以 applied 或 not_applied 結案 |
 | P/linear-runs/{run_id}/approval | 管理 session，workflow.approve，指定且非原使用者，`{"node_id":"check","task_id":"task-1","approval_version":1}` |
 
-Run 含 run_id、definition_id、version、status、node_id、steps 陣列。各派工紀錄含 node_id、task_id、status、reserved_requests，選填 attempt_id、result_ref、outcome。ready 可派，running 等待工作，waiting_approval 附 approval_version（前一工作 lease_version）、task_id，兩種等待均附 deadline（UTC）。結果不明 reconciliation_required 先對帳，禁止重派，結案後停止。終態 succeeded、failed、cancelled、expired。工作詳情與收據沿用 task_id，稽核 request_id 為 run_id。版本及執行證據隨專案保留，無單筆清除端點，本機測試以整庫重建清除。
+Run 含 run_id、definition_id、version、status、node_id、steps 陣列。各派工紀錄含 node_id、task_id、status、reserved_requests，選填 attempt_id、result_ref、outcome。只有宿主 GET 會傳回通過存取檢查的成功結果參照。ready 可派，running 等待工作，waiting_approval 附 approval_version（前一工作 lease_version）、task_id，兩種等待均附 deadline（UTC）。結果不明 reconciliation_required 先對帳，禁止重派，結案後停止。終態 succeeded、failed、cancelled、expired。工作詳情與收據沿用 task_id，稽核 request_id 為 run_id。版本及執行證據隨專案保留，無單筆清除端點，本機測試以整庫重建清除。
 
 ## 交易、證據與驗收
 
-- V8 的 gateway_linear_definitions 以 Workspace、Project、定義與版本為主鍵，0 為草稿。只新增正版本快照。gateway_linear_runs 以 run_id 為主鍵，範圍、使用者、Key lineage、啟動鍵合併唯一，另索引到期時間。gateway_linear_steps 以 run_id、node_id 為主鍵，task_id 唯一。
+- V8 的 gateway_linear_definitions 以 Workspace、Project、定義與版本為主鍵，0 為草稿。只新增正版本快照。gateway_linear_runs 以 run_id 為主鍵，V16 以範圍、consumer_id、user_id（解析後的 principal ID）和啟動鍵合併唯一，另索引到期時間。gateway_linear_steps 以 run_id、node_id 為主鍵，task_id 唯一。
 - 派工在同一交易內核對當前清冊版本、模型與額度，記錄步驟上界並排入工作。清冊版號漂移時停止新派工，既有工作依受理快照處理。領件交易先預留專案額度才交付，模型呼叫沿用成本帳本。Group 取成員最大值，只在確認未送達時允許既有調度切換。硬預算依幣別檢查模型費用上界，任務成功費另計。
-- 輸入在首次派工或取消後從 run 清除。進行中與待對帳的工作保留內容，終態依既有清理窗口處理。以 GET /v1/tasks/{id} 回查工作，以 task_id、attempt_id 串接管理診斷、model_receipts 與 costs。對帳不改寫原收據。
+- 輸入在首次派工或取消後從 run 清除。進行中與待對帳的工作保留內容，終態依既有清理窗口處理。以 GET R 的 steps 回查工作，以 task_id、attempt_id 串接管理診斷、model_receipts 與 costs。對帳不改寫原收據。
 - [宿主範例與局部驗收](../examples/linear-workflow/README.md)

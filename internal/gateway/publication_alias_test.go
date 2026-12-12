@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"database/sql"
 	"encoding/json"
 	"testing"
 )
@@ -47,16 +48,11 @@ func TestPublicationAliasCompatibility(t *testing.T) {
 	}
 }
 
-func TestPostgresPublicationAliases(t *testing.T) {
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
-		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
-	}))
-	s := Scope{WorkspaceID: "team", ProjectID: "work"}
-	f.project(s.WorkspaceID, basicPolicy(), basicPolicy(), s.ProjectID, "sibling")
-	db := f.releaseDB()
-	seedReleaseFixtureModel(t, db, s.WorkspaceID)
+func aliasFixture(t *testing.T, f fixture, db *sql.DB, c PublicationContract) workbenchPublicationSettings {
+	t.Helper()
+	seedReleaseFixtureModel(t, db, "team")
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", releaseFixtureAgent("local"))
-	c := aliasTestContract()
+
 	releaseExec(t, db, `INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
  VALUES ('remote','Remote',true,'work','free',0,'','remote');
  INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id)
@@ -71,7 +67,7 @@ func TestPostgresPublicationAliases(t *testing.T) {
  VALUES ('team','work','remote','remote',false,1);
  INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,provider_id,model_id,company_revision,allow_project_customization)
  SELECT 'team','work',id,provider_id,model_id,1,false FROM gateway_company_agents WHERE id='local'`)
-	settings := workbenchPublicationSettings{
+	return workbenchPublicationSettings{
 		DirectAgentIDs: []string{"local", "remote"},
 		Groups:         map[string]workbenchGroup{"local": {WorkbenchGroupRoute: WorkbenchGroupRoute{"ordered", []string{"remote", "local"}}}},
 		Agents:         map[string]workbenchAgentPin{"local": {CompanyRevision: 1, AssignmentRevision: 1, Contract: &c}, "remote": {RemoteRevision: 1, AssignmentRevision: 1, Contract: &c}},
@@ -80,6 +76,17 @@ func TestPostgresPublicationAliases(t *testing.T) {
 			{WorkbenchTarget{"agent", "remote"}, "upstream", "upstream", c},
 			{WorkbenchTarget{"group", "local"}, "mixed", "mixed", c}},
 	}
+}
+
+func TestPostgresPublicationAliases(t *testing.T) {
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+	}))
+	s := Scope{WorkspaceID: "team", ProjectID: "work"}
+	f.project(s.WorkspaceID, basicPolicy(), basicPolicy(), s.ProjectID, "sibling")
+	db := f.releaseDB()
+	c := aliasTestContract()
+	settings := aliasFixture(t, f, db, c)
 	path := pw07PublicationPath(s)
 	draft := func(base int64) ReleaseDraft {
 		return unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "publish", settings)))
