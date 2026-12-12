@@ -1,6 +1,6 @@
 # 消費端治理介面設計
 
-本文件由 CG01 在 G0 凍結。需求編號見[規格](spec.md)。凍結後只能新增；變更已凍結內容須在[驗收紀錄](acceptance.md)記錄日期、原因與受影響任務。
+本頁整理[Key 治理](spec.md)。管理路由與欄位以 [HTTP v1](../../../contracts/http-v1.md) 及 [OpenAPI](../../../contracts/openapi-v1.json) 為準。
 
 ## 共通規則
 
@@ -23,7 +23,7 @@ CG01 凍結更正了憑證傳輸的共通敘述，使其與核發、輪替、外
 
 ## 資料
 
-Schema 由 Flyway 的 `db/migrations/V1__baseline.sql` 定義，此處只列治理相關的資料。
+下表列出治理相關資料。消費端、任務與流程的主體關聯見[資料庫版本](../../../db/README.md)。
 
 | 批次 | 內容 |
 | --- | --- |
@@ -69,16 +69,9 @@ v1 Key 新增欄位，皆出現在列表與單筆回應：
 
 ## 可見範圍（CG-01）
 
-消費端讀取任務、結果參照、續行、取消、外部資源租約時，條件為：
+任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。Project Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。
 
-```
-task.project_id = actor.project_id
-AND task.user_id = actor.user_id
-AND task.key_lineage_id = actor.key_lineage_id
-```
-
-- 建立任務的冪等範圍為「Project ∧ 譜系」，避免不同應用的冪等鍵互相命中。
-
+Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原範圍。A2A 跨綁定重送使用相同別名、主體、訊息識別與內容，先驗權再去重。詳見[消費端授權](../../../contracts/agent-consumers.md)與[A2A 與 MCP](../../../contracts/a2a.md)。
 ## 輪替與期限（CG-03–CG-05）
 
 `POST /projects/{project_id}/keys/{key_id}/rotate` 新增選用的 `overlap_days`（預設與上限取自治理設定，預設 14 天、上限 90 天）。

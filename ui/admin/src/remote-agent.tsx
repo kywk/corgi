@@ -111,13 +111,16 @@ function RemoteReview({ agent, api, loading, refresh, scope, session, edit }: {
   const { candidate, approved_revision: approved, discovered_revision: discovered } = r;
   const [action, setAction] = useState<Action>();
   const [message, setMessage] = useState('');
-  const [grant, setGrant] = useState<{ revision: number; enabled: boolean }>();
   const [contract, setContract] = useState('');
   const problem = action === 'approve' ? reviewProblem(contract, agent) : '';
   const healthy = r.health === 'healthy' && r.sync_status === 'succeeded';
   const canGrant = scope && session && workbenchAction(session, 'provider.grant.write', { workspace_id: scope.workspace_id });
+  const workspace = scope?.workspace_id;
+  const grantRead = useAdminRead(useCallback(signal => api.readGrant(workspace!, id, signal), [api, workspace, id]),
+    undefined, Boolean(canGrant));
+  const grant = grantRead.loading || grantRead.error ? undefined : grantRead.data;
   const selfSync = session && candidate?.diff.submitted_by === session.actor.id;
-  const canAssign = agent.enabled && healthy && approved && !r.incompatible && grant?.enabled !== false;
+  const canAssign = agent.enabled && healthy && approved && !r.incompatible && (!canGrant || grant?.enabled);
   const labels = {
     sync: '同步名片', approve: '核准候選版本', toggle: agent.enabled ? '停用遠端 Agent' : '啟用遠端 Agent',
     grant: '授權 Workspace', revoke: '撤回 Workspace 授權', assign: '分配至 Project',
@@ -127,6 +130,10 @@ function RemoteReview({ agent, api, loading, refresh, scope, session, edit }: {
     setMessage('');
     if (next === 'approve') setContract(contractTemplate(agent));
     edit(Boolean(next));
+  }
+  function reload() {
+    refresh();
+    if (canGrant) grantRead.reload();
   }
   async function save(data: FormData) {
     const reason = field(data, 'reason').trim();
@@ -149,10 +156,10 @@ function RemoteReview({ agent, api, loading, refresh, scope, session, edit }: {
       }
       case 'grant':
       case 'revoke': {
-        if (!scope) return;
-        const saved = await api.grant(scope.workspace_id, id, action === 'grant', Number(field(data, 'expected_revision')), reason);
-        setGrant(saved);
-        result = `${scope.workspace_id} 已${saved.enabled ? '授權' : '撤權'}，授權版本 v${saved.revision}。請記錄此版號。`;
+        if (!scope || !grant) return;
+        const saved = await api.grant(scope.workspace_id, id, action === 'grant', grant.revision, reason);
+        grantRead.replace(saved);
+        result = `${scope.workspace_id} 已${saved.enabled ? '授權' : '撤權'}，授權版本 v${saved.revision}。`;
         break;
       }
       case 'assign': {
@@ -193,20 +200,22 @@ function RemoteReview({ agent, api, loading, refresh, scope, session, edit }: {
       <details><summary>檢視完整候選名片</summary><pre>{JSON.stringify(candidate.card, null, 2)}</pre></details>
     </> : null}
     {scope ? <p>Workspace <strong>{scope.workspace_id}</strong> ／ Project <strong>{scope.project_id}</strong>
-      {grant ? ` · 授權 v${grant.revision}（${grant.enabled ? '有效' : '已撤回'}）` : null}</p> : null}
+      {grant ? ` · 授權 v${grant.revision}（${grant.enabled ? '有效' : grant.revision ? '已撤回' : '尚未授權'}）` : null}</p> : null}
     {selfSync && discovered !== approved ? <p>本次由你同步，請交由登錄者與同步者以外的具名管理者核准。</p> : null}
     {message ? <p role="status">{message}</p> : null}
+    {canGrant ? <ReadFeedback resource={grantRead} label="Workspace 授權" /> : null}
     {!action ? <div className="ag-actions">
       <Button disabled={loading} onClick={() => open('sync')}>{labels.sync}</Button>
       {candidate && discovered !== approved ? <Button disabled={loading || !healthy || selfSync} onClick={() => open('approve')}>{labels.approve}</Button> : null}
       <Button disabled={loading} onClick={() => open('toggle')}>{labels.toggle}</Button>
       {canGrant ? <>
-        <Button disabled={loading} onClick={() => open('grant')}>{labels.grant}</Button>
-        <Button disabled={loading} onClick={() => open('revoke')}>{labels.revoke}</Button>
+        <Button disabled={loading || !grant || grant.enabled} onClick={() => open('grant')}>{labels.grant}</Button>
+        <Button disabled={loading || !grant?.enabled} onClick={() => open('revoke')}>{labels.revoke}</Button>
       </> : null}
       {scope ? <Button disabled={loading || !canAssign} onClick={() => open('assign')}>{labels.assign}</Button> : null}
-      <Button disabled={loading} onClick={refresh}>重新讀取</Button>
+      <Button disabled={loading} onClick={reload}>重新讀取</Button>
     </div> : <AdminForm title={labels[action]} submit={'確認' + labels[action]} onCancel={() => open()} onSave={save}
+      onConflictReload={() => { open(); reload(); }}
       danger={action === 'revoke' || (action === 'toggle' && agent.enabled)} disabled={loading || !!problem} focusOnMount>
       <p>公司 Agent「{agent.name}」 · {id}</p>
       {action === 'sync' ? <p>成功同步會建立新候選版本，需由其他管理者覆核。</p> : null}
@@ -218,51 +227,48 @@ function RemoteReview({ agent, api, loading, refresh, scope, session, edit }: {
         {problem ? <p role="alert">{problem}</p> : null}
         <label className="admin-check"><input type="checkbox" required />已核對名片差異與業務契約</label>
       </> : null}
-      {action === 'grant' || action === 'revoke' ? <GrantFields workspace={scope!.workspace_id}
-        enable={action === 'grant'} revision={grant?.revision} /> : null}
+      {(action === 'grant' || action === 'revoke') && grant ? <GrantFields workspace={grant.workspace_id} revision={grant.revision} /> : null}
       {action === 'assign' ? <p>將 {scope?.workspace_id}／{scope?.project_id} 固定至核准 v{approved}。請確認 Workspace 已授權且 Project 允許此能力。</p> : null}
       {action === 'approve' ? <TextField label="理由" name="reason" required maxLength={256} pattern=".*\S.*" /> : null}
     </AdminForm>}
   </>;
 }
 
-function GrantFields({ workspace, enable, revision }: { workspace: string; enable: boolean; revision?: number }) {
+function GrantFields({ workspace, revision }: { workspace: string; revision: number }) {
   return <>
-    <p>適用 {workspace} 內所有 Project。撤權保留原分配並阻擋新分配。</p>
-    <TextField label="目前授權版號" name="expected_revision" required type="number" min={enable ? 0 : 1}
-      max={Number.MAX_SAFE_INTEGER} defaultValue={revision ?? (enable ? 0 : undefined)}
-      hint="首次授權填 0，後續填上次寫入回傳的授權版號。" />
+    <p>目前授權版本 v{revision}，適用 {workspace} 內所有 Project。撤權保留原分配並阻擋新分配。</p>
     <TextField label="理由" name="reason" required maxLength={256} pattern=".*\S.*" />
   </>;
 }
 
 // Grant-only managers cannot read the company catalog or the upstream connection.
 export function RemoteWorkspaceGrant({ client, session, workspace, onChanged }: {
-  client: AdminClient; session: AdminSession; workspace: string; onChanged: () => void;
+  client: AdminClient; session: AdminSession; workspace: string; onChanged?: () => void;
 }) {
-  const [target, setTarget] = useState<{ id: string; enable: boolean }>();
+  const api = useMemo(() => remoteAPI(client.request), [client]);
+  const [target, setTarget] = useState<Awaited<ReturnType<API['readGrant']>>>();
   const [message, setMessage] = useState('');
   useUnsavedChanges(Boolean(target));
   if (session.actor.kind !== 'human' || !workbenchAction(session, 'provider.grant.write', { workspace_id: workspace })) return null;
   return <details className="admin-details remote-agent">
     <summary>遠端 Agent 的 Workspace 授權</summary>
-    {target ? <AdminForm key="confirm" title={target.enable ? '授權 Workspace' : '撤回 Workspace 授權'} focusOnMount
-      submit={target.enable ? '確認授權' : '確認撤權'} danger={!target.enable} onCancel={() => setTarget(undefined)}
+    {target ? <AdminForm key="confirm" title={target.enabled ? '撤回 Workspace 授權' : '授權 Workspace'} focusOnMount
+      submit={target.enabled ? '確認撤權' : '確認授權'} danger={target.enabled} onCancel={() => setTarget(undefined)}
+      onConflictReload={() => setTarget(undefined)}
       onSave={async data => {
-        const result = await remoteAPI(client.request).grant(workspace, target.id, target.enable,
-          Number(field(data, 'expected_revision')), field(data, 'reason').trim());
-        setMessage(`${workspace} ／ ${target.id} 已${result.enabled ? '授權' : '撤權'}，請記錄授權版本 v${result.revision}。`);
+        const result = await api.grant(workspace, target.agent_id, !target.enabled, target.revision, field(data, 'reason').trim());
+        setMessage(`${workspace} ／ ${target.agent_id} 已${result.enabled ? '授權' : '撤權'}，授權版本 v${result.revision}。`);
         setTarget(undefined);
-        onChanged();
+        onChanged?.();
       }}>
-      <p>遠端 Agent · {target.id}</p>
-      <GrantFields workspace={workspace} enable={target.enable} />
+      <p>遠端 Agent · {target.agent_id} · {target.enabled ? '已授權' : '未授權'}</p>
+      <GrantFields workspace={workspace} revision={target.revision} />
     </AdminForm> : <AdminForm key="target" title={workspace} submit="核對授權對象" success={message}
-      onSave={async data => setTarget({ id: field(data, 'agent_id'), enable: field(data, 'operation') === 'grant' })}>
+      onSave={async data => {
+        setMessage('');
+        setTarget(await api.readGrant(workspace, field(data, 'agent_id')));
+      }}>
       <TextField label="遠端 Agent ID" name="agent_id" required {...identifier} />
-      <Field label="操作">{control => <select {...control} className="ag-input admin-native-select" name="operation">
-        <option value="grant">授權</option><option value="revoke">撤權</option>
-      </select>}</Field>
     </AdminForm>}
   </details>;
 }

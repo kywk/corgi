@@ -6,7 +6,7 @@
 
 1. 以 `develop` 為基準，工作樹放在 `~/workspace/worktrees/corgi/<分支>`。整合分支為 `feature/consumer-governance`，ticket 分支為 `feature/consumer-governance-tNN`，例如 `feature/consumer-governance-t02`（git 不允許整合分支與 `feature/consumer-governance/tNN` 並存）。
 2. 確認 ticket 的 **Blocked by** 都已合併到整合分支，狀態為 `done`。
-3. 若 ticket 需要遷移，向 PM 取得驗收紀錄「遷移分配表」中的號碼，不要自行取號。
+3. 若需變更 schema，依[Flyway 規範](../../../db/README.md)核對最高版本並協調下一號。
 4. 根目錄有 `.codegraph/` 就用 CodeGraph 查程式，否則用 `rg`。
 5. 準備隔離的 PostgreSQL，設定 `GATEWAY_TEST_DATABASE_URL`。不得連到任何共用或正式資料庫。
 
@@ -29,7 +29,7 @@
 | 工作範圍 | 先讀 | 現有程式入口 |
 | --- | --- | --- |
 | CG01 | [規格](spec.md)、[介面設計](interfaces.md)、[HTTP v1](../../../contracts/http-v1.md) 的「通用格式與身分」「作用域與管理路由」「機器憑證期限與輪替」「模型成本、預算與對帳」 | `contracts/openapi_test.go`、`contracts/project_workbench_rbac_test.go`、`contracts/fixtures/` |
-| CG02 | 介面設計的「Key 物件」「可見範圍」「輪替與期限」「資料與遷移」 | `internal/gateway/projects.go`（`rotateKey`、`saveKey`、`revokeKey`）、`auth.go`（`bearer`）、`tasks.go`（`ownedTask`、`expire`）、`resources.go`、`node_credentials.go`（`credentialExpiry`） |
+| CG02 | Key 物件、可見範圍、輪替與期限、[消費端授權](../../../contracts/agent-consumers.md) | `consumer_identity.go`、`protocol_service.go`、`projects.go`、`resources.go` |
 | CG03 | 介面設計的「中繼資料與核發」「暫停、Project 狀態與離職」「外洩通報與 Key 格式」「治理設定」「認證行為」 | `internal/gateway/projects.go`、`workbench_authorization.go`（`workbenchRoleActions`）、`http.go`（`setGrantRevocation`、`revokeActorSessions`）、`auth.go` |
 | CG04 | 介面設計的「事件出口」、新契約 `contracts/consumer-events-v1.md` | `internal/gateway/gateway.go`（背景工作迴圈）、`audit.go`（`op.audit` 的交易寫法） |
 | CG05 | 介面設計的「暫停、Project 狀態與離職」「複核與閒置」「治理設定」 | `internal/gateway/gateway.go`、CG03 的治理欄位、CG04 的 `op.emit` |
@@ -57,10 +57,3 @@
 ## 派工順序
 
 依 [ticket 派工前沿](tickets/README.md#派工前沿)派工：Blocked by 全部 `done` 的 ticket 即可開工，同一時點可並行。會改到相同檔案的 ticket 已用 Blocked by 串成鏈（02→03→05→06），不要為了加速而拆開。
-
-## 已知前置事項
-
-- `KeyEntry`（`ui/admin/src/api.ts`）目前沒有 `expires_at` 與 `last_used_at`，CG07 在 G1 補上。
-- 背景撤銷目前只檢查 `revoked_at`，不檢查 `expires_at`。這符合 D7（過期讓任務跑完），CG02 只補測試與註解，不改行為。
-- 現行沒有單一離職入口；CG03 新增 `POST /v1/admin/actors/{actor_id}/offboard`，組合既有撤權與會話撤銷。
-- 輪替的稽核事件以新 Key 作為 `credential_id`，`manageKey` 沒有另外記錄舊 Key，無法可靠回推歷史譜系；遷移 045 把每支既有 Key 視為獨立譜系。若 CG02 確認稽核的路由資訊能可靠對應新舊 Key，可改為回填，並在驗收紀錄記錄。

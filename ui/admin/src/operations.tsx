@@ -19,10 +19,26 @@ export const taskReasons: Record<string, string> = {
   lease_expired: '執行租約已逾時。',
   execution_failed: '節點回報執行失敗。',
   input_required: '等候宿主提供補充輸入。',
+  cancel_pending: '已提出取消請求，等待執行端確認。',
+  auth_required: '等候補充授權。',
+  rejected: '任務遭拒。',
+  remote_unknown: '遠端結果尚未確認，等待對帳。',
+  remote_usage_unknown: '遠端未回報完整用量，等待對帳。',
+  remote_failover: '原成員未受理，等待改派。',
+  remote_route_unavailable: '遠端連線目前無法使用。',
+  remote_resume_invalid: '無法核對遠端續行條件。',
+  remote_message_invalid: '無法核對遠端送件紀錄。',
+  remote_denied: '遠端派工未通過授權檢查。',
+  remote_price_changed: '遠端費率已變更。',
+  remote_budget_exhausted: '遠端任務預算已用完。',
+  remote_budget_unavailable: '無法確認遠端任務預算。',
+  not_delivered: '未送達遠端。',
+  rejected_before_start: '遠端在執行前拒絕。',
   workflow_managed: '請到工作流程檢視此父任務的進度。',
 };
 
-export const taskStatusLabels: Record<GatewayTask['status'], string> = {
-  queued: '排隊中', running: '執行中', waiting_input: '等待補充', cancelling: '取消中',
+export const taskStatusLabels: Record<GatewayTask['status'] | 'waiting_auth' | 'rejected', string> = {
+  queued: '排隊中', running: '執行中', waiting_input: '等待補件', waiting_auth: '等待補充授權',
+  cancelling: '取消待確認', rejected: '遭拒',
   succeeded: '已完成', failed: '失敗', cancelled: '已取消',
 };

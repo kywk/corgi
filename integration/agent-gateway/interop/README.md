@@ -34,6 +34,18 @@ Go、Python、TypeScript 每種語言各送五筆成功任務，均使用 `{"tex
 - Agent 兩種身分各自從名片選取 A2A 1.0 JSONRPC，執行 SendMessage 與 GetTask。雙方都須能讀自己的完成成果。Agent 讀 Web 任務須回 -32001，Web 讀 Agent 任務須回 HTTP 404。
 - Agent 兩種身分各用 MCP 2026-07-28 無狀態 Streamable HTTP，從 tools/list 找到 echo，呼叫 tools/call 取得 structuredContent。未發布的 absent 須回 -32602。可讀 JSON 與 SSE，不宣告 Tasks 擴充。
 
+## 本機 Corgi 受管 echo
+
+從儲存庫根目錄執行。先設定 `GATEWAY_TEST_DATABASE_URL` 指向具 CREATEDB 權限的 PostgreSQL 測試環境，沿用 Gateway 測試的 Flyway 範本設定。一般 Go 測試預設略過此案例。
+
+```sh
+unset GOROOT
+export GOCACHE="$(mktemp -d /private/tmp/eg17b.XXXXXXXX)" GOPROXY=off
+CORGI_TEST_INTEROP=1 go test ./internal/gateway -run '^TestPostgresAgentGatewayInterop$' -count=1 -v
+```
+
+測試建立隔離資料庫、暫存成果目錄與 HTTPS Gateway，將 httptest 憑證透過 `SSL_CERT_FILE` 和 `NODE_EXTRA_CA_CERTS` 交給子行程。它發布只有 managed-echo 的 echo 群組，以 Web API Key 和另一個 Agent 的兩種 RSA 簽署權杖執行一次 `./run.sh clients`。測試 worker 透過 claim 與 finish 回傳輸入文字，預期完成 15 筆。此案例涵蓋 Gateway 的驗簽與授權，外部 IdP 核發、Web OAuth 與遠端成員替換仍需另外驗證。
+
 ## AT-25 上游與真實 runner
 
 由主代理準備隔離資料庫、OAuth 驗證器、成果儲存與派送循環。將兩個消費端綁定同一 Project，均啟用 echo 的 discover、invoke、read，權杖 scope 也須涵蓋這三項。使用 [contract.json](contract.json) 作為發布與各成員的同一份契約。保留成果供送件後查詢。固定一個 Group、別名 echo、工具名 echo，每版僅有一位生效成員，不發布 absent。

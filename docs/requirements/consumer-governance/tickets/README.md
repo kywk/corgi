@@ -1,13 +1,13 @@
 # 消費端治理 Ticket
 
-每張 ticket 是一段可單獨展示或驗證的垂直切片，從遷移、API、管理台到測試走完整一段。**Blocked by** 的 ticket 全部完成後才能開工。派工規則見[開工說明](../kickoff.md)，交接狀態見[交接文件](../../../handoff/consumer-governance.md)。
+本表保留歷次治理工作分工。現行驗收見[治理案例](../acceptance.md#驗收案例)與[Gateway 放行條件](../../agent-gateway/acceptance.md)。
 
 | Ticket | 標題 | Blocked by | 對應需求 |
 | --- | --- | --- | --- |
 | [01](01-contract-freeze.md) | 契約凍結與事前重構 | 無 | CG-01～CG-23（契約面） |
-| [02](02-key-lineage-visibility.md) | Key 譜系與可見範圍（含過渡旗標） | 01 | CG-01、CG-02 |
+| [02](02-key-lineage-visibility.md) | Key 譜系與可見範圍 | 01 | CG-01 |
 | [03](03-rotation-overlap.md) | 輪替重疊期與自動撤銷 | 02 | CG-03 |
-| [04](04-expiry-backfill.md) | 舊 Key 補期限與過期／撤銷語意 | 02 | CG-04、CG-05 |
+| [04](04-expiry-backfill.md) | Key 期限與撤銷 | 02 | CG-04、CG-05 |
 | [05](05-key-metadata-settings.md) | Key 中繼資料與治理設定 | 03 | CG-06、CG-23 |
 | [06](06-key-suspend.md) | Key 暫停與恢復 | 05 | CG-07 |
 | [07](07-project-status.md) | Project 狀態 | 05 | CG-08 |
@@ -20,7 +20,7 @@
 | [14](14-cost-by-lineage.md) | 成本依譜系 | 02 | CG-16 |
 | [15](15-key-cost-alerts.md) | Key 軟性警示與預算事件 | 14、08 | CG-17、CG-20 |
 | [16](16-key-rate-limit.md) | Key 流量限制 | 06 | CG-18、CG-22 |
-| [17](17-integration-acceptance.md) | 整合驗收與舊版基線 | 02、03、04、05、06、07、08、09、10、11、12、13、14、15、16 | GA1～GA19 |
+| [17](17-integration-acceptance.md) | 治理整合驗收 | 02、03、04、05、06、07、08、09、10、11、12、13、14、15、16 | GA1～GA18 |
 
 ## 派工前沿
 

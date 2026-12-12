@@ -33,9 +33,12 @@ type Registration = Pick<RemoteAgent, 'name' | 'enabled' | 'id' | 'capability'> 
   remote: RemoteSettings & { credential_ref?: string };
 };
 
+type RemoteGrant = { workspace_id: string; agent_id: string; revision: number; enabled: boolean };
+
 export function remoteAPI(request: AdminRequest) {
   const path = (id: string) => '/company-agents/' + encodeURIComponent(id);
   const workspace = (id: string) => '/workspaces/' + encodeURIComponent(id);
+  const grantPath = (ws: string, id: string) => workspace(ws) + '/agent-grants/' + encodeURIComponent(id);
   return {
     register: (body: Registration) => request<RemoteAgent>('/company-agents', json('POST', { ...body, kind: 'remote' })),
     read: (id: string, signal: AbortSignal) => request<RemoteAgent>(path(id), { signal }),
@@ -45,8 +48,9 @@ export function remoteAPI(request: AdminRequest) {
       request<{ approved_revision: number; approved_by: string }>(path(agent.id) + '/approve', json('POST', {
         expected_revision: agent.remote.discovered_revision, digest: agent.remote.candidate?.digest, reason, contract,
       })),
+    readGrant: (ws: string, id: string, signal?: AbortSignal) => request<RemoteGrant>(grantPath(ws, id), { signal }),
     grant: (ws: string, id: string, enabled: boolean, expected_revision: number, reason: string) =>
-      request<{ revision: number; enabled: boolean }>(workspace(ws) + '/agent-grants/' + encodeURIComponent(id),
+      request<RemoteGrant>(grantPath(ws, id),
         json('PUT', { enabled, expected_revision, reason })),
     assign: (scope: Required<AdminScope>, id: string, remote_revision: number) =>
       request<Pick<WorkspaceAgentAssignment, 'revision' | 'remote_revision' | 'grant_enabled'>>(

@@ -4,6 +4,8 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -163,6 +165,15 @@ func discover(card, token string) string {
 }
 
 func main() {
+	// macOS uses the system keychain and does not load SSL_CERT_FILE.
+	if path := os.Getenv("SSL_CERT_FILE"); path != "" {
+		certs, err := os.ReadFile(path)
+		roots := x509.NewCertPool()
+		check(err == nil && roots.AppendCertsFromPEM(certs), "invalid SSL_CERT_FILE")
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+		client.Transport = transport
+	}
 	base := strings.TrimRight(os.Getenv("HTTP_URL"), "/")
 	web, card, mcp := os.Getenv("WEB_TOKEN"), os.Getenv("CARD_URL"), os.Getenv("MCP_URL")
 	var sent result

@@ -18,4 +18,4 @@
 - [x] 管理台 Key 頁面的 API 呼叫由 13 接手；本 ticket 更新 fixture 讓 13 可對接。
 - [x] 基線 schema 的「Key 治理」分區定稿。
 
-`gateway_keys.lineage_id` 已設為 `NOT NULL`。任務、租約與工作流的 `key_lineage_id` 約束由 [06](06-consumer-api.md) 在其基線分區處理。
+Key 譜系、消費端、主體與流程的關聯見[資料庫版本](../../../../db/README.md) V10、V11、V16。

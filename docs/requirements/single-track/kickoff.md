@@ -1,5 +1,7 @@
 # 單軌重建開工說明
 
+本頁保留前期設計與驗收脈絡。現行需求見[需求索引](../README.md)，交付與重驗依[Agent Gateway 驗收表](../agent-gateway/acceptance.md)。
+
 給派工者與執行 Agent 的進場說明。派工單位是 [ticket](tickets/README.md)；每張 ticket 只讀下列「先讀」文件，不要預先載入整個目錄或其他需求文件。PM 的接手指令見 [PM prompt](pm-prompt.md)，目前進度見[交接文件](../../handoff/single-track.md)。
 
 ## 進場前檢查
@@ -20,7 +22,7 @@
 | 03 | 介面設計「授權」「路由」管理端第一、二列 | `admin_authorization.go`、`workbench_authorization.go`（`workbenchRoleActions`）、`auth.go`、`workbench_session.go` |
 | 04 | 介面設計「資料模型」「路由」中 Workspace／Project 列 | `workbench_scope.go`、`workbench_backfill.go`、`projects.go`、`rudy_workspace.go` |
 | 05 | [消費端治理規格](../consumer-governance/spec.md)的需求表、介面設計「刪除清單」消費端治理列 | `projects.go`、`key_*.go`、`auth.go`、`governance_settings.go`、`rate_limit.go` |
-| 06 | 介面設計「消費端」、`contracts/workbench-dispatch-v1.md`、`contracts/a2a.md` | `tasks.go`、`workbench_dispatch*.go`、`a2a_*.go`、`workflows.go`、`resources.go` |
+| 06 | [消費端授權](../../../contracts/agent-consumers.md)、[A2A 與 MCP](../../../contracts/a2a.md) | `protocol_service.go`、`workbench_dispatch*.go`、`workflows.go` |
 | 07 | 介面設計「路由」Provider 列、規格 D8、`contracts/workbench-providers-v1.md` | `models.go`、`model_prices.go`、`workbench_providers.go`、`costs.go` |
 | 08 | 介面設計「路由」Agent 與發布列、`contracts/project-workbench-publication.md` | `workspace_agents.go`、`workbench_publications.go`、`evaluation.go`、`releases.go` |
 | 09 | `contracts/agent-resource-policy.md`、`contracts/agent-resource-runtime-v2.md` | `agent_resource_policy*.go`、`agent_resources_resolution.go` |

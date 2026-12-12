@@ -4,7 +4,7 @@
 
 | 資料類別 | 主庫現況 | 起算與清理條件 | 匯出與讀取 | 保存期間 |
 | --- | --- | --- | --- | --- |
-| 任務內容與引用 | `gateway_tasks` 的 `input`、`resume_input`、`background`、`agent_snapshot`、`result_ref`、`prior_result_ref` 及 A2A context。`gateway_attempts.finish_response` 也可能含結果引用。 | 任務終態且已回收後起算。進行中、等待補件及仍可重送的任務保留必要內容。到期時一併清除含相同資料的重送快取，保留仍需使用的版本、費率和中繼資料。領域結果由宿主管理。 | 任務內容限執行所需路徑。結果引用由原使用者按消費端契約取得。稽核及對外遙測只讀中繼資料。 | 任務內容、結果引用及重送窗口均待簽認 |
+| 任務內容與引用 | `gateway_tasks` 的 `input`、`resume_input`、`background`、`agent_snapshot`、`result_ref`、`prior_result_ref` 及 A2A context。`gateway_attempts.finish_response` 也可能含結果引用。 | 任務終態且已回收後起算。進行中、等待補件及仍可重送的任務保留必要內容。到期時一併清除含相同資料的重送快取，保留仍需使用的版本、費率和中繼資料。領域結果由宿主管理。 | 任務內容限執行所需路徑。內部引用不對外提供。依主體與別名授權交付成果，清理時涵蓋[成果分段及物件](../../../db/migrations/V13__task_artifacts.sql)。稽核及對外遙測只讀中繼資料。 | 任務內容、結果引用及重送窗口均待簽認 |
 | 任務與租約中繼資料、冪等紀錄 | `gateway_tasks`、`gateway_attempts`、`gateway_resumes`、`gateway_claim_requests`、`gateway_resource_leases`、`gateway_tool_grants` | 以任務終態或租約回收為起點。未回收、重送窗口內、仍有 FK 引用或待對帳的紀錄保留。請求雜湊與重送回應須一起檢查。 | 值班及授權管理者可讀範圍內狀態與原因。冪等鍵、摘要雜湊及租約授權資料留在主庫。 | 中繼資料及重送窗口待簽認 |
 | 模型回應與收據 | `gateway_model_calls` 的 `response`、`request_hash` 及狀態 | 區分回應快取與收據。回應保留至允許的重送窗口。`pending`、`reserved` 或尚待對帳的 `unknown` 收據保留至處置完成，再按收據期限清理。 | 值班調查可依 attempt 與 request ID 查路由及狀態。回應與雜湊留在受控執行路徑。 | 模型回應、收據與對帳窗口待簽認 |
 | 成功任務費率與結算 | `gateway_task_charges` 以 `task_id` 唯一記帳，費率來自任務快照 | 以 `charged_at` 起算。先保留可對帳的 task ID、費率、幣別及版本，再清理可移除的任務內容。有結算 FK 時保留必要的任務紀錄。 | 授權的帳務讀取依 Project 及幣別查詢結算資料，事件只包含需要的關聯 ID。 | 帳務及對帳期間待簽認 |

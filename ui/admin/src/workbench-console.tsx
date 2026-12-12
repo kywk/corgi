@@ -242,7 +242,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
       canConfigureGateway={globalAdministrator || workbenchAction(session, 'provider.settings.write')}
       canCreateWorkspace={globalAdministrator || workbenchAction(session, 'workspace.write')}
       workspaces={session.workspaces} />;
-    case 'providers': return <ProvidersPage request={request} id={route.id} detail={route.detail} scope={scope}
+    case 'providers': return <ProvidersPage client={client} session={session} id={route.id} detail={route.detail} scope={scope}
       creating={route.query.has('create')}
       canReadCatalog={globalAdministrator || anyWorkbenchAction(session, 'provider.read')}
       canConfigure={globalAdministrator || workbenchAction(session, 'provider.settings.write')}
@@ -306,7 +306,7 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
     ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
   const lifecycleRead = canReadAgentLifecycle(session);
   if ((mode.data !== false || route.id || lifecycleRead) && resources.governance && resources.companyAgents) {
-    return <GovernedCatalog catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
+    return <GovernedCatalog client={client} catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
       session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}

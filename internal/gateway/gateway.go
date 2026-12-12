@@ -276,6 +276,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.startKeyHandoverSweep(runCtx)
 	g.startKeyReviews(runCtx)
 	g.startArtifactSweep(runCtx)
+	g.startRemoteSync(runCtx)
 	g.startProtocolWorkers(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())

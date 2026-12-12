@@ -11,7 +11,7 @@
 | 03 | `admin_authorization.go`、`workbench_authorization.go`、`auth.go`（身分與角色）、`workbench_session.go`、`http.go`（角色指派路由） | 範圍解析 |
 | 04 | `workbench_scope.go`（刪除）、`workbench_backfill.go`、`workbench_reconciliation.go`、`cmd/workbench-backfill`、新增 `scopes.go`（Workspace／Project API 與範圍解析）、`projects.go` 的範圍 CRUD 部分 | Key 與治理邏輯 |
 | 05 | `projects.go`（Key、政策、限制）、`key_*.go`、`governance_settings.go`、`rate_limit.go`、`cmd/consumer-key-*`（刪除） | 送件與任務可見範圍 |
-| 06 | `tasks.go`、`a2a*.go`、`workflows.go`、`workflow_views.go`、`resources.go`、`tool_grants*.go`、`workbench_dispatch*.go` | Key 核發與治理 |
+| 06 | [協議服務](../../../internal/gateway/protocol_service.go)、流程、資源租約、工具授權與調度 | Key 核發與治理 |
 | 07 | `models.go`、`model_*.go`、`workbench_providers.go`、`costs.go`、`nodes.go` 中的模型判斷 | 節點 session |
 | 08 | `workspace_agents.go`、`company_agents.go`、`workbench_publication*.go`、`evaluation*.go`、`releases.go` | 資源政策解析 |
 | 09 | `agent_resource*.go`、`agent_resources*.go`、Gateway 節點下發與 runtime assignment 中的資源專用分支、`contracts/agent-resource*.md` | 發布流程 |
@@ -43,7 +43,6 @@
 | `op.pathProject(action string) (Project, error)` | 同上，範圍取自路由路徑值 `workspace_id`、`project_id`；並填入稽核事件的範圍。 |
 | `op.requireExistingScope(Scope) error`、`op.resolveScope(workbenchScope)` | 只確認範圍存在。 |
 | `op.visibleWorkspaces(action)`、`op.scopeFilterSQL(action, column, &args)` | 清單依動作過濾 Workspace。 |
-| `workbenchConsumerScope(WorkbenchConsumerIdentity)` | 暫存：以 Key 驗證消費端範圍。05、06 改為 Key 自帶的 `(workspace_id, project_id)` 後刪除。 |
 
 所有業務表的 `workspace_id`、`project_id` 欄位一律是 Workspace 與 Project 本身；Go 的 `Scope{ProjectID, WorkspaceID}` 與 `workbenchScope` 同義。新路由以 `g.route(pattern, adminSession, action, handler)` 註冊並在 handler 內呼叫上列入口授權。
 

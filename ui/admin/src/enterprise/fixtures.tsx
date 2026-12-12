@@ -101,7 +101,6 @@ const failureTask: GatewayTask = {
 
 const seededTasks: GatewayTask[] = [
   failureTask,
-  ...singleTrackScope.tasks.map(item => ({ ...item, status: item.status as GatewayTask['status'] })),
   ...versions.release_flow.tasks.map(item => ({
     task_id: item.task_id,
     project_id: item.scope.project_id,

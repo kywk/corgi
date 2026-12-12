@@ -15227,6 +15227,61 @@
           "required": true
         }
       ],
+      "get": {
+        "tags": [
+          "Agent Gateway"
+        ],
+        "summary": "查詢 Workspace 的遠端 Agent 授權",
+        "operationId": "getRemoteAgentGrant",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "限具該 Workspace provider.grant.write 權限的具名管理者。尚未授權的遠端 Agent 回傳 enabled=false、revision=0，撤權後保留版號。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "workspace_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "agent_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "$ref": "#/components/schemas/NonNegativeInteger"
+                    }
+                  },
+                  "required": [
+                    "workspace_id",
+                    "agent_id",
+                    "enabled",
+                    "revision"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
       "put": {
         "tags": [
           "Agent Gateway"
