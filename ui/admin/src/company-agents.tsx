@@ -1,3 +1,4 @@
+import { RemoteCatalogPanel, RemoteDetail } from './remote-agent';
 import { ListSearch } from './list-search';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -67,6 +68,7 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
     {!selectedId ? <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
       actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} /> : null}
     {!selectedId ? summary : null}
+    {!selectedId ? <RemoteCatalogPanel client={client} onChanged={resource.reload} /> : null}
     {needsCheck && !editor ? <ReadFeedback resource={mode} label="Agent 發布治理設定" /> : null}
     {needsCheck && mode.error ? <Button onClick={() => setEditor(undefined)}>取消操作</Button> : null}
     {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
@@ -101,7 +103,8 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
     </Panel> : null}
     {message ? <p className="admin-success" role="status">{message}</p> : null}
     <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selectedAgent?.name}
-      detail={selectedAgent ? <>
+      detail={selectedAgent?.kind === 'remote' ? <RemoteDetail key={selectedAgent.id} id={selectedAgent.id}
+        client={client} onChanged={resource.reload} /> : selectedAgent ? <>
         <CompanyAgentSummary agent={selectedAgent} action={<>
           <Button disabled={locked} onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>
           {showTaskHistory ? <a href={agentTaskHistoryHref(selectedAgent.id)}>查看任務快照</a> : null}
@@ -122,17 +125,20 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
           {visible.length ? <DataTable caption="公司 Agent 目錄">
             <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
             <tbody>{visible.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
-              <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink></th>
-              <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]} · <code>{agent.provider_id}／{agent.model_id}</code></span></td>
-              <td>{formatAgentPrice(agent.pricing)}{agent.pricing.kind === 'fixed' ? <span className="admin-subline">
+              <th scope="row"><AgentSelectionLink remote={agent.kind === 'remote'} id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink></th>
+              <td><code>{agent.capability}</code><span className="admin-subline">{agent.kind === 'remote' ? '遠端 A2A'
+                : <>{modelRoutes[agent.model_route]} · <code>{agent.provider_id}／{agent.model_id}</code></>}</span></td>
+              <td>{agent.pricing ? formatAgentPrice(agent.pricing) : '未提供'}{agent.pricing?.kind === 'fixed' ? <span className="admin-subline">
                 {agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} 最小單位／成功任務
               </span> : null}</td>
               <td><CompanyAgentStatus enabled={agent.enabled} /></td>
               <td><div className="ag-actions">
+                {agent.kind === 'remote' ? <a href={adminHref('company-agents', { query: { agent_id: agent.id } })}>同步與覆核</a> : <>
                 {checkRelease && agent.revision != null ? <a href={adminHref('company-agents', { id: agent.id })}>查看版本</a> : null}
                 <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
                 <Button compact variant="danger-outline" disabled={locked} aria-label={`刪除公司 Agent ${agent.id}`}
                   onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
+                </>}
               </div></td>
             </tr>)}</tbody>
           </DataTable> : resource.data.length ? <EmptyState heading="h3" title="找不到符合的 Agent"
@@ -143,6 +149,8 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
 }
 
 export function CompanyAgentRuntimeSettings({ agent, showSkills = true }: { agent: CompanyAgent; showSkills?: boolean }) {
+  if (agent.kind === 'remote') return <p>遠端 A2A · 能力 <code>{agent.capability}</code>
+    {agent.pricing ? ' · ' + formatAgentPrice(agent.pricing) : null}</p>;
   return <div className="agent-inspector-settings">
     <dl className="enterprise-values">
       <div><dt>能力</dt><dd><code>{agent.capability}</code></dd></div>
@@ -186,17 +194,18 @@ export function CompanyAgentForm({ request, agent, onSave, onCancel, release }: 
   release?: { reason?: string; editLifecycle?: boolean };
 }) {
   const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'gateway');
-  const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
-  const [currency, setCurrency] = useState(agent?.pricing.currency ?? '');
+  const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing?.kind ?? 'free');
+  const [currency, setCurrency] = useState(agent?.pricing?.currency ?? '');
   const [resources, setResources] = useState(agent?.agent_resources ?? emptyCatalogResources);
   const includeResources = Boolean(agent?.agent_resources || Object.values(resources).some(items => items.length));
   const managed = route === 'gateway' || route === 'node_direct';
   const fixed = priceKind === 'fixed';
-  const initialPrice = agent?.pricing.kind === 'fixed' ? agent.pricing : undefined;
+  const initialPrice = agent?.pricing?.kind === 'fixed' ? agent.pricing : undefined;
   const digits = /^[A-Z]{3}$/.test(currency) ? currencyFractionDigits(currency) : undefined;
   const amountPattern = digits === undefined ? '[0-9]+(\\.[0-9]+)?'
     : digits ? `[0-9]+(\\.[0-9]{1,${digits}})?` : '[0-9]+';
 
+  if (agent?.kind === 'remote') return <p>遠端 Agent 請由遠端目錄同步與覆核。</p>;
   return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit={release ? '儲存草稿' : '儲存公司 Agent'}
     className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
       name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),

@@ -363,7 +363,7 @@ func (f fixture) seedWorkflow(scope Scope, name string) workflowRun {
 	releaseExec(f.t, db, `UPDATE gateway_tasks SET status='waiting_input',reason_code='workflow_managed' WHERE id=$1`, parent)
 	releaseExec(f.t, db, `INSERT INTO gateway_workflow_runs
  (id,project_id,workspace_id,user_id,parent_task_id,workflow_id,workflow_version,approver_id,
- approval_deadline,model_request_limit,start_key,start_hash,key_lineage_id,created_at,updated_at)
+ approval_deadline,model_request_limit,start_key,start_hash,consumer_id,created_at,updated_at)
  SELECT $1,project_id,workspace_id,user_id,id,'document-handoff',7,'manager',
  created_at+interval '1 hour',3,idempotency_key,request_hash,key_lineage_id,created_at,created_at
  FROM gateway_tasks WHERE id=$2`, name, parent)

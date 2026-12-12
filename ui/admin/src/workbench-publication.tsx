@@ -19,6 +19,7 @@ import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { isSuperadmin, workbenchAction } from './workbench-auth';
 import type { EffectiveResources, PublicationCheck, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
 import { providerAPI, publicationAPI } from './workbench-api';
+import { ContractDetail, PublicationDirectory } from './publication-directory';
 import { emptyPublication, PublicationEditor } from './workbench-publication-editor';
 import { canReadRehearsals } from './workbench-access';
 import { rehearsalHref } from './workbench-rehearsal';
@@ -71,8 +72,12 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
   const openedDraft = draftId && canRelease ? draftId : '';
   const openedRevision = !openedDraft && /^[1-9]\d*$/.test(revisionParam) ? revisionParam : '';
   const validPage = (!draftId && !revisionParam) || Boolean(openedDraft || openedRevision);
-  const latest = useAdminRead(useCallback(signal => api.versions(target, signal, { limit: 1 }), [api, target]), undefined, validPage);
-  const current = latest.data?.revisions[0];
+  const latest = useAdminRead(useCallback(async signal => {
+    // The first release has no current endpoint yet. Avoid triggering the global 404 access handler.
+    const page = await api.versions(target, signal, { limit: 1 });
+    return { current: page.revisions.length ? await api.current(target, signal) : undefined };
+  }, [api, target]), undefined, validPage);
+  const current = latest.data?.current;
   const versionLoading = !latest.data || latest.loading || Boolean(latest.error);
   if (!validPage) return <Notice message="找不到這個發布頁面。" />;
 
@@ -89,7 +94,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
         latest.reload();
         window.location.hash = revisionHref(revision);
       }} /> : null}
-    {openedRevision && latest.data && !latest.error ? <PublicationRevision key={openedRevision} api={api} target={target} revision={Number(openedRevision)}
+    {openedRevision && latest.data && !latest.error ? <PublicationRevision key={openedRevision} api={api} target={target} revision={Number(openedRevision)} current={versionLoading ? undefined : current}
       currentRevision={current?.revision ?? 0} canEdit={canEdit} onRestore={draft => { window.location.hash = draftHref(draft.draft_id); }} /> : null}
     {!openedDraft && !openedRevision ? <>
       {route.query.has('create') && canEdit && latest.data ? <NewPublicationDraft request={request} scope={scope} api={api} target={target} current={current}
@@ -102,6 +107,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
         {current?.settings ? <>
           <p>發布版本 <a href={revisionHref(current.revision)}>v{current.revision}</a>
             {current.published_at ? <> · <DateTime value={current.published_at} /></> : null}</p>
+          {!versionLoading && <PublicationDirectory key={current.revision} settings={current.settings} publications={current.publications} />}
           <PublicationTargets settings={current.settings} />
           {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} scope={scope} revision={current} canEvaluate={canEvaluate} /> : null}
         </> : <EmptyState title={current ? '目前版本未提供發布設定' : '尚無已發布版本'} heading="h3" />}
@@ -301,7 +307,8 @@ function PublicationDraft({ request, id, api, target, scope, current, canEdit, v
   </Panel>;
 }
 
-function PublicationRevision({ api, target, revision, currentRevision, canEdit, onRestore }: {
+function PublicationRevision({ api, target, revision, currentRevision, current, canEdit, onRestore }: {
+  current?: Awaited<ReturnType<PublicationAPI['current']>>;
   api: PublicationAPI; target: ReleaseTarget; revision: number; currentRevision: number;
   canEdit: boolean; onRestore: (draft: Draft) => void;
 }) {
@@ -312,6 +319,7 @@ function PublicationRevision({ api, target, revision, currentRevision, canEdit, 
     <ReadFeedback resource={result} label="發布版本" />
     {value && !result.error ? <>
       <p>發布者 <code>{value.published_by}</code>{value.published_at ? <> · <DateTime value={value.published_at} /></> : null}</p>
+      {current?.revision === revision && current.settings && <PublicationDirectory settings={current.settings} publications={current.publications} />}
       {value.settings ? <PublicationTargets settings={value.settings} /> : null}
       {value.preflight ? <Preflight preview={value.preflight} /> : null}
       {value.review ? <p>覆核者 <code>{value.review.actor_id}</code> · <DateTime value={value.review.at} /></p> : null}
@@ -333,6 +341,16 @@ function publicationCaseRefs(settings?: PublicationSettings | null, check?: Publ
   return mounts.flatMap(item => [item?.resources?.harness, ...(item?.resources?.skills ?? [])].flatMap(mount => mount?.ref ?? []));
 }
 
+function publicationReason(code: string) {
+  switch (code) {
+    case 'publication_binding_conflict': return '別名、工具名稱或契約版本衝突';
+    case 'publication_member_unavailable': return '請檢查成員授權、固定版本與上游核准狀態';
+    case 'contract_incompatible': return '成員無法履行對外契約';
+    case 'remote_resource_mount': return '遠端路徑不可掛載本機資源';
+    default: return releaseReadinessLabel(code);
+  }
+}
+
 function Preflight({ preview, scope, settings }: {
   preview: ReleasePreflight; scope?: Required<AdminScope>; settings?: PublicationSettings | null;
 }) {
@@ -348,7 +366,7 @@ function Preflight({ preview, scope, settings }: {
         <td>{isPlatformCaseProblem(check.reason_code) ? <>
           <p>{resourceProblemText({ code: check.reason_code, field: check.field })}</p>
           {scope ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(settings, check)} problem={check} /> : null}
-        </> : <>{releaseReadinessLabel(check.reason_code)}{check.field ? <code className="admin-subline">{check.field}</code> : null}</>}</td>
+        </> : <>{publicationReason(check.reason_code)}{check.field ? <code className="admin-subline">{check.field}</code> : null}</>}</td>
       </tr>)}</tbody>
     </DataTable> : null}
     {preview.changes?.length ? <details className="admin-details"><summary>查看 {preview.changes.length} 項設定差異</summary>
@@ -367,21 +385,25 @@ function PublicationTargets({ settings }: { settings: PublicationSettings }) {
   const groups = Object.entries(settings.groups);
   const agents = Object.entries(settings.agents);
   return groups.length || agents.length ? <div className="ag-stack">
+    {settings.aliases?.map(item => <ContractDetail key={item.alias} contract={item.contract}
+      title={`${item.target.type} ${item.target.id} · 別名 ${item.alias} · 工具 ${item.tool_name}`} />)}
     {groups.length ? <DataTable caption="發布 Group">
       <thead><tr><th scope="col">Group</th><th scope="col">調用狀態</th><th scope="col">策略</th><th scope="col">成員順序</th></tr></thead>
       <tbody>{groups.map(([id, group]) => <tr key={id}>
         <th scope="row"><code>{id}</code><MountSummary mounts={group.resources} /></th>
         <td><StatusBadge tone={group.disabled ? 'neutral' : 'active'}>{group.disabled ? '已停用' : '啟用中'}</StatusBadge></td>
-        <td>{group.strategy === 'ordered' ? '依序備援' : '輪流分流'}</td>
+        <td>{group.strategy === 'ordered' ? '依序備援' : '輪流分流'}
+          {!!settings.aliases?.length && <small className="admin-subline">{group.allow_failover ? '允許改派' : '不改派'}</small>}</td>
         <td><ol className="workbench-members">{group.agent_ids.map(agent => <li key={agent}><code>{agent}</code></li>)}</ol></td>
       </tr>)}</tbody>
     </DataTable> : null}
     {agents.length ? <DataTable caption="發布 Agent">
-      <thead><tr><th scope="col">Agent</th><th scope="col">發布入口</th><th scope="col">公司／分配版本</th></tr></thead>
+      <thead><tr><th scope="col">Agent</th><th scope="col">發布入口</th><th scope="col">來源／分配版本</th></tr></thead>
       <tbody>{agents.map(([id, pin]) => <tr key={id}>
         <th scope="row"><code>{id}</code><MountSummary mounts={pin.resources} /></th>
         <td>{settings.direct_agent_ids.includes(id) ? '允許直呼' : '經 Group'}</td>
-        <td>v{pin.company_revision}／v{pin.assignment_revision}</td>
+        <td>{pin.remote_revision ? '遠端' : '公司'} v{pin.remote_revision ?? pin.company_revision}／v{pin.assignment_revision}
+          {pin.contract && <ContractDetail title="成員契約" contract={pin.contract} />}</td>
       </tr>)}</tbody>
     </DataTable> : null}
   </div> : <p>目前沒有對外發布目標。</p>;
@@ -406,10 +428,14 @@ function EffectiveResourceLookup({ api, target, scope, revision, canEvaluate }: 
     ...Object.entries(settings.groups).filter(([, group]) => !group.disabled)
       .map(([id, group]) => ({ target: { type: 'group' as const, id }, members: group.agent_ids })),
   ];
+  for (const choice of choices) {
+    choice.members = choice.members.filter(id => !settings.agents[id]?.remote_revision);
+  }
+  const managed = choices.filter(choice => choice.members.length);
   const [selection, setSelection] = useState(0);
   const [agent, setAgent] = useState('');
   const [result, setResult] = useState<EffectiveResources>();
-  const choice = choices[selection] ?? choices[0];
+  const choice = managed[selection] ?? managed[0];
   if (!choice) return null;
   const member = choice.members.includes(agent) ? agent : choice.members[0];
   return <div className="ag-stack">
@@ -419,14 +445,14 @@ function EffectiveResourceLookup({ api, target, scope, revision, canEvaluate }: 
       setResult(resolved);
     }}>
       <div className="admin-filter-bar">
-        <Field label="發布目標" required>{control => <select {...control} value={selection} onChange={event => {
+        <Field label="發布目標" required>{control => <select {...control} className="ag-input admin-native-select" value={selection} onChange={event => {
           setSelection(Number(event.currentTarget.value));
           setResult(undefined);
         }}>
-          {choices.map(({ target: item }, index) => <option key={`${item.type}/${item.id}`} value={index}>
+          {managed.map(({ target: item }, index) => <option key={`${item.type}/${item.id}`} value={index}>
             {item.type === 'group' ? 'Group' : 'Agent'} · {item.id}</option>)}
         </select>}</Field>
-        <Field label="路徑上的 Agent" required>{control => <select {...control} name="agent" value={member} onChange={event => {
+        <Field label="路徑上的 Agent" required>{control => <select {...control} className="ag-input admin-native-select" name="agent" value={member} onChange={event => {
           setAgent(event.currentTarget.value);
           setResult(undefined);
         }}>

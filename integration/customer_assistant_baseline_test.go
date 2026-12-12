@@ -78,6 +78,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	sandboxHost := fixtureResourceHost(policyholder, customerAssistantSandbox, "gateway")
 	sandboxHost.RuntimeCapabilities = append(sandboxHost.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
 	h := newHarness(t, nil, host, sandboxHost)
+	policyholder.admin = h.admin
 	h.createWorkspace(t, sampleWorkspace)
 	harnessText := string(customerAssistantFile(t, "platform-harness.txt"))
 	skillText := string(customerAssistantFile(t, "policyholder-skill.txt"))
@@ -126,7 +127,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	var skill agentresources.Ref
 	var taskID string
 	for _, override := range policy.ProjectOverrides {
-		p := project{workspace: override.WorkspaceID, id: override.ProjectID, pool: pool}
+		p := project{workspace: override.WorkspaceID, id: override.ProjectID, pool: pool, admin: h.admin}
 		projectURL := projectPath(p.workspace, p.id)
 		path := projectURL + "/agents/" + company.ID
 		h.admin.want(t, 200, "PUT", path, assignmentBody)
@@ -173,15 +174,13 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 				t.Fatalf("expected the Project domain Skill: %+v", entries)
 			}
 		}
-		revision := h.publish(t, p, company.ID)
+		revision := publishCustomerTargets(t, h, p, company.ID, "")
 		p.consumer = h.projectKey(t, p)
 		p.requireAgentTarget(t, revision, company.ID)
 		if p.id == policyholderID {
 			policyholder = p
-			taskID = readJSON[task](t, p.consumer.want(t, 202, "POST", "/v1/tasks", object{
-				"target": object{"type": "agent", "id": company.ID}, "idempotency_key": "support-example",
-				"input": object{"text": customerAssistantQuestion, "feature_candidates": []string{"policy-documents"}},
-			})).ID
+			taskID = readJSON[struct{ Task a2aTask }](t, p.consumer.want(t, 200, "POST", p.httpPath(company.ID)+"/message:send",
+				message("support-example", object{"text": customerAssistantQuestion, "feature_candidates": []string{"policy-documents"}}))).Task.ID
 		}
 	}
 	if taskID == "" {
@@ -204,8 +203,8 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	layers := work.PolicyResources.InstructionLayers
 	expect(t, "Harness loaded by worker", layers[0].Entries[0].TextBody, harnessText)
 	expect(t, "Skill loaded by worker", layers[1].Entries[0].TextBody, skillText)
-	finishFixtureTask(t, node, nodeID, work, "succeeded")
-	expect(t, "task result", policyholder.task(t, taskID).Status, "succeeded")
+	finishCustomerAttempt(t, node, nodeID, work, customerAnswer)
+	policyholder.checkState(t, company.ID, taskID, "TASK_STATE_COMPLETED")
 }
 
 func assertCustomerAssistantSuite(t *testing.T, check gateway.AgentResourcePreflight, policy gateway.AgentResourcePolicy, harness agentresources.Ref, required bool) {
@@ -420,7 +419,7 @@ func customerAssistantModel(t *testing.T, harnessText, skillText string) http.Ha
 			return
 		}
 		system, input := req.Messages[0].Content, req.Messages[1].Content
-		answer := `{"scope":"in","reply_text":"前往首頁的文件匣查看保單文件。","links":[{"feature_id":"policy-documents","params_from":"none"}],"cards":[],"handoff":"none"}`
+		answer := customerAnswer
 		if strings.Contains(system, "platform_required:") {
 			if !strings.Contains(system, string(encodedHarness)) || !strings.Contains(input, `"standard_resources"`) {
 				t.Error("expected the pinned platform Harness above the candidate Skill")

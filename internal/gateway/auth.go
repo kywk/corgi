@@ -79,7 +79,7 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || strings.ContainsAny(token, " \t") {
 			return principal{}, errUnauthenticated
 		}
-		if gate == gateConsumer {
+		if gate == gateConsumer || validProjectKeyV2(token) {
 			if len(r.Header.Values("Authorization")) != 1 {
 				return principal{}, errUnauthenticated
 			}

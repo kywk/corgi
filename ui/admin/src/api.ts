@@ -116,6 +116,7 @@ export interface AgentLifecycleSettings {
 export type CompanyReleaseSettings = CompanyAgentSettings & { lifecycle?: Partial<AgentLifecycleSettings> };
 
 export interface CompanyAgent extends CompanyAgentSettings {
+  kind?: 'managed' | 'remote';
   id: string;
   revision?: number;
   lifecycle_supported?: boolean;
@@ -135,6 +136,9 @@ export interface WorkspaceAssignmentSettings {
 }
 
 export interface WorkspaceAgentAssignment extends WorkspaceAssignmentSettings {
+  kind?: 'managed' | 'remote';
+  remote_revision?: number;
+  grant_enabled?: boolean;
   project_id: string;
   workspace_id: string;
   agent_id: string;

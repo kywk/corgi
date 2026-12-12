@@ -260,6 +260,18 @@ func (f fixture) node(id, mode string, workspaces ...string) string {
 	return value
 }
 
+// The operator view must not disclose the worker result. Verify persistence separately.
+func (f fixture) checkStoredResult(id, expected string) {
+	f.t.Helper()
+	if task := f.adminTask(id); task.Status != "succeeded" || task.ResultRef != "" {
+		f.t.Fatalf("unexpected administrative view: %s", task.Status)
+	}
+	var ref string
+	if err := f.app.db.QueryRow("SELECT result_ref FROM gateway_tasks WHERE id=$1", id).Scan(&ref); err != nil || ref != expected {
+		f.t.Fatalf("unexpected stored task result: %v", err)
+	}
+}
+
 func (f fixture) adminTask(id string) Task {
 	f.t.Helper()
 	return unpack[Task](f.t, f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil))
@@ -635,9 +647,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	// A reopened Gateway reads the persisted result and settled reservations.
 	restarted := f
 	restarted.base = restarted.start()
-	if task := restarted.adminTask(next); task.Status != "succeeded" || task.ResultRef != "ref:done" {
-		t.Fatalf("Gateway reopen lost history: %+v", task)
-	}
+	restarted.checkStoredResult(next, "ref:done")
 	project = unpack[Project](t, restarted.want(200, "GET", projectPath, testAdmin, "", nil))
 	if project.ModelRequestsUsed != 2 || project.ModelRequestsReserved != 0 {
 		t.Fatalf("expired attempt reservation was not settled: %+v", project)

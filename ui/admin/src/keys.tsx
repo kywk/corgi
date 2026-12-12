@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agen
 import type { AdminClient, AdminScope, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project } from './api';
 import { AdminForm, DateTime, field, identifier, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
+import { ConsumerGrants, useConsumerGrants } from './consumer-grants';
 import { canReadGovernanceSettings } from './workbench-access';
 import { KeyCostAlertDialog } from './key-cost-alerts';
 import { isPendingKeyHandover, KeyHandoverDialog } from './key-handover';
@@ -41,6 +42,7 @@ export function ProjectKeys({ client, project, session }: {
   const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget ||
     limitTarget || handoverTarget || resource.loading || resource.error);
   const canIssue = workbenchAction(session, 'key.issue', scope);
+  const grants = useConsumerGrants(client.request, scope, canIssue);
   const canWriteBudget = workbenchAction(session, 'budget.write', scope);
   const canReadIdlePolicy = canReadGovernanceSettings(session);
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
@@ -67,13 +69,17 @@ export function ProjectKeys({ client, project, session }: {
     else heading.current?.focus();
   }, [locked]);
 
-  return <Panel title="API Keys" headingRef={heading} flush actions={archived || !canIssue ? undefined : <div className="ag-actions">
+  return <>
+    {canIssue && <ConsumerGrants key={JSON.stringify([workspaceId, projectId])} request={client.request}
+      scope={scope} resource={grants} keys={keys} archived={archived}
+      canReadPublication={workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'release.publish', scope)} />}
+    <Panel title="API Keys" headingRef={heading} flush actions={archived || !canIssue ? undefined : <div className="ag-actions">
     <a className="button compact" href={keyRequestsHref(scope, 'new')}>申請正式環境 Key</a>
     <Button compact variant="primary" disabled={locked}
       onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>
   </div>}>
     <div className="ag-panel-body ag-stack">
-      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
+      <p className="ag-hint">Project Key 僅供後端使用。新譜系預設開放本專案全部目標與五項動作，可在消費端授權中限縮。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {keys?.length ? <search className="admin-pool-lookup admin-key-filters">
         <Field label="生命週期">{control => <select {...control} name="lifecycle" ref={lifecycleSelect}
@@ -97,6 +103,7 @@ export function ProjectKeys({ client, project, session }: {
       {issuing ? <IssueKeyForm scope={scope} onCancel={() => setIssuing(false)} onSave={async values => {
         setIssued(await client.issueKey(workspaceId, projectId, values));
         setIssuing(false);
+        grants.reload();
         resource.reload();
       }} /> : null}
       {editTarget ? <EditKeyMetadataForm key={editTarget.id} entry={editTarget}
@@ -254,7 +261,8 @@ export function ProjectKeys({ client, project, session }: {
         lifecycleSelect.current?.focus();
       }}>清除篩選</Button>
     </div> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
-  </Panel>;
+  </Panel>
+  </>;
 }
 
 function KeyRotationDialog({ target, onRotate, onRotated, onDismiss }: {

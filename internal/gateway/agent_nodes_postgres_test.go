@@ -288,7 +288,5 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("reclaim did not release the external node seat: %+v", next)
 	}
 	f.finish(200, "external", nodeToken, next, "succeeded", "ref:done")
-	if task := f.adminTask(nextID); task.ResultRef != "ref:done" {
-		t.Fatalf("owner could not retrieve external result: %+v", task)
-	}
+	f.checkStoredResult(nextID, "ref:done")
 }

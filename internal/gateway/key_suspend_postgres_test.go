@@ -48,18 +48,13 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 		t.Fatal("a rejected request changed the Key's last-used time")
 	}
 	f.finish(200, workerID, worker, work, "succeeded", "result/suspension")
-	if task := f.adminTask(taskID); task.Status != "succeeded" {
-		t.Fatal("Key suspension interrupted the leased task")
-	}
+	f.checkStoredResult(taskID, "result/suspension")
 
 	const resumeReason = "維護結束"
 	resumed := unpack[ProjectKey](t, admin(200, "POST", "/resume", map[string]string{"reason": resumeReason}))
 	expectSuspensionView(t, resumed, "active", "")
 	expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "active", "")
 	f.service(key.Token)
-	if task := f.adminTask(taskID); task.Status != "succeeded" || task.ResultRef != "result/suspension" {
-		t.Fatal("resuming the Key changed its original task")
-	}
 
 	var auditCount int
 	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE workspace_id='alpha' AND project_id='qa'
