@@ -1,5 +1,7 @@
 # Corgi
 
+企業級 Agent Gateway 目標架構（規劃中）：[需求與文件索引](docs/requirements/agent-gateway/spec.md) · [架構流程圖](docs/requirements/agent-gateway/architecture.md) · [Web 後端串接設計](docs/requirements/agent-gateway/downstream.md) · [分批交付](docs/requirements/agent-gateway/plan.md) · [開工說明](docs/requirements/agent-gateway/kickoff.md)。
+
 新版企業工作台開發入口：[產品](PRODUCT.md) · [規格與既有功能對接](SPEC.md) · [設計](DESIGN.md) · [分工與驗收](docs/requirements/project-workbench/tasks.md)。
 
 維運工作台改版：[操作規格](docs/requirements/operations-workbench/spec.md) · [分批交付](docs/requirements/operations-workbench/plan.md) · [開工與派工](docs/requirements/operations-workbench/kickoff.md)。

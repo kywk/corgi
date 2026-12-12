@@ -25,6 +25,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 | 開始的工作 | 先讀 |
 | --- | --- |
+| 企業級 Agent Gateway 重構、上游登錄、Web 後端與 AI Agent 串接 | [目標規格](docs/requirements/agent-gateway/spec.md)、[開工說明](docs/requirements/agent-gateway/kickoff.md)、[分批任務](docs/requirements/agent-gateway/tasks.md)。以該規格決定重構方向，現行介面依實作與契約判定。 |
 | 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
 | 對接端點、憑證、角色或排程 | [HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)、[消費端串接指南](docs/guides/consumer-integration.md)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
