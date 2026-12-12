@@ -1,0 +1,69 @@
+.wd {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #193547;
+  font-variant-numeric: tabular-nums;
+}
+.wd fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.wd h3 { font-size: 16px; margin: 0 0 8px; }
+.wd p { margin: 8px 0; }
+.wd summary { cursor: pointer; padding: 12px 0; }
+.wd .button, .wd .ag-input {
+  min-height: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wd .ag-input { height: 44px; width: 100%; }
+.wd .button[aria-pressed="true"] { background: #305467; color: white; }
+.wd-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.wd-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.wd-editor { margin: 16px 0; }
+.wd-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 28%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 12px;
+}
+.wd-columns > * { min-width: 0; }
+.wd-palette { display: grid; gap: 8px; max-height: 44vh; overflow: auto; padding: 4px; }
+.wd-palette .button { cursor: grab; justify-content: flex-start; text-align: left; }
+.wd-canvas {
+  padding: 16px;
+  background: radial-gradient(#bccbd3 1px, transparent 1px) 0 0 / 16px 16px #f0f5f7;
+  border-radius: 10px;
+}
+.wd-node, .wd-actions, .wd-columns > section {
+  background: white;
+  border: 1px solid #bccbd3;
+  border-radius: 10px;
+  padding: 16px;
+}
+.wd-node .wd-fields, .wd-node .wd-row { margin-top: 12px; }
+.wd-node:focus { outline: 2px solid #12647c; }
+.wd-node code { color: #305467; font-weight: 400; }
+.wd-canvas .wd-node { max-width: 480px; margin: auto; border-left: 4px solid #12647c; }
+.wd-list .wd-node { border-radius: 0; padding: 12px; }
+.wd-link { text-align: center; padding: 4px; }
+.wd-link .button { background: white; }
+.wd-link[data-connected=false] .button { color: #97381d; border: 1px dashed currentColor; }
+.wd-link[data-over=true] { background: #ddf2f5; outline: 2px solid #12647c; }
+.wd-actions { position: sticky; bottom: 0; z-index: 1; max-height: 45dvh; overflow: auto; }
+.wd-actions .ag-changes { margin-bottom: 12px; }
+@container (max-width: 640px) {
+  .wd-columns { grid-template-columns: minmax(0, 1fr); }
+  .wd-canvas, .wd-node, .wd-actions, .wd-columns > section { padding: 8px; }
+  .wd-actions { max-height: 32dvh; }
+  .wd .ag-sort li { flex-wrap: wrap; }
+}
+@container (min-width: 641px) {
+  .wd-columns > section { position: sticky; top: 12px; }
+}
