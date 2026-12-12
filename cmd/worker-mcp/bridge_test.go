@@ -246,6 +246,16 @@ func testConfig(t *testing.T, f *fixture, useMCP bool) config {
 		project.ToolURLs = nil
 		project.MCP = &mcpConfig{Endpoint: "https://domain.test/mcp", ProjectKeyEnv: "PROJECT_KEY", TokenEnv: "MCP_TOKEN",
 			Tools: map[string]runtime.MCPToolBinding{wantTool: {Name: "domain.read_note", FunctionName: "read_note"}}}
+		defs, err := runtime.ReviewMCPTools(t.Context(), project.ProjectKey, runtime.MCPConfig{
+			Endpoint: project.MCP.Endpoint, Token: "MCP_TOKEN", Tools: project.MCP.Tools, HTTPClient: &http.Client{Transport: f},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := project.MCP.Tools[wantTool]
+		f.reviewedBinding = defs[wantTool].SHA256
+		binding.SHA256 = f.reviewedBinding
+		project.MCP.Tools[wantTool] = binding
 	}
 	cfg := config{
 		GatewayURL: "https://gateway.test/corgi/", NodeID: "node-test", Kind: "worker", ModelRoute: "external", Capacity: 1,
@@ -438,6 +448,7 @@ func (r testReply) wantCode(t *testing.T, code fault) {
 // fixture implements each deployment endpoint in process so the contract can be
 // tested in a sandbox without permission to bind a TCP listener.
 type fixture struct {
+	reviewedBinding                                                       string
 	t                                                                     *testing.T
 	mu                                                                    sync.Mutex
 	queued, assigned, draining, wrongIdentity, offline                    bool
@@ -514,8 +525,8 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		f.requireHeader(r, "X-Gateway-User-ID", "user-test")
 		var body map[string]json.RawMessage
 		f.decode(r, &body)
-		if string(body["arguments"]) != `{"n":9007199254740993,"note_id":"welcome"}` {
-			f.t.Errorf("changed arguments when consuming: %s", body["arguments"])
+		if string(body["binding_sha256"]) != `"`+f.reviewedBinding+`"` || string(body["arguments"]) != `{"n":9007199254740993,"note_id":"welcome"}` {
+			f.t.Errorf("unexpected grant consumption: %s", body)
 		}
 		return response(200, f.grant()), nil
 	}
@@ -750,14 +761,18 @@ func (f *fixture) finish(r *http.Request) (*http.Response, error) {
 func (f *fixture) mcp(r *http.Request) (*http.Response, error) {
 	f.requireHeader(r, "Authorization", "Bearer MCP_TOKEN")
 	f.requireHeader(r, "X-Gateway-User-ID", "")
-	f.requireHeader(r, "MCP-Protocol-Version", mcpCurrentVersion)
-	var request mcpRequest
+	f.requireHeader(r, "MCP-Protocol-Version", "2026-07-28")
+	var request struct {
+		ID     json.RawMessage
+		Method string
+		Params map[string]any
+	}
 	f.decode(r, &request)
 	f.requireHeader(r, "Mcp-Method", request.Method)
 	result := map[string]any{"resultType": "complete"}
 	switch request.Method {
 	case "server/discover":
-		result["supportedVersions"] = []string{mcpCurrentVersion}
+		result["supportedVersions"] = []string{"2026-07-28"}
 		result["capabilities"] = map[string]any{"tools": struct{}{}}
 	case "tools/list":
 		result["tools"] = json.RawMessage(`[{"name":"domain.read_note","description":"Read a note","inputSchema":{"type":"object","properties":{"note_id":{"type":"string","x-mcp-header":"Note-Id"}}}}]`)

@@ -14,6 +14,10 @@ import (
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
+const mcpLegacyVersion = "2025-11-25"
+
+var mcpLegacyVersions = []string{mcpLegacyVersion, "2025-06-18", "2025-03-26"}
+
 const (
 	checkInName         = "corgi_worker_check_in"
 	claimName           = "corgi_worker_claim"

@@ -10,27 +10,23 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"slices"
 	"strings"
-	"time"
+
+	"github.com/whippet/corgi/internal/connector/mcp"
 )
 
 const (
 	mcpCurrentVersion = "2026-07-28"
-	mcpLegacyVersion  = "2025-11-25"
 	mcpResponseLimit  = 1 << 20
 )
 
-var mcpLegacyVersions = []string{mcpLegacyVersion, "2025-06-18", "2025-03-26"}
-
-// The attempt uses this client serially, with a session ID only for legacy MCP.
+// Tool traffic uses the SDK. Only the Manager model extension uses rpc.
 type mcpSession struct {
-	server      *mcpServer
-	protocol    string
-	sessionID   string
-	requestID   int
-	toolHeaders map[string]mcpHeaderBindings
-	extensions  map[string]any
+	server     *mcpServer
+	tools      *mcp.Session
+	protocol   string
+	requestID  int
+	extensions map[string]any
 }
 
 type mcpRequest struct {
@@ -38,88 +34,6 @@ type mcpRequest struct {
 	ID      int            `json:"id,omitempty"`
 	Method  string         `json:"method"`
 	Params  map[string]any `json:"params,omitempty"`
-	headers http.Header
-}
-
-type mcpCapabilities struct {
-	Tools json.RawMessage `json:"tools"`
-}
-
-func (s *mcpSession) connect(ctx context.Context) error {
-	s.protocol = mcpCurrentVersion
-	var result struct {
-		Supported    []string        `json:"supportedVersions"`
-		Capabilities mcpCapabilities `json:"capabilities"`
-	}
-	err := s.rpc(ctx, mcpRequest{Method: "server/discover"}, &result)
-	if err == nil {
-		if !slices.Contains(result.Supported, s.protocol) || !jsonObject(result.Capabilities.Tools) {
-			return errors.New("MCP discovery did not advertise the current protocol and tools")
-		}
-		return nil
-	}
-	offer := mcpLegacyOffer(err)
-	if offer == "" {
-		return err
-	}
-	s.protocol = ""
-	return s.initialize(ctx, offer)
-}
-
-func mcpLegacyOffer(err error) string {
-	var status *mcpHTTPError
-	var fault *mcpRPCError
-	_ = errors.As(err, &status)
-	if errors.As(err, &fault) {
-		switch fault.code {
-		case -32020, -32021: // Header mismatch or a required client capability.
-			return ""
-		case -32022: // The server may explicitly advertise legacy revisions only.
-			var data struct {
-				Supported []string `json:"supported"`
-			}
-			if json.Unmarshal(fault.data, &data) == nil {
-				for _, version := range mcpLegacyVersions {
-					if slices.Contains(data.Supported, version) {
-						return version
-					}
-				}
-			}
-			return ""
-		case -32600, -32601:
-			if status == nil { // Older servers can reject the probe with a JSON-RPC error over HTTP 200.
-				return mcpLegacyVersion
-			}
-		}
-	}
-	if status != nil && (status.status == http.StatusBadRequest ||
-		fault == nil && (status.status == http.StatusNotFound || status.status == http.StatusMethodNotAllowed)) {
-		return mcpLegacyVersion
-	}
-	return ""
-}
-
-func (s *mcpSession) initialize(ctx context.Context, offer string) error {
-	params := map[string]any{
-		"protocolVersion": offer,
-		"capabilities":    struct{}{},
-		"clientInfo":      map[string]string{"name": "corgi-runtime", "version": "1"},
-	}
-	var result struct {
-		ProtocolVersion string          `json:"protocolVersion"`
-		Capabilities    mcpCapabilities `json:"capabilities"`
-	}
-	if err := s.rpc(ctx, mcpRequest{Method: "initialize", Params: params}, &result); err != nil {
-		return err
-	}
-	if !slices.Contains(mcpLegacyVersions, result.ProtocolVersion) {
-		return errors.New("unsupported MCP protocol version")
-	}
-	s.protocol = result.ProtocolVersion
-	if !jsonObject(result.Capabilities.Tools) {
-		return errors.New("MCP server did not advertise tools")
-	}
-	return s.notify(ctx, "notifications/initialized", nil)
 }
 
 func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) error {
@@ -141,7 +55,7 @@ func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) er
 		}
 		request.Params["_meta"] = meta
 	}
-	resp, err := s.send(ctx, http.MethodPost, &request)
+	resp, err := s.send(ctx, &request)
 	if err != nil {
 		return err
 	}
@@ -153,15 +67,6 @@ func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) er
 			_ = errors.As(fault, &status.fault)
 		}
 		return status
-	}
-	if request.Method == "initialize" {
-		sessionID := resp.Header.Get("MCP-Session-Id")
-		for _, ch := range sessionID {
-			if ch < 0x21 || ch > 0x7e {
-				return errors.New("invalid MCP session ID")
-			}
-		}
-		s.sessionID = sessionID
 	}
 	data, err := readMCPResponse(resp, s.requestID)
 	if err != nil {
@@ -181,76 +86,24 @@ func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) er
 	return nil
 }
 
-func (s *mcpSession) notify(ctx context.Context, method string, params map[string]any) error {
-	resp, err := s.send(ctx, http.MethodPost, &mcpRequest{Version: "2.0", Method: method, Params: params})
+func (s *mcpSession) send(ctx context.Context, message *mcpRequest) (*http.Response, error) {
+	data, err := json.Marshal(message)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("MCP notification returned HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func (s *mcpSession) cancelCall(ctx context.Context) {
-	if s.protocol == mcpCurrentVersion {
-		return // Cancellation closes the request stream in the current HTTP transport.
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
-	_ = s.notify(ctx, "notifications/cancelled", map[string]any{"requestId": s.requestID})
-}
-
-func (s *mcpSession) close(ctx context.Context) {
-	if s.sessionID == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
-	if resp, err := s.send(ctx, http.MethodDelete, nil); err == nil {
-		resp.Body.Close()
-	}
-}
-
-func (s *mcpSession) send(ctx context.Context, method string, message *mcpRequest) (*http.Response, error) {
-	var body io.Reader
-	if message != nil {
-		data, err := json.Marshal(message)
-		if err != nil {
-			return nil, err
-		}
-		body = bytes.NewReader(data)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, s.server.endpoint, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.server.endpoint, bytes.NewReader(data))
 	if err != nil {
 		return nil, errors.New("could not prepare MCP request")
 	}
-	if message != nil {
-		req.Header.Set("Content-Type", "application/json")
-		if s.protocol == mcpCurrentVersion {
-			req.Header.Set("Mcp-Method", message.Method)
-			if name, ok := message.Params["name"].(string); message.Method == "tools/call" && ok {
-				req.Header.Set("Mcp-Name", encodeMCPHeader(name))
-			}
-			for key, values := range message.headers {
-				req.Header[key] = values
-			}
-		}
-		// Even transport-level retries must not resend an authorized tool call.
-		if message.Method == "tools/call" || message.Method == mcpModelChat {
-			req.GetBody = nil
-		}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Mcp-Method", message.Method)
+	req.Header.Set("MCP-Protocol-Version", s.protocol)
+	if message.Method == mcpModelChat {
+		req.GetBody = nil
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if s.server.token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.server.token)
-	}
-	if s.protocol != "" {
-		req.Header.Set("MCP-Protocol-Version", s.protocol)
-	}
-	if s.sessionID != "" {
-		req.Header.Set("MCP-Session-Id", s.sessionID)
 	}
 	resp, err := s.server.client.Do(req)
 	if ctx.Err() != nil && err != nil {

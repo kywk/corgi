@@ -107,7 +107,8 @@ func grantTool(op *operation) (reply, error) {
 
 func consumeGrant(op *operation) (reply, error) {
 	var body struct {
-		Arguments json.RawMessage `json:"arguments"`
+		BindingSHA256 string          `json:"binding_sha256"`
+		Arguments     json.RawMessage `json:"arguments"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -160,7 +161,7 @@ func consumeGrant(op *operation) (reply, error) {
 	if !bytes.Equal(hash, jsonHash(args)) {
 		return reply{}, errConflict
 	}
-	if _, err := op.exec("UPDATE gateway_tool_grants SET used_at=$2 WHERE id=$1", id, op.now); err != nil {
+	if err := op.markToolGrantUsed(t, a.ID, id, tool, body.BindingSHA256); err != nil {
 		return reply{}, err
 	}
 	return respond(200, toolGrant(t, a, id, tool, expiry)), nil
