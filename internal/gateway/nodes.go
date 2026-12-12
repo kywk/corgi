@@ -78,6 +78,7 @@ type assignment struct {
 }
 
 type AssignmentWork struct {
+	OutputRequired     bool            `json:"output_required,omitempty"`
 	ProjectID          string          `json:"project_id"`
 	WorkspaceID        string          `json:"workspace_id"`
 	UserID             string          `json:"user_id"`
@@ -627,7 +628,8 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 		return assignment{}, errStale
 	}
 	a.AssignmentWork = &AssignmentWork{
-		ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, AgentID: t.AgentID, Capability: t.Capability,
+		OutputRequired: t.outputRequired,
+		ProjectID:      t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, AgentID: t.AgentID, Capability: t.Capability,
 		Input: t.Input, Background: t.Background, Tools: t.Tools, PolicyVersion: t.PolicyVersion,
 		ResumeInput: t.ResumeInput, PriorResultRef: t.PriorResultRef, ModelID: t.ModelID, ModelRequests: t.ModelRequests,
 	}
@@ -1127,10 +1129,7 @@ func finishAttempt(op *operation) (reply, error) {
 		return reply{}, invalid("Dispatch outcome requires a Workbench task")
 	}
 	verified := wantsVerifiedResult(taskDeliveryPolicy(t))
-	published, err := op.managedArtifactTask(t.ID)
-	if err != nil {
-		return reply{}, err
-	}
+	published := t.outputRequired
 	input, hash, err := body.deliveryInput(verified || published)
 	if err != nil {
 		return reply{}, err

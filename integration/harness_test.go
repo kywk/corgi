@@ -62,6 +62,9 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 	if a.token != "" {
 		r.Header.Set("Authorization", "Bearer "+a.token)
 	}
+	if strings.HasPrefix(path, "/agents/") && strings.HasSuffix(path, "/a2a") {
+		r.Header.Set("A2A-Version", "1.0")
+	}
 	if strings.HasPrefix(path, "/agents/") && strings.Contains(path, "/http/") {
 		r.Header.Set("A2A-Version", "1.0")
 		r.Header.Set("Accept", "application/a2a+json")

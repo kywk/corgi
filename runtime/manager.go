@@ -29,7 +29,7 @@ const (
 type Outcome struct {
 	Status    Status
 	ResultRef string
-	// Output is the candidate for a successful gateway_verified assignment.
+	// Output is the candidate for a successful publication or gateway_verified assignment.
 	Output *string
 }
 
@@ -290,7 +290,7 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		}
 		if hasCode(err, "resource_policy_emergency_disabled") || modelErr != nil && modelErr.code == "resource_policy_emergency_disabled" {
 			outcome = Outcome{Status: Cancelled}
-		} else if err != nil || !validOutcome(outcome, assignment.GatewayVerified()) {
+		} else if err != nil || !assignment.validOutcome(outcome) {
 			outcome = Outcome{Status: Failed}
 		}
 		done <- workerCompletion{outcome: outcome, controlError: controlErr,
@@ -299,10 +299,10 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	return nil
 }
 
-func validOutcome(outcome Outcome, gatewayVerified bool) bool {
-	if gatewayVerified {
+func (a Assignment) validOutcome(outcome Outcome) bool {
+	if a.RequiresOutput() {
 		if outcome.Status == Succeeded {
-			return outcome.ResultRef == "" && outcome.Output != nil && ValidGatewayOutput(*outcome.Output)
+			return outcome.ResultRef == "" && outcome.Output != nil && a.ValidOutput(*outcome.Output)
 		}
 		if outcome.ResultRef != "" {
 			return false

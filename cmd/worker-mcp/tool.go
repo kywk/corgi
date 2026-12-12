@@ -272,7 +272,7 @@ func executeCallback(ctx context.Context, client *http.Client, project projectCo
 	if ctx.Err() != nil {
 		return nil, staleLease
 	}
-	status, body, received := postJSON(ctx, client, project.ToolURLs[grant.ToolID], project.callbackToken, "", struct {
+	status, body, received := postJSON(ctx, client, project.ToolURLs[grant.ToolID], project.callbackToken, struct {
 		Grant     runtime.ToolGrant `json:"grant"`
 		Arguments json.RawMessage   `json:"arguments"`
 	}{grant, args})

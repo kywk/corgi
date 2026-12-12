@@ -99,7 +99,11 @@ func (op *operation) protocolTask(alias, id, action string) (t protocol.Task, er
 }
 
 func (s *protocolService) Send(ctx context.Context, m protocol.Message) (t protocol.Task, err error) {
-	err = s.run(ctx, "agent.send", func(op *operation) error {
+	audit := "task.create"
+	if m.TaskID != "" {
+		audit = "task.resume"
+	}
+	err = s.run(ctx, audit, func(op *operation) error {
 		action, permission := "send", "invoke"
 		if m.TaskID != "" {
 			prev, e := op.protocolTask(m.Alias, m.TaskID, "resume")
@@ -150,7 +154,7 @@ func (s *protocolService) Get(ctx context.Context, alias, id string, results boo
 	return
 }
 func (s *protocolService) Cancel(ctx context.Context, alias, id string) (t protocol.Task, err error) {
-	err = s.run(ctx, "agent.cancel", func(op *operation) error {
+	err = s.run(ctx, "task.cancel", func(op *operation) error {
 		task, e := op.protocolTask(alias, id, "cancel")
 		if e != nil {
 			return e

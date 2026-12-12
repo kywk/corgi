@@ -32,8 +32,7 @@ func TestMCPCallFailsClosed(t *testing.T) {
 			consumes := 0
 			node := testNode(t, func(req *http.Request) (*http.Response, error) {
 				consumes++
-				if req.URL.Path != "/v1/tool-grants/grant-1/consume" || req.Header.Get("Authorization") != "Bearer project-key" ||
-					req.Header.Get("X-Gateway-User-ID") != "reader" {
+				if req.URL.Path != "/v1/tool-grants/grant-1/consume" || req.Header.Get("Authorization") != "Bearer project-key" {
 					t.Error("MCP consumed grant outside its configured Gateway identity")
 				}
 				consumed := grant

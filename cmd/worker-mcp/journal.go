@@ -51,7 +51,7 @@ type finishRecord struct {
 	Digest           string `json:"digest,omitempty"`
 	Output           string `json:"output,omitempty"`
 	ResultRef        string `json:"result_ref,omitempty"`
-	GatewayVerified  bool   `json:"gateway_verified,omitempty"`
+	SendOutput       bool   `json:"send_output,omitempty"`
 	StoreUnconfirmed bool   `json:"store_unconfirmed,omitempty"`
 	Dispatched       bool   `json:"dispatched,omitempty"`
 	Rejected         bool   `json:"rejected,omitempty"`

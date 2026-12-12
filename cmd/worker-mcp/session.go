@@ -580,7 +580,7 @@ func (l *sessionLink) runPoll(ctx context.Context, opened sessionOpened) linkSte
 		pollCtx, cancel := context.WithTimeout(ctx, time.Duration(reqWait)*time.Second+sessionDialTimeout)
 		done := make(chan pollReply, 1)
 		go func() {
-			status, headers, body, ok := postBoundedJSON(pollCtx, &client, endpoint, l.gateway.token, "", struct {
+			status, headers, body, ok := postBoundedJSON(pollCtx, &client, endpoint, l.gateway.token, struct {
 				sessionBeat
 				WaitSeconds int64 `json:"wait_seconds"`
 			}{beat, reqWait}, sessionStateLimit)

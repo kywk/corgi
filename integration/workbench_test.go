@@ -33,10 +33,19 @@ func TestWorkbench(t *testing.T) {
 
 	id := primary.submit(t, "workbench-submit", agent)
 	other.consumer.want(t, 404, "GET", base+"/tasks/"+id, nil)
+	rpc := readJSON[struct{ Result struct{ Task a2aTask } }](t, primary.consumer.want(t, 200, "POST", "/agents/"+primary.alias(agent)+"/a2a", object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": noteMessage("workbench-submit")}))
+	expect(t, "same message across A2A bindings", rpc.Result.Task.ID, id)
 	node := registerGatewayFixtureNode(t, h, primary, nodeID)
 	assignmentResult := claimFixtureTask(t, node, nodeID, id)
 	finishFixtureTask(t, node, nodeID, assignmentResult, "succeeded")
-	primary.checkState(t, agent, id, "TASK_STATE_COMPLETED")
+	result := readJSON[struct {
+		Artifacts []struct {
+			Parts []struct{ Data struct{ Summary string } }
+		}
+	}](t, primary.consumer.want(t, 200, "GET", base+"/tasks/"+id, nil))
+	if len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 || result.Artifacts[0].Parts[0].Data.Summary != "fixture result" {
+		t.Fatal("missing verified result in A2A artifact")
+	}
 	completed := primary.task(t, id)
 	expect(t, "finished task", completed.Status, "succeeded")
 	expect(t, "task's Workspace", completed.Workspace, workspace)

@@ -30,3 +30,18 @@ func TestAssignmentAcceptsOnlyV2ResourceManifest(t *testing.T) {
 		t.Fatalf("v2 manifest failed to round trip: %+v (%v)", decoded, err)
 	}
 }
+
+func TestVerifiedOutputRequiresJSONOnlyForPublications(t *testing.T) {
+	a := Assignment{PolicyResources: &agentresources.PolicyManifest{
+		PolicyResolution: agentresources.PolicyResolution{ResultMode: agentresources.GatewayVerified},
+	}}
+	text := "plain text"
+	out := Outcome{Status: Succeeded, Output: &text}
+	if !a.validOutcome(out) {
+		t.Fatal("verified text rejected")
+	}
+	a.OutputRequired = true
+	if a.validOutcome(out) {
+		t.Fatal("publication accepted unencoded text")
+	}
+}

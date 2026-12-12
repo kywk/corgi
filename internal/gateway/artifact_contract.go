@@ -133,15 +133,6 @@ func (g *Gateway) prepareArtifact(ctx context.Context, q rowQuerier, ref artifac
 	return g.artifacts.Prepare(ctx, ref, parts, policy)
 }
 
-// Before deliveryInput, use deliveryInput(verified || managed) for a
-// successful published task. This keeps the output in the finish hash and
-// rejects worker-supplied result references, including during replay.
-func (op *operation) managedArtifactTask(taskID string) (bool, error) {
-	var managed bool
-	err := op.row(`SELECT publication_id IS NOT NULL FROM gateway_tasks WHERE id=$1`, taskID).Scan(&managed)
-	return managed, err
-}
-
 // Call from finishAttempt after lease and policy checks, before recording the
 // successful finish_response. For verified results pass publishVerifiedTaskResult's
 // ref and no raw input. Clear body.ResultRef on success. Roll back on any error.

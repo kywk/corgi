@@ -69,7 +69,10 @@ func finishFixtureTask(t *testing.T, node api, nodeID string, work runtime.Assig
 	t.Helper()
 	body := object{"lease_version": work.LeaseVersion, "status": status, "reclaimed": true}
 	if status == "succeeded" {
-		body["result_ref"] = "fixture/result"
+		if !work.OutputRequired {
+			t.Fatal("published assignment omitted output requirement")
+		}
+		body["output"] = `{"summary":"fixture result"}`
 	}
 	node.want(t, 200, "POST", "/v1/nodes/"+nodeID+"/attempts/"+work.AttemptID+"/finish", body)
 }

@@ -227,7 +227,7 @@ func (s *ProviderSession) refuseCall(ctx context.Context, link *sessionLink, cal
 	post := func(action string, body any) (int, error) {
 		ctx, cancel := context.WithTimeout(ctx, min(time.Until(call.Deadline), sessionPostTimeout))
 		defer cancel()
-		status, _, err := postGateway(ctx, &s.endpoint.client, endpoint+action, s.endpoint.token, "", body, nil)
+		status, _, err := postGateway(ctx, &s.endpoint.client, endpoint+action, s.endpoint.token, body, nil)
 		return status, err
 	}
 	finish := func(status int, err error) (bool, error) {

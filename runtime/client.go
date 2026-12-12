@@ -48,6 +48,7 @@ type Lease struct {
 }
 
 type Assignment struct {
+	OutputRequired bool `json:"output_required,omitempty"`
 	Lease
 	ExpiresAt          time.Time                      `json:"expires_at"`
 	TaskID             string                         `json:"task_id"`
@@ -259,14 +260,14 @@ func (c *NodeClient) post(ctx context.Context, path string, body, result any, he
 	headers = append(headers, func(req *http.Request) {
 		req.Header.Set(modelmeter.AccountingHeader, "1")
 	})
-	status, responseHeaders, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result, headers...)
+	status, responseHeaders, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, body, result, headers...)
 	if status == http.StatusNoContent && path != "/claim" {
 		return status, responseHeaders, errors.New("unexpected empty Gateway response")
 	}
 	return status, responseHeaders, err
 }
 
-func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any, headers ...func(*http.Request)) (int, http.Header, error) {
+func postGateway(ctx context.Context, client *http.Client, endpoint, token string, body, result any, headers ...func(*http.Request)) (int, http.Header, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("encode Gateway request: %w", err)
@@ -276,9 +277,7 @@ func postGateway(ctx context.Context, client *http.Client, endpoint, token, user
 		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if userID != "" {
-		req.Header.Set("X-Gateway-User-ID", userID)
-	}
+
 	req.Header.Set("Content-Type", "application/json")
 	for _, configure := range headers {
 		configure(req)
