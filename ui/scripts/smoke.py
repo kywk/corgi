@@ -17,6 +17,7 @@ if sys.flags.isolated:
     sys.path.append(str(Path(__file__).resolve().parent))
 
 from enterprise_ldap_fixture import submit_login
+from gateway_fixture import delegate, publication_settings
 
 
 @contextmanager
@@ -68,13 +69,15 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         def response_failed(response):
             path = urlsplit(response.url).path
             if "/v1/admin/" in path and response.status >= 400 and response.request.method == "GET":
+                if path.endswith(scope + "/publication") and response.status == 404:
+                    return  # 首次核發 Key 時，尚未發布任何版本。
                 if not path.endswith(("/session", "/draft")):
                     failed_reads.append((path, response.status))
 
         page.on("response", response_failed)
 
         def api(method, path, body=None, status=200, *, client=context.request, credential=None):
-            headers = {"Authorization": f"Bearer {credential}", "X-Gateway-User-ID": "synthetic-user"} if credential else {}
+            headers = {"Authorization": f"Bearer {credential}"} if credential else {}
             response = client.fetch(base + "/v1" + path, method=method, data=body, headers=headers)
             if response.status != status:
                 content_type = response.headers.get("content-type", "")
@@ -258,9 +261,8 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         expect(page.get_by_role("rowheader", name=company_settings["name"])).to_be_visible()
         page.get_by_text("檢視設定", exact=True).press("Enter")
         no_overflow()
-        version = api("GET", f"/admin/company-agents/{agent}")["revision"]
         preview = api("POST", scope + f"/agents/{agent}/agent-resources/preview",
-                      {"agent_revision": version, "assignment_revision": assignment["revision"]})
+                      {"agent_revision": assignment["agent"]["revision"], "assignment_revision": assignment["revision"]})
         assert not preview["blockers"], [item["code"] for item in preview["blockers"]]
         assert preview["policy_resolution"]["resolution"]["manifest_version"] == 2
         page.get_by_text("生效順序預覽", exact=True).press("Enter")
@@ -269,11 +271,9 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
 
         if ldap_account:
             publication = scope + "/publication"
-            publication_settings = {"direct_agent_ids": [agent], "groups": {}, "agents": {
-                agent: {"company_revision": version, "assignment_revision": assignment["revision"]},
-            }}
+            settings = publication_settings(agent, assignment)
             release = api("POST", publication + "/drafts", {
-                "base_revision": 0, "change_reason_code": "smoke_release", "settings": publication_settings,
+                "base_revision": 0, "change_reason_code": "smoke_release", "settings": settings,
             }, status=201)
             draft_path = publication + "/drafts/" + release["draft_id"]
             expected = {"expected_draft_version": release["draft_version"]}
@@ -287,10 +287,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                     expect(review.get_by_role("button", name="Rudy", exact=True)).to_be_visible()
                     api("POST", draft_path + "/approve", expected, client=reviewer.request)
             api("POST", draft_path + "/publish", expected)
-            with browser.new_context() as consumer:
-                task = api("POST", "/tasks", {"target": {"type": "agent", "id": agent},
-                           "input": {"text": "合成資料"}, "idempotency_key": suffix}, status=202,
-                           client=consumer.request, credential=payload["token"])
+            task_id = delegate(browser, base, agent, payload, suffix, "合成資料", api)
             if fixture_id:
                 node = f"worker-{suffix}"
                 node_path = f"/nodes/{node}"
@@ -308,7 +305,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                         },
                     }, client=worker.request, credential=node_token)
                     assignment_received = api("POST", node_path + "/claim", {
-                        "task_id": task["task_id"], "request_id": "smoke-claim",
+                        "task_id": task_id, "request_id": "smoke-claim",
                     }, client=worker.request, credential=node_token)["assignment"]
                     manifest = assignment_received["agent_resources"]
                     assert manifest["manifest_version"] == 2
@@ -317,7 +314,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                         "lease_version": assignment_received["lease_version"], "event_id": "smoke-loaded", "status": "loaded",
                         "manifest_sha256": manifest["manifest_sha256"], "policy_snapshot_digest": manifest["policy_snapshot_digest"],
                     }, client=worker.request, credential=node_token)
-            task_path = f"{task['task_id']}/agent-configuration?workspace_id={workspace}&project_id={project}"
+            task_path = f"{task_id}/agent-configuration?workspace_id={workspace}&project_id={project}"
             open_page(f"tasks/{task_path}")
             comparison = page.get_by_role("table", name="目前配置與任務快照", exact=True)
             binding = comparison.get_by_role("row").filter(has_text="Provider／Model")
@@ -342,9 +339,10 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                      "match": "contains", "expected": "摘要"},
                 ]})
                 candidate = api("POST", publication + "/drafts", {
-                    "base_revision": 1, "change_reason_code": "smoke_evaluation", "settings": publication_settings,
+                    "base_revision": 1, "change_reason_code": "smoke_evaluation", "settings": settings,
                 }, status=201)
-                open_page(f"company-agents/{agent}/evaluation")
+                open_page(f"projects/{project}/evaluation?workspace_id={workspace}&agent_id={agent}"
+                          f"&target_type=agent&target_id={agent}")
                 expect(page.get_by_text("已儲存測試集第 1 版", exact=False)).to_be_visible()
                 with page.expect_response(response_for(evaluation + "/quotes", "POST")) as quote:
                     action("預估試跑費用").press("Enter")

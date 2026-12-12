@@ -30,6 +30,11 @@ class RehearsalContract(Contract):
         request = route.request
         address = urlsplit(request.url)
         path = address.path.removeprefix("/admin")
+        if path == "/v1/admin/workspaces/ws-records/projects/pr-records":
+            route.fulfill(json={"workspace_id": "ws-records", "id": "pr-records", "name": "紀錄 Project",
+                                "status": "active", "created_at": WHEN, "policy_version": 1,
+                                "policy": {"max_concurrency": 1}, "limits": {"max_concurrency": 1}})
+            return
         if "/rehearsals/" not in path:
             super().handle(route)
             return
@@ -77,9 +82,9 @@ class RehearsalContract(Contract):
 
 def verify(page, contract, screenshots):
     page.goto(ORIGIN + "#projects/pr-notes?workspace_id=ws-notes")
-    page.wait_for_load_state("networkidle")
-    page.get_by_role("link", name="調度演練", exact=True).click()
-    expect(page.get_by_role("heading", level=1, name="調度演練")).to_be_visible()
+    tab = page.get_by_role("navigation", name="Project 功能分頁").get_by_role("link", name="調度演練")
+    tab.click()
+    expect(tab).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("combobox", name="調用目標")).to_have_value("group:chain")
     expect(page.get_by_role("list", name="已發布調用拓樸").get_by_text(MEMBERS[0])).to_be_visible()
     page.get_by_role("combobox", name="演練情境").select_option("response_timeout")

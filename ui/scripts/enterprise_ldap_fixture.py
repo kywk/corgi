@@ -168,6 +168,10 @@ def local_gateway(binary, admin_dir, database_url, *, base_path="/corgi", extra_
                    "GATEWAY_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
                    "GATEWAY_ADMIN_CONFIG": json.dumps(config), "GATEWAY_ADMIN_DIR": str(admin_dir),
                    "GATEWAY_ADMIN_ORIGIN": origin, "GATEWAY_ADDR": f"127.0.0.1:{port}"}
+            (Path(path) / "artifacts").mkdir(mode=0o700)
+            env.pop("GATEWAY_ARTIFACT_BUCKET", None)
+            env.update(GATEWAY_PUBLIC_BASE_URL="https://gateway.example.invalid" + base_path,
+                       GATEWAY_ARTIFACT_DIR=str(Path(path) / "artifacts"))
             with subprocess.Popen([str(binary)], env=env) as process:
                 try:
                     await_health(process, origin)

@@ -20,7 +20,11 @@ STATS = json.loads((ROOT / "contracts/fixtures/admin-workbench/statistics.json")
 ORIGIN = "http://pw09.test/admin/"
 NOTES = "workspace_id=ws-notes&project_id=pr-notes"
 RECORDS = "workspace_id=ws-records&project_id=pr-records"
-PUBLICATION = "/workspaces/ws-notes/projects/pr-notes/publication"
+PROJECT = "/workspaces/ws-notes/projects/pr-notes"
+PUBLICATION = PROJECT + "/publication"
+MODEL = {"provider_id": "atlas", "model_id": "summary-v1"}
+SUMMARY = {"id": "summary", "name": "摘要", "enabled": True, "capability": "summarize", "revision": 2,
+           "kind": "managed", "tools": [], "skills": [], "pricing": {"kind": "free"}, **MODEL}
 ROLES = {
     "superadmin": "平台超級管理者",
     "ai manager": "AI 管理者",
@@ -43,7 +47,7 @@ RESOURCE_SETTINGS = {
 }
 TASK = {
     "task_id": "task-notes", "project_id": "pr-notes", "workspace_id": "ws-notes", "capability": "summarize",
-    "agent_id": "summary", "target": {"type": "group", "id": "chain"}, "effective_agent_id": "backup",
+    "user_id": "service-notes", "agent_id": "summary", "target": {"type": "group", "id": "chain"}, "effective_agent_id": "backup",
     "execution_kind": "production", "status": "failed", "reason_code": "execution_failed",
     "publication_revision": 3, "created_at": WHEN, "updated_at": WHEN, "policy_version": 2,
     "workflow_run_id": "workflow-notes", "workflow_step": 1,
@@ -106,11 +110,16 @@ class Contract:
         self.actor = None
         self.revoked = set()
         self.granted = False
+        self.assignments = [{"workspace_id": "ws-notes", "project_id": "pr-notes", "agent_id": "summary",
+                             "agent": SUMMARY, "revision": 3, **MODEL}]
         self.draft = None
         self.conflict = True
         self.aborted = []
         self.requests = []
         self.acknowledged = False
+
+    def current_session(self):
+        return session_for(self.actor, self.revoked) if self.actor else None
 
     def handle(self, route):
         request = route.request
@@ -139,13 +148,13 @@ class Contract:
                 return
             assert body == {"username": "operator", "password": "test-password"}
             self.actor = "pw01-admin"
-            respond(session_for(self.actor, self.revoked))
+            respond(self.current_session())
             return
         if path == "/session" and method == "DELETE":
             self.actor = None
             route.fulfill(status=204)
             return
-        session = session_for(self.actor, self.revoked) if self.actor else None
+        session = self.current_session()
         if not session:
             respond({"error": {"code": "unauthenticated"}}, 401)
             return
@@ -154,7 +163,7 @@ class Contract:
         elif path == "/workspaces":
             respond({"workspaces": [{"id": workspace["id"], "name": RBAC["workspaces"][workspace["id"]]["name"],
                                       "status": "active", "created_at": WHEN} for workspace in session["workspaces"]]})
-        elif path == "/workspaces/ws-notes/projects/pr-notes":
+        elif path == PROJECT:
             respond({"workspace_id": "ws-notes", "id": "pr-notes", "name": "筆記 Project", "status": "active",
                      "created_at": WHEN, "policy_version": 1, "policy": {"max_concurrency": 1}, "limits": {"max_concurrency": 1}})
         elif path == "/statistics":
@@ -178,13 +187,17 @@ class Contract:
             self.granted = body["enabled"]
             respond({"workspace_id": "ws-notes", "provider_id": "atlas", **body})
         elif path == "/workspaces/ws-notes/models":
-            respond({"models": [{"provider_id": "atlas", "model_id": "summary-v1"}]})
+            respond({"models": [MODEL]})
+        elif path == PROJECT + "/agents" and method == "GET":
+            respond({"assignments": self.assignments})
+        elif path in (PROJECT + "/agent-resources", PROJECT + "/effective-agent-resources"):
+            respond({"workspace_id": "ws-notes", "project_id": "pr-notes", "resources": []})
         elif path == PUBLICATION + "/revisions":
             respond({"governance_enabled": True, "revisions": []})
         elif path == PUBLICATION + "/drafts" and method == "POST":
             self.draft = {"draft_id": "draft-pw09", "draft_version": 1, "base_revision": body["base_revision"],
                           "settings": body["settings"], "change_reason_code": body["change_reason_code"],
-                          "author_id": "pw01-admin", "state": "draft", "updated_at": WHEN}
+                          "author_id": self.actor, "state": "draft", "updated_at": WHEN}
             respond(self.draft, 201)
         elif path == PUBLICATION + "/drafts":
             respond({"drafts": [self.draft] if self.draft else []})
@@ -230,7 +243,7 @@ class Contract:
             respond({"usage": [], "total": 0})
         elif path == "/agent-resources/history-skill/versions/1/attachments/" + "b" * 64:
             route.fulfill(body="guide", content_type="application/octet-stream")
-        elif path == "/release-governance":
+        elif path in ("/release-governance", PROJECT + "/release-governance"):
             respond({"enabled": True})
         else:
             self.aborted.append((method, path, query))
@@ -329,16 +342,16 @@ def test(page, contract, screenshots, login_only):
         page.screenshot(path=screenshots / "project-1440.png", full_page=True)
     page.get_by_role("link", name="新增發布草稿").click()
     page.get_by_label("異動原因代碼").fill("first_release")
+    page.get_by_label("已分配的 Agent 與模型").select_option("summary")
     page.get_by_role("button", name="加入 Agent 版本").click()
-    page.get_by_role("textbox", name="Agent ID", exact=True).fill("summary")
-    page.get_by_label("公司版本").fill("2")
-    page.get_by_label("專案分配版本").fill("3")
     page.get_by_label("發布為直呼目標").check()
     page.get_by_role("button", name="加入 Group").click()
     page.get_by_label("Group ID").fill("chain")
-    page.get_by_label("有序成員 Agent ID").fill("summary")
+    page.get_by_label("Group 成員", exact=True).select_option("summary")
+    page.get_by_role("button", name="加入成員", exact=True).click()
     page.get_by_role("button", name="儲存草稿").click()
     expect(page.get_by_role("heading", name="專案發布草稿")).to_be_visible()
+    assert contract.draft["settings"]["agents"]["summary"] == {"company_revision": 2, "assignment_revision": 3}
     assert contract.draft["settings"]["groups"]["chain"] == {"strategy": "ordered", "agent_ids": ["summary"]}
     page.reload()
     page.get_by_role("button", name="編輯草稿").click()

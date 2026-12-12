@@ -50,13 +50,11 @@ def link(page, name):
     return page.get_by_role("link", name=name, exact=True)
 
 
-def http(base, method, path, data=None, token=None, status=(200, 201, 204), user=None):
-    """不帶 cookie 的 Bearer 呼叫（節點、Provider、消費端）。"""
+def http(base, method, path, data=None, token=None, status=(200, 201, 204)):
+    """不帶 cookie 的 Bearer 呼叫（節點、Provider）。"""
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    if user:
-        headers["X-Gateway-User-ID"] = user
     request = Request(base + "v1" + path, method=method, headers=headers,
                       data=None if data is None else json.dumps(data).encode())
     try:

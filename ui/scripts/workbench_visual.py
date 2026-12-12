@@ -50,6 +50,11 @@ def isolated_postgres(image):
                 raise RuntimeError("Temporary PostgreSQL did not become ready")
             sleep(0.25)
 
+        subprocess.run([str(ADMIN_DIST.parents[2] / "scripts/flyway.sh"), "migrate"], check=True, env={
+            **os.environ, "FLYWAY_URL": f"jdbc:postgresql://127.0.0.1:{port}/workbench_visual",
+            "FLYWAY_USER": "postgres", "FLYWAY_PASSWORD": password,
+        })
+
         def sql(statement):
             subprocess.run(["docker", "exec", "-i", container, "psql", "-Xq", "-v", "ON_ERROR_STOP=1",
                             "-U", "postgres", "-d", "workbench_visual"], input=statement, text=True, check=True)
@@ -661,7 +666,7 @@ def main():
     parser.add_argument("--postgres-image", default="postgres:17-alpine")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    for name in ("GATEWAY_A2A_CONFIG", "GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
+    for name in ("GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
         os.environ.pop(name, None)
     with isolated_postgres(args.postgres_image) as (dsn, sql), local_gateway(
         args.gateway_bin.resolve(), args.admin_dir.resolve(), dsn,
