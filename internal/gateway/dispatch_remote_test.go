@@ -3,10 +3,14 @@ package gateway
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/testdb"
 )
 
@@ -52,12 +56,13 @@ func (f remoteTestExchange) Exchange(_ context.Context, r RemoteRequest) (Remote
 	return f(r)
 }
 
-func TestRemoteDispatchPostgres(t *testing.T) {
+func remoteFixture(t *testing.T) (*Gateway, func(string), func(time.Duration)) {
+	t.Helper()
 	db, err := sql.Open("postgres", testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	releaseExec(t, db, `
  INSERT INTO gateway_workspaces(id,name) VALUES ('w','Workspace');
  INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
@@ -70,16 +75,16 @@ func TestRemoteDispatchPostgres(t *testing.T) {
  INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
  SELECT id,id,true,'work','free',0,'','remote' FROM unnest(ARRAY['r1','r2']) id;
  INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id,health)
- SELECT id,'https://example.invalid/'||id,'direct',60,'fixed','healthy' FROM gateway_company_agents;
+ SELECT id,'https://example.invalid/'||id,CASE WHEN id='r1' THEN 'direct' ELSE 'connector' END,60,'fixed','healthy' FROM gateway_company_agents;
  INSERT INTO gateway_remote_revisions(agent_id,revision,card_url,connection_mode,timeout_seconds,cost_policy_id,endpoint,protocol_version,capabilities,digest)
- SELECT agent_id,1,card_url,connection_mode,timeout_seconds,cost_policy_id,card_url||'/http','1.0','{}',agent_id FROM gateway_remote_agents;
+ SELECT agent_id,1,card_url,connection_mode,timeout_seconds,cost_policy_id,card_url||'/http','1.0',jsonb_build_object('binding',CASE WHEN agent_id='r1' THEN 'HTTP+JSON' ELSE 'JSONRPC' END),agent_id FROM gateway_remote_agents;
  INSERT INTO gateway_remote_approvals(agent_id,revision,approved_by,review) SELECT agent_id,1,'reviewer','{}' FROM gateway_remote_agents;
  UPDATE gateway_remote_agents SET approved_revision=1;
  INSERT INTO gateway_agent_grants SELECT 'w',agent_id,true,1,'approved' FROM gateway_remote_agents;
  INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,kind,allow_project_customization,remote_revision)
  SELECT 'w','p',agent_id,'remote',false,1 FROM gateway_remote_agents;
  INSERT INTO gateway_contracts VALUES ('w','p','work');
- INSERT INTO gateway_contract_versions VALUES ('w','p','work',1,'{}','{}','{"capability":"work"}','{"cancel":true,"input_required":true}','none','required',60,'{"mode":"metadata_only"}');
+ INSERT INTO gateway_contract_versions VALUES ('w','p','work',1,'{"type":"object"}','{"type":"object"}','{"capability":"work"}','{"cancel":true,"input_required":true,"streaming":false,"multi_turn":true}','none','required',60,'{"mode":"metadata_only"}');
  INSERT INTO gateway_publications VALUES ('w','p','pub','work','work',false,NULL);
  INSERT INTO gateway_publication_revisions(workspace_id,project_id,publication_id,revision,contract_id,contract_version,group_id,strategy,member_count,policy)
  VALUES ('w','p','pub',1,'work',1,'group','ordered',2,'{"allow_failover":true}');
@@ -93,13 +98,23 @@ func TestRemoteDispatchPostgres(t *testing.T) {
  VALUES ('w','p','u','work','{}',0,'original','',1,'queued',now(),now(),$1,'c','u','pub',1,'ctx','r1','{"agent_id":"r1"}')`, id)
 		releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','p','c','u','pub',$1,$1,1,'send','hash')`, id)
 	}
-	enqueue("task")
-	now := time.Now()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 	g := &Gateway{db: db, clock: func() time.Time { return now }, remoteConfig: RemoteConfig{}}
 	for _, id := range []string{"r1", "r2"} {
 		url := "https://example.invalid/" + id
-		g.remoteConfig[url] = RemoteTarget{Client: http.DefaultClient, AllowedEndpoints: []string{url + "/http"}, ConnectionMode: "direct", CostPolicyID: "fixed", Pricing: AgentPricing{Kind: "free"}}
+		mode, client := "direct", http.DefaultClient
+		if id == "r2" {
+			mode, client = "connector", &http.Client{Transport: &http.Transport{}}
+		}
+		g.remoteConfig[url] = RemoteTarget{Client: client, AllowedEndpoints: []string{url + "/http"}, ConnectionMode: mode, CostPolicyID: "fixed", Pricing: AgentPricing{Kind: "free"}}
 	}
+	return g, enqueue, func(d time.Duration) { now = now.Add(d) }
+}
+
+func TestRemoteDispatchPostgres(t *testing.T) {
+	g, enqueue, advance := remoteFixture(t)
+	db := g.db
+	enqueue("task")
 	var calls []RemoteRequest
 	transport := remoteTestExchange(func(r RemoteRequest) (RemoteReport, error) {
 		var committed bool
@@ -129,7 +144,7 @@ func TestRemoteDispatchPostgres(t *testing.T) {
 	ctx := t.Context()
 	step := func(operation, status string, pending bool) {
 		t.Helper()
-		now = now.Add(time.Minute)
+		advance(time.Minute)
 		n := len(calls)
 		if ok, err := g.dispatchRemote(ctx, transport); err != nil || !ok || len(calls) != n+1 || calls[n].Operation != operation {
 			t.Fatalf("%s: worked=%v err=%v calls=%+v", operation, ok, err, calls)
@@ -180,5 +195,136 @@ func TestRemoteDispatchPostgres(t *testing.T) {
 			t.Fatalf("%s did not block failover: %v", tc.name, err)
 		}
 		releaseExec(t, db, tc.restore)
+	}
+}
+
+// AT-20 at the shared dispatch boundary. The two adapters race for exactly
+// one fee. Reconciliation must neither resubmit the input nor reprice it.
+func TestRemoteCostAT20Postgres(t *testing.T) {
+	g, enqueue, advance := remoteFixture(t)
+	db, ctx := g.db, t.Context()
+	store, closeStore, err := g.newArtifactStore(ArtifactConfig{Backend: "local", LocalDir: t.TempDir(),
+		DownloadURL: "https://example.invalid/files", SigningKey: make([]byte, 32), InlineBytes: 1024, MaxBytes: 1024,
+		TemporaryTTL: time.Hour, MaxTTL: time.Hour, LinkTTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStore()
+	g.artifacts = store
+	releaseExec(t, db, `UPDATE gateway_projects SET policy=policy||'{"max_concurrency":2}';
+ UPDATE gateway_company_agents SET pricing_kind='fixed',price_amount_minor=3,price_currency='USD';
+ INSERT INTO gateway_cost_budgets(workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
+ VALUES ('w','p','USD','month','hard',3000000,3000000)`)
+	for url, target := range g.remoteConfig {
+		target.Pricing = AgentPricing{Kind: "fixed", AmountMinor: 3, Currency: "USD"}
+		g.remoteConfig[url] = target
+	}
+	// Acceptance and retries share the reservation. A disable before the
+	// first send must release it even though no attempt was assigned.
+	enqueue("disabled")
+	if err := g.remoteTransaction(ctx, func(op *operation) error {
+		if err := op.reserveRemoteTask("disabled"); err != nil {
+			return err
+		}
+		return op.reserveRemoteTask("disabled")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	releaseExec(t, db, "UPDATE gateway_consumers SET enabled=false")
+	if ok, err := g.dispatchRemote(ctx, remoteTestExchange(func(RemoteRequest) (RemoteReport, error) {
+		t.Fatal("sent after disable")
+		return RemoteReport{}, nil
+	})); !ok || err != nil {
+		t.Fatalf("disabled: %v %v", ok, err)
+	}
+	releaseExec(t, db, "UPDATE gateway_consumers SET enabled=true")
+	enqueue("first")
+	enqueue("second")
+	releaseExec(t, db, `UPDATE gateway_tasks SET agent_id='r2',agent_snapshot='{"agent_id":"r2"}' WHERE id='second'`)
+	calls := make(chan RemoteRequest, 2)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			ok, err := g.dispatchRemote(ctx, remoteTestExchange(func(r RemoteRequest) (RemoteReport, error) {
+				calls <- r
+				return RemoteReport{}, context.DeadlineExceeded
+			}))
+			if !ok && err == nil {
+				err = fmt.Errorf("no dispatch work")
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(calls) != 1 {
+		t.Fatalf("sent %d requests", len(calls))
+	}
+	sent := <-calls
+	var held int64
+	if err = db.QueryRow("SELECT sum(held_micros) FROM gateway_cost_budget_exposure").Scan(&held); err != nil || held != 3000000 {
+		t.Fatalf("hold=%d err=%v", held, err)
+	}
+	releaseExec(t, db, "UPDATE gateway_company_agents SET price_amount_minor=8")
+	advance(time.Minute)
+	ok, err := g.dispatchRemote(ctx, remoteTestExchange(func(r RemoteRequest) (RemoteReport, error) {
+		if r.Operation != "reconcile" || r.DispatchID != sent.DispatchID || len(r.Input) > 0 {
+			t.Fatalf("bad lookup %+v", r)
+		}
+		return RemoteReport{Delivery: "delivered", Status: "succeeded", Parts: []artifact.Part{{Kind: "data", MediaType: "application/json", Body: []byte("{}")}}}, nil
+	}))
+	if !ok || err != nil {
+		t.Fatalf("reconcile %v %v", ok, err)
+	}
+	var e costEntry
+	err = g.remoteTransaction(ctx, func(op *operation) error {
+		op.actor.Assignments = []RoleAssignment{bootstrapAssignment()}
+		op.request = httptest.NewRequest("GET", "/v1/admin/costs?source=remote&target_type=group&target_id=group&request_id="+sent.DispatchID, nil)
+		out, err := listCosts(op)
+		if err != nil {
+			return err
+		}
+		page := out.body.(costPage)
+		if len(page.Entries) != 1 || len(page.Totals) != 1 || page.Totals[0].RemotePending != 1 {
+			return fmt.Errorf("unexpected costs %+v", page)
+		}
+		e = page.Entries[0]
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.State != "settled" || e.Remote == nil || e.Remote.UsageCount != nil || e.Remote.UsageSource != "unknown" || e.Remote.PriceMinor != "3" || e.RequestID != sent.DispatchID {
+		t.Fatalf("cost %+v", e)
+	}
+	for _, tc := range []struct {
+		count string
+		want  error
+	}{{"12", nil}, {"12", nil}, {"13", errConflict}} {
+		err = g.remoteTransaction(ctx, func(op *operation) error {
+			op.actor.Assignments = []RoleAssignment{bootstrapAssignment()}
+			body := fmt.Sprintf(`{"attempt_id":%q,"dispatch_id":%q,"usage_count":%q}`, e.AttemptID, e.RequestID, tc.count)
+			op.request = httptest.NewRequest("POST", "/", strings.NewReader(body))
+			op.request.Header.Set("Content-Type", "application/json")
+			op.request.SetPathValue("workspace_id", "w")
+			op.request.SetPathValue("project_id", "p")
+			_, err := reconcileRemoteUsage(op)
+			return err
+		})
+		if err != tc.want {
+			t.Fatalf("usage %s: %v", tc.count, err)
+		}
+	}
+	var valid bool
+	err = db.QueryRow(`SELECT (SELECT count(*)=1 AND sum(amount_minor)=3 FROM gateway_task_charges)
+ AND (SELECT sum(estimated_micros)=3000000 AND sum(held_micros)=0 FROM gateway_cost_budget_exposure)
+ AND EXISTS(SELECT FROM gateway_remote_attempts WHERE dispatch_id=$1 AND usage_count=12 AND reconciliation_state='resolved')
+ AND EXISTS(SELECT FROM gateway_audit WHERE request_id=$1 AND actor_id='c' AND user_id='u'
+ AND resource_id='pub' AND revision=1 AND agent_id=$2 AND outcome='succeeded')`, sent.DispatchID, sent.AgentID).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("settlement or audit: %v", err)
 	}
 }
