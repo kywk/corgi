@@ -18,8 +18,9 @@ def diagnosis_path(workspace, query=MODEL_QUERY):
 
 def open_rudy(page, entry):
     entry.press("Enter")
-    dialog = page.get_by_role("dialog", name="Rudy 模型排錯")
-    expect(dialog.get_by_role("heading", name="Rudy 模型排錯")).to_be_focused()
+    dialog = page.get_by_role("dialog", name="Rudy", exact=True)
+    expect(dialog.get_by_role("heading", name="Rudy", exact=True)).to_be_focused()
+    dialog.get_by_role("button", name="模型排錯", exact=True).click()
     return dialog
 
 
@@ -31,6 +32,7 @@ def select_workspace(page, current, target):
 def assert_width(page, dialog, width):
     page.set_viewport_size({"width": width, "height": 920})
     expect(dialog).to_be_visible()
+    page.wait_for_function("compact => document.querySelector('.rudy-panel').matches(':modal') === compact", arg=width < 1100)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
     assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth"), width
 
@@ -46,7 +48,7 @@ def verify_reader(page, base, screenshots):
     for entry in (global_entry, inline_entry):
         dialog = open_rudy(page, entry)
         expect(dialog.get_by_role("textbox", name="任務 ID", exact=True)).to_have_value("rudy-task")
-        expect(dialog.get_by_text("policy_revoked", exact=True)).to_be_visible()
+        expect(dialog.locator(".rudy-location").get_by_text("policy_revoked", exact=True)).to_be_visible()
         expect(dialog.get_by_text("目前 Workspace 尚未取得此 Provider 的使用權", exact=True)).to_be_visible()
         expect(dialog.get_by_role("link", name="開啟 Workspace 使用權設定")).to_have_count(0)
         dialog.get_by_text("引用資料", exact=True).press("Space")
@@ -62,7 +64,7 @@ def verify_reader(page, base, screenshots):
             page.keyboard.press("Escape")
         else:
             dialog.get_by_role("link", name="rudy-task").press("Enter")
-        expect(page.locator("dialog.rudy-panel")).to_have_count(0)
+        expect(dialog).to_be_hidden()
         expect(entry).to_be_focused()
 
     page.set_viewport_size({"width": 1440, "height": 920})
@@ -88,6 +90,7 @@ def verify_reader(page, base, screenshots):
 
 def verify_admin(page, base, token, screenshots):
     page.goto(base + "/#providers/atlas?" + NOTES_SCOPE)
+    page.get_by_text("使用管理權杖或緊急登入", exact=True).click()
     page.locator('input[name="token"]').fill(token)
     page.get_by_role("button", name="以管理權杖登入").click()
     models = page.get_by_role("region", name="Provider 模型清冊")
@@ -100,7 +103,7 @@ def verify_admin(page, base, token, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / "rudy-admin.png")
     link.click()
-    expect(dialog).to_have_count(0)
+    expect(dialog).to_be_visible()
     expect(page.get_by_role("heading", name="Workspace 使用權", exact=True)).to_be_visible()
 
 

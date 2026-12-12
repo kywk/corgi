@@ -38,3 +38,37 @@
   gap: 8px;
   min-block-size: 44px;
 }
+
+.rudy-gateway { container: rudy-settings / inline-size; }
+.rudy-gateway .rudy-fields { align-items: end; }
+.rudy-gateway .rudy-fields .ag-input { min-block-size: 44px; }
+.rudy-gateway summary { cursor: pointer; color: var(--blue); padding-block: 8px; }
+.rudy-setup { border-block-start: 1px solid var(--line); }
+.rudy-setup > summary { font-weight: 650; padding-block: 12px; }
+.rudy-setup[open] { display: grid; gap: 16px; }
+.rudy-order-note { font-weight: 650; }
+.rudy-order { list-style: none; padding: 0; margin: 0; }
+.rudy-order > li {
+  display: grid; align-items: center; gap: 6px 16px; padding: 16px 4px 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 1fr) auto;
+  border-block: 1px solid var(--line);
+}
+.rudy-order > li + li { border-block-start: none; }
+.rudy-order > li[data-target] { background: var(--subtle); outline: 2px dashed var(--blue); outline-offset: -2px; }
+.rudy-order > li > details { grid-column: 1 / -1; font-size: .8125rem; }
+.rudy-order > li > details summary { width: fit-content; color: var(--muted); }
+.rudy-order .ag-actions { gap: 4px; }
+.rudy-model-name { display: flex; align-items: center; line-height: 1.6; }
+.rudy-model-name strong { font-size: .875rem; color: var(--muted); }
+.rudy-model-name a { font-size: .875rem; }
+.rudy-grip { flex: none; display: grid; place-items: center; width: 32px; height: 48px; cursor: grab; color: var(--muted); }
+.rudy-grip:active { cursor: grabbing; }
+.rudy-grip svg { pointer-events: none; }
+@container rudy-settings (max-width: 49rem) {
+  .rudy-order > li { grid-template-columns: minmax(0, 1fr) minmax(17rem, 1fr); }
+  .rudy-order .ag-actions { grid-column: 1 / -1; }
+}
+@container rudy-settings (max-width: 37rem) {
+  .rudy-order > li { grid-template-columns: minmax(0, 1fr); }
+  .rudy-order button { min-height: 44px; }
+}

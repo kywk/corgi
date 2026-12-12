@@ -8,6 +8,7 @@ import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { DetailHeader } from './workbench-shell';
 import { providerAPI } from './workbench-api';
 import type { Provider, ProviderConnectionMode, ProviderKind } from './workbench-api';
+import './providers.css';
 
 const kinds: Record<ProviderKind, string> = { openai_compatible: 'OpenAI 相容 API', mcp_manager: 'MCP AI Manager' };
 const syncLabels: Record<string, string> = { pending: '待同步', succeeded: '同步成功', failed: '同步失敗' };
@@ -43,15 +44,15 @@ export function ProvidersPage({ request, scope, id, detail, creating, canReadCat
       providers.reload();
       grants.reload();
     }} disabled={providers.loading}>重新整理</Button>}>
-      {providers.data.length ? <DataTable caption="Provider 清單">
+      {providers.data.length ? <DataTable caption="Provider 清單" className="provider-list">
         <thead><tr><th scope="col">Provider</th><th scope="col">類型</th><th scope="col">狀態</th><th scope="col">連線</th>
           <th scope="col">最近成功同步</th>{workspace && canGrant ? <th scope="col">Workspace 使用權</th> : null}</tr></thead>
         <tbody>{providers.data.map(provider => <tr key={provider.id}>
           <th scope="row"><a href={href(provider.id)}>{provider.name}</a><code className="admin-subline">{provider.id}</code></th>
-          <td>{kinds[provider.kind] ?? provider.kind}</td><td><ProviderState provider={provider} /></td>
-          <td>{provider.connection_mode === 'outbound' ? <ConnectionSummary source={provider} /> : <span className="ag-hint">主動連線</span>}</td>
-          <td>{provider.last_sync_success_at ? <DateTime value={provider.last_sync_success_at} /> : '尚未同步成功'}</td>
-          {workspace && canGrant ? <td>{grants.data
+          <td data-label="類型">{kinds[provider.kind] ?? provider.kind}</td><td data-label="狀態"><ProviderState provider={provider} /></td>
+          <td data-label="連線">{provider.connection_mode === 'outbound' ? <ConnectionSummary source={provider} /> : <span className="ag-hint">主動連線</span>}</td>
+          <td data-label="最近成功同步">{provider.last_sync_success_at ? <DateTime value={provider.last_sync_success_at} /> : '尚未同步成功'}</td>
+          {workspace && canGrant ? <td data-label="Workspace 使用權">{grants.data
             ? grants.data.some(grant => grant.provider_id === provider.id && grant.enabled) ? '已授權' : '未授權'
             : '—'}</td> : null}
         </tr>)}</tbody>
@@ -77,7 +78,7 @@ function WorkspaceProviderGrants({ api, workspace, read, providers }: {
     <ReadFeedback resource={read} label="Workspace 授權" />
     {message ? <p className="admin-success" role="status">{message}</p> : null}
     {read.data && !read.error ? <>
-      {grants.length ? <DataTable caption="Workspace 的 Provider 授權">
+      {grants.length ? <DataTable caption="Workspace 的 Provider 授權" className="provider-grants">
         <thead><tr><th scope="col">Provider ID</th><th scope="col">使用權</th><th scope="col">操作</th></tr></thead>
         <tbody>{grants.map(grant => <tr key={grant.provider_id}>
           <th scope="row"><code>{grant.provider_id}</code></th>

@@ -118,6 +118,9 @@ export function homeHref(session: AdminSession, scope: AdminScope = {}) {
   if (scope.workspace_id && scope.project_id && pageAllowed('projects', session, scope)) {
     return projectHref({ workspace_id: scope.workspace_id, project_id: scope.project_id });
   }
+  if (!scope.workspace_id && !scope.project_id && workbenchAction(session, 'statistics.read')) {
+    return adminHref('overview');
+  }
   if (pageAllowed('projects', session, scope) && anyWorkbenchAction(session, 'release.publish', 'project.write', 'key.issue', 'workspace.write')) {
     return adminHref('projects', { query: scopeQuery(scope) });
   }

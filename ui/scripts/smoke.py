@@ -97,6 +97,7 @@ def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewe
         api("GET", "/admin/workspaces", status=401)
         open_page("projects")
         expect(action("登入管理台", "heading")).to_be_visible()
+        page.get_by_text("使用管理權杖或緊急登入", exact=True).click()
         page.locator("input[name=token]").fill("invalid-synthetic-login")
         with page.expect_response(response_for("/admin/session", "POST")) as bad_login:
             action("以管理權杖登入").press("Enter")

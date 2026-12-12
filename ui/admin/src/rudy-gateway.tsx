@@ -3,7 +3,7 @@ import { Button, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/u
 import { AdminError, describeAdminError } from './api';
 import type { AdminRequest } from './api';
 import { field, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
-import { adminHref } from './routes';
+import { adminHref, useRoute } from './routes';
 import { RudyChatSettings } from './rudy-chat-settings';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
@@ -47,12 +47,22 @@ export function RudyGatewayPage({ request, workID, actorID, canConfigureGateway,
   canCreateWorkspace: boolean; workspaces: readonly { id: string }[];
 }) {
   const api = useMemo(() => rudyGatewayAPI(request), [request]);
+  const preflight = useRoute().query.has('workspace_preflight');
   return <div className="rudy-gateway ag-stack">
-    <PageHeader title={workID ? 'Rudy 實測紀錄' : canConfigureGateway ? 'Rudy · 首個 Gateway 接入' : 'Rudy'}
-      description="作用範圍為全平台" />
-    {!workID && canCreateWorkspace && actorID ? <RudyWorkspace request={request} visible={workspaces} /> : null}
-    {canConfigureGateway ? workID ? <RudyWork api={api} id={workID} /> : <RudySetup api={api} actorID={actorID} /> : null}
-    {!workID && canConfigureGateway ? <RudyChatSettings request={request} actorID={actorID} /> : null}
+    <PageHeader title={workID ? 'Rudy 實測紀錄' : 'Rudy 接入設定'}
+      description={canConfigureGateway ? '設定全平台的回覆模型與備援順序。Workspace 仍需取得個別供應商的使用權。' : undefined} />
+    {workID && canConfigureGateway ? <RudyWork api={api} id={workID} /> : null}
+    {!workID && canConfigureGateway ? <>
+      <RudyChatSettings request={request} actorID={actorID} />
+      <details className="rudy-setup">
+        <summary>接入新的 OpenAI 相容 Gateway</summary>
+        <RudySetup api={api} actorID={actorID} />
+      </details>
+    </> : null}
+    {!workID && canCreateWorkspace && actorID ? <details className="rudy-setup" open={preflight || !canConfigureGateway}>
+      <summary>預檢並建立 Workspace</summary>
+      <RudyWorkspace request={request} visible={workspaces} />
+    </details> : null}
   </div>;
 }
 
@@ -94,7 +104,7 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
         <div><dt>實測工作</dt><dd><a href={workHref(state.activation.work_id)}>{state.activation.work_id}</a></dd></div>
       </dl>
     </Panel> : state ? <>
-      {!draft ? <p className="ag-hint">目前沒有客服模型。建立 Gateway 草稿後即可探索與實測。</p> : null}
+      {!draft ? <p className="ag-hint">需要接入新端點時，先儲存草稿，再探索並實測模型。</p> : null}
       <RudyDraft key={draft?.version ?? 0} draft={draft ?? undefined} disabled={action.busy}
         source={source} save={input => change(() => api.save(input))} />
       {draft ? <>

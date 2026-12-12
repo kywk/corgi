@@ -5,7 +5,9 @@ import workbenchRbac from '../../../../contracts/fixtures/project-workbench/rbac
 import versions from '../../../../contracts/fixtures/enterprise-e0/versions.json';
 import observations from '../../../../contracts/fixtures/enterprise-e0/events.json';
 import { AdminError, adminResources } from '../api';
-import type { AdminConnection, AdminRequest, AdminScope, AdminSession, CompanyAgent, CompanyAgentSettings, GatewayTask, WorkspaceAgentAssignment } from '../api';
+import type { AdminConnection, AdminRequest, AdminScope, AdminSession, CompanyAgent, CompanyAgentSettings, GatewayTask, Workspace, WorkspaceAgentAssignment } from '../api';
+import { isIdentifier } from '../components';
+import { createRudyFixture } from './rudy-fixture';
 import { WorkbenchConsole } from '../workbench-console';
 import { anyWorkbenchAction, isSuperadmin, sessionKey, workbenchAction } from '../workbench-auth';
 import type { WorkbenchAssignment, WorkbenchRole, WorkbenchWorkspace } from '../workbench-auth';
@@ -39,16 +41,18 @@ const allWorkspaces: WorkbenchWorkspace[] = [
   { id: 'ops', project_ids: [...new Set(overviewWorkspaces.filter(w => w.workspace_id === 'ops').map(w => w.project_id))] },
 ];
 
+const inactivePolicy = { capabilities: [], tools: [], resource_pools: [], model_ids: [], max_concurrency: 0, model_request_budget: 0 };
+const projectDefaults = { policy: inactivePolicy, limits: inactivePolicy, background: '', model_requests_used: 0, model_requests_reserved: 0 };
 const allProjects = [
   ...singleTrackScope.projects,
   ...overviewWorkspaces.map(w => ({
-    workspace_id: w.workspace_id,
+    ...projectDefaults, workspace_id: w.workspace_id,
     id: w.project_id,
     name: w.name === 'QA' ? `${w.project_id}（QA）` : `${w.project_id}（Ops）`,
     policy_version: 1,
     status: 'active' as const,
   })),
-  { workspace_id: 'qa', id: 'notes-project', name: '筆記 Project', policy_version: 4, status: 'active' as const },
+  { ...projectDefaults, workspace_id: 'qa', id: 'notes-project', name: '筆記 Project', policy_version: 4, status: 'active' as const },
 ];
 
 const lifecycleFixtures: ReadonlyMap<string, AgentLifecycleFixture> = new Map([[catalogId, {
@@ -598,7 +602,9 @@ export default function Fixtures() {
   const [readResources] = useState(fixtureStore);
   const [revoked, setRevoked] = useState(false);
 
-  const session = useMemo<AdminSession>(() => {
+  const [created, setCreated] = useState<Workspace[]>([]);
+  const rudy = useMemo(() => createRudyFixture(), [actor, revoked]);
+  const identity = useMemo<AdminSession>(() => {
     const assignments = buildAssignments(actor, revoked);
     const hasGlobal = assignments.some(item => !item.scope.workspace_id);
     const workspaces = hasGlobal
@@ -611,16 +617,36 @@ export default function Fixtures() {
     };
   }, [actor, revoked]);
 
+  const session = useMemo<AdminSession>(() => workbenchAction(identity, 'workspace.write') ? {
+    ...identity, workspaces: [...identity.workspaces, ...created.map(ws => ({ id: ws.id, project_ids: [] }))],
+  } : identity, [identity, created]);
+
   const connection = useMemo<AdminConnection>(() => {
-    const request: AdminRequest = async <T,>(path: string): Promise<T> => {
+    const request: AdminRequest = async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
       const url = new URL(path, 'http://fixture.local');
-      if (url.pathname === '/workspaces') {
-        return { workspaces: session.workspaces.map(ws => ({ id: ws.id, name: ws.id, status: 'active', created_at: '2026-12-08T00:00:00Z' })) } as T;
+      if (url.pathname.startsWith('/rudy/chat') || url.pathname.includes('/rudy/conversations')) {
+        return rudy(session, url, options) as T;
       }
-      const match = url.pathname.match(/^\/workspaces\/([^/]+)\/projects$/);
-      if (match) {
+      if (url.pathname === '/workspaces') {
+        if (options.method === 'POST') {
+          if (!workbenchAction(session, 'workspace.write')) fail(403, 'forbidden');
+          const { id, name } = JSON.parse(String(options.body));
+          if (!isIdentifier(id) || !name?.trim()) fail(400, 'invalid_request');
+          if (session.workspaces.some(ws => ws.id === id)) fail(409, 'already_exists');
+          const workspace: Workspace = { id, name: name.trim(), status: 'active', created_at: new Date().toISOString() };
+          setCreated(items => [...items, workspace]);
+          return workspace as T;
+        }
+        return { workspaces: session.workspaces.map(ws => created.find(item => item.id === ws.id) ??
+          { id: ws.id, name: ws.id, status: 'active', created_at: '2026-12-08T00:00:00Z' }) } as T;
+      }
+      const match = url.pathname.match(/^\/workspaces\/([^/]+)\/projects(?:\/([^/]+))?$/);
+      if (match && (!options.method || options.method === 'GET')) {
         const ws = decodeURIComponent(match[1]);
-        return { projects: allProjects.filter(project => project.workspace_id === ws) } as T;
+        const permitted = session.workspaces.find(item => item.id === ws);
+        const projects = allProjects.filter(item => item.workspace_id === ws && permitted?.project_ids.includes(item.id));
+        if (match[2]) return (projects.find(item => item.id === decodeURIComponent(match[2])) ?? fail(404, 'not_found')) as T;
+        return { projects } as T;
       }
       if (url.pathname === '/role-assignments') {
         return { assignments: session.assignments } as T;
@@ -635,7 +661,7 @@ export default function Fixtures() {
       login: async () => session,
       logout: async () => {},
     };
-  }, [session]);
+  }, [session, created, rudy]);
 
   const resources = useMemo(() => readResources(session), [readResources, session]);
 
@@ -645,7 +671,7 @@ export default function Fixtures() {
     setRevoked(false);
   }
 
-  return <WorkbenchConsole key={sessionKey(session)} connection={connection} session={session} resources={resources} mode="本機 Single-Track 預覽"
+  return <WorkbenchConsole key={sessionKey(identity)} connection={connection} session={session} resources={resources} mode="本機 Single-Track 預覽"
     onLogout={async () => { window.location.hash = '#scope'; switchActor('pw01-owner'); }}
     fixtureControls={<div className="enterprise-fixture">
       <Field label="合成身分">{control => <select {...control} name="fixture_actor" value={actor} onChange={event => switchActor(event.target.value as FixtureActor)}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Notice } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from './api';
 import type { AdminRequest, AdminScope } from './api';
@@ -6,6 +6,8 @@ import { DateTime, ReadFeedback, TextAreaField, useAdminAction, useAdminRead } f
 import { adminHref } from './routes';
 import { rudyChatAPI, rudyChatRequestKey } from './rudy-chat-api';
 import type { RudyChatContext, RudyChatGuidance, RudyChatRequest, RudyChatTurn } from './rudy-chat-api';
+import { RudyActions } from './rudy-actions';
+import { Rudy } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
 import { rudyHistoryAPI } from './rudy-history-api';
 import type { RudyEvidenceRef } from './rudy-history-api';
@@ -69,7 +71,8 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const currentConversation = conversationId ?? createdConversation;
   const read = useCallback((signal: AbortSignal) => api.read({ workspace_id: workspace, project_id: project }, currentConversation, signal),
     [api, workspace, project, currentConversation]);
-  const resource = useAdminRead(read, 2500);
+  const access = useContext(Rudy);
+  const resource = useAdminRead(read, 2500, Boolean(access?.expanded));
   const action = useAdminAction();
   const pending = useRef<{ key: string; body: RudyChatRequest } | undefined>(undefined);
   const inFlight = useRef<AbortController | undefined>(undefined);
@@ -80,6 +83,20 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
 
   const state = resource.data;
   const last = state?.latest_turn;
+  const [turns, setTurns] = useState<RudyChatTurn[]>([]);
+  const transcript = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (resource.failure instanceof AdminError && [401, 403, 404].includes(resource.failure.status)) {
+      setTurns([]);
+      return;
+    }
+    if (!last) return;
+    setTurns(previous => [...previous.filter(item => item.work_id !== last.work_id), last].slice(-40));
+  }, [last, resource.failure]);
+  useEffect(() => {
+    const log = transcript.current;
+    if (log && last) log.scrollTop = log.scrollHeight;
+  }, [last?.work_id, last?.status, turns.length, access?.expanded]);
   const awaiting = last?.status === 'running';
   const quotaBlocked = Boolean(state && state.quota.remaining_tokens < state.plan.hard_limit_tokens);
   const repeatedUnknown = Boolean(last?.usage.status === 'unknown' && question.trim() === last.question);
@@ -117,13 +134,26 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const retryIntent = pending.current;
   const mayReplay = retryIntent && action.failure && (!(action.failure instanceof AdminError) || action.failure.status >= 500);
   return <section className="rudy-chat" aria-labelledby={heading}>
-    <h3 id={heading}>線上客服</h3>
+    <h3 className="ag-sr-only" id={heading}>與 Rudy 對話</h3>
+    <div className="rudy-scroll" ref={transcript}>
     <ReadFeedback resource={resource} label="客服狀態" />
     {state && !resource.failure ? <>
       {state.guidance && (last?.status !== 'guidance' || last.guidance?.code !== state.guidance.code) ?
         <RudyGuidance guidance={state.guidance} /> : null}
-      {last ? <RudyChatReceipt turn={last} /> : null}
-      {state.can_ask ? <form className="rudy-chat" onSubmit={event => {
+      {!last && !turns.length ? <div className="rudy-welcome">
+        <h3>想先處理什麼？</h3>
+        <p>告訴我你想做的事，或直接選擇下一步。</p>
+      </div> : null}
+      <div role="log" aria-label="對話記錄">{turns.map(turn => <RudyChatReceipt key={turn.work_id} turn={turn} />)}</div>
+    </> : null}
+    <RudyActions question={last?.question} />
+    </div>
+    <p className="rudy-status" role="status">{action.busy || awaiting ? 'Rudy 正在處理問題…' : ''}</p>
+    {validation ? <Notice message={validation} /> : null}
+    {action.failure ? <Notice message={rudyChatError(action.failure)}
+      retry={mayReplay ? () => send(retryIntent) : undefined} retryLabel="查回或重送同一筆工作" /> : null}
+    {state && !resource.failure ? <>
+      {state.can_ask ? <form className="rudy-compose" onSubmit={event => {
         event.preventDefault();
         if (action.busy || awaiting || quotaBlocked || repeatedUnknown && !acceptUnknown) return;
         const content = question.trim();
@@ -140,9 +170,14 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
         pending.current = intent;
         send(intent);
       }}>
-        <TextAreaField label="詢問 Rudy" required name="rudy_question" rows={3} autoComplete="off" value={question}
+        <TextAreaField label="詢問 Rudy" required name="rudy_question" rows={2} placeholder="詢問 Rudy…" onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }} autoComplete="off" value={question}
           maxLength={state.max_question_bytes} disabled={action.busy || awaiting} aria-invalid={Boolean(validation)}
-          hint="請將憑證填在專用設定欄位。" onChange={event => {
+          aria-label="詢問 Rudy" onChange={event => {
             setQuestion(event.currentTarget.value);
             setValidation('');
             setAcceptUnknown(false);
@@ -151,41 +186,44 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
           }} />
         {reference ? <p className="ag-hint">送出時由 Gateway 核對 <code>{reference}</code>
           {context.draft_version ? ` v${context.draft_version}` : ''} 的資料。</p> : null}
+        <div className="rudy-compose-footer">
+        <details><summary>{state.plan.hard_limit_tokens ? '上限 ' + number.format(state.plan.hard_limit_tokens) + ' Token' : '用量說明'}</summary>
         <dl className="rudy-facts">
           <div><dt>負擔方</dt><dd>平台客服配額</dd></div>
           <div><dt>今日剩餘</dt><dd>{number.format(state.quota.remaining_tokens)} / {number.format(state.quota.limit_tokens)} Token</dd></div>
           {state.plan.hard_limit_tokens ? <div><dt>每次呼叫預估</dt><dd>輸入約 {number.format(state.plan.estimated_input_tokens)}、輸出最多 {state.plan.output_limit_tokens} Token</dd></div> : null}
           <div><dt>本次硬上限</dt><dd>{number.format(state.plan.hard_limit_tokens)} Token</dd></div>
-        </dl>
+        </dl></details>
+        <Button type="submit" variant="primary" disabled={!question.trim() || action.busy || awaiting || quotaBlocked || repeatedUnknown && !acceptUnknown}>
+          {mayReplay ? '重送原問題' : state.plan.hard_limit_tokens || access?.preview ? '送出問題' : '取得固定導引'}
+        </Button></div>
+        <p className="ag-hint">Shift + Enter 換行。請勿輸入憑證。</p>
         {quotaBlocked ? <p>剩餘配額不足。下次重置為 <DateTime value={state.quota.resets_at} utc />。</p> : null}
         {repeatedUnknown ? <label className="rudy-chat-confirm"><input type="checkbox" checked={acceptUnknown}
           onChange={event => setAcceptUnknown(event.currentTarget.checked)} /> 我已核對原工作，接受可能的重複用量。</label> : null}
-        <div className="ag-actions"><Button type="submit" variant="primary" disabled={action.busy || awaiting || quotaBlocked || repeatedUnknown && !acceptUnknown}>
-          {state.plan.hard_limit_tokens ? '送出問題' : '取得固定導引'}
-        </Button></div>
       </form> : <p className="ag-hint">請使用具名管理帳號登入後提問。</p>}
     </> : null}
-    <p className="rudy-status" role="status">{action.busy || awaiting ? 'Rudy 正在處理問題。' : last?.status === 'answered' ? '客服已回覆。' : ''}</p>
-    {validation ? <Notice message={validation} /> : null}
-    {action.failure ? <Notice message={rudyChatError(action.failure)}
-      retry={mayReplay ? () => send(retryIntent) : undefined} retryLabel="查回或重送同一筆工作" /> : null}
   </section>;
 }
 
 function RudyGuidance({ guidance }: { guidance: RudyChatGuidance }) {
+  const settings = useContext(Rudy)?.links.find(link => link.id === 'rudy');
   return <div className="rudy-chat-guide">
     <p>{guidance.message}</p>
-    {guidance.action === 'support_settings' ? <a href={adminHref('rudy')}>開啟 Rudy 接入與模型設定</a> : null}
+    {guidance.action === 'support_settings' && settings ? <a href={settings.href}>開啟 Rudy 接入與模型設定</a> : null}
   </div>;
 }
 
 function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
+  const access = useContext(Rudy);
+  const sourcePage = access?.links.find(link => link.id === turn.references.page)?.label;
   const { target, draft, diagnosis, provider } = turn.references;
   const task = diagnosis?.task;
   const usage = turn.usage;
   const targetResult = target?.evidence ?? target?.status;
   return <article className="rudy-chat-receipt" aria-label="客服工作">
-    <p className="rudy-chat-text"><strong>你的問題</strong> {turn.question}</p>
+    <p className="rudy-chat-text"><strong className="ag-sr-only">你的問題</strong>{turn.question}</p>
+    <small className="ag-hint">{sourcePage ?? 'Rudy'} · {[turn.scope.workspace_id, turn.scope.project_id].filter(Boolean).join(' / ') || '全平台'}</small>
     {target && targetResult ? <dl className="rudy-facts" aria-label="受測目標結果">
       <div><dt>受測目標結果</dt><dd><strong>{targetStatus[targetResult] ?? targetResult}</strong>
         {target.status !== targetResult ? <> · {targetStatus[target.status] ?? target.status}</> : null}
@@ -198,16 +236,16 @@ function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
       <div><dt>當次任務結果</dt><dd><strong>{targetStatus[task.status] ?? task.status}</strong>{task.reason_code ? <> · <code>{task.reason_code}</code></> : null}</dd></div>
       <div><dt>任務與 Attempt</dt><dd><code>{[task.task_id, task.attempt_id].filter(Boolean).join(' / ')}</code></dd></div>
     </dl> : null}
-    {turn.answer ? <p className="rudy-chat-text"><strong>客服解說</strong> {turn.answer}</p> : null}
+    {turn.answer ? <p className="rudy-chat-text"><strong>Rudy</strong>{turn.answer}</p> : null}
     {turn.guidance ? <RudyGuidance guidance={turn.guidance} /> : null}
+    <details>
+      <summary>Gateway 引用與客服選路</summary>
     <dl className="rudy-facts">
       <div><dt>客服工作</dt><dd><code>{turn.work_id}</code></dd></div>
       <div><dt>客服用量</dt><dd>{usage.input_tokens !== null ? <>已回報輸入 {usage.input_tokens}、輸出 {usage.output_tokens} Token。 </> : null}
         {usage.status === 'unknown' ? '仍有用量待確認。 ' : usage.status === 'not_sent' ? '未送出模型請求。 ' : null}
         入帳或預留 {number.format(usage.accounted_tokens)} / {number.format(usage.hard_limit_tokens)} Token</dd></div>
     </dl>
-    <details>
-      <summary>Gateway 引用與客服選路</summary>
       <dl className="rudy-facts" aria-label="本次使用資料">
         <div><dt>作用範圍</dt><dd><code>{[turn.scope.workspace_id, turn.scope.project_id].filter(Boolean).join(' / ') || '全平台'}</code></dd></div>
         <div><dt>選路版本</dt><dd>v{turn.settings_version}</dd></div>

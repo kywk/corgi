@@ -20,7 +20,7 @@ npm run dev:starter
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。平台管理者使用部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。獨立部署的 Project 管理者可用平台核發的 Project 管理 Key 登入，重新載入頁面時須再次登入。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+管理台預設位於 `http://127.0.0.1:5174`。已設定企業登入時，優先使用企業帳號。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。獨立部署的 Project 管理者可用平台核發的 Project 管理 Key 登入，重新載入頁面時須再次登入。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
 正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將管理台部署目錄下的 `./v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
@@ -127,6 +127,8 @@ GATEWAY_BOOTSTRAP_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:compa
 
 ## 企業管理台與 EA8
 
+未指定頁面及範圍時，具全平台統計讀取權限的帳號登入後先看到公司概況。從左側「Projects」可進入專案清單。
+
 企業登入依 Gateway session 取得具名身分與目前授權。頁首的 Project／Workspace 選項由 Gateway 限域提供。企業頁面以 hash 保存公開識別碼、選取範圍及查詢條件，例如 `/corgi/#tasks?project_id=notes-project&workspace_id=qa&status=failed`。以企業帳號登入時，Gateway 會在登入後帶回原 hash。既有權杖登入及舊 hash 仍可使用。
 
 平台目錄與 Project 分配各有發布治理開關。Gateway 啟用對應範圍的治理後，具名管理身分可依授權操作草稿、預檢、審查、發布與回復。關閉治理的範圍可沿用原管理流程。
@@ -140,7 +142,12 @@ npm --prefix ui run build:ui
 VITE_ENTERPRISE_FIXTURES=1 npm --prefix ui run dev -w @agent-gateway/admin -- --base /corgi/
 ```
 
-在另一個終端機以已安裝 Playwright 的 Python 執行。
+在另一個終端機以已安裝 Playwright 的 Python 執行。驗證 Rudy 右側欄時，請在專案根目錄執行以下指令。測試使用 Chromium、WebKit 與合成身分，涵蓋跨頁、建立 Workspace 和範圍隔離。預覽使用固定回覆，不會呼叫外部模型。
+
+```sh
+ui/.venv/bin/python ui/scripts/rudy_sidebar.py http://127.0.0.1:5174/corgi/
+```
+
 
 ```sh
 python ui/scripts/enterprise_fixture.py --browser-channel chrome

@@ -90,6 +90,9 @@ test('single-track RBAC fixtures control actions, workspace isolation, and resou
   assert.equal(workbenchAction(owner, 'roles.assign', {}), true);
   assert.equal(workbenchAction(owner, 'release.publish', recordsScope), true);
   assert.equal(resourceLibraryAccess(owner), 'manage');
+  assert.equal(homeHref(owner), '#overview');
+  assert.equal(homeHref(owner, notesScope), '#projects/pr-notes?workspace_id=ws-notes');
+  assert.equal(homeHref(wsAdmin), '#projects');
 
   assert.equal(pageAllowed('providers', providerMgr, {}), true);
   assert.equal(pageAllowed('projects', providerMgr, notesScope), false);

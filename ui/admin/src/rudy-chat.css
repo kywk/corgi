@@ -1,8 +1,4 @@
-.rudy-chat, .rudy-chat-receipt { display: grid; gap: 12px; min-inline-size: 0; }
-.rudy-body > .rudy-chat { border-block-start: 1px solid var(--line); }
 .rudy-chat p, .rudy-chat-routes { margin-block: 0; }
-.rudy-chat textarea { resize: vertical; }
-.rudy-chat-receipt { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
 .rudy-chat-text { white-space: pre-wrap; }
 .rudy-chat-guide { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
 .rudy-chat-guide a { display: inline-block; margin-block-start: 4px; }
@@ -15,3 +11,21 @@
 @media (pointer: coarse) {
   .rudy-chat summary { min-block-size: 44px; }
 }
+
+.rudy-chat { min-inline-size: 0; }
+.rudy-chat-receipt { display: grid; gap: 8px; padding-block: 10px 16px; font-size: .9375rem; }
+.rudy-chat-receipt > p:first-child { justify-self: end; background: #e4f2f6; padding: 10px 14px; border-radius: 14px 14px 3px 14px; max-width: 90%; }
+.rudy-chat-text strong:not(.ag-sr-only) { display: block; color: var(--blue); margin-block: 8px 4px; }
+.rudy-chat-receipt summary, .rudy-compose summary { font-size: .8125rem; }
+.rudy-welcome { margin-block: 12px 22px; }
+.rudy-welcome h3 { font-size: 1.25rem; }
+.rudy-welcome p { color: var(--muted); font-size: .9375rem; }
+.rudy-compose { margin: 10px 14px 16px; border: 1px solid #acbec8; border-radius: 14px; padding: 10px 12px; max-height: 50dvh; overflow: auto; }
+.rudy-compose:focus-within { border-color: var(--blue); outline: 2px solid #b5dce6; }
+.rudy-compose .ag-field > label { display: none; }
+.rudy-compose textarea.ag-input { border: 0; padding: 4px; resize: vertical; max-block-size: 25dvh; min-block-size: 60px; outline: none; box-shadow: none; }
+.rudy-compose-footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rudy-compose-footer details[open] { flex-basis: 100%; }
+.rudy-compose .ag-hint { font-size: .8125rem; margin-block-start: 6px; }
+.rudy-chat .rudy-status:not(:empty) { padding: 6px 18px; font-size: .875rem; }
+.rudy-chat .rudy-status:empty { margin: 0; }

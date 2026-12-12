@@ -27,16 +27,16 @@ def capture(page, dialog, name):
 
 def open_rudy(page):
     page.get_by_role("button", name="Rudy", exact=True).press("Enter")
-    rudy = page.get_by_role("dialog", name="Rudy 模型排錯")
-    expect(rudy.get_by_role("heading", name="Rudy 模型排錯")).to_be_focused()
+    rudy = page.get_by_role("dialog", name="Rudy", exact=True)
+    expect(rudy.get_by_role("heading", name="Rudy", exact=True)).to_be_focused()
     return rudy
 
 
 def ask(panel, question, answer):
-    chat = panel.get_by_role("region", name="線上客服")
+    chat = panel.get_by_role("region", name="與 Rudy 對話")
     chat.get_by_label("詢問 Rudy").fill(question)
     chat.get_by_role("button", name="送出問題").press("Enter")
-    receipt = chat.get_by_role("article", name="客服工作")
+    receipt = chat.get_by_role("article", name="客服工作").last
     expect(receipt).to_contain_text(question)
     expect(receipt).to_contain_text(answer)
 
@@ -94,19 +94,20 @@ def main():
 
             owner.reload()
             panel = open_rudy(owner)
-            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
+            panel.get_by_role("button", name="私人歷程", exact=True).press("Enter")
             panel.get_by_role("button", name="附工作證據的對話").click()
             expect(panel.get_by_text(PRIVATE_QUESTION, exact=True)).to_be_visible()
             expect(panel.get_by_text(answer, exact=True)).to_be_visible()
-            panel.get_by_role("button", name="返回 Rudy").click()
+            panel.get_by_role("button", name="對話", exact=True).click()
             receipt = panel.get_by_role("article", name="客服工作")
+            receipt.locator("summary").click()
             expect(receipt.get_by_text(first[0]["work_id"], exact=True)).to_be_visible()
             ask(panel, FOLLOW_UP, answer)
             exchanges = owner.request.get(path).json()["exchanges"]
             assert [row["question"] for row in exchanges] == [PRIVATE_QUESTION, FOLLOW_UP], exchanges
             assert len(owner.request.get(f"{history}?{project}").json()["conversations"]) == 1
 
-            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
+            panel.get_by_role("button", name="私人歷程", exact=True).press("Enter")
             panel.get_by_role("button", name="預覽交接摘要").press("Enter")
             preview = panel.get_by_role("region", name="交接摘要預覽")
             expect(preview.get_by_role("heading", name="交接摘要預覽")).to_be_focused()
@@ -160,7 +161,7 @@ def main():
             owner.goto(base + "/#scope?workspace_id=ws-records")
             panel = open_rudy(owner)
             expect(panel.get_by_text("ws-records", exact=True)).to_be_visible()
-            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
+            panel.get_by_role("button", name="私人歷程", exact=True).press("Enter")
             expect(panel.get_by_text("這個 Workspace 目前沒有私人對話。", exact=True)).to_be_visible()
             panel.get_by_role("button", name="新增私人對話").press("Enter")
             expect(panel.get_by_role("heading", name="私人對話", exact=True)).to_be_focused()

@@ -36,10 +36,10 @@ export type NavigationPage = Exclude<AdminPage, 'scope'>;
 export const adminNavigation: readonly {
   label?: string; pages: readonly (readonly [NavigationPage, string])[];
 }[] = [
-  { pages: [['overview', '公司概況'], ['rudy', 'Rudy']] },
+  { pages: [['overview', '公司概況']] },
   { label: '專案營運', pages: [['projects', 'Projects'], ['tasks', 'Agent 任務'], ['workflows', '工作流程'], ['costs', '成本與預算']] },
   { label: '配置與發布', pages: [['company-agents', '公司 Agent'], ['agent-resources', 'Harness 與 Skill'], ['release-inbox', '待審收件匣']] },
-  { label: '基礎設施', pages: [['providers', 'Provider 與模型'], ['key-requests', 'Key 申請單'], ['key-reviews', 'Key 複核'], ['nodes', '執行節點']] },
+  { label: '基礎設施', pages: [['providers', 'Provider 與模型'], ['rudy', 'Rudy 接入設定'], ['key-requests', 'Key 申請單'], ['key-reviews', 'Key 複核'], ['nodes', '執行節點']] },
   { label: '權限與追查', pages: [['access', '身分與存取權'], ['governance-settings', '治理設定'], ['audit', '稽核紀錄'], ['event-subscriptions', '事件訂閱'], ['key-leak-report', '外洩通報']] },
 ];
 
@@ -52,27 +52,53 @@ export function WorkbenchShell({ page, home, canNavigate, href, workspace, proje
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const projectListFocus = useRef<string | null>(null);
   const { busy, error, run } = useAdminAction();
+  const [filter, setFilter] = useState('');
+  const term = filter.trim().toLowerCase();
   const groups = adminNavigation.map(group => ({ ...group,
-    pages: group.pages.filter(([id]) => canNavigate(id) && !(id === 'overview' && home.startsWith('#overview'))),
+    pages: group.pages.filter(([id]) => canNavigate(id)),
   }));
   const title = location ?? adminNavigation.flatMap(group => group.pages).find(([id]) => id === page)?.[1] ?? '授權範圍';
   useEffect(() => {
     if (page !== 'projects') projectListFocus.current = null;
+    setFilter('');
     document.title = `${title} · Corgi 管理台`;
     return () => { document.title = 'Corgi 管理台'; };
   }, [page, title]);
 
-  const navigation = groups.filter(group => group.pages.length).map(group => <div key={group.label ?? 'overview'} className="admin-nav-group">
-    {group.label ? <span>{group.label}</span> : null}
-    <ul>{group.pages.map(([id, label]) => <li key={id}>
-      <a href={href(id)} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>
-    </li>)}</ul>
-  </div>);
-  return <ConsoleShell className="admin-shell" navigation={navigation} navigationToggleLabel={navigation.length ? '導覽' : undefined}
+  const pageCount = groups.reduce((count, group) => count + group.pages.length, 0);
+  const matches = groups.map(group => ({ ...group, pages: group.pages.filter(([id, label]) =>
+    [group.label, label, id, id === 'projects' ? '專案 workspace' : ''].some(value => value?.toLowerCase().includes(term))),
+  })).filter(group => group.pages.length);
+  const navigation = <>
+    {(pageCount > 5 || filter) ? <label className="admin-nav-search">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+      </svg>
+      <input type="search" aria-label="搜尋功能" placeholder="搜尋功能" value={filter}
+        onChange={event => setFilter(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Escape' && filter) {
+            event.stopPropagation();
+            setFilter('');
+          } else if (event.key === 'Enter') {
+            event.currentTarget.closest('nav')?.querySelector<HTMLAnchorElement>('a')?.focus();
+          }
+        }} />
+    </label> : null}
+    {term && !matches.length ? <p role="status" className="admin-nav-empty">找不到功能，請換個關鍵字。</p> : null}
+    {matches.map(group => <div key={group.label ?? 'overview'} className="admin-nav-group">
+      {group.label ? <span>{group.label}</span> : null}
+      <ul>{group.pages.map(([id, label]) => <li key={id}>
+        <a href={href(id)} onClick={() => setFilter('')} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>
+      </li>)}</ul>
+    </div>)}
+  </>;
+  return <ConsoleShell className="admin-shell" navigation={navigation} navigationToggleLabel={pageCount ? '導覽' : undefined}
     brand={<a href={home} className="corgi-brand" aria-label="Corgi 首頁"><CorgiMark />Corgi</a>}
     topbar={<div className="admin-topbar">
       <header className="admin-mast">
-        <Breadcrumbs parents={[workspace ?? '授權範圍', ...(project ? [project] : [])]} current={title} />
+        <Breadcrumbs parents={[workspace ?? '工作台', ...(project && project !== title ? [project] : [])]} current={title} />
         {topbarAction}
         <WorkspaceMenu workspace={workspace}>
           {scopePicker}

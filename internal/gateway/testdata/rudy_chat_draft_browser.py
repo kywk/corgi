@@ -25,8 +25,10 @@ with sync_playwright() as playwright:
         )
         for route, scope, reference, resource, kind in drafts:
             page.goto(f"{base}/#{route}")
+            if kind == "gateway":
+                page.get_by_text("接入新的 OpenAI 相容 Gateway").click()
             page.get_by_role("button", name="用 Rudy 詢問草稿").click()
-            panel = page.get_by_role("dialog", name="Rudy 模型排錯")
+            panel = page.get_by_role("dialog", name="Rudy", exact=True)
             panel.get_by_label("詢問 Rudy").fill(f"如何驗證這份 {kind} 草稿？")
             with page.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/rudy/chat/turns")) as sent:
                 panel.get_by_role("button", name="取得固定導引").press("Enter")
@@ -39,7 +41,7 @@ with sync_playwright() as playwright:
             context = submitted["context"]
             assert context == {**reference, "draft_version": 1, "page": "rudy" if kind == "gateway" else "agent-resources"}, context
             assert response.json()["references"]["draft"] == {"kind": kind, "resource_id": resource, "draft_version": 1}
-            receipt = panel.get_by_role("article", name="客服工作")
+            receipt = panel.get_by_role("article", name="客服工作").last
             receipt.get_by_text("Gateway 引用與客服選路", exact=True).click()
             used = receipt.locator('[aria-label="本次使用資料"]')
             expect(used.get_by_text(resource, exact=True)).to_be_visible()

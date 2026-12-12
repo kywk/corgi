@@ -46,18 +46,23 @@ export function ProjectsPage({ client, session, scope }: {
   const canWriteWorkspace = workbenchAction(session, 'workspace.write');
   const readWorkspaces = useCallback((signal: AbortSignal) => client.workspaces(signal), [client]);
   const workspaces = useAdminRead(readWorkspaces);
-  const workspaceId = scope.workspace_id || (session.workspaces.length === 1 ? session.workspaces[0].id : '');
+  const workspaceId = scope.workspace_id || '';
   const canWriteProject = Boolean(workspaceId && workbenchAction(session, 'project.write', { workspace_id: workspaceId }));
   const readProjects = useCallback((signal: AbortSignal) => client.projects(workspaceId, signal), [client, workspaceId]);
   const projectsRead = useAdminRead(readProjects, undefined, Boolean(workspaceId));
 
-  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
-  const [creatingProject, setCreatingProject] = useState(false);
+  const [creating, setCreating] = useState<'workspace' | 'project'>();
+  const creatingProject = creating === 'project';
+  const creatingWorkspace = creating === 'workspace';
   const [query, setQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
 
   const projects = projectsRead.data ?? [];
   const term = query.trim().toLowerCase();
+  const directory = (workspaces.data ?? session.workspaces.map(item => ({
+    id: item.id, name: item.id, status: 'active' as const, created_at: '',
+  }))).map(ws => ({ ...ws, projectIds: session.workspaces.find(item => item.id === ws.id)?.project_ids ?? [] }));
+  const matches = directory.filter(ws => [ws.id, ws.name, ...ws.projectIds].some(value => value.toLowerCase().includes(term)));
   const visible = projects.filter(project =>
     project.name.toLowerCase().includes(term) || project.id.toLowerCase().includes(term));
   const enabled = projects.filter(project => project.policy.max_concurrency > 0).length;
@@ -65,31 +70,35 @@ export function ProjectsPage({ client, session, scope }: {
 
   return <>
     <PageHeader title={workspaceId ? `Projects · ${workspaceId}` : 'Projects 與 Workspaces'}
-      description="在右上角選單切換 Workspace；展開個別 Project 以管理 Key、Agent、發布、政策、成本與任務。"
+      description={workspaceId ? '選擇 Project，管理 Agent、Key、政策與發布。' : '選擇 Workspace，或直接開啟 Project。'}
       actions={<div className="ag-actions">
-        {canWriteProject ? <Button variant="primary" onClick={() => setCreatingProject(value => !value)}
+        {canWriteProject ? <Button disabled={creatingWorkspace} variant="primary" onClick={() => setCreating(creatingProject ? undefined : 'project')}
           aria-expanded={creatingProject}>新增 Project</Button> : null}
-        {canWriteWorkspace ? <Button onClick={() => setCreatingWorkspace(value => !value)}
+        {canWriteWorkspace ? <Button disabled={creatingProject} variant={canWriteProject ? 'secondary' : 'primary'} onClick={() => setCreating(creatingWorkspace ? undefined : 'workspace')}
           aria-expanded={creatingWorkspace}>新增 Workspace</Button> : null}
       </div>} />
     {creatingWorkspace && canWriteWorkspace ? <Panel title="新增 Workspace">
-      <AdminForm title="Workspace 基本資料" submit="建立 Workspace" onCancel={() => setCreatingWorkspace(false)} onSave={async data => {
+      <AdminForm title="Workspace 基本資料" focusOnMount submit="建立 Workspace" onCancel={() => setCreating(undefined)} onSave={async data => {
         const ws = await client.createWorkspace({ id: field(data, 'id'), name: field(data, 'name').trim() });
-        setCreatingWorkspace(false);
+        setCreating(undefined);
         window.location.hash = adminHref('projects', { query: { workspace_id: ws.id } });
       }}>
-        <TextField label="Workspace ID" name="id" required hint={idHint} {...identifier} />
+        <TextField label="Workspace ID" name="id" required hint={idHint} {...identifier}
+          onInvalid={event => event.currentTarget.setCustomValidity(event.currentTarget.validity.patternMismatch ? idHint : '')}
+          onInput={event => event.currentTarget.setCustomValidity('')} />
         <TextField label="名稱" name="name" required />
       </AdminForm>
     </Panel> : null}
     {creatingProject && canWriteProject && workspaceId ? <Panel title={`新增 Project（${workspaceId}）`}>
-      <AdminForm title="Project 基本資料" submit="建立 Project" onCancel={() => setCreatingProject(false)} onSave={async data => {
+      <AdminForm title="Project 基本資料" focusOnMount submit="建立 Project" onCancel={() => setCreating(undefined)} onSave={async data => {
         const project = await client.createProject(workspaceId, {
           id: field(data, 'id'), name: field(data, 'name').trim(), background: field(data, 'background'),
         });
         window.location.hash = projectHref({ workspace_id: workspaceId, project_id: project.id });
       }}>
-        <TextField label="Project ID" name="id" required hint={idHint} {...identifier} />
+        <TextField label="Project ID" name="id" required hint={idHint} {...identifier}
+          onInvalid={event => event.currentTarget.setCustomValidity(event.currentTarget.validity.patternMismatch ? idHint : '')}
+          onInput={event => event.currentTarget.setCustomValidity('')} />
         <TextField label="名稱" name="name" required />
         <TextAreaField label="背景" name="background" rows={4} hint="提供給 Agent 的工作背景。授權範圍另由任務政策設定。" />
       </AdminForm>
@@ -98,33 +107,39 @@ export function ProjectsPage({ client, session, scope }: {
     {!workspaceId ? <>
       <ReadFeedback resource={workspaces} label="Workspaces" />
       <Panel title="選擇 Workspace" flush actions={<Button compact disabled={workspaces.loading} onClick={workspaces.reload}>重新整理</Button>}>
-        {(workspaces.data ?? session.workspaces).length ? <DataTable caption="已授權的 Workspaces">
-          <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">Projects</th></tr></thead>
-          <tbody>{(workspaces.data ?? session.workspaces.map(item => ({
-            id: item.id, name: item.id, status: 'active' as const, created_at: '',
-          }))).map(ws => {
-            const projectsInWs = session.workspaces.find(item => item.id === ws.id)?.project_ids ?? [];
-            return <tr key={ws.id}>
+        {directory.length ? <>
+          <div className="project-toolbar">
+            <label className="project-search">
+              <span className="ag-sr-only">搜尋 Workspace 或 Project ID</span>
+              <input type="search" placeholder="搜尋 Workspace 或 Project ID" ref={searchInput} value={query}
+                onChange={event => setQuery(event.currentTarget.value)} />
+            </label>
+            <span className="project-results" role="status">{term ? '符合' : '共'} {matches.length} 個 Workspace</span>
+          </div>
+          {matches.length ? <DataTable caption="已授權的 Workspaces" className="workspace-directory">
+            <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">Projects</th></tr></thead>
+            <tbody>{matches.map(ws => <tr key={ws.id}>
               <th scope="row">
                 <a href={adminHref('projects', { query: { workspace_id: ws.id } })}>{ws.name}</a>
                 {ws.name !== ws.id ? <code className="admin-subline">{ws.id}</code> : null}
               </th>
               <td><StatusBadge tone={ws.status === 'active' ? 'success' : 'neutral'}>{ws.status === 'active' ? '使用中' : '已封存'}</StatusBadge></td>
-              <td>{projectsInWs.length ? <div className="ag-actions">
-                {projectsInWs.map(pid => <a key={pid} href={projectHref({ workspace_id: ws.id, project_id: pid })}><code>{pid}</code></a>)}
-              </div> : '—'}</td>
-            </tr>;
-          })}</tbody>
-        </DataTable> : <EmptyState heading="h3" title="目前沒有可用的 Workspace" text="請聯絡平台超級管理者建立 Workspace 或指派權限。" />}
+              <td>{ws.projectIds.length ? <div className="ag-actions">
+                {ws.projectIds.map(pid => <a key={pid} href={projectHref({ workspace_id: ws.id, project_id: pid })}><code>{pid}</code></a>)}
+              </div> : <span className="project-results">無可用的 Project</span>}</td>
+            </tr>)}</tbody>
+          </DataTable> : <EmptyState heading="h3" title="找不到符合的 Workspace 或 Project" text="請試試其他名稱或 ID。"
+            action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}
+        </> : <EmptyState heading="h3" title="目前沒有可用的 Workspace" text="請聯絡平台超級管理者建立 Workspace 或指派權限。" />}
       </Panel>
     </> : <>
       <ReadFeedback resource={projectsRead} label="Projects" />
       {projectsRead.data ? <>
-        <dl className="project-summary" aria-label="Project 總覽">
+        {projects.length ? <dl className="project-summary" aria-label="Project 總覽">
           <div><dt>Project 總數</dt><dd>{number.format(projects.length)}</dd></div>
           <div><dt>已開放派工</dt><dd>{number.format(enabled)}</dd></div>
           <div><dt>已使用模型請求</dt><dd>{number.format(totalUsed)} <small>次</small></dd></div>
-        </dl>
+        </dl> : null}
         <Panel title="Project 清單" flush actions={<Button compact disabled={projectsRead.loading} onClick={projectsRead.reload}>重新整理</Button>}>
           {projects.length ? <>
             <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
@@ -134,9 +149,9 @@ export function ProjectsPage({ client, session, scope }: {
               <tbody>{visible.map(project => <tr key={project.id}>
                 <td><ProjectListLink {...project} href={projectHref({ workspace_id: workspaceId, project_id: project.id })} /></td>
                 <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
-                <td>v{project.policy_version}</td>
-                <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
-                <td><ProjectQuota project={project} /></td>
+                <td data-label="政策版本">v{project.policy_version}</td>
+                <td data-label="派工上限">{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
+                <td data-label="模型請求"><ProjectQuota project={project} /></td>
               </tr>)}</tbody>
             </DataTable> : <EmptyState title="找不到符合的 Project" text="請試試其他名稱或 ID。" heading="h3"
               action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}

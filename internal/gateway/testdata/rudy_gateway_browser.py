@@ -24,8 +24,9 @@ with sync_playwright() as playwright:
     try:
         page.goto(f"{base}#rudy", wait_until="networkidle")
         page.get_by_role("link", name="使用企業帳號登入").click()
-        expect(page.get_by_role("heading", name="Rudy · 首個 Gateway 接入")).to_be_visible()
-        expect(page.get_by_text("目前沒有客服模型。", exact=False)).to_be_visible()
+        expect(page.get_by_role("heading", name="Rudy 接入設定")).to_be_visible()
+        expect(page.get_by_text("尚未設定回覆模型", exact=False)).to_be_visible()
+        page.get_by_text("接入新的 OpenAI 相容 Gateway").click()
         page.get_by_role("textbox", name="Provider ID", exact=True).fill("fixture-gateway")
         page.get_by_label("顯示名稱").fill("Fixture Gateway")
         page.get_by_label("Gateway API 基底 URL").fill(endpoint)
@@ -53,6 +54,7 @@ with sync_playwright() as playwright:
         assert original, "the first request did not create a work ID"
 
         page.reload(wait_until="networkidle")
+        page.get_by_text("接入新的 OpenAI 相容 Gateway").click()
         expect(page.get_by_text("指定模型回應逾時。")).to_be_visible(timeout=8000)
         expect(page.get_by_role("link", name=original).first).to_be_visible()
         expect(page.get_by_text("待確認，保留全額配額")).to_be_visible()

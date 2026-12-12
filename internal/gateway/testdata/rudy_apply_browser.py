@@ -35,6 +35,7 @@ def workspace(page):
 
 def models(page, endpoint, initial_key, rotated_key):
     page.get_by_role("link", name="預檢其他 Workspace").click()
+    page.get_by_text("接入新的 OpenAI 相容 Gateway").click()
     draft = page.get_by_role("region", name="Gateway 草稿")
     draft.get_by_label("Provider ID").fill("fixture-compare")
     draft.get_by_label("顯示名稱").fill("Fixture")
@@ -146,6 +147,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(error))
         page.goto(f"{base}/#rudy")
         page.wait_for_load_state("networkidle")
+        page.get_by_text("預檢並建立 Workspace").click()
         workspace(page)
         models(page, endpoint, initial_key, rotated_key)
         evidence(page, base, resource, draft)

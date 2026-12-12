@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
-import type { AdminScope, AdminSession } from '../api';
+import type { AdminRequest, AdminScope, AdminSession } from '../api';
 import { field, identifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
@@ -12,6 +12,7 @@ import { atBasisLabels, BudgetAlerts, budgetLabels, count as ledgerCount, money,
 import type { EnterpriseResources } from './model';
 import { agentFilter, agentFilterQuery, overviewReturn, utcBoundary } from './overview-links';
 import type { OverviewCost, OverviewPeriod, OverviewReport, OverviewTasks, OverviewWindow } from './overview-model';
+import { OverviewServices } from './overview-services';
 import { OverviewTrend } from './overview-trend';
 import { useAccessRecovery } from './scoped-client';
 import './overview.css';
@@ -112,6 +113,7 @@ function firstWaitText(tasks: OverviewTasks, unavailable = false) {
   const { p95_ms: p95, sample_count: samples, missing_sample_count: missing } = tasks.first_wait;
   return {
     value: p95 !== null ? duration(p95) : unavailable || missing > 0 ? '未知' : '尚無樣本',
+    hasSamples: samples > 0 || missing > 0,
     samples: `${number.format(samples)} 筆有效樣本${missing > 0 ? ` · ${number.format(missing)} 筆缺時間` : ''}`,
   };
 }
@@ -161,10 +163,10 @@ function Metrics({ current, previous, taskValue }: {
       <span className="overview-kpi-value" data-text={!known || currentRate === null || undefined}>
         {!known ? '未知' : currentRate === null ? '尚無完成任務' : rate.format(currentRate)}
       </span>
-      {known ? <>
-        <small>成功 {number.format(now.succeeded)} · 失敗 {number.format(now.failed)}</small>
-        <small>取消 {number.format(now.cancelled)} · 執行中 {number.format(now.running)}</small>
-        <small>排隊 {number.format(now.queued)} · 待補件 {number.format(now.waiting_input)} · 取消中 {number.format(now.cancelling)}</small>
+      {known && now.task_count > 0 ? <>
+        <small><span className="overview-count">成功 {number.format(now.succeeded)}</span> · <span className="overview-count">失敗 {number.format(now.failed)}</span></small>
+        <small><span className="overview-count">取消 {number.format(now.cancelled)}</span> · <span className="overview-count">執行中 {number.format(now.running)}</span></small>
+        <small><span className="overview-count">排隊 {number.format(now.queued)}</span> · <span className="overview-count">待補件 {number.format(now.waiting_input)}</span> · <span className="overview-count">取消中 {number.format(now.cancelling)}</span></small>
       </> : null}
       <small>{rateComparison}</small>
     </dd></div>
@@ -176,8 +178,8 @@ function Metrics({ current, previous, taskValue }: {
       <div className="overview-kpi-value" data-text={now.first_wait.p95_ms === null || undefined}>
         {wait.value}
       </div>
-      <small>{wait.samples}</small>
-      <small>前期 {priorWait.value} · {priorWait.samples}</small>
+      {wait.hasSamples ? <small>{wait.samples}</small> : null}
+      <small>前期 {priorWait.value}{priorWait.hasSamples ? ` · ${priorWait.samples}` : null}</small>
     </dd></div>
   </dl>;
 }
@@ -234,7 +236,8 @@ function CostBreakdown({ costs, value, caption }: {
   </DataTable> : <EmptyState heading="h3" title="此期間沒有成本紀錄" />;
 }
 
-export function OverviewPage({ route, scope, session, resources, onAccessLost }: {
+export function OverviewPage({ request, route, scope, session, resources, onAccessLost }: {
+  request?: AdminRequest;
   route: AdminRoute; scope: AdminScope; session: AdminSession; resources: EnterpriseResources; onAccessLost: () => void;
 }) {
   const { project_id, workspace_id } = scope;
@@ -254,6 +257,7 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost }:
   const report = result.data;
   const requestedFocus = route.query.get('focus');
   const [defaultPeriod] = useState(recentWindow);
+  const [refresh, setRefresh] = useState(0);
   const [dailyOpen, setDailyOpen] = useState(() => Boolean(requestedFocus?.startsWith('overview-day-')));
   const [previousCostsOpen, setPreviousCostsOpen] = useState(() => Boolean(requestedFocus?.startsWith('overview-cost-previous-')));
   const focused = useRef(false);
@@ -265,8 +269,11 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost }:
   }, [report, requestedFocus]);
 
   if (denied) return null;
-  const heading = <PageHeader title={project_id ? '專案統計' : workspace_id ? 'Workspace 統計' : '公司概況'}
-    actions={report ? <Button disabled={result.loading} onClick={result.reload}>重新整理</Button> : null} />;
+  const heading = <>
+    <PageHeader title={project_id ? '專案統計' : workspace_id ? 'Workspace 統計' : '公司概況'}
+      actions={report ? <Button disabled={result.loading} onClick={() => { setRefresh(value => value + 1); result.reload(); }}>重新整理</Button> : null} />
+    {request && !workspace_id && !project_id ? <OverviewServices key={refresh} request={request} session={session} /> : null}
+  </>;
   if (unavailable) return <div className="company-overview">{heading}
     <EmptyState title="此 Gateway 尚未提供營運統計" />
   </div>;
@@ -316,6 +323,7 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost }:
   }
 
   const knownTasks = current.availability.tasks !== 'unavailable';
+  const noDailyActivity = knownTasks && report.by_day.every(day => day.task_count === 0);
   const queued = knownTasks ? current.tasks.queued : 0;
   const budgets = report.budgets.filter(budget => {
     const budgetScope = { workspace_id: budget.workspace_id ?? scope.workspace_id, project_id: budget.project_id };
@@ -329,19 +337,27 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost }:
     query: { ...currentQuery, agent_offset: position ? String(position) : undefined },
   });
   return <div className="company-overview">
-    {heading}{queryForm}
-    <div className="overview-context">
-      <span>範圍 {workspace_id ? <><code>{workspace_id}</code>
-        {project_id ? <>／<code>{project_id}</code></> : null}</> : '全部已授權範圍'}</span>
-      <span>本期 {windowLabel(current)}（UTC，含起點、至終點前）</span>
-      <span>等長前期 {windowLabel(previous)}（UTC）</span>
-      <span>更新時間 <time dateTime={report.observed_at}>{utcTime.format(new Date(report.observed_at))}</time> UTC</span>
-    </div>
+    {heading}
+    <details className="overview-filters" open={Boolean(workspace_id || reset)}>
+      <summary>
+        <strong>統計篩選</strong>
+        <span>{windowLabel(current)}（UTC，不含結束日）</span>
+        {agent !== undefined ? <span>{agent || noAgent}</span> : null}
+        {currency ? <span>{currency}</span> : null}
+      </summary>
+      {queryForm}
+      <div className="overview-context">
+        <span>範圍 {workspace_id ? <><code>{workspace_id}</code>
+          {project_id ? <>／<code>{project_id}</code></> : null}</> : '全部已授權範圍'}</span>
+        <span>等長前期 {windowLabel(previous)}（UTC）</span>
+        <span>更新時間 <time dateTime={report.observed_at}>{utcTime.format(new Date(report.observed_at))}</time> UTC</span>
+      </div>
+    </details>
     <ReadFeedback resource={result} label="公司概況" />
     {result.error ? <p className="ag-hint">目前顯示上次成功取得的同範圍資料。</p> : null}
     <Metrics current={current} previous={previous} taskValue={taskValue('overview-task-total',
       knownTasks ? current.tasks.task_count : null, '本期', current)} />
-    <div className={`overview-trend-row${hasPending ? ' with-pending' : ''}`}>
+    <div className={`overview-trend-row${hasPending ? ' with-pending' : ''}`} data-empty={noDailyActivity || undefined}>
       {report.available_groupings.includes('day') ? <OverviewTrend
         days={knownTasks ? report.by_day : report.by_day.map(day => ({ ...day, task_count: null }))}
         open={dailyOpen} onToggle={setDailyOpen} count={day => taskValue(`overview-day-${day.day}`, day.task_count, day.day, day)} /> : null}

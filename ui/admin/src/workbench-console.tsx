@@ -53,7 +53,8 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
   const onAccessLost = useCallback(() => setFailed(address), [address]);
   if (failed !== undefined && failed !== address) setFailed(undefined);
   const accessLost = failed === address;
-  const scope = route.scope;
+  const scope = route.page === 'projects' && !route.id && !route.isEntry && !route.scope.workspace_id &&
+    !route.scope.project_id && session.workspaces.length === 1 ? { workspace_id: session.workspaces[0].id } : route.scope;
   const selected = session.workspaces.find(workspace => workspace.id === scope.workspace_id);
   const globalAdministrator = isSuperadmin(session) || workbenchAction(session, 'roles.assign');
   const validScope = !scope.workspace_id || isSuperadmin(session) || Boolean(
@@ -128,7 +129,11 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
     : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={canOpen ? scope : {}}
-    address={address} available={canOpen} canDiagnose={canDiagnose} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
+    tools={{ preview: Boolean(fixtureControls),
+      links: adminNavigation.flatMap(group => group.pages).filter(([id]) => allowed(id, scope))
+        .map(([id, label]) => ({ id, label, href: scopedNavigationHref(id, scope) })),
+      createWorkspace: workbenchAction(session, 'workspace.write') ? connection.createWorkspace : undefined }}
+    address={JSON.stringify([address, scope.workspace_id, scope.project_id])} available={canOpen} canDiagnose={canDiagnose} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
     allowGlobalChat={canDiagnose({})}
     canUseHistory={session.actor?.kind === 'human'}
     canReadTasks={target => isSuperadmin(session) || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
@@ -221,7 +226,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
       canGrant={Boolean(scope.workspace_id && (globalAdministrator || workbenchAction(session, 'provider.grant.write', scope)))} />;
     case 'access': return <IdentityPage request={request} projection={session} scope={scope}
       canAssign={globalAdministrator} canRevokeSessions={globalAdministrator || workbenchAction(session, 'session.revoke')} />;
-    case 'overview': return <OverviewPage resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost} />;
+    case 'overview': return <OverviewPage request={injectedResources ? undefined : request} resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost} />;
     case 'costs': {
       const canEditBudget = Boolean(scope.workspace_id && scope.project_id) &&
         (globalAdministrator || workbenchAction(session, 'budget.write', scope));

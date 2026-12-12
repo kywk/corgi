@@ -1,0 +1,24 @@
+.provider-list { container: provider-list / inline-size; }
+.provider-list td[data-label="類型"] { overflow-wrap: normal; }
+
+@container provider-list (max-width: 48rem) {
+  .ag-ui .provider-list .ag-table { min-width: 0; table-layout: fixed; }
+  .provider-list thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .provider-list tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+    padding: 8px 16px 16px; border-block-start: 1px solid var(--line);
+  }
+  .provider-list .ag-table :is(td, th[scope="row"]) { padding: 0; border: 0; }
+  .provider-list th a { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; }
+  .provider-list td {
+    display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: start; justify-items: start; gap: 8px;
+  }
+  .provider-list td::before { text-wrap: balance; content: attr(data-label); color: var(--muted); font-size: var(--admin-caption); }
+  .provider-list .admin-connection-facts > div { display: flex; gap: 0 8px; }
+}
+
+.ag-ui .provider-grants .ag-table { min-width: 0; }
+.provider-grants .ag-table :is(th, td) { padding-inline: 8px; }
+.provider-grants .ag-table td { white-space: nowrap; }

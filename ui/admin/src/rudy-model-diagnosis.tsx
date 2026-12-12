@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
 import { AdminError } from './api';
@@ -6,7 +6,8 @@ import type { AdminRequest, AdminScope } from './api';
 import { DateTime, field, identifier, TextField, useAdminRead } from './components';
 import { RudyChatPanel } from './rudy-chat';
 import { Rudy, rudyDialogAllowed } from './rudy-context';
-import type { RudyPageContext } from './rudy-context';
+import { CorgiMark } from './brand';
+import type { RudyTools, RudyPageContext } from './rudy-context';
 import { scopedHref } from './routes';
 import { RudyHistory, SaveRudyEvidence } from './rudy-history';
 import type { RudyEvidenceRef } from './rudy-history-api';
@@ -71,15 +72,31 @@ export interface Diagnosis {
   };
 }
 
-export function RudyAssistant({ request, workspaces, scope, address, page, pageId, available, canDiagnose, allowGlobalChat, source, canReadTasks, canUseHistory, children }: {
-  request: AdminRequest; workspaces: WorkbenchWorkspace[]; scope: AdminScope; address: string; page: string;
+export function RudyAssistant({ tools, request, workspaces, scope, address, page, pageId, available, canDiagnose, allowGlobalChat, source, canReadTasks, canUseHistory, children }: {
+  request: AdminRequest; tools: RudyTools; workspaces: WorkbenchWorkspace[]; scope: AdminScope; address: string; page: string;
   pageId: string; available: boolean; canDiagnose: (scope: AdminScope) => boolean; allowGlobalChat: boolean;
   source?: RudyPageContext; canReadTasks: (scope: AdminScope) => boolean; canUseHistory: boolean; children: ReactNode;
 }) {
   const current = useRef<RudyPageContext | undefined>(undefined);
   const [opening, setOpening] = useState<{ address: string; scope?: AdminScope; fixed: boolean; source: RudyPageContext }>();
-  const active = opening?.address === address && rudyDialogAllowed(available, opening.scope, canDiagnose) ? opening : undefined;
-  if (opening && !active) setOpening(undefined);
+  const [expanded, setExpanded] = useState(false);
+  const active = opening && rudyDialogAllowed(available, opening.scope, canDiagnose) ? opening : undefined;
+  if (opening && !active) {
+    setOpening(undefined);
+    setExpanded(false);
+  }
+  const trigger = useRef<HTMLElement | null>(null);
+  function close() {
+    setExpanded(false);
+    const origin = trigger.current;
+    requestAnimationFrame(() => (origin?.isConnected ? origin : document.querySelector<HTMLElement>('.rudy-entry'))?.focus());
+  }
+  useLayoutEffect(() => {
+    if (active && active.address !== address) {
+      bind();
+      if (window.matchMedia('(max-width: 1099px)').matches) setExpanded(false);
+    }
+  });
   const register = useCallback((context: RudyPageContext) => {
     current.current = context;
     return () => { if (current.current === context) current.current = undefined; };
@@ -87,6 +104,12 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
 
   function open(explicit?: RudyPageContext) {
     if (!available) return;
+    trigger.current = document.activeElement as HTMLElement;
+    setExpanded(true);
+    if (explicit || !active || active.fixed) bind(explicit);
+  }
+
+  function bind(explicit?: RudyPageContext) {
     const context = explicit ?? current.current ?? source ?? {};
     const candidate = context.scope?.workspace_id ? context.scope : scope;
     if (candidate.workspace_id && (!canDiagnose(candidate) ||
@@ -100,16 +123,16 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
       fixed: Boolean(candidate.workspace_id), source: context });
   }
 
-  return <Rudy.Provider value={available ? { open, register } : null}>
+  return <Rudy.Provider value={available ? { ...tools, open, register, expanded, close } : null}>
     {children}
-    {active ? <RudyDialog request={request} workspaces={workspaces} target={active.scope} fixed={active.fixed} page={page}
+    {active ? <RudyDialog expanded={expanded} preview={tools.preview} request={request} workspaces={workspaces} target={active.scope} fixed={active.fixed} page={page}
       pageId={pageId} canDiagnose={canDiagnose} source={active.source} canReadTasks={canReadTasks} canUseHistory={canUseHistory}
-      onSelect={scope => setOpening({ ...active, scope: scope.workspace_id || allowGlobalChat ? scope : undefined })} onClose={() => setOpening(undefined)} /> : null}
+      onSelect={scope => setOpening({ ...active, scope: scope.workspace_id || allowGlobalChat ? scope : undefined })} onClose={close} /> : null}
   </Rudy.Provider>;
 }
 
-function RudyDialog({ request, workspaces, target, fixed, page, pageId, canDiagnose, source, canReadTasks, canUseHistory, onSelect, onClose }: {
-  request: AdminRequest; workspaces: WorkbenchWorkspace[]; target?: AdminScope; fixed: boolean; page: string; source: RudyPageContext;
+function RudyDialog({ expanded, preview, request, workspaces, target, fixed, page, pageId, canDiagnose, source, canReadTasks, canUseHistory, onSelect, onClose }: {
+  request: AdminRequest; expanded: boolean; preview: boolean; workspaces: WorkbenchWorkspace[]; target?: AdminScope; fixed: boolean; page: string; source: RudyPageContext;
   pageId: string; canDiagnose: (scope: AdminScope) => boolean;
   canReadTasks: (scope: AdminScope) => boolean; canUseHistory: boolean; onSelect: (scope: AdminScope) => void; onClose: () => void;
 }) {
@@ -121,42 +144,49 @@ function RudyDialog({ request, workspaces, target, fixed, page, pageId, canDiagn
   const workspaceLevel = workspace && canDiagnose({ workspace_id: workspace.id });
   const globalChat = target && !target.workspace_id;
   useLayoutEffect(() => {
-    if (dialog.current && !dialog.current.open) {
-      dialog.current.showModal();
-      heading.current?.focus();
+    const node = dialog.current!;
+    if (!expanded) return;
+    const compact = window.matchMedia('(max-width: 1099px)');
+    function display() {
+      node.close();
+      if (compact.matches) node.showModal();
+      else node.show();
+      heading.current?.focus({ preventScroll: true });
     }
-  }, []);
-  const dismiss = () => {
-    dialog.current?.close();
-    onClose();
-  };
+    display();
+    compact.addEventListener('change', display);
+    return () => {
+      compact.removeEventListener('change', display);
+      node.close();
+    };
+  }, [expanded]);
 
-  return <dialog className="ag-ui rudy-panel" aria-labelledby={title} ref={dialog} onCancel={event => {
-    if (event.target !== event.currentTarget) return;
-    event.preventDefault();
-    dismiss();
-  }} onClick={event => {
-    if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = event.target.closest<HTMLAnchorElement>('a[href^="#"]');
-    if (link?.hash === window.location.hash) {
-      event.preventDefault();
-      dismiss();
-    }
-  }}>
+  return <dialog className="ag-ui rudy-panel" aria-labelledby={title} ref={dialog}
+    onClick={event => {
+      if (event.target instanceof Element && event.target.closest('a[href^="#"]') &&
+        window.matchMedia('(max-width: 1099px)').matches && !event.metaKey && !event.ctrlKey && !event.shiftKey) onClose();
+    }}
+    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !dialog.current?.querySelector('dialog[open]')) {
+        event.preventDefault();
+        onClose();
+      }
+    }}>
     <header>
-      <h2 id={title} tabIndex={-1} ref={heading}>Rudy 模型排錯</h2>
-      <Button compact onClick={dismiss}>關閉 Rudy</Button>
+      <h2 id={title} tabIndex={-1} ref={heading}><CorgiMark />Rudy</h2>
+      {preview ? <span>模擬對話</span> : null}
+      <Button compact variant="quiet" aria-label="關閉 Rudy" title="關閉 Rudy" onClick={onClose}>
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 6l12 12M6 18 18 6"/></svg>
+      </Button>
     </header>
     <div className="rudy-body">
-      <dl className="rudy-facts">
-        <Fact label="來源頁面">{page}</Fact>
-        {globalChat ? <Fact label="作用範圍">全平台</Fact> : <>
-          <Fact label="Workspace">{workspace ? <code>{workspace.id}</code> : '尚未選擇'}</Fact>
-          {workspace ? <Fact label="Project">{scope.project_id ? <code>{scope.project_id}</code> : 'Workspace 範圍'}</Fact> : null}
-        </>}
-        {source.reasonCode ? <Fact label="頁面回報"><code>{source.reasonCode}</code></Fact> : null}
-      </dl>
-      {!fixed && workspaces.length ? <div className="rudy-fields">
+      <div className="rudy-location">
+        <strong>{page}</strong>
+        <span>{[workspace?.id, scope.project_id].filter(Boolean).join(' / ') || (globalChat ? '全平台' : '請選擇範圍')}</span>
+        {source.reasonCode ? <code>{source.reasonCode}</code> : null}
+      </div>
+      {!fixed && workspaces.length ? <details className="rudy-scopes" open={!target}><summary>切換對話範圍</summary><div className="rudy-fields">
         <Field label="診斷 Workspace">{control => <select {...control} value={scope.workspace_id ?? ''}
           onChange={event => {
             const target = workspaces.find(item => item.id === event.currentTarget.value);
@@ -171,7 +201,7 @@ function RudyDialog({ request, workspaces, target, fixed, page, pageId, canDiagn
           {workspaceLevel ? <option value="">Workspace 範圍</option> : null}
           {workspace.project_ids.map(id => <option value={id} key={id}>{id}</option>)}
         </select>}</Field> : null}
-      </div> : null}
+      </div></details> : null}
       {workspace ? <RudyWorkspace key={JSON.stringify(scope)} request={request} workspace={workspace.id} project={scope.project_id}
         page={pageId} canReadTasks={canReadTasks(scope)} canUseHistory={canUseHistory} source={source} /> :
         globalChat ? <RudyChatPanel request={request} scope={scope} page={pageId} source={source} canReadTasks={canReadTasks(scope)} /> :
@@ -183,26 +213,42 @@ function RudyDialog({ request, workspaces, target, fixed, page, pageId, canDiagn
 function RudyWorkspace({ request, workspace, project, page, source, canReadTasks, canUseHistory }: {
   request: AdminRequest; workspace: string; project?: string; page: string; source: RudyPageContext; canReadTasks: boolean; canUseHistory: boolean;
 }) {
-  const [showHistory, setShowHistory] = useState(false);
+  const [tool, setTool] = useState<'history' | 'diagnose' | 'chat'>('chat');
+  const expanded = useContext(Rudy)?.expanded;
+  useLayoutEffect(() => {
+    if (!expanded) setTool('chat');
+  }, [expanded]);
+  const showHistory = tool === 'history';
   const [conversationID, setConversationID] = useState<string>();
-  const visitHistory = (id: string) => { setConversationID(id); setShowHistory(true); };
+  const [thread, setThread] = useState(0);
+  function selectConversation(id?: string) {
+    setConversationID(id);
+    setThread(previous => previous + 1);
+  }
+  const visitHistory = (id: string) => { selectConversation(id); setTool('history'); };
   const evidence: RudyEvidenceRef | undefined = source.sandboxRunId && project
     ? { kind: 'sandbox', project_id: project, work_id: source.sandboxRunId }
     : source.verificationWorkId ? { kind: 'gateway', work_id: source.verificationWorkId } : undefined;
 
   return <>
-    {canUseHistory ? <div className="ag-actions"><Button onClick={() => setShowHistory(value => !value)}>
-      {showHistory ? '返回 Rudy' : '開啟私人歷程'}
-    </Button></div> : null}
-    {showHistory && canUseHistory ? <RudyHistory request={request} workspace={workspace} project={project} conversationID={conversationID}
-      onConversationChange={setConversationID} /> : <>
+    <div className="rudy-tools">
+      {(['chat', 'diagnose', 'history'] as const).map(id => id !== 'history' || canUseHistory ?
+        <Button key={id} compact variant="quiet" aria-pressed={tool === id} onClick={() => setTool(id)}>
+          {{ chat: '對話', diagnose: '模型排錯', history: '私人歷程' }[id]}
+        </Button> : null)}
+    </div>
+    {showHistory && canUseHistory ? <div className="rudy-scroll"><RudyHistory request={request} workspace={workspace} project={project} conversationID={conversationID}
+      onConversationChange={selectConversation} /></div> : null}
+    {tool === 'diagnose' ? <div className="rudy-scroll">
       {evidence && canUseHistory ? <SaveRudyEvidence request={request} workspace={workspace} project={project} evidence={evidence} onSaved={visitHistory} /> : null}
-      <RudyChatPanel key={conversationID ?? 'new'} request={request} scope={{ workspace_id: workspace, project_id: project }}
+      <RudyForm key={JSON.stringify(source)} request={request} workspace={workspace} project={project} source={source} canReadTasks={canReadTasks}
+        onSaved={canUseHistory ? visitHistory : undefined} />
+    </div> : null}
+    <div className="rudy-thread" hidden={tool !== 'chat'}>
+      <RudyChatPanel key={thread} request={request} scope={{ workspace_id: workspace, project_id: project }}
         page={page} source={source} canReadTasks={canReadTasks} conversationId={conversationID} saveHistory={canUseHistory}
         onTurn={turn => { if (turn.conversation_id) setConversationID(turn.conversation_id); }} />
-      <RudyForm request={request} workspace={workspace} project={project} source={source} canReadTasks={canReadTasks}
-        onSaved={canUseHistory ? visitHistory : undefined} />
-    </>}
+    </div>
   </>;
 }
 

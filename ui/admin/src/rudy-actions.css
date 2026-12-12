@@ -1,0 +1,49 @@
+.rudy-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: .9rem;
+}
+
+.rudy-actions a,
+.rudy-actions .button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 40px;
+  padding: 8px 10px;
+  font-weight: 550;
+  text-decoration: none;
+  border-radius: 6px;
+  color: var(--blue);
+}
+
+.rudy-actions a:hover,
+.rudy-actions .button:hover {
+  background: var(--subtle);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.rudy-actions a svg {
+  flex: none;
+  transform: rotate(180deg);
+  inline-size: 16px;
+}
+
+.rudy-actions summary {
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.rudy-actions input {
+  margin-block: 4px 8px;
+  inline-size: 100%;
+}
+
+@media (pointer: coarse) {
+  .rudy-actions a,
+  .rudy-actions summary { min-block-size: 44px; }
+}

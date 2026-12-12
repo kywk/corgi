@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect } from 'react';
+import { NavIcon } from './brand';
 import { Button } from '@agent-gateway/ui';
 import type { AdminScope, AdminSession } from './api';
 import { workbenchAction } from './workbench-auth';
@@ -27,7 +28,15 @@ export interface RudyPageContext {
   draft?: { kind: 'gateway' | 'resource'; id: string; version: number };
 }
 
-interface RudyAccess {
+export interface RudyTools {
+  links: { id: string; label: string; href: string }[];
+  createWorkspace?: (body: { id: string; name: string }) => Promise<{ id: string }>;
+  preview: boolean;
+}
+
+interface RudyAccess extends RudyTools {
+  expanded: boolean;
+  close: () => void;
   open: (source?: RudyPageContext) => void;
   register: (source: RudyPageContext) => () => void;
 }
@@ -47,7 +56,9 @@ export function useRudyPageContext(source: RudyPageContext | undefined) {
 export function RudyEntry({ source, global = false, label }: { source?: RudyPageContext; global?: boolean; label?: string }) {
   const access = useContext(Rudy);
   return access ? <Button compact={!global} variant={global ? 'secondary' : 'quiet'}
-    className={global ? 'rudy-entry' : undefined} aria-haspopup="dialog" onClick={() => access.open(source)}>
+    className={global ? 'rudy-entry' : undefined} aria-haspopup="dialog" aria-expanded={global ? access.expanded : undefined}
+    onClick={() => global && access.expanded ? access.close() : access.open(source)}>
+    {global ? <NavIcon name="rudy" /> : null}
     {label ?? (global ? 'Rudy' : '請 Rudy 排錯')}
   </Button> : null;
 }
