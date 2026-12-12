@@ -1,0 +1,13 @@
+# 單線宿主（Python 3.9 以上）
+
+1. 在已設定 EvaluationScopes 的測試 Project 準備發布目標與可領件節點。依 [I5 契約](../../contracts/linear-workflow-v1.md) 從 rehearsal 清冊取得實際目標及 publication_revision，替換 [草稿](../../contracts/fixtures/linear-workflow/save.json) 中兩個目標、指定覆核者與模型額度。以 handoff 為 definition_id，PUT 草稿後依序 validate、trial、另一人 approve、publish。GET versions/1 核對快照。
+2. 宿主從機密管理注入 PROJECT_KEY，設定 GATEWAY_USER 為原使用者，GATEWAY_URL 為 Gateway 基底（不含 /v1）。在本目錄執行，輸出含結果參照，請限制存取。
+
+   ```sh
+   echo '{"definition_id":"handoff","version":1,"input":{"doc":"demo"},"idempotency_key":"start-1"}' | python3 host.py start
+   ```
+
+3. 遇到 waiting_approval 時，指定人員以管理 session 向 P/linear-runs/{run_id}/approval 送出回應內的 node_id、task_id、approval_version。宿主執行 `python3 host.py resume "$RUN_ID"`。如失去啟動回應，使用相同請求及原鍵重送。已知 run_id 時一律 resume 查回。
+4. 停止用 `python3 host.py cancel "$RUN_ID"`。若需對帳，先依 task_id、attempt_id 核對宿主實際寫入紀錄，以 `python3 host.py report "$RUN_ID"` 從 stdin 讀取契約中的對帳 JSON。證據不足用 unknown，確認已寫入用 applied，確認未寫入且已阻止後續寫入才用 not_applied。對帳不會重新派工或替代模型帳本結算。
+
+離線驗證可從儲存庫根目錄執行 `python3 -B integration/linear_workflow_host.py`。具 Flyway 測試環境時再執行 `go test ./internal/gateway -run '^TestPostgresLinearWorkflow$' -count=1`。

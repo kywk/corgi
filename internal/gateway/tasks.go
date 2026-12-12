@@ -331,6 +331,13 @@ func (op *operation) requeue(t taskState, input json.RawMessage, key string) err
 	if t.Status != "waiting_input" {
 		return errState
 	}
+	var linear bool
+	if err := op.row("SELECT EXISTS(SELECT 1 FROM gateway_linear_steps WHERE task_id=$1)", t.ID).Scan(&linear); err != nil {
+		return err
+	}
+	if linear {
+		return errState
+	}
 	if err := op.allowWorkflowResume(t.ID); err != nil {
 		return err
 	}
@@ -499,6 +506,9 @@ func (op *operation) expire() error {
 		return err
 	}
 	if err := op.expireResources(); err != nil {
+		return err
+	}
+	if err := op.expireLinear(); err != nil {
 		return err
 	}
 	return op.expireWorkflowRuns()
