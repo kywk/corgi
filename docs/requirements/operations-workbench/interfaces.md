@@ -1,6 +1,6 @@
 # 系統介面與資料一致性
 
-[規格](spec.md) · [現行對接矩陣](../project-workbench/integration.md) · [HTTP v1](../../../contracts/http-v1.md) · [OpenAPI](../../../contracts/openapi-v1.json)。下列「提案」尚未註冊。B0 與各批契約負責人須核對 handler、儲存、授權、錯誤及測試後才可實作呼叫端。
+[規格](spec.md) · [B0 逐入口盤點](baseline.md) · [原始工作台矩陣](../project-workbench/integration.md) · [HTTP v1](../../../contracts/http-v1.md) · [OpenAPI](../../../contracts/openapi-v1.json)。下列「提案」尚未註冊。B0 與各批契約負責人須核對 handler、儲存、授權、錯誤及測試後才可實作呼叫端。
 
 ## 執行邊界
 
