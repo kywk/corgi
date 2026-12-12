@@ -88,7 +88,7 @@ func TestPostgresAdminStatistics(t *testing.T) {
 			checkFault(t, readRole(statisticsPath, role, 403), "forbidden")
 		}
 		checkFault(t, readRole(statisticsPath, "", 401), "unauthenticated")
-		checkFault(t, f.want(403, "GET", statisticsPath, consumer, "alice", nil), "forbidden")
+		checkFault(t, f.want(403, "GET", statisticsPath, consumer, "", nil), "forbidden")
 		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=alpha&project_id=missing", testAdmin, "", nil), "not_found")
 		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=beta", projectAdmin, "", nil), "not_found")
 		checkFault(t, f.want(400, "GET", statisticsPath+"&project_id=qa", testAdmin, "", nil), "invalid_request")

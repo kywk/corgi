@@ -362,15 +362,13 @@ func TestPostgresRudySandbox(t *testing.T) {
 	snapshot.ProviderID, snapshot.ModelID = sandboxProviderID, sandboxModelID
 	s.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, s.g.db, scope, snapshot.AgentID)
-	s.g.workbenchDispatch = consumerFixturePublication{scope: {snapshot}}
+	s.app = s.g
 	production := s.provision("production-node")
 	s.want(200, "POST", "/nodes/production-node/register", production, "", map[string]any{
 		"capabilities": []string{"work"}, "ready_model_ids": []string{sandboxModelID},
 		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
-	s.submit(s.key(scope.WorkspaceID, scope.ProjectID).Token, WorkbenchTaskSubmission{
-		Target: WorkbenchTaskTarget{Type: "agent", ID: snapshot.AgentID}, Input: json.RawMessage(`{}`), IdempotencyKey: "normal-job",
-	})
+	s.seedTask(s.key(scope.WorkspaceID, scope.ProjectID).Token, snapshot, "normal-job")
 	s.claim(204, sandboxA, s.a, "normal-claim-forbidden")
 	a := s.claimLoaded("production-node", production, "normal-claim")
 	checkFault(t, s.want(409, "POST", "/nodes/production-node/attempts/"+a.AttemptID+"/model", production, "",

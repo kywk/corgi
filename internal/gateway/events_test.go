@@ -31,7 +31,7 @@ func (c *eventTestClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
 func eventTestGateway(t *testing.T, cfg Config, clock *eventTestClock) *Gateway {
 	t.Helper()
-	cfg.BootstrapToken, cfg.Identity = "", nil
+	cfg.BootstrapToken = ""
 	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		grant := RoleAssignment{Role: workbenchSuperadmin}
 		if r.Header.Get("X-Fixture-Scope") == "workspace-admin" {

@@ -243,30 +243,31 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 }
 
 func TestPostgresPW08WorkflowLinks(t *testing.T) {
-	f, _, consumer, _ := ea7Fixtures(t)
-	first := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-first")))
-	second := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-second")))
-	otherKey := f.key("alpha", "ops").Token
-	f.want(201, "POST", "/workflow-runs", otherKey, "alice", ea7StartBody("pw08-hidden"))
+	qa, ops := Scope{WorkspaceID: "alpha", ProjectID: "qa"}, Scope{WorkspaceID: "alpha", ProjectID: "ops"}
+	f := adminWorkflowFixture(t, qa, ops)
+	first := f.seedWorkflow(qa, "pw08-first")
+	second := f.seedWorkflow(qa, "pw08-second")
+	f.seedWorkflow(ops, "pw08-hidden")
+	const operator = testAdminPrefix + workbenchBusinessManager + "|alpha"
 	type page struct {
 		Runs       []workflowRun `json:"runs"`
 		NextCursor string        `json:"next_cursor"`
 	}
 	const path = "/admin/workflow-runs?workspace_id=alpha&project_id=qa"
-	wire := ea7Admin(f, 200, "GET", path+"&limit=1", "operator", nil)
+	wire := f.want(200, "GET", path+"&limit=1", operator, "", nil)
 	p1 := unpack[page](t, wire)
 	if len(p1.Runs) != 1 || p1.Runs[0].ID != second.ID || p1.NextCursor == "" {
 		t.Fatalf("invalid workflow page: %s", wire.body)
 	}
-	p2 := unpack[page](t, ea7Admin(f, 200, "GET", path+"&limit=1&cursor="+url.QueryEscape(p1.NextCursor), "operator", nil))
+	p2 := unpack[page](t, f.want(200, "GET", path+"&limit=1&cursor="+url.QueryEscape(p1.NextCursor), operator, "", nil))
 	if len(p2.Runs) != 1 || p2.Runs[0].ID != first.ID || p2.NextCursor != "" {
 		t.Fatalf("workflow cursor escaped the operator's scope: %+v", p2)
 	}
-	tasks := unpack[adminTask](t, ea7Admin(f, 200, "GET", "/admin/tasks/"+first.ParentTaskID, "operator", nil))
+	tasks := unpack[adminTask](t, f.want(200, "GET", "/admin/tasks/"+first.ParentTaskID, operator, "", nil))
 	if tasks.WorkflowRunID == nil || *tasks.WorkflowRunID != first.ID || tasks.WorkflowStep != nil {
 		t.Fatalf("workflow parent task link: %+v", tasks)
 	}
-	related := unpack[page](t, ea7Admin(f, 200, "GET", path+"&task_id="+first.ParentTaskID, "operator", nil))
+	related := unpack[page](t, f.want(200, "GET", path+"&task_id="+first.ParentTaskID, operator, "", nil))
 	if len(related.Runs) != 1 || related.Runs[0].ID != first.ID {
 		t.Fatalf("workflow lookup by task: %+v", related)
 	}

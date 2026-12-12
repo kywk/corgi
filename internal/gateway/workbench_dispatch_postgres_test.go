@@ -83,6 +83,7 @@ func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.app = app
 	app.workbenchDispatch = publications
 	app.modelHTTP.Timeout = 500 * time.Millisecond
 	server := httptest.NewServer(app.Handler())
@@ -132,12 +133,61 @@ func pw06Node(f fixture, scope Scope, id string) string {
 	return token
 }
 
-func pw06Submit(f fixture, token string, request WorkbenchTaskSubmission) string {
-	return unpack[map[string]string](f.t, f.want(202, "POST", "/tasks", token, "alice", request))["task_id"]
+// Exercise the queue used by linear runs without a consumer task HTTP adapter.
+func pw06Gateway(f fixture, source workbenchDispatchSource) *Gateway {
+	f.t.Helper()
+	hosts, err := configureResourcePolicyHosts(f.resourceHosts)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return &Gateway{db: f.releaseDB(), workbenchDispatch: source, resourcePolicyHosts: hosts}
 }
 
-func pw06Trace(f fixture, token, id string) workbenchDispatchTaskView {
-	return unpack[workbenchDispatchTaskView](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil))
+func pw06Enqueue(ctx context.Context, g *Gateway, token string, request WorkbenchTaskSubmission) (string, error) {
+	var id string
+	err := g.evaluationTx(ctx, func(op *operation) error {
+		actor, err := op.resolveConsumer(token)
+		if err != nil {
+			return err
+		}
+		op.actor = actor
+		p, err := op.consumerProject()
+		if err != nil {
+			return err
+		}
+		id, err = op.enqueueWorkbenchTask(p, request)
+		return err
+	})
+	return id, err
+}
+
+func pw06Submit(t *testing.T, g *Gateway, token string, request WorkbenchTaskSubmission) string {
+	t.Helper()
+	id, err := pw06Enqueue(t.Context(), g, token, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func pw06Denied(t *testing.T, g *Gateway, token string, request WorkbenchTaskSubmission, want string) {
+	t.Helper()
+	if _, err := pw06Enqueue(t.Context(), g, token, request); err == nil || err.Error() != want {
+		t.Fatalf("submit: got %v, want %s", err, want)
+	}
+}
+
+func pw06Trace(t *testing.T, g *Gateway, id string) workbenchDispatchTaskView {
+	t.Helper()
+	var view workbenchDispatchTaskView
+	if err := g.evaluationTx(t.Context(), func(op *operation) error {
+		var err error
+		view, err = readDispatchTrace(op, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return view
 }
 
 func TestPostgresPW06ParallelDispatch(t *testing.T) {
@@ -154,68 +204,50 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: ref.Provider, ModelID: ref.Model})
 			}
 			source.seedAgents(a, db)
-			catalog := unpack[struct {
-				Revision int64                  `json:"publication_revision"`
-				Targets  []workbenchTargetRoute `json:"targets"`
-			}](t, a.want(200, "GET", "/targets", key.Token, "alice", nil))
-			if catalog.Revision != 4 || len(catalog.Targets) != 3 {
-				t.Fatalf("catalog: %+v", catalog)
-			}
+			queue := pw06Gateway(a, source)
 			direct := source.fixture.Submissions["direct-not-sent"].Request
 			group := source.fixture.Submissions["group-fallback"].Request
 
-			type response struct {
-				wireResponse
+			type submissionResult struct {
+				id  string
 				err error
 			}
-			send := func(start <-chan struct{}, replies chan<- response, f fixture, path string, body any) {
+			send := func(start <-chan struct{}, replies chan<- submissionResult, body WorkbenchTaskSubmission) {
 				<-start
-				r, err := f.exchange("POST", path, key.Token, "alice", body)
-				replies <- response{r, err}
+				id, err := pw06Enqueue(t.Context(), queue, key.Token, body)
+				replies <- submissionResult{id, err}
 			}
-			start, replies := make(chan struct{}), make(chan response, 2)
-			go send(start, replies, a, "/tasks", direct)
-			go send(start, replies, b, "/tasks", direct)
+			start, submitted := make(chan struct{}), make(chan submissionResult, 3)
+			go send(start, submitted, direct)
+			go send(start, submitted, direct)
 			close(start)
-			var directID string
-			for i := 0; i < 2; i++ {
-				r := <-replies
-				if r.err != nil || r.code != 202 {
-					t.Fatalf("parallel direct reply %d: %s (%v)", r.code, r.body, r.err)
-				}
-				id := unpack[map[string]string](t, r.wireResponse)["task_id"]
-				if i != 0 && id != directID {
-					t.Fatalf("parallel submits created different task IDs: %s and %s", directID, id)
-				}
-				directID = id
+			first, second := <-submitted, <-submitted
+			if first.err != nil || second.err != nil || first.id != second.id {
+				t.Fatalf("parallel submit: %+v %+v", first, second)
 			}
-			if id := pw06Submit(b, key.Token, direct); id != directID {
+			directID := first.id
+			if id := pw06Submit(t, queue, key.Token, direct); id != directID {
 				t.Fatalf("lost response replay got %s, want %s", id, directID)
 			}
 			source.sameIDGroup.Store(true)
 			changed := direct
 			changed.Target.Type = "group"
-			checkFault(t, b.want(409, "POST", "/tasks", key.Token, "alice", changed), "idempotency_conflict")
-			b.want(404, "GET", "/tasks/"+directID, key.Token, "other-user", nil)
-			otherScope := Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "other-project"}
-			seedScope(t, db, otherScope.WorkspaceID, otherScope.ProjectID)
-			b.want(404, "GET", "/tasks/"+directID, seedConsumerKey(t, db, otherScope, "").Token, "alice", nil)
-
+			pw06Denied(t, queue, key.Token, changed, "idempotency_conflict")
 			group.Target.ID = "balanced"
-			start, replies = make(chan struct{}), make(chan response, 3)
-			for i, f := range []fixture{a, b, a} {
+			start = make(chan struct{})
+			for i := range 3 {
 				submission := group
 				submission.IdempotencyKey = fmt.Sprintf("balance-%d", i%2)
-				go send(start, replies, f, "/tasks", submission)
+				go send(start, submitted, submission)
 			}
 			close(start)
 			ids := map[string]bool{}
-			for i := 0; i < 3; i++ {
-				r := <-replies
-				if r.err != nil || r.code != 202 {
-					t.Fatalf("parallel group reply %d: %s (%v)", r.code, r.body, r.err)
+			for range 3 {
+				r := <-submitted
+				if r.err != nil {
+					t.Fatal(r.err)
 				}
-				ids[unpack[map[string]string](t, r.wireResponse)["task_id"]] = true
+				ids[r.id] = true
 			}
 			if len(ids) != 2 {
 				t.Fatalf("two intents should produce two tasks: %v", ids)
@@ -223,7 +255,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			firstAgents := map[string]bool{}
 			var work []string
 			for id := range ids {
-				trace := pw06Trace(a, key.Token, id).Dispatch
+				trace := pw06Trace(t, queue, id).Dispatch
 				firstAgents[trace.CandidateAgentIDs[0]] = true
 				work = append(work, id)
 			}
@@ -235,7 +267,11 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				t.Fatalf("two accepted tasks should make one rotation: index=%d, %v", next, err)
 			}
 
-			start, replies = make(chan struct{}), make(chan response, 2)
+			type response struct {
+				wireResponse
+				err error
+			}
+			start, replies := make(chan struct{}), make(chan response, 2)
 			for i, f := range []fixture{a, b} {
 				node := fmt.Sprintf("worker-%d", i)
 				token := pw06Node(f, scope, node)
@@ -290,6 +326,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 	}
 	source.seedAgents(f, db)
+	queue := pw06Gateway(f, source)
 	token := pw06Node(f, scope, "worker")
 	claim := func(g fixture, id, requestID string) assignment {
 		r := g.want(200, "POST", "/nodes/worker/claim", token, "", map[string]string{"request_id": requestID, "task_id": id})
@@ -310,7 +347,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	checkTrace := func(caseID, taskID string) workbenchDispatchTaskView {
 		t.Helper()
 		want := source.fixture.Submissions[caseID].Attempts
-		view := pw06Trace(other, key.Token, taskID)
+		view := pw06Trace(t, queue, taskID)
 		got := view.Dispatch.Attempts
 		if len(got) != len(want) {
 			t.Fatalf("%s attempts: %+v", caseID, got)
@@ -324,7 +361,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		return view
 	}
 	submit := func(caseID string) string {
-		return pw06Submit(f, key.Token, source.fixture.Submissions[caseID].Request)
+		return pw06Submit(t, queue, key.Token, source.fixture.Submissions[caseID].Request)
 	}
 
 	directID := submit("direct-not-sent")
@@ -375,7 +412,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	// means this Agent might already have produced a domain side effect.
 	withTool := source.fixture.Submissions["group-fallback"].Request
 	withTool.IdempotencyKey = "already-used-tool"
-	withToolID := pw06Submit(f, key.Token, withTool)
+	withToolID := pw06Submit(t, queue, key.Token, withTool)
 	toolAttempt := claim(f, withToolID, "tool")
 	tool := f.want(200, "POST", "/nodes/worker/attempts/"+toolAttempt.AttemptID+"/tool-grants", token, "", map[string]any{
 		"lease_version": toolAttempt.LeaseVersion, "call_id": "effect", "tool_id": "records.read", "arguments": map[string]any{},
@@ -383,10 +420,10 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	grant := unpack[struct {
 		ID string `json:"grant_id"`
 	}](t, tool)
-	f.want(200, "POST", "/tool-grants/"+grant.ID+"/consume", key.Token, "alice", map[string]any{"arguments": map[string]any{}})
+	f.want(200, "POST", "/tool-grants/"+grant.ID+"/consume", key.Token, "", map[string]any{"arguments": map[string]any{}})
 	checkFault(t, model(f, toolAttempt, 502), "workbench_model_not_sent")
 	notSent(f, toolAttempt)
-	toolView := pw06Trace(f, key.Token, withToolID)
+	toolView := pw06Trace(t, queue, withToolID)
 	if toolView.Task.Status != "failed" || len(toolView.Dispatch.Attempts) != 1 || toolView.Dispatch.Attempts[0].Outcome != "unknown" {
 		t.Fatalf("consumed tool grant should stop fallback: %+v", toolView)
 	}
@@ -404,7 +441,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	checkFault(t, model(f, uncertain, 502), "model_provider_failed")
 	checkFault(t, model(other, uncertain, 502), "model_provider_failed")
 	f.finish(200, "worker", token, uncertain, "failed", "")
-	if replay := pw06Submit(other, key.Token, source.fixture.Submissions["group-unknown"].Request); replay != unknownID {
+	if replay := pw06Submit(t, queue, key.Token, source.fixture.Submissions["group-unknown"].Request); replay != unknownID {
 		t.Fatalf("unknown delivery replay got %s, want %s", replay, unknownID)
 	}
 	if !checkTrace("group-unknown", unknownID).Dispatch.PendingReconciliation || primarySends.Load() != 1 {
@@ -425,13 +462,13 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	if afterReconcile := other.want(200, "POST", path, testAdmin, "", reconcile); !pw06EqualReply(t, beforeReconcile.body, afterReconcile.body) {
 		t.Fatalf("reconciliation replay changed its receipt: %s and %s", beforeReconcile.body, afterReconcile.body)
 	}
-	if pw06Trace(f, key.Token, unknownID).Dispatch.PendingReconciliation {
+	if pw06Trace(t, queue, unknownID).Dispatch.PendingReconciliation {
 		t.Fatal("settled Workbench attempt still has a cost hold")
 	}
 
 	queuedRequest := source.fixture.Submissions["group-after-revocation"].Request
 	queuedRequest.IdempotencyKey = "revoked-while-queued"
-	queuedID := pw06Submit(f, key.Token, queuedRequest)
+	queuedID := pw06Submit(t, queue, key.Token, queuedRequest)
 	source.revoked.Store(true)
 	beforeRevocation := claim(other, queuedID, "queued-before-revocation")
 	model(other, beforeRevocation, 200)
@@ -461,4 +498,80 @@ func pw06EqualReply(t *testing.T, first, replay []byte) bool {
 		t.Fatal(err)
 	}
 	return bytes.Equal(a, b)
+}
+
+type workbenchAttemptView struct {
+	AttemptID             string `json:"attempt_id"`
+	AgentID               string `json:"agent_id"`
+	ProviderID            string `json:"provider_id"`
+	ProviderModelID       string `json:"model_id"`
+	ModelVersion          int64  `json:"model_version"`
+	CompanyRevision       int64  `json:"company_revision"`
+	AssignmentRevision    int64  `json:"assignment_revision"`
+	PolicyVersion         int64  `json:"policy_version"`
+	Outcome               string `json:"outcome"`
+	ReasonCode            string `json:"reason_code,omitempty"`
+	PendingReconciliation bool   `json:"pending_reconciliation"`
+}
+
+type workbenchDispatchTrace struct {
+	Target                WorkbenchTaskTarget     `json:"target"`
+	PublicationRevision   int64                   `json:"publication_revision"`
+	CandidateAgentIDs     []string                `json:"candidate_agent_ids"`
+	Skipped               []workbenchSkippedAgent `json:"skipped"`
+	Attempts              []workbenchAttemptView  `json:"attempts"`
+	PendingReconciliation bool                    `json:"pending_reconciliation"`
+}
+
+type workbenchDispatchTaskView struct {
+	Task     Task                    `json:"task"`
+	Dispatch *workbenchDispatchTrace `json:"dispatch,omitempty"`
+}
+
+func scanWorkbenchAttemptView(row scanner) (workbenchAttemptView, error) {
+	var view workbenchAttemptView
+	err := row.Scan(&view.AttemptID, &view.AgentID, &view.ProviderID, &view.ProviderModelID, &view.ModelVersion,
+		&view.CompanyRevision, &view.AssignmentRevision, &view.PolicyVersion, &view.Outcome, &view.ReasonCode, &view.PendingReconciliation)
+	return view, err
+}
+
+func readDispatchTrace(op *operation, id string) (workbenchDispatchTaskView, error) {
+	t, err := op.task(id)
+	if err != nil {
+		return workbenchDispatchTaskView{}, err
+	}
+	t.ResultRef, err = op.taskResultReference(t)
+	if err != nil {
+		return workbenchDispatchTaskView{}, err
+	}
+	d, err := op.workbenchDispatchState(id)
+	if err != nil {
+		return workbenchDispatchTaskView{}, err
+	}
+	rows, err := op.rows(`SELECT w.attempt_id,w.agent_snapshot->>'agent_id',w.provider_id,w.provider_model_id,w.model_version,
+		COALESCE((w.agent_snapshot->>'agent_revision')::bigint,0),COALESCE((w.agent_snapshot->>'assignment_revision')::bigint,0),
+		COALESCE((w.agent_snapshot->>'policy_version')::bigint,0),
+		CASE WHEN w.outcome='running' AND l.unresolved THEN 'unknown' ELSE w.outcome END,
+		CASE WHEN w.outcome='running' AND l.unresolved THEN 'outcome_unknown' ELSE w.reason_code END,COALESCE(l.pending,false)
+		FROM gateway_dispatch_attempts w JOIN gateway_attempts a ON a.id=w.attempt_id
+		CROSS JOIN LATERAL (SELECT bool_or(state='pending') AS pending,
+			bool_or(state='pending' AND outcome='unknown') AS unresolved
+			FROM gateway_model_ledger WHERE attempt_id=w.attempt_id) l
+		WHERE w.task_id=$1
+		ORDER BY a.lease_version,a.id`, t.ID)
+	if err != nil {
+		return workbenchDispatchTaskView{}, err
+	}
+	attempts, err := collect(rows, scanWorkbenchAttemptView)
+	if err != nil {
+		return workbenchDispatchTaskView{}, err
+	}
+	var pending bool
+	for _, attempt := range attempts {
+		pending = pending || attempt.PendingReconciliation
+	}
+	return workbenchDispatchTaskView{Task: t.Task, Dispatch: &workbenchDispatchTrace{
+		Target: d.Target, PublicationRevision: d.Revision, CandidateAgentIDs: d.CandidateIDs,
+		Skipped: d.Skipped, Attempts: attempts, PendingReconciliation: pending,
+	}}, nil
 }

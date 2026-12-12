@@ -22,7 +22,7 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, db, scope, testAgent)
 	token := f.node(node, "managed", "alpha")
-	taskID := f.submit(f.key("alpha", "qa").Token, taskInput("at17"))
+	taskID := f.seedTask(f.key("alpha", "qa").Token, snapshot, "at17")
 	a := f.claimLoaded(node, token, "at17")
 	grant := unpack[ToolGrant](t, f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/tool-grants", token, "", map[string]any{
 		"lease_version": a.LeaseVersion, "call_id": "read", "tool_id": tool, "arguments": map[string]any{},

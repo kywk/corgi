@@ -85,7 +85,6 @@ func TestPostgresAT05ConsumerIdentity(t *testing.T) {
 		}
 		defer tx.Rollback()
 		r := httptest.NewRequest("GET", "/agents/summary?project_id=ops", nil)
-		r.Header.Set("X-Gateway-User-ID", "forged")
 		op := operation{ctx: t.Context(), request: r, gateway: app, tx: tx, now: at}
 		p, err := op.resolveConsumer(token)
 		if err != want {

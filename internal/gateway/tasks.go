@@ -125,11 +125,6 @@ func (s CompanyAgentSnapshot) managedModelID() string {
 }
 
 func (g *Gateway) taskRoutes() {
-	g.route("GET /v1/targets", gateConsumer, "", listTargets)
-	g.route("POST /v1/tasks", gateConsumer, "task.create", createTask)
-	g.route("GET /v1/tasks/{id}", gateConsumer, "", getTask)
-	g.route("POST /v1/tasks/{id}/cancel", gateConsumer, "task.cancel", cancelTask)
-	g.route("POST /v1/tasks/{id}/resume", gateConsumer, "task.resume", resumeTask)
 	g.route("GET /v1/admin/tasks", workbenchSettingsRead, "", listTasks)
 	g.route("GET /v1/admin/tasks/{id}", workbenchSettingsRead, "", getAdminTask)
 	g.route("POST /v1/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
@@ -201,27 +196,8 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 	return op.notifyQueuedTask(p.ID, p.WorkspaceID, snapshot.Capability, snapshot.ModelRoute)
 }
 
-func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
-
 func (op *operation) task(id string) (taskState, error) {
 	return scanTask(op.row(taskSelect+" WHERE t.id=$1", id))
-}
-
-func (op *operation) ownedTask() (taskState, Project, error) {
-	p, err := op.consumerProject()
-	if err != nil {
-		return taskState{}, Project{}, err
-	}
-	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.user_id=$4 AND t.consumer_id IS NULL`,
-		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID))
-	if err != nil {
-		return t, Project{}, err
-	}
-	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
-		return taskState{}, Project{}, err
-	}
-	op.setTaskScope(t)
-	return t, p, nil
 }
 
 func (op *operation) setTaskScope(t taskState) {
@@ -232,35 +208,6 @@ func (op *operation) setTaskScope(t taskState) {
 	if t.Attempt != nil {
 		e.AttemptID, e.NodeID = t.Attempt.ID, t.Attempt.NodeID
 	}
-}
-
-func (op *operation) taskWithResult(t taskState, p Project) (Task, error) {
-	var err error
-	t.ResultRef, err = op.taskResultReference(t)
-	if err != nil {
-		return Task{}, err
-	}
-	project := schedulingProject{project: p}
-	return project.taskView(op, t)
-}
-
-func cancelTask(op *operation) (reply, error) {
-	if err := decode(op.request, &struct{}{}, true); err != nil {
-		return reply{}, err
-	}
-	t, _, err := op.ownedTask()
-	if err != nil {
-		return reply{}, err
-	}
-	t.ResultRef, err = op.taskResultReference(t)
-	if err != nil {
-		return reply{}, err
-	}
-	view, err := op.cancel(t.Task)
-	if err == nil {
-		err = op.expireWorkflowRuns()
-	}
-	return respond(200, view), err
 }
 
 func (op *operation) cancel(t Task) (Task, error) {
@@ -282,34 +229,6 @@ func (op *operation) cancel(t Task) (Task, error) {
 		}
 	}
 	return t, err
-}
-
-func resumeTask(op *operation) (reply, error) {
-	if op.request.URL.RawQuery != "" {
-		return reply{}, invalid("Task resume does not accept query parameters")
-	}
-	var body struct {
-		Input          json.RawMessage `json:"input"`
-		IdempotencyKey string          `json:"idempotency_key"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	input, err := canonicalJSON(body.Input)
-	if err != nil {
-		return reply{}, err
-	}
-	if !validID(body.IdempotencyKey) {
-		return reply{}, invalid("Invalid resume idempotency_key")
-	}
-	t, _, err := op.ownedTask()
-	if err != nil {
-		return reply{}, err
-	}
-	if err := op.requeue(t, input, body.IdempotencyKey); err != nil {
-		return reply{}, err
-	}
-	return accepted(t.ID), nil
 }
 
 func (op *operation) requeue(t taskState, input json.RawMessage, key string) error {

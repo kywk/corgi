@@ -32,7 +32,7 @@ func TestPostgresSweepUsesInjectedClock(t *testing.T) {
 	f.project("alpha", policy, policy, "qa")
 	token := f.key("alpha", "qa").Token
 	stNodeWithReady(f, "resource-fixture", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
-	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "alice", map[string]string{
+	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "", map[string]string{
 		"node_id": "resource-fixture", "idempotency_key": "clock-fixture",
 	}))
 	if want := start.Add(f.config.LeaseTTL); !lease.ExpiresAt.Equal(want) {
@@ -184,7 +184,7 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	}
 	defer g.Close()
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
-	g.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{exporterScope: {snapshot}}}
+	f.app = g
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", g.Handler())
 	mux.Handle("/monitor", g.MetricsHandler())
@@ -203,13 +203,13 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	node := stNodeWithReady(f, "task-fixture", routeGateway, []string{"assist"}, projects)
 	ea3Readiness(f, "task-fixture", node, []string{"assist"})
 	stNodeWithReady(f, "resource-fixture", routeGateway, nil, projects)
-	task := f.submit(token, taskInput("synthetic-key"))
+	task := f.seedTask(token, snapshot, "synthetic-key")
 	active := f.claim(http.StatusOK, "task-fixture", node, "claim-fixture")
 	f.claim(http.StatusOK, "task-fixture", node, "claim-fixture")
-	resource := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "alice", map[string]string{
+	resource := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "", map[string]string{
 		"node_id": "resource-fixture", "idempotency_key": "lease-fixture",
 	}))
-	f.task(token, task)
+	f.want(200, "GET", "/resources/leases/"+resource.ID, token, "", nil)
 
 	readMetrics := func(expected ...string) string {
 		t.Helper()
@@ -223,7 +223,7 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 				t.Errorf("metrics omitted %s", sample)
 			}
 		}
-		for _, private := range []string{task, active.AttemptID, token, node, "alice", "fixture-exporter", "synthetic-export-event"} {
+		for _, private := range []string{task, active.AttemptID, token, node, resource.UserID, "fixture-exporter", "synthetic-export-event"} {
 			if strings.Contains(body, private) {
 				t.Error("metrics disclosed fixture data")
 			}
@@ -233,7 +233,7 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	readMetrics(
 		`corgi_gateway_lease_issued_total{kind="task"} 1`,
 		`corgi_gateway_lease_issued_total{kind="resource"} 1`,
-		`corgi_gateway_http_requests_total{route="GET /v1/tasks/{id}",status_class="2xx"} 1`,
+		`corgi_gateway_http_requests_total{route="GET /v1/resources/leases/{id}",status_class="2xx"} 1`,
 		`corgi_gateway_export_backlog_available 1`,
 		`corgi_gateway_export_backlog_events 0`,
 	)

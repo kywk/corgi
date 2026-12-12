@@ -138,11 +138,11 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != "qa" || key.Key.ExpiresAt == nil {
 			t.Fatalf("invalid issued key: %+v", key.Key)
 		}
-		f.want(200, "GET", "/targets", key.Token, "alice", nil)
+		f.service(key.Token)
 	}
 	f.want(204, "DELETE", keyPath, testAdmin, "", nil)
-	checkFault(t, f.want(401, "GET", "/targets", oldKey.Token, "alice", nil), "unauthenticated")
-	f.want(200, "GET", "/targets", newKey.Token, "alice", nil)
+	checkFault(t, f.want(401, "GET", "/resources/leases/missing", oldKey.Token, "", nil), "unauthenticated")
+	f.service(newKey.Token)
 
 	oldNode := f.node("node-one", "self_managed", "alpha")
 	f.node("node-two", "self_managed", "beta")
@@ -181,7 +181,7 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	if _, err := db.Exec(`UPDATE gateway_node_credentials SET expires_at=clock_timestamp() WHERE id=$1`, newNode.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, f.want(401, "GET", "/targets", newKey.Token, "alice", nil), "unauthenticated")
+	checkFault(t, f.want(401, "GET", "/resources/leases/missing", newKey.Token, "", nil), "unauthenticated")
 	checkFault(t, f.beatWant(401, "/nodes/node-one", newNode.Token, nil), "unauthenticated")
 }
 
@@ -191,7 +191,8 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
 	snapshot.Tools = []string{"records.read"}
-	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "model-node"), consumerFixturePublication{scope: {snapshot}})
+	f = f.withResourceHosts(routeGateway, []Scope{scope}, "model-node")
+	f.base = f.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
 	f.project("alpha", policy, policy, "qa")
@@ -219,7 +220,7 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	f.addConsumerAgent(snapshot)
 	f.assignAgent("alpha", "qa", testAgent)
 	token := f.node("model-node", "managed", "alpha")
-	f.submit(f.key("alpha", "qa").Token, taskInput("node-rotate-in-flight"))
+	f.seedTask(f.key("alpha", "qa").Token, snapshot, "node-rotate-in-flight")
 	attempt := f.claimLoaded("model-node", token, "rotation-claim")
 	path := "/nodes/model-node/attempts/" + attempt.AttemptID + "/model"
 	call := modelCall{Version: attempt.LeaseVersion, RequestID: "rotation-model",

@@ -24,8 +24,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f.project("alpha", policy, policy, "qa")
 	f.project("beta", policy, policy, "qa")
 	alphaKey := f.key("alpha", "qa")
-	alpha := alphaKey.Token
-	app := openEnterprise(t, f.config, f.adminConfig())
+
 	const projectPath = "/admin/workspaces/alpha/projects/qa"
 	alphaProject := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
 	betaProject := NodeProject{WorkspaceID: "beta", ProjectID: "qa"}
@@ -96,11 +95,8 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	if len(ready("alpha")) != 0 || !slices.Equal(ready("beta"), []string{"assist"}) {
 		t.Fatal("model readiness was not isolated by project")
 	}
-	taskID, err := seedAgentTask(t, app, alphaKey.Key, direct, "direct-model-task")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if task := f.task(alpha, taskID); task.ReasonCode != reasonModelNotReady {
+	taskID := f.seedTask(alphaKey.Token, direct, "direct-model-task")
+	if task := f.adminTask(taskID); task.ReasonCode != reasonModelNotReady {
 		t.Fatalf("missing direct model readiness: %+v", task)
 	}
 	claim := func(code int, id string) assignment {
@@ -172,9 +168,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 
 	direct.ModelRequests = 1
 	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int64{"model_requests": direct.ModelRequests})
-	if _, err := seedAgentTask(t, app, alphaKey.Key, direct, "version-fenced"); err != nil {
-		t.Fatal(err)
-	}
+	f.seedTask(alphaKey.Token, direct, "version-fenced")
 	a = claim(200, "next-model")
 	modelPath = nodePath + "/attempts/" + a.AttemptID + "/model"
 	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID,
@@ -248,35 +242,20 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("node update lost its issued scope: %+v", n)
 	}
 
-	targets := unpack[struct {
-		Targets []workbenchTargetRoute `json:"targets"`
-	}](t, f.want(200, "GET", "/targets", otherKey.Token, "alice", nil))
-	if len(targets.Targets) != 0 {
-		t.Fatal("unpublished Project saw a business target")
-	}
-	f.want(404, "POST", "/resources/leases", qaKey.Token, "alice", map[string]string{
+	f.want(404, "POST", "/resources/leases", qaKey.Token, "", map[string]string{
 		"node_id": "external", "idempotency_key": "out-of-scope",
 	})
-	app := openEnterprise(t, f.config, f.adminConfig())
-	submit := func(key ProjectKey, snapshot CompanyAgentSnapshot, requestID string) string {
-		t.Helper()
-		id, err := seedAgentTask(t, app, key, snapshot, requestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
 	f.assignAgent("alpha", "other", testAgent)
 	for _, id := range []string{
-		submit(opsKey.Key, consumerFixtureSnapshot("managed-agent", "work", 1), "managed"),
-		submit(otherKey.Key, external, "outside"),
+		f.seedTask(opsKey.Token, consumerFixtureSnapshot("managed-agent", "work", 1), "managed"),
+		f.seedTask(otherKey.Token, external, "outside"),
 	} {
 		f.want(204, "POST", nodePath+"/claim", nodeToken, "", map[string]string{"request_id": id, "task_id": id})
 	}
 	f.claim(204, "external", nodeToken, "external-poll")
-	id := submit(opsKey.Key, external, "allowed")
+	id := f.seedTask(opsKey.Token, external, "allowed")
 	a := f.claimLoaded("external", nodeToken, "external-poll")
-	if a.TaskID != id || a.UserID != "alice" || a.WorkspaceID != "alpha" || a.ProjectID != "ops" || a.ModelRoute != routeExternal {
+	if a.TaskID != id || a.UserID != f.service(opsKey.Token).principalID || a.WorkspaceID != "alpha" || a.ProjectID != "ops" || a.ModelRoute != routeExternal {
 		t.Fatalf("external assignment lost its route or original user scope: %+v", a)
 	}
 	grantPath := nodePath + "/attempts/" + a.AttemptID + "/tool-grants"
@@ -297,11 +276,11 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("scope revocation did not fence renewal or clear work: %s", beatWire.body)
 	}
 	checkFault(t, f.want(403, "POST", grantPath, nodeToken, "", grantBody), "policy_denied")
-	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", opsKey.Token, "alice", map[string]any{
+	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", opsKey.Token, "", map[string]any{
 		"arguments": arguments,
 	}), "policy_denied")
 	checkFault(t, f.finish(409, "external", nodeToken, a, "succeeded", "ref:outside"), "stale_lease")
-	nextID := submit(qaKey.Key, external, "next")
+	nextID := f.seedTask(qaKey.Token, external, "next")
 	f.claim(204, "external", nodeToken, "after-scope-update")
 	f.finish(200, "external", nodeToken, a, "cancelled", "")
 	next := f.claimLoaded("external", nodeToken, "after-scope-update")
@@ -309,7 +288,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("reclaim did not release the external node seat: %+v", next)
 	}
 	f.finish(200, "external", nodeToken, next, "succeeded", "ref:done")
-	if task := f.task(qaKey.Token, nextID); task.ResultRef != "ref:done" {
+	if task := f.adminTask(nextID); task.ResultRef != "ref:done" {
 		t.Fatalf("owner could not retrieve external result: %+v", task)
 	}
 }

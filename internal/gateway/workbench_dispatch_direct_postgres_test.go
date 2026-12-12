@@ -29,6 +29,7 @@ func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 	base := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{scope}, node)
 	base.config.LeaseTTL = 30 * time.Second
 	f := pw06Start(base, source)
+	queue := pw06Gateway(f, source)
 	db := f.releaseDB()
 	policy := basicPolicy()
 	policy.ModelIDs, policy.ModelRequestBudget = []string{primary.Model, backup.Model}, 8
@@ -62,7 +63,7 @@ func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 		input := source.fixture.Submissions[caseID].Request
 		input.IdempotencyKey = key
 		input.Input, _ = json.Marshal(map[string]string{"text": key})
-		return pw06Submit(f, consumer, input)
+		return pw06Submit(t, queue, consumer, input)
 	}
 	assertReleased := func(attemptID string) {
 		t.Helper()
@@ -157,7 +158,7 @@ func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 				t.Errorf("issue fixture grant: %v", err)
 				return runtime.Outcome{}, err
 			}
-			response, err := f.exchange("POST", "/tool-grants/"+grant.ID+"/consume", consumer, "alice", map[string]any{"arguments": args})
+			response, err := f.exchange("POST", "/tool-grants/"+grant.ID+"/consume", consumer, "", map[string]any{"arguments": args})
 			if err != nil || response.code != 200 {
 				t.Errorf("consume fixture grant: HTTP %d (%v)", response.code, err)
 				return runtime.Outcome{}, errors.New("fixture grant was not consumed")
@@ -188,7 +189,7 @@ func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 	} {
 		id := submit(tc.caseID, tc.key)
 		f.awaitTaskStatus(id, tc.taskStatus)
-		view := pw06Trace(f, consumer, id)
+		view := pw06Trace(t, queue, id)
 		if view.Dispatch == nil || len(view.Dispatch.Attempts) != len(tc.outcomes) || view.Dispatch.PendingReconciliation {
 			t.Fatalf("%s: unexpected dispatch trace: %+v", tc.key, view.Dispatch)
 		}

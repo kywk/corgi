@@ -18,7 +18,6 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	f.project("alpha", policy, policy, "qa")
 	otherPolicy := basicPolicy()
 	f.project("beta", otherPolicy, otherPolicy, "qa")
-	f.seedGovernanceAgent(app.db, "alpha", "beta")
 	nodeOne := f.node("claim-one", "self_managed", "alpha")
 	nodeTwo := f.node("claim-two", "self_managed", "alpha")
 
@@ -30,8 +29,8 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 		t.Fatal("rotation did not inherit the lineage and concurrency limit")
 	}
 
-	oldTask := seedGovernedTask(t, app, old.Key, governedTask("before-rotation"), nil)
-	newTask := seedGovernedTask(t, app, next.Key, governedTask("after-rotation"), nil)
+	oldTask := seedGovernedTask(t, app, old, "before-rotation")
+	newTask := seedGovernedTask(t, app, next, "after-rotation")
 	type claim struct {
 		response wireResponse
 		err      error
@@ -60,20 +59,19 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	if running.code != http.StatusOK || blocked.code != http.StatusNoContent {
 		t.Fatalf("concurrent claim statuses %d and %d, expected one lease", claims[0].response.code, claims[1].response.code)
 	}
-	if waiting := peer.task(next.Token, waitingID); waiting.Status != "queued" || waiting.ReasonCode != reasonKeyConcurrency {
+	if waiting := peer.adminTask(waitingID); waiting.Status != "queued" || waiting.ReasonCode != reasonKeyConcurrency {
 		t.Fatal("queued task did not report the Key concurrency reason")
 	}
 
 	beta := f.scopeKey("beta", "qa")
-	betaInput := governedTask("same-project-id-other-workspace")
-	betaTask := seedGovernedTask(t, app, beta.Key, betaInput, nil)
+	betaTask := seedGovernedTask(t, app, beta, "same-project-id-other-workspace")
 	betaWorker := f.node("claim-beta-workspace", "self_managed", "beta")
 	if got := peer.claim(200, "claim-beta-workspace", betaWorker, "other-workspace"); got.TaskID != betaTask {
 		t.Fatal("capacity from a same-named Project in another Workspace blocked the claim")
 	}
 
 	unlimited := f.scopeKey("alpha", "qa")
-	otherTask := seedGovernedTask(t, app, unlimited.Key, governedTask("unlimited-lineage"), nil)
+	otherTask := seedGovernedTask(t, app, unlimited, "unlimited-lineage")
 	availableNode, availableCredential := "claim-two", nodeTwo
 	if runningNode == availableNode {
 		availableNode, availableCredential = "claim-one", nodeOne

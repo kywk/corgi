@@ -106,21 +106,8 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	firstRevision := publish(0)
 	key := f.key(scope.WorkspaceID, scope.ProjectID).Token
-	checkTargets := func(revision int64, ids ...string) {
-		t.Helper()
-		out := unpack[struct {
-			Revision int64                  `json:"publication_revision"`
-			Targets  []workbenchTargetRoute `json:"targets"`
-		}](t, other.want(200, "GET", "/targets", key, "alice", nil))
-		var actual []string
-		for _, target := range out.Targets {
-			actual = append(actual, target.ID)
-		}
-		if out.Revision != revision || !slices.Equal(actual, ids) {
-			t.Fatalf("published targets revision %d: got %v, want revision %d and %v", out.Revision, actual, revision, ids)
-		}
-	}
-	checkTargets(firstRevision, primary, groupID)
+	f.resourceHosts = admin.AgentResourcePolicyHostApprovals
+	queue := pw06Gateway(f, workbenchDispatchOwners{})
 	nodePath := "/nodes/" + node
 	worker := f.node(node, "managed", scope.WorkspaceID)
 	f.want(200, "POST", nodePath+"/register", worker, "", map[string]any{
@@ -170,22 +157,20 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	direct := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: primary}, Input: json.RawMessage(`{}`), IdempotencyKey: "direct"}
 	group := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "group", ID: groupID}, Input: direct.Input, IdempotencyKey: "group"}
-	directID := pw06Submit(f, key, direct)
-	if replay := other.submit(key, direct); replay != directID {
+	directID := pw06Submit(t, queue, key, direct)
+	if replay := pw06Submit(t, queue, key, direct); replay != directID {
 		t.Fatalf("replay returned %s, want %s", replay, directID)
 	}
-	other.want(404, "GET", "/tasks/"+directID, key, "another-user", nil)
 	first := claim(other, directID, "direct")
 	pw10CheckResources(t, first, primary, primaryRef, "")
 	primaryUpstream.Close() // The real Provider transport now confirms non-delivery at connect time.
 	checkFault(t, model(f, first, 502), "workbench_model_not_sent")
 	notSent(other, first)
-	if view := pw06Trace(f, key, directID); view.Task.Status != "failed" || len(view.Dispatch.Attempts) != 1 {
+	if view := pw06Trace(t, queue, directID); view.Task.Status != "failed" || len(view.Dispatch.Attempts) != 1 {
 		t.Fatalf("direct target must stop after confirmed non-delivery: %+v", view.Dispatch)
 	}
 
-	submitted := pw10ParallelPost(t, f, other, 202, "/tasks", key, "alice", group)
-	groupTask := unpack[map[string]string](t, submitted)["task_id"]
+	groupTask := pw06Submit(t, queue, key, group)
 	first = acceptResources(f, pw10ParallelPost(t, f, other, 200, nodePath+"/claim", worker, "", claimBody(groupTask, "first")))
 	pw10CheckResources(t, first, primary, primaryRef, groupSkill.Private.TextBody)
 	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsReserved != 1 {
@@ -220,7 +205,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	if !pw06EqualReply(t, completed.body, other.finish(200, node, worker, second, "succeeded", result).body) {
 		t.Fatal("success replay changed the original receipt")
 	}
-	view := pw06Trace(f, key, groupTask)
+	view := pw06Trace(t, queue, groupTask)
 	attempts := view.Dispatch.Attempts
 	if view.Task.ProjectID != scope.ProjectID || view.Task.WorkspaceID != scope.WorkspaceID ||
 		view.Task.Status != "succeeded" || view.Task.ResultRef != result || view.Dispatch.PublicationRevision != firstRevision || len(attempts) != 2 ||
@@ -239,61 +224,61 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 
 	group.IdempotencyKey = "running-before-group-pause"
-	beforePause := claim(f, pw06Submit(f, key, group), "before-group-pause")
+	beforePause := claim(f, pw06Submit(t, queue, key, group), "before-group-pause")
 	checkFault(t, model(f, beforePause, 502), "workbench_model_not_sent")
 	group.IdempotencyKey = "queued-before-group-pause"
-	queuedBeforePause := pw06Submit(f, key, group)
+	queuedBeforePause := pw06Submit(t, queue, key, group)
 	pausedGroup := settings.Groups[groupID]
 	pausedGroup.Disabled = true
 	settings.Groups[groupID] = pausedGroup
 	pausedRevision := publish(secondRevision)
-	checkTargets(pausedRevision, primary)
-	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
+
+	pw06Denied(t, queue, key, group, "not_found") // Replay rechecks eligibility.
 	group.IdempotencyKey = "new-during-group-pause"
-	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found")
-	if replay := other.submit(key, direct); replay != directID {
+	pw06Denied(t, queue, key, group, "not_found")
+	if replay := pw06Submit(t, queue, key, direct); replay != directID {
 		t.Fatalf("Group pause affected the direct target: %s", replay)
 	}
 	checkFault(t, other.releaseWant(404, "POST", publicationPath+"/effective-resources", policyTestAuthor,
 		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
 	notSent(other, beforePause)
-	stopped := pw06Trace(f, key, beforePause.TaskID)
+	stopped := pw06Trace(t, queue, beforePause.TaskID)
 	if stopped.Task.Status != "failed" || len(stopped.Dispatch.Attempts) != 1 ||
 		stopped.Dispatch.Attempts[0].Outcome != "not_sent" ||
 		!slices.Equal(stopped.Dispatch.Skipped, []workbenchSkippedAgent{{backup, "not_found"}}) {
 		t.Fatalf("paused Group selected a backup after confirmed non-delivery: %+v", stopped)
 	}
 	other.want(204, "POST", nodePath+"/claim", worker, "", claimBody(queuedBeforePause, "during-group-pause"))
-	stopped = pw06Trace(f, key, queuedBeforePause)
+	stopped = pw06Trace(t, queue, queuedBeforePause)
 	if stopped.Task.Status != "cancelled" || len(stopped.Dispatch.Attempts) != 0 {
 		t.Fatalf("paused Group assigned a queued task: %+v", stopped)
 	}
-	retained := pw06Trace(other, key, groupTask)
+	retained := pw06Trace(t, queue, groupTask)
 	if retained.Task.ResultRef != result || retained.Dispatch.PublicationRevision != firstRevision || !slices.Equal(retained.Dispatch.Attempts, attempts) {
 		t.Fatalf("pause changed the completed Group result or attempt history: %+v", retained)
 	}
 	pausedGroup.Disabled = false
 	settings.Groups[groupID] = pausedGroup
 	currentRevision := publish(pausedRevision)
-	checkTargets(currentRevision, primary, groupID)
-	resumed := pw06Trace(f, key, pw06Submit(f, key, group))
+
+	resumed := pw06Trace(t, queue, pw06Submit(t, queue, key, group))
 	if resumed.Dispatch.PublicationRevision != currentRevision || !slices.Equal(resumed.Dispatch.CandidateAgentIDs, pausedGroup.AgentIDs) {
 		t.Fatalf("resumed Group did not use the new version and original member order: %+v", resumed.Dispatch)
 	}
 
 	direct.IdempotencyKey, group.IdempotencyKey = "running-before-revoke", "queued-before-revoke"
-	running := claim(f, pw06Submit(f, key, direct), "before-revoke")
-	queued := pw06Submit(f, key, group)
+	running := claim(f, pw06Submit(t, queue, key, direct), "before-revoke")
+	queued := pw06Submit(t, queue, key, group)
 	grant(other, primary, false)
-	checkTargets(currentRevision, groupID)
-	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
+
+	pw06Denied(t, queue, key, direct, "policy_denied")
 	direct.IdempotencyKey = "direct-after-grant-revoke"
-	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
+	pw06Denied(t, queue, key, direct, "policy_denied")
 	checkFault(t, model(f, running, 403), "policy_denied")
 	f.finish(200, node, worker, running, "cancelled", "")
 	selected := claim(f, queued, "queued-fallback")
 	pw10CheckResources(t, selected, backup, backupRef, groupSkill.Private.TextBody)
-	trace := pw06Trace(other, key, queued).Dispatch
+	trace := pw06Trace(t, queue, queued).Dispatch
 	if trace.PublicationRevision != currentRevision || len(trace.Attempts) != 1 || trace.Attempts[0].CompanyRevision != 2 ||
 		!slices.Equal(trace.Skipped, []workbenchSkippedAgent{{primary, "policy_denied"}}) {
 		t.Fatalf("claim ignored current grant or publication: %+v", trace)
@@ -307,15 +292,15 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	)
 	INSERT INTO gateway_agent_resource_policy_emergency_blocks (operation_id,resource_id,workspace_id,project_id)
 	SELECT id,resource_id,$2,$3 FROM disabled`, primaryRef.ResourceID, scope.WorkspaceID, scope.ProjectID)
-	if blocked := pw06Trace(other, key, groupTask); blocked.Task.ResultRef != "" || blocked.Task.Status != "succeeded" {
+	if blocked := pw06Trace(t, queue, groupTask); blocked.Task.ResultRef != "" || blocked.Task.Status != "succeeded" {
 		t.Fatalf("previous attempt's resource fence lost the historical result boundary: %+v", blocked.Task)
 	}
 	checkFault(t, other.finish(409, node, worker, second, "succeeded", result), "resource_policy_emergency_disabled")
-	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
+	pw06Denied(t, queue, key, direct, "resource_policy_emergency_disabled")
 	directOtherKey := direct
 	directOtherKey.IdempotencyKey = "direct-after-emergency"
-	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", directOtherKey), "resource_policy_emergency_disabled")
-	checkTargets(currentRevision, groupID)
+	pw06Denied(t, queue, key, directOtherKey, "resource_policy_emergency_disabled")
+
 	beat := unpack[nodeHeartbeat](t, other.beatWant(200, nodePath, worker, nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
 		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {
@@ -325,20 +310,20 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	f.finish(200, node, worker, selected, "cancelled", "")
 
 	group.IdempotencyKey = "fresh-after-emergency"
-	fresh := pw06Submit(other, key, group)
+	fresh := pw06Submit(t, queue, key, group)
 	selected = claim(f, fresh, "fresh-fallback")
 	pw10CheckResources(t, selected, backup, backupRef, groupSkill.Private.TextBody)
-	if skips := pw06Trace(f, key, fresh).Dispatch.Skipped; !slices.Equal(skips, []workbenchSkippedAgent{{primary, "resource_policy_emergency_disabled"}}) {
+	if skips := pw06Trace(t, queue, fresh).Dispatch.Skipped; !slices.Equal(skips, []workbenchSkippedAgent{{primary, "resource_policy_emergency_disabled"}}) {
 		t.Fatalf("fresh Group did not record the blocked path: %+v", skips)
 	}
 	f.releaseWant(200, "POST", platformAgentResourcesPath+"/"+backupRef.ResourceID+"/versions/1/revoke", policyTestAuthor,
 		map[string]string{"change_reason_code": "fixture_revoke", "idempotency_key": "pw10-revoke"})
-	if stopped := pw06Trace(other, key, fresh).Task; stopped.Status != "cancelling" || stopped.ReasonCode != "resource_revoked" {
+	if stopped := pw06Trace(t, queue, fresh).Task; stopped.Status != "cancelling" || stopped.ReasonCode != "resource_revoked" {
 		t.Fatalf("revoking the backup's fixed resource did not stop its lease: %+v", stopped)
 	}
 	f.finish(200, node, worker, selected, "cancelled", "")
 	group.IdempotencyKey = "after-backup-resource-revoke"
-	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", group), "resource_revoked")
+	pw06Denied(t, queue, key, group, "resource_revoked")
 }
 
 func pw10ParallelPost(t *testing.T, a, b fixture, code int, path, token, user string, body any) wireResponse {

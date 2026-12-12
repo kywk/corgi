@@ -35,7 +35,6 @@ func keyLifecycleGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
 
 func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	f, app, clock := keyLifecycleGateway(t)
-	f.seedGovernanceAgent(app.db, "alpha")
 	frozen := loadKeyGovernanceFixture(t)
 	expected := frozen.Settings
 	settings := expected
@@ -62,8 +61,7 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 
 	advance(3 * keyLifecycleTestDay)
 	usedAt := clock.now()
-	taskID := seedGovernedTask(t, app, idle.Key, governedTask("reused-after-idle-notice"), nil)
-	f.task(idle.Token, taskID)
+	f.service(idle.Token)
 	advance(4 * keyLifecycleTestDay)
 	keyLifecycleEvents(t, app, idle.Key.ID, "key.idle", 1)
 	keyLifecycleEvents(t, app, idle.Key.ID, "key.suspended", 0)
@@ -78,7 +76,7 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	if string(suspension["reason_code"]) != `"idle"` {
 		t.Fatal("idle suspension reason differs from the event contract")
 	}
-	checkFault(t, f.want(401, "GET", "/tasks/"+taskID, idle.Token, "alice", nil), "credential_suspended")
+	checkFault(t, f.want(401, "GET", "/resources/leases/missing", idle.Token, "", nil), "credential_suspended")
 	key := listedRotationKey(f, idle.Key.ID)
 	if key.Status != "suspended" || key.LastUsedAt == nil || !key.LastUsedAt.Equal(usedAt) {
 		t.Fatal("idle suspension must deny new requests and preserve the last use")
@@ -91,7 +89,7 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	governanceRequest(t, app, 200, "platform", "POST", path(key.ID)+"/resume", map[string]string{"reason": "Resume inactivity fixture"})
 	sweepKeyLifecycleForTest(t, app)
 	keyLifecycleEvents(t, app, key.ID, "key.suspended", 1)
-	f.task(idle.Token, taskID)
+	f.service(idle.Token)
 	advance(9 * keyLifecycleTestDay)
 	keyLifecycleEvents(t, app, key.ID, "key.idle", 3)
 	advance(11 * keyLifecycleTestDay)

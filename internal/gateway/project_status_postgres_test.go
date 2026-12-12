@@ -41,7 +41,6 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		"expected_version": 1, "policy": policy, "limits": policy,
 	})
 	f.project("beta", policy, policy, "qa")
-	f.seedGovernanceAgent(app.db, "alpha", "beta")
 	primary := f.key("alpha", "qa")
 	secondary := f.key("alpha", "qa")
 	scopedAdmin := f.workspaceAdmin("alpha")
@@ -50,8 +49,8 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	f.node("external", "self_managed", "alpha")
 	const leases = "/resources/leases"
 	leaseRequest := map[string]string{"node_id": "external", "idempotency_key": "before-pause"}
-	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, secondary.Token, "alice", leaseRequest))
-	first := seedGovernedTask(t, app, primary.Key, governedTask("before-pause"), nil)
+	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, secondary.Token, "", leaseRequest))
+	first := seedGovernedTask(t, app, primary, "before-pause")
 	work := f.claim(200, "worker", worker, "before-pause")
 	if work.TaskID != first {
 		t.Fatal("worker did not claim the task before suspension")
@@ -83,49 +82,46 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		t.Helper()
 		for _, sample := range frozen.Errors {
 			if sample.Case == name {
-				checkFault(t, peer.want(sample.Status, "POST", path, key.Token, "alice", body), sample.Error.Code)
+				checkFault(t, peer.want(sample.Status, "POST", path, key.Token, "", body), sample.Error.Code)
 				return
 			}
 		}
 		t.Fatalf("missing error fixture %q", name)
 	}
 	setStatus(suspend)
-	if got := peer.task(primary.Token, first); got.Status != "running" {
+	if got := peer.adminTask(first); got.Status != "running" {
 		t.Fatal("suspending the Project interrupted a running task")
 	}
-	peer.want(200, "GET", leases+"/"+lease.ID, secondary.Token, "alice", nil)
-	checkFault(t, peer.want(404, "GET", "/tasks/"+first, other.Token, "alice", nil), "not_found")
-	checkFault(t, peer.want(404, "GET", "/tasks/"+first, primary.Token, "bob", nil), "not_found")
-	checkConsumerFault("project-suspended-task", "/tasks", primary, governedTask("while-paused"))
+	peer.want(200, "GET", leases+"/"+lease.ID, secondary.Token, "", nil)
+	peer.want(404, "GET", leases+"/"+lease.ID, other.Token, "", nil)
 	checkConsumerFault("project-suspended-lease", leases, secondary, map[string]string{
 		"node_id": "external", "idempotency_key": "while-paused",
 	})
 	f.finish(200, "worker", worker, work, "succeeded", "result/before-pause")
-	otherInput := governedTask("other-project")
-	otherTask := seedGovernedTask(t, app, other.Key, otherInput, nil)
+	otherTask := seedGovernedTask(t, app, other, "other-project")
 	clock.advance(time.Minute)
 	setStatus(map[string]string{"status": projectActive, "reason": "Maintenance completed"})
-	running := seedGovernedTask(t, app, secondary.Key, governedTask("before-archive"), nil)
+	running := seedGovernedTask(t, app, secondary, "before-archive")
 	work = peer.claim(200, "worker", worker, "before-archive")
 	if work.TaskID != running {
 		t.Fatal("resuming the Project did not allow the next task to run")
 	}
-	queued := seedGovernedTask(t, app, secondary.Key, governedTask("queued-before-archive"), nil)
+	queued := seedGovernedTask(t, app, secondary, "queued-before-archive")
 	keyReason := map[string]string{"reason": "Test Key state before and after archive"}
 	f.want(200, "POST", projectPath+"/keys/"+primary.Key.ID+"/suspend", testAdmin, "", keyReason)
-	checkConsumerFault("key-suspended", "/tasks", primary, governedTask("key-paused-before-archive"))
+	checkConsumerFault("key-suspended", leases, primary, leaseRequest)
 
 	archive := map[string]string{"status": projectArchived, "reason": *wantStatus(projectArchived).StatusReason}
 	setStatus(archive)
 	for _, key := range []issuedKey{primary, secondary} {
-		checkConsumerFault("archived-project-key-revoked", "/tasks", key, governedTask("after-archive"))
+		checkConsumerFault("archived-project-key-revoked", leases, key, leaseRequest)
 	}
 	peer.want(200, "GET", projectPath, scopedAdmin, "", nil)
-	peer.want(401, "POST", "/tasks", "", "", governedTask("embedded-after-archive"))
+	peer.want(401, "POST", leases, "", "", leaseRequest)
 	if got := unpack[Task](t, peer.want(200, "GET", "/admin/tasks/"+queued, testAdmin, "", nil)); got.Status != "cancelled" {
 		t.Fatal("archive did not cancel the queued task")
 	}
-	if got := peer.task(other.Token, otherTask); got.Status != "queued" {
+	if got := peer.adminTask(otherTask); got.Status != "queued" {
 		t.Fatal("archive changed a different Project's task")
 	}
 	keys := unpack[struct{ Keys []ProjectKey }](t, peer.want(200, "GET", projectPath+"/keys", testAdmin, "", nil)).Keys

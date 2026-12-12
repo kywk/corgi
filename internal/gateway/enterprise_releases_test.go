@@ -23,7 +23,8 @@ func releaseTestAdmin(grants map[string][]RoleAssignment) AdminConfig {
 
 func (f fixture) withReleaseAdmin(admin AdminConfig) fixture {
 	f.t.Helper()
-	server := httptest.NewServer(openEnterprise(f.t, f.config, admin).Handler())
+	f.app = openEnterprise(f.t, f.config, admin)
+	server := httptest.NewServer(f.app.Handler())
 	f.t.Cleanup(server.Close)
 	f.base = server.URL
 	return f

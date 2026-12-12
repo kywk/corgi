@@ -93,7 +93,6 @@ func (s *rudyTestUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func rudyFixture(t *testing.T) (fixture, *Gateway, *rudyTestUpstream, string) {
 	t.Helper()
 	f := newPostgresFixture(t)
-	f.config.Identity = nil
 	app := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-Fixture-Rudy-Actor")
 		switch actor {

@@ -244,9 +244,9 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	assetPath := func(node string, a assignment, id string, lease int64) string {
 		return fmt.Sprintf("/nodes/%s/attempts/%s/agent-resources/attachments/%s?lease_version=%d", node, a.AttemptID, id, lease)
 	}
-	id := f.submit(owner, resourceTaskInput("first-package-task", testAgent))
+	id := f.invoke(owner, resourceTaskInput("first-package-task", testAgent), nil)
 	f.claim(204, "worker", worker, "no-package-yet")
-	if got := f.task(owner, id); got.ReasonCode != reasonResourcePolicyHostNotReady {
+	if got := f.adminTask(id); got.ReasonCode != reasonResourcePolicyHostNotReady {
 		t.Fatalf("unexpected missing package reason: %+v", got)
 	}
 	f.beatWant(200, "/nodes/worker", worker, map[string]any{
@@ -274,11 +274,11 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("other", first, asset, first.LeaseVersion), "", otherToken, nil, nil), "not_found")
 	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", first, digest, first.LeaseVersion), "", worker, nil, nil), "not_found")
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", assetPath("worker", first, asset, first.LeaseVersion+1), "", worker, nil, nil), "stale_lease")
-	f.want(200, "POST", "/tasks/"+id+"/cancel", owner, "alice", nil)
+	f.cancelSeed(id)
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
 	f.finish(200, "worker", worker, first, "cancelled", "")
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
-	f.submit(owner, resourceTaskInput("next-package-task", testAgent))
+	f.invoke(owner, resourceTaskInput("next-package-task", testAgent), nil)
 	second := f.claim(200, "worker", worker, "second-claim")
 	newAsset := extractAsset(second)
 	if newAsset == asset {

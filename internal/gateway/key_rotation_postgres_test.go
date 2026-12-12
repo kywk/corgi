@@ -23,7 +23,6 @@ func keyRotationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Ti
 	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: testAdminIdentity}, func() time.Time { return time.Unix(clock.Load(), 0) })
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
-	f.seedGovernanceAgent(app.db, "alpha")
 	return f, app, clock, start
 }
 
@@ -93,11 +92,10 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 	}
 	workerID := "rotation-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
-	inFlight := seedGovernedTask(t, app, old.Key, governedTask("old-during-overlap"), nil)
-	f.task(old.Token, inFlight)
+	inFlight := seedGovernedTask(t, app, old, "old-during-overlap")
 	attempt := f.claim(200, workerID, worker, "rotation-overlap-claim")
-	queued := seedGovernedTask(t, app, next.Key, governedTask("new-during-overlap"), nil)
-	if inFlight == queued || peer.submit(next.Token, governedTask("new-during-overlap")) != queued {
+	queued := seedGovernedTask(t, app, next, "new-during-overlap")
+	if inFlight == queued {
 		t.Fatal("both Keys did not produce independent submissions")
 	}
 	clock.Store(until.Unix())
@@ -115,17 +113,17 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	checkFault(t, f.want(401, "POST", "/tasks", old.Token, "alice", governedTask("after-revocation")), "unauthenticated")
-	peer.submit(next.Token, governedTask("new-during-overlap"))
-	if got := peer.task(next.Token, inFlight); got.Status != "cancelling" || got.ReasonCode != "policy_revoked" {
+	checkFault(t, f.want(401, "GET", "/resources/leases/missing", old.Token, "", nil), "unauthenticated")
+	peer.service(next.Token)
+	if got := peer.adminTask(inFlight); got.Status != "cancelling" || got.ReasonCode != "policy_revoked" {
 		t.Fatal("automatic revocation did not begin cancellation of the old Key's attempt")
 	}
 	checkFault(t, f.finish(409, workerID, worker, attempt, "succeeded", "result/late"), "stale_lease")
 	f.finish(200, workerID, worker, attempt, "cancelled", "")
-	if got := peer.task(next.Token, inFlight); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
+	if got := peer.adminTask(inFlight); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
 		t.Fatal("the worker did not complete cancellation with the revocation reason")
 	}
-	if got := peer.task(next.Token, queued); got.Status != "queued" {
+	if got := peer.adminTask(queued); got.Status != "queued" {
 		t.Fatal("automatic revocation changed a task submitted by the successor")
 	}
 	if got := listedRotationKey(peer, old.Key.ID); got.RevokedAt == nil || !got.RevokedAt.Equal(until) {

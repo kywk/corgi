@@ -43,7 +43,6 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
 	f.project("other-workspace", p, p, "qa")
-	f.seedGovernanceAgent(app.db, "alpha")
 
 	issued := f.scopeKey("alpha", "qa")
 	secondKey := f.scopeKey("alpha", "qa")
@@ -56,13 +55,13 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 		t.Fatal("rotation changed the lineage or issued an invalid v2 Key")
 	}
 
-	id := seedGovernedTask(t, app, issued.Key, governedTask("leak-running"), nil)
+	id := seedGovernedTask(t, app, issued, "leak-running")
 	worker := f.node("ga9-worker", "self_managed", "alpha")
 	attempt := f.claim(200, "ga9-worker", worker, "leak-attempt")
 	if attempt.TaskID != id {
 		t.Fatal("worker did not claim the task created by the reported Key")
 	}
-	secondTask := seedGovernedTask(t, app, secondKey.Key, governedTask("leak-second"), nil)
+	secondTask := seedGovernedTask(t, app, secondKey, "leak-second")
 
 	var frozen struct {
 		LeakReports []keyLeakResult `json:"leak_reports"`
@@ -117,8 +116,8 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 			t.Fatal("a non-match did not use the frozen response shape")
 		}
 	}
-	ga9Exchange(f, 401, "GET", "/tasks/"+id, tampered, "alice", nil)
-	ga9Exchange(f, 200, "GET", "/tasks/"+id, issued.Token, "alice", nil)
+	ga9Exchange(f, 401, "GET", "/resources/leases/missing", tampered, "", nil)
+	f.service(issued.Token)
 
 	match := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(issued.Token, source))
 	matched := frozen.LeakReports[1]
@@ -126,15 +125,15 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	if unpack[keyLeakResult](t, match) != matched {
 		t.Fatal("report did not identify the revoked Key")
 	}
-	ga9Exchange(f, 401, "GET", "/tasks/"+id, issued.Token, "alice", nil)
-	if task := f.task(rotated.Token, id); task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
+	ga9Exchange(f, 401, "GET", "/resources/leases/missing", issued.Token, "", nil)
+	if task := f.adminTask(id); task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
 		t.Fatal("report did not initiate cancellation of the running task")
 	}
 	f.finish(200, "ga9-worker", worker, attempt, "cancelled", "")
-	if f.task(rotated.Token, id).Status != "cancelled" {
+	if f.adminTask(id).Status != "cancelled" {
 		t.Fatal("worker could not acknowledge cancellation")
 	}
-	if f.task(secondKey.Token, secondTask).Status != "queued" {
+	if f.adminTask(secondTask).Status != "queued" {
 		t.Fatal("report affected a task submitted by another Key")
 	}
 	replay := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(issued.Token, source))
@@ -145,7 +144,7 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	if unpack[keyLeakResult](t, secondMatch) != (keyLeakResult{true, secondKey.Key.ID, "qa"}) {
 		t.Fatal("report did not match the second Key")
 	}
-	ga9Exchange(f, 401, "GET", "/tasks/"+secondTask, secondKey.Token, "alice", nil)
+	ga9Exchange(f, 401, "GET", "/resources/leases/missing", secondKey.Token, "", nil)
 
 	var count int
 	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_event_outbox WHERE event_type='key.leaked'`).Scan(&count); err != nil || count != 2 {

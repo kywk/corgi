@@ -327,15 +327,19 @@ func TestPostgresAdminTaskSearch(t *testing.T) {
 	}
 }
 
-func TestPostgresAdminWorkflowScope(t *testing.T) {
+func adminWorkflowFixture(t *testing.T, scopes ...Scope) fixture {
+	t.Helper()
 	f := postgresFixture(t)
-	db := adminTaskFixtureDB(t, f)
+	db := f.app.db
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 12
-	scopes := []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "beta", ProjectID: "qa"}}
+	projects := map[string][]string{}
 	for _, scope := range scopes {
-		f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
-		seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+		projects[scope.WorkspaceID] = append(projects[scope.WorkspaceID], scope.ProjectID)
+	}
+	for workspace, ids := range projects {
+		f.project(workspace, policy, policy, ids...)
+		seedConsumerModel(t, db, workspace, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	}
 	for _, snapshot := range []CompanyAgentSnapshot{
 		consumerFixtureSnapshot("workflow-parent", "work", 3),
@@ -347,10 +351,34 @@ func TestPostgresAdminWorkflowScope(t *testing.T) {
 			seedConsumerAgent(t, db, scope, snapshot.AgentID)
 		}
 	}
+	return f
+}
+
+// Only the admin projections need a run and its two step pins.
+func (f fixture) seedWorkflow(scope Scope, name string) workflowRun {
+	f.t.Helper()
+	key := f.key(scope.WorkspaceID, scope.ProjectID)
+	parent := f.seedTask(key.Token, consumerFixtureSnapshot("workflow-parent", "work", 3), name)
+	db := f.app.db
+	releaseExec(f.t, db, `UPDATE gateway_tasks SET status='waiting_input',reason_code='workflow_managed' WHERE id=$1`, parent)
+	releaseExec(f.t, db, `INSERT INTO gateway_workflow_runs
+ (id,project_id,workspace_id,user_id,parent_task_id,workflow_id,workflow_version,approver_id,
+ approval_deadline,model_request_limit,start_key,start_hash,key_lineage_id,created_at,updated_at)
+ SELECT $1,project_id,workspace_id,user_id,id,'document-handoff',7,'manager',
+ created_at+interval '1 hour',3,idempotency_key,request_hash,key_lineage_id,created_at,created_at
+ FROM gateway_tasks WHERE id=$2`, name, parent)
+	releaseExec(f.t, db, `INSERT INTO gateway_workflow_steps(run_id,step,agent_id,agent_revision,assignment_revision,model_requests)
+ VALUES ($1,1,'document-summary',1,1,1),($1,2,'handoff-draft',1,1,1)`, name)
+	return workflowRun{ID: name, ParentTaskID: parent}
+}
+
+func TestPostgresAdminWorkflowScope(t *testing.T) {
+	scopes := []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "beta", ProjectID: "qa"}}
+	f := adminWorkflowFixture(t, scopes...)
+	db := f.app.db
 	runs := make(map[string]workflowRun)
 	for _, scope := range scopes {
-		key := f.key(scope.WorkspaceID, scope.ProjectID).Token
-		runs[scope.WorkspaceID] = unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", key, "alice", ea7StartBody("report-run")))
+		runs[scope.WorkspaceID] = f.seedWorkflow(scope, "report-"+scope.WorkspaceID)
 	}
 	const path = "/admin/workflow-runs"
 	const filter = "?workspace_id=alpha&project_id=qa"

@@ -1,34 +1,41 @@
 package gateway
 
-import (
-	"errors"
-	"slices"
-
-	"github.com/whippet/corgi/internal/modelmeter"
-)
+import "github.com/whippet/corgi/internal/modelmeter"
 
 var errWorkbenchModelNotSent = &apiError{502, "workbench_model_not_sent", "Gateway confirmed the model request was not sent"}
 
+// Internal runs have no publication. Published tasks retain the consumer
+// and principal binding, including when OAuth admission has no Project Key.
 func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchState) error {
 	if d.Scope != (Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) || !validID(t.UserID) {
 		return errPolicy
 	}
 	var active bool
 	err := op.row(`SELECT EXISTS (
-		SELECT 1 FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
-		WHERE p.workspace_id=$1 AND p.id=$2 AND p.status<>'archived' AND w.status='active'
-	) AND EXISTS (
-		SELECT 1 FROM gateway_keys k
-		WHERE k.id=$3 AND k.workspace_id=$1 AND k.project_id=$2
-			AND k.lineage_id=$4 AND k.revoked_at IS NULL
-	)`, t.WorkspaceID, t.ProjectID, t.keyID, t.keyLineageID).Scan(&active)
+ SELECT FROM gateway_tasks t
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(t.workspace_id,t.project_id)
+ JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
+ LEFT JOIN gateway_keys k ON (k.workspace_id,k.project_id,k.id,k.lineage_id)=(w.id,p.id,t.key_id,t.key_lineage_id)
+ LEFT JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.id)=(w.id,p.id,t.consumer_id)
+ LEFT JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id)
+ WHERE t.id=$1 AND w.id=$2 AND p.id=$3 AND p.status<>'archived'
+ AND ((t.key_id IS NOT NULL AND k.id IS NOT NULL AND k.revoked_at IS NULL AND k.suspended_at IS NULL
+ AND (t.consumer_id IS NULL OR (k.expires_at>$4 AND (k.revoke_after IS NULL OR k.revoke_after>$4))))
+ OR (t.key_id IS NULL AND EXISTS (SELECT FROM gateway_oauth_clients o
+ WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)))
+ AND (t.consumer_id IS NULL OR (p.status='active' AND c.enabled AND b.enabled
+ AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
+ AND t.principal_id=t.user_id AND t.publication_revision=$5 AND b.id=$6
+ AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(c.actions)
+ AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND p.policy->'capabilities' ? t.capability))
+ )`, t.ID, t.WorkspaceID, t.ProjectID, op.now, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&active)
 	if err != nil {
 		return err
 	}
 	if !active {
 		return errPolicy
 	}
-	return nil
+	return op.checkTaskResourcePolicy(t)
 }
 
 func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error {
@@ -42,25 +49,31 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	if err := op.checkWorkbenchConsumer(t, d); err != nil {
 		return err
 	}
-	_, route, err := op.currentWorkbenchRoute(d.Scope, d.Target)
+	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
 	if workbenchCandidateDenied(err) {
 		return errPolicy
 	}
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(route.Agents, t.AgentID) {
+	if !matchesWorkbenchCandidate(t, d, active) || t.AgentSnapshot.ModelRoute != t.AttemptModelRoute || modelVersion != d.Model.Version {
 		return errPolicy
 	}
-	if t.AgentSnapshot == nil || t.AgentSnapshot.ProviderID != d.Model.ProviderID ||
-		t.AgentSnapshot.ModelID != d.Model.ModelID || t.AgentSnapshot.ModelRoute != t.AttemptModelRoute {
-		return errPolicy
+	return nil
+}
+
+func matchesWorkbenchCandidate(t taskState, d workbenchDispatchState, active workbenchCandidate) bool {
+	s := t.AgentSnapshot
+	if d.Index < 0 || d.Index >= len(d.CandidateIDs) || d.CandidateIDs[d.Index] != t.AgentID ||
+		active.PublicationRevision != d.Revision || active.Target != d.Target || s == nil || active.Model != d.Model || s.ProviderID != d.Model.ProviderID || s.ModelID != d.Model.ModelID ||
+		s.AgentID != active.Snapshot.AgentID || s.ModelRoute != active.Snapshot.ModelRoute ||
+		s.AgentRevision != active.Snapshot.AgentRevision || s.AssignmentRevision != active.Snapshot.AssignmentRevision ||
+		s.Capability != active.Snapshot.Capability || s.ModelRequests != active.Snapshot.ModelRequests ||
+		!subset(s.Tools, active.Snapshot.Tools) {
+		return false
 	}
-	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, *t.AgentSnapshot)
-	if workbenchCandidateDenied(err) || err == nil && (model != d.Model || modelVersion != d.Model.Version) {
-		return errPolicy
-	}
-	return err
+	policy := active.Snapshot.ResourcePolicy
+	return policy == nil || !policy.RequiresV2() || (t.resourcePolicy != nil && t.resourcePolicy.PolicySnapshotDigest == policy.PolicySnapshotDigest)
 }
 
 // A waiting task may lose its first candidate before a lease exists. Advance
@@ -71,17 +84,13 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 		return t, false, err
 	}
 	if err := op.checkWorkbenchConsumer(t, d); err != nil {
-		if !errors.Is(err, errPolicy) {
+		if !workbenchCandidateDenied(err) {
 			return t, false, err
 		}
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
 	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
-	if err == nil && (active.Model != d.Model || !subset(t.Tools, active.Snapshot.Tools)) {
-		err = errPolicy
-	}
-	if policy := active.Snapshot.ResourcePolicy; err == nil && policy != nil && policy.RequiresV2() &&
-		(t.resourcePolicy == nil || t.resourcePolicy.PolicySnapshotDigest != policy.PolicySnapshotDigest) {
+	if err == nil && !matchesWorkbenchCandidate(t, d, active) {
 		err = errPolicy
 	}
 	if err == nil {
@@ -90,10 +99,10 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 	if !workbenchCandidateDenied(err) {
 		return t, false, err
 	}
-	if t.ResumeInput != nil {
+	if t.ResumeInput != nil || t.PriorResultRef != "" {
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
-	next, err := op.advanceWorkbenchCandidate(t, d, []workbenchSkippedAgent{{t.AgentID, err.Error()}})
+	next, err := op.advanceWorkbenchCandidate(t, d, 0, []workbenchSkippedAgent{{t.AgentID, err.Error()}})
 	if err != nil {
 		return t, false, err
 	}
@@ -121,17 +130,29 @@ func (op *operation) stopWorkbenchLease(t taskState) error {
 	return op.interruptManagedModels(t.Attempt.ID)
 }
 
-func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchState, skipped []workbenchSkippedAgent) (bool, error) {
-	candidate, further, err := op.selectWorkbenchCandidate(d.Scope, d.Target,
-		d.Revision, t.CreatedAt, d.CandidateIDs, d.Index+1)
-	skipped = append(skipped, further...)
-	if workbenchCandidateDenied(err) {
-		return false, op.appendWorkbenchSkips(t.ID, skipped)
-	}
+func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchState, released int64, skipped []workbenchSkippedAgent) (bool, error) {
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return false, err
 	}
-	return true, op.projectWorkbenchCandidate(t.ID, candidate, skipped)
+	// Completion releases the confirmed unsent reservation later in this transaction.
+	p.ModelRequestsReserved -= released
+	for start := d.Index + 1; start < len(d.CandidateIDs); {
+		candidate, further, err := op.selectWorkbenchCandidate(d.Scope, d.Target, d.Revision, t.CreatedAt, d.CandidateIDs, start)
+		skipped = append(skipped, further...)
+		if workbenchCandidateDenied(err) {
+			break
+		}
+		if err != nil {
+			return false, err
+		}
+		if budgetFits(p, candidate.Snapshot.ModelRequests) {
+			return true, op.projectWorkbenchCandidate(t.ID, candidate, skipped)
+		}
+		skipped = append(skipped, workbenchSkippedAgent{candidate.Snapshot.AgentID, errBudget.Error()})
+		start = candidate.index + 1
+	}
+	return false, op.appendWorkbenchSkips(t.ID, skipped)
 }
 
 func confirmedWorkbenchModelNotSent(entry modelLedgerEntry) bool {
@@ -156,15 +177,16 @@ func (c workbenchCompletion) canAdvance(target WorkbenchTarget) bool {
 }
 
 type workbenchDeliveryEvidence struct {
-	unresolvedModel bool
-	providerNotSent bool
-	possiblySent    bool
-	toolUsed        bool
+	unresolvedModel   bool
+	providerNotSent   bool
+	possiblySent      bool
+	toolUsed          bool
+	executionEvidence bool
 }
 
 func (e workbenchDeliveryEvidence) completion(status string, workerNotSent bool) workbenchCompletion {
 	switch {
-	case e.unresolvedModel || workerNotSent && e.toolUsed:
+	case e.unresolvedModel || workerNotSent && (e.toolUsed || e.executionEvidence):
 		return workbenchCompletion{modelUnknown, "outcome_unknown"}
 	case workerNotSent && e.providerNotSent && !e.possiblySent:
 		return workbenchCompletion{modelNotSent, modelmeter.ProviderConnectFailed}
@@ -184,8 +206,10 @@ func (op *operation) workbenchCompletion(a attemptState, body finishAttemptReque
 			AND reason_code='provider_connect_failed'),
 		EXISTS (SELECT 1 FROM gateway_model_ledger WHERE attempt_id=$1 AND
 			NOT (state='released' AND outcome IS NOT DISTINCT FROM 'not_sent')),
-		EXISTS (SELECT 1 FROM gateway_tool_grants WHERE attempt_id=$1 AND used_at IS NOT NULL)`,
-		a.ID).Scan(&e.unresolvedModel, &e.providerNotSent, &e.possiblySent, &e.toolUsed)
+		EXISTS (SELECT 1 FROM gateway_tool_grants WHERE attempt_id=$1 AND used_at IS NOT NULL),
+ EXISTS (SELECT FROM gateway_attempts WHERE id=$1 AND (started_at IS NOT NULL OR side_effect_at IS NOT NULL
+ OR continuation_at IS NOT NULL OR partial_delivery_at IS NOT NULL))`,
+		a.ID).Scan(&e.unresolvedModel, &e.providerNotSent, &e.possiblySent, &e.toolUsed, &e.executionEvidence)
 	if err != nil {
 		return workbenchCompletion{}, err
 	}
@@ -216,7 +240,7 @@ func (op *operation) finishWorkbenchDispatch(a attemptState, t *taskState, c wor
 		return nil
 	}
 	t.ReasonCode = c.reason
-	if t.ResumeInput != nil {
+	if t.Status != "failed" || t.ResumeInput != nil || t.PriorResultRef != "" {
 		return nil
 	}
 	d, err := op.workbenchDispatchState(t.ID)
@@ -224,12 +248,12 @@ func (op *operation) finishWorkbenchDispatch(a attemptState, t *taskState, c wor
 		return err
 	}
 	if err := op.checkWorkbenchConsumer(*t, d); err != nil {
-		if errors.Is(err, errPolicy) {
+		if workbenchCandidateDenied(err) {
 			return nil
 		}
 		return err
 	}
-	advanced, err := op.advanceWorkbenchCandidate(*t, d, nil)
+	advanced, err := op.advanceWorkbenchCandidate(*t, d, a.Reserved, nil)
 	if err == nil && advanced {
 		t.Status, t.ReasonCode = "queued", ""
 	}

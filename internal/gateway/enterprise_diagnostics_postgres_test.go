@@ -69,24 +69,6 @@ func ea3Exec(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
-// Use a fixed catalog while resolving the selected Agent through the same
-// resource policy and Project settings as a published target.
-type ea3DispatchPublication struct{ consumerFixturePublication }
-
-func (p ea3DispatchPublication) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agent string,
-	revision int64, admitted time.Time) (WorkbenchAttemptConfiguration, error) {
-	config, err := p.consumerFixturePublication.resolve(op, scope, target, agent, revision, admitted)
-	if err != nil {
-		return config, err
-	}
-	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
-	if err != nil {
-		return config, err
-	}
-	config.Snapshot, err = op.resolveCompanyAgent(project, scope.WorkspaceID, agent)
-	return config, err
-}
-
 func ea3Readiness(f fixture, node, token string, models []string) {
 	f.t.Helper()
 	caps := resourceCapabilities(agentresources.MaxResolveBytes)
@@ -110,7 +92,6 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	f, app := startConsumerLineageFixture(f, resourceNodeAdmin("first", "second"), nil)
-	app.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}}}
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 10
 	f.project("alpha", policy, policy, "qa")
@@ -133,7 +114,7 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 			map[string]string{"request_id": requestID, "task_id": task})
 	}
 
-	task := f.submit(key, taskInput("eligibility"))
+	task := f.seedTask(key, consumerFixtureSnapshot(testAgent, "work", 1), "eligibility")
 	ea3Readiness(f, "first", first, []string{})
 	checkQueue(task, reasonModelNotReady)
 	target(204, "first", first, "not-ready", task)
@@ -149,7 +130,7 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 	// Capacity takes precedence even though the project still has a slot.
 	second := stNodeWithReady(f, "second", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
 	ea3Readiness(f, "second", second, []string{})
-	queued := f.submit(key, taskInput("mixed-blockers"))
+	queued := f.seedTask(key, consumerFixtureSnapshot(testAgent, "work", 1), "mixed-blockers")
 	checkQueue(queued, reasonCapacity)
 	target(204, "first", first, "full", queued)
 	target(204, "second", second, "still-not-ready", queued)
@@ -183,7 +164,6 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	snapshot.Tools = []string{"records.read"}
 	snapshot.Harness = ea3Instruction
 	snapshot.Pricing = AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"}
-	app.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{scope: {snapshot}, other: {snapshot}}}
 	policy := basicPolicy()
 	policy.ModelRequestBudget, policy.MaxConcurrency = 12, 3
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
@@ -219,10 +199,10 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	const nodePath = "/nodes/" + node
 	token := stNodeWithReady(f, node, routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
 	ea3Readiness(f, node, token, []string{})
-	input := taskInput("diagnose-task")
-	input.Input = json.RawMessage(`{"text":"` + ea3Input + `"}`)
-	taskID := f.submit(alpha, input)
-	betaID := f.submit(beta, input)
+	snapshot.Harness = ea3Instruction + " v2"
+	input := json.RawMessage(`{"text":"` + ea3Input + `"}`)
+	taskID := f.seedTaskInput(alpha, snapshot, "diagnose-task", input)
+	betaID := f.seedTaskInput(beta, snapshot, "diagnose-task", input)
 	diagPath := "/admin/tasks/" + taskID + "/diagnostics"
 	diagnose := func() taskDiagnostic {
 		t.Helper()
@@ -276,7 +256,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	toolBody["call_id"], toolBody["tool_id"] = "tool-2", "records.write"
 	checkFault(t, f.want(403, "POST", attemptPath+"/tool-grants", token, "", toolBody), "policy_denied")
 	f.want(200, "PATCH", "/admin/company-agents/"+testAgent, testAdmin, "", map[string]any{"tools": []string{}})
-	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", alpha, "alice",
+	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", alpha, "",
 		map[string]any{"arguments": toolBody["arguments"]}), "policy_denied")
 	f.finish(200, node, token, attempt, "succeeded", ea3Result)
 	diagnostic = diagnose()
@@ -314,7 +294,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 		}
 	}
 
-	unknown := f.submit(alpha, taskInput("unknown-task"))
+	unknown := f.seedTask(alpha, snapshot, "unknown-task")
 	unknownAttempt := f.claim(200, node, token, "unknown-claim")
 	if unknownAttempt.TaskID != unknown {
 		t.Fatalf("claimed %s, want %s", unknownAttempt.TaskID, unknown)
@@ -323,7 +303,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status,response)
 		VALUES ($1,'unreconciled',$2,'unknown',$2)`, unknownAttempt.AttemptID, []byte(ea3Response))
 	f.finish(200, node, token, unknownAttempt, "failed", "")
-	active := f.submit(alpha, taskInput("active-task"))
+	active := f.seedTask(alpha, snapshot, "active-task")
 	activeAttempt := f.claim(200, node, token, "active-claim")
 	if activeAttempt.TaskID != active {
 		t.Fatalf("claimed %s, want active task %s", activeAttempt.TaskID, active)
@@ -397,15 +377,12 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	if archived.AgentRevision != 2 || archived.AssignmentRevision != 1 || archived.PolicyVersion != 1 {
 		t.Fatalf("task retention changed the frozen release or policy versions: %+v", archived)
 	}
-	if replayed := f.submit(alpha, input); replayed != taskID {
-		t.Fatalf("retention changed task idempotency to %s", replayed)
-	}
 	finishReplay := f.finish(200, node, token, attempt, "succeeded", ea3Result)
 	ea3NoSensitive(t, finishReplay)
 	if unpack[Task](t, finishReplay).ID != taskID {
 		t.Fatalf("retention changed finish idempotency: %s", finishReplay.body)
 	}
-	if current := f.task(alpha, active); current.Status != "running" || current.Attempt == nil || current.Attempt.ID != activeAttempt.AttemptID {
+	if current := f.adminTask(active); current.Status != "running" || current.Attempt == nil || current.Attempt.ID != activeAttempt.AttemptID {
 		t.Fatalf("retention changed the active lease: %+v", current)
 	}
 	audit = f.want(200, "GET", "/admin/audit/events?workspace_id=alpha&project_id=qa&q="+purged.BatchID, testAdmin, "", nil)
@@ -656,15 +633,16 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	f.releaseWant(200, "POST", path+"/preflight", author, releaseExpected(2))
 	f.releaseWant(200, "POST", path+"/approve", reviewer, releaseExpected(2))
 	published := unpack[ReleaseRevision](t, f.releaseWant(200, "POST", path+"/publish", author, releaseExpected(2)))
+	contract := aliasTestContract()
 	publicationPath := pw07PublicationPath(scope)
 	publication := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", publicationPath+"/drafts", author,
 		releaseBody(0, "proposal", workbenchPublicationSettings{
 			DirectAgentIDs: []string{testAgent},
 			Groups:         map[string]workbenchGroup{},
-			Agents:         map[string]workbenchAgentPin{testAgent: {CompanyRevision: 1, AssignmentRevision: published.Revision}},
+			Agents:         map[string]workbenchAgentPin{testAgent: {CompanyRevision: 1, AssignmentRevision: published.Revision, Contract: &contract}}, Aliases: []publicationBinding{{WorkbenchTarget{"agent", testAgent}, testAgent, testAgent, contract}},
 		})))
 	pw07Publish(t, f, publication, publicationPath, author, reviewer)
-	taskID := f.submit(token, taskInput("published-config"))
+	taskID := f.invoke(token, resourceTaskInput("published-config", testAgent), nil)
 
 	restore := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", target+"/revisions/1/restore", author, createReleaseRequest{
 		BaseRevision: &published.Revision, ChangeReasonCode: "restore_previous_configuration",
@@ -736,9 +714,7 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	ea3NoSensitive(t, details, sensitive, token)
 	diagnostic := unpack[taskDiagnostic](t, details)
 	if diagnostic.Config.AgentRevision != 1 || diagnostic.Config.AssignmentRevision != 2 ||
-		diagnostic.Config.PolicyVersion != 1 || !slices.ContainsFunc(diagnostic.Events, func(e telemetryEvent) bool {
-		return e.Action == "task.create" && e.AgentRevision == 1 && e.AssignmentRevision == 2 && e.PolicyVersion == 1
-	}) {
+		diagnostic.Config.PolicyVersion != 1 {
 		t.Fatalf("rollback changed the task's original release snapshot: %s", details.body)
 	}
 }
