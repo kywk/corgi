@@ -66,3 +66,45 @@ Agent／Group 在相同 Gateway 交易中呼叫 `op.requireProviderModel(scope, 
 - `go test ./contracts ./runtime ./internal/gateway`
 - 專用 PostgreSQL 設定 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test -race -count=1 ./internal/gateway -run 'TestPostgresProvider'`。
 - 使用 Atlas、Boreal、兩個 Workspace 和撤權案例。對照兩類來源的同名模型、人工停用、成功後同步失敗、跨 Workspace 隔離與新綁定／派工拒絕。 [調度 fixture](fixtures/single-track/dispatch.json) · [RBAC fixture](fixtures/project-workbench/rbac/workbench.json)
+
+## 模型批次啟停（I2）
+
+兩個端點都要求具名 human 與全域 `provider.read`，apply 另需全域 `provider.settings.write`。每批同一 Provider，1 至 100 個不重複的模型，結果按輸入順序。兩者皆不呼叫上游、不核發憑證、不改 Workspace 授權。
+
+`POST /v1/admin/providers/{provider_id}/model-changes/preview`
+
+```json
+{"items":[{"model_id":"summary-v1","enabled":false}]}
+```
+
+200 回應範例
+
+```json
+{"preview_id":"preview-1","expires_at":"2026-12-12T00:10:00Z","items":[{"model_id":"summary-v1","enabled":false,"current_enabled":true,"present":true,"observed_version":3,"impact_complete":true,"can_apply":true,"dependencies":[{"kind":"agent","agent_id":"a"},{"kind":"assignment","workspace_id":"w","project_id":"p","agent_id":"a"},{"kind":"user","workspace_id":"w","project_id":"p","user_id":"u"},{"kind":"grant","workspace_id":"w"},{"kind":"rudy"}]}]}
+```
+
+依賴為公司 Agent（`platform.policy.write`）、專案分配（`agent.write`）、未結案模型任務的使用者（`settings.read`）、有效 Workspace grant（`provider.grant.write`）與現行 Rudy 客服綁定（`provider.settings.write`）。只列可見識別碼。缺少完整讀權時一律回 `impact_complete:false`，未知部分不提供數量，禁止套用。預檢有效 10 分鐘，綁定操作者、來源、模型與目標值。`observed_version` 是模型啟停、清冊存在狀態或配置變動時遞增的獨立版本，與 Provider 的 expected_version、模型費率使用的 version 分開。
+
+`POST /v1/admin/providers/{provider_id}/model-changes/apply`
+
+```json
+{"preview_id":"preview-1","items":[{"model_id":"summary-v1","enabled":false,"observed_version":3,"idempotency_key":"change-1"}]}
+```
+
+200 回應範例
+
+```json
+{"items":[{"model_id":"summary-v1","status":"succeeded","version":4,"replayed":false}]}
+```
+
+每項獨立交易與稽核。成功的 version 為異動後的 observed_version。每位操作者每項使用不同 Identifier 作為冪等鍵。逾時以同鍵同內容重送取回已提交結果（replayed 為 true），已完成項不再執行。只選未完成項重試。非成功項附 reason_code。
+
+- `conflict` 的 `preview_expired`、`version_conflict`、`impact_changed` 需重新預檢並使用新鍵。鍵與原內容不同回 `idempotency_conflict`。
+- `failed` 的 `model_unavailable` 表示啟用時來源或清冊不可用，修復後重試。純 node_direct 不依賴上游清冊。
+- `not_executed` 的 `not_found` 表示找不到本人的對應預檢項，`forbidden` 表示影響無法完整取得或權限不足。
+
+無效本文、重複模型或鍵回 400，未登入 401，缺動作或非具名 403，預檢來源或模型不存在 404。批次中途失去身分或權限、伺服器錯誤時，先前提交仍有效，重新驗權後用原鍵查回。
+
+更換 inbound MCP 端點會清除原 Manager revision，保留上次成功時間並等待重新同步。outbound 重連後由新 session 回報 transport，回報前為 null。
+
+手動 sync 僅適用已啟用的 inbound（停用回 403，outbound 回 409）。outbound 建立後另行核發憑證，等候 session 宣告。連線與清冊狀態不代表實測成功。實測僅沿用有驗證額度與確認的 Rudy 流程。

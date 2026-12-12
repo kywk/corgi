@@ -391,6 +391,9 @@ def case_sa9(scope, expected_transport):
                 scope.catalog() == ["summary-v1"] and view.get("max_workers") == 2 and view.get("manager_revision") == 1,
                 "models=%s max_workers=%s revision=%s" % (scope.catalog(), view.get("max_workers"), view.get("manager_revision")))
     scope.check("outbound Provider 沒有 endpoint", view.get("endpoint") in ("", None) and view.get("connection_mode") == "outbound")
+    base = "/admin/providers/" + scope.name
+    status, payload = admin("POST", base + "/sync", {})
+    scope.check("outbound 拒絕主動同步", status == 409 and code_of(payload) == "invalid_state")
     scope.build_fixture()
 
     rid = scope.next_id("ok")
@@ -413,6 +416,17 @@ def case_sa9(scope, expected_transport):
     view = scope.wait_connected(expected_transport)
     scope.check("清冊變更遞增 revision 後重開成功（revision=2）", view.get("manager_revision") == 2 and scope.catalog() == ["summary-v1", "summary-v2"],
                 "revision=%s models=%s" % (view.get("manager_revision"), scope.catalog()))
+    change = {"model_id": "summary-v2", "enabled": False}
+    _, preview = admin("POST", base + "/model-changes/preview", {"items": [change]}, 200)
+    impact = preview["items"][0]
+    scope.check("預檢可見完整影響", impact["impact_complete"] and impact["can_apply"])
+    change.update(observed_version=impact["observed_version"], idempotency_key=scope.next_id("disable"))
+    batch = {"preview_id": preview["preview_id"], "items": [change]}
+    for replay in (False, True):
+        _, applied = admin("POST", base + "/model-changes/apply", batch, 200)
+        item = applied["items"][0]
+        scope.check("重送讀回原收據" if replay else "停用第二個模型",
+                    item["status"] == "succeeded" and item["replayed"] == replay)
     manager2.stop()
     older = Manager(scope, 1, ["summary-v1"], 2)
     older_exit = older.wait_exit(20)
@@ -432,6 +446,9 @@ def case_sa9(scope, expected_transport):
     final = Manager(scope, 2, ["summary-v1", "summary-v2"], 2)
     scope.wait_connected(expected_transport)
     time.sleep(1)
+    _, inventory = admin("GET", base + "/models", expect=200)
+    scope.check("重連保留人工停用", any(m["model_id"] == "summary-v2" and m["present"] and not m["enabled"]
+                                     for m in inventory["models"]))
     scope.check("重新連線後仍可推論", scope.model_call(scope.next_id("again"), "TAG=again DELAY=0")["status"] == 200)
     before = scope.provider_view().get("available_until")
     final.stop()

@@ -259,6 +259,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | GET／POST `P/keys` | POST 見[消費端治理管理路由](#消費端治理管理路由) | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
 | POST `P/keys/{key_id}/rotate` | 選用 `expires_at`、`overlap_days` | 201 `{"key":Key,"token":"…"}` |
 | DELETE `P/keys/{key_id}` | | 204 |
+| POST `/providers/{provider_id}/model-changes/preview`、`…/apply` | 具名 provider.read，套用另需 provider.settings.write | [模型批次啟停](workbench-providers-v1.md#模型批次啟停i2) |
 | GET／PUT `/providers/…`、`/workspaces/{workspace_id}/provider-grants/…` | 見[Provider 契約](workbench-providers-v1.md) | |
 | GET `/nodes` | | 200 `{"nodes":[Node]}` |
 | POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `projects`（`[{workspace_id,project_id}]`，預設空陣列）、`enabled`（預設 `true`）、`expires_at` | 201 `{"node":Node,"token":"…","credential":NodeCredential}` |

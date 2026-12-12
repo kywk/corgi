@@ -6365,6 +6365,221 @@
         }
       }
     },
+    "/v1/admin/providers/{provider_id}/model-changes/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "預檢模型啟停與可見依賴",
+        "operationId": "previewProviderModelChanges",
+        "x-corgi-action": "provider.read",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "description": "限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ProviderModelChange"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "preview_id",
+                    "expires_at",
+                    "items"
+                  ],
+                  "properties": {
+                    "preview_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderModelImpact"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/providers/{provider_id}/model-changes/apply": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Provider"
+        ],
+        "summary": "逐項套用模型啟停與查回收據",
+        "operationId": "applyProviderModelChanges",
+        "x-corgi-action": "provider.settings.write",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "description": "限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "preview_id",
+                  "items"
+                ],
+                "properties": {
+                  "preview_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ProviderModelApplyItem"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderModelChangeResult"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/providers/{provider_id}/models": {
       "parameters": [
         {
@@ -39741,6 +39956,164 @@
         "type": "string",
         "maxLength": 2048,
         "description": "OpenAI 相容 API 基底 URL 或 Manager MCP 完整 URL。使用 HTTPS，本機測試可用 loopback HTTP。禁止內嵌使用者資訊、查詢參數或 fragment。"
+      },
+      "ProviderModelChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_id",
+          "enabled"
+        ],
+        "properties": {
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProviderModelApplyItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_id",
+          "enabled",
+          "observed_version",
+          "idempotency_key"
+        ],
+        "properties": {
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "observed_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "ProviderModelImpact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_id",
+          "enabled",
+          "current_enabled",
+          "present",
+          "observed_version",
+          "impact_complete",
+          "can_apply",
+          "dependencies"
+        ],
+        "properties": {
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "current_enabled": {
+            "type": "boolean"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "observed_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "impact_complete": {
+            "type": "boolean"
+          },
+          "can_apply": {
+            "type": "boolean"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "assignment",
+                    "grant",
+                    "user",
+                    "rudy"
+                  ]
+                },
+                "workspace_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "project_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "agent_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "user_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ProviderModelChangeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_id",
+          "status",
+          "replayed"
+        ],
+        "properties": {
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "conflict",
+              "not_executed"
+            ]
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "preview_expired",
+              "version_conflict",
+              "impact_changed",
+              "idempotency_conflict",
+              "model_unavailable",
+              "not_found",
+              "forbidden"
+            ]
+          }
+        }
       },
       "ProviderModelID": {
         "type": "string",
