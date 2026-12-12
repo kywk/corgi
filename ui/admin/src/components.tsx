@@ -202,3 +202,6 @@ export function OneTimeToken({ title, token, onDismiss }: { title: string; token
     {feedback ? <p role="status">{feedback}</p> : null}
   </section>;
 }
+
+export { ChangeSummary, SortableList, Status, Stepper } from '@agent-gateway/ui';
+export type { Change, Step } from '@agent-gateway/ui';
