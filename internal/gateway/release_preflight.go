@@ -72,6 +72,7 @@ func (p *ReleasePreflight) projectHistory(full, lifecycle bool, scope Scope, lin
 
 type releaseAssignmentSettings struct {
 	ProviderModelRef
+	CompanyRevision           int64                      `json:"company_revision,omitempty"`
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
 	Customization             AgentCustomization         `json:"customization"`
 	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
@@ -200,6 +201,7 @@ func (s releaseSettings) json() json.RawMessage {
 	case s.assignment != nil:
 		a := s.assignment
 		raw, _ := json.Marshal(releaseAssignmentSettings{
+			CompanyRevision:  a.Agent.Revision,
 			ProviderModelRef: a.ProviderModelRef, AllowProjectCustomization: a.AllowProjectCustomization,
 			Customization: a.Customization, ResourceDelegation: a.ResourceDelegation,
 		})
