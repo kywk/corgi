@@ -109,6 +109,8 @@ Content-Type: application/json
 
 [可重跑的合成範例](../examples/workflow-pilot/README.md)
 
+B7b 使用獨立的 [I5 單線流程契約](linear-workflow-v1.md)，由專案下的 workflow-definitions 管理版本，宿主透過 /v1/linear-runs 依版執行。
+
 ## 節點與租約
 
 管理者先於 `POST /admin/nodes` 建立節點並交付專用 token。所有方法皆為 POST，路徑以 `/nodes/{node_id}` 開頭。

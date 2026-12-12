@@ -2,7 +2,7 @@
 
 ## T17 管理端
 
-P = `/v1/admin/workspaces/{workspace_id}/projects/{project_id}`，D = `P/workflow-definitions/{definition_id}`。沿用管理 session、具名人員與 Project 範圍。ID 依 v1 識別碼。無 query，成功均 200 JSON。
+P = `/v1/admin/workspaces/{workspace_id}/projects/{project_id}`，D = `P/workflow-definitions/{definition_id}`。沿用管理 session、具名人員與 Project 範圍。ID 依 v1 識別碼。無 query，成功均 200 JSON。清冊與試跑限已列入 EvaluationScopes 的專案，未開放時回 404。
 
 | 方法與路徑 | 動作 | body | 回應 |
 |---|---|---|---|
@@ -36,3 +36,10 @@ R = `/v1/linear-runs/{run_id}`，Project Key 與 X-Gateway-User-ID，限同範�
 | P/linear-runs/{run_id}/approval | 管理 session，workflow.approve，指定且非原使用者，`{"node_id":"check","task_id":"task-1","approval_version":1}` |
 
 Run 含 run_id、definition_id、version、status、node_id、steps 陣列。各派工紀錄含 node_id、task_id、status、reserved_requests，選填 attempt_id、result_ref、outcome。ready 可派，running 等待工作，waiting_approval 附 approval_version（前一工作 lease_version）、task_id，兩種等待均附 deadline（UTC）。結果不明 reconciliation_required 先對帳，禁止重派，結案後停止。終態 succeeded、failed、cancelled、expired。工作詳情與收據沿用 task_id，稽核 request_id 為 run_id。版本及執行證據隨專案保留，無單筆清除端點，本機測試以整庫重建清除。
+
+## 交易、證據與驗收
+
+- V8 的 gateway_linear_definitions 以 Workspace、Project、定義與版本為主鍵，0 為草稿。只新增正版本快照。gateway_linear_runs 以 run_id 為主鍵，範圍、使用者、Key lineage、啟動鍵合併唯一，另索引到期時間。gateway_linear_steps 以 run_id、node_id 為主鍵，task_id 唯一。
+- 派工在同一交易內核對當前清冊版本、模型與額度，記錄步驟上界並排入工作。清冊版號漂移時停止新派工，既有工作依受理快照處理。領件交易先預留專案額度才交付，模型呼叫沿用成本帳本。Group 取成員最大值，只在確認未送達時允許既有調度切換。硬預算依幣別檢查模型費用上界，任務成功費另計。
+- 輸入在首次派工或取消後從 run 清除。進行中與待對帳的工作保留內容，終態依既有清理窗口處理。以 GET /v1/tasks/{id} 回查工作，以 task_id、attempt_id 串接管理診斷、model_receipts 與 costs。對帳不改寫原收據。
+- [宿主範例與局部驗收](../examples/linear-workflow/README.md)

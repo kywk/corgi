@@ -160,6 +160,7 @@ func (g *Gateway) routes() {
 	g.taskRoutes()
 	g.route("GET /v1/tasks/{id}/result", gateConsumer, "", getVerifiedTaskResult)
 	g.workflowRoutes()
+	g.linearRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
 	g.mux.HandleFunc("GET /v1/admin/statistics", routeHandler(g.getAdminStatistics))
