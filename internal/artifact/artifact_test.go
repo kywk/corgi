@@ -134,6 +134,12 @@ func TestAT12RetentionAndLinks(t *testing.T) {
 }
 
 func TestAT11AT12Postgres(t *testing.T) {
+	for _, backend := range []string{"local", "s3"} {
+		t.Run(backend, func(t *testing.T) { checkDelivery(t, backend) })
+	}
+}
+
+func checkDelivery(t *testing.T, backend string) {
 	db, err := sql.Open("postgres", testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +180,10 @@ func TestAT11AT12Postgres(t *testing.T) {
 	     a2a_context_id,user_id,capability,tools,model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at)
 	     VALUES ('t','w','p','c','u','pub',1,'ctx','u','summary','{}',0,'','',1,'succeeded','msg','hash',now(),now());`)
 	s := fixture(t, db)
+	if backend == "s3" {
+		s.cfg.S3 = testBucket(t)
+		s.cfg.Backend = backend
+	}
 	timed, keep := Ref{"t", "timed"}, Ref{"t", "keep"}
 	prepare := func(r Ref, p Policy, ps []Part) *Prepared {
 		t.Helper()
@@ -261,7 +271,7 @@ func TestAT11AT12Postgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{a.parts[3].key, orphan.parts[0].key} {
-		if _, err := s.cfg.Local.Get(ctx, key); !errors.Is(err, os.ErrNotExist) {
+		if _, err := s.backend(backend).Get(ctx, key); err == nil || backend == "local" && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("object not deleted")
 		}
 	}
