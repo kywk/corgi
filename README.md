@@ -3,7 +3,7 @@
 Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
 
 - [上游登錄、分配與雙人覆核發布](docs/guides/agent-publication.md) · [下游 OAuth、Key、HTTP+JSON 與 MCP](docs/guides/consumer-integration.md)
-- [架構與任務流程](docs/requirements/agent-gateway/architecture.md) · [驗收矩陣](docs/requirements/agent-gateway/acceptance.md) · [整合入口](integration/README.md)
+- [架構與任務流程](docs/requirements/agent-gateway/architecture.md) · [驗收矩陣](docs/requirements/agent-gateway/acceptance.md) · [驗收紀錄](docs/requirements/agent-gateway/verification.md) · [整合入口](integration/README.md)
 
 新版企業工作台開發入口：[產品](PRODUCT.md) · [規格與既有功能對接](SPEC.md) · [設計](DESIGN.md) · [分工與驗收](docs/requirements/project-workbench/tasks.md)。
 

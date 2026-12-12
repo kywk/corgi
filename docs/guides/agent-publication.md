@@ -51,7 +51,7 @@ export GATEWAY_REMOTE_TARGETS='{"https://upstream.example.invalid/agents/summary
 jq --slurpfile c contract.json '.remote | {expected_revision:.discovered_revision,digest:.candidate.digest,reason:"已核對端點、合成結果及保存期限",contract:$c[0]}' detail.json
 ```
 
-4. 具 Workspace `provider.grant.write` 者以 `PUT W/agent-grants/summary-remote` 送 `{"enabled":true,"expected_revision":0,"reason":"開放摘要測試"}`。保存回應的 grant `revision` 供下次異動使用。
+4. 具 Workspace `provider.grant.write` 者先用 `GET W/agent-grants/summary-remote` 讀取 `revision`。以下為首次授予，修改時須帶入剛讀取的版號。以 `PUT W/agent-grants/summary-remote` 送 `{"enabled":true,"expected_revision":0,"reason":"開放摘要測試"}`。保存回應的 grant `revision` 供下次異動使用。
 5. 具 `platform.policy.write` 者以 `PUT P/agents/summary-remote` 送 `{"remote_revision":1}`，將 1 換成實際核准版。不得混入模型或本機資源。同步與核准都不會更新既有分配或發布。[遠端管理契約](../../contracts/remote-agents.md)
 
 ## 路徑二　受管 Agent

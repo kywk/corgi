@@ -69,7 +69,7 @@ Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 
 
 1. runtime 與 worker-mcp 共用 [MCP SDK 轉接器](../internal/connector/mcp/client.go)，以 `2026-07-28` Streamable HTTP 探索，依任務快照選取本機綁定。SDK 處理協議協商、JSON／SSE、標頭與工作階段。探索最多 32 頁、10 秒，每次 HTTP 回應上限 1 MiB。
 2. 執行設定缺少有效摘要時，Worker 拒絕啟動。探索時若工具缺少、重複、定義摘要不符或輸入 Schema 並非物件，探索失敗。成功後只揭露選定的工具。轉接器依 Schema 驗證呼叫參數，無效時不消費 grant。
-3. Worker 用租約、call ID、工具 ID 和參數申請 grant。轉接器以 Project Key 和已核對的 `X-Gateway-User-ID` 呼叫 `POST /v1/tool-grants/{id}/consume`，本文為 `{"arguments":{...},"binding_sha256":"<核准摘要>"}`。參數正規化保留數字精度。只有未登錄 MCP 綁定的 callback 工具可省略摘要。
+3. Worker 用租約、call ID、工具 ID 和參數申請 grant。轉接器以與任務主體及 Key 譜系相符的 Project Key 作為 Bearer 憑證呼叫 `POST /v1/tool-grants/{id}/consume`，本文為 `{"arguments":{...},"binding_sha256":"<核准摘要>"}`。參數正規化保留數字精度。只有未登錄 MCP 綁定的 callback 工具可省略摘要。
 4. Gateway 重驗範圍、Key 系譜、租約、政策、工具與參數摘要，鎖定綁定與 Workspace 授權並原子地消費一次。未核准、摘要不符或撤銷回 403，跨 Project 回 404，重放已消費的有效 grant 回 409。成功回 200 ToolGrant，回執可經 attempt 關聯任務。
 5. 轉接器核對全部 grant 欄位及期限後才以相同參數送出一次 `tools/call`，上限 30 秒。僅接受成功完成的結果，有輸出 Schema 時驗證 `structuredContent`。需要補件、工具錯誤、傳輸失敗或結果不明皆不自動重送。領域伺服器可用 `grant_id` 作為副作用操作的冪等鍵。
 

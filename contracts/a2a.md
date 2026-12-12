@@ -41,6 +41,8 @@ Accept: application/a2a+json
 
 ## 消費端 MCP
 
+對 MCP 2026-07-28 的 `tools/call`，未知工具回 HTTP 400 與 JSON-RPC 錯誤碼 `-32602`。用戶端應讀取錯誤本文，避免將參數錯誤當成暫時性斷線重試。可用[三語用戶端](../integration/agent-gateway/interop/README.md)核對。
+
 工具宿主連至共用的 `/mcp`（Streamable HTTP）。以 `tools/list` 取得當前 Project 可用的工具及核准的 `inputSchema`、`outputSchema`。以 `tools/call` 傳入工具名與業務參數，呼叫時重驗權限。直接讀取 `content` 或 `structuredContent`，檢查工具錯誤。只有協商支援 Tasks 擴充才使用非同步任務。消費端憑證不得轉送上游，也不能取代 Worker 憑證。
 
 [協議範例與推播授權](../docs/requirements/agent-gateway/interfaces.md) · [調度與費用](workbench-dispatch-v1.md) · [A2A 1.0 規格](https://a2a-protocol.org/v1.0.0/specification/)

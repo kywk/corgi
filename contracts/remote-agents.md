@@ -33,6 +33,8 @@
 
 ## 同步、覆核與分配
 
+Gateway 啟動時及每分鐘檢查已啟用、在本機信任設定內的遠端 Agent。以 10 分鐘為自動重查間隔，透過共用資料庫中的探測紀錄協調多實例。連線失敗時仍遵守間隔。手動同步可立即重查。兩種探測共用健康檢查與差異判定，均不自動核准版本。
+
 下表以 B 代表 `/company-agents/{agent_id}`，W 代表 `/workspaces/{workspace_id}`，P 代表 `W/projects/{project_id}`。
 
 | 請求 | 主體與結果 |
@@ -41,6 +43,7 @@
 | PATCH B | `{"enabled":true}` 只切換啟用狀態。連線與成本設定於登錄時固定。 |
 | POST B/sync | 空主體或 `{}`。此版在請求內完成探索，回 202 與 sync_id、sync_status。成功另回 discovered_revision。失敗記錄 unhealthy、failed，保留上次成功時間及既有候選與核准版。 |
 | POST B/approve | `{"expected_revision":1,"digest":"<候選 SHA-256>" ,"reason":"已核對介面與輸出結構","contract":{…}}`。contract 必填，依[發布契約](project-workbench-publication.md)填入，能力須相符，逾時與串流不得超出遠端設定。須由登錄者及該次同步者以外的具名管理者送出。只接受最近成功且健康的候選。回 200 與 approved_revision、approved_by。 |
+| GET W/agent-grants/{agent_id} | 以 Workspace 的 `provider.grant.write` 查詢。回傳 workspace_id、agent_id、enabled、revision。已登錄但尚未授予的遠端 Agent 回 200、false 與版號 0。 |
 | PUT W/agent-grants/{agent_id} | `{"enabled":true,"expected_revision":0,"reason":"核准使用"}`。首次填 0，後續填上次回傳的 revision。撤權送 false，保留既有分配並阻擋重新分配。 |
 | PUT P/agents/{agent_id} | `{"remote_revision":1}`。須有有效授權、Project 政策允許該能力、目錄啟用且健康相容，並固定目前核准版。不得混填本機設定。 |
 | GET P/agents、GET P/agents/{agent_id} | 回傳分配版號、remote_revision、grant_enabled 與目錄摘要，不揭露名片與連線資訊。 |

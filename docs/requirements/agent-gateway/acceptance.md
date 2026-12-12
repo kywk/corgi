@@ -1,6 +1,6 @@
 # Agent Gateway 驗收矩陣
 
-依[需求規格](spec.md)驗收。本文是待執行的計畫，未記錄通過結果。每批須跑該批案例及受影響的前批案例，B6 彙整全矩陣。缺入口、未命中測試、略過或環境不足都不能算通過。
+依[需求規格](spec.md)驗收。本文定義放行條件，執行結果見[整合驗收紀錄](verification.md)。每批須跑該批案例及受影響的前批案例，B6 彙整全矩陣。缺入口、未命中測試、略過或環境不足都不能算通過。
 
 ## 執行入口
 
@@ -20,9 +20,9 @@
 
 PostgreSQL 與整合測試依[現有說明](../../../integration/README.md)設定 `GATEWAY_TEST_DATABASE_URL` 及可建立測試庫的帳號，從 Flyway 範本複製測試庫。僅使用隔離環境與合成資料。現有入口如隨契約淘汰，當批更新此表。
 
-### 待新增入口
+### 分批入口
 
-B0 由文件審查完成。B1 起規劃在 `integration/agent-gateway/` 新增 `run.sh` 與 README，從根目錄以 `./integration/agent-gateway/run.sh B1` 執行，最後一個參數可換成 B2～B6。這些指令目前尚未提供。各批加入對應案例、環境檢查與證據輸出。必驗案例未執行或失敗時，入口回傳非零退出碼。
+B0 對照[清冊](inventory.md)。B1～B6 依[批次入口](../../../integration/agent-gateway/README.md)設定隔離資源，在根目錄執行 `./integration/agent-gateway/run.sh B1`，將參數換成所需批次。B6 先對獨立參考服務執行固定用戶端，再由隔離 Gateway 依序發布三種上游。UI 建置後另以安裝 Chromium、WebKit 的 Python 執行 `ui/.venv/bin/python ui/scripts/agent_gateway.py`。
 
 共用資料含兩個 Workspace、同 Workspace 的兩個 Project、跨 Project 同顯示名稱但不同發布別名的目標、同 Project 的兩名使用者與兩個服務身分。建立受管 Agent、相容與不相容的遠端 Agent、混合 Group、可記錄呼叫次數的測試上游。並行案例使用兩個 Gateway 共用 PostgreSQL，分別記錄實際委派、工具副作用、事件與結算次數。
 
