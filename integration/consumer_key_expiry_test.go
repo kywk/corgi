@@ -77,11 +77,31 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	other, _ := expiryFixtureKey(t, h, "Unrelated consumer Key", nil)
 	wantError(t, other, 404, "not_found", "GET", "/v1/tasks/"+id, nil)
 
-	revoking, key := expiryFixtureKey(t, h, "Revoking fixture Key", nil)
+	deadline := time.Now().Add(6 * 24 * time.Hour)
+	revoking, key := expiryFixtureKey(t, h, "Revoking fixture Key", &deadline)
+	checkInbox := func(want bool) {
+		t.Helper()
+		page := readJSON[struct {
+			Items []struct {
+				ID     string `json:"source_id"`
+				Reason string `json:"reason_code"`
+			}
+		}](t, h.admin.want(t, 200, "GET", "/v1/admin/operations/inbox?kind=key&workspace_id="+workspace+"&project_id="+expiryProject, nil))
+		found := false
+		for _, item := range page.Items {
+			if item.ID == key.ID {
+				expect(t, "expiry milestone", item.Reason, "key_expiring_7d")
+				found = true
+			}
+		}
+		expect(t, "expiring Key in inbox", found, want)
+	}
+	checkInbox(true)
 	p.consumer = revoking
 	id = p.submit(t, "task-before-revoke", expiryAgent)
 	work = claimFixtureTask(t, worker, expiryNode, id)
 	h.admin.want(t, 204, "DELETE", expiryProjectPath+"/keys/"+key.ID, nil)
+	checkInbox(false)
 	stopped := readTask(id)
 	expect(t, "task status at Key revocation", stopped.Status, "cancelling")
 	expect(t, "task reason at Key revocation", stopped.Reason, "policy_revoked")

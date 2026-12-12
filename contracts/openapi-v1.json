@@ -6761,6 +6761,100 @@
         }
       }
     },
+    "/v1/admin/operations/inbox": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "任務與稽核管理"
+        ],
+        "summary": "依有效授權查詢維運待辦",
+        "operationId": "getOperationsInbox",
+        "description": "依來源驗權、去重後計數。全域 Provider 只在未指定範圍時查詢。from、before 僅限制正式任務建立時間，須成對指定，預設前七個完整 UTC 日，最多 90 日。游標綁定身分、指派、條件與快照，五分鐘內有效，變更或失效時回 400，從首頁重查。",
+        "security": [
+          {}
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "$ref": "#/components/schemas/OperationsInboxKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "description": "沿用篩選並原樣帶入上一頁的 next_cursor。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已授權來源及當頁待辦。unknown 無總數，全部 unknown 時無法判定。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationsInbox"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/release-inbox": {
       "parameters": [
         {
@@ -34249,6 +34343,124 @@
           },
           "project_id": {
             "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "OperationsInboxKind": {
+        "type": "string",
+        "enum": [
+          "provider",
+          "task",
+          "budget",
+          "review",
+          "key"
+        ]
+      },
+      "OperationsInbox": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "as_of",
+          "sources",
+          "items"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "status",
+                "last_success_at"
+              ],
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/OperationsInboxKind"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "unknown"
+                  ]
+                },
+                "last_success_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "scope",
+                "source_id",
+                "event_version",
+                "severity",
+                "occurred_at",
+                "reason_code",
+                "object_key"
+              ],
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/OperationsInboxKind"
+                },
+                "scope": {
+                  "$ref": "#/components/schemas/Scope"
+                },
+                "source_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "event_version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "critical",
+                    "action",
+                    "warning",
+                    "history"
+                  ]
+                },
+                "occurred_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "reason_code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "object_key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },
