@@ -150,7 +150,10 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	opts.queuedReason = slices.Contains(adminQueueReasons, opts.reasonCode)
 	if !opts.queuedReason {
 		switch opts.reasonCode {
-		case "", "cancelled", "policy_revoked", "lease_expired", "execution_failed", "input_required", "auth_required", "rejected":
+		case "", "cancelled", "policy_revoked", "lease_expired", "execution_failed", "input_required", "auth_required", "rejected",
+			"cancel_pending", "remote_unknown", "remote_usage_unknown", "remote_failover", "remote_route_unavailable",
+			"remote_denied", "remote_price_changed", "remote_budget_exhausted", "remote_budget_unavailable",
+			"remote_resume_invalid", "remote_message_invalid", "not_delivered", "rejected_before_start":
 		default:
 			return opts, invalid("Invalid task reason_code")
 		}
@@ -175,9 +178,26 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	return opts, nil
 }
 
+// Remote invocations have no workbench dispatch. Resolve the submitted target
+// from the pinned revision even after the selected member changes.
+const adminTargetID = `COALESCE(pub.group_id,pub.agent_id,` + taskTargetID + `)`
+const adminTargetType = `CASE WHEN pub.group_id IS NOT NULL THEN 'group'
+ WHEN pub.agent_id IS NOT NULL THEN 'agent' ELSE ` + taskTargetType + ` END`
+
+// A pending cancellation does not change the execution state. A missing final
+// receipt can be reconciled without rewriting the terminal task.
+const adminTaskReason = `CASE
+	WHEN (t.cancel_requested_at IS NOT NULL OR t.status='cancelling')
+		AND t.status NOT IN ('succeeded','failed','cancelled','rejected') THEN 'cancel_pending'
+	WHEN ra.reconciliation_state='pending' AND ra.delivery_state='delivered'
+		AND t.status IN ('succeeded','failed','cancelled','rejected') AND ra.usage_count IS NULL THEN 'remote_usage_unknown'
+	WHEN t.reason_code='' AND t.status='waiting_input' THEN 'input_required'
+	WHEN t.reason_code='' AND t.status='waiting_auth' THEN 'auth_required'
+	ELSE t.reason_code END`
+
 // Pull only the public Task fields and the data needed to explain a queued task.
 const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
-	t.policy_version,t.created_at,t.updated_at,t.reason_code,CASE WHEN a.kind='managed' THEN a.id END AS attempt_id,a.node_id,a.lease_version,a.expires_at,
+	t.policy_version,t.created_at,t.updated_at,` + adminTaskReason + ` AS reason_code,CASE WHEN a.kind='managed' THEN a.id END AS attempt_id,a.node_id,a.lease_version,a.expires_at,
 	COALESCE(t.model_id,''),` + managedQueue + `,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
@@ -185,10 +205,14 @@ const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
 	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_provider_id,a.worker_model,
 	CASE WHEN t.agent_snapshot->>'model_route'='external' THEN jsonb_build_object(
-		'model_route','external','provider_id',t.agent_snapshot->>'provider_id','model_id',t.agent_snapshot->>'model_id') END` + taskOperationsColumns + `
+		'model_route','external','provider_id',t.agent_snapshot->>'provider_id','model_id',t.agent_snapshot->>'model_id') END` + taskOperationsColumns + `,
+	pub.group_id,pub.agent_id AS published_agent_id
 	FROM gateway_tasks t
+	LEFT JOIN gateway_publication_revisions pub ON (pub.workspace_id,pub.project_id,pub.publication_id,pub.revision)
+		=(t.workspace_id,t.project_id,t.publication_id,t.publication_revision)
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
-	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins
+	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id
+	LEFT JOIN gateway_remote_attempts ra ON ra.attempt_id=a.remote_id` + taskOperationsJoins
 
 func (op *operation) adminTaskSelect() string {
 	return adminTaskBaseSelect + operationsDispatchJoins
@@ -201,19 +225,24 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var expiry, dispatchedAt *time.Time
 	var resources, policy, loadReceipt, externalSnapshot []byte
 	var worker AttemptWorker
-	var targetType, targetID *string
+	var targetType, targetID, group, agent *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
 		&t.ModelID, &t.managedQueued, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
 		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerProviderID, &worker.WorkerModel, &externalSnapshot,
 		&t.workbench, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
-		&t.WorkflowRunID, &t.WorkflowStep)
+		&t.WorkflowRunID, &t.WorkflowStep, &group, &agent)
 	if err != nil {
 		return t, missing(err)
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
-	if targetType != nil && targetID != nil {
+	switch {
+	case group != nil:
+		t.Target = &operationsTarget{Type: "group", ID: *group}
+	case agent != nil:
+		t.Target = &operationsTarget{Type: "agent", ID: *agent}
+	case targetType != nil && targetID != nil:
 		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}
 	}
 	if attemptID != nil {
@@ -279,7 +308,17 @@ func getAdminTask(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	view, err := make(adminTaskViews).taskView(op, t)
-	return respond(200, view), err
+	if err != nil {
+		return reply{}, err
+	}
+	trace, err := op.taskTrace(view)
+	if err != nil {
+		return reply{}, err
+	}
+	return respond(200, struct {
+		adminTask
+		Trace json.RawMessage `json:"trace"`
+	}{view, trace}), nil
 }
 
 func (op *operation) readAdminTask(query url.Values) (adminTaskRow, error) {
@@ -406,16 +445,16 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
 	filtered := op.adminTaskSelect() + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
 		AND ($6='' OR t.workspace_id=$6)
-		AND ($7='' OR (t.status='queued' AND $8) OR (NOT (` + managedQueue + `) AND t.reason_code=$7))
+		AND ($7='' OR (t.status='queued' AND $8) OR (NOT (` + managedQueue + `) AND (` + adminTaskReason + `)=$7))
 		AND ($3='' OR ($4 AND t.status='queued')
 			OR strpos(lower(t.id COLLATE "C"), $3)>0
 			OR strpos(lower(t.capability COLLATE "C"), $3)>0
 			OR strpos(lower(t.workspace_id COLLATE "C"), $3)>0
 			OR strpos(lower(t.project_id COLLATE "C"), $3)>0
-			OR strpos(lower((` + taskTargetID + `) COLLATE "C"), $3)>0
+			OR strpos(lower((` + adminTargetID + `) COLLATE "C"), $3)>0
 			OR strpos(lower((` + taskEffectiveAgent + `) COLLATE "C"), $3)>0
 			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
-			OR (NOT (` + managedQueue + `) AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
+			OR (NOT (` + managedQueue + `) AND strpos(lower((` + adminTaskReason + `) COLLATE "C"), $3)>0))`
 	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID,
 		opts.reasonCode, opts.queuedReason}
 	var cursorFilter string
@@ -426,7 +465,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	}
 	filtered += " AND " + op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	for _, f := range []struct{ expr, value string }{
-		{taskTargetType, opts.targetType}, {taskTargetID, opts.targetID},
+		{adminTargetType, opts.targetType}, {adminTargetID, opts.targetID},
 		{taskExecutionKind, opts.executionKind}, {taskEffectiveAgent, opts.effectiveAgentID}, {"da.provider_id", opts.providerID},
 	} {
 		if f.value != "" {
@@ -436,7 +475,11 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	}
 	if opts.agentID != nil {
 		args = append(args, *opts.agentID)
-		filtered += fmt.Sprintf(" AND "+taskOriginalAgent+"=$%d", len(args))
+		filtered += fmt.Sprintf(` AND COALESCE((
+			SELECT r.agent_id FROM gateway_attempts first_attempt
+			JOIN gateway_remote_attempts r ON r.attempt_id=first_attempt.remote_id
+			WHERE first_attempt.task_id=t.id AND first_attempt.attempt_no=1
+		),`+taskOriginalAgent+`)=$%d`, len(args))
 	}
 	if opts.from != nil {
 		args = append(args, *opts.from)
