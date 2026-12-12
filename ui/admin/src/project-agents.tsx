@@ -9,7 +9,8 @@ import { useAccessRecovery } from './enterprise/scoped-client';
 import { WorkspaceAssignmentForm } from './assignment-form';
 import { CompanyAgentRuntimeSettings, CompanyAgentStatus } from './company-agents';
 import { AdminForm, Panel, ReadFeedback, useAdminRead } from './components';
-import { agentTaskHistoryHref, useRoute } from './routes';
+import { RemoteCatalogPanel, RemoteDetail, RemoteAssignment, RemoteWorkspaceGrant } from './remote-agent';
+import { agentTaskHistoryHref, projectHref, useRoute } from './routes';
 import type { AdminRoute } from './routes';
 import { workbenchAction } from './workbench-auth';
 
@@ -41,21 +42,37 @@ export function WorkspaceAgentSection({ client, enterprise, session, route, scop
   const { workspace_id: workspace, project_id: project } = scope;
   const list = useCallback((signal: AbortSignal) => (enterprise?.workspaceAgents ?? client.workspaceAgents)(workspace, project, signal),
     [enterprise, client, workspace, project]);
-  const assignments = useAdminRead(list, undefined, checkAssignment);
+  const [revision, reload] = useState(0);
+  const selected = route.query.get('agent_id');
+  const inspectSelection = Boolean(selected && canCustomize);
+  const assignments = useAdminRead(list, undefined, checkAssignment || inspectSelection);
+  const remote = assignments.data?.find(item => item.agent_id === selected && item.agent.kind === 'remote');
+  const manageRemote = platformAdmin && session.actor.kind === 'human';
   const denied = useAccessRecovery(assignments.failure, onAccessLost);
-  const agent = route.query.get('agent_id') || assignments.data?.[0]?.agent_id;
+  const agent = selected || assignments.data?.find(item => item.agent.kind !== 'remote')?.agent_id;
   const inspect = useCallback((signal: AbortSignal) => releaseTargetEnabled(
     enterprise!.governance!, { agent_id: agent!, workspace_id: workspace, project_id: project }, signal), [enterprise, agent, workspace, project]);
-  const mode = useAdminRead(inspect, undefined, Boolean(checkAssignment && agent));
+  const mode = useAdminRead(inspect, undefined, Boolean(checkAssignment && agent && assignments.data && !remote));
   if (denied && onAccessLost) return null;
-  if (checkAssignment && !assignments.data) return <ReadFeedback resource={assignments} label="Agent 分配" />;
+  if ((checkAssignment || inspectSelection) && !assignments.data) return <ReadFeedback resource={assignments} label="Agent 分配" />;
+  if (remote) return <Panel title={remote.agent.name} actions={<a href={projectHref(scope, 'agents')}>返回 Agent 分配</a>}>
+    <RemoteAssignment assignment={remote} />
+    {manageRemote ? <RemoteDetail key={JSON.stringify([workspace, project, selected])} id={remote.agent_id}
+      client={client} session={session} scope={scope} onChanged={assignments.reload} /> : null}
+  </Panel>;
   if (checkAssignment && agent && mode.data === undefined) return <ReadFeedback resource={mode} label="分配發布治理設定" />;
   const governed = checkAssignment ? (agent ? mode.data !== false : platformAdmin) : projectMode !== false;
-  return governed && enterprise?.governance && enterprise.workspaceAgents
-    ? <GovernedAssignments resources={enterprise} project={project} workspace={workspace} session={session}
+  return <>
+    {manageRemote && !selected ? <RemoteCatalogPanel key={JSON.stringify([workspace, project])}
+      client={client} scope={scope} session={session} onChanged={() => reload(value => value + 1)} /> : null}
+    {!manageRemote && !selected ? <RemoteWorkspaceGrant key={workspace} client={client} session={session}
+      workspace={workspace} onChanged={() => reload(value => value + 1)} /> : null}
+    {governed && enterprise?.governance && enterprise.workspaceAgents
+    ? <GovernedAssignments key={revision} resources={enterprise} project={project} workspace={workspace} session={session}
       canCustomize={canCustomize} onAccessLost={onAccessLost} />
-    : <WorkspaceAssignments client={client} scope={scope} platformAdmin={platformAdmin}
-      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} canCustomize={canCustomize} onAccessLost={onAccessLost} />;
+    : <WorkspaceAssignments key={revision} client={client} scope={scope} platformAdmin={platformAdmin}
+      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} canCustomize={canCustomize} onAccessLost={onAccessLost} />}
+  </>;
 }
 
 type AssignmentEditor = { kind: 'assign' } | { kind: 'delegation' | 'customize' | 'revoke'; assignment: WorkspaceAgentAssignment };
@@ -124,7 +141,14 @@ function WorkspaceAssignments({ client, scope, platformAdmin, showTaskHistory, o
     </div> : null}
     {resource.data?.length ? <DataTable caption="Workspace 已分配的 Agent" className="admin-assignment-table">
       <thead><tr><th scope="col">Agent</th><th scope="col">Provider／Model 與版本</th><th scope="col">目錄狀態</th><th scope="col">專案自訂</th><th scope="col">操作</th></tr></thead>
-      <tbody>{resource.data.map(assignment => <tr key={assignment.agent_id}>
+      <tbody>{resource.data.map(assignment => assignment.agent.kind === 'remote' ? <tr key={assignment.agent_id}>
+        <th scope="row"><a href={projectHref(scope, 'agents', { agent_id: assignment.agent_id })}>{assignment.agent.name}</a></th>
+        <td><RemoteAssignment assignment={assignment} /></td>
+        <td><CompanyAgentStatus enabled={assignment.agent.enabled} /></td>
+        <td>不適用</td>
+        <td>{platformAdmin ? <Button compact variant="danger-outline" disabled={locked}
+          onClick={() => open({ kind: 'revoke', assignment })}>撤銷分配</Button> : null}</td>
+      </tr> : <tr key={assignment.agent_id}>
         <th scope="row">{assignment.agent.name}<code className="admin-subline">{assignment.agent_id}</code></th>
         <td><code>{assignment.provider_id}／{assignment.model_id}</code>
           <span className="admin-subline">公司 {version(assignment.agent.revision)} · 分配 {version(assignment.revision)}</span>
@@ -163,10 +187,10 @@ function AssignAgentForm({ client, workspace, project, assignments, onSave, onCa
   const catalog = useAdminRead(client.companyAgents);
   const [selected, setSelected] = useState('');
   const assigned = new Set(assignments.map(assignment => assignment.agent_id));
-  const candidates = catalog.data?.filter(agent => !assigned.has(agent.id));
+  const candidates = catalog.data?.filter(agent => agent.kind !== 'remote' && !assigned.has(agent.id));
   if (catalog.error || !candidates?.length) return <div className="ag-stack">
     <ReadFeedback resource={catalog} label="公司 Agent 目錄" />
-    {candidates && !catalog.error ? <p>{catalog.data?.length ? '這個 Workspace 已分配目錄中的所有 Agent。' : '請先在目錄新增公司 Agent。'}</p> : null}
+    {candidates && !catalog.error ? <p>{catalog.data?.length ? '沒有可新增的受管 Agent。遠端 Agent 請由遠端目錄分配。' : '請先在目錄新增公司 Agent。'}</p> : null}
     <div className="ag-actions"><Button onClick={onCancel}>取消</Button><a href="#company-agents">前往公司 Agent 目錄</a></div>
   </div>;
 

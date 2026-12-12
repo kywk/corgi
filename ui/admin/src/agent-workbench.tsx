@@ -3,12 +3,12 @@ import type { ReactNode } from 'react';
 import { DetailHeader } from './workbench-shell';
 import { StatusBadge } from '@agent-gateway/ui';
 import type { AdminScope, CompanyAgent } from './api';
-import { agentSelectionHref } from './routes';
+import { adminHref, agentSelectionHref } from './routes';
 
-export function AgentSelectionLink({ id, selectedId, workspace, children }: {
-  id: string; selectedId?: string; workspace?: Required<AdminScope>; children: ReactNode;
+export function AgentSelectionLink({ id, selectedId, workspace, remote, children }: {
+  id: string; selectedId?: string; remote?: boolean; workspace?: Required<AdminScope>; children: ReactNode;
 }) {
-  return <a className="admin-row-link" href={agentSelectionHref(id, workspace)} data-agent-id={id}
+  return <a className="admin-row-link" href={!remote ? agentSelectionHref(id, workspace) : adminHref('company-agents', { query: { agent_id: id } })} data-agent-id={id}
     aria-current={id === selectedId ? 'true' : undefined}>{children}</a>;
 }
 
