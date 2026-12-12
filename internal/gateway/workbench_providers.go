@@ -85,6 +85,8 @@ func (g *Gateway) workbenchProviderRoutes() {
 	g.route("GET /v1/admin/providers/{provider_id}/models", workbenchProviderRead, "", listWorkbenchProviderModels)
 	g.route("PUT /v1/admin/providers/{provider_id}/models/{model_id}", workbenchProviderSettingsWrite, "provider.model.write", putWorkbenchProviderModel)
 	g.route("PUT /v1/admin/providers/{provider_id}/models/{model_id}/prices", workbenchModelPriceWrite, "model.price", createModelPrice)
+	g.route("POST /v1/admin/providers/{provider_id}/model-changes/preview", workbenchProviderRead, "", previewProviderModelChanges)
+	g.mux.HandleFunc("POST /v1/admin/providers/{provider_id}/model-changes/apply", routeHandler(g.applyProviderModelChanges))
 	g.mux.HandleFunc("POST /v1/admin/providers/{provider_id}/sync", routeHandler(g.syncWorkbenchProvider))
 	g.route("GET /v1/admin/workspaces/{workspace_id}/provider-grants", workbenchProviderGrantWrite, "", listWorkbenchProviderGrants)
 	g.route("PUT /v1/admin/workspaces/{workspace_id}/provider-grants/{provider_id}", workbenchProviderGrantWrite, "provider.grant.write", putWorkbenchProviderGrant)
@@ -103,7 +105,9 @@ const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,
 		WHERE a.provider_id=p.id AND (a.available_until IS NULL OR a.available_until>$1)),
 	p.connection_mode,
 	CASE WHEN p.connection_mode='outbound' AND p.available_until>$1 AND EXISTS (SELECT 1 FROM gateway_model_provider_sessions s
-		WHERE s.provider_id=p.id AND s.closed_at IS NULL) THEN 'connected' ELSE 'disconnected' END,
+		JOIN gateway_provider_credentials c ON c.credential_id=s.credential_id
+		WHERE s.provider_id=p.id AND s.closed_at IS NULL AND s.last_seen_at>=$2
+		AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>$1)) THEN 'connected' ELSE 'disconnected' END,
 	p.session_transport,p.last_seen_at,p.session_epoch`
 
 func scanWorkbenchProvider(row scanner) (workbenchProvider, error) {
@@ -123,14 +127,14 @@ func (op *operation) workbenchProvider(id string) (workbenchProvider, error) {
 	if !validID(id) {
 		return workbenchProvider{}, errNotFound
 	}
-	return scanWorkbenchProvider(op.row(`SELECT `+workbenchProviderFields+` FROM gateway_providers p WHERE id=$2`, op.now, id))
+	return scanWorkbenchProvider(op.row(`SELECT `+workbenchProviderFields+` FROM gateway_providers p WHERE id=$3`, op.now, op.now.Add(-op.gateway.leaseTTL), id))
 }
 
 func listWorkbenchProviders(op *operation) (reply, error) {
 	if err := op.authorizeProviderAction(providerRead, ""); err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT `+workbenchProviderFields+` FROM gateway_providers p ORDER BY id`, op.now)
+	rows, err := op.rows(`SELECT `+workbenchProviderFields+` FROM gateway_providers p ORDER BY id`, op.now, op.now.Add(-op.gateway.leaseTTL))
 	if err != nil {
 		return reply{}, err
 	}
@@ -213,6 +217,7 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 			VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, body.Kind, body.Name, endpoint, *body.Enabled, storedCredential, mode)
 	} else {
 		_, err = op.exec(`UPDATE gateway_providers SET name=$2,endpoint=$3,enabled=$4,credential=$5,version=version+1,
+			manager_revision=CASE WHEN endpoint<>$3 THEN NULL ELSE manager_revision END,
 			max_workers=CASE WHEN $6 THEN NULL ELSE max_workers END,busy_workers=CASE WHEN $6 THEN NULL ELSE busy_workers END,
 			catalog_verified=catalog_verified AND NOT $6,
 			sync_status=CASE WHEN $6 THEN 'pending' ELSE sync_status END,

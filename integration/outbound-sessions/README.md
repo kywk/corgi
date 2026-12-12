@@ -18,7 +18,7 @@
 | `netfault.sh [-s 情境]` | 中斷 45／70 秒、Proxy 拒絕升級、Proxy 60 秒讀取逾時、Gateway 滾動重啟。每個情境一行 JSON：租約狀態、傳輸切換序列、重連秒數、重複執行檢查。 | SA3、SA4、SA12 |
 | `refclient.sh` | 以 `cmd/node` 為參考客戶端：同一身分兩個程序（舊者收到 `session_superseded` 並停止）、他人 token 開 session 回 `404`。節點用 `gateway` 路由（`cmd/node` 不支援 `external`，external 由 `worker-mcp` 負責）。 | SA5 |
 | `load.sh [-n 2000] [-d 30m] [-r 2]` | 單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session，同時以基準流量送件；取樣 RSS、goroutine、資料庫連線數與 session 數，輸出 p95 通知延遲。結束後自動執行 SA13 掃描。 | 負載列 |
-| `provider.sh [-c 案例[,案例…]] [-w WS_PYTHON]` | 啟動假上游及主動連出的推論 Provider，驗證清冊、收據、容量、連線中斷及推論期限。`sa9_nows` 用未安裝 websockets 的 Python，其餘案例需要已安裝 websockets 的 Python。 | SA1、SA9–SA11 |
+| `provider.sh [-c 案例[,案例…]] [-w WS_PYTHON]` | 啟動假上游及主動連出的推論 Provider，驗證清冊、批次停用與重送、重連保留停用、收據、容量、連線中斷及推論期限。`sa9_nows` 用未安裝 websockets 的 Python，其餘案例需要已安裝 websockets 的 Python。 | SA1、SA9–SA11 |
 
 ```sh
 ./integration/outbound-sessions/multi-instance.sh

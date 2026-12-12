@@ -32,6 +32,8 @@ python3 examples/stem-demo/site/server.py
 3. 以 `PUT /v1/admin/workspaces/{workspace_id}/provider-grants/{provider_id}` 提交 `{"enabled":true}`，將 Provider 授權給教室所在的 Workspace。
 4. 將 `node.json` 的 `kind` 設為 `manager`、`model_route` 設為 `external`，新增 `"model_provider": {"provider_id":"example-classroom-provider","token_env":"STEM_PROVIDER_TOKEN"}`，並換成步驟 1 的 Provider ID。啟動 `worker-mcp serve -config node.json`，確認管理台的 Provider 已連線，再將公司 Agent 綁定到這組 Provider 的清冊模型並發布。[Manager 設定範本](../../plugins/worker/skills/corgi-worker/assets/node.manager.example.json)
 
+outbound 清冊由服務宣告，不呼叫 `/sync`。若模型曾停用，重連仍會保留停用決定。由具名管理者依[模型批次啟停](../../contracts/workbench-providers-v1.md#模型批次啟停i2)預檢影響、確認後套用，再讀回 Workspace 可選模型。
+
 每個已綁定的 `worker_pools[]` 使用相同的 `provider_id`，群組的 `model` 要對應公司 Agent 的 `model_id` 及宿主實際使用的作答模型。在 `worker_pools[].host.command` 填入下列 argv，換上實際的模型和允許的 Project、Workspace 與 Agent。可以重複 `--agent-id`。
 
 ~~~json

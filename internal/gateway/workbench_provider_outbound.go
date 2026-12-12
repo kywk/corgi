@@ -407,7 +407,9 @@ func (g *Gateway) openProviderSession(r *http.Request) (reply, error) {
 		if err := decode(r, &body, false); err != nil {
 			return reply{}, err
 		}
-		if !body.valid(providerID) {
+		token, _ := bearerToken(r)
+		if !body.valid(providerID) || echoesCredential(body.ClientName, token) || echoesCredential(body.ClientVersion, token) ||
+			slices.ContainsFunc(body.Models, func(model string) bool { return echoesCredential(model, token) }) {
 			return reply{}, invalid("Invalid session request or Manager catalog")
 		}
 		p, err := op.outboundProvider(providerID)
@@ -458,7 +460,7 @@ func (g *Gateway) openProviderSession(r *http.Request) (reply, error) {
 			return reply{}, err
 		}
 		var epoch int64
-		if err := op.row(`UPDATE gateway_providers SET session_epoch=COALESCE(session_epoch,0)+1,last_seen_at=$2,
+		if err := op.row(`UPDATE gateway_providers SET session_epoch=COALESCE(session_epoch,0)+1,last_seen_at=$2,session_transport=NULL,
 			available_until=$3 WHERE id=$1 RETURNING session_epoch`, providerID, op.now, op.now.Add(providerAvailableFor)).Scan(&epoch); err != nil {
 			return reply{}, err
 		}
