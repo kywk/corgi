@@ -150,7 +150,7 @@ func measureNotify(ctx context.Context, f *fixture, name, sessionBase, submitBas
 			return p
 		}
 	}
-	submit := api{base: submitBase, token: f.consumer.token, user: testUser, hc: newHTTPClient(30*time.Second, true)}
+	submit := api{base: submitBase, token: f.consumer.token, hc: newHTTPClient(30*time.Second, true)}
 	time.Sleep(time.Second)
 	var lat []float64
 	for i := 0; i < samples; i++ {
@@ -171,7 +171,10 @@ func measureNotify(ctx context.Context, f *fixture, name, sessionBase, submitBas
 			p.Timeouts++
 		case <-ctx.Done():
 		}
-		f.cancel(ctx, submit, task)
+		if err := f.cancel(ctx, submit, task); err != nil {
+			p.Status, p.Reason = "fail", err.Error()
+			return p
+		}
 		time.Sleep(1500 * time.Millisecond)
 	}
 	p.Samples = len(lat)
