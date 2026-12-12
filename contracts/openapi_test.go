@@ -55,6 +55,17 @@ func TestOpenAPIV1Document(t *testing.T) {
 	if len(operations) == 0 {
 		t.Fatal("OpenAPI documents no operations")
 	}
+	var components struct {
+		SecuritySchemes map[string]struct{ In string }
+	}
+	if err := json.Unmarshal(spec["components"], &components); err != nil {
+		t.Fatal(err)
+	}
+	for name, scheme := range components.SecuritySchemes {
+		if scheme.In == "header" {
+			t.Errorf("%s: authentication must not depend on a custom header", name)
+		}
+	}
 	ids := make(map[string]string)
 	for route, id := range operations {
 		if id == "" {
@@ -66,7 +77,22 @@ func TestOpenAPIV1Document(t *testing.T) {
 		}
 		ids[id] = route
 		_, path, _ := strings.Cut(route, " ")
-		for _, forbidden := range []string{"/v1/admin/workbench", "/v1/workbench", "/v1/admin/projects", "{workbench_", "/heartbeat", "/v1/agents"} {
+		// 一般委派與取件只走標準協議，v1 僅提供目錄及各領域操作。
+		parts := strings.Split(path, "/")
+		if len(parts) < 3 || parts[1] != "v1" {
+			t.Errorf("unexpected OpenAPI route %s", route)
+			continue
+		}
+		switch parts[2] {
+		case "admin", "nodes", "model-providers", "resources", "tool-grants", "workflow-runs", "linear-runs":
+		case "agents":
+			if route != "GET /v1/agents" {
+				t.Errorf("unexpected directory operation %s", route)
+			}
+		default:
+			t.Errorf("unexpected v1 route %s", route)
+		}
+		for _, forbidden := range []string{"/v1/admin/workbench", "/v1/workbench", "/v1/admin/projects", "{workbench_", "/heartbeat"} {
 			if strings.Contains(path, forbidden) {
 				t.Errorf("%s uses a removed route form %q", route, forbidden)
 			}
@@ -78,7 +104,7 @@ func TestOpenAPIV1Document(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		"GET /v1/targets", "POST /v1/tasks", "GET /v1/tasks/{id}",
+		"GET /v1/agents", "POST /v1/workflow-runs", "POST /v1/resources/leases", "POST /v1/tool-grants/{id}/consume",
 		"POST /v1/admin/workspaces", "GET /v1/admin/workspaces/{workspace_id}",
 		"POST /v1/admin/workspaces/{workspace_id}/projects",
 		"POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys",

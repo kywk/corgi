@@ -216,7 +216,12 @@ func TestAgentResourcePolicyVerifiedResult(t *testing.T) {
 			OutputSHA string `json:"output_sha256"`
 			ResultRef string `json:"result_ref"`
 		} `json:"verified_result"`
+		Checks map[string]struct {
+			Actor, Setup, Reason string
+			Artifacts            json.RawMessage
+		} `json:"delivery_checks"`
 		Published struct {
+			UserID    string `json:"user_id"`
 			ResultRef string `json:"result_ref"`
 		} `json:"published_task"`
 		Evidence []struct {
@@ -281,6 +286,26 @@ func TestAgentResourcePolicyVerifiedResult(t *testing.T) {
 		proof.OutputSHA != fixture.Verified.OutputSHA {
 		t.Error("published reference and evidence must bind the server-verified bytes")
 	}
+	for name, reason := range map[string]string{
+		"explicit-old-pin-conflicts":      "resource_reference_conflict",
+		"post-verify-substitution-denied": "resource_policy_result_mismatch",
+		"result-hidden-from-other-user":   "not_found",
+	} {
+		c := fixture.Checks[name]
+		if c.Setup == "" || c.Actor == "" || (c.Actor == fixture.Published.UserID) == (reason == "not_found") || c.Reason != reason || len(c.Artifacts) != 0 {
+			t.Errorf("%s must withhold artifacts with reason %s", name, reason)
+		}
+	}
+	delivered := fixture.Checks["result-delivered-to-original-user"]
+	var artifacts []struct {
+		ID    string `json:"artifactId"`
+		Parts []struct{ Text string }
+	}
+	decodeStrictFixture(t, delivered.Artifacts, &artifacts)
+	if delivered.Actor != fixture.Published.UserID || delivered.Reason != "" || len(artifacts) != 1 || artifacts[0].ID == "" || len(artifacts[0].Parts) != 1 || artifacts[0].Parts[0].Text != want {
+		t.Error("only the original principal may receive the verified artifact")
+	}
+
 }
 
 func TestAgentResourcePolicyRuntimeEligibility(t *testing.T) {
