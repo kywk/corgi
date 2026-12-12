@@ -28,7 +28,7 @@ def main():
         page = desktop.new_page()
         page.goto(f"{base}#scope{scope}")
         page.wait_for_load_state("networkidle")
-        entry = page.get_by_role("navigation").get_by_role("link", name="工作流程")
+        entry = page.get_by_role("navigation").get_by_role("link", name="執行紀錄", exact=True)
         entry.focus()
         entry.press("Enter")
         page.wait_for_url(f"{base}#workflows{scope}")
@@ -56,7 +56,7 @@ def main():
         with page.expect_response(lambda response: response.url.endswith(f"/workflow-runs/{outside_id}{scope}")) as denied:
             page.goto(f"{base}#workflows/{outside_id}{scope}")
         assert denied.value.status == 404
-        expect(page.get_by_text("此範圍或資料目前無法存取。", exact=True)).to_be_visible()
+        expect(page.get_by_text("找不到或無權存取。", exact=True)).to_be_visible()
         expect(page.get_by_text(outside_id)).to_have_count(0)
 
         mobile = browser.new_page(
@@ -76,7 +76,7 @@ def main():
         auditor = browser.new_page(extra_http_headers={"X-EA7-Actor": "auditor"})
         auditor.goto(f"{base}#workflows/{run_id}{scope}")
         expect(auditor.get_by_role("heading", name="目前無法存取這個頁面")).to_be_visible()
-        expect(auditor.get_by_role("navigation").get_by_role("link", name="工作流程")).to_have_count(0)
+        expect(auditor.get_by_role("navigation").get_by_role("link", name="執行紀錄", exact=True)).to_have_count(0)
         browser.close()
     print("EA7 Playwright passed: scoped list/detail, keyboard, mobile scrolling, reload and access denial.")
 
