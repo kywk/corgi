@@ -26,7 +26,6 @@ import (
 const (
 	capability = "notes.summarize"
 	modelID    = "assistant"
-	owner      = "fixture-owner"
 	workspace  = "qa"
 	retriesFor = 12 * time.Second
 )
@@ -36,7 +35,7 @@ type object = map[string]any
 type api struct {
 	client      *http.Client
 	base, token string
-	user, actor string
+	actor       string
 }
 
 type response struct {
@@ -63,8 +62,12 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 	if a.token != "" {
 		r.Header.Set("Authorization", "Bearer "+a.token)
 	}
-	if a.user != "" {
-		r.Header.Set("X-Gateway-User-ID", a.user)
+	if strings.HasPrefix(path, "/agents/") && strings.Contains(path, "/http/") {
+		r.Header.Set("A2A-Version", "1.0")
+		r.Header.Set("Accept", "application/a2a+json")
+		if input != nil {
+			r.Header.Set("Content-Type", "application/a2a+json")
+		}
 	}
 	if a.actor != "" {
 		r.Header.Set("X-Integration-Actor", a.actor)
@@ -122,17 +125,36 @@ func eventually(t *testing.T, label string, ready func() bool) {
 }
 
 type harness struct {
-	admin api
-	proxy *gatewayProxy
+	admin  api
+	public *httptest.Server
+	proxy  *gatewayProxy
 }
 
-func newHarness(t *testing.T, a2a *gateway.A2AConfig, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
+// Reserve the actual listener before opening Gateway so Cards advertise this server.
+func publicServer(t *testing.T, cfg *gateway.Config) *httptest.Server {
 	t.Helper()
-	cfg := governanceTestConfig(t)
-	return openHarness(t, cfg, "", a2a, hosts...)
+	server := httptest.NewUnstartedServer(nil)
+	t.Setenv("GATEWAY_ARTIFACT_DIR", t.TempDir())
+	t.Cleanup(server.Close)
+	cfg.PublicBaseURL = "https://" + server.Listener.Addr().String()
+	cfg.Artifacts = &gateway.ArtifactConfig{Backend: "local", LocalDir: os.Getenv("GATEWAY_ARTIFACT_DIR")}
+	return server
 }
 
-func openHarness(t *testing.T, cfg gateway.Config, adminDir string, a2a *gateway.A2AConfig, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
+func (h harness) serviceKey(token string) api {
+	return api{base: h.public.URL, client: h.public.Client(), token: token}
+}
+
+func newHarness(t *testing.T, cfg *gateway.Config, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
+	t.Helper()
+	if cfg == nil {
+		c := governanceTestConfig(t)
+		cfg = &c
+	}
+	return openHarness(t, *cfg, "", hosts...)
+}
+
+func openHarness(t *testing.T, cfg gateway.Config, adminDir string, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
 	t.Helper()
 	if cfg.HeartbeatInterval == 0 {
 		cfg.HeartbeatInterval = time.Second
@@ -140,7 +162,7 @@ func openHarness(t *testing.T, cfg gateway.Config, adminDir string, a2a *gateway
 	if cfg.LeaseTTL == 0 {
 		cfg.LeaseTTL = 5 * time.Second
 	}
-	cfg.A2A = a2a
+	public := publicServer(t, &cfg)
 	adminConfig := gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts, Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
 		actor := r.Header.Get("X-Integration-Actor")
 		if actor == "" && adminDir != "" && strings.HasPrefix(r.URL.Path, "/v1/admin/") {
@@ -158,11 +180,14 @@ func openHarness(t *testing.T, cfg gateway.Config, adminDir string, a2a *gateway
 		t.Fatalf("start fixture Gateway: %v", err)
 	}
 	t.Cleanup(func() { app.Close() })
+	public.Config.Handler = app.Handler()
+	public.StartTLS()
+	public.Client().Timeout = 3 * time.Second
 	server := httptest.NewServer(governanceHandler(app.Handler(), adminDir))
 	t.Cleanup(server.Close)
 	admin := api{client: server.Client(), base: server.URL, actor: "fixture-author"}
 	admin.client.Timeout = 3 * time.Second
-	return harness{admin, newGatewayProxy(t, server.URL)}
+	return harness{admin: admin, public: public, proxy: newGatewayProxy(t, server.URL)}
 }
 
 func fixtureResourceHost(p project, nodeID, route string) gateway.AgentResourcePolicyHostApproval {
@@ -325,7 +350,7 @@ func (p *gatewayProxy) modelReservation(path string) modelReservationRequest {
 
 type project struct {
 	id, workspace, pool string
-	consumer            api
+	consumer, admin     api
 }
 
 func projectPath(ws, id string) string {
@@ -352,7 +377,7 @@ func (h harness) createProject(t *testing.T, ws, id, pool string, models, tools 
 	h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+ws+"/projects", object{
 		"id": id, "name": id, "limits": policy, "policy": policy,
 	})
-	return project{id: id, workspace: ws, pool: pool}
+	return project{id: id, workspace: ws, pool: pool, admin: h.admin}
 }
 
 const (
@@ -404,13 +429,30 @@ func (h harness) publishTargets(t *testing.T, p project, groups object, ids ...s
 	default:
 		t.Fatalf("read publication: HTTP %d", current.status)
 	}
+	contract := object{
+		"contract_id": "notes-summary", "version": 1,
+		"input_schema":  object{"type": "object", "properties": object{"note_id": object{"type": "string"}, "case": object{"type": "string"}}, "required": []string{"note_id"}, "additionalProperties": false},
+		"output_schema": object{"type": "object"},
+		"semantics":     object{"capability": capability, "artifact_media_types": object{"text": []string{"text/plain"}}},
+		"capabilities":  object{"streaming": false, "multi_turn": false, "input_required": false, "cancel": true},
+		"side_effects":  "none", "idempotency": "required", "timeout_seconds": 30, "retention": object{"mode": "timed", "seconds": 600},
+	}
+	var aliases []object
+	bind := func(kind, id string) {
+		alias := p.alias(id)
+		aliases = append(aliases, object{"target": object{"type": kind, "id": id}, "alias": alias, "tool_name": alias, "contract": contract})
+	}
+	for id := range groups {
+		bind("group", id)
+	}
 	pins := make(object, len(ids))
 	for _, id := range ids {
 		assignment := readJSON[struct {
 			Revision int64
 			Agent    struct{ Revision int64 }
 		}](t, h.admin.want(t, 200, "GET", projectPath(p.workspace, p.id)+"/agents/"+id, nil))
-		pins[id] = object{"company_revision": assignment.Agent.Revision, "assignment_revision": assignment.Revision}
+		bind("agent", id)
+		pins[id] = object{"contract": contract, "company_revision": assignment.Agent.Revision, "assignment_revision": assignment.Revision}
 	}
 	type draft struct {
 		ID      string `json:"draft_id"`
@@ -418,7 +460,7 @@ func (h harness) publishTargets(t *testing.T, p project, groups object, ids ...s
 	}
 	created := readJSON[draft](t, h.admin.want(t, 201, "POST", base+"/drafts", object{
 		"base_revision": revision, "change_reason_code": "integration_fixture",
-		"settings": object{"direct_agent_ids": ids, "groups": groups, "agents": pins},
+		"settings": object{"direct_agent_ids": ids, "groups": groups, "agents": pins, "aliases": aliases},
 	}))
 	path := base + "/drafts/" + created.ID
 	input := object{"expected_draft_version": created.Version}
@@ -497,15 +539,12 @@ func (h harness) externalProvider(t *testing.T, ws, provider string, models ...s
 
 func (h harness) projectKey(t *testing.T, p project) api {
 	t.Helper()
-	consumer := h.admin
-	consumer.actor = ""
-	consumer.token = readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST",
+	token := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST",
 		projectPath(p.workspace, p.id)+"/keys", governanceKeyBody("integration-fixture"))).Token
-	if consumer.token == "" {
+	if token == "" {
 		t.Fatal("Gateway gave no Project Key")
 	}
-	consumer.user = owner
-	return consumer
+	return h.serviceKey(token)
 }
 
 func (h harness) issueNode(t *testing.T, id, pool, mode, route string, projects ...project) string {
@@ -547,39 +586,76 @@ type task struct {
 	} `json:"attempt"`
 }
 
-func taskRequest(key, agentID string) object {
-	return object{
-		"target": object{"type": "agent", "id": agentID}, "input": object{"note_id": "welcome", "case": key}, "idempotency_key": key,
-	}
+func (p project) alias(target string) string {
+	return strings.ToLower(p.workspace + "-" + p.id + "-" + target)
 }
 
-func (p project) requireAgentTarget(t *testing.T, revision int64, agentID string) {
+func (p project) cardPath(target string) string {
+	return "/agents/" + p.alias(target) + "/.well-known/agent-card.json"
+}
+
+func (p project) httpPath(target string) string {
+	return "/agents/" + p.alias(target) + "/http"
+}
+
+func (p project) requireAgentTarget(t *testing.T, revision int64, target string) {
 	t.Helper()
-	catalog := readJSON[struct {
-		Revision int64 `json:"publication_revision"`
-		Targets  []gateway.WorkbenchTaskTarget
-	}](t, p.consumer.want(t, 200, "GET", "/v1/targets", nil))
-	expect(t, "visible publication revision", catalog.Revision, revision)
-	for _, target := range catalog.Targets {
-		if target.Type == "agent" && target.ID == agentID {
-			return
+	published := readJSON[struct {
+		Publications []gateway.EffectivePublication
+	}](t, p.admin.want(t, 200, "GET", projectPath(p.workspace, p.id)+"/publication", nil))
+	for _, item := range published.Publications {
+		if item.Alias != p.alias(target) {
+			continue
+		}
+		expect(t, "published revision", item.Revision, revision)
+		expect(t, "published target", item.Target.ID, target)
+		expect(t, "Card path", "/"+item.CardPath, p.cardPath(target))
+		card := readJSON[struct {
+			SupportedInterfaces []struct{ ProtocolBinding, URL string }
+		}](t, p.consumer.want(t, 200, "GET", p.cardPath(target), nil))
+		for _, binding := range card.SupportedInterfaces {
+			if binding.ProtocolBinding == "HTTP+JSON" {
+				expect(t, "HTTP+JSON URL", binding.URL, p.consumer.base+p.httpPath(target))
+				return
+			}
 		}
 	}
-	t.Fatalf("publication revision %d does not list Agent %s", revision, agentID)
+	t.Fatalf("missing HTTP+JSON binding for %s", target)
 }
 
-func (p project) submit(t *testing.T, key, agentID string) string {
+func message(key string, data object) object {
+	return object{"message": object{"messageId": key, "role": "ROLE_USER", "parts": []object{{"data": data}}}, "configuration": object{"returnImmediately": true}}
+}
+
+func noteMessage(key string) object {
+	return message(key, object{"note_id": "welcome", "case": key})
+}
+
+type a2aTask struct {
+	ID     string
+	Status struct{ State string }
+}
+
+func (p project) submit(t *testing.T, key, target string) string {
 	t.Helper()
-	id := readJSON[task](t, p.consumer.want(t, 202, "POST", "/v1/tasks", taskRequest(key, agentID))).ID
-	if id == "" {
-		t.Fatal("Gateway gave no task ID")
+	out := readJSON[struct{ Task a2aTask }](t, p.consumer.want(t, 200, "POST", p.httpPath(target)+"/message:send", noteMessage(key))).Task
+	if out.ID == "" || out.Status.State == "" {
+		t.Fatal("A2A did not return a Task with a state")
 	}
-	return id
+	return out.ID
 }
 
+func (p project) checkState(t *testing.T, target, id, state string) {
+	t.Helper()
+	out := readJSON[a2aTask](t, p.consumer.want(t, 200, "GET", p.httpPath(target)+"/tasks/"+id, nil))
+	expect(t, "A2A task ID", out.ID, id)
+	expect(t, "A2A task state", out.Status.State, state)
+}
+
+// Only the test operator can inspect dispatch, queue and lease details.
 func (p project) task(t *testing.T, id string) task {
 	t.Helper()
-	return readJSON[struct{ Task task }](t, p.consumer.want(t, 200, "GET", "/v1/tasks/"+id, nil)).Task
+	return readJSON[task](t, p.admin.want(t, 200, "GET", "/v1/admin/tasks/"+id, nil))
 }
 
 func (p project) waitForTask(t *testing.T, id, status string) task {

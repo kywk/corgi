@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 const (
@@ -42,11 +40,9 @@ type domainCounts struct {
 	OutstandingTools          int
 }
 
-// domainService stands in for a domain backend. A write is keyed by attempt;
-// GET checks the current task owner and published reference with real Gateway.
+// The node callback is internal. Downstream consumers read the A2A Task.
 type domainService struct {
 	url        string
-	gateway    api
 	projectID  string
 	serviceKey api
 
@@ -57,16 +53,14 @@ type domainService struct {
 	disconnectTool bool
 }
 
-func newDomain(t *testing.T, h harness, projectID string, toolKey api, disconnectTool bool) *domainService {
+func newDomain(t *testing.T, projectID string, toolKey api, disconnectTool bool) *domainService {
 	t.Helper()
 	d := &domainService{
-		gateway:   api{client: h.admin.client, base: h.admin.base},
 		projectID: projectID, serviceKey: toolKey, results: make(map[string]storedResult),
 		disconnectTool: disconnectTool,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /results", d.store)
-	mux.HandleFunc("GET /results/{attempt}", d.read)
 	mux.HandleFunc("POST /tools/{tool}", d.tool)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -100,7 +94,7 @@ func (d *domainService) store(w http.ResponseWriter, r *http.Request) {
 	}
 	var value storedResult
 	if !decodeRequest(w, r, &value) || value.ProjectID != d.projectID ||
-		value.WorkspaceID != workspace || value.UserID != owner || value.TaskID == "" || value.AttemptID == "" {
+		value.WorkspaceID != workspace || value.UserID == "" || value.TaskID == "" || value.AttemptID == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -124,33 +118,6 @@ func (d *domainService) store(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, object{"result_ref": "results/" + value.AttemptID})
 }
 
-func (d *domainService) read(w http.ResponseWriter, r *http.Request) {
-	d.mu.Lock()
-	value, found := d.results[r.PathValue("attempt")]
-	d.mu.Unlock()
-	if !found {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	reader := d.gateway
-	var bearer bool
-	reader.token, bearer = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !bearer || reader.token == "" {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	reader.user = r.Header.Get("X-Gateway-User-ID")
-	result, err := reader.request(r.Context(), "GET", "/v1/tasks/"+value.TaskID, nil)
-	var view struct{ Task task }
-	if err != nil || result.status != http.StatusOK || json.Unmarshal(result.body, &view) != nil ||
-		view.Task.Status != "succeeded" || view.Task.ResultRef != "results/"+value.AttemptID ||
-		view.Task.Project != value.ProjectID || view.Task.Workspace != value.WorkspaceID || view.Task.User != value.UserID {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	writeJSON(w, value)
-}
-
 func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.stats.ToolPosts++
@@ -165,7 +132,7 @@ func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+callbackToken || !decodeRequest(w, r, &call) ||
 		json.Unmarshal(call.Arguments, &args) != nil || args.NoteID != "welcome" ||
 		call.Grant.ID == "" || call.Grant.ProjectID != d.projectID || call.Grant.WorkspaceID != workspace ||
-		call.Grant.UserID != owner || call.Grant.ToolID != readTool || r.PathValue("tool") != readTool {
+		call.Grant.UserID == "" || call.Grant.ToolID != readTool || r.PathValue("tool") != readTool {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -188,24 +155,18 @@ func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, object{"text": noteText})
 }
 
-func (d *domainService) verifyOwnerRead(t *testing.T, p project, finished task, output string) {
+func (d *domainService) verifyOwnerRead(t *testing.T, p project, target string, finished task, output string) {
 	t.Helper()
-	if finished.Attempt == nil || finished.ResultRef == "" {
-		t.Fatal("completed task has no attempt or result reference")
+	p.checkState(t, target, finished.ID, "TASK_STATE_COMPLETED")
+	if finished.Attempt == nil || finished.User == "" || finished.ResultRef != "results/"+finished.Attempt.ID {
+		t.Fatal("missing service identity, attempt or result callback reference")
 	}
-	reader := p.consumer
-	reader.base = d.url
-	reader.client = &http.Client{Timeout: 3 * time.Second}
-	path := "/" + finished.ResultRef
-	value := readJSON[storedResult](t, reader.want(t, 200, "GET", path, nil))
-	if value != (storedResult{p.id, workspace, owner, finished.ID, finished.Attempt.ID, output}) {
-		t.Fatal("owner result does not match the task, attempt, scope and output")
+	d.mu.Lock()
+	value := d.results[finished.Attempt.ID]
+	d.mu.Unlock()
+	if value != (storedResult{p.id, p.workspace, finished.User, finished.ID, finished.Attempt.ID, output}) {
+		t.Fatal("callback does not match the service principal, task, attempt, scope and output")
 	}
-	reader.user = "fixture-other-user"
-	reader.want(t, 404, "GET", path, nil)
-	other := p.consumer
-	other.user = reader.user
-	other.want(t, 404, "GET", "/v1/tasks/"+finished.ID, nil)
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, target any) bool {

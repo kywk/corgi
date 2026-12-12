@@ -37,12 +37,10 @@ func TestA2(t *testing.T) {
 	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
 	h.assignAgent(t, primary, agentID)
 	revision := h.publish(t, primary, agentID)
-	primary.consumer, other.consumer = h.projectKey(t, primary), h.projectKey(t, other)
+	primary.consumer = h.projectKey(t, primary)
 	primary.requireAgentTarget(t, revision, agentID)
-	assertStrictSubmission(t, primary.consumer, agentID)
-	other.consumer.want(t, 404, "POST", "/v1/tasks", taskRequest("unassigned", agentID))
-	primaryDomain := newDomain(t, h, primary.id, api{}, false)
-	otherDomain := newDomain(t, h, other.id, api{}, false)
+	primaryDomain := newDomain(t, primary.id, api{}, false)
+	otherDomain := newDomain(t, other.id, api{}, false)
 	token := h.issueNode(t, nodeID, pool, "managed", "node_direct", primary, other)
 	assertDirectOnly(t, h)
 
@@ -67,7 +65,7 @@ func TestA2(t *testing.T) {
 	success := primary.submit(t, "offline-success", agentID)
 	completed := primary.waitForTask(t, success, "succeeded")
 	worker.stop(t)
-	primaryDomain.verifyOwnerRead(t, primary, completed, directOutput)
+	primaryDomain.verifyOwnerRead(t, primary, agentID, completed, directOutput)
 	call := provider.verifyCall(t, 1)
 	assertModelReceipt(t, h, base, completed, call, "succeeded")
 	expect(t, "successful result writes", primaryDomain.counts().ResultWrites, 1)
@@ -102,7 +100,7 @@ func TestA2(t *testing.T) {
 	next := primary.submit(t, "offline-replacement", agentID)
 	replaced := primary.waitForTask(t, next, "succeeded")
 	worker.stop(t)
-	primaryDomain.verifyOwnerRead(t, primary, replaced, directOutput)
+	primaryDomain.verifyOwnerRead(t, primary, agentID, replaced, directOutput)
 	expect(t, "replacement assignment node", replaced.Attempt.NodeID, replacementID)
 	assertModelReceipt(t, h, "/v1/nodes/"+replacementID, replaced, provider.verifyCall(t, 3), "succeeded")
 
@@ -112,9 +110,10 @@ func TestA2(t *testing.T) {
 		})
 		h.createAgent(t, unavailableAgent, "node_direct", directProviderID, unavailableModel, nil, nil)
 		h.assignAgent(t, primary, unavailableAgent)
-		h.publishTargets(t, primary, object{
+		revision := h.publishTargets(t, primary, object{
 			groupID: object{"strategy": "ordered", "agent_ids": []string{unavailableAgent, agentID}},
 		}, unavailableAgent, agentID)
+		primary.requireAgentTarget(t, revision, groupID)
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -128,15 +127,14 @@ func TestA2(t *testing.T) {
 		worker := launch(replacementID, replacementToken, models)
 		defer worker.stop(t)
 		type attempt struct {
-			AgentID string `json:"agent_id"`
+			AgentID string `json:"effective_agent_id"`
 			Outcome string `json:"outcome"`
 			Reason  string `json:"reason_code"`
 		}
 		readAttempts := func(id string) []attempt {
-			view := readJSON[struct {
-				Dispatch struct{ Attempts []attempt }
-			}](t, primary.consumer.want(t, 200, "GET", "/v1/tasks/"+id, nil))
-			return view.Dispatch.Attempts
+			view := readJSON[struct{ Attempts []attempt }](t, h.admin.want(t, 200, "GET", "/v1/admin/tasks/"+id+"/diagnostics", nil))
+			slices.Reverse(view.Attempts)
+			return view.Attempts
 		}
 		first := attempt{unavailableAgent, "not_sent", "provider_connect_failed"}
 		fixed := primary.submit(t, "unavailable-fixed-agent", unavailableAgent)
@@ -144,36 +142,14 @@ func TestA2(t *testing.T) {
 		if got := readAttempts(fixed); !slices.Equal(got, []attempt{first}) {
 			t.Fatalf("fixed Agent dispatch: %+v", got)
 		}
-		request := taskRequest("unavailable-group-member", unavailableAgent)
-		request["target"] = object{"type": "group", "id": groupID}
-		grouped := readJSON[task](t, primary.consumer.want(t, 202, "POST", "/v1/tasks", request)).ID
+		grouped := primary.submit(t, "unavailable-group-member", groupID)
 		completed := primary.waitForTask(t, grouped, "succeeded")
 		if got := readAttempts(grouped); !slices.Equal(got, []attempt{first, {agentID, "succeeded", ""}}) {
 			t.Fatalf("Group dispatch: %+v", got)
 		}
-		primaryDomain.verifyOwnerRead(t, primary, completed, directOutput)
+		primaryDomain.verifyOwnerRead(t, primary, groupID, completed, directOutput)
 		provider.verifyCall(t, 4)
 	})
-}
-
-func assertStrictSubmission(t *testing.T, consumer api, agentID string) {
-	t.Helper()
-	const path = "/v1/tasks"
-	consumer.want(t, 400, "POST", path, object{
-		"workspace_id": workspace, "capability": capability, "model_id": modelID, "model_requests": 1,
-		"input": object{"note_id": "welcome"}, "idempotency_key": "reject-execution-fields",
-	})
-	overrides := object{
-		"capability": capability, "tools": []string{readTool}, "model_id": modelID, "model_requests": 1,
-		"model_route": "gateway", "node_id": "a2-worker", "pricing": object{"kind": "free"},
-	}
-	for field, value := range overrides {
-		request := taskRequest("override-"+field, agentID)
-		request[field] = value
-		t.Run("reject_"+field, func(t *testing.T) {
-			consumer.want(t, 400, "POST", path, request)
-		})
-	}
 }
 
 func modelBinding(base, model, credentialEnv string) object {

@@ -48,7 +48,7 @@ func TestManagerPools(t *testing.T) {
 	const nodeID, agent = "notes-team", "pool-notes"
 	scope := project{id: "notes-project", workspace: "notes-ws"}
 	cfg := governanceTestConfig(t)
-	h := openHarness(t, cfg, "", nil, fixtureResourceHost(scope, nodeID, "external"))
+	h := newHarness(t, &cfg, fixtureResourceHost(scope, nodeID, "external"))
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestManagerPools(t *testing.T) {
 	// Keep the node online while only its Provider is unavailable.
 	node.want(t, 200, "POST", path+"/register", fixture.Register.Request)
 	node.want(t, 204, "POST", path+"/claim", claim(queued, "codex", 1))
-	wantError(t, p.consumer, 403, "policy_denied", "POST", "/v1/tasks", taskRequest("pool-offline", agent))
+	p.consumer.want(t, 403, "POST", p.httpPath(agent)+"/message:send", noteMessage("pool-offline"))
 
 	startProvider()
 	id = p.submit(t, "pool-restored", agent)

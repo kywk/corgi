@@ -45,7 +45,7 @@ func TestGA15CostAlerts(t *testing.T) {
 	cfg := governanceTestConfig(t)
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
 	p := project{id: projectID, workspace: governanceWorkspace, pool: "default"}
-	h := openHarness(t, cfg, adminDir, nil, fixtureResourceHost(p, nodeID, "gateway"))
+	h := openHarness(t, cfg, adminDir, fixtureResourceHost(p, nodeID, "gateway"))
 	admin, base := h.admin, h.admin.base
 	peer := api{base: governanceTestGateway(t, cfg, "", "ga15-budget-admin"), client: &http.Client{Timeout: 10 * time.Second}}
 	h.createWorkspace(t, p.workspace)
@@ -128,7 +128,7 @@ func TestGA15CostAlerts(t *testing.T) {
 	}
 	run := func(label, token string) string {
 		t.Helper()
-		p.consumer = api{base: base, client: admin.client, token: token, user: owner}
+		p.consumer = h.serviceKey(token)
 		id := p.submit(t, label, agent)
 		work := claimFixtureTask(t, node, nodeID, id)
 		path := "/v1/nodes/" + nodeID + "/attempts/" + work.AttemptID + "/model"
@@ -160,8 +160,8 @@ func TestGA15CostAlerts(t *testing.T) {
 	reconciliation := object{"attempt_id": after, "request_id": "sample-call", "route_attempt": 1,
 		"route_key": "primary", "status": "succeeded"}
 	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+projectID+"/cost-reconciliations", reconciliation)
-	consumer := api{base: base, client: peer.client, token: issued.Token, user: owner}
-	consumer.want(t, 200, "GET", trafficTargetList, nil)
+	consumer := h.serviceKey(issued.Token)
+	consumer.want(t, 200, "GET", p.cardPath(agent), nil)
 
 	expected := map[string]string{"budget.warning": "1200", "budget.exhausted": "1500", "key.cost_warning": "1000900"}
 	ids := map[string]bool{}
