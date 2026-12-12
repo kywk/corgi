@@ -132,10 +132,10 @@ func flyway(dsn string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(filepath.Join(root, "scripts", "flyway.sh"), "migrate")
+	cmd := exec.Command(filepath.Join(root, "scripts", "flyway.sh"), "migrate", "validate")
 	cmd.Env = append(os.Environ(), "FLYWAY_URL="+jdbc, "FLYWAY_USER="+u.User.Username(), "FLYWAY_PASSWORD="+password)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("flyway migrate failed: %v\n%s", err, redact(string(out), password))
+		return fmt.Errorf("flyway migrate/validate failed: %v\n%s", err, redact(string(out), password))
 	}
 	return nil
 }

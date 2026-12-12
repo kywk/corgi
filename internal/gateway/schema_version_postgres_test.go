@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +36,15 @@ func TestOpenChecksFlywayVersion(t *testing.T) {
 	if err := open(); err == nil || !strings.Contains(err.Error(), "99") || !strings.Contains(err.Error(), "expected Flyway version") {
 		t.Fatalf("mismatched version was accepted or unclear: %v", err)
 	}
-	if _, err := db.Exec(`DROP TABLE flyway_schema_history`); err != nil {
+	// Hide the application schema from this connection without running DDL.
+	u, err := url.Parse(dsn)
+	if err != nil {
 		t.Fatal(err)
 	}
+	q := u.Query()
+	q.Set("search_path", "pg_catalog")
+	u.RawQuery = q.Encode()
+	dsn = u.String()
 	if err := open(); err == nil || !strings.Contains(err.Error(), "flyway_schema_history") {
 		t.Fatalf("database without Flyway history was accepted: %v", err)
 	}
