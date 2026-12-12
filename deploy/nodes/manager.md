@@ -28,7 +28,7 @@ cp deploy/nodes/manager.example.json "$HOME/.config/corgi/manager.json"
 
 將 `gateway_url` 改為 Gateway 部署根網址，如 `https://gateway.example.internal/corgi`。保留 `/corgi` 之類的子路徑，執行檔會附上 `/v1/nodes/...`。遠端使用 HTTPS。私有 CA 可將 PEM 裝入系統信任根，或在設定檔指定 `gateway_ca_file` 的絕對路徑。
 
-將 `node_id`、`capacity` 設為核發值。`capabilities` 設為節點實際支援的能力，`ready_model_ids` 填可使用的 Gateway 模型。各 Project 的 `result_url` 指向領域後端。後端依 `attempt_id` 冪等寫入並回 `result_ref`，供原任務使用者取回。`token_env` 指定結果與工具 callback 的 Bearer 環境變數。若後端允許未驗證的 callback，可省略 `token_env`。需要工具時再設定 [callback 或 MCP](../../runtime/README.md#獨立節點)。
+將 `node_id`、`capacity` 設為核發值。`capabilities` 設為節點實際支援的能力，`ready_model_ids` 填可使用的 Gateway 模型。各 Project 的 `result_url` 指向領域後端。後端依 `attempt_id` 冪等寫入並回 `result_ref`，僅供 callback 流程追蹤。發布任務若帶 `output_required`，節點直接提交符合契約的 JSON 內容，不走結果 callback。`token_env` 指定結果與工具 callback 的 Bearer 環境變數。若後端允許未驗證的 callback，可省略 `token_env`。需要工具時再設定 [callback 或 MCP](../../runtime/README.md#獨立節點)。
 
 在 Manager 專用的 Bash 工作階段載入憑證並前景啟動。
 
@@ -42,7 +42,7 @@ CORGI_NODE_BIN="$HOME/.local/bin/corgi-node" \
   ./deploy/nodes/start-manager.sh "$HOME/.config/corgi/manager.json"
 ```
 
-日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。由平台管理者將使用本路由與模型的公司 Agent 分配給 `notes-project`。消費端以獲准的 Project key 呼叫 `GET /v1/targets`，取得目標 ID，再以 `target`、`input`、`idempotency_key` 呼叫 `POST /v1/tasks` 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`。[消費端 API](../../contracts/http-v1.md#消費端)
+日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。依[上游發布指南](../../docs/guides/agent-publication.md)設定相同能力、路由與模型，確認 Workspace 的 Provider 授權、Project 分配及雙人覆核發布。由[消費端](../../docs/guides/consumer-integration.md)使用發布名片與 Bearer 送出合成任務，核對 A2A 終態與契約要求的 Artifact。管理端用 `attempt_id` 和 `request_id` 對照模型呼叫及稽核。
 
 ## 停止與重啟
 

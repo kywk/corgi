@@ -9,6 +9,8 @@
 3. 逐節點啟用，同一身分同時只有一個程序。
 4. 節點以 session 連線；WebSocket 被拒時自動改用長輪詢，兩者不需另外設定。
 
+隔離網段中的遠端 A2A 服務使用[Connector](../../deploy/outbound-sessions/connector.md)。為該路由設定 `GATEWAY_CONNECTORS` 及 `GATEWAY_REMOTE_TARGETS`，依[遠端登錄指南](agent-publication.md)驗證允許的名片與介面。下文節點與 Provider session 使用各自的憑證。
+
 ## 一、Proxy 檢查
 
 範例設定：[`deploy/outbound-sessions/nginx.example.conf`](../../deploy/outbound-sessions/nginx.example.conf)，含站台根路徑與 測試環境的 `/corgi` 子路徑兩種寫法。

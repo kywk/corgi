@@ -10,7 +10,7 @@
 
 完整內容見[規格的決策表](../requirements/consumer-governance/spec.md#決策)。最容易誤解的兩項：
 
-- **D10：** 可見範圍是「Project ∧ 使用者 ∧ 譜系」。譜系是**附加**條件，不取代使用者條件。
+- **D10：** [現行身分契約](../../contracts/agent-consumers.md)以 Workspace、Project、別名、消費端與主體限制任務。Key 譜系代表服務，宿主另驗登入者歸屬。
 - **D9：** 治理自動化（交接、複核、閒置）一律先暫停；只有外洩直接撤銷。
 
 ## 文件地圖

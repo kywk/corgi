@@ -1,19 +1,19 @@
 # 管理 Harness 與 Skill
 
-平台管理者可在側欄開啟「Harness 與 Skill」。Project 管理者可從所屬 Project 的同名分頁查詢。每筆資源有固定 ID，發布以遞增的版本號識別內容。同一個固定版本可由多個 Agent 或 Workspace 分配重用。[需求與驗收](../requirements/agent-resources/spec.md) · [HTTP 與 MCP 契約](../../contracts/agent-resources-v1.md)
+平台管理者可在側欄開啟「Harness 與 Skill」。Project 管理者可從所屬 Project 的同名分頁查詢。每筆資源有固定 ID，發布以遞增的版本號識別內容。同一個固定版本可由多個受管 Agent 或 Project 分配重用。[需求與驗收](../requirements/agent-resources/spec.md) · [HTTP 與 MCP 契約](../../contracts/agent-resources-v1.md)
 
 ## 發布並套用
 
 1. 在資源庫新增 Harness 或 Skill，輸入純文字、用途及所需工具 ID，建立草稿。受發布治理的範圍由具名作者儲存草稿與預檢，另一位獲授權的管理者覆核。套件依相同具名流程發布。
 2. 在「公司 Agent」設定平台 Harness、必要 Skill、專案可選項目及繼承預設。可保留手寫 Harness 和識別碼型 Skill，也能新增手寫操作說明。保存的引用包含資源 ID 與版號。
-3. 到 Project 的「Agent 分配」選擇 Workspace。平台管理者可以逐項委派補充 Harness、選用核准的 Skill、加入 Project Skill 或手寫 Skill。Project 管理者依顯示的欄位設定。平台 Skill 支援「繼承平台預設」及明確的零個選用項目。必要項目照常套用。
+3. 選擇 Workspace，再到所屬 Project 的「Agent 分配」。平台管理者可以逐項委派補充 Harness、選用核准的 Skill、加入 Project Skill 或手寫 Skill。Project 管理者依顯示的欄位設定。平台 Skill 支援「繼承平台預設」及明確的零個選用項目。必要項目照常套用。
 4. 開啟生效預覽核對順序、來源與版號。引用若有封存、撤銷、範圍或工具政策問題，依阻擋訊息回到來源調整。送件時固定同一組生效內容與摘要。
 
 ## 從任務追查 Worker
 
 在「Agent 任務」選取任務後查看「Agent 設定」比對。送件快照可追溯固定來源與摘要，目前設定顯示此刻會套用的版本。若任務排在「等待支援資源的節點」，確認節點已報到、已授權至該 Workspace，且支援 manifest 格式、容量及所需的套件版本。執行節點資訊可查已協商的能力。
 
-派工後，任務顯示 attempt、節點及下發時間。宿主完成內容確認後回報載入狀態。值班人員以載入回執、任務終態和結果參照分別追蹤配置下發與業務處理。[Worker MCP 快速指南](worker-mcp.md) · [任務與節點契約](../../contracts/agent-resources-v1.md#b3-節點協商領件與載入)
+派工後，任務顯示 attempt、節點及下發時間。宿主完成內容確認後回報載入狀態。值班人員以載入回執、任務終態和成果交付狀態分別追蹤配置下發與業務處理。[Worker MCP 快速指南](worker-mcp.md) · [任務與節點契約](../../contracts/agent-resources-v1.md#b3-節點能力領件與載入)
 
 ## 變更與回復
 

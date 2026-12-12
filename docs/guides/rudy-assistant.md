@@ -1,6 +1,6 @@
 # Rudy 工作台操作指南
 
-登入正式管理台，從頂列「Rudy」開啟助理。模型、任務與試跑結果也有頁內入口，可帶入該筆工作。先確認來源頁、Workspace 和 Project，再展開引用核對 Gateway 查到的狀態。從新的 Workspace 求助時，先切換範圍。 [Rudy 規格](../requirements/rudy-assistant/spec.md) · [三旅程重跑入口](../../integration/README.md#rudy-正式三旅程)
+登入正式管理台，從頂列「Rudy」開啟助理。模型、任務與試跑結果也有頁內入口，可帶入該筆工作。先確認來源頁、Workspace 和 Project，再展開引用核對 Gateway 查到的狀態。從新的 Workspace 求助時，先切換範圍。 [Rudy 規格](../requirements/rudy-assistant/spec.md) · [三旅程重跑入口](../../integration/rudy.sh)
 
 桌面版可保留右側對話欄並操作主畫面。窄版點選導頁連結時會先收合，從頂列重開即可繼續。同一授權範圍內，換頁會保留最近 40 筆問答和未送出的文字。切換 Workspace 或 Project 會改用該範圍的對話。重新載入後，具名帳號可從「私人歷程」查閱已儲存的對話。
 
@@ -34,7 +34,7 @@
 
 在「客服模型與備援」選擇供應服務和模型，核對實測結果。拖曳或用移動按鈕調整順序，第一個模型為主用，其餘依序備援。儲存前可按「還原變更」放棄草稿。核對順序及適用範圍後，勾選確認並按「儲存客服選路」。
 
-已接入的 OpenAI 相容及 MCP Manager Provider 可供客服實測與問答使用。Sandbox 透過 Project 模型別名使用獲授權的 Provider，依費率與預算預檢。Manager 可採 inbound MCP 或 outbound Provider session 供應推論，Worker 依試跑的隔離與節點條件領件。 [受管上游驗收](../../integration/README.md#rudy-受管上游推論)
+已接入的 OpenAI 相容及 MCP Manager Provider 可供客服實測與問答使用。Sandbox 透過 Project 模型別名使用獲授權的 Provider，依費率與預算預檢。Manager 可採 inbound MCP 或 outbound Provider session 供應推論，Worker 依試跑的隔離與節點條件領件。 [受管上游契約](../../contracts/rudy-gateway-v1.md)
 
 ## 套用及交接
 

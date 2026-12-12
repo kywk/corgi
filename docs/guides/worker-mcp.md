@@ -6,13 +6,13 @@
 
 ## 部署轉接器
 
-1. 在 Gateway 建立 Project、Workspace、能力與資源池政策，核發獨立 `worker/self_managed/external` 節點身分。以下範例假設 `notes-project` 開放 `qa`、`notes.summarize`、`notes.read` 與 `external` 資源池。
+1. 在 Gateway 建立 Workspace、Project、能力與資源池政策，核發獨立 `worker/self_managed/external` 節點身分。以下範例假設 `notes` Workspace 的 `notes-project` 開放 `notes.summarize`、`notes.read` 與 `external` 資源池。
 
    ```json
-   {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","pool_id":"external","capacity":1,"project_ids":["notes-project"],"workspace_ids":["qa"]}
+   {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","pool_id":"external","capacity":1,"projects":[{"workspace_id":"notes","project_id":"notes-project"}]}
    ```
 
-   使用 `POST /v1/admin/nodes` 建立身分。由平台管理者分配採用 external 路由的公司 Agent，再以原任務使用者在 qa 查詢獲配 agent_id 並送出測試任務。參見 [Gateway 配置與報到](../../contracts/agent-nodes-v1.md#gateway-配置與報到)。
+   使用 `POST /v1/admin/nodes` 建立身分。先確認 MCP Manager Provider 在線、已授權給 Workspace，且 Worker 群組宣告對應的 Provider 與模型。依[上游指南](agent-publication.md)分配並發布 external 路由的受管 Agent。參見 [Gateway 配置與報到](../../contracts/agent-nodes-v1.md#gateway-配置與報到)。
 
 2. 從 repo 根目錄用 `go build -o /absolute/path/to/worker-mcp ./cmd/worker-mcp` 建置。複製 [node.json](../../examples/worker-mcp/node.json)，填入核發的 node ID、Project、能力、Gateway 根 URL 及領域端點。Gateway 若部署在 `/corgi`，URL 保留該路徑。私有 CA 部署可加 `gateway_ca_file` 指向 PEM。領域端點使用系統 TLS 信任根。HTTP 僅供 loopback fixture 使用。
 3. 為同一節點及 Gateway 建立專用 `state_dir`，例如用 `mkdir -m 700 /absolute/path/to/worker-state`。把 `GATEWAY_NODE_TOKEN` 與 `token_env` 指定的憑證存放於部署者控制、權限為 `0600` 的 `node.env`，使用 shell 環境變數指定格式。接線範例透過 [launch.sh](../../examples/worker-mcp/launch.sh) 將這些變數載入 MCP 子程序，客戶端設定只放檔案路徑。限制 Agent 的本機工具及檔案權限，讓 Skill 透過 MCP 執行工作。
@@ -22,16 +22,16 @@
    NOTES_CALLBACK_TOKEN='填入領域 callback token'
    ```
 
-4. 工具 callback 接收 `grant` 與 `arguments`，驗證呼叫方並消費 grant 後才執行。以同步成功回應的 JSON 作為工具結果。結果 callback 接收原 `project_id`、`workspace_id`、`user_id`、`task_id`、`attempt_id` 與 `output`。相同 attempt 與內容回原 `result_ref`，內容不同回 HTTP 409。只有 Gateway 接受完成時，原任務使用者才可取回該參照。參見 [Callback 格式](../../runtime/README.md#獨立節點)。
+4. 工具 callback 接收 `grant` 與 `arguments`，驗證呼叫方並消費 grant 後才執行。以同步成功回應的 JSON 作為工具結果。結果 callback 接收原 `project_id`、`workspace_id`、`user_id`、`task_id`、`attempt_id` 與 `output`。相同 attempt 與內容回原 `result_ref`，內容不同回 HTTP 409。參照僅供 callback 流程使用。收到 `output_required` 或要求 Gateway 驗證時，依租約直接提交候選成果。參見 [Callback 格式](../../runtime/README.md#獨立節點)。
 
-   若工具已由領域 MCP 提供，將該工具移出 `tool_urls`，改用 Project 的 `mcp` 綁定。將 Project key 和領域 MCP token 各自注入指定的環境變數。`function_name` 採 runtime 的格式，以下用 `read_note` 對映到領域 server 的 `notes.read`。參見 [受管工具 MCP 契約](../../contracts/mcp.md#部署設定)。
+   若工具已由領域 MCP 提供，將該工具移出 `tool_urls`，改用 Project 的 `mcp` 綁定。先覆核並登錄工具定義摘要，填入相同的 `binding_sha256`。將 Project Key 和領域 MCP token 各自注入指定的環境變數。`function_name` 採 runtime 的格式，以下用 `read_note` 對映到領域 server 的 `notes.read`。參見 [受管工具 MCP 契約](../../contracts/mcp.md#部署設定)。
 
    ```json
    {
      "endpoint": "https://notes.example.internal/mcp",
      "project_key_env": "NOTES_GATEWAY_PROJECT_KEY",
      "token_env": "NOTES_MCP_TOKEN",
-     "tools": {"notes.read": {"name": "notes.read", "function_name": "read_note"}}
+     "tools": {"notes.read": {"name": "notes.read", "function_name": "read_note", "binding_sha256": "<核准的 64 位小寫十六進位摘要>"}}
    }
    ```
 
@@ -42,10 +42,10 @@
 | 客戶端 | Skill 安裝 | MCP 設定與啟動 |
 | --- | --- | --- |
 | Codex | `.agents/skills/corgi-worker/SKILL.md`，可用 `$corgi-worker` 呼叫 | 合併 [codex.toml](../../examples/worker-mcp/codex.toml) 到 `~/.codex/config.toml`。啟動 `codex`，用 `/mcp` 確認 `corgi-worker` 工具。 [MCP 文件](https://developers.openai.com/codex/mcp/) · [Skills 文件](https://developers.openai.com/codex/skills/) |
-| Pi | `.pi/skills/corgi-worker/SKILL.md`，或啟動時 `pi --skill /absolute/path/to/corgi/skills/corgi-worker` | 使用具備 `pi mcp` 的版本。將 [pi.mcp.json](../../examples/worker-mcp/pi.mcp.json) 合併到可信任工作區的 `.pi/mcp.json`。以 `pi mcp list` 檢查連線，啟動 Pi 後用 `/skill:corgi-worker` 呼叫。 [MCP 文件](https://docs.pi.dev/latest/mcp) · [Skills 文件](https://docs.pi.dev/latest/skills) |
+| Pi | `.pi/skills/corgi-worker/SKILL.md`，或啟動時 `pi --skill /absolute/path/to/corgi/plugins/worker/skills/corgi-worker` | 使用具備 `pi mcp` 的版本。將 [pi.mcp.json](../../examples/worker-mcp/pi.mcp.json) 合併到可信任工作區的 `.pi/mcp.json`。以 `pi mcp list` 檢查連線，啟動 Pi 後用 `/skill:corgi-worker` 呼叫。 [MCP 文件](https://docs.pi.dev/latest/mcp) · [Skills 文件](https://docs.pi.dev/latest/skills) |
 | Claude Code | `.claude/skills/corgi-worker/SKILL.md`，可用 `/corgi-worker` 呼叫 | 將 [claude.mcp.json](../../examples/worker-mcp/claude.mcp.json) 合併到 `.mcp.json`。啟動 `claude`，核准可信任工作區的伺服器後，以 `/mcp` 檢查。 [MCP 文件](https://code.claude.com/docs/en/mcp) · [Skills 文件](https://code.claude.com/docs/en/skills) |
 
-在新工作階段要求「用 corgi-worker 處理一件 Corgi 任務」。觀察 `check_in` 回 `ready`，然後 `claim` 回 `empty` 或 `assigned`。有件時核對 `attempt_id` 和終態，以原任務使用者身分透過 `GET /v1/tasks/{task_id}` 讀取 `result_ref`，再向領域宿主取結果。下一件開新工作階段。
+在新工作階段要求「用 corgi-worker 處理一件 Corgi 任務」。觀察 `check_in` 回 `ready`，然後 `claim` 回 `empty` 或 `assigned`。有件時核對 `attempt_id` 和終態，由[送件後端](consumer-integration.md)以原主體讀取 A2A 任務，核對發布契約要求的 Artifact 與領域端寫入紀錄。下一件開新工作階段。
 
 ## 常駐模式（serve／attach，預設）
 

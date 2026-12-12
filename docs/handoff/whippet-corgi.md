@@ -1,8 +1,8 @@
-# 給 whippet 接手 Agent
+# Whippet 宿主接入交接
 
-> **歷史交接紀錄。** 現行整合、切換與驗收請依同層 Whippet repo 的[整合指南](../../../whippet/docs/guides/agent-gateway-integration.md)。
->
+此處列出外部儲存庫待驗工作。接手時先在 Whippet 核對派工、路由、callback 與報告模組的現行入口。
 
-在宿主 repo 盤點既有 Corgi 送件與結果讀取入口。由平台管理者配置 Project、Workspace 與所需公司 Agent，再以 Workspace 的授權查詢可用 agent_id，送出業務輸入與冪等鍵。保留原使用者授權、結果回呼與領域工具契約。需要調整 Harness 或 Skill 時只使用該分配獲准的欄位。模型、計價與節點由 Corgi 維護。以獲配與未獲配身分各驗一次，並驗證更換模型後宿主請求保持相同。依公司 Agent 規格的正式版本切換。
-
-先讀 docs/guides/agent-gateway-integration.md，從 services/server/internal/server/gateway_dispatch.go、gateway_routing.go、gateway_callbacks.go、gateway_external.go 辨識消費端與領域執行責任。將 Workspace 的撰稿、瀏覽器驗證等需求對應到獲配的業務 Agent；宿主保存穩定的 Agent ID、任務及報告關聯。保留 Whippet 的取消、核准與報告生命週期。依新契約更新 scripts/test/gateway-whippet-smoke.py 的隔離 fixture；平台設定僅供測試環境初始化。交付修改、重跑指令與回切說明。
+1. 分別為撰稿、瀏覽器驗證等能力取得[發布別名、契約與消費端授權](../guides/agent-publication.md)。平台初始化與宿主執行憑證分開。
+2. 產品後端依[HTTP+JSON 指南](../guides/consumer-integration.md)送件。保存 Workspace、Project、登入者、操作修訂、發布網址、`messageId`、`contextId`、`taskId` 與報告關聯。重連先查原任務，取消須等確認。
+3. 確認使用者仍可讀取該報告後才採用通過驗證的 Artifact。保留產品核准流程，領域 callback 另驗呼叫者及 attempt 冪等性。
+4. 在宿主隔離環境驗證回應遺失、跨登入者拒絕、撤權、晚到結果與更換相容成員。交付宿主版本、重跑指令與去識別化證據。

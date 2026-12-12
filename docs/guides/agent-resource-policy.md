@@ -13,7 +13,7 @@
 
 政策一律強制執行：每個 Project 皆繼承平台基準，新建的平台資源預設不開放。送件、派工、工具、附件和結果等入口都經過政策閘門。 [執行閘門盤點](../requirements/agent-resource-policy/enforcement.md)
 
-將以下欄位合併至既有 `GATEWAY_ADMIN_CONFIG` JSON。範例核准受管節點於 `p5-qa` 的 `qa` Workspace 使用 `gateway` 模型路由，支援分層載入與 Gateway 驗證結果。
+將以下欄位合併至既有 `GATEWAY_ADMIN_CONFIG` JSON。範例核准受管節點於 `qa` Workspace 的 `p5-qa` Project 使用 `gateway` 模型路由，支援分層載入與 Gateway 驗證結果。
 
 ```json
 {
@@ -55,7 +55,7 @@ VALUES ('p5-qa-redact', 1, ARRAY['p5-fixture-secret']);
 COMMIT;
 ```
 
-在該 Project 的政策例外選「新增必要步驟」，例如步驟代碼 `mask-fixture`、規則 `p5-qa-redact`、版本 `1`。預檢及覆核後發布。以合成資料送件，確認同一個 attempt 有載入回執與步驟證據，原送件使用者可從 `GET /v1/tasks/{task_id}/result` 讀取已遮罩的結果。驗證證據時比對政策版、profile 版、輸入與輸出摘要及租約。更新字串時安裝新版本，再發布政策指向新版。需要撤銷時，在同一 advisory lock 的交易中，按 Project、profile 與版本將核准列的 `revoked_at` 設為目前時間。遮罩依精確字串比對，請以實際資料格式驗證規則涵蓋的內容。
+在該 Project 的政策例外選「新增必要步驟」，例如步驟代碼 `mask-fixture`、規則 `p5-qa-redact`、版本 `1`。預檢及覆核後發布。以合成資料送件，確認同一個 attempt 有載入回執與步驟證據，以原消費端與主體從[發布別名的 A2A 任務成果](consumer-integration.md)核對遮罩結果。驗證證據時比對政策版、profile 版、輸入與輸出摘要及租約。更新字串時安裝新版本，再發布政策指向新版。需要撤銷時，在同一 advisory lock 的交易中，按 Project、profile 與版本將核准列的 `revoked_at` 設為目前時間。遮罩依精確字串比對，請以實際資料格式驗證規則涵蓋的內容。
 
 ## 核對 Project 生效資源
 
@@ -68,7 +68,7 @@ COMMIT;
 
 ## PM 驗收重播
 
-從已合併 P0–P4 的工作樹建置 Gateway 與管理台。備妥 `openssl`、專案的 Python Playwright 環境及 Chromium 或 Chrome，再把 `GATEWAY_DATABASE_URL` 指向既有的隔離測試資料庫或空白 schema。腳本沿用 EA8，在 loopback 的臨時連接埠啟動合成 LDAPS 目錄與實際 Gateway，並在 `/corgi/` 測 1280 與 1440 寬度。 [專案瀏覽器環境](../../ui/README.md#真實-gateway-驗收)
+從已合併 P0–P4 的工作樹建置 Gateway 與管理台。備妥 `openssl`、專案的 Python Playwright 環境及 Chromium 或 Chrome，再把 `GATEWAY_DATABASE_URL` 指向已由 Flyway 建立 schema 的隔離測試資料庫。腳本沿用 EA8，在 loopback 的臨時連接埠啟動合成 LDAPS 目錄與實際 Gateway，並在 `/corgi/` 測 1280 與 1440 寬度。 [專案瀏覽器環境](../../ui/README.md#真實-gateway-驗收)
 
 ```sh
 p5_evidence_dir=$(mktemp -d)

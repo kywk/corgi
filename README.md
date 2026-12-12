@@ -1,15 +1,16 @@
 # Corgi
 
-企業級 Agent Gateway 目標架構（規劃中）：[需求與文件索引](docs/requirements/agent-gateway/spec.md) · [架構流程圖](docs/requirements/agent-gateway/architecture.md) · [Web 後端串接設計](docs/requirements/agent-gateway/downstream.md) · [分批交付](docs/requirements/agent-gateway/plan.md) · [開工說明](docs/requirements/agent-gateway/kickoff.md)。
+Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
+
+- [上游登錄、分配與雙人覆核發布](docs/guides/agent-publication.md) · [下游 OAuth、Key、HTTP+JSON 與 MCP](docs/guides/consumer-integration.md)
+- [架構與任務流程](docs/requirements/agent-gateway/architecture.md) · [驗收矩陣](docs/requirements/agent-gateway/acceptance.md) · [整合入口](integration/README.md)
 
 新版企業工作台開發入口：[產品](PRODUCT.md) · [規格與既有功能對接](SPEC.md) · [設計](DESIGN.md) · [分工與驗收](docs/requirements/project-workbench/tasks.md)。
 
 維運工作台改版：[操作規格](docs/requirements/operations-workbench/spec.md) · [分批交付](docs/requirements/operations-workbench/plan.md) · [開工與派工](docs/requirements/operations-workbench/kickoff.md)。
 
-Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Agent 目錄管理執行設定，並將 Agent 分配給各 Project 的 Workspace。宿主以穩定的 Agent ID 送件，Gateway 負責排程、工具授權、模型額度與任務費率。外部 Agent 可透過 A2A 委派任務，Worker 可透過領域 callback 或 MCP 使用工具。
-
 - Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)
-- 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
+- 跨服務互通：[A2A 任務](contracts/a2a.md) · [受管 Worker 上游 MCP 工具](contracts/mcp.md)
 - Schema 與遷移：只由 Flyway 管理，見 [AGENTS.md](AGENTS.md#資料庫-schemaflyway) 與 `db/migrations/`
 
 ## 原始碼導覽
@@ -23,67 +24,55 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 | `ui/` | 管理前台、Starter 與共用設計元件 |
 | `contracts/`、`integration/` | 對外協定與 OpenAPI 契約測試、跨程序整合測試 |
 | `docs/`、`deploy/` | 設計與操作文件、部署設定與腳本 |
-| `examples/`、`skills/` | 宿主與 Worker 整合範例、Worker 技能 |
+| `examples/`、`plugins/` | 宿主與 Worker 整合範例、Worker 技能 |
 
-維護 A2A 參數格式時，從 [a2aparams](internal/gateway/a2aparams/) 查看欄位別名、重複欄位與 metadata 規則；Gateway 負責將解析錯誤轉為 JSON-RPC 回應。節點回報的模型就緒規則集中在 [node_readiness.go](internal/gateway/node_readiness.go)，任務領取與指派則在 [nodes.go](internal/gateway/nodes.go)。
+[A2A](internal/protocol/a2a/) 與[消費端 MCP](internal/protocol/mcp/) 共用 [Gateway 協議服務](internal/gateway/protocol_service.go)。節點就緒規則見 [node_readiness.go](internal/gateway/node_readiness.go)，領件與指派見 [nodes.go](internal/gateway/nodes.go)。
 
 ## 消費端快速入門
 
-先由平台管理者建立 Workspace 與 Project，建立 `notes-summary` 並發布到該 Project，再為 Project 核發 Project key。受管 Agent 另需完成 Provider 模型授權及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-project-agent)
-
-在宿主後端設定 `CORGI_PROJECT_KEY` 與已驗證的原使用者 `CORGI_USER_ID`。從探索回應的 `targets[]` 取得送件用的目標。
-
-```sh
-CORGI_URL='http://127.0.0.1:8080'
-corgi_api() {
-  curl -fsS -H "Authorization: Bearer $CORGI_PROJECT_KEY" \
-    -H "X-Gateway-User-ID: $CORGI_USER_ID" "$@"
-}
-
-corgi_api "$CORGI_URL/v1/targets"
-corgi_api "$CORGI_URL/v1/tasks" -H 'Content-Type: application/json' \
-  --data '{"target":{"type":"agent","id":"notes-summary"},"input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}'
-```
-
-從 `202 Accepted` 回應取得 `task_id`，代入下列指令。送件回應若遺失，以同一使用者和原內容重送即可取回原 `task_id`。每筆新工作使用新的 `idempotency_key`。平台可以在維持同一 Agent ID 的情況下更換模型或節點。
-
-```sh
-corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
-```
-
-任務成功後，宿主依原使用者權限用 `result_ref` 讀取領域結果。需要 A2A 時，由部署者在 Gateway 設定相同的 Agent ID。[HTTP 消費契約](contracts/http-v1.md#消費端) · [A2A 設定](contracts/a2a.md#設定)
+1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Project Key，瀏覽器只連產品後端。
+2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)
+3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在共用 `/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
 ## 啟動獨立服務
 
-準備 Go 1.21 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
+準備 Go 1.26.0 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先設定 `FLYWAY_URL`（JDBC）、`FLYWAY_USER` 與 `FLYWAY_PASSWORD`，以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
 
 | 環境變數 | 用途 |
 | --- | --- |
 | `GATEWAY_DATABASE_URL` | PostgreSQL 連線字串 |
-| `GATEWAY_BOOTSTRAP_TOKEN` | 部署端配置的管理 Bearer，可用於取得管理 session |
+| `GATEWAY_BOOTSTRAP_TOKEN` | 初始管理憑證，雙人覆核使用不同具名帳號 |
+| `GATEWAY_PUBLIC_BASE_URL` | 發布服務的 HTTPS 基底，例如 `https://gateway.example.invalid/corgi`，不含查詢參數與片段 |
+| `GATEWAY_ARTIFACT_DIR` | 單機用可讀寫成果目錄，與 S3 擇一 |
+| `GATEWAY_ARTIFACT_BUCKET`、`AWS_REGION`、`GATEWAY_ARTIFACT_ENDPOINT` | 多實例共用 S3 bucket 與區域，按需指定相容服務端點，透過 AWS SDK 配置存取權 |
+| `GATEWAY_OAUTH_CONFIG` | [企業 IdP 設定](contracts/agent-consumers.md)，未配置時仍可使用 Project Key |
+| `GATEWAY_REMOTE_TARGETS`、`GATEWAY_REMOTE_TOKEN_<參照>` | [遠端目的地與直連憑證](docs/guides/agent-publication.md)，憑證與下游分開 |
+| `GATEWAY_CONNECTORS` | [隔離路由與連線環境變數](deploy/outbound-sessions/connector.md) |
 | `GATEWAY_ENCRYPTION_KEY` | 32 bytes 的 base64 編碼，用於加密模型憑證 |
 | `GATEWAY_ADMIN_CONFIG` | [LDAP 登入設定](contracts/http-v1.md#ldap-登入設定)，含 LDAPS 位址、查詢帳號與目錄屬性 |
 | `GATEWAY_ADMIN_DIR` | 管理前台建置輸出目錄；設定後同一執行檔提供管理頁及 API |
 | `GATEWAY_ADDR` | 監聽地址，預設 `127.0.0.1:8080` |
 | `GATEWAY_ADMIN_ORIGIN` | 管理前台的實際 origin，例如 `http://localhost:5174` |
 
+**提供發布服務須同時配置公開基底及一種成果儲存。** 兩者都省略時不掛載名片、A2A、MCP 與消費端目錄。反向代理需轉送 `/agents/`、`/mcp`、`/.well-known/oauth-protected-resource/mcp`、`/artifacts/` 與 `/v1/`，保留 Authorization，串流停用緩衝。對外網址保留部署前綴，抵達 Gateway 路由時只移除一次。
+
 從本目錄執行 `go run ./cmd/gateway`，或以 `go build ./cmd/gateway` 產生執行檔。資料庫可連線時 `GET /healthz` 回 200。設定管理前台的同源 `/v1` 代理指向 Gateway 監聽地址。管理前台使用瀏覽器實際 origin，即使代理轉送了不同的 Host。
 
 安裝時可用 `openssl rand -hex 32` 產生管理憑證，並用 `openssl rand -base64 32` 產生加密金鑰。重啟使用原資料庫與加密金鑰。更換管理憑證會使舊的管理 session 失效。
 
-以管理 API 建立 Workspace 與 Project、套用政策、授權 Provider 並分配公司 Agent，再核發消費端 Key 及節點各自的憑證。節點報到後可領取能力、模型及資源池均符合的任務。`gateway` 路由的模型設定包含指定的 Chat Completions URL、供應商模型名與憑證。管理 API 回傳憑證設定狀態。
+遠端服務使用已核准的名片與上游認證。受管服務另需 Provider、模型與節點授權。兩者皆須完成 Project 分配、清冊覆核發布及消費端授權。
 
 ## 自治宿主
 
-宿主使用 `gateway.Open(ctx, gateway.Config{...})` 開啟資料庫（schema 須已由 Flyway 建立），將 `app.Handler()` 掛到 `/v1/`，並於關閉時呼叫 `app.Close()`。宿主可透過 `gateway.IdentityProvider` 傳入驗證後的身分。內嵌範例透過平台管理身分完成本地初始化，再以 Workspace 的 Project key 與原使用者送件並查詢。[自治範例](examples/embedded/README.md)
+先由 Flyway 建立 schema。以 `gateway.Open` 或 `gateway.OpenWithAdmin` 開啟服務，`gateway.Config` 設定 `PublicBaseURL`、`Artifacts` 及所需的 `OAuth`、`RemoteConfig`、`Connectors`。將部署前綴下的完整請求交給 `app.Handler()`，結束時呼叫 `app.Close()`。[Go 內嵌範例](examples/embedded/README.md) 使用已發布的別名與 Project Key 送件及查詢。
 
 ## 驗證
 
 提供 `GATEWAY_TEST_DATABASE_URL`（專用測試資料庫）後執行 `go test -race -p 1 ./...`。測試資料庫由 Flyway 建立的範本複製並於結束後清理，透過 HTTP 驗證 Project 隔離、最新授權、節點對帳、配額結算及跨實例最後一席的競爭。
 
-Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.sh PT` 重播。 [合成配置、驗收與站點交接](docs/guides/product-tenant-acceptance.md)
+執行 `./integration/run.sh workbench` 驗證共用發布流程。Bloodhound、Charlotte 與 LADDI 另依[站點交接清單](docs/guides/product-tenant-acceptance.md)驗證。
 
-Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./integration/rudy.sh all` 重播。 [工作台操作指南](docs/guides/rudy-assistant.md) · [三旅程驗收](integration/README.md#rudy-正式三旅程)
+Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./integration/rudy.sh all` 重播。 [工作台操作指南](docs/guides/rudy-assistant.md) · [三旅程驗收](integration/rudy.sh)
 
 ## 同源管理台與節點
 
@@ -94,7 +83,7 @@ Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./inte
 | 需求 | 入口 |
 | --- | --- |
 | 在本機或 DMZ 啟動受管節點 | [Manager 快速部署](deploy/nodes/manager.md) · [Worker 快速部署](deploy/nodes/worker.md) |
-| 用互動 Agent 領一件工作 | [MCP 安裝與接線](docs/guides/worker-mcp.md) · [Worker Skill](skills/corgi-worker/SKILL.md) |
+| 用互動 Agent 領一件工作 | [MCP 安裝與接線](docs/guides/worker-mcp.md) · [Worker Skill](plugins/worker/skills/corgi-worker/SKILL.md) |
 | 自行配置外部 AI 宿主 | [Manager／Worker Skill 指引](docs/guides/worker-adapter.md) |
 | 決定模型出口與 Manager 職責 | [執行架構](docs/architecture/execution.md) · [節點契約](contracts/agent-nodes-v1.md) |
 
