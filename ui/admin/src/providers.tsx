@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState } from 'react';
+import { Fragment, useCallback, useMemo, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest, AdminScope } from './api';
+import { RemoteWorkspaceGrant } from './remote-agent';
+import type { AdminClient, AdminScope, AdminSession } from './api';
 import { AdminForm, DateTime, field, identifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
 import { ConnectionSummary, ProviderCredentials } from './outbound-sessions-view';
 import { adminHref, scopedHref } from './routes';
@@ -21,9 +22,10 @@ const syncLabels: Record<string, string> = { pending: '待同步', succeeded: '�
 
 type ProviderAPI = ReturnType<typeof providerAPI>;
 
-export function ProvidersPage({ request, scope, id, detail, creating, canReadCatalog, canConfigure, canGrant }: {
-  request: AdminRequest; scope: AdminScope; id: string; detail?: string; creating: boolean; canReadCatalog: boolean; canConfigure: boolean; canGrant: boolean;
+export function ProvidersPage({ client, session, scope, id, detail, creating, canReadCatalog, canConfigure, canGrant }: {
+  client: AdminClient; session: AdminSession; scope: AdminScope; id: string; detail?: string; creating: boolean; canReadCatalog: boolean; canConfigure: boolean; canGrant: boolean;
 }) {
+  const { request } = client;
   const api = useMemo(() => providerAPI(request), [request]);
   const operations = useMemo(() => providerOperations(request), [request]);
   const chat = useMemo(() => rudyChatAPI(request), [request]);
@@ -46,7 +48,10 @@ export function ProvidersPage({ request, scope, id, detail, creating, canReadCat
         window.location.hash = href(provider.id);
       }} onCancel={() => { window.location.hash = list; }} />
     </Panel> : null}
-    {!id && !creating && canGrant && workspace ? <WorkspaceProviderGrants key={workspace} api={api} workspace={workspace} read={grants} providers={providers.data} /> : null}
+    {!id && !creating && canGrant && workspace ? <Fragment key={workspace}>
+      <RemoteWorkspaceGrant client={client} session={session} workspace={workspace} />
+      <WorkspaceProviderGrants api={api} workspace={workspace} read={grants} providers={providers.data} />
+    </Fragment> : null}
     {!id && !canReadCatalog && !workspace ? <EmptyState title="請選擇要管理 Provider 的 Workspace" /> : null}
     {!id && !creating && providers.data ? <Panel title="Provider 清單" flush actions={<Button compact onClick={() => {
       providers.reload();

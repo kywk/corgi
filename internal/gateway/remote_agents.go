@@ -49,6 +49,7 @@ func (c RemoteConfig) target(r remoteSettings) (RemoteTarget, error) {
 func (g *Gateway) remoteAgentRoutes() {
 	g.mux.HandleFunc("POST /v1/admin/company-agents/{agent_id}/sync", routeHandler(g.syncRemoteAgent))
 	g.route("POST /v1/admin/company-agents/{agent_id}/approve", workbenchPlatformPolicyWrite, "company_agent.approve", approveRemoteAgent)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/agent-grants/{agent_id}", workbenchProviderGrantWrite, "", getRemoteGrant)
 	g.route("PUT /v1/admin/workspaces/{workspace_id}/agent-grants/{agent_id}", workbenchProviderGrantWrite, "agent_grant.put", putRemoteGrant)
 }
 
@@ -159,6 +160,34 @@ func (op *operation) remoteDetail(a CompanyAgent, status int) (reply, error) {
 	return respond(status, out), missing(err)
 }
 
+type remoteGrant struct {
+	WorkspaceID string `json:"workspace_id"`
+	AgentID     string `json:"agent_id"`
+	Enabled     bool   `json:"enabled"`
+	Revision    int64  `json:"revision"`
+}
+
+func getRemoteGrant(op *operation) (reply, error) {
+	w, err := op.pathWorkspace(string(op.gate))
+	if err != nil {
+		return reply{}, err
+	}
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	id, err := op.companyAgentPathID()
+	if err != nil {
+		return reply{}, err
+	}
+	grant := remoteGrant{WorkspaceID: w.ID, AgentID: id}
+	// Revision zero is the precondition for the first PUT on a known remote agent.
+	err = op.row(`SELECT COALESCE(g.enabled,false),COALESCE(g.revision,0)
+ FROM gateway_company_agents a LEFT JOIN gateway_agent_grants g
+ ON g.agent_id=a.id AND g.workspace_id=$1
+ WHERE a.id=$2 AND a.kind='remote' AND a.deleted_at IS NULL`, w.ID, id).Scan(&grant.Enabled, &grant.Revision)
+	return respond(http.StatusOK, grant), missing(err)
+}
+
 func putRemoteGrant(op *operation) (reply, error) {
 	w, err := op.pathWorkspace(string(op.gate))
 	if err != nil {
@@ -203,7 +232,7 @@ func putRemoteGrant(op *operation) (reply, error) {
 		return reply{}, errVersion
 	}
 	op.event.Revision = revision
-	return respond(200, map[string]any{"workspace_id": w.ID, "agent_id": a.ID, "enabled": *b.Enabled, "revision": revision}), err
+	return respond(200, remoteGrant{WorkspaceID: w.ID, AgentID: a.ID, Enabled: *b.Enabled, Revision: revision}), err
 }
 
 func putRemoteAssignment(op *operation, p Project, a CompanyAgent) (reply, error) {

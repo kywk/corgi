@@ -40,7 +40,8 @@ func TestPostgresRemoteAgentAT06(t *testing.T) {
 	f.project("beta", basicPolicy(), basicPolicy(), "qa")
 	g := openEnterprise(t, f.config, releaseTestAdmin(map[string][]RoleAssignment{
 		"editor": {{Role: workbenchSuperadmin}}, "reviewer": {{Role: workbenchSuperadmin}},
-		"local": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"manager": {{Role: workbenchAIManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"local":   {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
 	const card = `{"name":"Work","version":"1","capabilities":{"streaming":false},"skills":[],"outputSchema":{"required":["summary"]},"supportedInterfaces":[{"protocolBinding":"HTTP+JSON","protocolVersion":"1.0","url":"https://upstream.invalid/a2a"}]}`
 	var stage atomic.Int32
@@ -97,8 +98,21 @@ func TestPostgresRemoteAgentAT06(t *testing.T) {
 	pin := map[string]int{"remote_revision": 1}
 	f.releaseWant(404, "PUT", project, "editor", pin)
 	access := map[string]any{"expected_revision": 0, "enabled": true, "reason": "approved"}
+	checkGrant := func(enabled bool, revision int64) {
+		t.Helper()
+		out := f.releaseWant(200, "GET", grant, "manager", nil)
+		got := unpack[map[string]any](t, out)
+		if len(got) != 4 || got["workspace_id"] != "alpha" || got["agent_id"] != "upstream" || got["enabled"] != enabled || got["revision"] != float64(revision) {
+			t.Fatalf("unexpected grant projection: %s", out.body)
+		}
+	}
+	f.releaseWant(403, "GET", grant, "local", nil)
+	f.releaseWant(404, "GET", strings.Replace(grant, "alpha", "beta", 1), "manager", nil)
+	f.releaseWant(404, "GET", grant+"-unknown", "manager", nil)
+	checkGrant(false, 0)
 	f.releaseWant(403, "PUT", grant, "local", access)
 	f.releaseWant(200, "PUT", grant, "editor", access)
+	checkGrant(true, 1)
 	f.releaseWant(409, "PUT", grant, "editor", access)
 	f.releaseWant(404, "PUT", strings.Replace(project, "alpha", "beta", 1), "editor", pin)
 	f.releaseWant(200, "PUT", project, "editor", pin)
@@ -121,5 +135,6 @@ func TestPostgresRemoteAgentAT06(t *testing.T) {
 	}
 	access["expected_revision"], access["enabled"] = 1, false
 	f.releaseWant(200, "PUT", grant, "editor", access)
+	checkGrant(false, 2)
 	f.releaseWant(403, "PUT", project, "editor", map[string]int{"remote_revision": 2})
 }

@@ -9,7 +9,8 @@ import { ManualSkillValues, ReferenceValues } from '../agent-resource-controls';
 import { WorkspaceResourcePreview } from '../agent-resource-preview';
 import { resourceProblemText } from '../agent-resources-api';
 import { AdminError, describeAdminError } from '../api';
-import type { AdminSession } from '../api';
+import { RemoteCatalogPanel, RemoteDetail } from '../remote-agent';
+import type { AdminClient, AdminSession } from '../api';
 import { WorkspaceAssignmentForm } from '../assignment-form';
 import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
@@ -282,8 +283,8 @@ function assignmentReleaseSettings(settings?: ReleaseConfig | null) {
   return settings && 'customization' in settings ? settings : undefined;
 }
 
-export function GovernedCatalog({ catalog, detail, governance, route, session, lifecycleFixtures, summary, showTaskHistory, onAccessLost }: {
-  catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
+export function GovernedCatalog({ client, catalog, detail, governance, route, session, lifecycleFixtures, summary, showTaskHistory, onAccessLost }: {
+  client?: AdminClient; catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
   detail?: EnterpriseResources['companyAgent'];
   lifecycleFixtures?: EnterpriseResources['lifecycleFixtures']; showTaskHistory?: boolean;
   route: AdminRoute; session: AdminSession; summary?: ReactNode; onAccessLost: () => void;
@@ -295,13 +296,15 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
   const create = named && route.query.has('create') && !route.id;
   const selectedId = route.id || (create ? '' : route.agentId ?? '');
   const agent = agents.data?.find(candidate => candidate.id === selectedId);
-  const releaseOpen = Boolean(route.id);
+  const remote = agent?.kind === 'remote';
+  const remoteClient = session.actor.kind === 'human' && workbenchAction(session, 'platform.policy.write') ? client : undefined;
+  const releaseOpen = Boolean(route.id && agents.data) && !remote;
   // Entering or leaving the release workbench can follow a publish in another session.
   const readDetail = useCallback((signal: AbortSignal) => detail!(selectedId, signal), [detail, selectedId, releaseOpen]);
-  const agentDetail = useAdminRead(readDetail, undefined, Boolean(detail && agent && !lifecycleFixtures));
+  const agentDetail = useAdminRead(readDetail, undefined, Boolean(detail && agent && !remote && !lifecycleFixtures));
   const target = { agent_id: selectedId };
   const owner = sessionKey(session);
-  const releaseKey = route.id ? releaseView(route.query) ?? 'release' : undefined;
+  const releaseKey = releaseOpen ? releaseView(route.query) ?? 'release' : undefined;
   const detailData = agentDetail.data;
   const lifecycle: AgentLifecycleSource = lifecycleFixtures ? { kind: 'fixture', data: lifecycleFixtures.get(selectedId) } : {
     kind: 'live', read: agentDetail.loading ? { state: 'loading' }
@@ -319,6 +322,7 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
     {!selectedId ? <PageHeader title="公司 Agent" description="管理 Agent 目錄、發布版本與 Workspace 分配。"
       actions={agents.data?.length !== 0 ? createAction : undefined} /> : null}
     {!selectedId ? summary : null}
+    {!selectedId && !create && remoteClient ? <RemoteCatalogPanel client={remoteClient} session={session} onChanged={agents.reload} /> : null}
     {!named && !releaseKey ? <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p> : null}
     {create ? <CreateCompanyDraft governance={governance} session={session} onAccessLost={recover} /> : null}
     <ReadFeedback resource={agents} label="公司 Agent" />
@@ -328,8 +332,10 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
       selectedId={selectedId} hrefFor={agentSelectionHref} releaseKey={releaseKey}
       inspector={selectedId ? <AgentInspector id={selectedId} agent={agent} backHref={agentSelectionHref()} backLabel="返回公司 Agent 目錄"
         taskHistoryHref={showTaskHistory && agent && !releaseKey ? agentTaskHistoryHref(agent.id) : undefined}
-        releaseOpen={Boolean(releaseKey)} releaseHref={releaseKey ? agentSelectionHref(selectedId) : releaseHref(target)}>
-        {agent && !releaseKey ? <AgentLifecycle source={lifecycle}
+        releaseOpen={Boolean(releaseKey)} releaseHref={remote ? undefined : releaseKey ? agentSelectionHref(selectedId) : releaseHref(target)}>
+        {remote && remoteClient ? <RemoteDetail key={selectedId} id={selectedId} client={remoteClient}
+          session={session} onChanged={agents.reload} /> : null}
+        {agent && !remote && !releaseKey ? <AgentLifecycle source={lifecycle}
           evaluation={lifecycle.kind === 'live' ? <CompanyEvaluationEntry agent={agent.id} session={session} /> : undefined} /> : null}
         {!agent && agents.data && !releaseKey ? <p>目前找不到這個 Agent。</p> : null}
       </AgentInspector> : undefined}
