@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSubmitHonorsRetryAfter(t *testing.T) {
 	file, err := os.Open("../../contracts/fixtures/consumer-governance/http.json")
 	if err != nil {
@@ -39,43 +43,37 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 	if err != nil || seconds < 1 {
 		t.Fatal("expected a positive Retry-After fixture")
 	}
-	payload := []byte(`{"target":{"type":"agent","id":"summary"},"input":{"report":"monthly"},"idempotency_key":"monthly-example"}`)
+	payload := []byte(`{"message":{"messageId":"monthly-example","parts":[{"data":{"report":"monthly"}}],"role":"ROLE_USER"}}`)
 	attempts := make(chan time.Time, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		w := httptest.NewRecorder()
 		body, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(body, payload) || r.Method != http.MethodPost || r.URL.Path != "/v1/tasks" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
+		if err != nil || !bytes.Equal(body, payload) || r.Method != http.MethodPost || r.URL.Path != "/prefix/agents/summary/http/message:send" {
+			t.Fatal("unexpected A2A request")
 		}
-		if r.Header.Get("X-Gateway-User-ID") != "example-user" || r.Header.Get("Authorization") != "Bearer example-key" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
+		if r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("Accept") != "application/a2a+json" || r.Header.Get("Authorization") != "Bearer example-key" {
+			t.Fatal("unexpected A2A headers")
 		}
 		if len(attempts) == 0 {
 			attempts <- time.Now()
 			w.Header().Set("Retry-After", retryAfter)
 			w.WriteHeader(http.StatusTooManyRequests)
-			return
+			return w.Result(), nil
 		}
 		attempts <- time.Now()
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer server.Close()
-	request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/tasks", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatal("construct task request")
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer example-key")
-	request.Header.Set("X-Gateway-User-ID", "example-user")
+		w.Header().Set("Content-Type", "application/a2a+json")
+		io.WriteString(w, `{"task":{"id":"t","contextId":"c","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"artifactId":"summary","parts":[{"data":{"summary":"done"}}]}]}}`)
+		return w.Result(), nil
+	})}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+5)*time.Second)
 	defer cancel()
-	response, err := Submit(ctx, server.Client(), request)
+	response, err := Submit(ctx, client, "https://gateway.example.invalid/prefix/agents/summary/http/", "example-key", "monthly-example", "monthly")
 	if err != nil {
 		t.Fatal("submit task with backoff")
 	}
 	response.Body.Close()
-	if response.StatusCode != http.StatusAccepted || len(attempts) != 2 {
+	if response.StatusCode != http.StatusOK || len(attempts) != 2 {
 		t.Fatalf("submission returned %d after %d attempts", response.StatusCode, len(attempts))
 	}
 	first, second := <-attempts, <-attempts

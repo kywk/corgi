@@ -86,8 +86,8 @@ def load_instructions(bridge, task):
         layers = manifest["instruction_layers"]
         if manifest["manifest_version"] != 2 or [layer["layer"] for layer in layers] != ["platform_required", "standard"]:
             raise ValueError("unsupported_manifest")
-        if (task.get("tools") or task.get("package_entrypoints") or manifest.get("required_steps")
-                or manifest["result_mode"] != "host_reference"):
+        if (task.get("tools") or task.get("package_entrypoints")
+                or manifest["result_mode"] != "gateway_verified"):
             raise ValueError("unsupported_resource")
         texts = []
         for layer in layers:
@@ -115,7 +115,7 @@ def main():
     bridge = Bridge()
     bridge.tool("check_in", agent_resource_capabilities={
         "manifest_versions": [2], "content_formats": ["text/plain"],
-        "max_resolved_text_bytes": 131072, "runtime_capabilities": ["layered_load"],
+        "max_resolved_text_bytes": 131072, "runtime_capabilities": ["layered_load", "gateway_verified_finish"],
     })
     claim = bridge.tool("claim")
     if claim.get("status") == "empty":
@@ -134,6 +134,8 @@ def main():
         system = "在國高中數理教室中工作。遵守下列平台指示。\n" + platform
         question = json.dumps(task["input"], ensure_ascii=False)
         context = "Project 教學指示：\n" + project + "\n學生輸入 JSON：\n" + question
+        if task.get("resume_input") is not None:
+            context += "\n學生補充 JSON：\n" + json.dumps(task["resume_input"], ensure_ascii=False)
         plan = infer(config.opencode, config.manager_model, "manager", system,
                      context + "\n為負責回答的老師整理簡短教學步驟，只輸出要點。")
         record(task_id, "manager", config.manager_model, "answered")

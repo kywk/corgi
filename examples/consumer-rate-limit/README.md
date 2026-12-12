@@ -1,23 +1,23 @@
-# 宿主遇到 Key 流量限制
+# 宿主遇到消費端流量限制
 
-宿主提交任務時保留同一份 JSON 和 `idempotency_key`。收到 HTTP 429 `rate_limited` 後，依 `Retry-After` 的整數秒等待，再以原請求重送一次。宿主的逾時或取消會中止等待，第二次仍收到 429 時將結果交回呼叫端。
+月報後端使用 Go 標準函式庫，從已核准的名片取得完整 HTTP+JSON URL，保留反向代理前綴。服務 Bearer 只放在後端。宿主驗證登入與報表權限後，替每次業務操作產生並保存唯一的 messageId，同一操作重試沿用原值。
 
-宿主使用自己的 Project Key 與已驗證的使用者呼叫 `GET /v1/targets`，選出已發布的 Agent 或 Group。`Submit` 接受宿主已設定的 HTTP client 及 `POST /v1/tasks` 請求。用 `bytes.NewReader` 建立請求可讓 Go 重新讀取相同的 body。由呼叫端關閉最後取得的回應。
-
-```go
-taskJSON := []byte(`{"target":{"type":"agent","id":"summary"},"input":{"report":"monthly"},"idempotency_key":"monthly-example"}`)
-request, err := http.NewRequest(http.MethodPost, gatewayURL+"/v1/tasks", bytes.NewReader(taskJSON))
-if err != nil {
-    return nil, err
+~~~go
+client := &http.Client{
+    Timeout: 30 * time.Second,
+    CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
-request.Header.Set("Content-Type", "application/json")
-request.Header.Set("Authorization", "Bearer "+projectKey)
-request.Header.Set("X-Gateway-User-ID", userID)
-return ratelimit.Submit(ctx, hostClient, request)
-```
+ctx, cancel := context.WithTimeout(ctx, time.Minute)
+defer cancel()
+resp, err := ratelimit.Submit(ctx, client, "https://gateway.example.invalid/corgi/agents/summary/http", token, messageID, "monthly")
+if err != nil {
+    return err
+}
+defer resp.Body.Close()
+~~~
 
-以凍結的 429 樣本驗證退避和原任務重送。
+Submit 以 A2A 1.0 等待模式呼叫 POST message:send。收到 HTTP 429 且 Retry-After 為有效的整數秒時，等待後原樣重送一次。取消或整體期限會中止等待。第二次仍限流或無法判讀等待時間時，呼叫端直接取得 429。
 
-```sh
-go test -count=1 ./examples/consumer-rate-limit
-```
+HTTP 200 後檢查 task.status.state。只有 TASK_STATE_COMPLETED 才能依月報契約驗證 task.artifacts[].parts[].data.summary。其他狀態的查詢、補件與取消見[教室後端](../stem-demo/site/server.py)。
+
+從儲存庫根目錄執行 `go test -count=1 ./examples/consumer-rate-limit`，以固定 429 樣本驗證退避時間與兩次請求內容。
