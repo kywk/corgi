@@ -22,13 +22,12 @@ def request(path, body=None):
     ):
         raise ValueError("Use HTTPS or a loopback Gateway")
     headers = {
-        "Authorization": "Bearer " + os.environ["PROJECT_KEY"],
-        "X-Gateway-User-ID": os.environ["GATEWAY_USER"],
+        "Authorization": "Bearer " + os.environ["GATEWAY_TOKEN"],
         "Content-Type": "application/json",
     }
     payload = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(base + "/v1/linear-runs" + path, payload, headers)
-    # Never forward the Project Key to a redirect target.
+    # Never forward the bearer token to a redirect target.
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
         return json.load(response)
 

@@ -27,7 +27,10 @@ func linearFixture(t *testing.T) linearSave {
 func TestLinearRoutes(t *testing.T) {
 	g := Gateway{mux: http.NewServeMux()}
 	g.routes()
-	for _, path := range []string{"/v1/workflow-runs", "/v1/linear-runs", "/v1/admin/workspaces/a/projects/p/workflow-definitions/d/publish"} {
+	for _, path := range []string{
+		"/v1/workflow-runs", "/v1/workflow-runs/r/cancel", "/v1/workflow-runs/r/steps/1/resume",
+		"/v1/linear-runs", "/v1/admin/workspaces/a/projects/p/workflow-definitions/d/publish",
+	} {
 		_, pattern := g.mux.Handler(httptest.NewRequest("POST", path, nil))
 		if pattern == "" || pattern == "/" {
 			t.Fatal(path)
@@ -146,15 +149,15 @@ func TestPostgresLinearWorkflow(t *testing.T) {
 		if body == nil {
 			method = "GET"
 		}
-		return unpack[linearRun](t, f.want(200, method, path, key, "alice", body))
+		return unpack[linearRun](t, f.want(200, method, path, key, "", body))
 	}
 	run := host("/linear-runs", start)
 	if run.ID == "" || host("/linear-runs", start).ID != run.ID {
 		t.Fatal(run)
 	}
 	path := "/linear-runs/" + run.ID
-	f.want(404, "GET", path, other, "alice", nil)
-	f.want(404, "GET", path, key, "bob", nil)
+	f.want(404, "GET", path, other, "", nil)
+	f.want(404, "GET", path, f.key("alpha", "qa").Token, "", nil)
 	*b.Expected = 1
 	*b.Graph.Limit = 0
 	f.releaseWant(200, "PUT", d, "editor", b)

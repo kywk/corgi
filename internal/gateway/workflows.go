@@ -17,6 +17,8 @@ func (g *Gateway) workflowRoutes() {
 	g.route("POST /v1/workflow-runs", gateConsumer, "workflow.start", startWorkflowRun)
 	g.route("GET /v1/workflow-runs/{run_id}", gateConsumer, "", getWorkflowRun)
 	g.route("POST /v1/workflow-runs/{run_id}/steps/{step}/dispatch", gateConsumer, "workflow.dispatch", dispatchWorkflowStep)
+	g.route("POST /v1/workflow-runs/{run_id}/cancel", gateConsumer, "workflow.cancel", cancelWorkflowRun)
+	g.route("POST /v1/workflow-runs/{run_id}/steps/1/resume", gateConsumer, "workflow.resume", resumeWorkflowSummary)
 	g.route("POST /v1/workflow-runs/{run_id}/reports", gateConsumer, "workflow.report", reportWorkflowEffect)
 	g.route("GET /v1/admin/workflow-runs", workbenchSettingsRead, "", listAdminWorkflowRuns)
 	g.route("GET /v1/admin/workflow-runs/{run_id}", workbenchSettingsRead, "", getAdminWorkflowRun)
@@ -66,20 +68,23 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if body.ApprovalDeadline.IsZero() {
 		return reply{}, invalid("An approval_deadline is required")
 	}
-	if body.ApproverID == op.actor.UserID {
+	if !op.allowsWorkflow("invoke", body.ParentAgentID, body.SummaryAgentID, body.DraftAgentID) {
 		return reply{}, errForbidden
 	}
 	body.ApprovalDeadline = body.ApprovalDeadline.UTC().Truncate(time.Microsecond)
-	project, err := op.consumerProject()
+	project, err := op.workflowProject()
 	if err != nil {
+		return reply{}, err
+	}
+	if err := op.checkWorkflowApprovers(body.ApproverID); err != nil {
 		return reply{}, err
 	}
 	hash := jsonHash(body)
 	var existingID string
 	var existingHash []byte
 	err = op.row(`SELECT id,start_hash FROM gateway_workflow_runs
-		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND key_lineage_id=$4 AND start_key=$5`,
-		project.WorkspaceID, project.ID, op.actor.UserID, op.actor.keyLineageID, body.IdempotencyKey).Scan(&existingID, &existingHash)
+		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND consumer_id=$4 AND start_key=$5`,
+		project.WorkspaceID, project.ID, op.actor.UserID, op.actor.consumerID, body.IdempotencyKey).Scan(&existingID, &existingHash)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
@@ -171,10 +176,10 @@ func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []
 	}
 	if _, err := op.exec(`INSERT INTO gateway_workflow_runs
 		(id,project_id,workspace_id,user_id,parent_task_id,workflow_id,workflow_version,approver_id,
-		 approval_deadline,model_request_limit,start_key,start_hash,key_lineage_id,created_at,updated_at)
+		 approval_deadline,model_request_limit,start_key,start_hash,consumer_id,created_at,updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
 		runID, project.ID, project.WorkspaceID, op.actor.UserID, parentID, body.WorkflowID, body.WorkflowVersion,
-		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.actor.keyLineageID, op.now); err != nil {
+		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.actor.consumerID, op.now); err != nil {
 		return reply{}, err
 	}
 	for i, step := range steps {
@@ -237,7 +242,7 @@ func dispatchWorkflowStep(op *operation) (reply, error) {
 	default:
 		return reply{}, errNotFound
 	}
-	run, err := op.ownedWorkflow()
+	run, err := op.ownedWorkflow("invoke")
 	if err != nil {
 		return reply{}, err
 	}
@@ -323,7 +328,7 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.insertTask(taskID, project, snapshot, input, run.keyID, taskID, hash, nil); err != nil {
+	if err := op.insertTask(taskID, project, snapshot, input, op.actor.keyID, taskID, hash, nil); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_workflow_steps SET task_id=$3,dispatch_key=$4,dispatch_hash=$5
@@ -416,7 +421,7 @@ func reportWorkflowEffect(op *operation) (reply, error) {
 	default:
 		return reply{}, invalid("Invalid workflow report outcome")
 	}
-	run, err := op.ownedWorkflow()
+	run, err := op.ownedWorkflow("invoke")
 	if err != nil {
 		return reply{}, err
 	}
@@ -456,4 +461,107 @@ func reportWorkflowEffect(op *operation) (reply, error) {
 	}
 	op.event.ReasonCode = body.Outcome
 	return op.respondWorkflow(http.StatusOK, run.view.ID)
+}
+
+func (op *operation) workflowProject() (Project, error) {
+	a := op.actor
+	if a.consumerID == "" || a.principalID == "" || a.UserID != a.principalID {
+		return Project{}, errUnauthenticated
+	}
+	p, err := op.project(a.WorkspaceID, a.ProjectID)
+	if err != nil {
+		return Project{}, err
+	}
+	op.event.WorkspaceID, op.event.ProjectID, op.event.PolicyVersion = p.WorkspaceID, p.ID, p.PolicyVersion
+	return p, nil
+}
+
+// Delegated subjects can also be named administrators. Compare both IDs
+// without trusting a caller-supplied user identity.
+func (op *operation) checkWorkflowApprovers(approvers ...string) error {
+	a := op.actor
+	var subject string
+	if len(approvers) > 0 && a.principalKind == "delegated" {
+		if err := op.row(`SELECT subject FROM gateway_principals
+ WHERE workspace_id=$1 AND project_id=$2 AND consumer_id=$3 AND id=$4`,
+			a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID).Scan(&subject); err != nil {
+			return err
+		}
+	}
+	for _, id := range approvers {
+		if id == a.principalID || id == subject {
+			return errForbidden
+		}
+	}
+	return nil
+}
+
+func (op *operation) allowsWorkflow(action string, targets ...string) bool {
+	for _, target := range targets {
+		if !op.actor.allows(action, target) {
+			return false
+		}
+	}
+	return true
+}
+
+func cancelWorkflowRun(op *operation) (reply, error) {
+	if err := op.decodeWorkflow(&struct{}{}); err != nil {
+		return reply{}, err
+	}
+	run, err := op.ownedWorkflow("cancel")
+	if err != nil {
+		return reply{}, err
+	}
+	op.setWorkflowEvent(run)
+	if run.closed {
+		op.event.Action = ""
+		return respond(http.StatusOK, run.view), nil
+	}
+	parent, err := op.task(run.view.ParentTaskID)
+	if err != nil {
+		return reply{}, err
+	}
+	if _, err = op.cancel(parent.Task); err != nil {
+		return reply{}, err
+	}
+	if err = op.expireWorkflowRuns(); err != nil {
+		return reply{}, err
+	}
+	return op.respondWorkflow(http.StatusOK, run.view.ID)
+}
+
+func resumeWorkflowSummary(op *operation) (reply, error) {
+	var body struct {
+		Input json.RawMessage `json:"input"`
+		Key   string          `json:"idempotency_key"`
+	}
+	if err := op.decodeWorkflow(&body); err != nil {
+		return reply{}, err
+	}
+	if !validID(body.Key) {
+		return reply{}, invalid("Invalid resume idempotency_key")
+	}
+	input, err := canonicalJSON(body.Input)
+	if err != nil {
+		return reply{}, err
+	}
+	run, err := op.ownedWorkflow("resume")
+	if err != nil {
+		return reply{}, err
+	}
+	step := run.view.Steps[0]
+	if step.TaskID == "" {
+		return reply{}, errState
+	}
+	op.setWorkflowEvent(run)
+	op.event.TaskID, op.event.AgentID = step.TaskID, step.AgentID
+	t, err := op.task(step.TaskID)
+	if err != nil {
+		return reply{}, err
+	}
+	if err = op.requeue(t, input, body.Key); err != nil {
+		return reply{}, err
+	}
+	return op.respondWorkflow(http.StatusAccepted, run.view.ID)
 }

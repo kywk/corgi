@@ -63,6 +63,15 @@ func (r *linearState) enter(n linearNode, at time.Time) {
 	}
 }
 
+func (op *operation) authorizeLinear(action string, path []linearNode) error {
+	for _, n := range path {
+		if n.Kind == "target" && !op.actor.allows(action, n.Target.ID) {
+			return errForbidden
+		}
+	}
+	return nil
+}
+
 func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	var b struct {
 		Definition string          `json:"definition_id"`
@@ -84,7 +93,7 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	hash := jsonHash(b)
 	var id string
 	var prior []byte
-	err = op.row(`SELECT id,start_hash FROM gateway_linear_runs WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND lineage_id=$4 AND start_key=$5`, s.WorkspaceID, s.ProjectID, op.actor.UserID, op.actor.keyLineageID, b.Key).Scan(&id, &prior)
+	err = op.row(`SELECT id,start_hash FROM gateway_linear_runs WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND consumer_id=$4 AND start_key=$5`, s.WorkspaceID, s.ProjectID, op.actor.UserID, op.actor.consumerID, b.Key).Scan(&id, &prior)
 	if err == nil {
 		if !bytes.Equal(hash, prior) {
 			return "", errConflict
@@ -102,17 +111,24 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := op.checkLinear(d, false); err != nil {
-		return "", err
-	}
 	path, err := d.Graph.path()
 	if err != nil {
 		return "", err
 	}
+	if err := op.authorizeLinear("invoke", path); err != nil {
+		return "", err
+	}
+	var approvers []string
 	for _, n := range path {
-		if n.Kind == "approval" && n.Approver == op.actor.UserID {
-			return "", errForbidden
+		if n.Kind == "approval" {
+			approvers = append(approvers, n.Approver)
 		}
+	}
+	if err := op.checkWorkflowApprovers(approvers...); err != nil {
+		return "", err
+	}
+	if _, err := op.checkLinear(d, false); err != nil {
+		return "", err
 	}
 	id, err = randomID("linear-")
 	if err != nil {
@@ -124,8 +140,8 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = op.exec(`INSERT INTO gateway_linear_runs(id,workspace_id,project_id,definition_id,version,user_id,lineage_id,start_key,start_hash,input,state)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, s.WorkspaceID, s.ProjectID, d.ID, d.Revision, op.actor.UserID, op.actor.keyLineageID, b.Key, hash, []byte(b.Input), raw)
+	_, err = op.exec(`INSERT INTO gateway_linear_runs(id,workspace_id,project_id,definition_id,version,user_id,consumer_id,start_key,start_hash,input,state)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, s.WorkspaceID, s.ProjectID, d.ID, d.Revision, op.actor.UserID, op.actor.consumerID, b.Key, hash, []byte(b.Input), raw)
 	return id, err
 }
 
@@ -133,7 +149,7 @@ func (op *operation) loadLinear(id string, s Scope, owner bool) (linearState, er
 	var r linearState
 	var raw []byte
 	err := op.row(`SELECT state,user_id,input FROM gateway_linear_runs WHERE id=$1 AND workspace_id=$2 AND project_id=$3
- AND (NOT $4::boolean OR (user_id=$5 AND lineage_id=$6))`, id, s.WorkspaceID, s.ProjectID, owner, op.actor.UserID, op.actor.keyLineageID).Scan(&raw, &r.user, &r.input)
+ AND (NOT $4::boolean OR (user_id=$5 AND consumer_id=$6))`, id, s.WorkspaceID, s.ProjectID, owner, op.actor.UserID, op.actor.consumerID).Scan(&raw, &r.user, &r.input)
 	if err != nil {
 		return r, missing(err)
 	}
@@ -171,13 +187,20 @@ func linearHost(op *operation) (reply, error) {
 		}
 		p, err = op.pathProject(workbenchWorkflowApprove)
 	} else {
-		p, err = op.consumerProject()
+		p, err = op.workflowProject()
 	}
 	if err != nil {
 		return reply{}, err
 	}
 	s := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
 	id := op.request.PathValue("run_id")
+	action := "invoke"
+	switch op.event.Action {
+	case "":
+		action = "read"
+	case "linear.cancel":
+		action = "cancel"
+	}
 	if op.event.Action == "linear.start" {
 		id, err = op.startLinear(p, s)
 		if err != nil {
@@ -187,6 +210,11 @@ func linearHost(op *operation) (reply, error) {
 	r, err := op.loadLinear(id, s, !admin)
 	if err != nil {
 		return reply{}, err
+	}
+	if !admin {
+		if err := op.authorizeLinear(action, r.path); err != nil {
+			return reply{}, err
+		}
 	}
 	op.event.RequestID, op.event.ResourceID, op.event.Revision, op.event.UserID = id, r.Definition, r.Version, r.user
 	before := jsonHash(r)
@@ -213,7 +241,7 @@ func linearHost(op *operation) (reply, error) {
 	}
 	// Never persist a second copy of a result reference or disclose it to
 	// an approver via the consumer projection.
-	if !admin {
+	if !admin && action == "read" {
 		for i, step := range r.Steps {
 			if step.Status != "succeeded" {
 				continue
