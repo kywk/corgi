@@ -186,13 +186,12 @@ func TestA4(t *testing.T) {
 		expect(t, "domain tool runs after replay", f.domain.counts().ToolRuns, 1)
 		expect(t, "domain tool posts after replay", f.domain.counts().ToolPosts, 1)
 
-		output := "External worker summary: " + tool.Output.Text
+		data, err := json.Marshal(object{"summary": "External worker summary: " + tool.Output.Text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := string(data)
 		finish := object{"attempt_id": a.AttemptID, "status": "succeeded", "output": output}
-		f.domain.dropNextResult()
-		m.call(t, "finish", finish, "result_store_unavailable", true)
-		expect(t, "stored writes before lost callback reply", f.domain.counts().ResultWrites, 1)
-		expect(t, "result reference before Gateway finish", f.project.task(t, id).ResultRef, "")
-		assertTaskCharge(t, f.admin, id, 0, 0, "")
 		finishPath := base + "/attempts/" + a.AttemptID + "/finish"
 		f.proxy.dropNextOK(finishPath)
 		m.call(t, "finish", finish, "gateway_unavailable", true)
@@ -201,14 +200,12 @@ func TestA4(t *testing.T) {
 		assertTaskCharge(t, f.admin, id, 1, priceMinor, priceCurrency)
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "succeeded", "")
 		expect(t, "committed and replayed finish responses", f.proxy.count(finishPath, 200), 2)
-		expect(t, "idempotent result callback posts", f.domain.counts().ResultPosts, 2)
-		expect(t, "idempotent result writes", f.domain.counts().ResultWrites, 1)
 		f.domain.verifyOwnerRead(t, f.project, f.agentID, finished, output)
 		f.occupied(t, 0)
 		expect(t, "replayed task submission", f.project.submit(t, "complete", f.agentID), id)
 		assertTaskCharge(t, f.admin, id, 1, priceMinor, priceCurrency)
 		m.close(t)
-		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 result_posts=2 result_writes=1 finish_responses=2 owner_result=200 charge=%d %s minor units", id, a.AttemptID, priceMinor, priceCurrency)
+		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 artifacts=1 finish_responses=2 owner_result=200 charge=%d %s minor units", id, a.AttemptID, priceMinor, priceCurrency)
 	})
 
 	t.Run("no_eligible_task", func(t *testing.T) {
@@ -259,7 +256,7 @@ func TestA4(t *testing.T) {
 		a := f.claim(t, m, id)
 		f.project.consumer.want(t, 200, "POST", f.project.httpPath(f.agentID)+"/tasks/"+id+":cancel", object{})
 		assertMCPStatus(t, m.ok(t, "status", object{"attempt_id": a.AttemptID}), a.AttemptID, "cancelling", "cancelled")
-		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": "late"}, "stale_lease", false)
+		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": `{"summary":"late"}`}, "stale_lease", false)
 		f.occupied(t, 1)
 		assertMCPStatus(t, m.ok(t, "finish", object{"attempt_id": a.AttemptID, "status": "cancelled"}), a.AttemptID, "cancelled", "")
 		f.occupied(t, 0)
@@ -289,7 +286,7 @@ func TestA4(t *testing.T) {
 		expect(t, "Gateway cancellation reason", expired.Reason, "lease_expired")
 		f.proxy.setDown(false)
 		assertMCPStatus(t, m.ok(t, "status", object{"attempt_id": a.AttemptID}), a.AttemptID, "cancelling", "lease_expired")
-		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": "expired"}, "stale_lease", false)
+		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": `{"summary":"expired"}`}, "stale_lease", false)
 		m.close(t)
 		f.occupied(t, 1)
 

@@ -385,7 +385,11 @@ func (op *operation) cancelPublished(alias, id string) error {
  cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
 		return err
 	}
-	_, err = op.exec(`UPDATE gateway_tasks SET cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
+	if !t.remote && t.attemptID != "" {
+		_, err = op.exec(`UPDATE gateway_tasks SET status='cancelling',reason_code='cancelled',cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
+	} else {
+		_, err = op.exec(`UPDATE gateway_tasks SET cancel_requested_at=$2,updated_at=$2 WHERE id=$1`, id, op.now)
+	}
 	if err != nil || t.remote || t.attemptID == "" {
 		return err
 	}

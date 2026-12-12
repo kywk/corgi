@@ -16,7 +16,7 @@ import (
 const (
 	directModel    = "fixture-direct-assistant"
 	providerToken  = "n6-fixture-provider"
-	directOutput   = "Summary from the node's provider."
+	directOutput   = `{"summary":"Summary from the node's provider."}`
 	completionPath = "/v1/chat/completions"
 )
 
@@ -68,7 +68,6 @@ func TestA2(t *testing.T) {
 	primaryDomain.verifyOwnerRead(t, primary, agentID, completed, directOutput)
 	call := provider.verifyCall(t, 1)
 	assertModelReceipt(t, h, base, completed, call, "succeeded")
-	expect(t, "successful result writes", primaryDomain.counts().ResultWrites, 1)
 
 	interrupted := primary.submit(t, "offline-provider-interrupted", agentID)
 	priorClaims := h.proxy.count(base+"/claim", http.StatusNoContent)
@@ -90,8 +89,8 @@ func TestA2(t *testing.T) {
 	call = provider.verifyCall(t, 2)
 	assertModelReceipt(t, h, base, failed, call, "failed", "unknown")
 	expect(t, "interrupted result reference", failed.ResultRef, "")
-	expect(t, "result callback posts after provider interruption", primaryDomain.counts().ResultPosts, 1)
-	expect(t, "other Project result writes", otherDomain.counts().ResultWrites, 0)
+	expect(t, "result callback posts after provider interruption", primaryDomain.counts().ResultPosts, 0)
+	expect(t, "other Project result writes", otherDomain.counts().ResultPosts, 0)
 
 	replacementToken := h.issueNode(t, replacementID, pool, "managed", "node_direct", primary, other)
 	provider.setInterrupted(false)

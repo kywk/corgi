@@ -15,15 +15,6 @@ const (
 	noteText      = "A node can summarize this fixture note."
 )
 
-type storedResult struct {
-	ProjectID   string `json:"project_id"`
-	WorkspaceID string `json:"workspace_id"`
-	UserID      string `json:"user_id"`
-	TaskID      string `json:"task_id"`
-	AttemptID   string `json:"attempt_id"`
-	Output      string `json:"output"`
-}
-
 type grant struct {
 	ID          string `json:"grant_id"`
 	ProjectID   string `json:"project_id"`
@@ -35,9 +26,9 @@ type grant struct {
 }
 
 type domainCounts struct {
-	ResultPosts, ResultWrites int
-	ToolPosts, ToolRuns       int
-	OutstandingTools          int
+	ResultPosts         int
+	ToolPosts, ToolRuns int
+	OutstandingTools    int
 }
 
 // The node callback is internal. Downstream consumers read the A2A Task.
@@ -46,17 +37,17 @@ type domainService struct {
 	projectID  string
 	serviceKey api
 
-	mu             sync.Mutex
-	results        map[string]storedResult
-	stats          domainCounts
-	dropResult     bool
+	mu sync.Mutex
+
+	stats domainCounts
+
 	disconnectTool bool
 }
 
 func newDomain(t *testing.T, projectID string, toolKey api, disconnectTool bool) *domainService {
 	t.Helper()
 	d := &domainService{
-		projectID: projectID, serviceKey: toolKey, results: make(map[string]storedResult),
+		projectID: projectID, serviceKey: toolKey,
 		disconnectTool: disconnectTool,
 	}
 	mux := http.NewServeMux()
@@ -78,44 +69,11 @@ func (d *domainService) counts() domainCounts {
 	return d.stats
 }
 
-func (d *domainService) dropNextResult() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.dropResult = true
-}
-
 func (d *domainService) store(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.stats.ResultPosts++
-	d.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer "+callbackToken {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	var value storedResult
-	if !decodeRequest(w, r, &value) || value.ProjectID != d.projectID ||
-		value.WorkspaceID != workspace || value.UserID == "" || value.TaskID == "" || value.AttemptID == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	d.mu.Lock()
-	old, exists := d.results[value.AttemptID]
-	if exists && old != value {
-		d.mu.Unlock()
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
-	if !exists {
-		d.results[value.AttemptID] = value
-		d.stats.ResultWrites++
-	}
-	drop := d.dropResult
-	d.dropResult = false
-	d.mu.Unlock()
-	if drop {
-		panic(http.ErrAbortHandler)
-	}
-	writeJSON(w, object{"result_ref": "results/" + value.AttemptID})
+	w.WriteHeader(http.StatusForbidden)
 }
 
 func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
@@ -158,15 +116,19 @@ func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
 func (d *domainService) verifyOwnerRead(t *testing.T, p project, target string, finished task, output string) {
 	t.Helper()
 	p.checkState(t, target, finished.ID, "TASK_STATE_COMPLETED")
-	if finished.Attempt == nil || finished.User == "" || finished.ResultRef != "results/"+finished.Attempt.ID {
-		t.Fatal("missing service identity, attempt or result callback reference")
+	if finished.Attempt == nil || finished.User == "" || finished.ResultRef != "" {
+		t.Fatal("missing service identity or attempt, or exposed result reference")
 	}
-	d.mu.Lock()
-	value := d.results[finished.Attempt.ID]
-	d.mu.Unlock()
-	if value != (storedResult{p.id, p.workspace, finished.User, finished.ID, finished.Attempt.ID, output}) {
-		t.Fatal("callback does not match the service principal, task, attempt, scope and output")
+	result := readJSON[struct {
+		Artifacts []struct {
+			Parts []struct{ Data json.RawMessage }
+		}
+	}](t, p.consumer.want(t, 200, "GET", p.httpPath(target)+"/tasks/"+finished.ID, nil))
+	var want, got struct{ Summary string }
+	if len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 || json.Unmarshal(result.Artifacts[0].Parts[0].Data, &got) != nil || json.Unmarshal([]byte(output), &want) != nil || got != want || got.Summary == "" {
+		t.Fatal("unexpected A2A result artifact")
 	}
+	expect(t, "published tasks bypass host result store", d.counts().ResultPosts, 0)
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, target any) bool {

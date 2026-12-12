@@ -142,20 +142,37 @@ func resourceGatewayAgent(id string) CompanyAgent {
 
 func publishResourceTestAgents(t *testing.T, f fixture, scope Scope, base int64, agentIDs ...string) {
 	t.Helper()
+	contract := aliasTestContract()
+	contract.Capabilities["multi_turn"], contract.Capabilities["input_required"] = true, true
+	publishResourceBindings(t, f, scope, base, contract, "", agentIDs...)
+}
+
+func publishResourceBindings(t *testing.T, f fixture, scope Scope, base int64, contract PublicationContract, aliasPrefix string, agentIDs ...string) {
+	t.Helper()
 	settings := workbenchPublicationSettings{
 		DirectAgentIDs: agentIDs, Groups: map[string]workbenchGroup{}, Agents: make(map[string]workbenchAgentPin, len(agentIDs)),
 	}
-	contract := aliasTestContract()
-	contract.Capabilities["multi_turn"], contract.Capabilities["input_required"] = true, true
 	projectPath := releaseProjectPath(scope)
 	for _, id := range agentIDs {
 		a := unpack[WorkspaceAgentAssignment](t, f.want(200, "GET", projectPath+"/agents/"+id, testAdmin, "", nil))
 		settings.Agents[id] = workbenchAgentPin{CompanyRevision: a.Agent.Revision, AssignmentRevision: a.Revision, Contract: &contract}
-		settings.Aliases = append(settings.Aliases, publicationBinding{WorkbenchTarget{"agent", id}, id, id, contract})
+		settings.Aliases = append(settings.Aliases, publicationBinding{WorkbenchTarget{"agent", id}, aliasPrefix + id, id, contract})
 	}
 	path := projectPath + "/publication"
 	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "resource-fixture", settings)))
 	pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
+}
+
+func (f fixture) finishPublished(node, token string, a assignment, status, output string) {
+	f.t.Helper()
+	if !a.OutputRequired {
+		f.t.Fatal("published assignment missing output_required")
+	}
+	body := map[string]any{"lease_version": a.LeaseVersion, "status": status, "reclaimed": true}
+	if status == "succeeded" {
+		body["output"] = output
+	}
+	f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/finish", token, "", body)
 }
 
 func TestPostgresAgentResourceV2Dispatch(t *testing.T) {
@@ -193,7 +210,7 @@ func TestPostgresAgentResourceV2Dispatch(t *testing.T) {
 		bytes.Contains(beat.body, []byte(resourceDispatchHarness)) {
 		t.Fatalf("capability withdrawal did not cancel the lease: %s", beat.body)
 	}
-	f.finish(200, node, token, a, "cancelled", "")
+	f.finishPublished(node, token, a, "cancelled", "")
 }
 
 func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
@@ -262,7 +279,7 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	}
 	checkFault(t, load(409, "load-1", digest, "failed", "digest_mismatch"), "idempotency_conflict")
 	checkFault(t, load(409, "load-2", digest, "loaded"), "invalid_state")
-	f.finish(200, node, token, a, "waiting_input", "ref:next")
+	f.finishPublished(node, token, a, "waiting_input", "")
 	checkFault(t, load(409, "load-1", digest, "loaded"), "stale_lease")
 	var contextID string
 	if err := f.app.db.QueryRow("SELECT a2a_context_id FROM gateway_tasks WHERE id=$1", taskID).Scan(&contextID); err != nil {
@@ -277,7 +294,7 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 		"lease_version": b.LeaseVersion, "event_id": "load-1", "manifest_sha256": digest, "policy_snapshot_digest": a.PolicyAgentResources.PolicySnapshotDigest, "status": "failed", "error_code": "digest_mismatch",
 	})
 	failedReceipt := unpack[agentresources.LoadReceipt](t, second)
-	f.finish(200, node, token, b, "failed", "")
+	f.finishPublished(node, token, b, "failed", "")
 	history := readConfig().AgentResourcePolicyDeliveries
 	if len(history) != 2 || history[0].AttemptID != a.AttemptID || history[1].AttemptID != b.AttemptID ||
 		!history[0].DispatchedAt.Equal(first[0].DispatchedAt) || history[1].DispatchedAt.Before(history[0].DispatchedAt) ||

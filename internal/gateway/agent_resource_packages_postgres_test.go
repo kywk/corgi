@@ -276,7 +276,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", assetPath("worker", first, asset, first.LeaseVersion+1), "", worker, nil, nil), "stale_lease")
 	f.cancelSeed(id)
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
-	f.finish(200, "worker", worker, first, "cancelled", "")
+	f.finishPublished("worker", worker, first, "cancelled", "")
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
 	f.invoke(owner, resourceTaskInput("next-package-task", testAgent), nil)
 	second := f.claim(200, "worker", worker, "second-claim")

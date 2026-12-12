@@ -27,6 +27,8 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		withResourceHosts(routeGateway, []Scope{scope}, gatewayNode).
 		withResourceHosts(routeNodeDirect, []Scope{scope}, directNode).
 		withResourceHosts(routeExternal, []Scope{scope}, externalNode)
+	f.config.PublicBaseURL = "https://example.invalid"
+	f.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir()}
 	f.config.LeaseTTL = 30 * time.Second
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
 		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
@@ -159,7 +161,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	call := modelCall{Version: gatewayAttempt.LeaseVersion, RequestID: "model-0",
 		Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}],"max_completion_tokens":5}`)}
 	f.want(200, "POST", "/nodes/"+gatewayNode+"/attempts/"+gatewayAttempt.AttemptID+"/model", gatewayToken, "", call)
-	f.finish(200, gatewayNode, gatewayToken, gatewayAttempt, "succeeded", "fixture-summary")
+	f.finishPublished(gatewayNode, gatewayToken, gatewayAttempt, "succeeded", `{"result":"fixture-summary"}`)
 	checkManagedCosts(gatewayTask, gatewayAttempt.AttemptID, routeGateway, "gateway-backup")
 
 	// Reopen the primary probe to observe a connection failure before a backup HTTP response.
@@ -299,7 +301,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		t.Fatalf("publication preflight accepted an unavailable route: %+v", blocked.TargetChecks)
 	}
 	advanced := claimExternal(200, groupTask, "host")
-	f.finish(200, externalNode, externalToken, advanced, "succeeded", "fixture-group-summary")
+	f.finishPublished(externalNode, externalToken, advanced, "succeeded", `{"result":"fixture-group-summary"}`)
 	groupView := pw06Trace(t, queue, groupTask)
 	if groupView.Dispatch.PublicationRevision != revision || groupView.Task.Status != "succeeded" || len(groupView.Dispatch.Skipped) != 1 || len(groupView.Dispatch.Attempts) != 1 ||
 		groupView.Dispatch.Skipped[0].AgentID != routeGateway || groupView.Dispatch.Attempts[0].ProviderID != manager {

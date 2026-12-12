@@ -63,12 +63,12 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 
 	expiring.want(t, 401, "POST", p.httpPath(expiryAgent)+"/message:send", noteMessage("denied"))
 	expiring.want(t, 401, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
-	finished := readJSON[task](t, worker.want(t, 200, "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", object{
-		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "result_ref": "result/expiry",
-	}))
-	expect(t, "task status after Key expiry", finished.Status, "succeeded")
-	expect(t, "task result after Key expiry", finished.ResultRef, "result/expiry")
-	expect(t, "stored task status after Key expiry", p.task(t, id).Status, "succeeded")
+	wantError(t, worker, 403, "policy_denied", "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", object{
+		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": `{"summary":"late"}`,
+	})
+	worker.want(t, 200, "POST", nodePath+"/register", registration)
+	finishFixtureTask(t, worker, expiryNode, work, "cancelled")
+	expect(t, "published task after expired credential", p.task(t, id).Status, "cancelled")
 	other, _ := expiryFixtureKey(t, h, "Unrelated consumer Key", nil)
 	other.want(t, 404, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
 
@@ -107,7 +107,7 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	}
 	finishPath := nodePath + "/attempts/" + work.AttemptID + "/finish"
 	wantError(t, worker, 409, "stale_lease", "POST", finishPath, object{
-		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "result_ref": "result/late",
+		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": `{"summary":"late"}`,
 	})
 	reclaimed := readJSON[task](t, worker.want(t, 200, "POST", finishPath, object{
 		"lease_version": work.LeaseVersion, "status": "cancelled", "reclaimed": true,
