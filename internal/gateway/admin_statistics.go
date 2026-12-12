@@ -71,6 +71,8 @@ type statisticsTasks struct {
 	Running          int64               `json:"running"`
 	Queued           int64               `json:"queued"`
 	WaitingInput     int64               `json:"waiting_input"`
+	WaitingAuth      int64               `json:"waiting_auth,omitempty"`
+	Rejected         int64               `json:"rejected,omitempty"`
 	Cancelling       int64               `json:"cancelling"`
 	SuccessRate      *float64            `json:"success_rate"`
 	ActiveWorkspaces int64               `json:"active_workspaces"`
@@ -264,10 +266,10 @@ func (op *operation) statisticsTaskQuery(q statisticsQuery) (string, []any) {
 	return `WITH samples AS (
 		SELECT t.created_at >= $5 AS is_current,
 			(CASE WHEN t.created_at >= $5 THEN NULLIF(` + taskOriginalAgent + `,'') END) COLLATE "C" AS agent_id,
-			` + workspace + `,t.status,(first.task_id IS NOT NULL OR t.attempt_id IS NOT NULL) AS claimed,
+			` + workspace + `,t.status,(first.task_id IS NOT NULL OR a.kind='managed') AS claimed,
 			CASE WHEN first.claimed_at >= t.created_at AND first.claimed_at <= $7::timestamptz
 				THEN floor(extract(epoch FROM first.claimed_at-t.created_at)*1000)::bigint END AS wait_ms,
-			CASE WHEN t.status='queued'
+			CASE WHEN ` + managedQueue + `
 				THEN greatest(0,floor(extract(epoch FROM $7::timestamptz-t.updated_at)*1000)::bigint) END AS queued_ms
 		FROM gateway_tasks t
 		LEFT JOIN gateway_attempts first ON first.task_id=t.id AND first.lease_version=1
@@ -278,6 +280,7 @@ func (op *operation) statisticsTaskQuery(q statisticsQuery) (string, []any) {
 			count(*) FILTER (WHERE status='succeeded') AS succeeded,count(*) FILTER (WHERE status='failed') AS failed,
 			count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status='running') AS running,
 			count(*) FILTER (WHERE status='queued') AS queued,count(*) FILTER (WHERE status='waiting_input') AS waiting_input,
+			count(*) FILTER (WHERE status='waiting_auth') AS waiting_auth,count(*) FILTER (WHERE status='rejected') AS rejected,
 			count(*) FILTER (WHERE status='cancelling') AS cancelling,count(DISTINCT (project_id,workspace_id)) AS active_workspaces,
 			percentile_disc(0.95) WITHIN GROUP (ORDER BY wait_ms) AS p95_ms,count(wait_ms) AS samples,
 			count(*) FILTER (WHERE claimed AND wait_ms IS NULL) AS missing_samples,max(queued_ms) AS oldest_queued_ms
@@ -305,7 +308,7 @@ func (op *operation) loadStatisticsTasks(q statisticsQuery, out *adminStatistics
 		tasks := &agent.Tasks
 		w := &tasks.FirstWait
 		if err := rows.Scan(&current, &total, &agent.AgentID, &tasks.TaskCount,
-			&tasks.Succeeded, &tasks.Failed, &tasks.Cancelled, &tasks.Running, &tasks.Queued, &tasks.WaitingInput, &tasks.Cancelling,
+			&tasks.Succeeded, &tasks.Failed, &tasks.Cancelled, &tasks.Running, &tasks.Queued, &tasks.WaitingInput, &tasks.WaitingAuth, &tasks.Rejected, &tasks.Cancelling,
 			&tasks.ActiveWorkspaces, &w.P95MS, &w.SampleCount, &w.MissingSampleCount, &tasks.OldestQueuedMS); err != nil {
 			return err
 		}

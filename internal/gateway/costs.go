@@ -148,7 +148,7 @@ const costEntries = `
 		l.price_snapshot->>'input_micros_per_token',l.price_snapshot->>'output_micros_per_token',l.period_start,l.period_end,
 		l.state,COALESCE(l.outcome,''),l.reason_code,l.currency,NULL,l.input_tokens,l.output_tokens,l.estimated_cost_micros,
 		CASE WHEN l.state IN ('reserved','started','pending') THEN l.reserved_cost_micros END,l.key_id,l.key_lineage_id
-	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id
+	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id AND a.kind='managed'
 	JOIN gateway_model_ledger l ON l.attempt_id=a.id AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id
 	UNION ALL
 	SELECT 'external',COALESCE(a.claimed_at,t.created_at),CASE WHEN a.claimed_at IS NULL THEN 'task_created' ELSE 'attempt_claimed' END,
@@ -459,7 +459,7 @@ func reconcileProjectModel(op *operation) (reply, error) {
 	if !validID(body.AttemptID) || !key.valid() {
 		return reply{}, invalid("Invalid route attempt identity")
 	}
-	a, err := scanAttempt(op.row(attemptSelect+` WHERE id=$1 AND EXISTS
+	a, err := scanAttempt(op.row(attemptSelect+` WHERE kind='managed' AND id=$1 AND EXISTS
 		(SELECT 1 FROM gateway_tasks t WHERE t.id=gateway_attempts.task_id AND t.workspace_id=$2 AND t.project_id=$3)`,
 		body.AttemptID, project.WorkspaceID, project.ID))
 	if err != nil {

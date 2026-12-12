@@ -128,7 +128,7 @@ func (op *operation) recordRetention(report retentionReport, actor eventActor, o
 
 const purgeTaskPayloadSQL = `WITH eligible AS MATERIALIZED (
 	SELECT t.id FROM gateway_tasks t
-	WHERE t.payload_purged_at IS NULL AND t.status IN ('succeeded','failed','cancelled') AND t.updated_at<$3
+	WHERE t.payload_purged_at IS NULL AND t.status IN ('succeeded','failed','cancelled','rejected') AND NOT t.reconciliation_pending AND t.updated_at<$3
 	AND ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2)
 	AND NOT EXISTS (SELECT 1 FROM gateway_linear_steps s JOIN gateway_linear_runs r ON r.id=s.run_id
 		WHERE s.task_id=t.id AND r.state->>'status' IN ('ready','running','waiting_approval','reconciliation_required'))

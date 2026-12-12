@@ -33,6 +33,17 @@ func run() error {
 	if err != nil {
 		return errors.New("GATEWAY_ENCRYPTION_KEY must be base64")
 	}
+	var storage *gateway.ArtifactConfig
+	dir, bucket := os.Getenv("GATEWAY_ARTIFACT_DIR"), os.Getenv("GATEWAY_ARTIFACT_BUCKET")
+	if dir != "" && bucket != "" {
+		return errors.New("configure one artifact backend")
+	}
+	if dir != "" {
+		storage = &gateway.ArtifactConfig{Backend: "local", LocalDir: dir}
+	}
+	if bucket != "" {
+		storage = &gateway.ArtifactConfig{Backend: "s3", Bucket: bucket, Region: os.Getenv("AWS_REGION"), Endpoint: os.Getenv("GATEWAY_ARTIFACT_ENDPOINT")}
+	}
 	var a2a *gateway.A2AConfig
 	if raw := os.Getenv("GATEWAY_A2A_CONFIG"); raw != "" {
 		a2a = new(gateway.A2AConfig)
@@ -98,6 +109,7 @@ func run() error {
 	}
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
+		PublicBaseURL: os.Getenv("GATEWAY_PUBLIC_BASE_URL"), Artifacts: storage,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a, OAuth: oauth, RemoteConfig: remote,
 		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
@@ -118,6 +130,7 @@ func run() error {
 		mux := http.NewServeMux()
 		mux.Handle("/v1/", handler)
 		mux.Handle("/healthz", handler)
+		mux.Handle("/artifacts/", handler)
 		if a2a != nil {
 			mux.Handle(gateway.A2APath, handler)
 			mux.Handle(gateway.A2APath+"/{$}", handler)

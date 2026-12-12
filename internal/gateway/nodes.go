@@ -801,7 +801,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
-			WHERE t.status='queued' AND ($3='' OR t.id=$3)
+			WHERE `+managedQueue+` AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 			AND (d.target_type='group' OR (t.capability=ANY($2)
@@ -895,6 +895,9 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
+	if !t.managedQueued {
+		return reply{}, errStale
+	}
 	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, node.ModelRoute, t.workbench)
 	if err != nil {
 		return reply{}, err
@@ -986,7 +989,7 @@ const attemptSelect = `SELECT id,node_id,task_id,lease_version,expires_at,model_
 	FROM gateway_attempts`
 
 func (op *operation) ownedAttempt(version int64) (attemptState, taskState, error) {
-	a, err := scanAttempt(op.row(attemptSelect+" WHERE id=$1 AND node_id=$2",
+	a, err := scanAttempt(op.row(attemptSelect+" WHERE kind='managed' AND id=$1 AND node_id=$2",
 		op.request.PathValue("attempt_id"), op.actor.nodeID))
 	if err != nil {
 		return a, taskState{}, err
@@ -1124,7 +1127,11 @@ func finishAttempt(op *operation) (reply, error) {
 		return reply{}, invalid("Dispatch outcome requires a Workbench task")
 	}
 	verified := wantsVerifiedResult(taskDeliveryPolicy(t))
-	input, hash, err := body.deliveryInput(verified)
+	published, err := op.managedArtifactTask(t.ID)
+	if err != nil {
+		return reply{}, err
+	}
+	input, hash, err := body.deliveryInput(verified || published)
 	if err != nil {
 		return reply{}, err
 	}
@@ -1161,6 +1168,16 @@ func finishAttempt(op *operation) (reply, error) {
 			if err != nil {
 				return reply{}, err
 			}
+		}
+		if published {
+			out := []byte(input)
+			if verified {
+				out = nil
+			}
+			if err = op.attachManagedArtifact(a, t, body.ResultRef, out); err != nil {
+				return reply{}, err
+			}
+			body.ResultRef = ""
 		}
 	case "cancelled":
 		if t.ReasonCode == "" {

@@ -163,7 +163,7 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	var oldest float64
 	queueErr := g.db.QueryRowContext(ctx, `SELECT COALESCE((
 		SELECT GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp()-updated_at))::float8
-		FROM gateway_tasks WHERE status='queued' ORDER BY queue_order LIMIT 1
+		FROM gateway_tasks t WHERE `+managedQueue+` ORDER BY queue_order LIMIT 1
 	), 0)`).Scan(&oldest)
 	backlog, exportErr := g.exportBacklog(ctx)
 	var pendingEvents int64

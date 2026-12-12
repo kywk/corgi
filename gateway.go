@@ -8,6 +8,7 @@ import (
 )
 
 type (
+	ArtifactConfig                  = core.ArtifactConfig
 	Gateway                         = core.Gateway
 	Config                          = core.Config
 	SessionConfig                   = core.SessionConfig

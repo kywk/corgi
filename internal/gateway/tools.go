@@ -139,7 +139,7 @@ func consumeGrant(op *operation) (reply, error) {
 	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
 		return reply{}, err
 	}
-	a, err := scanAttempt(op.row(attemptSelect+" WHERE id=$1", attemptID))
+	a, err := scanAttempt(op.row(attemptSelect+" WHERE kind='managed' AND id=$1", attemptID))
 	if err != nil {
 		return reply{}, err
 	}

@@ -291,7 +291,7 @@ func (op *operation) taskDiagnostics(t adminTaskRow, position *eventPosition, li
 		return d, err
 	}
 	view := schedulingProject{project: p}
-	if t.Status == "queued" {
+	if t.managedQueued {
 		decision, err := view.queueDecision(op, t.taskState)
 		if err != nil {
 			return d, err
@@ -360,7 +360,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		,a.worker_pool,a.worker_slot,a.worker_provider_id,a.worker_model
 		FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id`+operationsDispatchJoins+`
 		CROSS JOIN LATERAL (SELECT `+attemptConfiguration+` AS snapshot) attempt
-		WHERE a.task_id=$1 ORDER BY a.lease_version DESC`, t.ID)
+		WHERE a.kind='managed' AND a.task_id=$1 ORDER BY a.lease_version DESC`, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		}
 	}
 	rows, err = op.rows(`SELECT m.attempt_id,m.request_id,m.status FROM gateway_attempts a
-		JOIN gateway_model_calls m ON m.attempt_id=a.id WHERE a.task_id=$1 ORDER BY m.attempt_id,m.request_id`, t.ID)
+		JOIN gateway_model_calls m ON m.attempt_id=a.id WHERE a.kind='managed' AND a.task_id=$1 ORDER BY m.attempt_id,m.request_id`, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -456,7 +456,7 @@ func (op *operation) diagnosticTimeline(t taskState, position *eventPosition, li
 }
 
 func (op *operation) observeQueuedTask(id string) error {
-	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.status='queued' AND t.id=$1`, id))
+	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE `+managedQueue+` AND t.id=$1`, id))
 	if errors.Is(err, errNotFound) {
 		return nil
 	}
@@ -484,7 +484,7 @@ func (op *operation) observeQueueDuringSweep() error {
 }
 
 func (op *operation) observeQueuedTasks() error {
-	rows, err := op.rows(op.adminTaskSelect()+` WHERE t.status='queued'
+	rows, err := op.rows(op.adminTaskSelect()+` WHERE `+managedQueue+`
 		AND (t.queue_observed_at IS NULL OR t.queue_observed_at<=$1)
 		ORDER BY t.queue_observed_at NULLS FIRST,t.queue_order LIMIT 64`, op.now.Add(-op.gateway.heartbeat))
 	if err != nil {

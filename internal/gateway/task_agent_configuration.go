@@ -102,7 +102,7 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
             ELSE ARRAY['harness','domain_instructions','agent_resources','tools','skills'] END,
 		gateway_agent_resource_metadata(submitted.snapshot->'agent_resources'),
 		CASE WHEN t.payload_purged_at IS NULL THEN submitted.snapshot->>'harness' <> '' END,
-		CASE WHEN t.payload_purged_at IS NULL THEN submitted.snapshot->>'domain_instructions' <> '' END,d.publication_revision
+		CASE WHEN t.payload_purged_at IS NULL THEN submitted.snapshot->>'domain_instructions' <> '' END,COALESCE(t.publication_revision,d.publication_revision)
 		FROM gateway_tasks t`+operationsDispatchJoin+`
 		CROSS JOIN LATERAL (SELECT `+submittedSnapshot+` AS snapshot) submitted
 		WHERE t.id=$1 AND ($2='' OR t.project_id=$2)

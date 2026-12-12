@@ -112,7 +112,7 @@ func (op *operation) modelDependencies(provider, model string) ([]modelDependenc
 		WHERE a.provider_id=$1 AND a.model_id=$2 AND `+agents+`
 		UNION ALL SELECT DISTINCT 'user',t.workspace_id,t.project_id,'',t.user_id
 		FROM gateway_task_model_bindings b JOIN gateway_tasks t ON t.id=b.task_id
-		WHERE b.provider_id=$1 AND b.model_id=$2 AND t.status IN ('queued','running','waiting_input','cancelling')
+		WHERE b.provider_id=$1 AND b.model_id=$2 AND t.status IN ('queued','running','waiting_input','waiting_auth','cancelling')
 		AND t.user_id<>'' AND `+users+`
 		UNION ALL SELECT 'grant',g.workspace_id,'','','' FROM gateway_provider_grants g
 		WHERE g.provider_id=$1 AND g.enabled AND `+grants+`

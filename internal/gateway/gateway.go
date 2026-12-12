@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"database/sql"
 	"fmt"
+	"github.com/whippet/corgi/internal/artifact"
 	"log"
 	"net/http"
 	"net/url"
@@ -36,9 +37,11 @@ type IdentityProvider func(*http.Request) (Identity, error)
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
-	RemoteConfig RemoteConfig
-	OAuth        *OAuthConfig
-	DatabaseURL  string
+	PublicBaseURL string
+	Artifacts     *ArtifactConfig
+	RemoteConfig  RemoteConfig
+	OAuth         *OAuthConfig
+	DatabaseURL   string
 	// BootstrapToken is GATEWAY_BOOTSTRAP_TOKEN: a bootstrap credential for
 	// creating the first superadmin and for automation.
 	BootstrapToken    string
@@ -79,8 +82,11 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
-	remoteConfig RemoteConfig
-	oauth        *consumerOAuth
+	publicBase     string
+	artifacts      *artifact.Store
+	closeArtifacts func() error
+	remoteConfig   RemoteConfig
+	oauth          *consumerOAuth
 	// sessionExpireAt is the last unix-nano time a session request ran the
 	// lease expiry pass; see sessionExpireDue.
 	sessionExpireAt  atomic.Int64
@@ -252,6 +258,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway admin credentials: %w", err)
 	}
+	if err := g.configureArtifacts(ctx, cfg); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize artifacts: %w", err)
+	}
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
 	g.stop, g.runCtx = stop, runCtx
@@ -264,6 +274,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.startKeyLifecycleSweep(runCtx)
 	g.startKeyHandoverSweep(runCtx)
 	g.startKeyReviews(runCtx)
+	g.startArtifactSweep(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())
 	})
@@ -280,6 +291,9 @@ func (g *Gateway) Close() error {
 	g.stop()
 	g.background.Wait()
 	g.sandboxTicketHTTP.CloseIdleConnections()
+	if g.closeArtifacts != nil {
+		defer g.closeArtifacts()
+	}
 	return g.db.Close()
 }
 
