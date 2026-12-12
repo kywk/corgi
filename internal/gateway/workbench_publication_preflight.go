@@ -30,6 +30,7 @@ type workbenchResourceDependency struct {
 }
 
 type workbenchPublicationDependencies struct {
+	GrantVersions    []int64
 	PolicyVersion    int64
 	WorkspaceVersion int64
 	Checks           []workbenchPublicationCheck
@@ -129,15 +130,52 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 	}
 	var effective []agentresources.Ref
 	for _, target := range targets {
+		binding, formal := settings.binding(target)
+		if formal {
+			ok, err := op.checkPublicationBinding(scope, binding)
+			if err != nil {
+				return out, nil, err
+			}
+			if !ok {
+				out.Blocked = true
+				out.TargetChecks = append(out.TargetChecks, workbenchPublicationCheck{Target: target, ReasonCode: "publication_binding_conflict"})
+				continue
+			}
+		}
 		for _, agentID := range settings.members(target) {
 			check := workbenchPublicationCheck{Target: target, AgentID: agentID, ReasonCode: "ready"}
+			pin := settings.Agents[agentID]
+			if formal {
+				grant, err := op.checkPublicationMember(scope, agentID, pin)
+				if err != nil {
+					return out, nil, err
+				}
+				deps.GrantVersions = append(deps.GrantVersions, grant)
+				mounts := settings.Groups[target.ID].Resources
+				switch {
+				case !pin.Contract.supports(binding.Contract):
+					check.ReasonCode = "contract_incompatible"
+				case grant == 0:
+					check.ReasonCode = "publication_member_unavailable"
+				case pin.RemoteRevision > 0 && target.Type == "group" && (mounts.Harness != nil || len(mounts.Skills) > 0):
+					check.ReasonCode = "remote_resource_mount"
+				}
+				if check.ReasonCode != "ready" {
+					out.Blocked = true
+					out.TargetChecks = append(out.TargetChecks, check)
+					continue
+				}
+			}
 			resolveErr := projectErr
 			if resolveErr == nil && workbenchNewArchivedReference(before.publication, settings, target, agentID, archived) {
 				resolveErr = errAgentResourceArchived
 			}
-			if resolveErr == nil {
+			if resolveErr == nil && pin.RemoteRevision == 0 {
 				var config WorkbenchAttemptConfiguration
 				config, resolveErr = op.workbenchConfiguration(project, scope, settings, d.BaseRevision+1, target, agentID, time.Time{})
+				if resolveErr == nil && formal && config.Snapshot.Capability != pin.Contract.capability() {
+					resolveErr = errPolicy
+				}
 				var model workbenchDispatchModel
 				if resolveErr == nil {
 					model, resolveErr = (workbenchDispatchOwners{}).binding(op, scope, config.Snapshot)
