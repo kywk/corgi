@@ -75,7 +75,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	}
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
 	in := resourceTaskInput("managed-policy-task", agentID)
-	taskID := f.submit(consumer, in)
+	taskID := f.invoke(consumer, in, nil)
 	readSnapshot := func() CompanyAgentSnapshot {
 		t.Helper()
 		var raw []byte
@@ -102,10 +102,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	ea3Exec(t, db, `INSERT INTO gateway_agent_resource_policy_emergency_blocks
 		(operation_id,resource_id,workspace_id,project_id) VALUES ('resolution-block',$1,'alpha','qa')`, fixedRef.ResourceID)
 	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 2, Scope{}, agentresources.PlatformPolicyRule{})
-	newInput := in
-	newInput.IdempotencyKey = "managed-policy-after-block"
-	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", newInput), "resource_policy_emergency_disabled")
-	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", in), "resource_policy_emergency_disabled")
+	in.MessageID = "managed-policy-after-block"
+	f.invoke(consumer, in, errResourcePolicyEmergencyDisabled)
 	if readSnapshot().ResourcePolicy.PolicySnapshotDigest != policy.PolicySnapshotDigest {
 		t.Fatal("new policy changed the already accepted task")
 	}

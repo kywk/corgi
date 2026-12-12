@@ -96,26 +96,27 @@ func seedAgentTask(t *testing.T, g *Gateway, key ProjectKey, snapshot CompanyAge
 		},
 		event: AuditEvent{At: now, ProjectID: projectID, WorkspaceID: workspaceID, UserID: "alice"},
 	}
-	p, err := op.project(workspaceID, projectID)
+	id, err := insertFixtureTask(&op, snapshot, idempKey, json.RawMessage(`{"text":"fixture"}`))
 	if err != nil {
 		return "", err
 	}
-	snapshot, err = fixtureResourceSnapshot(&op, p, snapshot)
+	return id, tx.Commit()
+}
+
+func insertFixtureTask(op *operation, snapshot CompanyAgentSnapshot, key string, input json.RawMessage) (string, error) {
+	p, err := op.project(op.actor.WorkspaceID, op.actor.ProjectID)
 	if err != nil {
 		return "", err
 	}
-	taskID, err := randomID("task-")
+	snapshot, err = fixtureResourceSnapshot(op, p, snapshot)
 	if err != nil {
-		t.Fatal(err)
-	}
-	input := json.RawMessage(`{"text":"fixture"}`)
-	if err := op.insertTask(taskID, p, snapshot, input, key.ID, idempKey, jsonHash(idempKey), nil); err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
+	id, err := randomID("task-")
+	if err != nil {
+		return "", err
 	}
-	return taskID, nil
+	return id, op.insertTask(id, p, snapshot, input, op.actor.keyID, key, jsonHash(key), nil)
 }
 
 // Use the production resolver for fixtures that supply their own publication or Agent revision.

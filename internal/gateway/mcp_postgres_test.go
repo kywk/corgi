@@ -21,12 +21,14 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
 	snapshot.Tools = []string{"records.read"}
-	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "mcp-worker"), consumerFixturePublication{scope: {snapshot}})
+	f = f.withResourceHosts(routeGateway, []Scope{scope}, "mcp-worker")
+	f.base = f.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
 	f.project("alpha", policy, policy, "qa", "ops")
 	f.project("beta", policy, policy, "qa", "ops")
 	qaKey := f.key("alpha", "qa").Token
+	serviceID := f.service(qaKey).principalID
 	opsKey := f.key("alpha", "ops").Token
 	betaKey := f.key("beta", "qa").Token
 
@@ -42,7 +44,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	var calls, closed atomic.Int32
 	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isLegacy := strings.HasPrefix(r.URL.Path, "/legacy")
-		if r.Header.Get("Authorization") != "Bearer "+mcpToken || r.Header.Get("X-Gateway-User-ID") != "" ||
+		if r.Header.Get("Authorization") != "Bearer "+mcpToken ||
 			r.Header.Get("Accept") != "application/json, text/event-stream" {
 			t.Error("unexpected MCP endpoint, credentials, or media types")
 			w.WriteHeader(http.StatusBadRequest)
@@ -136,7 +138,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			var grant runtime.ToolGrant
 			if json.Unmarshal(req.Params.Meta[runtime.MCPGrantMetaKey], &grant) != nil || req.Params.Name != "records.lookup" || string(req.Params.Arguments) != args ||
 				grant.ID == "" || grant.TaskID == "" || grant.AttemptID == "" ||
-				grant.ProjectID != scope.ProjectID || grant.WorkspaceID != scope.WorkspaceID || grant.UserID != "alice" || grant.ToolID != "records.read" {
+				grant.ProjectID != scope.ProjectID || grant.WorkspaceID != scope.WorkspaceID || grant.UserID != serviceID || grant.ToolID != "records.read" {
 				t.Error("MCP invocation did not retain the authorized tool, arguments, and scope")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -151,7 +153,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			replay, err := f.exchange("POST", "/tool-grants/"+grant.ID+"/consume", qaKey, "alice", map[string]any{"arguments": req.Params.Arguments})
+			replay, err := f.exchange("POST", "/tool-grants/"+grant.ID+"/consume", qaKey, "", map[string]any{"arguments": req.Params.Arguments})
 			if err != nil || replay.code != http.StatusConflict || !strings.Contains(string(replay.body), `"invalid_state"`) {
 				t.Errorf("grant was not consumed before tools/call, status %d, error %v", replay.code, err)
 				w.WriteHeader(http.StatusBadRequest)
@@ -228,7 +230,6 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		path           string
 		fault          string
 		arguments      string
-		user           string
 		discoveryError string
 	}{
 		{name: "allowed-with-replay", key: qaKey},
@@ -236,20 +237,19 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		{name: "advertised-legacy", key: qaKey, path: "/legacy-explicit"},
 		{name: "modern-error", key: qaKey, path: "/modern-error", discoveryError: "MCP JSON-RPC error -32020"},
 		{name: "outside-snapshot", key: qaKey},
-		{name: "wrong-workspace", key: opsKey, fault: "not_found"},
-		{name: "wrong-project", key: betaKey, fault: "not_found"},
-		{name: "wrong-user", key: qaKey, fault: "not_found", user: "mallory"},
+		{name: "wrong-project", key: opsKey, fault: "not_found"},
+		{name: "wrong-workspace", key: betaKey, fault: "not_found"},
+		{name: "other-service", key: f.key("alpha", "qa").Token, fault: "not_found"},
 		{name: "changed-arguments", key: qaKey, fault: "idempotency_conflict", arguments: `{"note_id":"changed"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := f
 			f.t = t
-			input := taskInput(tc.name)
-			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
-			taskID := f.submit(qaKey, input)
+			input := json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
+			taskID := f.seedTaskInput(qaKey, snapshot, tc.name, input)
 			var gatewayHTTP *http.Client
-			if tc.arguments != "" || tc.user != "" {
-				gatewayHTTP = &http.Client{Transport: alterMCPConsume{arguments: tc.arguments, user: tc.user}}
+			if tc.arguments != "" {
+				gatewayHTTP = &http.Client{Transport: alterMCPConsume{arguments: tc.arguments}}
 			}
 			node, err := runtime.NewNodeClient(f.base, nodeID, nodeToken, gatewayHTTP)
 			if err != nil {
@@ -309,7 +309,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			}
 			work.finish <- runtime.Outcome{Status: runtime.Status(status), ResultRef: ref}
 			f.awaitTaskStatus(taskID, status)
-			if task := f.task(qaKey, taskID); task.Status != status || task.ResultRef != ref {
+			if task := f.adminTask(taskID); task.Status != status || task.ResultRef != ref {
 				t.Fatalf("unexpected finished task: %+v", task)
 			}
 		})
@@ -321,7 +321,6 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 
 type alterMCPConsume struct {
 	arguments string
-	user      string
 }
 
 func (change alterMCPConsume) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -331,9 +330,6 @@ func (change alterMCPConsume) RoundTrip(req *http.Request) (*http.Response, erro
 			_ = req.Body.Close()
 			body := strings.NewReader(`{"arguments":` + change.arguments + `}`)
 			req.Body, req.ContentLength, req.GetBody = io.NopCloser(body), int64(body.Len()), nil
-		}
-		if change.user != "" {
-			req.Header.Set("X-Gateway-User-ID", change.user)
 		}
 	}
 	return http.DefaultTransport.RoundTrip(req)

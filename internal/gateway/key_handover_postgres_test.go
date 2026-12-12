@@ -134,7 +134,7 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	keyPath := func(key ProjectKey) string { return rotationKeysPath + "/" + key.ID }
 	reason := map[string]string{"reason": "GA11 deadline fixture"}
 	rotationRequest(f, 200, "POST", "/admin/actors/"+owner+"/offboard", testAdmin, reason)
-	waitingTask := seedGovernedTask(t, app, abandoned.Key, governedTask("awaiting-handover"), nil)
+	waitingTask := seedGovernedTask(t, app, abandoned, "awaiting-handover")
 	sweepAt := func(at time.Time) {
 		t.Helper()
 		clock.Store(at.Unix())

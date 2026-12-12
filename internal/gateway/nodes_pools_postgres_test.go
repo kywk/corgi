@@ -222,15 +222,11 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 			}
 		}
 	}
-	if body := string(f.want(200, "GET", "/tasks/"+first, e.key.Token, "alice", nil).body); strings.Contains(body, "worker_pool") {
-		t.Fatal("consumer task view exposes the worker pool")
-	}
-
 	// Queue reasons follow the accepting pools, not the node total.
 	e.agent("nobody", "unknown-model")
 	for agent, reason := range map[string]string{"codex-only": reasonCapacity, "nobody": reasonNoNode} {
 		id := e.submit(agent, "queued-"+agent)
-		if got := f.task(e.key.Token, id); got.Status != "queued" || got.ReasonCode != reason {
+		if got := f.adminTask(id); got.Status != "queued" || got.ReasonCode != reason {
 			t.Fatalf("%s: status %s reason %s", agent, got.Status, got.ReasonCode)
 		}
 		listed := string(f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil).body)
@@ -273,7 +269,7 @@ func TestPostgresManagerPoolsMatchProviderForSameModel(t *testing.T) {
 	if code != 200 || state["work_available"] != false {
 		t.Fatalf("wrong Provider raised a work hint: HTTP %d, %v", code, state)
 	}
-	if task := f.task(e.key.Token, second); task.Status != "queued" || task.ReasonCode != reasonCapacity {
+	if task := f.adminTask(second); task.Status != "queued" || task.ReasonCode != reasonCapacity {
 		t.Fatalf("wrong Provider counted as available capacity: %+v", task)
 	}
 	f.finish(200, "notes-team", e.token, a, "succeeded", "ref:done")

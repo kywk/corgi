@@ -93,7 +93,6 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	_, second := startConsumerLineageFixture(f, AdminConfig{}, clock.now)
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
-	f.seedGovernanceAgent(app.db, "alpha")
 
 	prodOne := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
 	prodTwo := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
@@ -172,9 +171,9 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 		expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "active", "")
 	}
 	worker := f.node("review-worker", "self_managed", "alpha")
-	taskID := seedGovernedTask(t, app, prodOne.Key, governedTask("review-in-progress"), nil)
+	taskID := seedGovernedTask(t, app, prodOne, "review-in-progress")
 	work := f.claim(200, "review-worker", worker, "review-in-progress")
-	queued := seedGovernedTask(t, app, next.Key, governedTask("review-queued"), nil)
+	queued := seedGovernedTask(t, app, next, "review-queued")
 
 	advance(defaults.ReviewProdDays+settings.ReviewGraceDays, 0)
 	ctx := context.Background()
@@ -197,7 +196,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	assertKeyReviewEvents(t, app, "review.overdue", overdueTime, []keyReview{firstReview})
 	for _, key := range []issuedKey{prodOne, next} {
 		expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "suspended", keyReviewOverdue)
-		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("review-blocked")), "credential_suspended")
+		checkFault(t, f.want(401, "GET", "/resources/leases/missing", key.Token, "", nil), "credential_suspended")
 	}
 	f.finish(200, "review-worker", worker, work, "succeeded", "result/review")
 	if got := f.adminTask(taskID); got.Status != "succeeded" {

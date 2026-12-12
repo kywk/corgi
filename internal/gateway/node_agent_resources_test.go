@@ -122,10 +122,8 @@ func resourceNodeReport(capabilities *agentresources.Capabilities) map[string]an
 	}
 }
 
-func resourceTaskInput(key, agentID string) WorkbenchTaskSubmission {
-	input := taskInput(key)
-	input.Target = WorkbenchTaskTarget{Type: "agent", ID: agentID}
-	return input
+func resourceTaskInput(key, agentID string) invocationMessage {
+	return invocationMessage{Action: "send", Alias: agentID, MessageID: key, Input: json.RawMessage(`{"text":"synthetic-task"}`)}
 }
 
 const resourceFixtureProvider = "resource-test-provider"
@@ -147,10 +145,13 @@ func publishResourceTestAgents(t *testing.T, f fixture, scope Scope, base int64,
 	settings := workbenchPublicationSettings{
 		DirectAgentIDs: agentIDs, Groups: map[string]workbenchGroup{}, Agents: make(map[string]workbenchAgentPin, len(agentIDs)),
 	}
+	contract := aliasTestContract()
+	contract.Capabilities["multi_turn"], contract.Capabilities["input_required"] = true, true
 	projectPath := releaseProjectPath(scope)
 	for _, id := range agentIDs {
 		a := unpack[WorkspaceAgentAssignment](t, f.want(200, "GET", projectPath+"/agents/"+id, testAdmin, "", nil))
-		settings.Agents[id] = workbenchAgentPin{CompanyRevision: a.Agent.Revision, AssignmentRevision: a.Revision}
+		settings.Agents[id] = workbenchAgentPin{CompanyRevision: a.Agent.Revision, AssignmentRevision: a.Revision, Contract: &contract}
+		settings.Aliases = append(settings.Aliases, publicationBinding{WorkbenchTarget{"agent", id}, id, id, contract})
 	}
 	path := projectPath + "/publication"
 	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "resource-fixture", settings)))
@@ -166,9 +167,9 @@ func TestPostgresAgentResourceV2Dispatch(t *testing.T) {
 	versionOne.ManifestVersions = []int{1}
 	checkFault(t, f.want(400, "POST", nodePath+"/register", token, "", resourceNodeReport(&versionOne)), "invalid_request")
 	f.want(200, "POST", nodePath+"/register", token, "", resourceNodeReport(nil))
-	taskID := f.submit(key, resourceTaskInput("resource-task", resourceDispatchAgent))
+	taskID := f.invoke(key, resourceTaskInput("resource-task", resourceDispatchAgent), nil)
 	f.claim(204, node, token, "no-declaration")
-	if task := f.task(key, taskID); task.ReasonCode != reasonResourcePolicyHostNotReady {
+	if task := f.adminTask(taskID); task.ReasonCode != reasonResourcePolicyHostNotReady {
 		t.Fatalf("missing declaration reason = %+v", task)
 	}
 	size := len(resourceDispatchHarness) + len(resourceDispatchText)
@@ -204,7 +205,7 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	caps := resourceCapabilities(agentresources.MaxResolveBytes)
 	f.want(200, "POST", nodePath+"/register", token, "", resourceNodeReport(&caps))
 	input := resourceTaskInput("receipts", resourceDispatchAgent)
-	taskID := f.submit(key, input)
+	taskID := f.invoke(key, input, nil)
 	taskPath := "/admin/tasks/" + taskID
 	readConfig := func() taskAgentConfiguration {
 		t.Helper()
@@ -261,12 +262,13 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	}
 	checkFault(t, load(409, "load-1", digest, "failed", "digest_mismatch"), "idempotency_conflict")
 	checkFault(t, load(409, "load-2", digest, "loaded"), "invalid_state")
-	if task := f.task(key, taskID); task.AgentResourceDelivery != nil || task.Status != "running" {
-		t.Fatalf("consumer task after receipt = %+v", task)
-	}
 	f.finish(200, node, token, a, "waiting_input", "ref:next")
 	checkFault(t, load(409, "load-1", digest, "loaded"), "stale_lease")
-	f.want(202, "POST", "/tasks/"+taskID+"/resume", key, "alice", map[string]any{"input": "continue", "idempotency_key": "resume"})
+	var contextID string
+	if err := f.app.db.QueryRow("SELECT a2a_context_id FROM gateway_tasks WHERE id=$1", taskID).Scan(&contextID); err != nil {
+		t.Fatal(err)
+	}
+	f.invoke(key, invocationMessage{Action: "input", Alias: resourceDispatchAgent, TaskID: taskID, ContextID: contextID, MessageID: "resume", Input: json.RawMessage(`"continue"`)}, nil)
 	b := f.claim(200, node, token, "second-claim")
 	if b.AttemptID == a.AttemptID || b.LeaseVersion != a.LeaseVersion+1 || !reflect.DeepEqual(b.PolicyAgentResources, a.PolicyAgentResources) {
 		t.Fatalf("second claim changed the frozen manifest or did not create a new lease: %+v", b)

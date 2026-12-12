@@ -37,9 +37,9 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f.want(200, "POST", path+"/archive", testAdmin, "", archive)
 	// Archiving blocks new bindings but the current binding remains usable.
 	body := resourceTaskInput("archive-still-bound", agent)
-	first := f.submit(consumer, body)
-	body.IdempotencyKey = "archive-queued"
-	second := f.submit(consumer, body)
+	first := f.invoke(consumer, body, nil)
+	body.MessageID = "archive-queued"
+	second := f.invoke(consumer, body, nil)
 
 	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
 	n := resourceTestNode(f, nodeID, project)
@@ -57,7 +57,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	if stopped.Revocation == nil || retry.Revocation == nil || !retry.Revocation.At.Equal(stopped.Revocation.At) {
 		t.Fatalf("revoke receipt was not replayed: %+v, %+v", stopped, retry)
 	}
-	if queued := f.task(consumer, second); queued.Status != "cancelled" || queued.ReasonCode != "resource_revoked" {
+	if queued := f.adminTask(second); queued.Status != "cancelled" || queued.ReasonCode != "resource_revoked" {
 		t.Fatalf("queued work not stopped: %+v", queued)
 	}
 	beat := f.beat("/nodes/"+nodeID, n, nil)
@@ -68,10 +68,8 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f.want(200, "POST", "/nodes/"+nodeID+"/attempts/"+running.AttemptID+"/finish", n, "", map[string]any{
 		"lease_version": running.LeaseVersion, "status": "cancelled", "reclaimed": true,
 	})
-	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", body), "resource_revoked")
-	body.IdempotencyKey = "revoked-new"
-	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", body), "resource_revoked")
-
+	body.MessageID = "revoked-new"
+	f.invoke(consumer, body, errResourceRevoked)
 	selection.ProjectSkillRefs = []agentresources.Ref{}
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"agent_resources": selection})
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}

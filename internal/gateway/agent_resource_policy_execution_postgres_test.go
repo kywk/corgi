@@ -81,8 +81,8 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		}
 		return unpack[struct{ Assignment corgiruntime.Assignment }](t, out).Assignment
 	}
-	id := f.submit(consumer, resourceTaskInput("verified-task", testAgent))
-	other := f.submit(otherConsumer, resourceTaskInput("other-project", testAgent))
+	id := f.invoke(consumer, resourceTaskInput("verified-task", testAgent), nil)
+	other := f.invoke(otherConsumer, resourceTaskInput("other-project", testAgent), nil)
 	claim(204, "unapproved-runner", unapproved, id, "unapproved-denied")
 	a := claim(200, approvedNode, approved, id, "protected-accepted")
 	if a.PolicyResources == nil || !a.PolicyResources.VerifyText() || a.PolicyResources.ResultMode != agentresources.GatewayVerified ||
@@ -105,15 +105,46 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		jsonHash(unpack[Task](t, again)), jsonHash(unpack[Task](t, result))) {
 		t.Fatal("finish replay changed the receipt")
 	}
-	refOutput := unpack[verifiedTaskResult](t, f.want(200, "GET", "/tasks/"+id+"/result", consumer, "alice", nil))
+	readResult := func(token string, want error) verifiedTaskResult {
+		t.Helper()
+		var result verifiedTaskResult
+		err := f.app.evaluationTx(t.Context(), func(op *operation) error {
+			a, err := op.resolveConsumer(token)
+			if err != nil {
+				return err
+			}
+			op.actor = a
+			pub, err := op.invocationTarget(testAgent, "read")
+			if err != nil {
+				return err
+			}
+			if _, err := op.lockInvocation(pub, id); err != nil {
+				return err
+			}
+			task, err := op.task(id)
+			if err != nil {
+				return err
+			}
+			if err = op.checkTaskResourcePolicy(task); err != nil {
+				return err
+			}
+			result, err = op.readVerifiedTaskResult(task)
+			return err
+		})
+		if err != want {
+			t.Fatalf("verified result: got %v, want %v", err, want)
+		}
+		return result
+	}
+	refOutput := readResult(consumer, nil)
 	if refOutput.Output != "Customer [REDACTED]." || refOutput.OutputSHA256 != textSHA256(refOutput.Output) {
 		t.Fatalf("wrong verified delivery: %+v", refOutput)
 	}
 	releaseExec(t, db, `UPDATE gateway_agent_resource_verified_results SET output=$2 WHERE attempt_id=$1`,
 		a.AttemptID, []byte("substituted fixture output"))
-	checkFault(t, f.want(409, "GET", "/tasks/"+id+"/result", consumer, "alice", nil), "resource_policy_result_mismatch")
+	readResult(consumer, errResourcePolicyResultMismatch)
 	releaseExec(t, db, `UPDATE gateway_agent_resource_verified_results SET output=$2 WHERE attempt_id=$1`, a.AttemptID, []byte(refOutput.Output))
-	f.want(404, "GET", "/tasks/"+id+"/result", otherConsumer, "alice", nil)
+	readResult(otherConsumer, errNotFound)
 	diagnostics := f.want(200, "GET", "/admin/tasks/"+id+"/agent-configuration", testAdmin, "", nil)
 	if bytes.Contains(diagnostics.body, []byte("fixture-account")) || bytes.Contains(diagnostics.body, []byte("Protect the final output.")) {
 		t.Fatal("diagnostics leaked payload")
@@ -129,15 +160,15 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		t.Fatalf("diagnostics lost the resource policy digests or evidence: %+v", trace)
 	}
 
-	running := f.submit(consumer, resourceTaskInput("running-during-disable", testAgent))
+	running := f.invoke(consumer, resourceTaskInput("running-during-disable", testAgent), nil)
 	b := claim(200, approvedNode, approved, running, "cancel-me")
-	queued := f.submit(consumer, resourceTaskInput("queued-during-disable", testAgent))
+	queued := f.invoke(consumer, resourceTaskInput("queued-during-disable", testAgent), nil)
 	disable := unpack[agentResourcePolicyDisable](t, f.releaseWant(202, "POST", path+"/emergency-disable", policyTestAuthor,
 		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: project}}},
 			"confirm": true, "reason": "fixture-incident", "idempotency_key": "disable-once"}))
-	checkFault(t, f.want(409, "GET", "/tasks/"+id+"/result", consumer, "alice", nil), "resource_policy_emergency_disabled")
+	readResult(consumer, errResourcePolicyEmergencyDisabled)
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_emergency_disabled")
-	if task := f.task(consumer, queued); task.Status != "cancelled" {
+	if task := f.adminTask(queued); task.Status != "cancelled" {
 		t.Fatalf("queued task not stopped: %s", task.Status)
 	}
 	beat := f.beat("/nodes/"+approvedNode, approved, nil)
@@ -151,7 +182,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		Targets []agentResourcePolicyEmergencyTarget
 	}](t,
 		f.releaseWant(200, "GET", path+"/emergency-disables/"+disable.DisableID, policyTestAuthor, nil))
-	if task := f.task(otherConsumer, other); task.Status != "queued" || task.ReasonCode == errResourcePolicyEmergencyDisabled.Code {
+	if task := f.adminTask(other); task.Status != "queued" || task.ReasonCode == errResourcePolicyEmergencyDisabled.Code {
 		t.Fatalf("emergency escaped its Workspace: %+v", task)
 	}
 	for _, want := range []string{"cancel_confirmed", "claim_blocked", "result_revoked"} {

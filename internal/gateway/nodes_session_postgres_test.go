@@ -28,7 +28,8 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 20 * time.Second
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
-	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "n1", "n2"), consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}})
+	f = f.withResourceHosts(routeGateway, []Scope{scope}, "n1", "n2")
+	f.base = f.start()
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +250,7 @@ func TestPostgresNodeSessionOpenAndRejections(t *testing.T) {
 
 func TestPostgresNodeSessionEpochIsolation(t *testing.T) {
 	e := newNodeSessionEnv(t)
-	task := e.f.submit(e.key, taskInput("epoch-task"))
+	task := e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "epoch-task")
 	a := e.open("n1", e.node)
 	granted := e.f.claim(200, "n1", e.node, "claim-epoch")
 	if granted.TaskID != task {
@@ -302,7 +303,7 @@ func TestPostgresNodeSessionEpochIsolation(t *testing.T) {
 
 func TestPostgresNodeSessionExpiredAndGone(t *testing.T) {
 	e := newNodeSessionEnv(t)
-	task := e.f.submit(e.key, taskInput("expire-task"))
+	task := e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "expire-task")
 	s := e.open("n1", e.node)
 	granted := e.f.claim(200, "n1", e.node, "claim-expire")
 	if granted.TaskID != task {
@@ -426,12 +427,12 @@ func TestPostgresNodeSessionCrossScopeRejected(t *testing.T) {
 
 func TestPostgresNodeSessionClose(t *testing.T) {
 	e := newNodeSessionEnv(t)
-	task := e.f.submit(e.key, taskInput("close-task"))
+	task := e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "close-task")
 	s := e.open("n1", e.node)
 	granted := e.f.claim(200, "n1", e.node, "claim-close")
 	e.f.want(204, "DELETE", "/nodes/n1/sessions/"+s.SessionID, e.node, "", nil)
 	// Closing leaves the lease alone.
-	if task := e.f.task(e.key, task); task.Status != "running" || e.expiresAt(granted.AttemptID).IsZero() {
+	if task := e.f.adminTask(task); task.Status != "running" || e.expiresAt(granted.AttemptID).IsZero() {
 		t.Fatalf("task = %+v", task)
 	}
 	checkFault(t, e.f.want(404, "POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{}), "not_found")
@@ -454,7 +455,7 @@ func TestPostgresNodeSessionNotifications(t *testing.T) {
 		t.Fatalf("poll answered without an event: %v", state)
 	default:
 	}
-	task := e.f.submit(e.key, taskInput("notify-task"))
+	task := e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "notify-task")
 	state := nsAwait(t, hanging, 3*time.Second)
 	if wakeReason(state) != "work" || state["work_available"] != true {
 		t.Fatalf("work wake = %v", state)
@@ -472,7 +473,7 @@ func TestPostgresNodeSessionNotifications(t *testing.T) {
 		t.Fatalf("poll with matching leases answered: %v", state)
 	default:
 	}
-	e.f.want(200, "POST", "/tasks/"+task+"/cancel", e.key, "alice", map[string]any{})
+	e.f.cancelSeed(task)
 	state = nsAwait(t, hanging, 3*time.Second)
 	assignments := state["assignments"].([]any)
 	if wakeReason(state) != "lease" || len(assignments) != 1 || assignments[0].(map[string]any)["cancel_requested"] != true {
@@ -518,7 +519,7 @@ func TestPostgresNodeSessionNotifiesAcrossInstances(t *testing.T) {
 		waiting <- state
 	}()
 	time.Sleep(500 * time.Millisecond)
-	e.f.submit(e.key, taskInput("cross-instance-task"))
+	e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "cross-instance-task")
 	if state := nsAwait(t, waiting, 4*time.Second); wakeReason(state) != "work" {
 		t.Fatalf("cross-instance wake = %v", state)
 	}
@@ -553,7 +554,7 @@ func TestPostgresNodeSessionWorkWakesWebSocketAndResume(t *testing.T) {
 	if state := nsRead(t, ws); state["work_available"] != false {
 		t.Fatalf("idle state = %v", state)
 	}
-	e.f.submit(e.key, taskInput("ws-task"))
+	e.f.seedTask(e.key, consumerFixtureSnapshot(testAgent, "work", 1), "ws-task")
 	state := nsRead(t, ws)
 	if state["ack"] != nil || wakeReason(state) != "work" || state["work_available"] != true {
 		t.Fatalf("pushed state = %v", state)

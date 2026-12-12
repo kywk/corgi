@@ -102,7 +102,7 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
 	submitted := resourceTaskInput("resource-snapshot-one", a.ID)
-	id := f.submit(consumer, submitted)
+	id := f.invoke(consumer, submitted, nil)
 	settings := agentResourceTestSettings("Summarize in four fields.")
 	settings.RequiredTools = []string{}
 	f.releaseWant(200, "PUT", projectPath+"/draft", admin, agentResourceTestPut(1, 0, settings))
@@ -116,7 +116,7 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	if updated := preview(s.Revision); updated.Resolution.InstructionLayers[1].Entries[3].Ref.Revision != 2 || updated.PolicySnapshotDigest == m.PolicySnapshotDigest {
 		t.Fatalf("unexpected upgraded selection: %+v", updated)
 	}
-	if replay := f.submit(consumer, submitted); replay != id {
+	if replay := f.invoke(consumer, submitted, nil); replay != id {
 		t.Fatalf("submit replay returned %s, want %s", replay, id)
 	}
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
