@@ -166,6 +166,15 @@
   ],
   "errors": [
     {
+      "case": "stale-governance-settings",
+      "route": "PUT /v1/admin/governance-settings",
+      "status": 409,
+      "error": {
+        "code": "version_conflict",
+        "message": "Policy version differs"
+      }
+    },
+    {
       "case": "overlap-exceeds-limit",
       "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate",
       "status": 400,

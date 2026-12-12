@@ -99,7 +99,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	prodTwo := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
 	defaults := loadKeyGovernanceFixture(t).Settings
 	defaults.NonProdMaxDays = 365
-	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, defaults)
+	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, governanceSettingsUpdate{loadKeyGovernanceFixture(t).Settings, defaults})
 	nonProd := f.scopeKey("alpha", "qa")
 	advance := func(days int, seconds int64) {
 		target := start.AddDate(0, 0, days).Add(time.Duration(seconds) * time.Second)
@@ -137,7 +137,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	settings := unpack[GovernanceSettings](t, rotationRequest(f, 200, "GET", "/admin/governance-settings", testAdmin, nil))
 	settings.ReviewProdDays += 11
 	settings.ReviewGraceDays -= 2
-	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, settings)
+	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, governanceSettingsUpdate{defaults, settings})
 	keep := keyReviewAttestation{"keep", "確認服務仍在使用"}
 	kept := unpack[keyReview](t, rotationRequest(f, 200, "POST", reviewAttestationPath(secondReview), testAdmin, keep))
 	if kept.Status != "done" || kept.WorkspaceID != "alpha" || kept.Outcome == nil || *kept.Outcome != keep.Outcome ||

@@ -37,10 +37,11 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	f, app, clock := keyLifecycleGateway(t)
 	f.seedGovernanceAgent(app.db, "alpha")
 	frozen := loadKeyGovernanceFixture(t)
-	settings := frozen.Settings
+	expected := frozen.Settings
+	settings := expected
 	settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays = 2, 4
 	settings.IdleProdNotifyDays, settings.IdleProdSuspendDays = 6, 9
-	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
+	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{expected, settings})
 	start := clock.now()
 	idle := f.scopeKey("alpha", "qa")
 	prod := issueReviewProdKey(t, app, "alpha", "qa", "project", "platform").Key
@@ -102,9 +103,10 @@ func TestPostgresKeyLifecycleGA13Expiry(t *testing.T) {
 	_, peer := startConsumerLineageFixture(f, AdminConfig{}, clock.now)
 	start := clock.now()
 	expires := start.Add(40 * keyLifecycleTestDay)
-	settings := loadKeyGovernanceFixture(t).Settings
+	expected := loadKeyGovernanceFixture(t).Settings
+	settings := expected
 	settings.NonProdMaxDays = 60
-	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
+	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{expected, settings})
 	issue := func(at time.Time) ProjectKey {
 		t.Helper()
 		return f.scopeKey("alpha", "qa", func(m map[string]any) {
@@ -162,9 +164,10 @@ func TestPostgresKeyLifecycleGA13Expiry(t *testing.T) {
 
 func TestPostgresKeyLifecycleGA13DryRun(t *testing.T) {
 	f, app, clock := keyLifecycleGateway(t)
-	settings := loadKeyGovernanceFixture(t).Settings
+	expected := loadKeyGovernanceFixture(t).Settings
+	settings := expected
 	settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays = 2, 4
-	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
+	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{expected, settings})
 	start := clock.now()
 	short := f.scopeKey("alpha", "qa", func(m map[string]any) {
 		m["name"] = "Dry run key"

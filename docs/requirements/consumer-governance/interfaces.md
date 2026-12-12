@@ -203,7 +203,7 @@ AND task.key_lineage_id = actor.key_lineage_id
 
 ## 治理設定（CG-23）
 
-`GET/PUT /governance-settings`，權限 `governance.settings.write`（讀取需 `settings.read`）。欄位與預設：
+`GET/PUT /governance-settings`，權限 `governance.settings.write`（讀取需 `settings.read`）。PUT 需帶 `expected`（GET 原值）和 `settings`（新值）兩份完整設定。原子比對失敗回 `409 version_conflict`，須重新讀取並比較。欄位與預設：
 
 | 欄位 | 預設 |
 | --- | --- |

@@ -5366,7 +5366,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GovernanceSettings"
+                "$ref": "#/components/schemas/GovernanceSettingsUpdate"
               }
             }
           }
@@ -5398,6 +5398,10 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict",
+            "description": "expected 與目前的完整治理設定不符，請重新讀取並比較。"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -43645,6 +43649,21 @@
             }
           }
         ]
+      },
+      "GovernanceSettingsUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected", "settings"],
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/GovernanceSettings",
+            "description": "編輯前 GET 取得的完整生效值，寫入時原子比對。"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/GovernanceSettings",
+            "description": "確認後的完整新設定。輪替重疊期預設不得超過上限。"
+          }
+        }
       },
       "GovernanceSettings": {
         "type": "object",

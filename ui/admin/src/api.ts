@@ -461,7 +461,7 @@ export function adminResources(request: AdminRequest) {
     revokeKey: (workspace: string, project: string, key: string) =>
       request<void>(`${projectPath(workspace, project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
     governanceSettings: (signal: AbortSignal) => request<GovernanceSettings>('/governance-settings', { signal }),
-    saveGovernanceSettings: (body: GovernanceSettings) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
+    saveGovernanceSettings: (body: { expected: GovernanceSettings; settings: GovernanceSettings }) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
     nodes: async (signal: AbortSignal) => (await request<{ nodes: GatewayNode[] }>('/nodes', { signal })).nodes,
     createNode: (body: NodeSettings & { id: string }) => request<{ node: GatewayNode; token: string }>('/nodes', json('POST', body)),
     updateNode: (id: string, body: NodeSettings & { enabled: boolean }) => request<GatewayNode>(`/nodes/${pathPart(id)}`, json('PUT', body)),

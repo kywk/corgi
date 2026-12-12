@@ -187,10 +187,11 @@ func TestGA13KeyLifecycleBrowser(t *testing.T) {
 	const settingsPath = "/v1/admin/governance-settings"
 	var settings gateway.GovernanceSettings
 	ga10API(t, ctx, base, http.MethodGet, settingsPath, nil, 200, &settings)
+	expected := settings
 	settings.IdleNonProdNotifyDays = 5
 	// Keep the default expiry outside the 30-day browser filter.
 	settings.NonProdMaxDays = 60
-	ga10API(t, ctx, base, http.MethodPut, settingsPath, settings, 200, nil)
+	ga10API(t, ctx, base, http.MethodPut, settingsPath, map[string]gateway.GovernanceSettings{"expected": expected, "settings": settings}, 200, nil)
 	idle := ga13Key(t, ctx, base, "閒置報表資料查詢整合")
 	expiring := ga13Key(t, ctx, base, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
 	active := ga13Key(t, ctx, base, "近期有使用的通知服務")
