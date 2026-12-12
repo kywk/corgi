@@ -117,23 +117,48 @@ body { margin: 0; }
 .admin-shell .corgi-brand { min-block-size: 44px; }
 .admin-shell .ag-console-nav { align-content: start; gap: 16px; padding: 8px 12px 24px; overflow-y: auto; scrollbar-width: thin;
   scrollbar-color: var(--rail-3) var(--rail); }
-.admin-nav-search {
-  display: flex; align-items: center; gap: 8px; padding-inline: 12px;
-  min-width: 0; color: var(--rail-muted); border-radius: var(--radius); background: var(--rail-2);
+.admin-mast .admin-search-open, .admin-search button, .admin-search input {
+  min-block-size: var(--admin-control-height); border: 1px solid var(--admin-control-line);
+  border-radius: var(--radius); padding: 6px 10px; background: var(--surface); color: var(--ink);
+  font: inherit; font-size: .875rem; cursor: pointer;
 }
-.admin-nav-search svg { flex: none; }
-.admin-nav-search input {
-  width: 100%; min-width: 0; min-height: var(--admin-control-height); padding: 0; border: none;
-  color-scheme: dark; color: var(--rail-ink); background: transparent; font: inherit; font-size: .875rem;
+.admin-mast .admin-search-open { flex: none; margin-inline-start: auto; }
+.admin-search-open span { color: var(--muted); font-size: .75rem; }
+.admin-mast .admin-search-open ~ :is(.admin-account, .rudy-entry) { margin-inline-start: 0; }
+.admin-search {
+  inline-size: min(34rem, 94vw); margin: auto; padding: 16px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg);
 }
-.admin-nav-search input::placeholder { color: var(--rail-muted); opacity: 1; }
-.admin-nav-search:focus-within { outline: 2px solid var(--rail-muted); outline-offset: 2px; }
-.admin-nav-search input:focus { outline: none; }
-.admin-nav-empty { padding-inline: 12px; color: var(--rail-muted); font-size: .875rem; }
+.admin-search::backdrop { background: rgb(20 47 64 / .55); }
+.admin-search > div { display: flex; gap: 8px; }
+.admin-search input { min-inline-size: 0; flex: 1; cursor: text; }
+.admin-search ul { max-block-size: 50dvh; overflow-y: auto; margin: 12px 0 0; padding: 0; list-style: none; }
+.admin-search li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: var(--radius); cursor: pointer; }
+.admin-search li small:first-child { inline-size: 6rem; }
+.admin-search li:hover, .admin-search button:hover, .admin-search-open:hover { background: var(--subtle); }
+.admin-search li[aria-selected="true"] { background: var(--blue); color: #fff; }
+.admin-nav-group li { display: grid; grid-template-columns: minmax(0, 1fr) 32px; }
+.admin-nav-group a small { display: block; font-size: .75rem; color: var(--rail-muted); }
+.admin-nav-group button {
+  border: 0; border-radius: var(--radius); color: var(--rail-muted); background: transparent;
+  font-size: 1.1rem; cursor: pointer; padding: 0;
+}
+.admin-nav-group button[aria-pressed="true"] { color: #ffd575; }
+.admin-nav-group button:hover { background: var(--rail-2); }
+@media (max-width: 980px) {
+  .admin-search-open span { display: none; }
+}
+@media (max-width: 760px) {
+  .admin-shell .admin-mast { flex-wrap: wrap; gap: 6px; padding-block: 6px; }
+  .admin-mast .ag-breadcrumbs { flex-basis: 100%; }
+  .admin-mast .ag-breadcrumbs li:not([aria-current="page"]) { display: flex; }
+  .admin-mast .admin-search-open { margin-inline-start: 0; }
+  .admin-nav-group li { grid-template-columns: minmax(0, 1fr) 44px; }
+}
 .admin-nav-group { display: grid; gap: 6px; }
 .admin-nav-group > span { padding-inline: 12px; color: var(--rail-muted); font-size: .75rem; font-weight: 600; }
 .admin-nav-group ul { margin: 0; padding: 0; list-style: none; }
-.admin-shell .admin-nav-group a { gap: 10px; padding: 6px 12px; min-block-size: 39px; font-size: .875rem; font-weight: 450; color: var(--rail-ink); }
+.admin-shell .admin-nav-group a { gap: 7px; padding: 6px 5px; min-block-size: 39px; font-size: .875rem; font-weight: 450; color: var(--rail-ink); }
 .admin-nav-group svg { flex: none; inline-size: 17px; block-size: 17px; }
 .admin-shell .admin-nav-group a[aria-current="page"] { color: #fff; font-weight: 700; border-color: transparent; }
 .ag-console, .ag-entry { font-size: 1rem; line-height: 1.5; }

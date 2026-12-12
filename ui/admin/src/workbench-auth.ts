@@ -31,11 +31,15 @@ export interface WorkbenchWorkspace {
   project_ids: string[];
 }
 
-export function workbenchAction(session: AdminSession, action: string, scope: WorkbenchScope = {}) {
-  return session.assignments.some(assignment => !assignment.revoked_at &&
-    (assignment.actions.includes('*') || assignment.actions.includes(action)) &&
+export function coversScope(assignment: WorkbenchAssignment, scope: WorkbenchScope) {
+  return !assignment.revoked_at &&
     (!assignment.scope.workspace_id || assignment.scope.workspace_id === scope.workspace_id) &&
-    (!assignment.scope.project_id || assignment.scope.project_id === scope.project_id));
+    (!assignment.scope.project_id || assignment.scope.project_id === scope.project_id);
+}
+
+export function workbenchAction(session: AdminSession, action: string, scope: WorkbenchScope = {}) {
+  return session.assignments.some(assignment => coversScope(assignment, scope) &&
+    (assignment.actions.includes('*') || assignment.actions.includes(action)));
 }
 
 export function anyWorkbenchAction(session: AdminSession, ...actions: string[]) {
@@ -48,11 +52,17 @@ export function isSuperadmin(session: AdminSession) {
     assignment.role === 'superadmin' && !assignment.scope.workspace_id && !assignment.scope.project_id);
 }
 
-export function sessionKey(session: AdminSession) {
+export function authorizationKey(session: AdminSession) {
   return JSON.stringify([
     session.actor.kind,
     session.actor.id,
-    session.assignments.map(assignment => [assignment.id, assignment.revision, assignment.revoked_at ?? '']),
+    session.assignments.map(assignment => [assignment.id, assignment.revision, assignment.role, assignment.scope, assignment.actions, assignment.revoked_at ?? '']),
+  ]);
+}
+
+export function sessionKey(session: AdminSession) {
+  return JSON.stringify([
+    authorizationKey(session),
     session.workspaces.map(workspace => [workspace.id, workspace.project_ids]),
   ]);
 }
