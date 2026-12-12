@@ -1,12 +1,12 @@
 # 單軌重建介面設計
 
-本文件凍結單軌重建後的資料模型、Flyway 規範、路由、授權與刪除清單。需求見[規格](spec.md)。Ticket 01 依本文件改寫 `contracts/`；之後的 ticket 只在 ticket 01 合併後的契約上實作。
+本頁保留前期設計與驗收脈絡。現行需求見[需求索引](../README.md)，交付與重驗依[Agent Gateway 驗收表](../agent-gateway/acceptance.md)。
 
 ## 共通規則
 
 - 範圍識別一律是 `(workspace_id, project_id)`。Project ID 在 Workspace 內唯一，全平台以兩者組合定位。
-- 跨範圍存取一律回 404，不回 403，避免洩漏其他範圍的存在。
-- 錯誤格式、分頁、冪等鍵、`X-Gateway-User-ID` 宿主聲明維持現行 [HTTP v1](../../../contracts/http-v1.md) 的「通用格式與身分」。
+- 範圍外讀取與查無資源使用相同錯誤，各協議依契約映射。
+- 管理與產品操作依 [HTTP v1](../../../contracts/http-v1.md)。
 - 回應與事件中的範圍欄位一律是 `workspace_id`、`project_id`，不再出現 `legacy_*` 欄位。
 - 契約只描述現行行為，不寫「相容」「升級順序」「舊版」章節。
 
@@ -56,7 +56,7 @@
 
 - 刪除 `RolePlatformAdmin`、`RoleProjectAdmin`、`RoleProject`、`RoleOperator`、`RoleAuditor` 與所有換算規則（例如 `workbenchLegacyGrants`、session 的 `legacy_scopes`）。
 - 管理端身分來源：LDAP 會話（具名 actor）與 bootstrap 憑證（僅供建立第一位 superadmin 與自動化）。`AdminToken` 設定保留為 bootstrap 用途，命名與說明改為 bootstrap。
-- 消費端身分：Project Key（`purpose: consumer`），身分帶 `workspace_id`、`project_id`、`key_lineage_id`。
+- 消費端依[消費端授權](../../../contracts/agent-consumers.md)解析服務或委派主體。
 - 節點身分：節點憑證，不變。
 
 ## 路由
@@ -84,14 +84,13 @@
 | `/v1/admin/governance-settings`、`/v1/admin/key-requests`、`/v1/admin/key-reviews`、`/v1/admin/event-subscriptions/...`、`/v1/admin/event-deliveries/...`、`/v1/admin/security/leaked-tokens`、`/v1/admin/actors/{id}/offboard`、`/v1/admin/retention/purge`、`/v1/admin/release-governance` | 不變 |
 | — | 刪除：`PUT /v1/admin/projects/{p}/legacy-visibility`、`PUT /v1/admin/projects/{p}/workspaces/{w}`、`PATCH .../keys/{id}` 的環境補登語意、`/v1/admin/projects/{p}/agent-resource-policy-migration/*` |
 
-### 消費端（Project Key）
+### 消費端
 
-| 新路由 | 取代 |
+| 入口 | 驗收重點 |
 | --- | --- |
-| `GET /v1/targets` | `GET /v1/agents`、`GET /v1/workbench/targets` |
-| `POST /v1/tasks`（body 以已發布目標 `target` 指定 Agent 或 Group）、`GET /v1/tasks/{id}`、`/result`、`/cancel`、`/resume` | `POST /v1/workbench/tasks`、`GET /v1/workbench/tasks/{id}`；舊 `/v1/tasks` 的 `workspace_id`、`agent_id` 送件格式刪除 |
-| A2A（`A2APath`、Agent Card） | 不變，範圍改為 Key 所屬 Project |
-| `/v1/workflow-runs/...`、`/v1/resources/leases/...`、`/v1/tool-grants/{id}/consume` | 不變，範圍改為 Key 所屬 Project |
+| 已知名片或 `GET /v1/agents` | 只探索已授權的發布別名。 |
+| [A2A 與 MCP](../../../contracts/a2a.md) | 任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。成果從 Task artifacts 或工具回應取得。 |
+| 流程、資源租約與工具授權 | 保留 [HTTP v1](../../../contracts/http-v1.md) 的個別業務操作與權限檢查。 |
 
 ### 節點
 

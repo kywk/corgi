@@ -1,5 +1,7 @@
 # 單軌重建驗收紀錄
 
+本頁保留前期設計與驗收脈絡。現行需求見[需求索引](../README.md)，交付與重驗依[Agent Gateway 驗收表](../agent-gateway/acceptance.md)。
+
 記錄決策、各波整合結果、殘留檢查與完整驗收。區分通過、略過與尚待環境驗證。
 
 ## 決策紀錄
@@ -36,7 +38,7 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
-| W7（06b 合併後，`6c9718a`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。`/v1/tasks` 支援 `gateway`、`node_direct`、`external` 與 Provider 模型備援；A2、A4、manager-pools 改走 `/v1/targets`、`/v1/tasks`。 |
+| W7（06b，`6c9718a`） | 0 | 當時 13 套件通過，涵蓋三種模型路由與 Provider 備援。 |
 | W6（13 第二階段、14、15 合併後，`b03aed9`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。15 刪除舊基線／升級重播／退回演練，`integration/run.sh all` 通過；13 管理台 build、30 測試、smoke（390px／鍵盤）通過。調度只接受 `gateway` 路由的缺口另開 06b；A2、A4、manager-pools 暫以 A2A 驗收。瀏覽器、Compose 全流程、故障注入為尚待環境驗證。 |
 | W5（03b、10c 合併後，`2a2b7ca`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。10c 修正三項節點 session 回歸；03b 共用範圍過濾套用 Project 層撤銷並新增集合查詢撤銷測例。略過項目為瀏覽器與部署環境案例（尚待環境驗證），`TestOpenAPIV1MatchesRoutes` 仍由 16 恢復。 |
 | W4（01–12、10b、W3-fix 合併後，`600288d`＋契約修正 `164ada4`） | 3 | 全 repo `go test -count=1 -p 1 ./...`：`internal/gateway`、`cmd/worker-mcp` 失敗，其餘 11 套件通過（含 `contracts`、`integration`、`runtime`、`examples/*`）。剩 `TestPostgresEA6NodeDirectFallback`、`TestPostgresManagedMCPTool`、`TestLiveGatewayNodeSessions`，歸 10c。W3-fix 回報三個核心套件 272 通過／3 失敗／28 略過（略過為瀏覽器與部署環境案例）。 |
@@ -48,7 +50,6 @@
 | 03 | 8 | `enterprise_identity_test.go`、`enterprise_oidc_test.go`、`workbench_authorization_test.go` |
 | 04 | 9 | `project_status_postgres_test.go`、`workbench_operations_postgres_test.go`、`workbench_rbac_postgres_test.go`；`gateway_postgres_test.go` 的 `TestPostgresAdminPutCreateOnly`、`TestPostgresProjectBoundary`；`admin_statistics_postgres_test.go` 改由 12 |
 | 05 | 34 | `key_*_postgres_test.go`、`consumer_lineage_postgres_test.go`、`rate_limit_postgres_test.go`、`integration/consumer_*_test.go`（事件除外） |
-| 06 | 16 | `a2a_postgres_test.go`、`company_tasks_postgres_test.go`、`workbench_dispatch*_test.go`、`workflows_postgres_test.go`、`mcp_postgres_test.go`；`gateway_postgres_test.go` 的排程、領件、共用池 4 項 |
 | 07 | 7 | `enterprise_costs_postgres_test.go`、`workbench_provider_postgres_test.go`、`enterprise_fallback_postgres_test.go` |
 | 08 | 12 | Agent 生命週期、公司 Agent、發布、評估、演練、release inbox、task agent configuration |
 | 09 | 18 | `agent_resource*_test.go`、`node_agent_resources_test.go` |
@@ -90,14 +91,12 @@
 | Rudy 測試的舊模型登錄 fixture（t07 回報） | 改用 Provider 模型 | 11 |
 | `examples/embedded` 舊 Project 模型路徑、`provider_driver.py` 舊路徑（t07 回報） | 改寫 | 14、15 |
 | Key 複核與租約 sweep 殘留 `workspace_ids` 查詢（t07 回報） | 清除 | 05 |
-| A2A 可見範圍（t06 提問） | Agent 設定只約束 SendMessage 的建立目標；讀取與操作採所有者範圍，不限建立管道 | 06 |
 | 管理台公司 Agent 表單、評估、任務比較的新欄位（t08 回報） | 第二階段對接 | 13 |
 | 節點群組測試與 `manager-pools` fixture 的舊外部模型陣列（t08 回報） | 改為固定 Provider／Model 組合 | 15 |
 | Host 身分回呼共用切片可能競態（t08 回報） | 回呼結果在 Gateway 端複製後再填值 | 12 |
 | Rudy Workspace 預檢與套用（t11 提問） | 修正第 6 項：保留配額預檢與確認收據；apply 呼叫 04 的同一 Workspace 建立邏輯（同授權、稽核、驗證），不直接寫表、不新增 Project 套用 | 11 |
 | 政策 `project_overrides`、緊急封鎖 `scope.project_ids` 只帶 Project ID（t09 提問） | 改為 `{workspace_id, project_id}` 完整目標；09 直接修正契約、OpenAPI 與 fixture（含 `ready_packages.workspace_id`） | 09 |
 | 緊急停用寫入 `emergency_targets` 缺 `workspace_id`，API 500（t06 回報） | 補雙欄位範圍並驗收 API 寫入 | 09 |
-| `workbench-dispatch-v1.md` 冪等命名空間與 Provider／Model 配對、`http-v1.md` 的 `Config.Identity`、同 Project 換使用者 409 敘述（t06 回報） | 契約對齊 | 16 |
 | `examples/embedded`、`workflow-pilot`、`consumer-rate-limit` 舊送件；`integration/product_tenants*`、`consumer_rate_limit_test.go` 舊探索路由（t06 回報） | 改寫或刪除 | 14、15 |
 | Workspace 層訂閱收不到預算／Key 成本事件（t12 回報） | 07 已完成，授權 12 修改 models 分區的 `gateway_enqueue_cost_alert`，並同步事件契約、OpenAPI 與 `examples/event-receiver` | 12 |
 | Rudy 10 個資源整合測試（`TestPostgresRudyChatDraftContexts`、`RudyHistorySandbox`、`RudyApplyResourceEvidence`、`RudyApplyTicketEvidence`、`RudySandbox*`、`RudySandboxManagerTransport`、`RudySandboxTestSite*`）（t11 回報） | 09 合併後由 PM 重跑 | 09 後重跑 |
@@ -107,7 +106,6 @@
 | `http-v1.md` 企業診斷段落的範圍識別敘述（t12 回報） | 契約對齊：Workspace 可單獨查詢，Project 需同時提供 Workspace | 16 |
 | 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試 | 03b |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
-| 消費端調度只接受無備援的 `gateway` 路由，`node_direct`／`external` 發布後送件 403（t13、t14、t15 回報） | 實作未跟上已凍結契約：調度與發布預檢共用可用性判定，支援三種路由與備援；A2、A4、manager-pools 改走 `/v1/targets`、`/v1/tasks` | 06b |
 | 工作流建立在 `http-v1.md`／OpenAPI 列必填 `workspace_id`，實作依 Project Key 決定範圍並拒絕該欄位；單任務讀取回應為 `{task, dispatch?}`（t14 回報） | 契約對齊 | 16 |
 | `docs/guides/rudy-assistant.md` 建立 Workspace 動作列為 `project.write`（t14 回報） | 改為 `workspace.write` | 16 |
 | `agent-nodes-v1.md` 開頭仍寫外部公司 Agent 採空模型 ID；`workbench-dispatch-v1.md` 的 `SubmitTask`→`SubmitWorkbenchTask`、`model_not_sent`→`workbench_model_not_sent`（t06b 回報） | 契約對齊：一律 `provider_id`＋`model_id`，外部路由 `model_requests` 為 0、領件用 `worker_model` | 16 |
@@ -131,7 +129,6 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | --- | --- |
 | `runtime/mcp_http.go`、`cmd/worker-mcp/domain_mcp.go`、`stdio.go`、MCP 相關測試的 `legacy` 識別字 | MCP 協定版本協商（規格 D9），指舊版協定修訂，非本產品相容層 |
 | `internal/modelmeter/chat.go`、`internal/gateway/key_idle.go` 註解、測試內的 `legacy` 變數或字串 | 中性命名（例如 Chat Completions 舊參數 `max_tokens`、通知「不回補」），非相容行為 |
-| `a2a_postgres_test.go`（`/workbench/targets` 回 404）、`single-track.test.tsx`、`enterprise_costs_postgres_test.go`（`legacy_model` 被拒）、`contracts/openapi_test.go`（禁用字首與 `x-corgi-planned` 斷言） | 斷言舊形式不存在的測試 |
 | `docs/requirements/{admin-workbench,agent-resource-policy,outbound-sessions}` 的驗收與證據紀錄、`docs/tracking/` | 歷史紀錄，不描述現行行為 |
 | `examples/stem-demo/site/vendor/markdown-it.min.js` | 第三方壓縮檔 |
 
@@ -139,7 +136,6 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 - `internal/gateway/migrations` 不存在；`db/migrations` 只有 `V1__baseline.sql`。
 - 上列 `rg` 的命中全部落在允許清單內；活文件（`README.md`、`contracts/`、`deploy/`、`docs/guides/`、`docs/handoff/`、`docs/architecture/`、需求 spec／interfaces）無命中。
-- 同步另查舊路徑 `/v1/admin/projects`、`/v1/admin/workbench`、`/v1/agents`：活文件、測試資料（`internal/gateway/testdata`）與範例已無引用。`ui/scripts/*.py` 的 `#projects/.../agents?workspace_id=` 是管理台前端網址片段，非 API 路徑，交驗收 worker 隨 smoke 一併確認。
 
 ### 已知限制（契約與驗收皆註明）
 
@@ -152,10 +148,10 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | 編號 | 案例 | 對應需求 | 結果 |
 | --- | --- | --- | --- |
 | ST-A1 | 空資料庫 `scripts/flyway.sh migrate`、`validate` 成功；版本不符時 Gateway 拒絕啟動 | ST-10 | 通過（T16：另建空庫遷移至 v1、`validate` 成功後刪除；`TestOpenChecksFlywayVersion` 通過） |
-| ST-A2 | 只用 API：建 Workspace → 建 Project → 授權 Provider → 分配與發布 Agent → 發 Key → `/v1/tasks` 送件 → 查成本與稽核 | ST-01、ST-02、ST-04、ST-06 | 通過（T16：`run.sh all` 的 `TestWorkbench` 通過） |
+| ST-A2 | 建 Workspace、Project、授權 Provider、分配與發布、核發憑證，依名片送件後查成本與稽核 | ST-01、ST-02、ST-04、ST-06 | T16 管理流程曾通過，現行送件另驗 |
 | ST-A3 | 同 Workspace 兩個 Project、跨 Workspace 的 Key 與管理操作皆 404 | ST-02、ST-05 | 通過（T16：`TestPostgresProjectBoundary` 聚焦通過；`internal/gateway` 全過） |
 | ST-A4 | OpenAPI `paths` 與註冊路由嚴格一致；舊字首不存在 | ST-03 | 通過（T16：`TestOpenAPIV1MatchesRoutes` 嚴格比對通過） |
-| ST-A5 | `/v1/tasks` 與 A2A 任務互相可見；跨 Project 404 | ST-04 | 通過（T16：`run.sh all` 的 `TestA2`＋7 拒絕子案例通過） |
+| ST-A5 | 同一主體與別名跨 A2A 綁定讀取及重送，跨 Project、主體或別名不可見 | ST-04 | 依 Agent Gateway 驗收表重驗 |
 | ST-A6 | 消費端治理整合案例以新範圍通過（事件、雙實例流量、暫停、申請單、外洩） | ST-09 | 通過（T16：`run.sh all` 的 GA5／GA8／GA9／GA10／GA11／GA12／GA13／GA14／GA15／GA16 事件與非瀏覽器部分全過；14 瀏覽器子案例略過，缺管理台目錄與瀏覽器環境變數） |
 | ST-A7 | 節點回報 v1 清單被拒；WebSocket 被拒時長輪詢可運作 | ST-07、ST-08 | 通過（T16：`TestPostgresNodeSessionOpenAndRejections`、`TestPostgresNodeSessionTransportReplaced`、`TestPostgresEA6NodeDirectFallback` 聚焦通過） |
 | ST-A8 | 管理台建置、單元測試、smoke、390px、鍵盤 | ST-11 | 通過（2026-12-10，`aa8fa8d`，Playwright 1.65.2／Chromium headless shell：建置通過；單元 30／30；`test:e2e` 印出「Gateway UI smoke passed (390px and keyboard included)」；`test:e2e:company-agents` 通過；Key 頁補查：無「中繼資料未指定」、輪替按鈕僅依鎖定停用、中繼資料編輯的環境為唯讀。瀏覽器子案例另有 13 項失敗，不屬本項，見交接文件） |

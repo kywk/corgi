@@ -1,5 +1,7 @@
 # 單軌重建 Ticket
 
+此處保留重建工作包對照。現行派工見[Agent Gateway 任務](../../agent-gateway/tasks.md)，驗收見[放行條件](../../agent-gateway/acceptance.md)。
+
 每張 ticket 是一段可單獨驗證的切片：在自己的寫入範圍內完成刪除舊軌、改掛新範圍、管理台或測試的對應變更，合併後整合分支必須能建置且已合併範圍的測試通過。**Blocked by** 的 ticket 全部完成後才能開工。派工規則見[開工說明](../kickoff.md)，交接狀態見[交接文件](../../../handoff/single-track.md)。
 
 | Ticket | 標題 | Blocked by | 對應需求 |

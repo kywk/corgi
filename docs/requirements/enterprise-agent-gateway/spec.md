@@ -1,5 +1,7 @@
 # 企業 Agent Gateway 需求與驗收
 
+本頁保留前期設計與驗收脈絡。現行需求見[需求索引](../README.md)，交付與重驗依[Agent Gateway 驗收表](../agent-gateway/acceptance.md)。
+
 E0–E7 與 U1 已通過本機隔離驗收，正式企業試行待實機簽認。既有功能基線為 Corgi `ecbd571`，規劃基線為 `4472eac`。首個企業版本要讓專案負責人安全上架 Agent，讓值班人員解釋任務卡在哪裡，讓稽核人員重建誰在何時核准了實際生效的設定。以現有公司共用平台下的 Project／Workspace 為隔離單位。跨法人獨立金鑰、獨立資料庫部署及跨區域容災另行評估。
 
 [E0 契約與 fixtures](../../../contracts/enterprise-e0.md) · [資料保存表](retention.md) · [實作計畫](../../tracking/implementation.md#企業-agent-gateway) · [分工任務](../../tracking/delegation.md#企業-agent-gateway) · [後台設計與產品參考](admin-ux.md)
@@ -54,4 +56,3 @@ E0–E7 與 U1 已通過本機隔離驗收，正式企業試行待實機簽認�
 
 - 目前一般交易使用共用 PostgreSQL advisory lock。E4 應先量鎖等待與續租延遲，再決定是否拆分鎖。調整後以兩個 Project 爭用同一資源池最後一席的案例驗證一致性。[交易實作](../../../internal/gateway/gateway.go)
 - 任務輸入、續件輸入及部分模型回應會進資料庫。E3 的保留矩陣應涵蓋主庫、備份、匯出與復原後重新清理；進行中任務及允許重送期間保留必要資料。工具清單與呼叫沿用同一政策範圍，實際放行前再查當下授權。[資料表](../../../db/migrations/V1__baseline.sql) · [MCP 契約](../../../contracts/mcp.md)
-- 現有 A2A 部署對應單一 Agent。待第二個實際租戶需要獨立探索入口時，評估依授權範圍提供多張 Agent Card；保留現有 URL 與預設關閉行為。[A2A 契約](../../../contracts/a2a.md)
