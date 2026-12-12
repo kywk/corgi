@@ -84,7 +84,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
       <a className="button primary" href={projectHref(scope, undefined, { create: '1' })}>新增發布草稿</a>
     </div> : null}
     <ReadFeedback resource={latest} label="目前發布版本" />
-    {openedDraft && latest.data ? <PublicationDraft key={openedDraft} id={openedDraft} api={api} target={target} scope={scope} current={current}
+    {openedDraft && latest.data ? <PublicationDraft request={request} key={openedDraft} id={openedDraft} api={api} target={target} scope={scope} current={current}
       actor={actor} canEdit={canEdit} versionLoading={versionLoading} onUpdate={latest.reload} onPublished={revision => {
         latest.reload();
         window.location.hash = revisionHref(revision);
@@ -92,7 +92,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
     {openedRevision && latest.data && !latest.error ? <PublicationRevision key={openedRevision} api={api} target={target} revision={Number(openedRevision)}
       currentRevision={current?.revision ?? 0} canEdit={canEdit} onRestore={draft => { window.location.hash = draftHref(draft.draft_id); }} /> : null}
     {!openedDraft && !openedRevision ? <>
-      {route.query.has('create') && canEdit && latest.data ? <NewPublicationDraft api={api} target={target} current={current}
+      {route.query.has('create') && canEdit && latest.data ? <NewPublicationDraft request={request} scope={scope} api={api} target={target} current={current}
         loading={versionLoading} onRefresh={latest.reload} onCancel={() => { window.location.hash = home; }} onCreated={draft => {
           window.location.hash = draftHref(draft.draft_id);
         }} /> : null}
@@ -161,8 +161,8 @@ function ProjectActivity({ request, scope, statistics, tasks }: {
   </Panel>;
 }
 
-function NewPublicationDraft({ api, target, current, loading, onRefresh, onCancel, onCreated }: {
-  api: PublicationAPI; target: ReleaseTarget; current?: Revision; loading: boolean; onRefresh: () => void;
+function NewPublicationDraft({ request, scope, api, target, current, loading, onRefresh, onCancel, onCreated }: {
+  request: AdminRequest; scope: Required<AdminScope>; api: PublicationAPI; target: ReleaseTarget; current?: Revision; loading: boolean; onRefresh: () => void;
   onCancel: () => void; onCreated: (draft: Draft) => void;
 }) {
   const [base, setBase] = useState(current?.revision ?? 0);
@@ -170,7 +170,7 @@ function NewPublicationDraft({ api, target, current, loading, onRefresh, onCance
   return <Panel title="新增發布草稿">
     {base !== latest ? <Notice message={`目前已發布 v${latest}，表單仍保留您的草稿內容。`}
       retry={() => setBase(latest)} retryLabel="使用目前版本為基準" /> : null}
-    <PublicationEditor initial={current?.settings ?? emptyPublication} disabled={loading || base !== latest}
+    <PublicationEditor request={request} scope={scope} initial={current?.settings ?? emptyPublication} disabled={loading || base !== latest}
       onCancel={onCancel} onConflict={onRefresh} onSave={async (settings, reason) => {
         onCreated(await api.save(target, { base_revision: base, settings, change_reason_code: reason }, undefined, new AbortController().signal));
       }} />
@@ -223,8 +223,8 @@ function PublicationHistory({ api, target, route, scope, canRelease }: {
   </>;
 }
 
-function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoading, actor, onUpdate, onPublished }: {
-  id: string; api: PublicationAPI; target: ReleaseTarget; scope: Required<AdminScope>; current?: Revision; canEdit: boolean;
+function PublicationDraft({ request, id, api, target, scope, current, canEdit, versionLoading, actor, onUpdate, onPublished }: {
+  request: AdminRequest; id: string; api: PublicationAPI; target: ReleaseTarget; scope: Required<AdminScope>; current?: Revision; canEdit: boolean;
   actor?: string; versionLoading: boolean; onUpdate: () => void; onPublished: (revision: number) => void;
 }) {
   const read = useAdminRead(useCallback(signal => api.draft(target, id, signal), [api, target, id]));
@@ -289,10 +289,11 @@ function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoa
       {canEdit && editing?.settings ? <>
         {changed ? <Notice message={`伺服器草稿已更新至 v${draft.draft_version}。上方顯示最新草稿，表單保留這次輸入。`}
           retry={canChange ? () => setExpected(draft) : undefined} retryLabel="用表單內容更新這個版本" /> : null}
-        <PublicationEditor key={editing.draft_version} initial={editing.settings} reason={editing.change_reason_code}
+        <PublicationEditor request={request} scope={scope} key={editing.draft_version} initial={editing.settings} reason={editing.change_reason_code}
           disabled={!canChange || changed} onConflict={refresh} onCancel={() => setEditing(undefined)} onSave={async (settings, reason) => {
             const saved = await api.save(target, { settings, change_reason_code: reason }, expected ?? editing, new AbortController().signal);
             read.replace(saved);
+            read.reload();
             setEditing(undefined);
           }} />
       </> : null}

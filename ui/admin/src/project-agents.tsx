@@ -21,15 +21,14 @@ export function ProjectAgents({ client, scope, enterprise, session, onAccessLost
   const directRelease = Boolean(route.agentId && (route.query.has('draft_id') ||
     route.query.has('revision') || route.query.get('view') === 'release'));
   const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(scope, signal), [enterprise, scope.workspace_id, scope.project_id]);
-  const canReadSettings = workbenchAction(session, 'platform.policy.write', scope);
-  const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled && canReadSettings);
+  const canManageAssignments = workbenchAction(session, 'platform.policy.write', scope);
+  const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled && canManageAssignments);
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
-  const platform = workbenchAction(session, 'roles.assign', scope);
   const canCustomize = workbenchAction(session, 'agent.write', scope);
 
   if (projectModeAvailable && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   return <WorkspaceAgentSection client={client} enterprise={enterprise} session={session} route={route}
-    scope={scope} platformAdmin={platform} checkAssignment={!directRelease && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
+    scope={scope} platformAdmin={canManageAssignments} checkAssignment={!directRelease && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
     projectMode={mode.data} onAccessLost={onAccessLost} canCustomize={canCustomize} />;
 }
 
@@ -124,9 +123,13 @@ function WorkspaceAssignments({ client, scope, platformAdmin, showTaskHistory, o
       </div> : null}
     </div> : null}
     {resource.data?.length ? <DataTable caption="Workspace 已分配的 Agent" className="admin-assignment-table">
-      <thead><tr><th scope="col">Agent</th><th scope="col">目錄狀態</th><th scope="col">專案自訂</th><th scope="col">操作</th></tr></thead>
+      <thead><tr><th scope="col">Agent</th><th scope="col">Provider／Model 與版本</th><th scope="col">目錄狀態</th><th scope="col">專案自訂</th><th scope="col">操作</th></tr></thead>
       <tbody>{resource.data.map(assignment => <tr key={assignment.agent_id}>
         <th scope="row">{assignment.agent.name}<code className="admin-subline">{assignment.agent_id}</code></th>
+        <td><code>{assignment.provider_id}／{assignment.model_id}</code>
+          <span className="admin-subline">公司 {version(assignment.agent.revision)} · 分配 {version(assignment.revision)}</span>
+          {assignment.provider_id !== assignment.agent.provider_id || assignment.model_id !== assignment.agent.model_id
+            ? <strong>與目前公司模型不符，請重新確認分配。</strong> : null}</td>
         <td><CompanyAgentStatus enabled={assignment.agent.enabled} /></td>
         <td><StatusBadge tone={assignment.allow_project_customization ? 'active' : 'neutral'}>
           {assignment.allow_project_customization ? '開放自訂' : '平台設定'}
@@ -147,6 +150,10 @@ function WorkspaceAssignments({ client, scope, platformAdmin, showTaskHistory, o
     </DataTable> : resource.data && !editor ? <EmptyState title="這個 Workspace 尚未分配 Agent"
       text={platformAdmin ? '從公司 Agent 目錄選擇要分配的項目。' : '請聯絡平台管理者以取得 Agent 分配。'} heading="h3" /> : null}
   </Panel>;
+}
+
+function version(revision?: number) {
+  return revision ? `v${revision}` : '尚未發布';
 }
 
 function AssignAgentForm({ client, workspace, project, assignments, onSave, onCancel }: {
@@ -170,7 +177,7 @@ function AssignAgentForm({ client, workspace, project, assignments, onSave, onCa
       onChange={event => setSelected(event.currentTarget.value)}>
       <option value="" disabled>選擇公司 Agent</option>
       {candidates.map(agent => <option key={agent.id} value={agent.id}>
-        {agent.name} · {agent.id}{agent.enabled ? '' : '（已停用）'}
+        {agent.name} · {agent.id} · {version(agent.revision)} · {agent.provider_id}／{agent.model_id}{agent.enabled ? '' : '（已停用）'}
       </option>)}
     </select>}</Field>
   </WorkspaceAssignmentForm>;

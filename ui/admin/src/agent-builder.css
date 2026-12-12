@@ -1,0 +1,20 @@
+.builder-action, .builder-drop, .builder-mount {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.builder-source, .builder-drop, .builder-mount {
+  padding: 8px 12px;
+  border: 1px solid #b9c9dd;
+  border-radius: 6px;
+}
+.builder-source {
+  background: #edf4ff;
+  color: #174574;
+  cursor: grab;
+}
+.builder-drop { border-style: dashed; }
+.builder-drop[data-over="true"] { background: #e0f5ed; border-color: #087251; }
+.builder-mount { justify-content: space-between; }
