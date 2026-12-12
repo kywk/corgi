@@ -198,7 +198,8 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	seedConsumerModel(t, g.db, "alpha", ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID})
 	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, g.db, exporterScope, testAgent)
-	token := f.key("alpha", "qa").Token
+	key := f.key("alpha", "qa")
+	token := key.Token
 	projects := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
 	node := stNodeWithReady(f, "task-fixture", routeGateway, []string{"assist"}, projects)
 	ea3Readiness(f, "task-fixture", node, []string{"assist"})
@@ -233,10 +234,17 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	readMetrics(
 		`corgi_gateway_lease_issued_total{kind="task"} 1`,
 		`corgi_gateway_lease_issued_total{kind="resource"} 1`,
-		`corgi_gateway_http_requests_total{route="GET /v1/resources/leases/{id}",status_class="2xx"} 1`,
+		`corgi_gateway_http_requests_total{route="POST /v1/nodes/{node_id}/claim",status_class="2xx"} 2`,
+		`corgi_gateway_event_sample_available 1`,
+		`corgi_gateway_push_pending 0`,
+		`corgi_gateway_reconciliation_pending 0`,
 		`corgi_gateway_export_backlog_available 1`,
 		`corgi_gateway_export_backlog_events 0`,
 	)
+	ea3Exec(t, g.db, `UPDATE gateway_tasks SET reconciliation_pending=true WHERE id=$1`, task)
+	readMetrics("corgi_gateway_reconciliation_pending 1")
+	ea3Exec(t, g.db, `UPDATE gateway_tasks SET reconciliation_pending=false WHERE id=$1`, task)
+	readMetrics("corgi_gateway_reconciliation_pending 0")
 	expire := func(commit bool) {
 		t.Helper()
 		tx, now, err := g.transaction(ctx)
@@ -309,4 +317,32 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 		(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version)
 		VALUES ($1,$2,'ok','qa','alpha','','second-event','','','',1)`, at.Add(time.Minute), action)
 	readMetrics(`corgi_gateway_export_backlog_events 0`)
+}
+
+func TestMeasuredProtocolRoutes(t *testing.T) {
+	g := &Gateway{mux: http.NewServeMux(), metrics: newGatewayMetrics()}
+	g.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		r.Pattern = r.URL.RequestURI() // Simulate a nested SDK router.
+		w.(http.Flusher).Flush()
+	})
+	for _, path := range []string{"/agents/private-alias/http/tasks/private-task", "/agents/private-alias/a2a", "/mcp", "/v1/agents"} {
+		r := httptest.NewRequest("PRIVATE", path+"?token=private-token", nil)
+		r.Pattern = "private-parent"
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if !w.Flushed {
+			t.Fatal("SSE flush lost")
+		}
+	}
+	g.metrics.observeRateLimit("example-project")
+	var out metricText
+	g.metrics.writeProcessMetrics(&out)
+	if strings.Contains(strings.ToLower(out.String()), "private") || len(g.metrics.routes) != 3 {
+		t.Fatal("unbounded metric label")
+	}
+	for route, n := range map[string]uint64{"/agents/{alias}/": 2, "/mcp": 1, "/v1/agents": 1} {
+		if values := g.metrics.routes[route]; values == nil || values.statuses[1] != n {
+			t.Errorf("wrong count for %s", route)
+		}
+	}
 }

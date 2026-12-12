@@ -86,7 +86,8 @@ func run() error {
 		return err
 	}
 	openGateway := gateway.OpenWithAdmin
-	if monitor != nil {
+	otlp := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+	if monitor != nil || otlp != "" {
 		openGateway = gateway.OpenWithMetrics
 	}
 	if raw := os.Getenv("GATEWAY_EVENT_ALLOW_HTTP_LOOPBACK"); raw != "" {
@@ -108,6 +109,7 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	defer startOTLP(app, otlp)()
 	addr := os.Getenv("GATEWAY_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

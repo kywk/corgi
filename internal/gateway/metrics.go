@@ -3,12 +3,17 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/whippet/corgi/internal/telemetry"
 )
 
 type transactionMetrics struct {
@@ -24,6 +29,7 @@ type gatewayMetrics struct {
 	lockErrors      uint64
 	eventDeliveries map[string]uint64
 	rateLimited     map[string]uint64
+	traces          atomic.Pointer[telemetry.Exporter]
 }
 
 type routeMetrics struct {
@@ -59,8 +65,19 @@ func (m *gatewayMetrics) observeRateLimit(project string) {
 }
 
 func (op *operation) commit() error {
+	var traces *telemetry.Exporter
+	var started time.Time
+	if m := op.gateway.metrics; m != nil && (op.event.TaskID != "" || op.event.AttemptID != "") {
+		traces = m.traces.Load()
+		if traces != nil {
+			started = time.Now()
+		}
+	}
 	if err := op.tx.Commit(); err != nil {
 		return err
+	}
+	if traces != nil {
+		traces.Committed(op.ctx, op.event.TaskID, op.event.AttemptID, started)
 	}
 	if m := op.gateway.metrics; m != nil && op.metrics != (transactionMetrics{}) {
 		m.mu.Lock()
@@ -110,29 +127,85 @@ func (w *metricResponse) Write(data []byte) (int, error) {
 
 func (w *metricResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// Preserve SSE streaming for handlers that assert http.Flusher directly.
+func (w *metricResponse) Flush() { _ = w.FlushError() }
+func (w *metricResponse) FlushError() error {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// EnableOTLP attaches a single optional traces exporter to OpenWithMetrics.
+// The caller must defer the returned stop function after a successful start.
+func (g *Gateway) EnableOTLP(endpoint string) (func(), error) {
+	if g.metrics == nil {
+		return nil, errors.New("OTLP requires OpenWithMetrics")
+	}
+	e, err := telemetry.New(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return func() {}, nil
+	}
+	if !g.metrics.traces.CompareAndSwap(nil, e) {
+		e.Close()
+		return nil, errors.New("OTLP already enabled")
+	}
+	return func() {
+		if g.metrics.traces.CompareAndSwap(e, nil) {
+			e.Close()
+		}
+	}, nil
+}
+
+func metricRoute(path, pattern string, status int) string {
+	// Protocol SDKs can replace Pattern with their own nested resource paths.
+	switch {
+	case strings.HasPrefix(path, "/agents/"):
+		return "/agents/{alias}/"
+	case path == "/mcp":
+		return "/mcp"
+	case path == "/v1/agents":
+		return "/v1/agents"
+	case pattern == "" || pattern == "/" || status/100 == 3:
+		return "other"
+	default:
+		return pattern
+	}
+}
+
 func (g *Gateway) serveMeasured(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	response := &metricResponse{ResponseWriter: w}
-	// The embedding mux may already have set Pattern. Use only this Gateway's
-	// route templates, or a fixed fallback for early rejection and unmatched paths.
+	traces := g.metrics.traces.Load()
+	original := r
+	path := r.URL.Path
+	ctx := r.Context()
+	if traces != nil {
+		ctx = traces.Start(ctx)
+		r = r.WithContext(ctx)
+	}
 	parentPattern := r.Pattern
 	r.Pattern = ""
 	g.serveHTTP(response, r)
-	route := r.Pattern
-	if r.Pattern == "" {
-		r.Pattern = parentPattern
+	route := metricRoute(path, r.Pattern, response.status)
+	original.Pattern = r.Pattern
+	if original.Pattern == "" {
+		original.Pattern = parentPattern
 	}
 	if response.status == 0 && r.Context().Err() == context.Canceled {
 		return
-	}
-	if route == "" || route == "/" {
-		route = "other"
 	}
 	class := max(1, min(5, response.status/100))
 	if response.status == 0 {
 		class = 2
 	}
 	elapsed := time.Since(started).Seconds()
+	if traces != nil {
+		traces.End(ctx, route, class, started)
+	}
 	m := g.metrics
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -163,7 +236,10 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		FROM gateway_tasks t WHERE `+managedQueue+` ORDER BY queue_order LIMIT 1
 	), 0)`).Scan(&oldest)
 	backlog, exportErr := g.exportBacklog(ctx)
-	var pendingEvents int64
+	var pendingEvents, pendingTasks, pendingPush int64
+	taskErr := g.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM gateway_tasks WHERE reconciliation_pending),
+		(SELECT count(DISTINCT event_id) FROM gateway_task_deliveries WHERE state='pending')`).Scan(&pendingTasks, &pendingPush)
 	eventErr := g.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT event_id)
 		FROM gateway_event_deliveries WHERE status='pending'`).Scan(&pendingEvents)
 	pool := g.db.Stats()
@@ -182,6 +258,11 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	out.gauge("export_backlog_available", "Whether the exporters' durable backlog was read.", available(exportErr == nil))
 	if exportErr == nil {
 		out.gauge("export_backlog_events", "Events awaiting delivery from the durable checkpoint.", backlog)
+	}
+	out.gauge("event_sample_available", "Whether event and reconciliation snapshots were read.", available(eventErr == nil && taskErr == nil))
+	if taskErr == nil {
+		out.gauge("reconciliation_pending", "Tasks awaiting reconciliation.", pendingTasks)
+		out.gauge("push_pending", "Task events awaiting push delivery.", pendingPush)
 	}
 	if eventErr == nil {
 		fmt.Fprintln(&out, "# HELP gateway_event_outbox_pending Outbox events with one or more pending deliveries.")
@@ -225,6 +306,12 @@ func (g *Gateway) writeSuspendedKeyMetrics(ctx context.Context, out *metricText)
 }
 
 func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
+	if e := m.traces.Load(); e != nil {
+		stats := e.Stats()
+		out.counter("otlp_sent_total", "Spans in acknowledged OTLP batches.", stats.Sent)
+		out.counter("otlp_failed_total", "Spans in failed or partially rejected OTLP batches.", stats.Failed)
+		out.counter("otlp_dropped_total", "Spans discarded because the queue was full.", stats.Dropped)
+	}
 	m.mu.Lock()
 	routes := make(map[string]routeMetrics, len(m.routes))
 	for route, values := range m.routes {

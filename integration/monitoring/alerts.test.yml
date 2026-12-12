@@ -1,5 +1,6 @@
 rule_files:
   - ../../deploy/enterprise-e4-alerts.example.yml
+  - at21.rules.yml
 evaluation_interval: 30s
 tests:
   - name: shared queue and scoped export create and clear alerts
@@ -43,3 +44,41 @@ tests:
       - eval_time: 5m
         alertname: CorgiExportBacklog
         exp_alerts: []
+  - name: AT-21 backlog disconnection reconciliation and collector recovery
+    interval: 30s
+    input_series:
+      - series: 'gateway_event_outbox_pending{job="corgi-gateway"}'
+        values: '1x4 0x7'
+      - series: 'corgi_gateway_push_pending{job="corgi-gateway"}'
+        values: '0x4 1x2 0x4'
+      - series: 'corgi_gateway_reconciliation_pending{job="corgi-gateway"}'
+        values: '1x7 0x4'
+      - series: 'corgi_gateway_sessions_active{job="corgi-gateway",kind="node",transport="websocket"}'
+        values: '0x7 1x4'
+      - series: 'corgi_gateway_otlp_failed_total{job="corgi-gateway"}'
+        values: '0+1x6 6x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CorgiDeliveryPending
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 事件外送或任務推播持續積壓}
+      - eval_time: 3m
+        alertname: CorgiReconciliationPending
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 任務持續等待對帳}
+      - eval_time: 3m
+        alertname: CorgiNodeDisconnected
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 所有節點連線均已中斷}
+      - eval_time: 3m
+        alertname: CorgiOTLPLoss
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: OTLP 匯出失敗或佇列已滿}
+      - {eval_time: 6m, alertname: CorgiDeliveryPending, exp_alerts: []}
+      - {eval_time: 6m, alertname: CorgiReconciliationPending, exp_alerts: []}
+      - {eval_time: 6m, alertname: CorgiNodeDisconnected, exp_alerts: []}
+      - {eval_time: 6m, alertname: CorgiOTLPLoss, exp_alerts: []}
