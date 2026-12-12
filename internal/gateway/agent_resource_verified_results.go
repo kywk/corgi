@@ -203,28 +203,65 @@ func (op *operation) readVerifiedTaskResult(t taskState) (verifiedTaskResult, er
 		return result, err
 	}
 	result.Output = string(output)
-	if !validRedactionText(result.Output, redactionMaxBytes) || textSHA256(result.Output) != result.OutputSHA256 {
-		return verifiedTaskResult{}, errResourcePolicyResultMismatch
+	if err := op.checkVerifiedDelivery(t, finishHash, result.OutputSHA256, deliveredAt, output, false); err != nil {
+		return verifiedTaskResult{}, err
+	}
+	return result, nil
+}
+
+// Published tasks transfer the masked bytes to answer and clear the temporary
+// result in the finish transaction. Replay verifies the receipt without
+// recreating either copy, even after artifact retention removes the bytes.
+func (op *operation) checkVerifiedArtifactReplay(a attemptState, t taskState, saved Task) error {
+	if t.Status != "succeeded" || saved.Status != t.Status || saved.ID != t.ID || saved.ResultRef != "" || t.ResultRef != "" ||
+		saved.Attempt == nil || saved.Attempt.ID != a.ID || saved.Attempt.LeaseVersion != a.LeaseVersion ||
+		a.resourcePolicySnapshotDigest == nil || *a.resourcePolicySnapshotDigest != taskDeliveryPolicy(t).PolicySnapshotDigest {
+		return errResourcePolicyResultMismatch
+	}
+	var output []byte
+	var digest string
+	var purged bool
+	err := op.row(`SELECT p.inline_body,r.output_sha256,p.purged_at IS NOT NULL
+		FROM gateway_agent_resource_verified_results r
+		JOIN gateway_artifacts g ON g.task_id=r.task_id AND g.artifact_id='answer'
+		JOIN gateway_artifact_parts p ON p.task_id=g.task_id AND p.artifact_id=g.artifact_id
+		WHERE r.attempt_id=$1 AND r.task_id=$2 AND r.lease_version=$3 AND r.policy_snapshot_digest=$4
+		AND r.delivered_at=$5 AND r.result_ref IS NULL AND r.output IS NULL
+		AND p.part_no=0 AND p.kind='data' AND p.media_type='application/json' AND p.sha256=r.output_sha256
+		AND (g.purged_at IS NULL)=(p.purged_at IS NULL)`,
+		a.ID, t.ID, a.LeaseVersion, *a.resourcePolicySnapshotDigest, *a.ReclaimedAt).Scan(&output, &digest, &purged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errResourcePolicyResultMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return op.checkVerifiedDelivery(t, a.FinishHash, digest, *a.ReclaimedAt, output, purged)
+}
+
+func (op *operation) checkVerifiedDelivery(t taskState, finishHash []byte, digest string, deliveredAt time.Time, output []byte, purged bool) error {
+	if !purged && (!validRedactionText(string(output), redactionMaxBytes) || textSHA256(string(output)) != digest) {
+		return errResourcePolicyResultMismatch
 	}
 	steps, err := op.deliverySteps(t)
 	if err == errResourcePolicyStepFailed {
-		return verifiedTaskResult{}, errResourcePolicyResultMismatch
+		return errResourcePolicyResultMismatch
 	}
 	if err != nil {
-		return verifiedTaskResult{}, err
+		return err
 	}
 	rows, err := op.rows(resourceStepEvidenceSelect+` WHERE e.attempt_id=$1 ORDER BY e.step_ordinal`, t.Attempt.ID)
 	if err != nil {
-		return verifiedTaskResult{}, err
+		return err
 	}
 	evidence, err := collect(rows, scanResourceStepEvidence)
 	if err != nil {
-		return verifiedTaskResult{}, err
+		return err
 	}
-	if !validDeliveryEvidence(t, steps, evidence, finishHash, result.OutputSHA256, deliveredAt) || !redactedByAllProfiles(result.Output, steps) {
-		return verifiedTaskResult{}, errResourcePolicyResultMismatch
+	if !validDeliveryEvidence(t, steps, evidence, finishHash, digest, deliveredAt) || (!purged && !redactedByAllProfiles(string(output), steps)) {
+		return errResourcePolicyResultMismatch
 	}
-	return result, nil
+	return nil
 }
 
 func validDeliveryEvidence(t taskState, steps []pinnedRedactionStep, evidence []resourceStepEvidence,

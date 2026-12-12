@@ -138,6 +138,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	const replaceBody = `UPDATE gateway_artifact_parts SET inline_body=$2 WHERE task_id=$1 AND artifact_id='answer' AND part_no=0`
 	releaseExec(t, db, replaceBody, id, bytes.ReplaceAll([]byte(masked), []byte("Customer"), []byte("Attacker")))
 	readResult(consumer, artifact.ErrStorage)
+	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_result_mismatch")
 	releaseExec(t, db, replaceBody, id, []byte(masked))
 	readResult(otherConsumer, artifact.ErrDenied)
 	readResult(consumer, nil)
