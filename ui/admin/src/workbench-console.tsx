@@ -17,7 +17,7 @@ import { AuditRevision, canReadAgentLifecycle, GovernedCatalog } from './enterpr
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
 import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
-import { canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
+import { GovernanceSettingsPage } from './governance-settings';
 import { KeyLeakReportPage } from './key-leak-report';
 import { KeyRequestsPage } from './key-requests';
 import { KeyReviewsPage } from './key-reviews';
@@ -30,7 +30,7 @@ import { RudyEntry, rudyDiagnosisAction, rudyScopeAllowed } from './rudy-context
 import { RudyGatewayPage } from './rudy-gateway';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
-import { entryHref, homeHref, pageAllowed, platformPage, resourceLibraryAccess } from './workbench-access';
+import { canWriteGovernanceSettings, entryHref, homeHref, pageAllowed, platformPage, resourceLibraryAccess } from './workbench-access';
 import type { WorkbenchWorkspace } from './workbench-auth';
 import { anyWorkbenchAction, authorizationKey, coversScope, isSuperadmin, workbenchAction, workbenchRoles } from './workbench-auth';
 import { publicationAPI } from './workbench-api';

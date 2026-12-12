@@ -16,6 +16,10 @@ def exercise(browser, base):
     page.get_by_role("link", name="重新使用企業帳號登入").click()
     page.wait_for_url("**/#overview")
     expect(page.locator(".overview-services")).to_contain_text("Atlas")
+    sources = page.locator(".overview-sources")
+    expect(sources.get_by_role("button")).to_have_count(5)
+    sources.get_by_text("服務失聯", exact=False).click()
+    page.get_by_role("button", name="回到全部待辦").click()
     for width in (1366, 1100, 390, 320):
         page.set_viewport_size({"width": width, "height": 860})
         page.get_by_role("button", name="Rudy", exact=True).click()
