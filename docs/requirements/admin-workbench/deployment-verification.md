@@ -33,7 +33,7 @@
 在工作樹根目錄執行。資料庫環境變數指向隔離 PostgreSQL，`GATEWAY_TEST_BROWSER_PYTHON` 指向已安裝 Playwright 的 Python。
 
 ```bash
-go test ./internal/gateway -run '^TestPostgres(Enterprise(OIDC(Validation|Scope|Browser)|AdminRouteMatrix|LegacyUpgrade)|EA2ReleaseLifecycle|EA2WorkspaceReleaseAuthorization)$' -count=1 -v
+go test ./internal/gateway -run '^TestPostgres(EnterpriseLDAP(Validation|Scope|Browser)|EA2WorkspaceReleaseAuthorization)$' -count=1 -v
 go test ./internal/gateway -run '^TestPostgresMetricsAdminReadCancellation$' -count=1 -v
 npm --prefix ui run build:ui
 npm --prefix ui run build -w @agent-gateway/admin

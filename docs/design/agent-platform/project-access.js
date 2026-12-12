@@ -200,8 +200,7 @@ const projectAccess = (() => {
   }
   function sessions() {
     return '<section class="panel">' + row('<h2>登入來源</h2>') +
-      row('<strong>企業 OIDC</strong><p>現行 Gateway 使用 Authorization Code 與 PKCE，依已驗證的 issuer 與 subject 識別操作者。IdP 的 groups 映射至角色與作用範圍。</p>') +
-      row('<strong>LDAP 目錄</strong><p>規劃由企業 IdP 同步 LDAP 群組，再透過 OIDC 傳入 Corgi。此頁使用本機示範群組。</p>') +
+      row('<strong>LDAP 目錄</strong><p>Gateway 直接向 LDAP 驗證帳號與密碼，依使用者識別碼與目錄群組套用角色與作用範圍。此頁使用本機示範群組。</p>') +
       row('<strong>緊急登入</strong><p>現行具名緊急登入需填寫理由，會話效期一小時，操作者與憑證識別碼會寫入稽核。</p>') +
       '</section><section class="panel">' + row('<h2>操作者會話</h2><small>示範登入狀態</small>') +
       people.map(person => row('<b>' + esc(person.name) + '</b><small>' + (state.sessions[person.id] ? '有效會話' : '已撤銷') + '</small>',

@@ -196,10 +196,7 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	server := httptest.NewUnstartedServer(mux)
 	t.Cleanup(server.Close)
 	origin := "http://" + server.Listener.Addr().String()
-	idp := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
-	app := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
-		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
-	}})
+	app, idp := openTestLDAP(t, f.config, AdminConfig{}, origin)
 	seedGroupAssignments(t, app, map[string][]RoleAssignment{
 		"team-reporters": {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "ga9-team-ws"}, Permissions: []string{PermissionAuditExport, PermissionKeyLeakReport}}},
 	})
@@ -215,7 +212,7 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 		t.Helper()
 		idp.workbenchIdentity(subject, groups)
 		client := enterpriseBrowserClient(t)
-		enterpriseRequest(t, client, "GET", beginTestOIDC(t, client, origin), nil, 303)
+		testLDAPLogin(t, client, origin, 200)
 		_, session := enterpriseRequest(t, client, "GET", origin+"/v1/admin/session", nil, 200)
 		return client, unpack[adminSessionView](t, session)
 	}

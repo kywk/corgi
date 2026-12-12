@@ -28,7 +28,7 @@ func (g *Gateway) linearRoutes() {
 }
 
 func (op *operation) requireLinearReviewer(s Scope, actor string, a agentResourcePolicyAuthority) error {
-	active, err := op.reviewAuthorityActive(actor, workbenchWorkflowApprove, s, a.CredentialID, a.OIDCClientID, a.OIDCGroups)
+	active, err := op.reviewAuthorityActive(actor, workbenchWorkflowApprove, s, a.CredentialID, a.LDAPConfigID, a.LDAPGroups)
 	if err != nil {
 		return err
 	}

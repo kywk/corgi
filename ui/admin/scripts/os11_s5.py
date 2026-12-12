@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
-from enterprise_oidc_fixture import ACCOUNTS, local_gateway  # noqa: E402
+from enterprise_ldap_fixture import local_gateway, submit_login  # noqa: E402
 
 PROJECT = "os11-s5"
 AGENT = "os11-agent"
@@ -142,8 +142,7 @@ def seed(platform, base, sessions):
 
 def sign_in(page, base, account, fragment):
     page.goto(base + fragment, wait_until="networkidle")
-    link(page, "使用企業帳號登入").press("Enter")
-    button(page, ACCOUNTS[account]).press("Enter")
+    submit_login(page, account)
     expect(page).to_have_url(base + fragment)
     expect(page.get_by_role("link", name="Corgi 首頁")).to_be_visible()
 

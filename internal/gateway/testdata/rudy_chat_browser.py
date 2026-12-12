@@ -22,7 +22,9 @@ with sync_playwright() as playwright:
 
     try:
         page.goto(f"{base}#rudy", wait_until="networkidle")
-        page.get_by_role("link", name="使用企業帳號登入").click()
+        page.locator('input[name="username"]').fill("operator")
+        page.locator('input[name="password"]').fill("test-password")
+        page.get_by_role("button", name="使用企業帳號登入").click()
         expect(page.get_by_role("heading", name="客服模型與備援")).to_be_visible()
         panel = open_rudy()
         expect(panel.get_by_text("目前尚未啟用客服模型。", exact=False)).to_be_visible()

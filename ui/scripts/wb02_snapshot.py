@@ -1,4 +1,4 @@
-"""Verify WB-02 against the built admin, local OIDC, real Gateway and PostgreSQL."""
+"""Verify WB-02 against the built admin, local LDAP, real Gateway and PostgreSQL."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 from enterprise_ea8 import (
     CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, publish_target, save_draft, sign_in, textbox,
 )
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 from workbench_acceptance import capture, heading
 
 

@@ -213,7 +213,7 @@
         "lineage_id": "key-sample-root"
       },
       "data": {
-        "previous_owner_actor_id": "oidc:reporter",
+        "previous_owner_actor_id": "ldap:reporter",
         "due_at": "2027-01-01T00:00:00Z"
       },
       "workspace_id": "sample-workspace"

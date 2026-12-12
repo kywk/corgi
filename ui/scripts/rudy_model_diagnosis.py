@@ -39,7 +39,9 @@ def assert_width(page, dialog, width):
 
 def verify_reader(page, base, screenshots):
     page.goto(base + "/" + TASK_PAGE)
-    page.get_by_role("link", name="使用企業帳號登入").click()
+    page.locator('input[name="username"]').fill("operator")
+    page.locator('input[name="password"]').fill("test-password")
+    page.get_by_role("button", name="使用企業帳號登入").click()
     expect(page.get_by_role("heading", name="任務明細", exact=True)).to_be_visible()
 
     global_entry = page.get_by_role("button", name="Rudy", exact=True)
@@ -141,7 +143,7 @@ def main():
             assert not errors, errors
         finally:
             browser.close()
-    print("RUDY-01 passed in the production admin UI with OIDC, Gateway and PostgreSQL")
+    print("RUDY-01 passed in the production admin UI with LDAP, Gateway and PostgreSQL")
 
 
 if __name__ == "__main__":

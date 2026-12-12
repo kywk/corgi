@@ -213,8 +213,8 @@ type storedAgentResourceDraft struct {
 	editorIDs          []string
 	dependencyHash     []byte
 	reviewCredentialID string
-	reviewOIDCClientID string
-	reviewOIDCGroups   []string
+	reviewLDAPConfigID string
+	reviewLDAPGroups   []string
 	reviewWorkbench    bool
 }
 
@@ -225,11 +225,11 @@ func (op *operation) openAgentResourceDraft(r storedAgentResource, reviewRequire
 	}}
 	var settings, author, preflight, review []byte
 	if err := op.row(`SELECT COALESCE(base_revision,0),settings,text_sha256,text_size_bytes,author,editor_ids,
-		updated_at,change_reason_code,preflight,dependency_hash,review,review_credential_id,review_oidc_client_id,review_oidc_groups,review_workbench_grant
+		updated_at,change_reason_code,preflight,dependency_hash,review,review_credential_id,review_ldap_config_id,review_ldap_groups,review_workbench_grant
 		FROM gateway_agent_resource_drafts WHERE resource_id=$1`, r.ResourceID).
 		Scan(&d.BaseRevision, &settings, &d.TextSHA256, &d.TextSizeBytes, &author, pq.Array(&d.editorIDs),
 			&d.UpdatedAt, &d.ChangeReasonCode, &preflight, &d.dependencyHash, &review, &d.reviewCredentialID,
-			&d.reviewOIDCClientID, pq.Array(&d.reviewOIDCGroups), &d.reviewWorkbench); err != nil {
+			&d.reviewLDAPConfigID, pq.Array(&d.reviewLDAPGroups), &d.reviewWorkbench); err != nil {
 		return d, err
 	}
 	asUTC(&d.UpdatedAt)
@@ -270,7 +270,7 @@ func (op *operation) saveAgentResourceDraft(d storedAgentResourceDraft) error {
 		ON CONFLICT (resource_id) DO UPDATE SET base_revision=excluded.base_revision,settings=excluded.settings,
 		text_sha256=excluded.text_sha256,text_size_bytes=excluded.text_size_bytes,author=excluded.author,
 		editor_ids=excluded.editor_ids,updated_at=excluded.updated_at,change_reason_code=excluded.change_reason_code,
-		preflight=NULL,dependency_hash=NULL,review=NULL,review_credential_id='',review_oidc_client_id='',review_oidc_groups=NULL,review_workbench_grant=false`,
+		preflight=NULL,dependency_hash=NULL,review=NULL,review_credential_id='',review_ldap_config_id='',review_ldap_groups=NULL,review_workbench_grant=false`,
 		d.ResourceID, d.BaseRevision, settings, d.TextSHA256, d.TextSizeBytes, author,
 		pq.Array(d.editorIDs), d.UpdatedAt, d.ChangeReasonCode)
 	return err

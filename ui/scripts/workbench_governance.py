@@ -1,4 +1,4 @@
-"""Verify WB-04 AC-05/06 and WB-05 disable impact with named local OIDC accounts."""
+"""Verify WB-04 AC-05/06 and WB-05 disable impact with named local LDAP accounts."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, press, save_draft, sign_in, textbox
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 
 
 CANDIDATE_MODEL = "wb-governance-candidate"

@@ -366,7 +366,7 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
     });
     if (!response.ok) {
       const failure = await response.json().catch(() => undefined);
-      if (path !== '/session' && generation === sessionGeneration && !options.signal?.aborted) {
+      if (path !== '/session' && path !== '/session/ldap' && generation === sessionGeneration && !options.signal?.aborted) {
         if (response.status === 401) {
           clearSession();
           onUnauthorized();
@@ -385,6 +385,13 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
     ...adminResources(request),
     clearSession,
     session: (signal: AbortSignal) => request<AdminSession>('/session', { signal }),
+    async loginLDAP(username: string, password: string) {
+      const session = await request<AdminSession>('/session/ldap', {
+        ...json('POST', { username, password }), redirect: 'error',
+      });
+      sessionGeneration += 1;
+      return session;
+    },
     async login(token: string, reason?: string) {
       const body = reason ? { admin_token: token, reason } : { admin_token: token };
       const session = await request<AdminSession>('/session', json('POST', body));

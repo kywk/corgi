@@ -176,8 +176,8 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 		d.editorIDs = append(d.editorIDs, op.actor.Actor.ID)
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET editor_ids=$2,updated_at=$3,
-		preflight=NULL,dependency_hash=NULL,review=NULL,review_credential_id='',review_oidc_client_id='',
-		review_oidc_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
+		preflight=NULL,dependency_hash=NULL,review=NULL,review_credential_id='',review_ldap_config_id='',
+		review_ldap_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
 		r.ResourceID, pq.Array(d.editorIDs), op.now); err != nil {
 		return reply{}, err
 	}

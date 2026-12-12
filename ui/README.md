@@ -26,7 +26,7 @@ npm run dev:starter
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。已設定企業登入時，優先使用企業帳號。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。獨立部署的 Project 管理者可用平台核發的 Project 管理 Key 登入，重新載入頁面時須再次登入。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
 正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將管理台部署目錄下的 `./v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
@@ -135,7 +135,7 @@ GATEWAY_BOOTSTRAP_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:compa
 
 未指定頁面及範圍時，具全平台統計讀取權限的帳號登入後先看到公司概況。從左側「Projects」可進入專案清單。
 
-企業登入依 Gateway session 取得具名身分與目前授權。頁首的 Project／Workspace 選項由 Gateway 限域提供。企業頁面以 hash 保存公開識別碼、選取範圍及查詢條件，例如 `/corgi/#tasks?project_id=notes-project&workspace_id=qa&status=failed`。以企業帳號登入時，Gateway 會在登入後帶回原 hash。既有權杖登入及舊 hash 仍可使用。
+企業登入依 Gateway session 取得具名身分與目前授權。頁首的 Project／Workspace 選項由 Gateway 限域提供。企業頁面以 hash 保存公開識別碼、選取範圍及查詢條件，例如 `/corgi/#tasks?project_id=notes-project&workspace_id=qa&status=failed`。LDAP 登入成功後，前台會保留原 hash 並檢查頁面權限。既有權杖登入及舊 hash 仍可使用。
 
 平台目錄與 Project 分配各有發布治理開關。Gateway 啟用對應範圍的治理後，具名管理身分可依授權操作草稿、預檢、審查、發布與回復。關閉治理的範圍可沿用原管理流程。
 
@@ -159,9 +159,17 @@ ui/.venv/bin/python ui/scripts/rudy_sidebar.py http://127.0.0.1:5174/corgi/
 python ui/scripts/enterprise_fixture.py --browser-channel chrome
 ```
 
+### LDAP 登入表單驗收
+
+建置管理台並安裝 Playwright 後，在專案根目錄執行以下命令。Chromium 使用模擬的 Gateway 回應，驗證錯誤密碼、深連結、撤權、重新登入及登出。
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python -B ui/scripts/workbench_pw09.py --login-only
+```
+
 ### 真實 Gateway 驗收
 
-在已整合 E1、E2、E3 的工作樹建置 Gateway 與管理台。準備 `openssl`、空白測試資料庫或已建立的隔離 schema，並以 `GATEWAY_DATABASE_URL` 指定該資料庫或 schema。驗收程式在 loopback 啟動合成 OIDC issuer 與實際 Gateway，以 `/corgi/` 提供管理台。節點就緒、模型收據及執行失敗由合成節點透過 Gateway API 回報。
+在已整合 E1、E2、E3 的工作樹建置 Gateway 與管理台。準備支援 `req -addext` 的 OpenSSL 和已套用 Flyway 遷移的隔離測試資料庫或 schema，並以 `GATEWAY_DATABASE_URL` 指定該資料庫或 schema。驗收程式在 loopback 啟動合成 LDAPS 目錄與實際 Gateway，以 `/corgi/` 提供管理台。節點就緒、模型收據及執行失敗由合成節點透過 Gateway API 回報。
 
 ```sh
 go build -o /tmp/corgi-ea8-gateway ./cmd/gateway
@@ -185,4 +193,4 @@ npm --prefix ui run test:e2e:customer-assistant-mount -- \
   --gateway-bin "$fixture_bin/gateway" --worker-bin "$fixture_bin/worker"
 ```
 
-使用本機 Chrome 可加上 `--browser-channel chrome`。腳本會以合成 OIDC 平台管理者與覆核者建立客服範例資料，透過本機 Provider 和隔離 Worker 完成發布 Skill 所需的 Project 案例。接著以合成 Project 管理者在瀏覽器掛載該版本，驗證 409 的平台政策與六題清單，點進試跑證據，預檢並執行六題，確認全部通過後重新儲存，再從 Gateway 回讀固定版本。每次執行會在測試資料庫建立獨立的 Workspace、Project 與資源。
+使用本機 Chrome 可加上 `--browser-channel chrome`。腳本會以合成 LDAP 平台管理者與覆核者建立客服範例資料，透過本機 Provider 和隔離 Worker 完成發布 Skill 所需的 Project 案例。接著以合成 Project 管理者在瀏覽器掛載該版本，驗證 409 的平台政策與六題清單，點進試跑證據，預檢並執行六題，確認全部通過後重新儲存，再從 Gateway 回讀固定版本。每次執行會在測試資料庫建立獨立的 Workspace、Project 與資源。

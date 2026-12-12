@@ -1,4 +1,4 @@
-"""Exercise the first mount of a published Project Skill with a synthetic OIDC session."""
+"""Exercise the first mount of a published Project Skill with a synthetic LDAP session."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import button, call, sign_in
-from enterprise_oidc_fixture import local_gateway, register_group
+from enterprise_ldap_fixture import local_gateway, register_group
 
 UI = Path(__file__).resolve().parents[1]
 EXAMPLES = UI.parent / "examples/customer-assistant"

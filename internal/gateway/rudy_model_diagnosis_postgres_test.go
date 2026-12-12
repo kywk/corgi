@@ -24,7 +24,7 @@ func rudyPath(workspace, query string) string {
 type rudyDiagnosisFixture struct {
 	fixture
 	app      *Gateway
-	idp      *enterpriseOIDCProvider
+	idp      *enterpriseLDAPProvider
 	upstream *providerTestSource
 	attempt  string
 }
@@ -35,10 +35,7 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	mux := http.NewServeMux()
 	server := httptest.NewUnstartedServer(mux)
 	origin := "http://" + server.Listener.Addr().String()
-	idp := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
-	app := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
-		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
-	}})
+	app, idp := openTestLDAP(t, f.config, AdminConfig{}, origin)
 	mux.Handle("/v1/", app)
 	if adminUI != nil {
 		mux.Handle("/", adminUI)
@@ -114,7 +111,7 @@ func (f rudyDiagnosisFixture) login(t *testing.T, subject string) *http.Client {
 	t.Helper()
 	f.idp.workbenchIdentity(subject, nil)
 	client := enterpriseBrowserClient(t)
-	enterpriseRequest(t, client, "GET", beginTestOIDC(t, client, f.base), nil, 303)
+	testLDAPLogin(t, client, f.base, 200)
 	return client
 }
 

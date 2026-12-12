@@ -120,11 +120,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	origin := "http://" + server.Listener.Addr().String()
-	provider := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
-	admin.OIDC = &OIDCConfig{
-		Issuer: provider.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: provider.callback,
-	}
-	app := openEnterprise(t, f.config, admin)
+	app, _ := openTestLDAP(t, f.config, admin, origin)
 	seedGroupAssignments(t, app, map[string][]RoleAssignment{
 		"notes-qa":   {{Role: workbenchWorkspaceAdmin, Scope: projectScope}},
 		"notes-demo": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
@@ -172,8 +168,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	}
 
 	client := enterpriseBrowserClient(t)
-	callback := beginTestOIDC(t, client, f.base)
-	enterpriseRequest(t, client, "GET", callback, nil, 303)
+	testLDAPLogin(t, client, f.base, 200)
 	auth := func(code int, method, path string, body any) wireResponse {
 		t.Helper()
 		_, out := enterpriseRequest(t, client, method, f.base+"/v1"+path, body, code)
@@ -181,7 +176,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	}
 	who := unpack[adminSessionView](t, auth(200, "GET", "/admin/session", nil))
 	if who.Actor.Kind != "human" || who.Actor.Role != workbenchWorkspaceAdmin || len(who.Assignments) != 2 {
-		t.Fatalf("expected E1 multi-grant OIDC session: %+v", who)
+		t.Fatalf("expected E1 multi-grant LDAP session: %+v", who)
 	}
 	auth(403, "GET", governance, nil)
 	type historyPage struct {

@@ -1,6 +1,6 @@
 # Corgi HTTP v1
 
-機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應，`paths` 與 Gateway 註冊的路由一一對應。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。OIDC 啟動與回呼入口只接受 GET。
+機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應，`paths` 與 Gateway 註冊的路由一一對應。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。
 
 本契約只描述單軌產品：範圍只有 Workspace ⊃ Project 一種，管理端與消費端各自只有一組路由。
 
@@ -26,7 +26,7 @@
 | 身分 | 憑證／授權 |
 | --- | --- |
 | 消費端後端 | `Authorization: Bearer <project_key>` 取得所屬 Workspace 與 Project 的範圍，`X-Gateway-User-ID` 傳遞宿主已驗證的使用者。每次請求都須有使用者。任務及外部資源租約限原使用者與 Key 譜系。Key 只有消費端用途，沒有管理權限。 |
-| 管理者 | 具名 actor 的 OIDC 管理 session，或 bootstrap 憑證。bootstrap 憑證僅供建立第一位 `superadmin` 與自動化。授權為「角色 × 動作 × 範圍」，見[角色與動作](#角色與動作)。 |
+| 管理者 | 具名 actor 的 LDAP 管理 session，或 bootstrap 憑證。bootstrap 憑證僅供建立第一位 `superadmin` 與自動化。授權為「角色 × 動作 × 範圍」，見[角色與動作](#角色與動作)。 |
 | 執行節點 | `Authorization: Bearer <node_token>` 綁定唯一 node_id。其他節點或其他身分不能使用此憑證租用席位。 |
 | 宿主內嵌 | `Config.Identity` 為 `gateway.IdentityProvider`，型別為 `func(*http.Request) (gateway.Identity, error)`。由宿主驗證後填入 `WorkspaceID string`、`ProjectID string`、`UserID string`。空身分表示本次未識別，錯誤回 401。節點使用獨立憑證。 |
 
@@ -175,7 +175,7 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 ```json
 {
-  "actor": {"kind": "human", "id": "actor-oidc-example", "role": "audit"},
+  "actor": {"kind": "human", "id": "actor-ldap-example", "role": "audit"},
   "assignments": [
     {"id": "audit-notes", "role": "audit", "scope": {"workspace_id": "ws-notes"}, "permissions": ["audit.export"], "revision": 1, "actions": ["audit.read", "audit.export"]}
   ],
@@ -183,28 +183,34 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 }
 ```
 
-瀏覽器用整頁導向前往相對網址 `./v1/admin/session/oidc`。選用 `return_to` 傳入 URL 編碼的頁面 hash，例如 `%23tasks%2Ftask-notes-b`。Gateway 以 302 送往 IdP，經 Authorization Code 與 S256 PKCE 回到 `GET /v1/admin/session/oidc/callback`。成功時回 303、設定管理 cookie，並返回部署根和原 hash。前端返回後重查 session。未設定 OIDC 時，兩條入口回 404。登入交易存續 10 分鐘，state 綁定瀏覽器且只能使用一次。Gateway 驗證 ID Token 的簽章、issuer、audience、nonce 與有效期，以已驗證的 `(iss, sub)` 對應固定 actor ID。已驗證但沒有任何有效角色指派時回 403。
+### LDAP 登入設定
 
-對頂層瀏覽器回呼（`Sec-Fetch-Mode: navigate` 且 `Sec-Fetch-Dest: document`），進入登入交易後的驗證失敗以 303 回到部署登入頁。只附固定的 `oidc_error`（expired、unauthenticated、access_denied、forbidden、temporarily_unavailable 或 server_error）。只有已驗證的交易可沿用原頁 hash。其他 API 請求維持原 HTTP 狀態與 JSON 錯誤。
+管理台向 `POST /v1/admin/session/ldap` 送出 JSON `{"username":"operator","password":"<password>"}`。成功回 200、管理 cookie 與查詢 session 相同的內容，前台復原原本的站內深連結。格式錯誤回 400，帳密不符或搜尋結果不唯一回 401，來源不符或無有效指派回 403，未設定 LDAP 回 404，目錄連線或查詢失敗回 503。
 
-獨立部署從 `GATEWAY_ADMIN_CONFIG` 讀取 JSON。下例為根路徑部署。若管理台位於 `/corgi/`，將 `redirect_url` 設為 `https://gateway.example/corgi/v1/admin/session/oidc/callback`，並在 IdP 登記相同的完整 URL。Gateway 由此推導公開前綴。反向代理可以移除前綴再轉送，也可將前綴保留給獨立服務。未設定 OIDC 時可透過 `base_path` 指定公開前綴。
+獨立服務從 `GATEWAY_ADMIN_CONFIG` 讀取下列 JSON。以機密管理工具注入唯讀查詢帳號密碼。根路徑部署可省略 `base_path`。正式環境以 HTTPS 提供管理台，設定 `GATEWAY_ADMIN_ORIGIN` 為外部來源，並在反向代理限制登入頻率、停用請求本文記錄。
 
 ```json
 {
-  "oidc": {
-    "issuer": "https://idp.example/realms/enterprise",
-    "client_id": "corgi",
-    "client_secret": "<secret>",
-    "redirect_url": "https://gateway.example/v1/admin/session/oidc/callback"
+  "base_path": "/corgi",
+  "ldap": {
+    "url": "ldaps://directory.example:636",
+    "base_dn": "ou=people,dc=example",
+    "bind_dn": "cn=reader,dc=example",
+    "bind_password": "<secret>",
+    "username_attribute": "uid",
+    "subject_attribute": "entryUUID",
+    "group_attribute": "memberOf"
   }
 }
 ```
 
-IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token 中提供字串陣列 `groups`。Gateway 固定要求 `openid`，可透過 `scopes` 加上 IdP 發出群組所需的 scope。有 secret 時預設用 `client_secret_basic`，可用 `token_auth_method` 選擇 `client_secret_post`。公用 client 省略 secret，仍須用 PKCE。HTTP 僅供 loopback 測試。IdP 群組成員資格在登入時取得，群組與角色的對應完全由[角色指派](#角色與動作)的群組來源決定，Gateway 在每次操作重查指派與撤權。
+Gateway 驗證 LDAPS 伺服器憑證，預設使用系統信任庫，也可在 `ldap.ca_file` 指定 PEM CA 檔。先用查詢帳號在 base DN 下搜尋唯一帳號，再用該筆 DN 與使用者密碼驗證。三個屬性可省略，預設值如上。身分屬性必須是目錄中唯一、不可重用的單一文字值。首次以 bootstrap 建立 `superadmin` 指派，`subject` 填入該值，或以 `group_id` 精確比對目錄傳回的完整群組值（例如 `cn=admins,ou=groups,dc=example`）。不自行展開巢狀群組。
+
+LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組後，使用者下次成功驗證會縮減舊會話權限。若需立即停權，請在 Gateway 撤銷指派或會話。目錄停用帳號不會主動中斷既有會話。
 
 `POST /v1/admin/session` 以 `{"admin_token":"…"}` 驗證 bootstrap 憑證，建立 8 小時的 bootstrap 會話，僅供建立第一位 `superadmin` 與自動化。緊急登入使用同一路徑，帶入部署設定 `emergency_tokens` 中屬於該操作者的專用 token，並提供非空 `reason`。成功時建立 1 小時的具名會話，稽核記錄操作者、憑證 ID 與理由。`DELETE /v1/admin/session` 登出回 204 並清除管理 cookie。`DELETE /v1/admin/actors/{actor_id}/sessions` 由 `superadmin` 撤銷指定具名操作者的現有會話，回 204。
 
-管理 cookie 使用 HttpOnly、SameSite=Strict，OIDC 交易 cookie 使用 SameSite=Lax 以支援跨站 callback。兩者的 Path 為部署前綴加 `/v1/admin`。請求使用 TLS 或管理 origin 為 HTTPS 時加上 Secure。若帶 `Origin` 標頭，須與管理 origin 相符。`GATEWAY_ADMIN_ORIGIN` 使用 `scheme://host[:port]`，啟用 OIDC 時須與 `redirect_url` 的 origin 相同。
+管理 cookie 使用 HttpOnly、SameSite=Strict，Path 為部署前綴加 `/v1/admin`。請求使用 TLS 或管理 origin 為 HTTPS 時加上 Secure。若帶 `Origin` 標頭，須與管理 origin 相符。`GATEWAY_ADMIN_ORIGIN` 使用 `scheme://host[:port]`。
 
 新的宿主可呼叫 `gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: provider})`，由經驗證的 `AdminIdentityProvider` 在每次管理請求回傳 `AdminIdentity{Actor, Assignments}`。使用具名 `human` actor 與穩定 ID。消費端使用 `Identity.UserID` 或 `X-Gateway-User-ID`。
 
@@ -234,7 +240,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | PUT `/v1/admin/actors/{actor_id}/grant-revocations` | 以動作為單位撤銷或恢復具名 actor 在某範圍的單一動作；傳 `permission`、`scope`、`revoked`、`reason`，回 204。撤銷後該動作在此範圍回 403，其餘動作不受影響；與角色指派撤銷並存。 |
 | GET `/v1/admin/effective-permissions` | 傳 `action`，可加 `workspace_id`、`project_id`。回 200 `{action,scope,assignment_ids,reason_code}`，`reason_code` 為 `role_assignment`。指定 `project_id` 時必須一併指定 `workspace_id`。缺少動作回 403，目標查無或超出範圍回 404。 |
 
-指派 ID 固定對應來源、角色、範圍與權限。變更其中一項時可建立新的指派 ID，再撤銷原指派。群組來源綁定目前設定的 OIDC issuer。尚未登入的個人可使用該 issuer 的已知 `subject` 預建具名 actor，之後以簽章驗證的 `(iss, sub)` 登入。同名帳號與電子郵件都無法取代此識別。撤權在下次請求生效。將可用 `superadmin` 人數降為零的同時操作回 409 `last_superadmin`。群組路徑以最近一次簽章驗證的成員紀錄為依據。較新的已驗證登入也可使舊會話失去群組權限；已發行的會話只採用該次登入核准的群組。
+指派 ID 固定對應來源、角色、範圍與權限。變更其中一項時可建立新的指派 ID，再撤銷原指派。群組來源綁定目前設定的 LDAP 目錄 URL。尚未登入的個人可使用該目錄的已知 `subject` 預建具名 actor，之後以目錄驗證的 `(目錄 URL, subject)` 登入。同名帳號與電子郵件都無法取代此識別。撤權在下次請求生效。將可用 `superadmin` 人數降為零的同時操作回 409 `last_superadmin`。群組路徑以最近一次目錄驗證的成員紀錄為依據。較新的已驗證登入也可使舊會話失去群組權限；已發行的會話只採用該次登入核准的群組。
 
 指派異動記錄在 `auth.assignment.put`、`auth.assignment.revoke` 與 `auth.assignment.actor`。可用 `resource_id` 關聯指派 ID，並查閱操作者、時間、範圍、修訂與動作代碼。`superadmin` 可由 `/v1/admin/audit` 查閱異動理由。企業目錄群組 ID、巢狀群組與移除同步時效待部署環境驗證。
 
@@ -489,7 +495,7 @@ PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <
 
 ##### 公司 Agent 責任人與用途
 
-- 公司草稿的 `settings.lifecycle` 接受 `owner_actor_id` 與 `purpose`。責任人使用 Gateway 以驗證過的 OIDC `(iss, sub)` 建立的穩定 actor ID。新指派須用登錄過的企業 actor ID。用途是非空白文字，上限 1,000 個 UTF-16 碼元。
+- 公司草稿的 `settings.lifecycle` 接受 `owner_actor_id` 與 `purpose`。責任人使用 Gateway 以驗證過的 LDAP `(目錄 URL, subject)` 建立的穩定 actor ID。新指派須用登錄過的企業 actor ID。用途是非空白文字，上限 1,000 個 UTF-16 碼元。
 - 寫入需要具名全域 `superadmin` 的 `agent.lifecycle.edit`。建立草稿時，省略的欄位繼承生效版本，無版本時使用 `null`。更新草稿時，省略的欄位繼承該草稿。個別欄位可傳 `null` 清除。設定沿用草稿版本檢查、預檢、發布及回復流程。回復舊版或重設基準若會改變責任人或用途，同樣須具編輯權限。目錄 PATCH 保留兩欄，移除含有這些資料的 Agent 須走草稿。
 - 單筆公司 Agent 以 `lifecycle_supported: true` 回報支援。須具覆蓋公司範圍的 `superadmin` 或 `audit` 指派，且帶 `agent.lifecycle.read`，才可在有資源權限的讀取回應查到欄位。單筆目錄回傳 `lifecycle`，可讀完整設定的草稿與發布版本回傳 `settings.lifecycle`。只有欄位讀權的歷史查詢在版本物件加上 `lifecycle`。授權投影一律使用 `{owner_actor_id, purpose}`，單欄 `null` 代表未設定。讀權撤回後，回應省略欄位與預檢差異。
 - 草稿、發布及回復的稽核事件包含 Agent、草稿版本、適用的生效版本、操作者、時間及變更原因。具 `agent.lifecycle.read` 的讀者可在稽核查詢或有權匯出的事件收到 `lifecycle_change`，其中包含基準版本、實際授權範圍，以及 `lifecycle.owner_actor_id` 和 `lifecycle.purpose` 的原值與新值。讀取與編輯權限可透過既有 grant 撤權入口獨立撤銷。

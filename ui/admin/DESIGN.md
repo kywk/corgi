@@ -4,7 +4,7 @@
 
 ## 登入與品牌
 
-登入頁使用指定的 [splash 原圖](../../docs/design/agent-platform/login-splash.png)，圖上數字屬插畫內容。以獨立表單呈現可用的企業登入方式；登入失敗在欄位附近提供可讀的回饋，成功後恢復授權範圍與可存取的來源頁。帳戶選單可登出。示範登入與模擬角色限原型／隔離測試。正式身分整合依採用的 LDAP／IdP 入口顯示適當表單或跳轉。[登入設計](../../docs/design/agent-platform/login.html)
+登入頁使用指定的 [splash 原圖](../../docs/design/agent-platform/login-splash.png)，圖上數字屬插畫內容。以獨立表單呈現可用的企業登入方式；登入失敗在欄位附近提供可讀的回饋，成功後恢復授權範圍與可存取的來源頁。帳戶選單可登出。示範登入與模擬角色限原型／隔離測試。正式登入表單接受 LDAP 帳號與密碼，驗證成功後在原頁恢復可存取的深連結。[登入設計](../../docs/design/agent-platform/login.html)
 
 側欄品牌以 34px 專用柯基圖示配 Corgi 字標，點選回到該角色首頁；側欄省略重複首頁選項。瀏覽器分頁使用另繪的 16px 簡化輪廓。[側欄圖示](../../docs/design/agent-platform/corgi-mark.svg) · [分頁圖示](../../docs/design/agent-platform/corgi-favicon.svg)
 

@@ -115,8 +115,7 @@ export function parseRoute(hash: string): AdminRoute {
   };
 }
 
-// Only public selectors may cross the OIDC redirect. Never forward nested URLs,
-// callback parameters, credentials or arbitrary query keys.
+// Restore only public selectors after login. Exclude credentials and nested URLs.
 const shareable = new Set([
   'workspace_id', 'project_id', 'agent_id', 'task_id', 'attempt_id', 'request_id', 'target_id', 'target_type',
   'provider_id', 'key_lineage_id', 'resource_id', 'revision', 'draft_id', 'run_id', 'replaces_lineage_id', 'effective_agent_id',

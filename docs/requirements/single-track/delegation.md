@@ -52,7 +52,7 @@
 | 分區 | 主責 | 主要表 |
 | --- | --- | --- |
 | `scope` | 04 | `gateway_workspaces`、`gateway_projects` |
-| `authz` | 03 | `gateway_admin_actors`、`gateway_sessions`、`gateway_oidc_transactions`、`gateway_workbench_role_assignments`、`gateway_workbench_assignment_revocations`、`gateway_admin_grant_revocations`、`gateway_bootstrap_credentials` |
+| `authz` | 03 | `gateway_admin_actors`、`gateway_sessions`、`gateway_workbench_role_assignments`、`gateway_workbench_assignment_revocations`、`gateway_admin_grant_revocations`、`gateway_bootstrap_credentials` |
 | `keys` | 05 | `gateway_keys`、`gateway_key_*`、`gateway_actor_offboardings`、`gateway_governance_settings`、`gateway_cost_budgets`、`gateway_policy_versions` |
 | `tasks` | 06 | `gateway_tasks`、`gateway_attempts`、`gateway_resumes`、`gateway_claim_requests`、`gateway_workflow_*`、`gateway_resource_leases`、`gateway_tool_grants`、`gateway_workbench_dispatch*`、`gateway_workbench_round_robin` |
 | `models` | 07 | `gateway_workbench_provider*`、`gateway_provider_credentials`、`gateway_model_*`、`gateway_task_charges`、`gateway_cost_alert_period_events` |

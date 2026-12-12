@@ -90,4 +90,4 @@
 
 ### 剩餘部署依賴
 
-身分系統管理者須提供核准的 issuer、client ID、群組與兩名不同管理者，將 client secret 交付部署祕密管道，並註冊 `https://gateway.example.invalid/corgi/v1/admin/session/oidc/callback`。部署負責人須在試行環境套用新版映像與持久設定、綁定核准的 grant 及治理開關，並以實際帳號重走雙人發布。啟用試跑另需專用 Project、Workspace、模型帳戶、費率及 token 上限。手機驗收使用 Chromium 觸控模擬。
+身分管理者須依 [LDAP 登入設定](../../../contracts/http-v1.md#ldap-登入設定) 提供目錄連線、群組及兩名不同管理者，透過部署機密管道提供唯讀查詢帳密。部署負責人須在試行環境套用新版映像與持久設定、綁定核准的 grant 及治理開關，並以實際帳號重走雙人發布。啟用試跑另需專用 Project、Workspace、模型帳戶、費率及 token 上限。手機驗收使用 Chromium 觸控模擬。

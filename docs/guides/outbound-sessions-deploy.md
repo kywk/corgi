@@ -41,7 +41,7 @@
 | 項目 | 設定 | 缺少時的現象 |
 | --- | --- | --- |
 | Gateway 啟動 | 設定 `GATEWAY_BOOTSTRAP_TOKEN`；`GATEWAY_ADMIN_CONFIG` 只能有已定義欄位 | 未設 bootstrap 憑證或有未知欄位時拒絕啟動，健康檢查失敗。 |
-| OIDC 自簽憑證 | IdP 使用內部 CA 時，以 `SSL_CERT_DIR` 指向含該 CA 的目錄（未設 `SSL_CERT_FILE` 時，系統預設 CA 檔仍會載入） | OIDC 登入在取得 IdP 設定時 TLS 驗證失敗。 |
+| LDAPS 內部 CA | 設定 `ldap.ca_file` 指向可讀取的 PEM CA 檔 | 憑證驗證失敗時登入回 503。 |
 | Project 限制 | 建立 Project 時 `policy` 不得超出 `limits` | `403 policy_denied`。 |
 | Project 政策模型 | Project 政策的 `model_ids` 列入每個 Agent 綁定的模型 | 發布預檢回 `policy_denied`。 |
 | Provider 在線 | `external` 路由需要在線的 `mcp_manager` Provider；Manager 設定 `model_provider`，且每組 `worker_pools[]` 宣告 `provider_id` 與 `model` | 該 Agent 的外部路由無法派工；發布或送件前先在管理台確認 Provider 為 `connected`。 |

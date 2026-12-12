@@ -6,14 +6,14 @@
 | --- | --- | --- | --- |
 | PW01 契約盤點 | 整合者，`contracts`、架構與需求文件 | 無 | 交付送件 fixture、錯誤與版本衝突範例、目錄登入決策與待實測清單。 |
 | PW02 範圍模型 | 資料工程，`db/migrations`、Gateway 範圍查詢 | PW01 | Workspace ⊃ Project 的 schema 與範圍查詢；跨 Workspace 同名仍隔離。 |
-| PW03 身分與 RBAC | 身分工程，Gateway session／OIDC／授權與稽核 | PW01、PW02 | 直接／群組來源、六角色、Workspace 範圍、有效權限、獨立匯出授權，逐 API 測 401／403／範圍隱蔽。撤權下次請求生效，唯讀操作測具體寫入被拒。 |
+| PW03 身分與 RBAC | 身分工程，Gateway session／LDAP／授權與稽核 | PW01、PW02 | 直接／群組來源、六角色、Workspace 範圍、有效權限、獨立匯出授權，逐 API 測 401／403／範圍隱蔽。撤權下次請求生效，唯讀操作測具體寫入被拒。 |
 | PW04 前台外框 | 前端設計系統，`ui/packages/design-system`、`ui/admin` shell | PW01，正式登入依 PW03 | 套用核定圖示與 splash、Corgi 首頁、路徑列、右上 Workspace、路由與權限投影。深連結登入後返回原目標，登出無法重讀敏感頁。 |
 | PW05 Provider 與模型 | 供應整合，模型配置、Manager／MCP 契約與 runtime | PW01、PW02、PW03 | 兩類來源列舉、全域啟停、同步狀態、Workspace 授權；失敗保留最近成功清冊並標時間。憑證只回設定狀態。撤權後拒絕新綁定與派工。 |
 | PW06 Agent、Group 與送件 | 調度工程，Gateway 目錄、派工、runtime 與消費端 fixture | PW02、PW03、PW05，資源解析對接 PW07 | 固定單一模型、直接／多群組、依序備援與輪流分流；每次嘗試驗授權與額度、保留不可變快照、控制重試副作用。兩個 Gateway 並行送件不超額，回應遺失重送不重複交付。 |
 | PW07 資源與發布 | 配置工程，既有資源、release、evaluation 服務 | PW01、PW02、PW03 | Agent／Group 共用及專屬掛載、版本固定與有效來源、專案發布目錄；重用多附件、預檢、第二位具名覆核、版本衝突與隔離試跑。封鎖後兩條入口都受拘束，完成覆核解除後恢復。 |
 | PW08 營運與結算 | 營運資料工程，任務／workflow／節點讀取、成本、稽核 | PW02、PW03，每次嘗試欄位依 PW06 | 延伸既有工作清單至當次目標、實際 Agent、嘗試、快照；費用依幣別／價格版本結算，成本頁可追至模型收據與任務費；匯出沿用受限快照與游標。 |
 | PW09 正式畫面接線 | 前端功能工程，`ui/admin/src` 對應頁、client 與表單 | PW04，逐頁接 PW03、05–08 | 串 Provider 授權、各類資源 CRUD、調度演練、工作與工作流、版本試跑、稽核、Key 輪替與撤銷、政策及節點席位。每頁可重載，處理拒絕、資料失效與更新衝突；歷史多附件正常展示。 |
-| PW10 回歸與驗收 | QA／SRE，`ui/scripts`、`integration`、部署／交接 | PW01 起建 fixture；放行需 PW02–09 | 重跑宿主、租約、MCP、OIDC、帳務與前台回歸。提供版本與證據，更新[單軌驗收紀錄](../single-track/acceptance.md)。 |
+| PW10 回歸與驗收 | QA／SRE，`ui/scripts`、`integration`、部署／交接 | PW01 起建 fixture；放行需 PW02–09 | 重跑宿主、租約、MCP、LDAP、帳務與前台回歸。提供版本與證據，更新[單軌驗收紀錄](../single-track/acceptance.md)。 |
 
 ## 共用契約主責
 

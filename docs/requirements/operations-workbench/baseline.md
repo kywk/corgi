@@ -14,7 +14,7 @@
 
 | 列／頁面 | 使用者動作與範圍 | 路由與 client | handler、儲存與權限 | 版本、重送與錯誤 | 測試與待驗情境 | 已有、缺口與主責 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 01 登入／登出 | 六角色登入後返回原頁 | admin-login.tsx、A，GET /session/oidc、/session/oidc/callback，POST、GET、DELETE /session | startOIDC、finishOIDC、login、session、logout → oidc_transactions、sessions、role_assignments | state 一次使用，return_to 限可解析的 # 片段且長度 ≤2048，未核對頁名 | enterprise_oidc_test.go、single-track.test.tsx，未知頁、撤權返回 | 已有企業與緊急入口。T02 核對部署、合法落地與登出清除 |
+| 01 登入／登出 | 六角色登入後返回原頁 | admin-login.tsx、A，POST /session/ldap，POST、GET、DELETE /session | loginLDAP、finishLDAP、login、session、logout → sessions、role_assignments | 同源 JSON 登入，前台保留可識別的站內路由 | enterprise_ldap_test.go、single-track.test.tsx，未知頁、撤權返回 | 已有企業與緊急入口。T02 核對部署、合法落地與登出清除 |
 | 02 #scope、#access | 六角色切換 W/P、查自身動作，S 管指派 | A.session、B，GET /effective-permissions、/role-assignments | getEffectivePermission 查 session 的 action × scope，listRoleAssignments 需 roles.assign → role_assignments、admin_grant_revocations | 指派 revision，換域重算，不沿用舊回應 | workbench_authorization_test.go、scope_revocation，兩分頁撤權 | 現有概況加四組、搜尋。T02 補六組、收藏、離頁防護，T03 共用狀態及焦點 |
 | 03 #governance-settings | 全域讀 settings.read，S 寫 governance.settings.write | A.governanceSettings、saveGovernanceSettings，GET、PUT /governance-settings | getGovernanceSettings、putGovernanceSettings → governance_settings 單列，W 指派不能讀全域 | 正整數及重疊期關係檢核，直接 UPDATE，無版本比對。UI 用 PUT 回應替換 | key_metadata、key_handover，雙頁覆寫、上限、取消後重讀 | 已有差異與還原。T03/T04 補確認與 GET 讀回，整合者依 T04 需求協調版本契約，現況不能偵測並發覆寫 |
 

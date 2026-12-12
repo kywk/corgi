@@ -60,6 +60,7 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 | `GATEWAY_DATABASE_URL` | PostgreSQL 連線字串 |
 | `GATEWAY_BOOTSTRAP_TOKEN` | 部署端配置的管理 Bearer，可用於取得管理 session |
 | `GATEWAY_ENCRYPTION_KEY` | 32 bytes 的 base64 編碼，用於加密模型憑證 |
+| `GATEWAY_ADMIN_CONFIG` | [LDAP 登入設定](contracts/http-v1.md#ldap-登入設定)，含 LDAPS 位址、查詢帳號與目錄屬性 |
 | `GATEWAY_ADMIN_DIR` | 管理前台建置輸出目錄；設定後同一執行檔提供管理頁及 API |
 | `GATEWAY_ADDR` | 監聽地址，預設 `127.0.0.1:8080` |
 | `GATEWAY_ADMIN_ORIGIN` | 管理前台的實際 origin，例如 `http://localhost:5174` |
@@ -101,7 +102,7 @@ Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./inte
 
 ## 企業 Agent Gateway
 
-獨立服務可接企業 OIDC，Go 宿主可提供具名身分與範圍。管理台支援 Agent 版本發布、任務追查、稽核與成本明細。受管模型支援預算預留、對帳及核准備援，宿主可使用固定兩步工作流試點。正式 IdP、門檻與宿主試點需實機簽認。[企業規格](docs/requirements/enterprise-agent-gateway/spec.md) · [本機驗收](docs/tracking/implementation.md#各波合併與驗收) · [維運演練](deploy/enterprise-e4.md) · [工作流試點](examples/workflow-pilot/README.md)
+獨立服務可接企業 LDAP，Go 宿主可提供具名身分與範圍。管理台支援 Agent 版本發布、任務追查、稽核與成本明細。受管模型支援預算預留、對帳及核准備援，宿主可使用固定兩步工作流試點。正式目錄、門檻與宿主試點需實機簽認。[企業規格](docs/requirements/enterprise-agent-gateway/spec.md) · [本機驗收](docs/tracking/implementation.md#各波合併與驗收) · [維運演練](deploy/enterprise-e4.md) · [工作流試點](examples/workflow-pilot/README.md)
 
 平台及 Project 資源庫管理 Harness 與 Skill。Agent 以固定版本引用資源，任務可追查實際下發及宿主載入狀態。[操作指南](docs/guides/agent-resources.md) · [契約](contracts/agent-resources-v1.md) · [分批驗收](docs/requirements/agent-resources/acceptance.md)
 

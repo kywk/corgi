@@ -57,7 +57,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 | 案例 | 管理台目錄變數 |
 | --- | --- |
-| 企業 OIDC（`TestPostgresEnterpriseOIDCBrowser`） | 由測試提供登入回呼頁面，使用 `GATEWAY_TEST_BROWSER_PYTHON` |
+| 企業 LDAP（`TestPostgresEnterpriseLDAPBrowser`） | 由測試提供目錄身分，使用 `GATEWAY_TEST_BROWSER_PYTHON` |
 | EA7 工作流程（`TestPostgresEA7WorkflowBrowser`） | `GATEWAY_TEST_EA7_ADMIN_DIR` |
 | GA3 輪替 | `GATEWAY_TEST_ROTATION_ADMIN_DIR` |
 | GA5 到期 | `GATEWAY_TEST_EXPIRY_ADMIN_DIR` |

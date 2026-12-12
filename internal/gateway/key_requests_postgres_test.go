@@ -291,10 +291,7 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	server := httptest.NewUnstartedServer(mux)
 	t.Cleanup(server.Close)
 	origin := "http://" + server.Listener.Addr().String()
-	idp := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
-	app := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
-		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
-	}})
+	app, idp := openTestLDAP(t, f.config, AdminConfig{}, origin)
 	mux.Handle("/v1/", app)
 	server.Start()
 	f.base = origin
@@ -310,7 +307,7 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	assign("ga8-qa")
 	idp.workbenchIdentity("reviewer", []string{"reviewers"})
 	reviewer := enterpriseBrowserClient(t)
-	enterpriseRequest(t, reviewer, http.MethodGet, beginTestOIDC(t, reviewer, origin), nil, 303)
+	testLDAPLogin(t, reviewer, origin, 200)
 	sample := keyRequestFixture(t)[0]
 	const qaRequests = "/v1/admin/workspaces/ga8-qa/projects/qa/key-requests"
 	const opsRequests = "/v1/admin/workspaces/ga8-ops/projects/qa/key-requests"

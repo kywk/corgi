@@ -586,8 +586,8 @@ select.ag-input:not([multiple], [size]) {
   .admin-connection-facts > div { display: grid; gap: 0; }
 }
 
-.admin-login-oidc { display: grid; gap: 20px; }
-.admin-login-oidc p { margin: 0; line-height: 1.6; color: var(--muted); }
-.admin-login-oidc .button { min-height: 46px; }
+.admin-login-ldap { display: grid; gap: 20px; }
+.admin-login-ldap > p { margin: 0; line-height: 1.6; color: var(--muted); }
+.admin-login-ldap .button { min-height: 46px; }
 .login-alternative { border-top: 1px solid var(--line); }
 .login-alternative summary { color: var(--blue); cursor: pointer; padding-block: 14px; font-size: .9375rem; }

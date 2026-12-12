@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Run only against the production bundle and an isolated OIDC/Postgres fixture.
+// Run only against the production bundle and an isolated LDAP/Postgres fixture.
 func TestPostgresOperationsBrowser(t *testing.T) {
 	dir, python := os.Getenv("GATEWAY_TEST_OPERATIONS_ADMIN_DIR"), os.Getenv("GATEWAY_TEST_BROWSER_PYTHON")
 	if dir == "" || python == "" {

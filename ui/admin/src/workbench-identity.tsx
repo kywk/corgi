@@ -159,9 +159,9 @@ function CreateAssignment({ api, workspaces, onCancel, onSaved }: {
     <div className="admin-filter-bar">
       <Field label="指派來源" required>{control => <select {...control} value={source} onChange={event =>
         setSource(event.currentTarget.value as typeof source)}>
-        <option value="actor_id">既有人員</option><option value="subject">OIDC subject</option><option value="group_id">目錄群組</option>
+        <option value="actor_id">既有人員</option><option value="subject">LDAP 使用者識別碼</option><option value="group_id">目錄群組</option>
       </select>}</Field>
-      <TextField key={source} name="assignee" label={source === 'actor_id' ? '人員 ID' : source === 'subject' ? 'OIDC subject' : '群組識別碼'}
+      <TextField key={source} name="assignee" label={source === 'actor_id' ? '人員 ID' : source === 'subject' ? 'LDAP 使用者識別碼' : '群組識別碼'}
         required {...(source === 'actor_id' ? identifier : { maxLength: source === 'subject' ? 255 : 512 })} />
     </div>
     {role === 'audit' ? <>

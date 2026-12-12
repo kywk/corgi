@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from enterprise_oidc_fixture import ACCOUNTS, local_gateway
+from enterprise_ldap_fixture import local_gateway, submit_login
 from smoke import model_catalog
 
 
@@ -52,8 +52,7 @@ def call(context, base, method, path, data=None, *, status=200, token=None):
 
 def sign_in(page, base, account, fragment):
     page.goto(base + fragment, wait_until="networkidle")
-    press(link(page, "使用企業帳號登入"))
-    press(button(page, ACCOUNTS[account]))
+    submit_login(page, account)
     expect(page).to_have_url(base + fragment)
     session = call(page.context, base, "GET", "/admin/session")
     assert session["actor"]["kind"] == "human"
@@ -81,7 +80,7 @@ def review_and_publish(author, reviewer, base):
     if not button(author, "發布草稿").count():
         fragment = "#" + urlsplit(author.url).fragment
         reviewer.goto(base + fragment, wait_until="networkidle")
-        if link(reviewer, "使用企業帳號登入").count():
+        if button(reviewer, "使用企業帳號登入").count():
             sign_in(reviewer, base, "reviewer", fragment)
         preflight(reviewer)
         press(button(reviewer, "核准草稿"))
@@ -450,7 +449,7 @@ def verify_lifecycle(author, reader, base, project, evidence):
 
     author.get_by_text("帳戶", exact=True).click()
     press(button(author, "登出"))
-    expect(link(author, "使用企業帳號登入")).to_be_visible()
+    expect(button(author, "使用企業帳號登入")).to_be_visible()
     author.set_viewport_size({"width": 390, "height": 844})
     assert sign_in(author, base, "platform", detail_fragment) == actor
     expect(fields).to_contain_text(owner)

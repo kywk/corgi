@@ -27,7 +27,7 @@ func monitorSettings(addr, token, adminToken string, admin gateway.AdminConfig) 
 }
 
 func isAdminSecret(token, adminToken string, admin gateway.AdminConfig) bool {
-	if token == adminToken || admin.OIDC != nil && token == admin.OIDC.ClientSecret {
+	if token == adminToken || admin.LDAP != nil && token == admin.LDAP.BindPassword {
 		return true
 	}
 	for _, credential := range admin.BootstrapTokens {

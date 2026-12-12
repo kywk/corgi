@@ -66,7 +66,7 @@ const (
 type AdminConfig struct {
 	BasePath         string                `json:"base_path,omitempty"`
 	Identity         AdminIdentityProvider `json:"-"`
-	OIDC             *OIDCConfig           `json:"oidc,omitempty"`
+	LDAP             *LDAPConfig           `json:"ldap,omitempty"`
 	BootstrapTokens  []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
 	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
 	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
@@ -88,7 +88,7 @@ type Gateway struct {
 	adminIdentity    AdminIdentityProvider
 	adminBasePath    string
 	bootstrap        []bootstrapCredential
-	oidc             *oidcLogin
+	ldap             *ldapLogin
 	a2a              *a2aAgent
 	heartbeat        time.Duration
 	leaseTTL         time.Duration
@@ -151,11 +151,11 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err != nil {
 		return nil, err
 	}
-	if cfg.BootstrapToken == "" && admin.Identity == nil && admin.OIDC == nil &&
+	if cfg.BootstrapToken == "" && admin.Identity == nil && admin.LDAP == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
-		return nil, fmt.Errorf("configure a bootstrap credential, OIDC or a host admin identity provider")
+		return nil, fmt.Errorf("configure a bootstrap credential, LDAP or a host admin identity provider")
 	}
-	basePath, adminOrigin, oidc, err := configureOIDC(ctx, admin, cfg.AdminOrigin)
+	basePath, adminOrigin, ldap, err := configureLDAP(admin, cfg.AdminOrigin)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
-		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
+		bootstrap: bootstrap, ldap: ldap, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL, clock: clock,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,

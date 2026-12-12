@@ -4,7 +4,7 @@
 
 ## 責任人與用途
 
-- 公司草稿與版本保存 `lifecycle: { owner_actor_id: string | null, purpose: string | null }`。`owner_actor_id` 使用 Gateway 依驗證過的 OIDC 身分映射產生的穩定識別碼，介面可從帳戶選單查閱自己的識別碼。撤權後，歷史版本仍保留原識別碼。用途上限為 1,000 個 UTF-16 碼元。
+- 公司草稿與版本保存 `lifecycle: { owner_actor_id: string | null, purpose: string | null }`。`owner_actor_id` 使用 Gateway 依驗證過的 LDAP 身分映射產生的穩定識別碼，介面可從帳戶選單查閱自己的識別碼。撤權後，歷史版本仍保留原識別碼。用途上限為 1,000 個 UTF-16 碼元。
 - 值隨公司版本發布生效。具名全域平台管理者持 `agent.lifecycle.edit` 時可編輯公司草稿。UI 編輯另須持欄位讀權，以取得目前值。省略欄位沿用草稿或建立時的基準版本，無基準時為 `null`。個別欄位可用 `null` 清除。回復及重設基準沿用既有發布與版本檢查。
 - `agent.lifecycle.read` 搭配資源權限決定單筆目錄、草稿、版本及預檢的欄位投影。有讀權時，`null` 表示未設定。稽核的 `lifecycle_change` 回傳實際授權範圍、基準版本與欄位異動，原值與新值使用相同的欄位讀權。 [HTTP v1 責任人與用途](../../../contracts/http-v1.md#公司-agent-責任人與用途)
 

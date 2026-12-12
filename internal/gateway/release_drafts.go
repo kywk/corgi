@@ -32,8 +32,8 @@ type storedReleaseDraft struct {
 	editorIDs          []string
 	dependencyHash     []byte
 	reviewCredentialID string
-	reviewOIDCClientID string
-	reviewOIDCGroups   []string
+	reviewLDAPConfigID string
+	reviewLDAPGroups   []string
 }
 
 var (
@@ -49,11 +49,11 @@ var (
 const releaseDraftFields = `COALESCE(d.project_id,''),COALESCE(d.workspace_id,''),d.agent_id,d.id,d.version,d.base_revision,
 	d.change_reason_code,d.author_id,d.updated_at,d.settings,d.restored_from_revision,d.published_revision,
 	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,''),
-	COALESCE(r.oidc_client_id,''),r.oidc_groups`
+	COALESCE(r.ldap_config_id,''),r.ldap_groups`
 
 const releaseDraftData = ` FROM gateway_release_drafts d
 	LEFT JOIN LATERAL (
-		SELECT review,credential_id,oidc_client_id,oidc_groups FROM gateway_release_reviews
+		SELECT review,credential_id,ldap_config_id,ldap_groups FROM gateway_release_reviews
 		WHERE draft_id=d.id AND draft_version=d.version AND preflight_id=d.preflight->>'preflight_id'
 		ORDER BY rejected DESC LIMIT 1
 	) r ON true
@@ -65,7 +65,7 @@ func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
 	err := row.Scan(&d.Target.ProjectID, &d.Target.WorkspaceID, &d.Target.AgentID, &d.DraftID, &d.DraftVersion,
 		&d.BaseRevision, &d.ChangeReasonCode, &d.AuthorID, &d.UpdatedAt, &settings, &d.RestoredFromRevision,
 		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review,
-		&d.reviewCredentialID, &d.reviewOIDCClientID, pq.Array(&d.reviewOIDCGroups))
+		&d.reviewCredentialID, &d.reviewLDAPConfigID, pq.Array(&d.reviewLDAPGroups))
 	if err != nil {
 		return d, missing(err)
 	}

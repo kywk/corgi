@@ -18,7 +18,7 @@ from playwright.sync_api import expect, sync_playwright
 from enterprise_ea8 import (
     CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, save_draft, sign_in, textbox,
 )
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 from workbench_acceptance import verify_drilldown, verify_keyboard_shell
 
 
@@ -304,7 +304,7 @@ def overview_flow(page, base, directory):
 def other_actor(page, base, account):
     press(page.locator(".admin-account > summary"))
     press(button(page, "登出"))
-    expect(link(page, "使用企業帳號登入")).to_be_visible()
+    expect(button(page, "使用企業帳號登入")).to_be_visible()
     fragment = "#" + urlsplit(page.url).fragment
     return sign_in(page, base, account, fragment)
 

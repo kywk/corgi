@@ -12,15 +12,15 @@ import (
 
 type agentResourcePolicyAuthority struct {
 	CredentialID string   `json:"credential_id,omitempty"`
-	OIDCClientID string   `json:"oidc_client_id,omitempty"`
-	OIDCGroups   []string `json:"oidc_groups,omitempty"`
+	LDAPConfigID string   `json:"ldap_config_id,omitempty"`
+	LDAPGroups   []string `json:"ldap_groups,omitempty"`
 }
 
 func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyAuthority, error) {
 	a := agentResourcePolicyAuthority{CredentialID: op.actor.credentialID}
 	if op.actor.sessionHash != nil && a.CredentialID == "" {
-		err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
-			op.actor.sessionHash).Scan(&a.OIDCClientID, pq.Array(&a.OIDCGroups))
+		err := op.row(`SELECT ldap_config_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='ldap'`,
+			op.actor.sessionHash).Scan(&a.LDAPConfigID, pq.Array(&a.LDAPGroups))
 		return a, err
 	}
 	return a, nil
@@ -30,7 +30,7 @@ func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentReso
 	if actor.Kind != "human" || actor.Role != workbenchSuperadmin || !validID(actor.ID) {
 		return false, nil
 	}
-	return op.reviewAuthorityActive(actor.ID, workbenchAssign, Scope{}, a.CredentialID, a.OIDCClientID, a.OIDCGroups)
+	return op.reviewAuthorityActive(actor.ID, workbenchAssign, Scope{}, a.CredentialID, a.LDAPConfigID, a.LDAPGroups)
 }
 
 type agentResourcePolicyPreflightInput struct {

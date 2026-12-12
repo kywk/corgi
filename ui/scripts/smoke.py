@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +12,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
+
+if sys.flags.isolated:
+    sys.path.append(str(Path(__file__).resolve().parent))
+
+from enterprise_ldap_fixture import submit_login
 
 
 @contextmanager
@@ -40,7 +46,7 @@ def model_catalog(model):
             worker.join()
 
 
-def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewer=None, fixture_id=None):
+def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewer=None, fixture_id=None):
     suffix = fixture_id or uuid4().hex[:8]
     workspace = f"smoke-{suffix}"
     sibling = f"sibling-{suffix}"
@@ -103,9 +109,8 @@ def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewe
             action("以管理權杖登入").press("Enter")
         assert bad_login.value.status == 401
         expect(page.get_by_role("alert")).to_be_visible()
-        if oidc_account:
-            action("使用企業帳號登入", "link").press("Enter")
-            action(oidc_account).press("Enter")
+        if ldap_account:
+            submit_login(page, ldap_account)
         else:
             try:
                 page.locator("input[name=token]").fill(admin_token)
@@ -262,7 +267,7 @@ def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewe
         action("讀取生效順序").press("Enter")
         expect(page.get_by_text("Manifest v2", exact=True)).to_be_visible()
 
-        if oidc_account:
+        if ldap_account:
             publication = scope + "/publication"
             publication_settings = {"direct_agent_ids": [agent], "groups": {}, "agents": {
                 agent: {"company_revision": version, "assignment_revision": assignment["revision"]},
@@ -278,8 +283,7 @@ def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewe
                 with browser.new_context() as reviewer:
                     review = reviewer.new_page()
                     review.goto(base + "/#scope")
-                    review.get_by_role("link", name="使用企業帳號登入").press("Enter")
-                    review.get_by_role("button", name=oidc_reviewer, exact=True).press("Enter")
+                    submit_login(review, ldap_reviewer)
                     expect(review.get_by_role("button", name="Rudy", exact=True)).to_be_visible()
                     api("POST", draft_path + "/approve", expected, client=reviewer.request)
             api("POST", draft_path + "/publish", expected)
@@ -376,7 +380,7 @@ def run(browser, base, admin_token, screenshots, oidc_account=None, oidc_reviewe
             assert saved["pricing"] == {"kind": "fixed", "currency": "TWD", "amount_minor": 250}
             no_overflow()
 
-        if oidc_account:
+        if ldap_account:
             resource = api("POST", "/admin/agent-resources", {
                 "kind": "skill", "change_reason_code": "smoke_policy", "idempotency_key": suffix,
                 "settings": {"slug": f"smoke-{suffix}", "name": "摘要驗證指示", "description": "驗證政策例外",
@@ -435,20 +439,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:4174", help="Built console served by the local Gateway")
     parser.add_argument("--token-file", type=Path, help="Read the isolated management credential from a local file")
-    parser.add_argument("--oidc-account", help="Synthetic account button label in the isolated OIDC fixture")
-    parser.add_argument("--oidc-reviewer", default="審查管理者", help="Second synthetic account for release review")
+    parser.add_argument("--ldap-account", help="Synthetic username in the isolated LDAP fixture")
+    parser.add_argument("--ldap-reviewer", default="reviewer", help="Second synthetic account for release review")
     parser.add_argument("--fixture-id", help="Run ID shared with the isolated Gateway host approval fixture")
     parser.add_argument("--browser-channel", help="Use an installed browser channel such as chrome")
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     token = args.token_file.read_text().strip() if args.token_file else os.environ.get("GATEWAY_BOOTSTRAP_TOKEN")
-    if not token and not args.oidc_account:
-        parser.error("Set GATEWAY_BOOTSTRAP_TOKEN, supply --token-file, or use the synthetic OIDC fixture")
+    if not token and not args.ldap_account:
+        parser.error("Set GATEWAY_BOOTSTRAP_TOKEN, supply --token-file, or use the synthetic LDAP fixture")
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         with playwright.chromium.launch(headless=True, channel=args.browser_channel) as browser:
-            run(browser, args.url.rstrip("/"), token, args.screenshots, args.oidc_account, args.oidc_reviewer, args.fixture_id)
+            run(browser, args.url.rstrip("/"), token, args.screenshots, args.ldap_account, args.ldap_reviewer, args.fixture_id)
 
 
 if __name__ == "__main__":

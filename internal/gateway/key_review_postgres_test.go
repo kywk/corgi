@@ -65,7 +65,7 @@ func issueReviewProdKey(t *testing.T, app *Gateway, workspace, project, requeste
 	reqPath := "/v1/admin/workspaces/" + workspace + "/projects/" + project + "/key-requests"
 	req := governanceResult[keyRequest](t, governanceRequest(t, app, 201, requester, http.MethodPost, reqPath, map[string]string{
 		"name":           "Prod key",
-		"owner_actor_id": "oidc:owner",
+		"owner_actor_id": "ldap:owner",
 		"owning_team":    "reports",
 		"description":    "Review fixture prod key",
 	}))
@@ -302,10 +302,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	server := httptest.NewUnstartedServer(mux)
 	t.Cleanup(server.Close)
 	base := "http://" + server.Listener.Addr().String()
-	idp := newEnterpriseOIDCProvider(t, base+oidcCallbackPath)
-	app := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
-		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
-	}})
+	app, idp := openTestLDAP(t, f.config, AdminConfig{}, base)
 	mux.Handle("/v1/", app)
 	server.Start()
 	f.base = base
@@ -330,7 +327,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 		})
 		idp.workbenchIdentity(subject, nil)
 		client := enterpriseBrowserClient(t)
-		enterpriseRequest(t, client, "GET", beginTestOIDC(t, client, base), nil, 303)
+		testLDAPLogin(t, client, base, 200)
 		return client
 	}
 	manager := login("review-manager", workbenchWorkspaceAdmin)

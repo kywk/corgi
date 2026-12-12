@@ -68,7 +68,7 @@ COMMIT;
 
 ## PM 驗收重播
 
-從已合併 P0–P4 的工作樹建置 Gateway 與管理台。備妥 `openssl`、專案的 Python Playwright 環境及 Chromium 或 Chrome，再把 `GATEWAY_DATABASE_URL` 指向既有的隔離測試資料庫或空白 schema。腳本沿用 EA8，在 loopback 的臨時連接埠啟動合成 OIDC issuer 與實際 Gateway，並在 `/corgi/` 測 1280 與 1440 寬度。 [專案瀏覽器環境](../../ui/README.md#真實-gateway-驗收)
+從已合併 P0–P4 的工作樹建置 Gateway 與管理台。備妥 `openssl`、專案的 Python Playwright 環境及 Chromium 或 Chrome，再把 `GATEWAY_DATABASE_URL` 指向既有的隔離測試資料庫或空白 schema。腳本沿用 EA8，在 loopback 的臨時連接埠啟動合成 LDAPS 目錄與實際 Gateway，並在 `/corgi/` 測 1280 與 1440 寬度。 [專案瀏覽器環境](../../ui/README.md#真實-gateway-驗收)
 
 ```sh
 p5_evidence_dir=$(mktemp -d)

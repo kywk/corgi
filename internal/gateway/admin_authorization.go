@@ -273,8 +273,8 @@ func (op *operation) actorRevoked(actorID string, actions []string, scope Scope)
 }
 
 // reviewAuthorityActive re-verifies that a stored approver still holds the
-// action on the scope through the credential or OIDC session that approved.
-func (op *operation) reviewAuthorityActive(actorID string, action Gate, scope Scope, credentialID, clientID string, groups []string) (bool, error) {
+// action on the scope through the credential or LDAP session that approved.
+func (op *operation) reviewAuthorityActive(actorID string, action Gate, scope Scope, credentialID, configID string, groups []string) (bool, error) {
 	revoked, err := op.actorRevoked(actorID, action.actions(), scope)
 	if err != nil || revoked {
 		return false, err
@@ -289,11 +289,11 @@ func (op *operation) reviewAuthorityActive(actorID string, action Gate, scope Sc
 		}
 		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
 	}
-	if clientID == "" {
+	if configID == "" {
 		return true, nil
 	}
-	oidc := op.gateway.oidc
-	if oidc == nil || clientID != oidc.oauth.ClientID {
+	ldap := op.gateway.ldap
+	if ldap == nil || configID != ldap.configID {
 		return false, nil
 	}
 	assignments, err := op.currentAssignments(actorID, groups, true)

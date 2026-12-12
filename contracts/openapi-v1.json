@@ -211,7 +211,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "description": "既有指派內容不同、最後一位有效管理者或 LDAP 尚未設定。",
             "content": {
               "application/json": {
                 "schema": {
@@ -7398,7 +7398,7 @@
             "AdminSessionCookie": []
           }
         ],
-        "description": "使用已知 actor ID、目前 OIDC issuer 的 subject 或已簽章群組 ID。相同內容重試安全。",
+        "description": "使用已知 actor ID、目前 LDAP 目錄的 subject 或群組屬性值。相同內容重試安全。",
         "parameters": [
           {
             "$ref": "#/components/parameters/AdminOrigin"
@@ -7450,7 +7450,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "description": "既有指派內容不同、最後一位有效管理者或 LDAP 尚未設定。",
             "content": {
               "application/json": {
                 "schema": {
@@ -7520,7 +7520,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "description": "既有指派內容不同、最後一位有效管理者或 LDAP 尚未設定。",
             "content": {
               "application/json": {
                 "schema": {
@@ -8601,138 +8601,73 @@
         }
       }
     },
-    "/v1/admin/session/oidc": {
-      "get": {
+    "/v1/admin/session/ldap": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "post": {
         "tags": [
           "管理登入"
         ],
-        "summary": "導向企業登入",
-        "description": "瀏覽器整頁導向此入口。由 Gateway 開始 Authorization Code 與 S256 PKCE 流程。",
-        "operationId": "startAdminOIDC",
+        "summary": "LDAP 帳密登入",
+        "operationId": "loginAdminLDAP",
+        "description": "以企業目錄驗證使用者，限同源管理台。",
         "security": [],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "return_to",
-            "in": "query",
-            "required": false,
-            "description": "URL 編碼的管理頁 hash，可省略。",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "302": {
-            "description": "導向設定的 IdP。",
-            "headers": {
-              "Location": {
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "format": "uri-reference"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
                 }
-              },
-              "Set-Cookie": {
-                "required": true,
-                "description": "HttpOnly、SameSite=Lax 的一次性瀏覽器綁定 cookie。",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
           }
-        }
-      }
-    },
-    "/v1/admin/session/oidc/callback": {
-      "get": {
-        "tags": [
-          "管理登入"
-        ],
-        "summary": "完成企業登入",
-        "description": "由 IdP 以查詢參數回呼。驗證瀏覽器綁定、state、ID Token 與核准群組。",
-        "operationId": "finishAdminOIDC",
-        "security": [],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "state",
-            "in": "query",
-            "required": true,
-            "description": "Gateway 發給 IdP 的一次性 state。",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "code",
-            "in": "query",
-            "required": false,
-            "description": "IdP 核發的 Authorization Code。",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "iss",
-            "in": "query",
-            "required": false,
-            "description": "IdP 回傳的 issuer，提供時須精確相符。",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "error",
-            "in": "query",
-            "required": false,
-            "description": "IdP 拒絕授權時的代碼。",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        },
         "responses": {
-          "303": {
-            "description": "成功時設定具名管理 cookie，返回公開部署根與原 hash。頂層瀏覽器導覽驗證失敗時回登入頁，僅傳回固定 oidc_error 及已驗證交易的原 hash。",
+          "200": {
+            "description": "已建立 LDAP 管理會話。",
             "headers": {
-              "Location": {
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "format": "uri-reference"
-                }
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
               },
               "Set-Cookie": {
                 "$ref": "#/components/headers/SessionCookie"
-              },
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoggedInSession"
+                }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -8740,11 +8675,21 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
+          "503": {
+            "description": "目錄服務無法使用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -21864,7 +21809,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "gateway_admin_session",
-        "description": "管理登入或 OIDC callback 所核發的具名管理 session cookie。"
+        "description": "管理登入或 LDAP 登入所核發的具名管理 session cookie。"
       },
       "BootstrapBearer": {
         "type": "http",

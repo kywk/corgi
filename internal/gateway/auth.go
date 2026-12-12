@@ -214,25 +214,25 @@ func authFailure(err error) error {
 
 func (op *operation) sessionActor(token string) (principal, error) {
 	hash := tokenHash(token)
-	var source, actorID, clientID string
+	var source, actorID, configID string
 	var bootstrapHash []byte
 	var groups []string
-	err := op.row(`SELECT source,actor_id,bootstrap_hash,approved_groups,oidc_client_id FROM gateway_sessions
+	err := op.row(`SELECT source,actor_id,bootstrap_hash,approved_groups,ldap_config_id FROM gateway_sessions
 		WHERE token_hash=$1 AND expires_at>$2`, hash, op.now).
-		Scan(&source, &actorID, &bootstrapHash, pq.Array(&groups), &clientID)
+		Scan(&source, &actorID, &bootstrapHash, pq.Array(&groups), &configID)
 	if err != nil {
 		return principal{}, authFailure(err)
 	}
 	var actor principal
-	if source == "oidc" {
-		if op.gateway.oidc == nil || clientID != op.gateway.oidc.oauth.ClientID {
+	if source == "ldap" {
+		if op.gateway.ldap == nil || configID != op.gateway.ldap.configID {
 			return principal{}, errUnauthenticated
 		}
 		var issuer string
 		if err := op.row("SELECT issuer FROM gateway_admin_actors WHERE id=$1", actorID).Scan(&issuer); err != nil {
 			return principal{}, authFailure(err)
 		}
-		if issuer != op.gateway.oidc.issuer {
+		if issuer != op.gateway.ldap.issuer {
 			return principal{}, errUnauthenticated
 		}
 		assignments, err := op.currentAssignments(actorID, groups, true)
@@ -305,12 +305,12 @@ func (op *operation) createAdminSession(source string, actor principal, bootstra
 	if bootstrapHash != nil {
 		boundHash = bootstrapHash
 	}
-	clientID := ""
-	if source == "oidc" {
-		clientID = op.gateway.oidc.oauth.ClientID
+	configID := ""
+	if source == "ldap" {
+		configID = op.gateway.ldap.configID
 	}
-	if _, err := op.exec(`INSERT INTO gateway_sessions (token_hash,bootstrap_hash,expires_at,source,actor_id,approved_groups,oidc_client_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, tokenHash(token), boundHash, op.now.Add(ttl), source, actorID, pq.Array(groups), clientID); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_sessions (token_hash,bootstrap_hash,expires_at,source,actor_id,approved_groups,ldap_config_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, tokenHash(token), boundHash, op.now.Add(ttl), source, actorID, pq.Array(groups), configID); err != nil {
 		return reply{}, err
 	}
 	op.actor = actor

@@ -6,9 +6,9 @@ import { canActOnKeyRequest, canOpenKeyRequests, claimKeyRequest, decideKeyReque
 import type { KeyRequest } from './key-requests-api';
 
 test('request client sends the frozen routes and keeps credential material out of request bodies', async () => {
-  const fields = { name: 'Reports', owner_actor_id: 'oidc:reporter', owning_team: 'reporting', description: 'Report summary' };
+  const fields = { name: 'Reports', owner_actor_id: 'actor-ldap-reporter', owning_team: 'reporting', description: 'Report summary' };
   const item: KeyRequest = { ...fields, id: 'request-sample', workspace_id: 'ws-notes', project_id: 'pr-notes', environment: 'prod',
-    expires_at: null, replaces_lineage_id: null, status: 'pending', requested_by: 'oidc:reporter',
+    expires_at: null, replaces_lineage_id: null, status: 'pending', requested_by: 'actor-ldap-reporter',
     decided_by: null, decided_at: null, reason: null, request_expires_at: '2026-12-15T00:00:00Z', key_id: null };
   const value = randomUUID();
   const seen: [string, string | undefined, BodyInit | null | undefined][] = [];

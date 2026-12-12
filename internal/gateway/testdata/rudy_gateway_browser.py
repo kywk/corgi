@@ -23,7 +23,9 @@ with sync_playwright() as playwright:
     page.on("response", inspect)
     try:
         page.goto(f"{base}#rudy", wait_until="networkidle")
-        page.get_by_role("link", name="使用企業帳號登入").click()
+        page.locator('input[name="username"]').fill("operator")
+        page.locator('input[name="password"]').fill("test-password")
+        page.get_by_role("button", name="使用企業帳號登入").click()
         expect(page.get_by_role("heading", name="Rudy 接入設定")).to_be_visible()
         expect(page.get_by_text("尚未設定回覆模型", exact=False)).to_be_visible()
         page.get_by_text("接入新的 OpenAI 相容 Gateway").click()

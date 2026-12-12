@@ -60,7 +60,7 @@ Corgi 仍在開發階段，沒有需要保留的外部呼叫端或正式資料�
 | D3 | 實際導入 Flyway，只留 `V1__baseline.sql`；之後所有 schema 變更都是新的 Flyway 版本檔。 | 使用者指示；取得校驗碼、版本紀錄與標準清理流程。 |
 | D4 | 重建期間（整合分支合併回 `develop` 前）`V1__baseline.sql` 可修改；合併後凍結，之後只能新增 `V2__...` 以後的檔案。 | 重建期間各 ticket 會調整自己的表，不值得為尚未發布的 schema 產生遷移鏈。 |
 | D5 | 消費端治理 01–17 的功能全部保留並改掛新範圍；只刪過渡機制。 | 使用者指示。 |
-| D6 | Key 只有消費端用途。移除 `project_admin` Key；自動化管理改用具名 actor 的 OIDC 會話或 bootstrap 憑證。 | 管理授權只有一套。 |
+| D6 | Key 只有消費端用途。移除 `project_admin` Key；自動化管理改用具名 actor 的 LDAP 會話或 bootstrap 憑證。 | 管理授權只有一套。 |
 | D7 | 預算、限制、政策、Project 狀態都在 Project 上；不再有「多個 Workspace 共用的 Project 設定」。 | 舊 Project 的設定在新模型中拆到各 Project。 |
 | D8 | 價格版本掛在 Provider 模型（平台層級），收據保存價格版本。 | 取代 Project 層級 v1 模型價格；需要 Project 特價時另開需求。 |
 | D9 | 保留：外部 MCP 伺服器協定版本協商、WebSocket 不可用時改用長輪詢、Key 輪替重疊期、webhook secret 輪替雙簽章。 | 這些是對外互通或產品功能，不是我們自己的向下相容。 |

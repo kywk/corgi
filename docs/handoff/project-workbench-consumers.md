@@ -24,6 +24,6 @@
 | 範圍 | 待驗證據 |
 | --- | --- |
 | 正式租戶 | 已簽認的 Workspace／Project／Key／Agent 清單、輪替與撤權時效、在途租約、未決預留、帳期與收據勾稽。 |
-| 企業 IdP | 實際 OIDC／LDAP 群組 claims、角色與 Workspace 映射、群組移除、會話撤銷與生效時效。 |
+| 企業目錄 | 實際 LDAP 群組屬性、角色與 Workspace 映射、群組移除、會話撤銷與生效時效。 |
 | 外部宿主 repo | Bloodhound、Charlotte、LADDI、Whippet、Recruitment（Flashlight／Elite）的部署版本、實際宿主 client、原使用者與回呼權限、領域結果儲存及站點簽認。 |
 | 實際上游 | Provider／MCP Manager、獨立 Worker 與宿主的實際配置、未知結果與費用對帳。 |

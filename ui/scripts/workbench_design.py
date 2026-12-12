@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import button, call, link, preflight, press, save_draft, sign_in, textbox
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 from workbench_visual import ADMIN_DIST, AGENT, NAME, OTHER, PROJECT, heading, isolated_postgres, route_query, seed
 
 

@@ -80,7 +80,9 @@ def main():
             errors = []
             owner.on("pageerror", lambda error: errors.append(str(error)))
             owner.goto(base + "/" + TASK_PAGE)
-            owner.get_by_role("link", name="使用企業帳號登入").click()
+            owner.locator('input[name="username"]').fill("operator")
+            owner.locator('input[name="password"]').fill("test-password")
+            owner.get_by_role("button", name="使用企業帳號登入").click()
             expect(owner.get_by_role("heading", name="任務明細", exact=True)).to_be_visible()
 
             panel = open_rudy(owner)
@@ -170,7 +172,7 @@ def main():
             assert not errors, errors
         finally:
             browser.close()
-    print("Rudy live chat, private history and handoff passed with OIDC and PostgreSQL")
+    print("Rudy live chat, private history and handoff passed with LDAP and PostgreSQL")
 
 
 if __name__ == "__main__":

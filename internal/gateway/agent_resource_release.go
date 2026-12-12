@@ -201,7 +201,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET preflight=$2,dependency_hash=$3,updated_at=$4,
-		review=NULL,review_credential_id='',review_oidc_client_id='',review_oidc_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
+		review=NULL,review_credential_id='',review_ldap_config_id='',review_ldap_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
 		d.ResourceID, data, hash, op.now); err != nil {
 		return reply{}, err
 	}
@@ -285,17 +285,17 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 	if err != nil {
 		return reply{}, err
 	}
-	var clientID string
+	var configID string
 	var groups []string
 	if op.actor.sessionHash != nil && op.actor.credentialID == "" {
-		if err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
-			op.actor.sessionHash).Scan(&clientID, pq.Array(&groups)); err != nil {
+		if err := op.row(`SELECT ldap_config_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='ldap'`,
+			op.actor.sessionHash).Scan(&configID, pq.Array(&groups)); err != nil {
 			return reply{}, err
 		}
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET review=$2,review_credential_id=$3,
-		review_oidc_client_id=$4,review_oidc_groups=$5,updated_at=$6,review_workbench_grant=$7 WHERE resource_id=$1`, d.ResourceID,
-		data, op.actor.credentialID, clientID, pq.Array(groups), op.now, true); err != nil {
+		review_ldap_config_id=$4,review_ldap_groups=$5,updated_at=$6,review_workbench_grant=$7 WHERE resource_id=$1`, d.ResourceID,
+		data, op.actor.credentialID, configID, pq.Array(groups), op.now, true); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = decision
@@ -331,20 +331,20 @@ func (op *operation) agentResourceReviewValid(r storedAgentResource, d storedAge
 		}
 		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
 	}
-	if d.reviewOIDCClientID != "" {
-		oidc := op.gateway.oidc
-		if oidc == nil || d.reviewOIDCClientID != oidc.oauth.ClientID {
+	if d.reviewLDAPConfigID != "" {
+		ldap := op.gateway.ldap
+		if ldap == nil || d.reviewLDAPConfigID != ldap.configID {
 			return false, nil
 		}
 		var issuer string
 		err := op.row(`SELECT issuer FROM gateway_admin_actors WHERE id=$1`, review.Actor.ID).Scan(&issuer)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && issuer != oidc.issuer {
+		if errors.Is(err, sql.ErrNoRows) || err == nil && issuer != ldap.issuer {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		assignments, err := op.currentAssignments(review.Actor.ID, d.reviewOIDCGroups, true)
+		assignments, err := op.currentAssignments(review.Actor.ID, d.reviewLDAPGroups, true)
 		return slices.ContainsFunc(assignments, func(a RoleAssignment) bool {
 			return a.Role == review.Actor.Role && a.Scope.covers(review.Scope)
 		}), err

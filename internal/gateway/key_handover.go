@@ -98,7 +98,7 @@ func (op *operation) revokeOffboardAssignments(actorID string) (int64, error) {
 	), group_revocations AS (
 		INSERT INTO gateway_role_assignment_revocations (assignment_id,actor_id)
 		SELECT a.id,u.id FROM gateway_admin_actors u JOIN gateway_role_assignments a
-		ON a.issuer=u.issuer AND a.group_id=ANY(u.oidc_groups)
+		ON a.issuer=u.issuer AND a.group_id=ANY(u.ldap_groups)
 		WHERE u.id=$1 AND a.revoked_at IS NULL ON CONFLICT DO NOTHING RETURNING assignment_id
 	), revised AS (
 		UPDATE gateway_role_assignments a SET revision=a.revision+1

@@ -1,4 +1,4 @@
-"""Operations workbench acceptance with the Gateway OIDC test issuer."""
+"""Operations workbench acceptance with the Gateway LDAP test directory."""
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -9,11 +9,17 @@ def exercise(browser, base):
     page.set_default_timeout(7000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # A stale callback must never echo its parameters or redirect to an external origin.
-    page.goto(base + "v1/admin/session/oidc/callback?state=stale&code=discard&error_description=private")
-    assert page.url == base + "?oidc_error=expired", page.url
-    expect(page.get_by_text("OIDC_TIMEOUT", exact=True)).to_be_visible()
-    page.get_by_role("link", name="重新使用企業帳號登入").click()
+    page.goto(base)
+    page.locator('input[name="username"]').fill("operator")
+    password = page.locator('input[name="password"]')
+    password.fill("wrong-password")
+    with page.expect_response("**/v1/admin/session/ldap") as denied:
+        password.press("Enter")
+    assert denied.value.status == 401
+    expect(page.get_by_role("alert")).to_be_visible()
+    assert "wrong-password" not in page.url
+    password.fill("test-password")
+    password.press("Enter")
     page.wait_for_url("**/#overview")
     expect(page.locator(".overview-services")).to_contain_text("Atlas")
     sources = page.locator(".overview-sources")

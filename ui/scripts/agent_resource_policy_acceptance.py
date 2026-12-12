@@ -1,4 +1,4 @@
-"""Run the P5 policy UI against a real local Gateway, OIDC issuer and isolated PostgreSQL."""
+"""Run the P5 policy UI against a real local Gateway, LDAPS directory and isolated PostgreSQL."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import assign_group, button, call, create_workspace, link, press, sign_in, textbox
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 
 
 WIDTHS = (1280, 1440)
@@ -313,7 +313,7 @@ def run(browser, base, run_id, project, evidence):
                                   run_id=run_id, slug=slug, name=local_name, kind="skill")
                 assign_group(author.context, base, "project", "workspace admin", "qa")
             manager_id = sign_in(manager, base, "project", f"#projects/{project}?workspace_id=qa")
-            assert len({author_id, reviewer_id, manager_id}) == 3, "The OIDC roles must be separate human actors"
+            assert len({author_id, reviewer_id, manager_id}) == 3, "The LDAP roles must be separate human actors"
             session = call(manager.context, base, "GET", "/admin/session")
             assert [(grant["role"], grant["scope"]) for grant in session["assignments"]] == [
                 ("workspace admin", {"workspace_id": "qa"}),

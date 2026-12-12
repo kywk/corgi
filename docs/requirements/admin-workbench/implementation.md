@@ -41,7 +41,7 @@ W5 使用與正式 API 同形的回應 fixture。對照下鑽時以回應的 `fr
 | fixture 流程 | 首次執行 `npm --prefix ui run e2e:install`。執行 `VITE_ENTERPRISE_FIXTURES=1 npm --prefix ui run dev:admin`，另開終端執行 `PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python ui/scripts/enterprise_fixture.py --url http://127.0.0.1:5174/`。把新增流程納入同一套瀏覽器驗證。 |
 | 資料契約、治理及統計真實資料 | 設定測試資料庫後執行 `go test ./contracts ./internal/gateway -count=1`。檢查 PostgreSQL 案例實際執行；無測試資料庫的結果僅計為單元測試。 |
 | W4 聚焦驗證 | 設定 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test ./contracts ./internal/gateway -run '^(TestOpenAPIV1MatchesRoutes|TestAdminTaskQuery|TestAdminStatistics(Query|Fixture)|TestPostgresAdminStatistics(Plan)?)$' -count=1 -v`。查看 `TestPostgresAdminStatisticsPlan` 的查詢計畫。 |
-| OIDC 與部署路徑驗收 | 建置前端後執行 `go build -o /tmp/corgi-workbench-gateway ./cmd/gateway`。設定 EA8 資料庫後執行 `PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python ui/scripts/enterprise_ea8.py --gateway-bin /tmp/corgi-workbench-gateway --auditor`。 |
+| LDAP 與部署路徑驗收 | 建置前端後執行 `go build -o /tmp/corgi-workbench-gateway ./cmd/gateway`。設定 EA8 資料庫後執行 `PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python ui/scripts/enterprise_ea8.py --gateway-bin /tmp/corgi-workbench-gateway --auditor`。 |
 | 舊版登入與 Agent 管理 | 啟動專用測試 Gateway 後，沿用[同源管理台 smoke 說明](../../../ui/README.md)執行 smoke.py、company_agents.py。保留既有管理憑證、深連結及掛載子路徑的案例。 |
 
 每批視覺驗收留存桌面與手機的相同示例資料。至少驗證鍵盤選取與返回、載入中切換範圍、未授權回應清除舊資料、長字串、空資料與網路中斷。公司統計另以相同期間與同一幣別對帳；發布另驗證重送與競爭修改。手機優先驗證能查清楚目標範圍、差異及結果。正式環境缺乏新契約時使用明確的不可用狀態，合成數字與模擬發布限定在開發預覽。
@@ -52,7 +52,7 @@ W5 使用與正式 API 同形的回應 fixture。對照下鑽時以回應的 `fr
 |---|---|
 | 桌機與窄版 | Chrome 1440、1280、390 px 通過。各尺寸均驗證公司概況期間與授權範圍下鑽、返回時的鍵盤焦點、目錄搜尋、Agent 設定與版本深連結，並輸出概況及工作台截圖。啟動上述 fixture 後，執行 `ui/.venv/bin/python ui/scripts/workbench_acceptance.py --url http://127.0.0.1:5174/` 可重現。 |
 | 統計 | PostgreSQL 17 完成跨範圍統計、前期比較、帳務與 24,000 筆資料的查詢計畫測試。實際部署的查詢延遲仍需試行量測。 |
-| 企業治理 | EA8 在 /corgi/ 子路徑透過 OIDC、Gateway 與 PostgreSQL 驗證公司統計讀取、平台發布與分配、Project 限域、值班撤權及稽核查詢。 |
+| 企業治理 | EA8 在 /corgi/ 子路徑透過 LDAP、Gateway 與 PostgreSQL 驗證公司統計讀取、平台發布與分配、Project 限域、值班撤權及稽核查詢。 |
 | 相容性 | Admin 與 Starter 正式建置通過。獨立資料庫的既有憑證登入與公司 Agent 管理 smoke 通過。 |
 | 生命週期 | 責任人與用途通過下方驗收。停用影響讀取發布預檢。版本試跑的案例、隔離執行、比較與獨立帳務見[試跑驗收](evaluation-evidence.md)。 |
 

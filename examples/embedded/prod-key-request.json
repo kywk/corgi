@@ -1,6 +1,6 @@
 {
   "name": "Report summaries",
-  "owner_actor_id": "oidc:reporter",
+  "owner_actor_id": "ldap:reporter",
   "owning_team": "reporting",
   "description": "Summarize reports from the host service."
 }

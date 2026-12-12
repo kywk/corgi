@@ -8,8 +8,8 @@ import (
 )
 
 func TestPostgresGA11Offboarding(t *testing.T) {
-	oidc := enterpriseOIDCGateway(t, newPostgresFixture(t), "")
-	f, app := oidc.fixture, oidc.g
+	directory := enterpriseLDAPGateway(t, newPostgresFixture(t), "")
+	f, app := directory.fixture, directory.g
 	const workspace, otherWorkspace = "ga11-workspace", "other-workspace"
 	const departing, sharedGroup = "departing-operator", "ga11-operators"
 	p := basicPolicy()
@@ -28,18 +28,18 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 
 	login := func(subject string, groups []string, status int) (*http.Client, string) {
 		t.Helper()
-		oidc.provider.workbenchIdentity(subject, groups)
+		directory.provider.workbenchIdentity(subject, groups)
 		client := enterpriseBrowserClient(t)
-		enterpriseRequest(t, client, "GET", beginTestOIDC(t, client, f.base), nil, status)
-		if status != 303 {
+		testLDAPLogin(t, client, f.base, status)
+		if status != 200 {
 			return client, ""
 		}
 		_, wire := enterpriseRequest(t, client, "GET", f.base+"/v1/admin/session", nil, 200)
 		return client, unpack[adminSessionView](t, wire).Actor.ID
 	}
-	oldSession, owner := login(departing, []string{sharedGroup}, 303)
-	recentSession, _ := login(departing, []string{sharedGroup}, 303)
-	claimant, claimantID := login("ga11-recipient", []string{sharedGroup}, 303)
+	oldSession, owner := login(departing, []string{sharedGroup}, 200)
+	recentSession, _ := login(departing, []string{sharedGroup}, 200)
+	claimant, claimantID := login("ga11-recipient", []string{sharedGroup}, 200)
 
 	own := func(workspaceID, projectID string) ProjectKey {
 		t.Helper()

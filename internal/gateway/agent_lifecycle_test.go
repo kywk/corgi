@@ -8,7 +8,7 @@ import (
 )
 
 func TestPostgresAgentLifecycle(t *testing.T) {
-	const owner, purpose = "actor-oidc-fixture-owner", "整理測試筆記"
+	const owner, purpose = "actor-ldap-fixture-owner", "整理測試筆記"
 	const editor, admin, auditor, scoped = "lifecycle-editor", "catalog-admin", "audit-reader", "scoped-admin"
 	host := releaseTestAdmin(map[string][]RoleAssignment{
 		editor:  {{Role: workbenchSuperadmin}},

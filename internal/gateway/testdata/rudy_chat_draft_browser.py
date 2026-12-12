@@ -16,7 +16,9 @@ with sync_playwright() as playwright:
     page.set_default_timeout(8000)
     try:
         page.goto(f"{base}/#rudy", wait_until="networkidle")
-        page.get_by_role("link", name="使用企業帳號登入").click()
+        page.locator('input[name="username"]').fill("operator")
+        page.locator('input[name="password"]').fill("test-password")
+        page.get_by_role("button", name="使用企業帳號登入").click()
         drafts = (
             ("rudy", {}, {"gateway_draft_id": gateway}, gateway, "gateway"),
             (f"projects/pr-notes/agent-resources?workspace_id=ws-notes&resource_id={skill}",

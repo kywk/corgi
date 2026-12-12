@@ -30,7 +30,7 @@ flowchart LR
 
 | 批次 | 現行介面 | 邊界及新增工作 |
 | --- | --- | --- |
-| B1 | `/session`、`/session/oidc`、`/effective-permissions`、`/governance-settings` | 以 session 導覽，治理寫入驗 `governance.settings.write`。登入來源限制站內可辨識路由 |
+| B1 | `/session`、`/session/ldap`、`/effective-permissions`、`/governance-settings` | 以 session 導覽，治理寫入驗 `governance.settings.write`。登入來源限制站內可辨識路由 |
 | B2 | `/statistics`、`/tasks`、`/costs`、`/providers`、`/nodes/availability`、`/release-inbox`、`P/keys`、`/rudy/chat/settings` | 各來源分別驗權，不能從統計權推得服務或稽核權。缺少跨分頁一致待辦時新增 I1 |
 | B3 | `/providers/{provider_id}`、其 `sync`、`models`、`credentials`，`W/provider-grants`、`W/models` | `provider.read`、`provider.settings.write`、`provider.grant.write`、`agent.write` 分開。首次接入可用 `/rudy/gateway` 專用流程。依賴預覽及一般接入草稿見 I2 |
 | B4 | `POST W/projects`、`GET P`、`PUT P/policy`、`P/agents`、`P/publication`、`P/rehearsals` 下的操作 | 核對 `project.write`、`agent.write`、`evaluation.run`、`release.publish` 等。進度與範本續作見 I3 |

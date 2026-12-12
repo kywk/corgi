@@ -6,7 +6,7 @@
 
 | 工作台能力 | API 與程式入口 | 行為重點與驗收 |
 | --- | --- | --- |
-| 登入與會話 | `/session`、`/session/oidc`、`/session/oidc/callback`、`/actors/{actor_id}/sessions`、`/actors/{actor_id}/offboard`、`/actors/{actor_id}/grant-revocations`；[OIDC](../../../internal/gateway/oidc.go) | 伺服器會話、以 `(iss, sub)` 識別的具名 actor、逐請求重算角色指派與撤權。PW-08/09 |
+| 登入與會話 | `/session`、`/session/ldap`、`/actors/{actor_id}/sessions`、`/actors/{actor_id}/offboard`、`/actors/{actor_id}/grant-revocations`；[LDAP](../../../internal/gateway/ldap.go) | 伺服器會話、以 `(目錄 URL, subject)` 識別的具名 actor、逐請求重算角色指派與撤權。PW-08/09 |
 | 角色與有效權限 | `/role-assignments`、`/role-assignments/{assignment_id}`、`.../revoke`、`/effective-permissions`；[授權](../../../internal/gateway/admin_authorization.go) | 授權只有一套「動作 × 範圍」。動作缺少回 403，目標超出範圍回 404；最後一位 `superadmin` 受保護。PW-08 |
 | Workspace 與 Project | `/workspaces`、`W`、`W/status`、`W/projects`、`P`、`P/status`、`P/policy`；[範圍路由](../../../internal/gateway/scopes.go) | Project 隸屬單一 Workspace，是消費端認證與發布邊界。同 Workspace 兩個 Project 的 Key、發布與工作互相隔離；跨 Workspace 一律 404。PW-01 |
 | 消費端 Key | `P/keys`、`P/keys/{key_id}`（`rotate`、`suspend`、`resume`、`claim`、`cost-alerts/{currency}`）、`P/key-requests`、`P/key-reviews`、`/security/leaked-tokens`；[治理規格](../consumer-governance/spec.md) | Key 只有消費端用途；一次性顯示、輪替重疊期、暫停、離職交接、複核與外洩通報。PW-01/08 |

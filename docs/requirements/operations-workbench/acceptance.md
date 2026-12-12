@@ -100,7 +100,7 @@ export GATEWAY_TEST_EA7_ADMIN_DIR="$PWD/ui/admin/dist"
 export GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist"
 export GATEWAY_RUDY_HISTORY_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
 export GATEWAY_RUDY_SANDBOX_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
-go test -count=1 -v ./internal/gateway -run '^TestPostgres(OperationsBrowser|EnterpriseOIDCBrowser|EA7WorkflowBrowser|RudyApplyBrowser|RudyChatHistoryBrowser)$'
+go test -count=1 -v ./internal/gateway -run '^TestPostgres(OperationsBrowser|EnterpriseLDAPBrowser|EA7WorkflowBrowser|RudyApplyBrowser|RudyChatHistoryBrowser)$'
 node ui/scripts/operations-ac00.mjs
 python3 -B integration/linear_workflow_host.py
 ./integration/rudy.sh all

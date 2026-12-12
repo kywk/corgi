@@ -50,19 +50,19 @@ func listRoleAssignments(op *operation) (reply, error) {
 	return respond(http.StatusOK, map[string][]RoleAssignment{"assignments": assignments}), err
 }
 
-// Group mappings are tied to the signed issuer and the most recent
+// Group mappings are tied to the LDAP directory and the most recent
 // verified group observation. A cookie can only use groups approved at login.
 func (op *operation) currentAssignments(actorID string, sessionGroups []string, requireSessionGroup bool) ([]RoleAssignment, error) {
-	if op.gateway.oidc == nil {
+	if op.gateway.ldap == nil {
 		return nil, nil
 	}
 	rows, err := op.rows(`SELECT `+assignmentFields+`
 		FROM gateway_admin_actors u JOIN gateway_role_assignments a ON (
-			a.actor_id=u.id OR (a.issuer=u.issuer AND a.group_id=ANY(u.oidc_groups) AND u.oidc_client_id=$3
+			a.actor_id=u.id OR (a.issuer=u.issuer AND a.group_id=ANY(u.ldap_groups) AND u.ldap_config_id=$3
 			AND (NOT $4 OR a.group_id=ANY($5::text[])))
 		) WHERE u.id=$1 AND u.issuer=$2 AND a.revoked_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM gateway_role_assignment_revocations r WHERE r.assignment_id=a.id AND r.actor_id=u.id
-		) ORDER BY a.id`, actorID, op.gateway.oidc.issuer, op.gateway.oidc.oauth.ClientID, requireSessionGroup, pq.Array(sessionGroups))
+		) ORDER BY a.id`, actorID, op.gateway.ldap.issuer, op.gateway.ldap.configID, requireSessionGroup, pq.Array(sessionGroups))
 	if err != nil {
 		return nil, err
 	}
@@ -70,16 +70,16 @@ func (op *operation) currentAssignments(actorID string, sessionGroups []string, 
 }
 
 func (op *operation) hasVerifiedSuperadmin() (bool, error) {
-	if op.gateway.oidc == nil {
+	if op.gateway.ldap == nil {
 		return false, nil
 	}
 	var exists bool
 	err := op.row(`SELECT EXISTS (
 		SELECT 1 FROM gateway_admin_actors u JOIN gateway_role_assignments a ON (
-			a.actor_id=u.id OR (a.issuer=u.issuer AND a.group_id=ANY(u.oidc_groups) AND u.oidc_client_id=$2)
+			a.actor_id=u.id OR (a.issuer=u.issuer AND a.group_id=ANY(u.ldap_groups) AND u.ldap_config_id=$2)
 		) WHERE u.issuer=$1 AND NOT u.pending_identity AND a.role='superadmin' AND a.revoked_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM gateway_role_assignment_revocations r WHERE r.assignment_id=a.id AND r.actor_id=u.id)
-	)`, op.gateway.oidc.issuer, op.gateway.oidc.oauth.ClientID).Scan(&exists)
+	)`, op.gateway.ldap.issuer, op.gateway.ldap.configID).Scan(&exists)
 	return exists, err
 }
 
@@ -138,26 +138,26 @@ func putRoleAssignment(op *operation) (reply, error) {
 	}
 	if sources != 1 || body.ActorID != "" && !validID(body.ActorID) || body.GroupID != "" && !validLabel(body.GroupID, 512) ||
 		body.Subject != "" && !validLabel(body.Subject, 255) {
-		return reply{}, invalid("Provide exactly one actor_id, OIDC subject or group_id")
+		return reply{}, invalid("Provide exactly one actor_id, LDAP subject or group_id")
 	}
 	if _, err := op.resolveScope(*body.Scope); err != nil {
 		return reply{}, err
 	}
-	if op.gateway.oidc == nil {
+	if op.gateway.ldap == nil {
 		return reply{}, errState
 	}
 	a := RoleAssignment{ID: id, Role: body.Role, Scope: *body.Scope, ActorID: body.ActorID, GroupID: body.GroupID,
 		Permissions: permissions, Revision: 1}
 	if body.GroupID != "" {
-		a.Issuer = op.gateway.oidc.issuer
+		a.Issuer = op.gateway.ldap.issuer
 	} else if body.Subject != "" {
-		actorID, err := op.upsertOIDCActor(body.Subject, true)
+		actorID, err := op.upsertLDAPActor(body.Subject, true)
 		if err != nil {
 			return reply{}, err
 		}
 		a.ActorID = actorID
 	} else if err := op.row(`SELECT id FROM gateway_admin_actors WHERE id=$1 AND issuer=$2`,
-		a.ActorID, op.gateway.oidc.issuer).Scan(&a.ActorID); err != nil {
+		a.ActorID, op.gateway.ldap.issuer).Scan(&a.ActorID); err != nil {
 		return reply{}, missing(err)
 	}
 	old, err := op.roleAssignment(id)
@@ -278,24 +278,24 @@ func setActorAssignmentRevocation(op *operation) (reply, error) {
 	return respond(http.StatusNoContent, nil), nil
 }
 
-func (op *operation) upsertOIDCActor(subject string, provisioned bool) (string, error) {
-	id, err := randomID("actor-oidc-")
+func (op *operation) upsertLDAPActor(subject string, provisioned bool) (string, error) {
+	id, err := randomID("actor-ldap-")
 	if err != nil {
 		return "", err
 	}
 	err = op.row(`INSERT INTO gateway_admin_actors (id,issuer,subject,pending_identity) VALUES ($1,$2,$3,$4)
 		ON CONFLICT (issuer,subject) DO UPDATE SET subject=excluded.subject RETURNING id`,
-		id, op.gateway.oidc.issuer, subject, provisioned).Scan(&id)
+		id, op.gateway.ldap.issuer, subject, provisioned).Scan(&id)
 	return id, err
 }
 
-func (op *operation) approvedOIDCGroups(claims []string) ([]string, error) {
+func (op *operation) approvedLDAPGroups(memberships []string) ([]string, error) {
 	approved := []string{}
-	if len(claims) == 0 {
+	if len(memberships) == 0 {
 		return approved, nil
 	}
 	rows, err := op.rows(`SELECT DISTINCT group_id FROM gateway_role_assignments
-		WHERE issuer=$1 AND group_id=ANY($2::text[])`, op.gateway.oidc.issuer, pq.Array(claims))
+		WHERE issuer=$1 AND group_id=ANY($2::text[])`, op.gateway.ldap.issuer, pq.Array(memberships))
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func (op *operation) approvedOIDCGroups(claims []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, group := range claims {
+	for _, group := range memberships {
 		if slices.Contains(groups, group) {
 			approved = append(approved, group)
 		}
@@ -315,14 +315,14 @@ func (op *operation) approvedOIDCGroups(claims []string) ([]string, error) {
 	return approved, nil
 }
 
-func (op *operation) identifyOIDCActor(subject string, approved []string) (string, bool, error) {
+func (op *operation) identifyLDAPActor(subject string, approved []string) (string, bool, error) {
 	var id string
-	err := op.row(`SELECT id FROM gateway_admin_actors WHERE issuer=$1 AND subject=$2`, op.gateway.oidc.issuer, subject).Scan(&id)
+	err := op.row(`SELECT id FROM gateway_admin_actors WHERE issuer=$1 AND subject=$2`, op.gateway.ldap.issuer, subject).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(approved) == 0 {
 			return "", false, errForbidden
 		}
-		id, err = op.upsertOIDCActor(subject, false)
+		id, err = op.upsertLDAPActor(subject, false)
 		return id, false, err
 	}
 	return id, err == nil, err

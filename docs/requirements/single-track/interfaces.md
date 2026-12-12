@@ -55,7 +55,7 @@
 | audit | 指派範圍 | 稽核讀取；匯出另需 `audit.export`。 |
 
 - 刪除 `RolePlatformAdmin`、`RoleProjectAdmin`、`RoleProject`、`RoleOperator`、`RoleAuditor` 與所有換算規則（例如 `workbenchLegacyGrants`、session 的 `legacy_scopes`）。
-- 管理端身分來源：OIDC 會話（具名 actor）與 bootstrap 憑證（僅供建立第一位 superadmin 與自動化）。`AdminToken` 設定保留為 bootstrap 用途，命名與說明改為 bootstrap。
+- 管理端身分來源：LDAP 會話（具名 actor）與 bootstrap 憑證（僅供建立第一位 superadmin 與自動化）。`AdminToken` 設定保留為 bootstrap 用途，命名與說明改為 bootstrap。
 - 消費端身分：Project Key（`purpose: consumer`），身分帶 `workspace_id`、`project_id`、`key_lineage_id`。
 - 節點身分：節點憑證，不變。
 

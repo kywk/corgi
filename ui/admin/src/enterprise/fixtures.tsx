@@ -658,6 +658,7 @@ export default function Fixtures() {
       request,
       clearSession: () => {},
       session: async () => session,
+      loginLDAP: async () => session,
       login: async () => session,
       logout: async () => {},
     };

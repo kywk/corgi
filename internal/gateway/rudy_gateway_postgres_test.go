@@ -374,10 +374,7 @@ func TestPostgresRudyGatewayBrowser(t *testing.T) {
 	server := httptest.NewUnstartedServer(mux)
 	t.Cleanup(server.Close)
 	f.base = "http://" + server.Listener.Addr().String()
-	idp := newEnterpriseOIDCProvider(t, f.base+"/corgi"+oidcCallbackPath)
-	app := openEnterprise(t, f.config, AdminConfig{BasePath: "/corgi", OIDC: &OIDCConfig{
-		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
-	}})
+	app, idp := openTestLDAP(t, f.config, AdminConfig{BasePath: "/corgi"}, f.base)
 	app.modelCallTimeout = 2 * time.Second
 	mux.Handle("/corgi/v1/", http.StripPrefix("/corgi", app.Handler()))
 	mux.Handle("/corgi/", http.StripPrefix("/corgi", http.FileServer(http.Dir(adminDir))))

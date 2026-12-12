@@ -42,7 +42,7 @@ v1 Key 新增欄位，皆出現在列表與單筆回應：
   "supersedes_key_id": "key-…",
   "status": "active",
   "environment": "prod",
-  "owner_actor_id": "oidc:…",
+  "owner_actor_id": "ldap:…",
   "owning_team": "payments",
   "description": "報表服務呼叫摘要 Agent",
   "revoke_after": "2027-01-01T00:00:00Z",

@@ -164,18 +164,18 @@ func (op *operation) reviewReleaseDraft(reject bool) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	var clientID string
+	var configID string
 	var groups []string
 	if op.actor.sessionHash != nil && op.actor.credentialID == "" {
-		if err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
-			op.actor.sessionHash).Scan(&clientID, pq.Array(&groups)); err != nil {
+		if err := op.row(`SELECT ldap_config_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='ldap'`,
+			op.actor.sessionHash).Scan(&configID, pq.Array(&groups)); err != nil {
 			return reply{}, err
 		}
 	}
 	if _, err := op.exec(`INSERT INTO gateway_release_reviews
-		(draft_id,draft_version,preflight_id,rejected,review,credential_id,oidc_client_id,oidc_groups)
+		(draft_id,draft_version,preflight_id,rejected,review,credential_id,ldap_config_id,ldap_groups)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, clientID, pq.Array(groups)); err != nil {
+		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, configID, pq.Array(groups)); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = r.ReasonCode
@@ -190,12 +190,12 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 		return false, nil
 	}
 	active, err := op.reviewAuthorityActive(r.ActorID, workbenchPublish, d.Target.Scope,
-		d.reviewCredentialID, d.reviewOIDCClientID, d.reviewOIDCGroups)
+		d.reviewCredentialID, d.reviewLDAPConfigID, d.reviewLDAPGroups)
 	if err != nil || !active || !d.platformOnly && d.Target.ProjectID != "" {
 		return active, err
 	}
 	return op.reviewAuthorityActive(r.ActorID, workbenchPlatformPolicyWrite, d.Target.Scope,
-		d.reviewCredentialID, d.reviewOIDCClientID, d.reviewOIDCGroups)
+		d.reviewCredentialID, d.reviewLDAPConfigID, d.reviewLDAPGroups)
 }
 
 func publishReleaseDraft(op *operation) (reply, error) {

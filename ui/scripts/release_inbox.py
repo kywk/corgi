@@ -1,4 +1,4 @@
-"""Verify the release inbox against the local Gateway, OIDC and an empty test database."""
+"""Verify the release inbox against the local Gateway, LDAP and an empty test database."""
 
 import argparse
 import os
@@ -9,7 +9,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import assign_group, button, call, create_workspace, link, press, seed_model, sign_in
-from enterprise_oidc_fixture import local_gateway
+from enterprise_ldap_fixture import local_gateway
 
 
 def seed(context, base, project):
@@ -134,7 +134,7 @@ def verify(browser, base, project, screenshots):
 
     print("Release inbox live Gateway passed (/corgi/).")
     print("1440 px · 53 drafts across pages of 50 and 3 · catalog deep link and return focus")
-    print("390 px · Workspace OIDC grant · reloadable assignment draft · approval changed 2 to 1 · revocation cleared the list")
+    print("390 px · Workspace LDAP grant · reloadable assignment draft · approval changed 2 to 1 · revocation cleared the list")
     print("Company totals · 1 assignment · pending 53 to 52 after approval")
 
 

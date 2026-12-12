@@ -19,7 +19,7 @@ type (
 	RudySandboxTestSite             = core.RudySandboxTestSite
 	AdminIdentity                   = core.AdminIdentity
 	AdminIdentityProvider           = core.AdminIdentityProvider
-	OIDCConfig                      = core.OIDCConfig
+	LDAPConfig                      = core.LDAPConfig
 	BootstrapToken                  = core.BootstrapToken
 	Actor                           = core.Actor
 	RoleAssignment                  = core.RoleAssignment

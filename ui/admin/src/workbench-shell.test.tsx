@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AdminConnection, AdminSession } from './api';
+import { AdminError, createAdminClient, type AdminConnection, type AdminSession } from './api';
 import { LoginForm } from './admin-login';
 import { loginReturn, parseRoute } from './routes';
 import { entryHref, homeHref, pageAllowed } from './workbench-access';
@@ -32,14 +32,40 @@ function renderAt(hash: string, login = false, identity = session) {
   }
 }
 
-test('登入逾時提供重試，只傳回可分享的專案目標與篩選', () => {
+test('LDAP 登入只以 JSON 傳送帳密，拒絕登入時不觸發會話撤銷', async () => {
+  const original = globalThis.fetch;
+  const client = createAdminClient(() => assert.fail('unexpected logout'), () => assert.fail('unexpected permission refresh'));
+  const password = ' unchanged ';
+  try {
+    for (const status of [401, 403, 200]) {
+      globalThis.fetch = async (url, init) => {
+        assert.equal(url, './v1/admin/session/ldap');
+        assert.equal(init?.method, 'POST');
+        assert.equal(init?.redirect, 'error');
+        assert.equal(init?.credentials, 'same-origin');
+        assert.equal(new Headers(init?.headers).get('Content-Type'), 'application/json');
+        assert.deepEqual(JSON.parse(String(init?.body)), { username: 'reader', password });
+        return Response.json(status === 200 ? session : {}, { status });
+      };
+      const attempt = client.loginLDAP('reader', password);
+      if (status === 200) assert.deepEqual(await attempt, session);
+      else await assert.rejects(attempt, cause => cause instanceof AdminError && cause.status === status);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('LDAP 表單不帶入網址內容，登入後只還原可分享的專案目標與篩選', () => {
   const hash = 'projects/one/tasks?workspace_id=a&status=failed';
-  const html = renderAt('#' + hash + '&oidc_error=timeout&token=SECRET&return_to=https://invalid.example', true);
-  assert.match(html, /登入逾時/);
-  assert.match(html, /OIDC_TIMEOUT/);
-  assert.ok(html.includes(encodeURIComponent('#' + hash)));
-  assert.doesNotMatch(html, /SECRET|invalid.example|oidc_error/);
-  assert.doesNotMatch(renderAt('#scope?oidc_error=SECRET', true), /SECRET/);
+  const route = hash + '&token=SECRET&return_to=https://invalid.example';
+  const html = renderAt('#' + route, true);
+  assert.match(html, /name="username"/);
+  assert.match(html, /name="password"/);
+  assert.match(html, /type="password"[^>]*autoComplete="current-password"/i);
+  assert.match(html, /使用企業帳號登入/);
+  assert.doesNotMatch(html, /SECRET|invalid.example|return_to/);
+  assert.equal(loginReturn(parseRoute(route)), '#' + hash);
   for (const invalid of ['//outside', 'projects/one', 'tasks/%2F', 'tasks?workspace_id=a&workspace_id=b',
     'projects/one?workspace_id=a&project_id=two', 'projects/one/unknown?workspace_id=a']) {
     assert.equal(loginReturn(parseRoute(invalid)), '');

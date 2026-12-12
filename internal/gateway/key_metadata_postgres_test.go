@@ -96,11 +96,11 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	route := "/v1" + rotationKeysPath
 
 	for _, missing := range []map[string]any{
-		{"name": "Missing env", "owner_actor_id": "oidc:owner", "owning_team": "reports"},
+		{"name": "Missing env", "owner_actor_id": "ldap:owner", "owning_team": "reports"},
 		{"name": "Missing owner", "environment": "non_prod", "owning_team": "reports"},
-		{"name": "Missing team", "environment": "non_prod", "owner_actor_id": "oidc:owner"},
-		{"name": "Null env", "environment": nil, "owner_actor_id": "oidc:owner", "owning_team": "reports"},
-		{"name": "Bad description", "environment": "non_prod", "owner_actor_id": "oidc:owner", "owning_team": "reports", "description": ""},
+		{"name": "Missing team", "environment": "non_prod", "owner_actor_id": "ldap:owner"},
+		{"name": "Null env", "environment": nil, "owner_actor_id": "ldap:owner", "owning_team": "reports"},
+		{"name": "Bad description", "environment": "non_prod", "owner_actor_id": "ldap:owner", "owning_team": "reports", "description": ""},
 	} {
 		governanceFault(t, governanceRequest(t, app, 400, "project", "POST", route, missing), "invalid_request")
 	}
@@ -108,7 +108,7 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	nonProd := map[string]any{
 		"name":           "Test reports",
 		"environment":    keyEnvironmentNonProd,
-		"owner_actor_id": "oidc:reporter",
+		"owner_actor_id": "ldap:reporter",
 		"owning_team":    "reporting",
 		"description":    "Report summary",
 	}
@@ -116,7 +116,7 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	key := governanceKeyResult(t, response)
 	maxExpiry := clock.now().AddDate(0, 0, frozen.Settings.NonProdMaxDays)
 	if key.WorkspaceID != "alpha" || key.ProjectID != "qa" || key.Environment != keyEnvironmentNonProd ||
-		key.OwnerActorID != "oidc:reporter" || key.OwningTeam != "reporting" || key.Description == nil ||
+		key.OwnerActorID != "ldap:reporter" || key.OwningTeam != "reporting" || key.Description == nil ||
 		*key.Description != "Report summary" || key.ExpiresAt == nil || !key.ExpiresAt.Equal(maxExpiry) ||
 		response.Header().Get("Deprecation") != "" || response.Header().Get("Warning") != "" {
 		t.Fatalf("issued non-production key has unexpected metadata, expiry or headers: %+v", key)
@@ -126,7 +126,7 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	noDesc := map[string]any{
 		"name":           "Without description",
 		"environment":    keyEnvironmentNonProd,
-		"owner_actor_id": "oidc:reporter",
+		"owner_actor_id": "ldap:reporter",
 		"owning_team":    "reporting",
 	}
 	if got := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", route, noDesc)); got.Description != nil {
@@ -145,11 +145,11 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	governanceFault(t, governanceRequest(t, app, 400, "project", "PATCH", path, map[string]string{"environment": "prod"}), "invalid_request")
 
 	updated := governanceResult[ProjectKey](t, governanceRequest(t, app, 200, "project", "PATCH", path, map[string]string{
-		"owner_actor_id": "oidc:lead",
+		"owner_actor_id": "ldap:lead",
 		"owning_team":    "analytics",
 		"description":    "Updated report summary",
 	}))
-	if updated.OwnerActorID != "oidc:lead" || updated.OwningTeam != "analytics" || updated.Description == nil ||
+	if updated.OwnerActorID != "ldap:lead" || updated.OwningTeam != "analytics" || updated.Description == nil ||
 		*updated.Description != "Updated report summary" || updated.Environment != keyEnvironmentNonProd {
 		t.Fatalf("metadata update did not persist cleanly: %+v", updated)
 	}

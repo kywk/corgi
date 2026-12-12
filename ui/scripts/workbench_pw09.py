@@ -2,13 +2,13 @@
 
 Run after npm run build with the Playwright environment in ui/README.md.
 Only the browser's HTTP responses are recorded or synthesized here. An integrated
-Gateway, PostgreSQL, and enterprise issuer are covered by deployment acceptance.
+Gateway, PostgreSQL, and enterprise directory are covered by deployment acceptance.
 """
 import argparse
 import json
 import mimetypes
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -132,10 +132,14 @@ class Contract:
         def respond(payload, status=200):
             route.fulfill(status=status, json=payload)
 
-        if path == "/session/oidc":
+        if path == "/session/ldap":
+            assert method == "POST" and not query
+            if body == {"username": "operator", "password": "invalid-password"}:
+                respond({"error": {"code": "unauthenticated"}}, 401)
+                return
+            assert body == {"username": "operator", "password": "test-password"}
             self.actor = "pw01-admin"
-            destination = json.dumps(ORIGIN + query["return_to"][0])
-            route.fulfill(content_type="text/html", body=f"<script>location.replace({destination})</script>")
+            respond(session_for(self.actor, self.revoked))
             return
         if path == "/session" and method == "DELETE":
             self.actor = None
@@ -250,20 +254,30 @@ def checked(page, fragment):
     assert page.url.endswith(fragment), page.url
 
 
-def test(page, contract, screenshots):
+def test(page, contract, screenshots, login_only):
     deep = "#tasks/task-notes?" + NOTES
     page.goto(ORIGIN + deep)
-    login = page.get_by_role("link", name="使用企業帳號登入")
-    expect(login).to_have_attribute("href", "./v1/admin/session/oidc?return_to=" + quote(deep, safe=""))
+    login = page.get_by_role("button", name="使用企業帳號登入")
+    expect(login).to_be_visible()
     if screenshots:
         page.screenshot(path=screenshots / "login-1440.png")
     no_overflow(page, 390)
     if screenshots:
         page.screenshot(path=screenshots / "login-390.png")
     no_overflow(page, 1440)
+    page.locator('input[name="username"]').fill("operator")
+    password = page.locator('input[name="password"]')
+    password.fill("invalid-password")
+    password.press("Enter")
+    expect(page.get_by_role("alert")).to_contain_text("企業帳號或密碼錯誤")
+    assert page.url == ORIGIN + deep
+    password.fill("test-password")
     login.click()
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
     checked(page, deep)
+    if login_only:
+        verify_session_end(page, contract)
+        return
     page.get_by_text("查看當次執行快照").click()
     expect(page.get_by_text("references/guide.md", exact=True)).to_be_visible()
     expect(page.get_by_text("SKILL.md", exact=True).last).to_be_visible()
@@ -367,11 +381,17 @@ def test(page, contract, screenshots):
 
     navigate(page, contract, "pw01-admin", deep)
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
+    verify_session_end(page, contract)
+
+
+def verify_session_end(page, contract):
     contract.revoked.add("notes-admin")
     expect(page.get_by_role("heading", name="登入管理台")).to_be_visible(timeout=10000)
     expect(page.get_by_role("heading", name="任務明細")).to_have_count(0)
     contract.revoked.clear()
-    login.click()
+    page.locator('input[name="username"]').fill("operator")
+    page.locator('input[name="password"]').fill("test-password")
+    page.get_by_role("button", name="使用企業帳號登入").click()
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
     page.locator(".admin-account > summary").press("Enter")
     page.get_by_role("button", name="登出").click()
@@ -383,6 +403,7 @@ def test(page, contract, screenshots):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--login-only", action="store_true", help="Check LDAP login, revocation and logout")
     parser.add_argument("--chromium-executable")
     parser.add_argument("--single-process", action="store_true")
     args = parser.parse_args()
@@ -400,11 +421,11 @@ def main():
         contract = Contract()
         page.route(ORIGIN + "**", contract.handle)
         try:
-            test(page, contract, args.screenshots)
+            test(page, contract, args.screenshots, args.login_only)
             assert not page_errors, page_errors
         finally:
             browser.close()
-    print("PW09 browser contracts passed")
+    print("PW09 LDAP browser contracts passed" if args.login_only else "PW09 browser contracts passed")
 
 
 if __name__ == "__main__":
