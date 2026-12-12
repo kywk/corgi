@@ -2,7 +2,8 @@ import { useContext, useState } from 'react';
 import { Button } from '@agent-gateway/ui';
 import { NavIcon } from './brand';
 import { AdminForm, field, identifier, idHint, TextField } from './components';
-import { Rudy } from './rudy-context';
+import type { AdminRequest, AdminScope, AdminSession } from './api';
+import { Rudy, rudyScopeAllowed } from './rudy-context';
 import { scopedHref } from './routes';
 import './rudy-actions.css';
 
@@ -28,12 +29,20 @@ const topics: Record<string, RegExp> = {
   audit: /稽核|操作紀錄/i,
 };
 
-export function RudyActions({ question }: { question?: string }) {
+export interface RudyActionPreviewProps {
+  request: AdminRequest;
+  session: AdminSession;
+  scope: AdminScope;
+  question?: string;
+}
+
+export function RudyActions(props: Omit<RudyActionPreviewProps, 'session'>) {
+  const { scope, question } = props;
   const access = useContext(Rudy);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   if (!access) return null;
-  const { createWorkspace } = access;
+  const { createWorkspace, session } = access;
   const links = access.links.filter(link => link.href !== window.location.hash);
   const term = query.trim().toLowerCase();
   const matches = links.filter(({ id, label }) =>
@@ -59,6 +68,10 @@ export function RudyActions({ question }: { question?: string }) {
   </AdminForm>;
 
   return <nav className="rudy-actions" aria-label="Rudy 操作建議">
+    {session && rudyScopeAllowed(session, scope) && <>
+      {/* T13: import { RudyActionPreview } from './rudy-action-preview';
+          <RudyActionPreview {...props} session={session} /> */}
+    </>}
     {suggestions.map(destination)}
     {offerCreate && <Button compact variant="secondary" onClick={() => setCreating(true)}>在這裡新增 Workspace
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5"><path d="M8 2v12M2 8h12" /></svg>

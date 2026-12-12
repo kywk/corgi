@@ -1,11 +1,12 @@
-import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Notice } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from './api';
 import type { AdminRequest, AdminScope } from './api';
 import { DateTime, ReadFeedback, TextAreaField, useAdminAction, useAdminRead } from './components';
-import { adminHref } from './routes';
+import { adminHref, scopedHref } from './routes';
 import { rudyChatAPI, rudyChatRequestKey } from './rudy-chat-api';
 import type { RudyChatContext, RudyChatGuidance, RudyChatRequest, RudyChatTurn } from './rudy-chat-api';
+import { CurrentEvidence, matchesDiagnosis, ModelCitation, TaskReason } from './rudy-model-diagnosis-evidence';
 import { RudyActions } from './rudy-actions';
 import { Rudy } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
@@ -41,7 +42,18 @@ const routeReasons: Record<string, string> = {
 };
 const number = new Intl.NumberFormat('zh-TW');
 
-function pageReference(page: string, scope: AdminScope, source: RudyPageContext, canReadTasks: boolean): RudyChatContext {
+export function sameRudyScope(a: AdminScope, b: AdminScope) {
+  return a.workspace_id === b.workspace_id && a.project_id === b.project_id;
+}
+
+export function checkTurn(turn: RudyChatTurn, scope: AdminScope, conversation?: string) {
+  const diagnosis = turn.references.diagnosis;
+  if (!sameRudyScope(scope, turn.scope) || turn.conversation_id !== conversation ||
+    (diagnosis && !matchesDiagnosis(scope, diagnosis))) throw new AdminError(404, 'not_found');
+}
+
+export function pageReference(page: string, scope: AdminScope, source: RudyPageContext, canReadTasks: boolean): RudyChatContext {
+  if (source.scope?.workspace_id && !sameRudyScope(scope, source.scope)) return { page };
   if (source.verificationWorkId && !scope.workspace_id) return { page, verification_work_id: source.verificationWorkId };
   if (source.sandboxRunId && scope.workspace_id) return { page, sandbox_run_id: source.sandboxRunId };
   const draft = source.draft;
@@ -49,7 +61,8 @@ function pageReference(page: string, scope: AdminScope, source: RudyPageContext,
   if (draft?.kind === 'resource' && (source.scope?.project_id ? scope.project_id : !scope.workspace_id)) {
     return { page: 'agent-resources', resource_id: draft.id, draft_version: draft.version };
   }
-  if (source.taskId && scope.workspace_id && canReadTasks) return { page, task_id: source.taskId, attempt_id: source.attemptId };
+  if (source.taskId) return scope.workspace_id && canReadTasks
+    ? { page, task_id: source.taskId, attempt_id: source.attemptId } : { page };
   return { page, provider_id: source.providerId, model_id: source.modelId };
 }
 
@@ -59,9 +72,9 @@ function historyEvidence(context: RudyChatContext, project?: string): RudyEviden
   if (context.provider_id && context.model_id) return { kind: 'model', project_id: project, provider_id: context.provider_id, model_id: context.model_id };
 }
 
-export function RudyChatPanel({ request, scope, page, source, canReadTasks, conversationId, saveHistory = false, onTurn }: {
+export function RudyChatPanel({ request, scope, page, source, canReadTasks, conversationId, saveHistory = false, showEvidence = true, onTurn }: {
   request: AdminRequest; scope: AdminScope; page: string; source: RudyPageContext; canReadTasks: boolean;
-  conversationId?: string; saveHistory?: boolean; onTurn?: (turn: RudyChatTurn) => void;
+  conversationId?: string; saveHistory?: boolean; showEvidence?: boolean; onTurn?: (turn: RudyChatTurn) => void;
 }) {
   const heading = useId();
   const api = useMemo(() => rudyChatAPI(request), [request]);
@@ -69,8 +82,13 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const project = scope.project_id;
   const [createdConversation, setCreatedConversation] = useState<string>();
   const currentConversation = conversationId ?? createdConversation;
-  const read = useCallback((signal: AbortSignal) => api.read({ workspace_id: workspace, project_id: project }, currentConversation, signal),
-    [api, workspace, project, currentConversation]);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const target = { workspace_id: workspace, project_id: project };
+    const data = await api.read(target, currentConversation, signal);
+    if (!sameRudyScope(target, data.scope)) throw new AdminError(404, 'not_found');
+    if (data.latest_turn) checkTurn(data.latest_turn, target, currentConversation);
+    return data;
+  }, [api, workspace, project, currentConversation]);
   const access = useContext(Rudy);
   const resource = useAdminRead(read, 2500, Boolean(access?.expanded));
   const action = useAdminAction();
@@ -79,20 +97,27 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const [question, setQuestion] = useState('');
   const [validation, setValidation] = useState('');
   const [acceptUnknown, setAcceptUnknown] = useState(false);
-  useEffect(() => () => inFlight.current?.abort(), []);
+  useLayoutEffect(() => () => inFlight.current?.abort(), []);
 
+  const denied = resource.failure instanceof AdminError && [401, 403, 404].includes(resource.failure.status);
   const state = resource.data;
   const last = state?.latest_turn;
   const [turns, setTurns] = useState<RudyChatTurn[]>([]);
   const transcript = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (resource.failure instanceof AdminError && [401, 403, 404].includes(resource.failure.status)) {
+    if (denied) {
+      inFlight.current?.abort();
+      pending.current = undefined;
+      setQuestion('');
       setTurns([]);
       return;
     }
-    if (!last) return;
+    if (!last) {
+      if (state && !resource.failure) setTurns([]);
+      return;
+    }
     setTurns(previous => [...previous.filter(item => item.work_id !== last.work_id), last].slice(-40));
-  }, [last, resource.failure]);
+  }, [state, last, resource.failure, denied]);
   useEffect(() => {
     const log = transcript.current;
     if (log && last) log.scrollTop = log.scrollHeight;
@@ -101,6 +126,9 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const quotaBlocked = Boolean(state && state.quota.remaining_tokens < state.plan.hard_limit_tokens);
   const repeatedUnknown = Boolean(last?.usage.status === 'unknown' && question.trim() === last.question);
   const context = pageReference(page, scope, source, canReadTasks);
+  const { task_id, attempt_id, provider_id, model_id } = context;
+  const query = useMemo(() => task_id ? { task_id, attempt_id } :
+    provider_id && model_id ? { provider_id, model_id } : undefined, [task_id, attempt_id, provider_id, model_id]);
   const reference = context.verification_work_id ?? context.sandbox_run_id ?? context.gateway_draft_id ?? context.resource_id ??
     context.task_id ?? context.provider_id;
 
@@ -115,11 +143,13 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
           const evidence = historyEvidence(intent.body.context, intent.body.scope.project_id);
           const created = await history.create(evidence, controller.signal);
           if (controller.signal.aborted) return;
+          if (!sameRudyScope(intent.body.scope, created)) throw new AdminError(404, 'not_found');
           intent.body.conversation_id = created.conversation_id;
           setCreatedConversation(created.conversation_id);
         }
         const turn = await api.ask(intent.body, intent.key, controller.signal);
         if (controller.signal.aborted) return;
+        checkTurn(turn, intent.body.scope, intent.body.conversation_id);
         if (state) resource.replace({ ...state, latest_turn: turn });
         pending.current = undefined;
         setQuestion('');
@@ -140,15 +170,32 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
     {state && !resource.failure ? <>
       {state.guidance && (last?.status !== 'guidance' || last.guidance?.code !== state.guidance.code) ?
         <RudyGuidance guidance={state.guidance} /> : null}
-      {!last && !turns.length ? <div className="rudy-welcome">
+      {!query && !last && !turns.length ? <div className="rudy-welcome">
         <h3>想先處理什麼？</h3>
         <p>告訴我你想做的事，或直接選擇下一步。</p>
       </div> : null}
       <div role="log" aria-label="對話記錄">{turns.map(turn => <RudyChatReceipt key={turn.work_id} turn={turn} />)}</div>
     </> : null}
-    <RudyActions question={last?.question} />
+    {!denied && showEvidence && access?.expanded && !access.preview && workspace && query &&
+      <CurrentEvidence key={JSON.stringify([page, workspace, project, query])} request={request}
+        workspace={workspace} project={project} query={query} />}
+    {!denied && !access?.preview && (resource.error || state?.guidance || state?.plan.hard_limit_tokens === 0 || last?.status === 'guidance') &&
+      <FixedGuide task={Boolean(task_id)} />}
+    {!denied && <RudyActions request={request} scope={scope} question={last?.question} />}
     </div>
     <p className="rudy-status" role="status">{action.busy || awaiting ? 'Rudy 正在處理問題…' : ''}</p>
+    {resource.error && !denied &&
+      <div className="rudy-compose">
+        <TextAreaField label="離線草稿" name="rudy_draft" rows={2} autoComplete="off" value={question}
+          placeholder="暫存問題…" aria-label="離線草稿" onChange={event => {
+            setQuestion(event.currentTarget.value);
+            setValidation('');
+            setAcceptUnknown(false);
+            pending.current = undefined;
+            action.reset();
+          }} />
+        <p className="ag-hint">草稿僅保留在目前範圍，客服恢復後可送出。</p>
+      </div>}
     {validation ? <Notice message={validation} /> : null}
     {action.failure ? <Notice message={rudyChatError(action.failure)}
       retry={mayReplay ? () => send(retryIntent) : undefined} retryLabel="查回或重送同一筆工作" /> : null}
@@ -206,6 +253,18 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   </section>;
 }
 
+export function FixedGuide({ task }: { task: boolean }) {
+  const links = useContext(Rudy)?.links;
+  const settings = links?.find(link => link.id === 'rudy');
+  return <aside className="rudy-chat-guide" aria-label="固定排錯導引">
+    <strong>固定排錯導引</strong>
+    <p>{task ? '先核對失敗時間、原因代碼與該次嘗試的政策版本。' : '先確認 Workspace、Provider 與模型 ID。'}
+      再比對清冊同步時間、模型啟用狀態、Workspace 授權與 Project 政策。</p>
+    <p>若無設定權限，請將識別碼、原因與檢查時間交給管理者，請勿附上憑證。</p>
+    {settings && <a href={settings.href}>檢查 Rudy 客服模型設定</a>}
+  </aside>;
+}
+
 function RudyGuidance({ guidance }: { guidance: RudyChatGuidance }) {
   const settings = useContext(Rudy)?.links.find(link => link.id === 'rudy');
   return <div className="rudy-chat-guide">
@@ -214,7 +273,7 @@ function RudyGuidance({ guidance }: { guidance: RudyChatGuidance }) {
   </div>;
 }
 
-function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
+export function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
   const access = useContext(Rudy);
   const sourcePage = access?.links.find(link => link.id === turn.references.page)?.label;
   const { target, draft, diagnosis, provider } = turn.references;
@@ -223,19 +282,24 @@ function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
   const targetResult = target?.evidence ?? target?.status;
   return <article className="rudy-chat-receipt" aria-label="客服工作">
     <p className="rudy-chat-text"><strong className="ag-sr-only">你的問題</strong>{turn.question}</p>
-    <small className="ag-hint">{sourcePage ?? 'Rudy'} · {[turn.scope.workspace_id, turn.scope.project_id].filter(Boolean).join(' / ') || '全平台'}</small>
+    <small className="ag-hint">{sourcePage ?? turn.references.page ?? 'Rudy'} · <DateTime value={turn.started_at} /> · {[turn.scope.workspace_id, turn.scope.project_id].filter(Boolean).join(' / ') || '全平台'}</small>
     {target && targetResult ? <dl className="rudy-facts" aria-label="受測目標結果">
       <div><dt>受測目標結果</dt><dd><strong>{targetStatus[targetResult] ?? targetResult}</strong>
         {target.status !== targetResult ? <> · {targetStatus[target.status] ?? target.status}</> : null}
         {target.reason_code ? <> · <code>{target.reason_code}</code></> : null}</dd></div>
       <div><dt>指定目標</dt><dd><code>{[target.worker_id ?? target.provider_id, target.model_id].filter(Boolean).join(' / ')}</code></dd></div>
       {target.actual_worker_id ? <div><dt>實際 Worker</dt><dd><code>{target.actual_worker_id}</code></dd></div> : null}
-      <div><dt>受測工作</dt><dd>{target.kind === 'gateway_verification' ? <a href={adminHref('rudy', { id: target.work_id })}>{target.work_id}</a> : <code>{target.work_id}</code>}</dd></div>
+      <div><dt>受測工作</dt><dd>{target.kind === 'gateway_verification' && access?.links.some(link => link.id === 'rudy') ? <a href={adminHref('rudy', { id: target.work_id })}>{target.work_id}</a> : <code>{target.work_id}</code>}</dd></div>
     </dl> : null}
     {task ? <dl className="rudy-facts" aria-label="受測目標結果">
-      <div><dt>當次任務結果</dt><dd><strong>{targetStatus[task.status] ?? task.status}</strong>{task.reason_code ? <> · <code>{task.reason_code}</code></> : null}</dd></div>
-      <div><dt>任務與 Attempt</dt><dd><code>{[task.task_id, task.attempt_id].filter(Boolean).join(' / ')}</code></dd></div>
+      <div><dt>當次任務結果</dt><dd><strong>{targetStatus[task.status] ?? task.status}</strong></dd></div>
+      <div><dt>任務與 Attempt</dt><dd>{access?.links.some(link => link.id === 'tasks')
+        ? <a href={scopedHref('tasks', diagnosis.scope, task.task_id)}>{task.task_id}</a> : <code>{task.task_id}</code>}
+        {task.attempt_id && <code> / {task.attempt_id}</code>}</dd></div>
+      <div><dt>任務更新時間</dt><dd><DateTime value={task.updated_at} /></dd></div>
     </dl> : null}
+    {task && <TaskReason reason={task.reason_code} />}
+    {diagnosis && <div className="rudy-chat-guide"><ModelCitation diagnosis={diagnosis} /></div>}
     {turn.answer ? <p className="rudy-chat-text"><strong>Rudy</strong>{turn.answer}</p> : null}
     {turn.guidance ? <RudyGuidance guidance={turn.guidance} /> : null}
     <details>
@@ -266,6 +330,7 @@ function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
         {provider || diagnosis?.model ? <div><dt>引用 Provider</dt><dd><code>{provider?.provider_id ?? diagnosis?.model?.provider_id}</code>
           {' '}v{provider?.provider_version ?? diagnosis?.model?.provider_version}
           {' · '}{(provider?.provider_available ?? diagnosis?.model?.provider_available) ? '可用' : '未就緒'}</dd></div> : null}
+        {provider?.model_id && <div><dt>引用模型</dt><dd><code>{provider.model_id}</code></dd></div>}
         {provider ? <div><dt>憑證狀態</dt><dd>{provider.credential_configured ? '已設定' : '尚未設定'}</dd></div> : null}
         {diagnosis ? <div><dt>檢查時間</dt><dd><DateTime value={diagnosis.checked_at} /></dd></div> : null}
       </dl>
