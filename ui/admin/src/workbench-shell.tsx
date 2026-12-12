@@ -170,7 +170,8 @@ export function WorkbenchShell({ page, home, canNavigate, href, workspace, proje
     <div key={group.label} className="admin-nav-group">
       <span>{group.label}</span>
       <ul>{group.pages.map(([id, label]) => <li key={id}>
-        <a href={href(id)} aria-current={page === id ? 'page' : undefined}>
+        <a href={href(id)} aria-label={label} aria-description={hint(id) ? '將切換至全平台' : undefined}
+          aria-current={page === id ? 'page' : undefined}>
           <NavIcon name={id} /><span>{label}{hint(id)}</span>
         </a>
         <button type="button" aria-label={`收藏${label}`} aria-pressed={favorites.includes(id)}

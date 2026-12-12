@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react';
 import { Button, ChangeSummary, Field, PageHeader } from '@agent-gateway/ui';
-import type { AdminClient, AdminSession } from './api';
+import type { AdminClient } from './api';
 import { AdminError, describeAdminError } from './api';
 import { useUnsavedChanges } from './unsaved-changes';
 import { Panel, ReadFeedback, useAdminRead } from './components';
-import { anyWorkbenchAction, workbenchAction } from './workbench-auth';
 
 const dayFields = [
   { title: '日常 · Key 核發與輪替', fields: [
@@ -29,14 +28,6 @@ const dayFields = [
 ] as const;
 
 export type GovernanceSettings = Record<typeof dayFields[number]['fields'][number][0], number>;
-
-export function canReadGovernanceSettings(session: AdminSession) {
-  return anyWorkbenchAction(session, 'settings.read', 'governance.settings.write');
-}
-
-export function canWriteGovernanceSettings(session: AdminSession) {
-  return workbenchAction(session, 'governance.settings.write');
-}
 
 export function GovernanceSettingsPage({ client, editable }: { client: AdminClient; editable: boolean }) {
   const resource = useAdminRead(client.governanceSettings);

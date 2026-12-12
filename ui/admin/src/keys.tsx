@@ -3,7 +3,7 @@ import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agen
 import type { AdminClient, AdminScope, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project } from './api';
 import { AdminForm, DateTime, field, identifier, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
-import { canReadGovernanceSettings } from './governance-settings';
+import { canReadGovernanceSettings } from './workbench-access';
 import { KeyCostAlertDialog } from './key-cost-alerts';
 import { isPendingKeyHandover, KeyHandoverDialog } from './key-handover';
 import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLifecycleFilter } from './key-lifecycle';
