@@ -22,3 +22,10 @@
 .ag-ui .provider-grants .ag-table { min-width: 0; }
 .provider-grants .ag-table :is(th, td) { padding-inline: 8px; }
 .provider-grants .ag-table td { white-space: nowrap; }
+
+.provider-catalog { min-width: 0; overflow-wrap: anywhere; }
+.provider-catalog .admin-check { min-height: 44px; align-items: center; }
+.provider-catalog .admin-check code { white-space: normal; overflow-wrap: anywhere; }
+.provider-catalog ul { padding-inline-start: 1.25rem; }
+.provider-catalog li + li { margin-block-start: 6px; }
+.provider-catalog .ag-actions { flex-wrap: wrap; }

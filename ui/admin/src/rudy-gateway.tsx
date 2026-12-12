@@ -11,6 +11,7 @@ import { rudyGatewayAPI } from './rudy-gateway-api';
 import type { RudyGatewayDraft, RudyGatewayState, RudyVerification } from './rudy-gateway-api';
 import { RudyModelComparison } from './rudy-model-comparison';
 import { RudyWorkspace } from './rudy-workspace';
+import { useUnsavedChanges } from './unsaved-changes';
 import './rudy-gateway.css';
 
 const problems: Record<string, string> = {
@@ -47,14 +48,15 @@ export function RudyGatewayPage({ request, workID, actorID, canConfigureGateway,
   canCreateWorkspace: boolean; workspaces: readonly { id: string }[];
 }) {
   const api = useMemo(() => rudyGatewayAPI(request), [request]);
-  const preflight = useRoute().query.has('workspace_preflight');
+  const { query } = useRoute();
+  const preflight = query.has('workspace_preflight');
   return <div className="rudy-gateway ag-stack">
     <PageHeader title={workID ? 'Rudy 實測紀錄' : 'Rudy 接入設定'}
       description={canConfigureGateway ? '設定全平台的回覆模型與備援順序。Workspace 仍需取得個別供應商的使用權。' : undefined} />
     {workID && canConfigureGateway ? <RudyWork api={api} id={workID} /> : null}
     {!workID && canConfigureGateway ? <>
       <RudyChatSettings request={request} actorID={actorID} />
-      <details className="rudy-setup">
+      <details className="rudy-setup" open={query.has('gateway_setup')}>
         <summary>接入新的 OpenAI 相容 Gateway</summary>
         <RudySetup api={api} actorID={actorID} />
       </details>
@@ -70,6 +72,8 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
   const resource = useAdminRead(api.read);
   const action = useAdminAction();
   const state = resource.data;
+  const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
   const running = state?.verifications.some(work => work.status === 'running');
   const { reload, loading } = resource;
   useEffect(() => {
@@ -106,17 +110,22 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
     </Panel> : state ? <>
       {!draft ? <p className="ag-hint">需要接入新端點時，先儲存草稿，再探索並實測模型。</p> : null}
       <RudyDraft key={draft?.version ?? 0} draft={draft ?? undefined} disabled={action.busy}
-        source={source} save={input => change(() => api.save(input))} />
-      {draft ? <>
+        source={source} onEdit={() => setDirty(true)} save={input => change(async () => {
+          await api.save(input);
+          setDirty(false);
+        })} />
+      {dirty && <p role="status">請先儲存變更，再依新設定探索、實測與啟用。</p>}
+      {draft && !dirty ? <>
         <Panel title="探索模型">
           <p role="status">{draft.discovery_status === 'succeeded' ? `連線成功，已找到 ${draft.models.length} 個模型。` :
             draft.discovery_status === 'failed' ? problems[draft.discovery_error_code ?? ''] ?? '探索失敗。' :
               draft.credential_configured ? '目前的端點與憑證尚待探索。' : '請先儲存 Gateway 憑證。'}</p>
-          <Button disabled={!draft.credential_configured || action.busy}
+          <p>探索會連線至上游讀取清冊，不發送推論請求。確認啟用後才建立正式服務，不會自動授權 Workspace。</p>
+          <Button disabled={!draft.credential_configured || action.busy || loading || Boolean(resource.error)}
             onClick={() => change(() => api.discover(draft.version))}>探索模型清冊</Button>
         </Panel>
         {draft.discovery_status === 'succeeded' && draft.models.length > 0 ?
-          <RudyCheck key={draft.connection_version} state={state} draft={draft} actorID={actorID} busy={action.busy}
+          <RudyCheck key={draft.connection_version} state={state} draft={draft} actorID={actorID} busy={action.busy || loading || Boolean(resource.error)}
             verify={(input, key) => change(() => api.verify(input, key))}
             activate={id => change(() => api.activate(draft.version, id))} /> : null}
       </> : null}
@@ -131,11 +140,12 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
   </>;
 }
 
-function RudyDraft({ draft, disabled, source, save }: {
+function RudyDraft({ draft, disabled, source, save, onEdit }: {
+  onEdit: () => void;
   draft?: RudyGatewayDraft; disabled: boolean; source?: RudyPageContext; save: (input: Parameters<GatewayAPI['save']>[0]) => void;
 }) {
   return <Panel title="Gateway 草稿" actions={source ? <RudyEntry source={source} label="用 Rudy 詢問草稿" /> : undefined}>
-    <form method="post" className="ag-stack" onSubmit={event => {
+    <form method="post" className="ag-stack" onChange={onEdit} onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
       const data = new FormData(form);
@@ -151,9 +161,9 @@ function RudyDraft({ draft, disabled, source, save }: {
         <Field label="顯示名稱" required>{control => <input {...control} name="name" maxLength={256}
           defaultValue={draft?.name} disabled={disabled} />}</Field>
         <Field label="Gateway API 基底 URL" required hint="OpenAI 相容 API，例如 https://gateway.example.com/v1。">
-          {control => <input {...control} name="endpoint" type="url" maxLength={2048} spellCheck={false}
+          {control => <input {...control} name="endpoint" type="url" pattern="https?://[^@?# ]+" maxLength={2048} spellCheck={false}
             defaultValue={draft?.endpoint} disabled={disabled} />}</Field>
-        <Field label="Gateway 憑證" hint={draft?.credential_configured ? '已設定。更換端點時請一併填入新憑證。' : '尚未設定。可先儲存草稿，再填入憑證。'}>
+        <Field label="Gateway 憑證" hint={draft?.credential_configured ? '已設定。更換端點會清除原憑證，請一併填入新憑證。更換端點或憑證後須重新探索與實測。' : '尚未設定。可先儲存草稿，再填入憑證。'}>
           {control => <input {...control} name="upstream_credential" type="password" autoComplete="new-password"
             autoCapitalize="none" spellCheck={false} maxLength={8192} disabled={disabled} />}</Field>
       </div>
@@ -181,7 +191,7 @@ function RudyCheck({ state, draft, actorID, busy, verify, activate }: {
     <Panel title="指定模型實測">
       <form method="post" className="ag-stack" onSubmit={event => {
         event.preventDefault();
-        if (!currentModel || busy || quotaBlocked || current?.status === 'running') return;
+        if (!new FormData(event.currentTarget).has('confirm_cost') || !currentModel || busy || quotaBlocked || current?.status === 'running') return;
         const input = { model_id: currentModel, connection_version: draft.connection_version, hard_limit_tokens: plan.hard_limit_tokens,
           previous_work_id: current?.id, accept_unknown_usage: waitingForUsage };
         const intent = JSON.stringify(input);
@@ -194,7 +204,7 @@ function RudyCheck({ state, draft, actorID, busy, verify, activate }: {
         <Field label="指定模型" required>{control => <select {...control} value={currentModel} disabled={busy}
           onChange={event => setSelection(event.currentTarget.value)}>
           <option value="">選擇模型</option>
-          {draft.models.map(id => <option key={id} value={id}>{id}</option>)}
+          {draft.models.map(id => <option key={id} value={id}>{draft.provider_id} / {id}</option>)}
         </select>}</Field>
         <dl className="rudy-facts">
           <div><dt>負擔方</dt><dd>平台驗證配額</dd></div>
@@ -206,6 +216,10 @@ function RudyCheck({ state, draft, actorID, busy, verify, activate }: {
         <p role="status">{current ? `目前結果為${workStatus[current.status]}。` : '尚未實測所選模型。'}</p>
         {current ? <VerificationReceipt work={current} link /> : null}
         {quotaBlocked ? <p className="ag-hint">剩餘配額低於本次硬上限。請在配額重置後實測。</p> : null}
+        <label className="rudy-confirm" key={JSON.stringify([currentModel, current?.id, quota.remaining_tokens, plan.hard_limit_tokens])}>
+          <input type="checkbox" name="confirm_cost" required disabled={busy || !currentModel || quotaBlocked || current?.status === 'running'} />
+          我確認向上游發送實際推論，使用平台驗證配額並可能產生費用。
+        </label>
         <div><Button type="submit" disabled={busy || !currentModel || quotaBlocked || current?.status === 'running'}>
           {waitingForUsage ? '接受可能的重複費用並重新實測' : current ? '重新實測指定模型' : '實測指定模型'}
         </Button></div>
