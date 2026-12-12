@@ -49,6 +49,17 @@ def exercise(browser, base):
         page.get_by_role("button", name=f"確認{action} 1 個模型").click()
         expect(page.get_by_text("已讀回", exact=False)).to_be_visible()
         page.reload()
+    page.goto(base + "#projects?workspace_id=ws-records")
+    page.get_by_role("button", name="新增 Project", exact=True).click()
+    form = page.get_by_role("form", name="Project 基本資料")
+    form.get_by_role("textbox", name="名稱").fill("Operations onboarding")
+    form.get_by_role("combobox", name="專案範本").select_option("document")
+    form.get_by_text("查看建立摘要").click()
+    page.get_by_role("button", name="建立 Project", exact=True).click()
+    expect(page.get_by_role("heading", name="專案啟用進度")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("combobox", name="專案範本")).to_have_value("document")
+    expect(page.get_by_text("修訂 1", exact=False).first).to_be_visible()
     assert not errors, errors
     page.close()
 

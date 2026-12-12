@@ -72,7 +72,7 @@ func TestPostgresProjectSetup(t *testing.T) {
 	body := map[string]any{
 		"expected_revision": 0, "template_key": "document", "template_version": 1,
 		"models":    []ProviderModelRef{{ProviderID: testProvider, ModelID: testModel}},
-		"agents":    []any{map[string]any{"agent_id": testAgent, "revision": 0}},
+		"agents":    []any{map[string]any{"agent_id": testAgent, "revision": 1}},
 		"resources": []any{foreign},
 	}
 	f.want(404, "GET", path, f.workspaceAdmin("beta"), "", nil)
