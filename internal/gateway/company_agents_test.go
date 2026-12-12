@@ -210,6 +210,11 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		}
 	}
 	resolve("ops", errNotFound)
+	releaseExec(t, db, "UPDATE gateway_agent_grants SET enabled=false WHERE workspace_id='alpha' AND agent_id=$1", a.ID)
+	resolve("qa", errNotFound)
+	discover(nil)
+	f.want(403, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true})
+	releaseExec(t, db, "UPDATE gateway_agent_grants SET enabled=true WHERE workspace_id='alpha' AND agent_id=$1", a.ID)
 	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id='alpha' AND provider_id=$1",
 		a.ProviderID)
 	resolve("qa", errPolicy)

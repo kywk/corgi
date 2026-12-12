@@ -360,7 +360,7 @@ func (op *operation) workbenchPinnedAssignment(scope Scope, agentID string, pin 
 	if err != nil {
 		return current, err
 	}
-	if !current.Agent.Enabled {
+	if !current.grantEnabled || !current.Agent.Enabled {
 		return current, errNotFound
 	}
 	var companyRaw, assignmentRaw []byte

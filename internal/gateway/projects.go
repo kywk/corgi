@@ -243,6 +243,14 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	}
 	if key.LineageID == "" {
 		key.LineageID = id
+		// Each approved service key family owns a distinct consumer. Rotation
+		// must never re-enable it or widen the permissions set by an admin.
+		if _, err := op.exec(`INSERT INTO gateway_consumers
+			(id,workspace_id,project_id,enabled,actions,targets,created_at)
+			VALUES ($1,$2,$3,true,'{discover,invoke,read,resume,cancel}','{*}',$4)`,
+			id, p.WorkspaceID, p.ID, op.now); err != nil {
+			return reply{}, err
+		}
 	}
 	key.WorkspaceID = p.WorkspaceID
 	key.ProjectID = p.ID
@@ -251,8 +259,8 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 		return reply{}, err
 	}
 	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,
-		environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+keyFields,
+		environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency,consumer_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$8) RETURNING `+keyFields,
 		id, key.WorkspaceID, key.ProjectID, key.Name, tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID,
 		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description, key.RateLimitRPS, key.MaxConcurrency))
 	if err != nil {

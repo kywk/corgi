@@ -135,6 +135,7 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 	}
 	var body struct {
 		ProviderModelRef
+		CompanyRevision           int64           `json:"company_revision"`
 		AllowProjectCustomization *bool           `json:"allow_project_customization"`
 		ResourceDelegation        json.RawMessage `json:"agent_resource_delegation"`
 		Customization             struct {
@@ -142,7 +143,7 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 			Resources json.RawMessage `json:"agent_resources"`
 		} `json:"customization"`
 	}
-	if decoder.Decode(&body) != nil || body.AllowProjectCustomization == nil {
+	if decoder.Decode(&body) != nil || body.AllowProjectCustomization == nil || body.CompanyRevision < 0 {
 		return settings, invalid("Invalid assignment settings or missing allow_project_customization")
 	}
 	if body.ProviderModelRef != (ProviderModelRef{}) && !body.ProviderModelRef.valid() {

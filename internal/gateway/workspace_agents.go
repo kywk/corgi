@@ -16,9 +16,10 @@ type AgentCustomization struct {
 }
 
 type WorkspaceAgentAssignment struct {
-	ProjectID   string `json:"project_id"`
-	WorkspaceID string `json:"workspace_id"`
-	AgentID     string `json:"agent_id"`
+	grantEnabled bool
+	ProjectID    string `json:"project_id"`
+	WorkspaceID  string `json:"workspace_id"`
+	AgentID      string `json:"agent_id"`
 	ProviderModelRef
 	Revision                  int64                      `json:"revision"`
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
@@ -27,16 +28,17 @@ type WorkspaceAgentAssignment struct {
 	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
 }
 
-const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.provider_id,s.model_id,s.allow_project_customization,
+const workspaceAgentSelect = `SELECT grant_row.enabled,s.project_id,s.workspace_id,s.agent_id,s.provider_id,s.model_id,s.allow_project_customization,
 	s.domain_instructions,s.skills,s.agent_resources,s.agent_resource_delegation,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.workspace_id=s.workspace_id AND r.project_id=s.project_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
 	FROM gateway_project_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
+	JOIN gateway_agent_grants grant_row ON grant_row.workspace_id=s.workspace_id AND grant_row.agent_id=s.agent_id
 	WHERE s.project_id=$1 AND s.workspace_id=$2 AND a.deleted_at IS NULL`
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
 	var s WorkspaceAgentAssignment
-	dest := []any{&s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.ProviderID, &s.ModelID, &s.AllowProjectCustomization,
+	dest := []any{&s.grantEnabled, &s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.ProviderID, &s.ModelID, &s.AllowProjectCustomization,
 		&s.Customization.DomainInstructions, pq.Array(&s.Customization.Skills),
 		agentResourceColumn[agentresources.Customization]{&s.Customization.Resources},
 		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation}, &s.Revision}
@@ -274,17 +276,31 @@ func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
 	if err := op.requireAgentModel(s.WorkspaceID, s.Agent); err != nil {
 		return err
 	}
+	// Managed assignments derive their initial grant from the authorized
+	// provider. Never override a workspace's explicit suspension.
+	if _, err := op.exec(`INSERT INTO gateway_agent_grants (workspace_id,agent_id,enabled,revision,reason)
+		VALUES ($1,$2,true,1,'managed_provider') ON CONFLICT DO NOTHING`, s.WorkspaceID, s.AgentID); err != nil {
+		return err
+	}
+	var enabled bool
+	if err := op.row(`SELECT enabled FROM gateway_agent_grants WHERE workspace_id=$1 AND agent_id=$2 FOR SHARE`,
+		s.WorkspaceID, s.AgentID).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return errPolicy
+	}
 	_, err := op.exec(`INSERT INTO gateway_project_agents
 		(workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization,domain_instructions,
-		 skills,agent_resources,agent_resource_delegation)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (workspace_id,project_id,agent_id) DO UPDATE SET
-		provider_id=excluded.provider_id,model_id=excluded.model_id,
+		 skills,agent_resources,agent_resource_delegation,company_revision)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (workspace_id,project_id,agent_id) DO UPDATE SET
+		provider_id=excluded.provider_id,model_id=excluded.model_id,company_revision=excluded.company_revision,
 		allow_project_customization=excluded.allow_project_customization,domain_instructions=excluded.domain_instructions,
 		skills=excluded.skills,agent_resources=excluded.agent_resources,agent_resource_delegation=excluded.agent_resource_delegation`,
 		s.WorkspaceID, s.ProjectID, s.AgentID, s.ProviderID, s.ModelID,
 		s.AllowProjectCustomization, s.Customization.DomainInstructions, pq.Array(s.Customization.Skills),
 		agentResourceColumn[agentresources.Customization]{&s.Customization.Resources},
-		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation})
+		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation}, s.Agent.Revision)
 	return err
 }
 
@@ -368,7 +384,7 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 		return WorkspaceAgentAssignment{}, err
 	}
 	a := s.Agent
-	if !a.Enabled {
+	if !s.grantEnabled || !a.Enabled {
 		return WorkspaceAgentAssignment{}, errNotFound
 	}
 	if !a.allowedBy(p.Policy) {
@@ -441,7 +457,7 @@ func (op *operation) listCompanyAgents(p Project, workspaceID string) ([]Company
 	}
 	for _, s := range assignments {
 		a := s.Agent
-		if a.Enabled && a.allowedBy(p.Policy) && a.modelReady(models[s.ProviderModelRef]) {
+		if s.grantEnabled && a.Enabled && a.allowedBy(p.Policy) && a.modelReady(models[s.ProviderModelRef]) {
 			agents = append(agents, CompanyAgentSummary{ID: a.ID, Name: a.Name})
 		}
 	}

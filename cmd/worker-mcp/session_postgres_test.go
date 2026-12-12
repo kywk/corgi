@@ -200,14 +200,21 @@ func (g *liveGateway) submitTo(agent, key, model string) string {
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	_, err = g.db.Exec(`WITH catalog AS (
-		INSERT INTO gateway_company_agents (id, name, enabled, capability, provider_id, model_id, model_route,
+	// The catalog trigger must publish its revision before the assignment can pin it.
+	_, err = g.db.Exec(`INSERT INTO gateway_company_agents (id, name, enabled, capability, provider_id, model_id, model_route,
 			model_requests, tools, harness, skills, pricing_kind, price_amount_minor, price_currency)
-		VALUES ($6, $6, true, 'notes.summarize', $8, $9, 'external', 0, '{}', '', '{}', 'free', 0, '')
+		VALUES ($1, $1, true, 'notes.summarize', $2, $3, 'external', 0, '{}', '', '{}', 'free', 0, '')
+		ON CONFLICT DO NOTHING`, agent, liveProvider, model)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	_, err = g.db.Exec(`WITH grants AS (
+		INSERT INTO gateway_agent_grants (workspace_id, agent_id, enabled, revision, reason)
+		VALUES ($2, $6, true, 1, 'fixture')
 		ON CONFLICT DO NOTHING
 	), assigned AS (
-		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, provider_id, model_id, allow_project_customization)
-		VALUES ($2, $3, $6, $8, $9, false)
+		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, provider_id, model_id, allow_project_customization, company_revision)
+		VALUES ($2, $3, $6, $8, $9, false, 1)
 		ON CONFLICT DO NOTHING
 	), task AS (
 		INSERT INTO gateway_tasks (id, workspace_id, project_id, user_id, capability, tools,

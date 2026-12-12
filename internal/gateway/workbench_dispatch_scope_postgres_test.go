@@ -20,18 +20,24 @@ func seedConsumerKey(t *testing.T, db *sql.DB, scope Scope, lineage string) issu
 	}
 	if lineage == "" {
 		lineage = id
+		releaseExec(t, db, `INSERT INTO gateway_consumers (id,workspace_id,project_id,enabled,actions,targets)
+			VALUES ($1,$2,$3,true,'{discover,invoke,read,resume,cancel}','{*}')`, id, scope.WorkspaceID, scope.ProjectID)
 	}
 	releaseExec(t, db, `INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,expires_at,lineage_id,
-		environment,owner_actor_id,owning_team)
-		VALUES ($1,$2,$3,'fixture',$4,clock_timestamp(),clock_timestamp()+interval '1 day',$5,'non_prod','fixture-owner','fixture-team')`,
+		environment,owner_actor_id,owning_team,consumer_id,supersedes_key_id)
+		VALUES ($1,$2,$3,'fixture',$4,clock_timestamp(),clock_timestamp()+interval '1 day',$5,'non_prod','fixture-owner','fixture-team',$5,NULLIF($5,$1))`,
 		id, scope.WorkspaceID, scope.ProjectID, tokenHash(key), lineage)
 	return issuedKey{Key: ProjectKey{ID: id, LineageID: lineage}, Token: key}
 }
 
 func seedConsumerAgent(t *testing.T, db *sql.DB, scope Scope, agentID string) {
 	t.Helper()
-	releaseExec(t, db, `INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization)
-		SELECT $1,$2,a.id,a.provider_id,a.model_id,false FROM gateway_company_agents a WHERE a.id=$3`, scope.WorkspaceID, scope.ProjectID, agentID)
+	releaseExec(t, db, `INSERT INTO gateway_agent_grants (workspace_id,agent_id,enabled,revision,reason)
+		VALUES ($1,$2,true,1,'fixture') ON CONFLICT DO NOTHING`, scope.WorkspaceID, agentID)
+	releaseExec(t, db, `INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization,company_revision)
+		SELECT $1,$2,a.id,a.provider_id,a.model_id,false,max(r.revision)
+		FROM gateway_company_agents a JOIN gateway_release_revisions r ON r.catalog_agent_id=a.id
+		WHERE a.id=$3 GROUP BY a.id`, scope.WorkspaceID, scope.ProjectID, agentID)
 }
 
 func seedConsumerModel(t *testing.T, db *sql.DB, workspaceID string, ref ProviderModelRef) {
