@@ -170,7 +170,7 @@ func TestPostgresOperationsInbox(t *testing.T) {
 		t.Fatal(p)
 	}
 	limited := read("pw01-admin", "&limit=1")
-	releaseExec(t, db, `INSERT INTO gateway_admin_grant_revocations(actor_id,permission,workspace_id,project_id) VALUES ('pw01-admin','key.issue','ws-a','p')`)
+	f.revokeFixtureAction(db, "pw01-admin", workbenchKeyIssue, Scope{WorkspaceID: "ws-a", ProjectID: "p"})
 	f.releaseWant(400, "GET", path+"&limit=1&cursor="+limited.Next, "pw01-admin", nil)
 	if p := read("pw01-admin", "&kind=key"); len(p.Items) != 0 || len(p.Sources) != 1 || p.Sources[0].Total == nil || *p.Sources[0].Total != 0 {
 		t.Fatal(p)
