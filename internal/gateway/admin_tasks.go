@@ -187,7 +187,7 @@ const adminTargetType = `CASE WHEN pub.group_id IS NOT NULL THEN 'group'
 // A pending cancellation does not change the execution state. A missing final
 // receipt can be reconciled without rewriting the terminal task.
 const adminTaskReason = `CASE
-	WHEN (t.cancel_requested_at IS NOT NULL OR t.status='cancelling')
+	WHEN t.reason_code IN ('','cancelled') AND (t.cancel_requested_at IS NOT NULL OR t.status='cancelling')
 		AND t.status NOT IN ('succeeded','failed','cancelled','rejected') THEN 'cancel_pending'
 	WHEN ra.reconciliation_state='pending' AND ra.delivery_state='delivered'
 		AND t.status IN ('succeeded','failed','cancelled','rejected') AND ra.usage_count IS NULL THEN 'remote_usage_unknown'

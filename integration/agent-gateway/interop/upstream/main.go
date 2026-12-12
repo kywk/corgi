@@ -1,4 +1,6 @@
 // Standalone A2A HTTP+JSON echo agent for integration tests.
+//go:debug httpmuxgo121=0
+
 package main
 
 import (

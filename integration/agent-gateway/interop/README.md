@@ -44,7 +44,7 @@ export GOCACHE="$(mktemp -d /private/tmp/eg17b.XXXXXXXX)" GOPROXY=off
 CORGI_TEST_INTEROP=1 go test ./internal/gateway -run '^TestPostgresAgentGatewayInterop$' -count=1 -v
 ```
 
-測試建立隔離資料庫、暫存成果目錄與 HTTPS Gateway，將 httptest 憑證透過 `SSL_CERT_FILE` 和 `NODE_EXTRA_CA_CERTS` 交給子行程。它發布只有 managed-echo 的 echo 群組，以 Web API Key 和另一個 Agent 的兩種 RSA 簽署權杖執行一次 `./run.sh clients`。測試 worker 透過 claim 與 finish 回傳輸入文字，預期完成 15 筆。此案例涵蓋 Gateway 的驗簽與授權，外部 IdP 核發、Web OAuth 與遠端成員替換仍需另外驗證。
+測試建立隔離資料庫、暫存成果目錄與 HTTPS Gateway。Web 與 Agent 使用不同的 OAuth client，測試端以臨時 RSA 金鑰簽署兩個服務權杖及一個委派權杖。下游網址、權杖與程式固定，依序發布受管 Worker、Go 和 Python 遠端成員。每輪核對 15 筆實際派送、工具與別名，再驗證不相容輸出遭拒且發布版不變。各上游只接受各自的憑證。外部 IdP 核發與金鑰輪替需另驗。
 
 ## AT-25 上游與真實 runner
 
