@@ -1,0 +1,195 @@
+package gateway
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/modelmeter"
+)
+
+const interopDir = "../../integration/agent-gateway/interop"
+const interopIssuer = "https://idp.example"
+
+func TestPostgresAgentGatewayInterop(t *testing.T) {
+	if os.Getenv("CORGI_TEST_INTEROP") != "1" {
+		t.Skip("set CORGI_TEST_INTEROP=1 to run the three external clients")
+	}
+	if os.Getenv("GATEWAY_TEST_DATABASE_URL") == "" {
+		t.Fatal("interop requires GATEWAY_TEST_DATABASE_URL")
+	}
+	scope := Scope{WorkspaceID: "team", ProjectID: "work"}
+	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{scope}, "echo-worker")
+	server := httptest.NewUnstartedServer(nil)
+	defer server.Close()
+	f.config.PublicBaseURL = "https://" + server.Listener.Addr().String()
+	f.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir()}
+	// Allow for a cold go run before the first request.
+	f.config.LeaseTTL = 4 * time.Minute
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.config.OAuth = &OAuthConfig{Issuer: interopIssuer, Audience: "gateway", JWKS: json.RawMessage(`{"keys":[{"kid":"test","kty":"RSA","e":"AQAB","n":"` + base64.RawURLEncoding.EncodeToString(key.N.Bytes()) + `"}]}`)}
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+	})
+	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
+	f = f.withReleaseAdmin(admin)
+	server.Config.Handler = f.app.Handler()
+	server.StartTLS()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	policy := basicPolicy()
+	policy.Capabilities = []string{"echo"}
+	policy.ModelRequestBudget = 32
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
+	publishInteropEcho(t, f, scope)
+	web := f.key(scope.WorkspaceID, scope.ProjectID)
+	grant := consumerGrant{Enabled: true, Actions: []string{"discover", "invoke", "read"}, Targets: []string{"echo"}}
+	consumers := releaseProjectPath(scope) + "/consumers/"
+	f.want(200, "PUT", consumers+web.Key.LineageID, testAdmin, "", grant)
+	grant.Issuer, grant.ClientID = interopIssuer, "agent"
+	f.want(200, "PUT", consumers+"agent", testAdmin, "", grant)
+	worker := registerInteropWorker(t, f, scope)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "run.sh", "clients")
+	cmd.Dir = interopDir
+	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
+		"HTTP_URL="+server.URL+"/agents/echo/http", "CARD_URL="+server.URL+"/agents/echo/.well-known/agent-card.json", "MCP_URL="+server.URL+"/mcp",
+		"WEB_TOKEN="+web.Token, "SERVICE_TOKEN="+interopJWT(t, key, "agent", "client_credentials"), "DELEGATED_TOKEN="+interopJWT(t, key, "user", "authorization_code"))
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	tick := time.NewTicker(75 * time.Millisecond)
+	defer tick.Stop()
+	completed := 0
+	for i := 0; ; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("interop clients after %d completions: %v", completed, err)
+			}
+			if completed != 15 {
+				t.Fatalf("completed %d managed tasks, want 15", completed)
+			}
+			t.Logf("managed-echo completed %d tasks", completed)
+			return
+		case <-tick.C:
+			if worker(i) {
+				completed++
+			}
+		}
+	}
+}
+
+func interopJWT(t *testing.T, key *rsa.PrivateKey, sub, grant string) string {
+	t.Helper()
+	now := time.Now().Unix()
+	claims, err := json.Marshal(map[string]any{"iss": interopIssuer, "client_id": "agent", "sub": sub, "aud": "gateway", "grant_type": grant, "scope": "discover invoke read", "iat": now - 1, "exp": now + 300, "jti": sub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	input := encode([]byte(`{"kid":"test","typ":"at+jwt","alg":"RS256"}`)) + "." + encode(claims)
+	digest := sha256.Sum256([]byte(input))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input + "." + encode(sig)
+}
+
+func publishInteropEcho(t *testing.T, f fixture, scope Scope) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(interopDir, "contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c PublicationContract
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	db := f.releaseDB()
+	settings := aliasFixture(t, f, db, c)
+	// The fixture's local agent implements "work". Keep the shared echo contract intact.
+	agent := releaseFixtureAgent("managed-echo")
+	agent.Capability = c.capability()
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", agent)
+	seedConsumerAgent(t, db, scope, agent.ID)
+	settings.DirectAgentIDs = []string{}
+	settings.Agents = map[string]workbenchAgentPin{agent.ID: settings.Agents["local"]}
+	settings.Groups = map[string]workbenchGroup{"echo": {WorkbenchGroupRoute: WorkbenchGroupRoute{"ordered", []string{agent.ID}}}}
+	settings.Aliases = []publicationBinding{{WorkbenchTarget{"group", "echo"}, "echo", "echo", c}}
+	path := pw07PublicationPath(scope)
+	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "publish", settings)))
+	pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
+}
+
+func registerInteropWorker(t *testing.T, f fixture, s Scope) func(int) bool {
+	t.Helper()
+	const node = "echo-worker"
+	const path = "/nodes/" + node
+	project := NodeProject{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}
+	token := unpack[issuedKey](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
+		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect, "pool_id": "shared", "capacity": 1, "projects": []NodeProject{project},
+	})).Token
+	post := func(endpoint string, body any) wireResponse {
+		t.Helper()
+		res, err := f.exchange("POST", path+endpoint, token, "", body, func(r *http.Request) { r.Header.Set(modelmeter.AccountingHeader, "1") })
+		if err != nil || res.code != 200 && !(endpoint == "/claim" && res.code == 204) {
+			t.Fatalf("%s HTTP %d %s (%v)", endpoint, res.code, res.body, err)
+		}
+		return res
+	}
+	post("/register", map[string]any{
+		"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"echo"},
+		"ready_models":                []ProjectReadyModels{{NodeProject: project, ModelIDs: []string{"assist"}}},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
+	})
+	return func(i int) bool {
+		res := post("/claim", map[string]string{"request_id": fmt.Sprintf("echo-%d", i)})
+		if res.code == 204 {
+			return false
+		}
+		a := unpack[map[string]assignment](t, res)["assignment"]
+		if a.AssignmentWork == nil || a.AgentID != "managed-echo" || !a.OutputRequired {
+			t.Fatal("unexpected echo assignment")
+		}
+		if a.PolicyAgentResources != nil {
+			f.loadTaskResources(node, token, a)
+		}
+		var input struct{ Text string }
+		if err := json.Unmarshal(a.Input, &input); err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(map[string]string{"result": input.Text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		post("/attempts/"+a.AttemptID+"/finish", map[string]any{"lease_version": a.LeaseVersion, "reclaimed": true, "status": "succeeded", "output": string(out)})
+		return true
+	}
+}
