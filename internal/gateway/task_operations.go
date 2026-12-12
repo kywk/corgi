@@ -73,7 +73,7 @@ const (
 
 const taskOperationsColumns = `, d.task_id IS NOT NULL AS dispatched,
 	` + taskTargetType + ` AS target_type,` + taskTargetID + ` AS target_id,
-	` + taskEffectiveAgent + ` AS effective_agent_id,` + taskExecutionKind + ` AS execution_kind,d.publication_revision,
+	` + taskEffectiveAgent + ` AS effective_agent_id,` + taskExecutionKind + ` AS execution_kind,COALESCE(t.publication_revision,d.publication_revision) AS publication_revision,
 	COALESCE(wr.id,ws.run_id) AS workflow_run_id,ws.step AS workflow_step`
 
 const taskOperationsJoins = `

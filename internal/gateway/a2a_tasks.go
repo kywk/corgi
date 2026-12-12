@@ -146,7 +146,7 @@ func (g *Gateway) a2aCall(r *http.Request, call a2aRPCRequest) (any, error) {
 const a2aTaskContext = `COALESCE(t.a2a_context_id,t.id)`
 
 const a2aScopedTasks = ` FROM gateway_tasks t WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.user_id=$3
-	AND t.key_lineage_id=$4`
+	AND t.consumer_id IS NULL AND t.key_lineage_id=$4`
 
 const a2aTaskSelect = `SELECT t.id,` + a2aTaskContext + `,t.status,t.updated_at,t.result_ref` + a2aScopedTasks
 
@@ -198,6 +198,7 @@ type a2aTaskRecord struct {
 
 var a2aStates = map[string]string{
 	"queued": "TASK_STATE_SUBMITTED", "running": "TASK_STATE_WORKING", "cancelling": "TASK_STATE_WORKING",
+	"waiting_auth": "TASK_STATE_AUTH_REQUIRED", "rejected": "TASK_STATE_REJECTED",
 	"waiting_input": "TASK_STATE_INPUT_REQUIRED", "succeeded": "TASK_STATE_COMPLETED",
 	"failed": "TASK_STATE_FAILED", "cancelled": "TASK_STATE_CANCELED",
 }
@@ -261,7 +262,7 @@ func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTas
 			}
 			op.setTaskScope(t)
 			switch t.Status {
-			case "succeeded", "failed", "cancelled":
+			case "succeeded", "failed", "cancelled", "rejected":
 				return reply{}, errState
 			}
 			updated, err := op.cancel(t.Task)

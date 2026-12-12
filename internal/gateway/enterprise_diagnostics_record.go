@@ -45,7 +45,7 @@ func (op *operation) recordTaskEventDetails(id int64, e AuditEvent) error {
 		policy_version=COALESCE((wa.agent_snapshot->>'policy_version')::bigint,t.policy_version),
 		agent_revision=COALESCE((COALESCE(wa.agent_snapshot,t.agent_snapshot)->>'agent_revision')::bigint,0),
 		assignment_revision=COALESCE((COALESCE(wa.agent_snapshot,t.agent_snapshot)->>'assignment_revision')::bigint,0),
-		model_id=COALESCE(wa.agent_snapshot->>'model_id',t.model_id),
+		model_id=COALESCE(wa.agent_snapshot->>'model_id',t.model_id,''),
 		model_route=COALESCE(NULLIF(e.model_route,''),a.model_route,t.agent_snapshot->>'model_route',''),
 		model_version=COALESCE(a.model_version,0),
 		lease_version=COALESCE(a.lease_version,0),

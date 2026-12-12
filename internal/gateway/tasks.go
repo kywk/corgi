@@ -40,6 +40,7 @@ type AttemptLease struct {
 
 type taskState struct {
 	Task
+	managedQueued                 bool
 	keyID                         string
 	keyLineageID                  string
 	externalModels                []string
@@ -61,15 +62,19 @@ type taskState struct {
 	resourcePolicy                *agentresources.PolicySnapshot
 }
 
+// Managed external routes use an empty model ID. A NULL model has no worker route.
+const managedQueue = `t.status='queued' AND t.model_id IS NOT NULL
+	AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending`
+
 const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,t.result_ref,
-	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
+	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,COALESCE(t.model_id,''),t.model_requests,t.agent_snapshot,
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
 	EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
-	t.key_lineage_id
+	COALESCE(t.key_lineage_id,''),` + managedQueue + `
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
-	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
+	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.kind='managed'`
 
 func scanTask(row scanner) (taskState, error) {
 	var t taskState
@@ -81,7 +86,7 @@ func scanTask(row scanner) (taskState, error) {
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
 		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools),
-		&t.keyID, &t.workbench, &t.attemptModelVersion, &t.keyLineageID)
+		&t.keyID, &t.workbench, &t.attemptModelVersion, &t.keyLineageID, &t.managedQueued)
 	if err != nil {
 		return t, missing(err)
 	}
@@ -151,7 +156,7 @@ func (op *operation) taskSubmission(scope Scope, key string) (string, []byte, er
 	err := op.row(`SELECT id,request_hash
 		FROM gateway_tasks
 		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3
-			AND key_lineage_id=$4 AND idempotency_key=$5`,
+			AND consumer_id IS NULL AND key_lineage_id=$4 AND idempotency_key=$5`,
 		scope.WorkspaceID, scope.ProjectID, op.actor.UserID, op.actor.keyLineageID, key).Scan(&id, &hash)
 	return id, hash, err
 }
@@ -206,7 +211,7 @@ func (op *operation) ownedTask() (taskState, Project, error) {
 	if err != nil {
 		return taskState{}, Project{}, err
 	}
-	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.user_id=$4`,
+	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.user_id=$4 AND t.consumer_id IS NULL`,
 		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID))
 	if err != nil {
 		return t, Project{}, err
@@ -261,7 +266,7 @@ func (op *operation) cancel(t Task) (Task, error) {
 	switch t.Status {
 	case "running":
 		t.Status = "cancelling"
-	case "queued", "waiting_input":
+	case "queued", "waiting_input", "waiting_auth":
 		t.Status = "cancelled"
 	default:
 		return t, nil
@@ -378,7 +383,7 @@ const (
 )
 
 func (v *schedulingProject) taskView(op *operation, t taskState) (Task, error) {
-	if t.Status == "queued" {
+	if t.managedQueued {
 		decision, err := v.queueDecision(op, t)
 		if err != nil {
 			return Task{}, err
@@ -400,7 +405,7 @@ func (op *operation) projectOccupied(scope Scope) (int, error) {
 	var occupied int
 	err := op.row(`SELECT
 		(SELECT count(*) FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
-			WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL)
+			WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.kind='managed' AND a.reclaimed_at IS NULL)
 		+ (SELECT count(*) FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND status IN ('active','cancelling'))
 		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE workspace_id=$1 AND project_id=$2 AND status IN ('queued','running'))`,
 		scope.WorkspaceID, scope.ProjectID).Scan(&occupied)
@@ -475,8 +480,9 @@ func (op *operation) expire() error {
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		LEFT JOIN gateway_dispatch_attempts da ON da.attempt_id=a.id
 		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
-		WHERE t.status IN ('queued','running','waiting_input')
-			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
+		WHERE t.model_id IS NOT NULL AND (a.id IS NULL OR a.kind='managed')
+			AND (t.status IN ('queued','running','waiting_input','waiting_auth')
+				OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled'))
 	), changed AS (
 		UPDATE gateway_tasks t SET status=CASE WHEN t.status IN ('running','cancelling') THEN 'cancelling' ELSE 'cancelled' END,
 			reason_code=c.reason, result_ref='',

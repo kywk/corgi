@@ -125,8 +125,8 @@ func (op *operation) archiveProject(p Project) error {
 }
 
 func (op *operation) cancelKeylessProjectTasks(workspaceID, projectID string) error {
-	rows, err := op.rows(taskSelect+` WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_id IS NULL
-		AND t.status IN ('queued','running','waiting_input') ORDER BY t.id`, workspaceID, projectID)
+	rows, err := op.rows(taskSelect+` WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_id IS NULL AND t.consumer_id IS NULL
+		AND t.status IN ('queued','running','waiting_input','waiting_auth') ORDER BY t.id`, workspaceID, projectID)
 	if err != nil {
 		return err
 	}

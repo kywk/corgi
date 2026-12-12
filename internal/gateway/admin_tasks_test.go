@@ -20,6 +20,8 @@ func TestAdminTaskQuery(t *testing.T) {
 	}{
 		{query: "workspace_id=alpha&project_id=qa"},
 		{query: "limit=200&status=queued&q=%20CAPACITY%20", status: "queued", keyword: "capacity", limit: 200, matchQueueReason: true},
+		{query: "status=waiting_auth", status: "waiting_auth", limit: 50},
+		{query: "status=rejected", status: "rejected", limit: 50},
 		{query: "status=failed&q=CAPACITY", status: "failed", keyword: "capacity", limit: 50},
 		{query: "q=%EF%BB%BFWork%E2%80%83", keyword: "work", limit: 50},
 		{query: "q=%C4%B0", keyword: "i\u0307", limit: 50},

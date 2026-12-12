@@ -142,7 +142,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	}
 	opts.status = query.Get("status")
 	switch opts.status {
-	case "", "queued", "running", "waiting_input", "cancelling", "succeeded", "failed", "cancelled":
+	case "", "queued", "running", "waiting_input", "waiting_auth", "rejected", "cancelling", "succeeded", "failed", "cancelled":
 	default:
 		return opts, invalid("Invalid task status")
 	}
@@ -150,7 +150,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	opts.queuedReason = slices.Contains(adminQueueReasons, opts.reasonCode)
 	if !opts.queuedReason {
 		switch opts.reasonCode {
-		case "", "cancelled", "policy_revoked", "lease_expired", "execution_failed", "input_required":
+		case "", "cancelled", "policy_revoked", "lease_expired", "execution_failed", "input_required", "auth_required", "rejected":
 		default:
 			return opts, invalid("Invalid task reason_code")
 		}
@@ -177,8 +177,8 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 
 // Pull only the public Task fields and the data needed to explain a queued task.
 const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
-	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
-	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
+	t.policy_version,t.created_at,t.updated_at,t.reason_code,CASE WHEN a.kind='managed' THEN a.id END AS attempt_id,a.node_id,a.lease_version,a.expires_at,
+	COALESCE(t.model_id,''),` + managedQueue + `,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
@@ -204,7 +204,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
+		&t.ModelID, &t.managedQueued, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
 		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerProviderID, &worker.WorkerModel, &externalSnapshot,
 		&t.workbench, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)
@@ -253,7 +253,7 @@ func (views adminTaskViews) taskView(op *operation, t adminTaskRow) (adminTask, 
 	if !op.can(workbenchProjectWrite, scope) {
 		t.UserID = ""
 	}
-	if t.Status != "queued" {
+	if !t.managedQueued {
 		return adminTask{Task: t.Task, taskOperations: t.taskOperations}, nil
 	}
 	view := views[scope]
@@ -362,7 +362,7 @@ func (op *operation) adminTaskPageReply(page adminTaskPage) (reply, error) {
 	}
 	// Read only the authorized page. Aggregate the leases and the ledger
 	// separately because each lease can have multiple model route receipts.
-	rows, err := op.rows(`SELECT page.ordinal,da.provider_id,CASE WHEN a.id IS NOT NULL THEN `+attemptModelID+` END,
+	rows, err := op.rows(`SELECT page.ordinal,da.provider_id,CASE WHEN a.kind='managed' THEN `+attemptModelID+` END,
 		timing.duration_ms,token_usage.input_tokens,token_usage.output_tokens
 		FROM unnest($1::text[]) WITH ORDINALITY AS page(task_id,ordinal)
 		JOIN gateway_tasks t ON t.id=page.task_id
@@ -375,13 +375,13 @@ func (op *operation) adminTaskPageReply(page adminTaskPage) (reply, error) {
 				SELECT COALESCE(prior.reclaimed_at,CASE
 					WHEN prior.id=a.id AND t.status IN ('running','cancelling')
 					THEN least($2::timestamptz,prior.expires_at) END)-prior.claimed_at AS elapsed
-				FROM gateway_attempts prior WHERE prior.task_id=t.id
+				FROM gateway_attempts prior WHERE prior.task_id=t.id AND prior.kind='managed'
 			) attempts
 		) timing
 		CROSS JOIN LATERAL (
 			SELECT sum(l.input_tokens)::text AS input_tokens,sum(l.output_tokens)::text AS output_tokens
 			FROM gateway_attempts prior JOIN gateway_model_ledger l ON l.attempt_id=prior.id
-			WHERE prior.task_id=t.id AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id AND l.state<>'released'
+			WHERE prior.task_id=t.id AND prior.kind='managed' AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id AND l.state<>'released'
 		) token_usage`, pq.Array(taskIDs), op.now)
 	if err != nil {
 		return reply{}, err
@@ -406,7 +406,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
 	filtered := op.adminTaskSelect() + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
 		AND ($6='' OR t.workspace_id=$6)
-		AND ($7='' OR (t.status='queued' AND $8) OR (t.status<>'queued' AND t.reason_code=$7))
+		AND ($7='' OR (t.status='queued' AND $8) OR (NOT (` + managedQueue + `) AND t.reason_code=$7))
 		AND ($3='' OR ($4 AND t.status='queued')
 			OR strpos(lower(t.id COLLATE "C"), $3)>0
 			OR strpos(lower(t.capability COLLATE "C"), $3)>0
@@ -415,7 +415,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 			OR strpos(lower((` + taskTargetID + `) COLLATE "C"), $3)>0
 			OR strpos(lower((` + taskEffectiveAgent + `) COLLATE "C"), $3)>0
 			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
-			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
+			OR (NOT (` + managedQueue + `) AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
 	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID,
 		opts.reasonCode, opts.queuedReason}
 	var cursorFilter string

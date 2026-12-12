@@ -60,7 +60,7 @@ func (op *operation) checkModelBudget(a attemptState, workspaceID, projectID str
 	}
 	var activeUsage int64
 	if err := op.row(`SELECT COALESCE(sum(a.model_used),0) FROM gateway_attempts a
-		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL`,
+		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.kind='managed' AND a.reclaimed_at IS NULL`,
 		p.WorkspaceID, p.ID).Scan(&activeUsage); err != nil {
 		return err
 	}
