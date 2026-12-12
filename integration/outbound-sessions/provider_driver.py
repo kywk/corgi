@@ -255,10 +255,17 @@ class Scope:
                                                 "provider_id": self.name, "model_id": self.model, "model_requests": 500,
                                                 "tools": [], "pricing": {"kind": "free"}}, 201)
         _, assignment = admin("PUT", project + "/agents/" + self.agent, {"allow_project_customization": False}, 200)
+        contract = {"contract_id": "provider", "version": 1, "input_schema": {"type": "object"},
+                    "output_schema": {"type": "object"}, "semantics": {"capability": "work"},
+                    "capabilities": {"streaming": False, "multi_turn": False, "input_required": False, "cancel": True},
+                    "side_effects": "none", "idempotency": "required", "timeout_seconds": 3600,
+                    "retention": {"mode": "metadata_only"}}
         _, draft = admin("POST", project + "/publication/drafts", {
             "base_revision": 0, "change_reason_code": "provider_fixture",
-            "settings": {"direct_agent_ids": [self.agent], "groups": {}, "agents": {
-                self.agent: {"company_revision": assignment["agent"]["revision"], "assignment_revision": assignment["revision"]},
+            "settings": {"aliases": [{"target": {"type": "agent", "id": self.agent}, "alias": self.agent,
+                                       "tool_name": "provider", "contract": contract}],
+                         "direct_agent_ids": [self.agent], "groups": {}, "agents": {
+                self.agent: {"contract": contract, "company_revision": assignment["agent"]["revision"], "assignment_revision": assignment["revision"]},
             }},
         }, 201)
         draft_path = project + "/publication/drafts/" + draft["draft_id"]
@@ -268,6 +275,8 @@ class Scope:
         admin("POST", draft_path + "/publish", expected, 200)
         _, key = admin("POST", project + "/keys", {"name": "fixture", "environment": "non_prod",
                        "owner_actor_id": "fixture-author", "owning_team": "qa"}, 201)
+        admin("PUT", project + "/consumers/" + key["key"]["lineage_id"],
+              {"enabled": True, "actions": ["discover", "invoke", "read"], "targets": [self.agent]}, 200)
         _, node = admin("POST", "/admin/nodes", {"id": self.node, "name": self.node, "kind": "worker", "mode": "managed",
                                                  "pool_id": "default", "capacity": 1, "projects": [
                                                      {"workspace_id": self.team, "project_id": self.project}]}, 201)
@@ -285,10 +294,13 @@ class Scope:
         if status != 200:
             raise RuntimeError("open session 回 %s %s" % (status, code_of(opened)))
         self.node_session = opened["session_id"]
-        status_task, task = request("POST", GW[1] + "/v1/tasks", key["token"],
-                                    {"target": {"type": "agent", "id": self.agent}, "input": {"x": "synthetic-task", "y": 1},
-                                     "idempotency_key": "k-" + self.name}, headers={"X-Gateway-User-ID": "alice"})
-        if status_task != 202:
+        status_task, task = request("POST", GW[1] + "/agents/" + self.agent + "/http/message:send", key["token"],
+                                    {"message": {"messageId": "k-" + self.name, "role": "ROLE_USER",
+                                                 "parts": [{"data": {"x": "synthetic-task", "y": 1}}]},
+                                     "configuration": {"returnImmediately": True}},
+                                    headers={"A2A-Version": "1.0", "Content-Type": "application/a2a+json",
+                                             "Accept": "application/a2a+json"})
+        if status_task != 200 or not (task or {}).get("task", {}).get("id"):
             raise RuntimeError("submit 回 %s %s" % (status_task, code_of(task)))
         status_claim, claim = request("POST", base + "/claim", self.node_token, {"request_id": "claim-" + self.name})
         if status_claim != 200:

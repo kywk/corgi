@@ -51,39 +51,38 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	if stored != price || (j.attempt != "" && j.evidence.Price != price) {
 		return "remote_price_changed", nil
 	}
-	// No remote hard-budget reservation ledger exists in V11. Fail closed
-	// for paid routes until the governance layer can reserve their cost.
-	if price.Kind != "free" {
-		hard, err := op.hasHardCostBudget(w, p)
-		if err != nil {
-			return "", err
-		}
-		if hard {
-			return "remote_budget_unavailable", nil
-		}
-	}
 	project, err := op.project(w, p)
 	if err != nil {
 		return "", err
 	}
-	view := schedulingProject{project: project}
-	if j.attempt != "" {
-		// This continuation already owns one project and lineage slot.
-		occupied, err := op.projectOccupied(Scope{WorkspaceID: w, ProjectID: p})
-		if err != nil {
-			return "", err
-		}
-		occupied--
-		view.occupied = &occupied
-		if key.limit > 0 {
-			n, err := view.lineageOccupancy(op, key.lineageID)
-			if err != nil {
-				return "", err
-			}
-			view.lineageOccupied[key.lineageID] = n - 1
-		}
+	// Managed occupancy includes resource leases and sandboxes. Include
+	// other live remote attempts, excluding our own slot on continuation.
+	occupied, err := op.projectOccupied(Scope{WorkspaceID: w, ProjectID: p})
+	if err != nil {
+		return "", err
 	}
-	return view.taskBlocker(op, 0, key)
+	var remote int
+	var lineage int64
+	err = op.row(`SELECT count(*) FILTER (WHERE a.kind='remote'),
+ count(*) FILTER (WHERE t.key_lineage_id=$3)
+ FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL AND a.id<>$4`, w, p, key.lineageID, j.attempt).Scan(&remote, &lineage)
+	if err != nil {
+		return "", err
+	}
+	occupied += remote
+	view := schedulingProject{project: project, occupied: &occupied, lineageOccupied: map[string]int64{key.lineageID: lineage}}
+	if reason, err := view.taskBlocker(op, 0, key); err != nil || reason != "" {
+		return reason, err
+	}
+	switch err := j.reserveFee(op, w, p, price); err {
+	case errCostBudget:
+		return "remote_budget_exhausted", nil
+	case errCostRoute:
+		return "remote_budget_unavailable", nil
+	default:
+		return "", err
+	}
 }
 
 func (j *remoteJob) assign(op *operation) error {
@@ -102,7 +101,11 @@ func (j *remoteJob) assign(op *operation) error {
 	}
 	_, err = op.exec(`INSERT INTO gateway_remote_attempts(attempt_id,agent_id,remote_revision,dispatch_id)
  VALUES($1,$2,$3,$4)`, j.attempt, j.AgentID, j.Revision, j.DispatchID)
-	return err
+	if err != nil {
+		return err
+	}
+	return op.row(`UPDATE gateway_remote_costs SET attempt_id=$3
+ WHERE task_id=$1 AND agent_id=$2 AND state='reserved' AND attempt_id IS NULL RETURNING attempt_id`, j.task, j.AgentID, j.attempt).Scan(&j.attempt)
 }
 
 func (j remoteJob) deferCheck(op *operation, reason string) error {
@@ -111,32 +114,40 @@ func (j remoteJob) deferCheck(op *operation, reason string) error {
 }
 
 func (j remoteJob) stop(op *operation, status, reason string) error {
+	auditReason := reason
+	// Usage reconciliation is separate from the immutable business result.
+	if reason == "remote_usage_unknown" {
+		reason = ""
+	}
 	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,updated_at=$4,reconciliation_pending=false,
  queue_observed_at=NULL WHERE id=$1`, j.task, status, reason, op.now)
 	if err != nil {
 		return err
 	}
-	return j.audit(op, status, reason)
+	return j.audit(op, status, auditReason)
 }
 
 // The managed audit projection requires a non-NULL model. Remote tasks
 // have none, so retain the audit table's default for model_id.
 func (j remoteJob) audit(op *operation, outcome, reason string) error {
-	_, err := op.exec(`INSERT INTO gateway_audit(`+auditEventFields+`,reason_code)
- SELECT $2,'task.remote',$3,project_id,workspace_id,user_id,id,$4,'','',policy_version,$5,'',$6,$7
- FROM gateway_tasks WHERE id=$1`, j.task, op.now, outcome, j.attempt, j.DispatchID, j.AgentID, reason)
+	_, err := op.exec(`INSERT INTO gateway_audit(`+auditEventFields+`,reason_code,actor_kind,actor_id,credential_id,resource_id,revision,agent_revision)
+ SELECT $2,'task.remote',$3,project_id,workspace_id,user_id,id,$4,'','',policy_version,$5,'',$6,$7,'consumer',consumer_id,coalesce(key_id,''),publication_id,publication_revision,$8
+ FROM gateway_tasks WHERE id=$1`, j.task, op.now, outcome, j.attempt, j.DispatchID, j.AgentID, reason, j.Revision)
 	return err
 }
 
 func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepared) error {
 	var risk bool
-	err := op.row(`SELECT a.started_at IS NOT NULL OR a.side_effect_at IS NOT NULL OR a.continuation_at IS NOT NULL OR a.partial_delivery_at IS NOT NULL
+	var price AgentPricing
+	err := op.row(`SELECT a.started_at IS NOT NULL OR a.side_effect_at IS NOT NULL OR a.continuation_at IS NOT NULL OR a.partial_delivery_at IS NOT NULL,
+ CASE WHEN c.currency IS NULL THEN 'free' ELSE 'fixed' END,c.amount_minor,coalesce(c.currency,'')
  FROM gateway_tasks t JOIN gateway_attempts a ON a.id=t.attempt_id
  JOIN gateway_remote_attempts d ON d.attempt_id=a.id
+ JOIN gateway_remote_costs c ON c.attempt_id=d.attempt_id AND c.agent_id=d.agent_id AND c.state='reserved'
  WHERE t.id=$1 AND t.version=$2 AND t.attempt_id=$3 AND t.status=$4 AND t.agent_id=$5
  AND a.reclaimed_at IS NULL AND d.agent_id=t.agent_id AND d.remote_revision=$6 AND d.dispatch_id=$7
  AND coalesce(d.remote_task_id,'')=$8 AND coalesce(d.remote_context_id,'')=$9
- FOR UPDATE OF t,a,d`, j.task, j.version, j.attempt, j.status, j.AgentID, j.Revision, j.DispatchID, j.RemoteTaskID, j.RemoteContextID).Scan(&risk)
+ FOR UPDATE OF t,a,d`, j.task, j.version, j.attempt, j.status, j.AgentID, j.Revision, j.DispatchID, j.RemoteTaskID, j.RemoteContextID).Scan(&risk, &price.Kind, &price.AmountMinor, &price.Currency)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -146,7 +157,7 @@ func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepare
 	j.unsafe = j.unsafe || risk
 	// Negative delivery of a control operation says nothing about the
 	// original task. Only an explicit upstream terminal status can end it.
-	if r.Delivery != "delivered" && (j.cancel || j.evidence.Sequence > 1 || j.RemoteTaskID != "") {
+	if r.Delivery != "delivered" && (j.unsafe || j.cancel || j.evidence.Sequence > 1 || j.RemoteTaskID != "") {
 		r.Delivery = "unknown"
 		r.Status = ""
 	}
@@ -156,6 +167,13 @@ func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepare
 		j.evidence.Waiting = r.Status
 	}
 	terminal := !pending && !waiting && r.Status != "running"
+	// A partial/in-flight count cannot prove the final usage.
+	if r.Usage != nil && *r.Usage > 0 {
+		r.Started = true
+	}
+	if !terminal || r.Delivery != "delivered" {
+		r.Usage = nil
+	}
 	raw, _ := json.Marshal(j.evidence)
 	_, err = op.exec(`UPDATE gateway_remote_attempts SET delivery_state=$2,delivery_evidence=$3,
  remote_task_id=coalesce(remote_task_id,nullif($4,'')),remote_context_id=coalesce(remote_context_id,nullif($5,'')),
@@ -176,6 +194,9 @@ func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepare
 		return err
 	}
 	if j.canSwitch(r) {
+		if _, err = op.exec("UPDATE gateway_remote_costs SET state='released' WHERE attempt_id=$1 AND state='reserved'", j.attempt); err != nil {
+			return err
+		}
 		switched, err := j.reselect(op)
 		if err != nil || switched {
 			return err
@@ -189,13 +210,15 @@ func (j remoteJob) apply(op *operation, r RemoteReport, output *artifact.Prepare
 			if _, err = op.exec("UPDATE gateway_tasks SET result_ref=$2 WHERE id=$1", j.task, j.attempt); err != nil {
 				return err
 			}
-			if err = op.chargeTask(taskState{Task: Task{ID: j.task}, AgentSnapshot: &CompanyAgentSnapshot{Pricing: j.evidence.Price}}); err != nil {
+			if err = op.chargeTask(taskState{Task: Task{ID: j.task}, AgentSnapshot: &CompanyAgentSnapshot{Pricing: price}}); err != nil {
 				return err
 			}
 		}
 		reason := ""
 		if r.Delivery != "delivered" {
 			reason = r.Delivery
+		} else if r.Usage == nil {
+			reason = "remote_usage_unknown"
 		}
 		return j.stop(op, r.Status, reason)
 	}

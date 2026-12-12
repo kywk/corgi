@@ -54,3 +54,7 @@
 設定具 CREATEDB 的測試資料庫與 Flyway 後執行 `go test ./internal/gateway -run '^Test(RemoteDestinationBinding|PostgresRemoteAgentAT06|PostgresCompanyAgentManagement)$' -v`。確認不需模型或 Worker，模擬 503、恢復、streaming 與 outputSchema 改變，驗證自核、過期覆核、跨 Workspace、撤權及固定版號。
 
 此處的 approve 只覆核探索候選。業務契約預檢、發布與派送須另外檢查指定版本、當前授權及健康狀態，交付前依發布版 Schema 驗證結果。單靠最新核准指標無法證明舊發布版仍相容。週期排程、Connector 實機連線與不相容結果攔截由整合驗收涵蓋。
+
+## 遠端費用與對帳
+
+`GET /v1/admin/costs?source=remote` 依可見範圍列出預留及結算，remote 欄位包含價格、用量、來源與對帳狀態。未知用量維持 null。具預算寫入權限者確認外部收據後可送 `POST P/remote-cost-reconciliations`，例如 `{"attempt_id":"attempt-example","dispatch_id":"dispatch-example","usage_count":"12"}`。同值重送不重複計費，衝突數值拒絕。尚未確認是否送達的任務不以補登用量解除。

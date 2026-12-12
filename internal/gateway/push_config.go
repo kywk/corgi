@@ -41,6 +41,9 @@ func (op *operation) pushAvailable(alias string) (bool, error) {
 			return false, err
 		}
 		if validPushURL(raw) {
+			if route, _ := op.gateway.connectors.pushRoute(raw); route != "" && !op.gateway.connectors.Ready(op.ctx, route) {
+				continue
+			}
 			return true, nil
 		}
 	}

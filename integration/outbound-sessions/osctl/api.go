@@ -18,9 +18,9 @@ import (
 type object = map[string]any
 
 type api struct {
-	base, token, user string
-	reviewer          bool
-	hc                *http.Client
+	base, token string
+	reviewer    bool
+	hc          *http.Client
 }
 
 func newHTTPClient(timeout time.Duration, keepAlive bool) *http.Client {
@@ -57,8 +57,10 @@ func (a api) do(ctx context.Context, method, path string, in any) (int, []byte, 
 	if a.reviewer {
 		r.Header.Set("X-Integration-Actor", "fixture-reviewer")
 	}
-	if a.user != "" {
-		r.Header.Set("X-Gateway-User-ID", a.user)
+	if strings.HasPrefix(path, "/agents/") {
+		r.Header.Set("A2A-Version", "1.0")
+		r.Header.Set("Content-Type", "application/a2a+json")
+		r.Header.Set("Accept", "application/a2a+json")
 	}
 	resp, err := a.hc.Do(r)
 	if err != nil {
@@ -90,7 +92,6 @@ func (e skipError) Error() string { return e.reason }
 const (
 	capability = "notes.summarize"
 	modelID    = "assistant"
-	testUser   = "os12-user"
 )
 
 // fixture 為一次測試用的 Project／Workspace／Agent／資源池與消費端金鑰。
@@ -166,11 +167,18 @@ func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixtu
 			ID      string `json:"draft_id"`
 			Version int64  `json:"draft_version"`
 		}
+		contract := object{"contract_id": "session", "version": 1, "input_schema": object{"type": "object"}, "output_schema": object{"type": "object"},
+			"semantics": object{"capability": capability}, "capabilities": object{"streaming": false, "multi_turn": false, "input_required": false, "cancel": true},
+			"side_effects": "none", "idempotency": "required", "timeout_seconds": 300, "retention": object{"mode": "metadata_only"}}
 		if err := send(admin, "POST", listing+"/drafts", object{
 			"base_revision": 0, "change_reason_code": "session_fixture",
-			"settings": object{"direct_agent_ids": []string{f.agent}, "groups": object{}, "agents": object{
-				f.agent: object{"company_revision": assignment.Agent.Revision, "assignment_revision": assignment.Revision},
-			}},
+			"settings": object{
+				"aliases":          []object{{"target": object{"type": "agent", "id": f.agent}, "alias": f.agent, "tool_name": "session", "contract": contract}},
+				"direct_agent_ids": []string{f.agent}, "groups": object{},
+				"agents": object{
+					f.agent: object{"contract": contract, "company_revision": assignment.Agent.Revision, "assignment_revision": assignment.Revision},
+				},
+			},
 		}, 201, &draft); err != nil {
 			return nil, err
 		}
@@ -188,12 +196,20 @@ func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixtu
 			}
 		}
 	}
-	var key struct{ Token string }
+	var key struct {
+		Token string
+		Key   struct {
+			Lineage string `json:"lineage_id"`
+		}
+	}
 	if err := send(admin, "POST", project+"/keys", object{"name": "os12", "environment": "non_prod",
 		"owner_actor_id": "fixture-author", "owning_team": "qa"}, 201, &key); err != nil {
 		return nil, err
 	}
-	f.consumer = api{base: admin.base, token: key.Token, user: testUser, hc: admin.hc}
+	if err := send(admin, "PUT", project+"/consumers/"+key.Key.Lineage, object{"enabled": true, "actions": []string{"discover", "invoke", "read", "cancel"}, "targets": []string{f.agent}}, 200, nil); err != nil {
+		return nil, err
+	}
+	f.consumer = api{base: admin.base, token: key.Token, hc: admin.hc}
 	return f, nil
 }
 
@@ -225,24 +241,33 @@ func (f *fixture) issueNode(ctx context.Context, id string) (string, error) {
 
 func (f *fixture) submit(ctx context.Context, consumer api) (string, error) {
 	key := fmt.Sprintf("os12-%d-%d", time.Now().UnixNano(), f.seq.Add(1))
-	status, body, err := consumer.do(ctx, "POST", "/v1/tasks", object{
-		"target": object{"type": "agent", "id": f.agent}, "input": object{"case": key}, "idempotency_key": key,
+	status, body, err := consumer.do(ctx, "POST", "/agents/"+f.agent+"/http/message:send", object{
+		"message": object{"messageId": key, "role": "ROLE_USER", "parts": []object{{"data": object{"case": key}}}}, "configuration": object{"returnImmediately": true},
 	})
 	if err != nil {
 		return "", err
 	}
-	if status != 202 {
+	if status != 200 {
 		return "", fmt.Errorf("送件失敗：HTTP %d %s", status, errCode(body))
 	}
 	var out struct {
-		TaskID string `json:"task_id"`
+		Task struct{ ID string }
 	}
-	_ = json.Unmarshal(body, &out)
-	return out.TaskID, nil
+	if json.Unmarshal(body, &out) != nil || out.Task.ID == "" {
+		return "", fmt.Errorf("A2A 未回傳 task.id")
+	}
+	return out.Task.ID, nil
 }
 
-func (f *fixture) cancel(ctx context.Context, consumer api, id string) {
-	_, _, _ = consumer.do(ctx, "POST", "/v1/tasks/"+id+"/cancel", object{})
+func (f *fixture) cancel(ctx context.Context, consumer api, id string) error {
+	status, body, err := consumer.do(ctx, "POST", "/agents/"+f.agent+"/http/tasks/"+id+":cancel", object{})
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return fmt.Errorf("取消失敗：HTTP %d %s", status, errCode(body))
+	}
+	return nil
 }
 
 func trimURL(s string) string { return strings.TrimRight(s, "/") }

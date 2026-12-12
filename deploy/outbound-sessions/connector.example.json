@@ -1,0 +1,12 @@
+{
+  "gateway": "https://gateway.example.invalid",
+  "route": "east",
+  "token_env": "CONNECTOR_TOKEN",
+  "targets": {
+    "card": {"kind": "card", "url": "https://agent.example.invalid/card", "token_env": "AGENT_TOKEN"},
+    "http": {"kind": "rest", "url": "https://agent.example.invalid/http", "token_env": "AGENT_TOKEN"},
+    "rpc": {"kind": "rpc", "url": "https://agent.example.invalid/rpc", "token_env": "AGENT_TOKEN"},
+    "updates": {"kind": "push", "url": "https://app.example.invalid/events", "token_env": "PUSH_TOKEN"},
+    "tools": {"kind": "mcp", "url": "https://tools.example.invalid/mcp", "tools": ["lookup"], "token_env": "MCP_TOKEN"}
+  }
+}

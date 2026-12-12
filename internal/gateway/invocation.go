@@ -177,7 +177,9 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 		return "", err
 	}
 	op.event.AgentID, op.event.PolicyVersion = snapshot.AgentID, p.PolicyVersion
-	if !remote {
+	if remote {
+		return id, op.reserveRemoteTask(id)
+	} else {
 		if _, err = op.exec(`INSERT INTO gateway_task_model_bindings(task_id,provider_id,model_id) VALUES($1,$2,$3)`, id, snapshot.ProviderID, snapshot.ModelID); err != nil {
 			return "", err
 		}

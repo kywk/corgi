@@ -33,6 +33,7 @@ type Identity struct {
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
+	Connectors    *Connectors
 	PublicBaseURL string
 	Artifacts     *ArtifactConfig
 	RemoteConfig  RemoteConfig
@@ -76,11 +77,13 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
-	publicBase     string
-	artifacts      *artifact.Store
-	closeArtifacts func() error
-	remoteConfig   RemoteConfig
-	oauth          *consumerOAuth
+	connectors       *Connectors
+	connectorHandler http.Handler
+	publicBase       string
+	artifacts        *artifact.Store
+	closeArtifacts   func() error
+	remoteConfig     RemoteConfig
+	oauth            *consumerOAuth
 	// sessionExpireAt is the last unix-nano time a session request ran the
 	// lease expiry pass; see sessionExpireDue.
 	sessionExpireAt  atomic.Int64
@@ -249,6 +252,17 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		db.Close()
 		return nil, fmt.Errorf("initialize artifacts: %w", err)
 	}
+	if cfg.Connectors != nil {
+		g.connectors = cfg.Connectors
+		g.connectorHandler, err = g.connectors.Start(ctx, g)
+		if err != nil {
+			if g.closeArtifacts != nil {
+				g.closeArtifacts()
+			}
+			db.Close()
+			return nil, err
+		}
+	}
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
 	g.stop, g.runCtx = stop, runCtx
@@ -269,12 +283,20 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	return g, nil
 }
 
-func (g *Gateway) Handler() http.Handler { return g }
+func (g *Gateway) Handler() http.Handler {
+	if g.connectorHandler != nil {
+		return g.connectorHandler
+	}
+	return g
+}
 
 // AdminBasePath is the configured external prefix without a trailing slash.
 func (g *Gateway) AdminBasePath() string { return g.adminBasePath }
 
 func (g *Gateway) Close() error {
+	if g.connectors != nil {
+		g.connectors.Stop()
+	}
 	g.sessions.Close()
 	g.stop()
 	g.background.Wait()

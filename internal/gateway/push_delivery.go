@@ -55,6 +55,14 @@ func (g *Gateway) deliverPushWith(ctx context.Context, client *http.Client) (boo
 		return op.authorizePush(s, e, &target)
 	}}
 	return store.DeliverOne(ctx, func(ctx context.Context, s event.Subscription, e event.Event) error {
+		if route, id := g.connectors.pushRoute(target.url); route != "" {
+			remote, err := g.connectors.Client(route, id)
+			if err != nil {
+				return err
+			}
+			remote.Timeout = 10 * time.Second
+			client = remote
+		}
 		return target.send(ctx, client, s, e)
 	})
 }

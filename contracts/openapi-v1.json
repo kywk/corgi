@@ -15315,6 +15315,71 @@
         }
       }
     },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/remote-cost-reconciliations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "post": {
+        "operationId": "reconcileRemoteUsage",
+        "summary": "補登待對帳遠端用量",
+        "security": [
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "attempt_id": {
+                    "type": "string"
+                  },
+                  "dispatch_id": {
+                    "type": "string"
+                  },
+                  "usage_count": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  }
+                },
+                "required": [
+                  "attempt_id",
+                  "dispatch_id",
+                  "usage_count"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已確認遠端用量",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reconciliation_state": {
+                      "const": "resolved"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys": {
       "parameters": [
         {
@@ -30983,7 +31048,8 @@
         "enum": [
           "task_fee",
           "managed_model",
-          "external"
+          "external",
+          "remote"
         ]
       },
       "CostAtBasis": {
@@ -31405,6 +31471,45 @@
                 "type": "null"
               }
             ]
+          },
+          "consumer_id": {
+            "type": "string"
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "publication_id": {
+            "type": "string"
+          },
+          "publication_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remote": {
+            "type": "object",
+            "properties": {
+              "price_minor": {
+                "type": "string"
+              },
+              "usage_count": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "usage_source": {
+                "type": "string"
+              },
+              "reconciliation_state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "price_minor",
+              "usage_count",
+              "usage_source",
+              "reconciliation_state"
+            ]
           }
         }
       },
@@ -31505,6 +31610,10 @@
               }
             ],
             "description": "只在 group_by=key_lineage 時提供。"
+          },
+          "pending_remote_attempts": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -31887,6 +31996,14 @@
             "format": "int64",
             "minimum": 0,
             "description": "目前排隊最久的當次等待時間，無排隊時回 null。"
+          },
+          "waiting_auth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

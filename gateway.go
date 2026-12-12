@@ -3,11 +3,16 @@ package gateway
 
 import (
 	"context"
+	"github.com/whippet/corgi/internal/connector/session"
 
 	core "github.com/whippet/corgi/internal/gateway"
 )
 
 type (
+	Connectors                      = core.Connectors
+	ConnectorConfig                 = core.ConnectorConfig
+	ConnectorTarget                 = session.Endpoint
+	ConnectorTargets                = session.Targets
 	ArtifactConfig                  = core.ArtifactConfig
 	Gateway                         = core.Gateway
 	Config                          = core.Config
@@ -75,4 +80,8 @@ func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway
 // OpenWithMetrics enables metrics alongside enterprise admin authentication.
 func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
 	return core.OpenWithMetrics(ctx, cfg, admin)
+}
+
+func NewConnectors(cfg map[string]ConnectorConfig) (*Connectors, error) {
+	return core.NewConnectors(cfg)
 }

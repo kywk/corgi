@@ -43,7 +43,11 @@ func run() error {
 	if bucket != "" {
 		storage = &gateway.ArtifactConfig{Backend: "s3", Bucket: bucket, Region: os.Getenv("AWS_REGION"), Endpoint: os.Getenv("GATEWAY_ARTIFACT_ENDPOINT")}
 	}
-	remote, err := remoteTargets(os.Getenv("GATEWAY_REMOTE_TARGETS"))
+	routes, err := connectorRoutes(os.Getenv("GATEWAY_CONNECTORS"))
+	if err != nil {
+		return err
+	}
+	remote, err := remoteTargets(os.Getenv("GATEWAY_REMOTE_TARGETS"), routes)
 	if err != nil {
 		return err
 	}
@@ -97,7 +101,7 @@ func run() error {
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
 		PublicBaseURL: os.Getenv("GATEWAY_PUBLIC_BASE_URL"), Artifacts: storage,
-		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), OAuth: oauth, RemoteConfig: remote,
+		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), OAuth: oauth, RemoteConfig: remote, Connectors: routes,
 		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
 	if err != nil {

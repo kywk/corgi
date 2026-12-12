@@ -58,3 +58,16 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 - 領件、提交使用既有 `/claim`、`/finish` 端點；Assignment 欄位名稱依 [HTTP v1](../../contracts/http-v1.md#節點與租約)。
 - 通知延遲以送件回應後起算；`wake_reason` 與 `work_available` 依契約解析。
 - 受管測試節點在 `register` 宣告任務能力、就緒模型及資源格式。Gateway 通知範圍、能力及路由相符且可派工的節點。
+
+## EG13 隔離網段驗收（AT-19）
+
+先依 [Connector 部署](../../deploy/outbound-sessions/connector.md) 完成宿主接線。節點驗收的 Go 與 Python 送件端都以 Project Key 的服務身分呼叫發布別名，測試資料需包含正式發布契約、別名與該消費端的動作授權。宿主需掛載 A2A HTTP+JSON 入口。
+
+```sh
+go test ./internal/connector/session -run '^TestConnectorProtocols$'
+go test -v ./internal/gateway -run '^TestPostgresConnectorAT19$' -count=1
+```
+
+第二項需設定隔離的 GATEWAY_TEST_DATABASE_URL。驗證兩個 Gateway 共用 Flyway 資料庫，僅 Connector 的測試傳輸能到達上游。替換、逾期、撤權後，舊連線不得領取或完成工作。測試略過不算通過。
+
+實機另需封鎖 Gateway 對隔離網段的主動連線，確認名片同步、HTTP+JSON／JSON-RPC 派送與取消、核准推播、MCP 工具呼叫均由 Connector 送出。中斷已領取操作後重連，核對上游沒有重送，原任務透過查詢對帳。撤權後確認推播能力停止宣告且無直連。只記錄狀態、請求次數與驗收結論。
