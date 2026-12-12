@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -23,6 +24,7 @@ type AgentPricing struct {
 }
 
 type CompanyAgent struct {
+	Kind               string          `json:"kind,omitempty"`
 	ID                 string          `json:"id"`
 	Revision           int64           `json:"revision,omitempty"`
 	LifecycleSupported bool            `json:"lifecycle_supported,omitempty"`
@@ -253,15 +255,15 @@ func (a *CompanyAgent) normalize() error {
 	return err
 }
 
-const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.provider_id,a.model_id,a.model_route,a.model_requests,
-	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,
+const companyAgentFields = `a.id,a.name,a.enabled,a.capability,COALESCE(a.provider_id,''),COALESCE(a.model_id,''),COALESCE(a.model_route,''),COALESCE(a.model_requests,0),
+	a.tools,COALESCE(a.harness,''),a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
-		WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id=a.id),0)`
+		WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id=a.id),0),a.kind`
 
 func (a *CompanyAgent) scanFields() []any {
 	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ProviderID, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
 		pq.Array(&a.Tools), &a.Harness, pq.Array(&a.Skills), &a.Pricing.Kind, &a.Pricing.AmountMinor, &a.Pricing.Currency,
-		agentResourceColumn[agentresources.Catalog]{&a.Resources}, &a.Revision}
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}, &a.Revision, &a.Kind}
 }
 
 func (a CompanyAgent) values() []any {
@@ -325,15 +327,38 @@ func listCompanyAgentCatalog(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	agents, err := collect(rows, scanCompanyAgent)
-	return respond(http.StatusOK, map[string][]CompanyAgent{"agents": agents}), err
+	items := make([]any, 0, len(agents))
+	for _, a := range agents {
+		items = append(items, catalogView(a))
+	}
+	return respond(http.StatusOK, map[string]any{"agents": items}), err
 }
 
 func createCompanyAgent(op *operation) (reply, error) {
 	if err := op.authorize(op.gate, Scope{}); err != nil {
 		return reply{}, err
 	}
+	var raw json.RawMessage
+	if err := decode(op.request, &raw, false); err != nil {
+		return reply{}, err
+	}
+	var header struct {
+		Kind string `json:"kind"`
+	}
+	if json.Unmarshal(raw, &header) != nil {
+		return reply{}, invalid("Invalid kind")
+	}
+	op.request.Body = io.NopCloser(bytes.NewReader(raw))
+	switch header.Kind {
+	case "remote":
+		return createRemoteAgent(op)
+	case "", "managed":
+	default:
+		return reply{}, invalid("Invalid kind")
+	}
 	var body struct {
-		ID string `json:"id"`
+		Kind string `json:"kind"`
+		ID   string `json:"id"`
 		companyAgentConfig
 		Enabled   *bool           `json:"enabled"`
 		Resources json.RawMessage `json:"agent_resources"`
@@ -364,7 +389,8 @@ func createCompanyAgent(op *operation) (reply, error) {
 	if err := op.insertCompanyAgent(a); err != nil {
 		return reply{}, err
 	}
-	return respond(http.StatusCreated, a), nil
+	a, err = op.companyAgent(a.ID)
+	return respond(http.StatusCreated, a), err
 }
 
 func (op *operation) insertCompanyAgent(a CompanyAgent) error {
@@ -389,6 +415,9 @@ func getCompanyAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if a.Kind == "remote" {
+		return op.remoteDetail(a, http.StatusOK)
+	}
 	a.LifecycleSupported = true
 	if op.canReadAgentLifecycle() {
 		revision, err := op.latestReleaseRevision(ReleaseTarget{AgentID: a.ID})
@@ -407,6 +436,9 @@ func updateCompanyAgent(op *operation) (reply, error) {
 	}
 	if err := op.requireDirectReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
 		return reply{}, err
+	}
+	if a.Kind == "remote" {
+		return updateRemoteEnabled(op, a)
 	}
 	before := a
 	body := struct {
