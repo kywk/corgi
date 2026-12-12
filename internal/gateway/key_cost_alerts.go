@@ -70,13 +70,3 @@ func deleteKeyCostAlert(op *operation) (reply, error) {
 		key.WorkspaceID, key.ProjectID, key.LineageID, currency)
 	return respond(http.StatusNoContent, nil), err
 }
-
-func putCostBudgetWithEvents(op *operation) (reply, error) {
-	out, err := putCostBudget(op)
-	if err != nil {
-		return out, err
-	}
-	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$4,$4)`,
-		op.request.PathValue("workspace_id"), op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
-	return out, err
-}

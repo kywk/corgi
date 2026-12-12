@@ -28,7 +28,7 @@ def css(locator, *names):
 
 def seed_budget(context, base, sql):
     call(context, base, "PUT", f"/admin/workspaces/qa/projects/{PROJECT}/cost-budgets/USD", {
-        "period": "day", "mode": "shadow", "warning_micros": "100", "limit_micros": "1000",
+        "expected_version": 0, "period": "day", "mode": "shadow", "warning_micros": "100", "limit_micros": "1000",
     })
     sql("""
         INSERT INTO gateway_model_calls (attempt_id, request_id, request_hash, status)

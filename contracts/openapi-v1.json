@@ -14177,7 +14177,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProjectCostBudget"
+                "$ref": "#/components/schemas/ProjectCostBudgetWrite"
               }
             }
           }
@@ -14215,6 +14215,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
           }
         }
       }
@@ -21620,6 +21623,202 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/rudy/actions/previews": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "post": {
+        "operationId": "previewRudyAction",
+        "tags": [
+          "Rudy"
+        ],
+        "summary": "預覽側欄操作",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudyActionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "201": {
+            "description": "預覽側欄操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyActionPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態、證據或冪等鍵衝突"
+          }
+        }
+      }
+    },
+    "/v1/admin/rudy/actions/previews/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRudyAction",
+        "tags": [
+          "Rudy"
+        ],
+        "summary": "查回本人預覽與收據",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "查回本人預覽與收據",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyActionPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態、證據或冪等鍵衝突"
+          }
+        }
+      }
+    },
+    "/v1/admin/rudy/actions/previews/{id}/apply": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "applyRudyAction",
+        "tags": [
+          "Rudy"
+        ],
+        "summary": "確認側欄操作",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirmed",
+                  "request_id"
+                ],
+                "properties": {
+                  "confirmed": {
+                    "const": true
+                  },
+                  "request_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "確認側欄操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyActionPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態、證據或冪等鍵衝突"
           }
         }
       }
@@ -30793,7 +30992,8 @@
           "period",
           "mode",
           "warning_micros",
-          "limit_micros"
+          "limit_micros",
+          "version"
         ],
         "properties": {
           "period": {
@@ -30815,6 +31015,10 @@
           },
           "limit_micros": {
             "$ref": "#/components/schemas/CostUnsigned"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -31229,15 +31433,20 @@
           "mode",
           "warning_micros",
           "limit_micros",
+          "workspace_id",
           "project_id",
           "currency",
           "period_start",
           "period_end",
           "estimated_cost_micros",
           "held_micros",
-          "status"
+          "status",
+          "version"
         ],
         "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "period": {
             "type": "string",
             "enum": [
@@ -31284,6 +31493,10 @@
               "shadow_limit_reached",
               "hard_limit_reached"
             ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -45796,6 +46009,212 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512
+          }
+        }
+      },
+      "ProjectCostBudgetWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_version",
+          "period",
+          "mode",
+          "warning_micros",
+          "limit_micros"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "hard"
+            ]
+          },
+          "warning_micros": {
+            "$ref": "#/components/schemas/CostUnsigned"
+          },
+          "limit_micros": {
+            "$ref": "#/components/schemas/CostUnsigned"
+          }
+        }
+      },
+      "RudyActionInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "workspace_id",
+              "project_id",
+              "name"
+            ],
+            "properties": {
+              "action": {
+                "const": "project.create"
+              },
+              "workspace_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "workspace_id",
+              "project_id",
+              "currency",
+              "expected_version",
+              "period",
+              "mode",
+              "warning_micros",
+              "limit_micros"
+            ],
+            "properties": {
+              "action": {
+                "const": "budget.update"
+              },
+              "workspace_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "currency": {
+                "$ref": "#/components/schemas/CostCurrency"
+              },
+              "expected_version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "period": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "month"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "shadow",
+                  "hard"
+                ]
+              },
+              "warning_micros": {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              "limit_micros": {
+                "$ref": "#/components/schemas/CostUnsigned"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "expected_version",
+              "routes"
+            ],
+            "properties": {
+              "action": {
+                "const": "rudy.chat.reorder"
+              },
+              "expected_version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "routes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RudyChatRoute"
+                },
+                "minItems": 2,
+                "maxItems": 3,
+                "uniqueItems": true
+              }
+            }
+          }
+        ]
+      },
+      "RudyActionPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "target",
+          "before",
+          "after",
+          "impact",
+          "approval_required",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "status": {
+            "enum": [
+              "preview",
+              "expired",
+              "applied"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectCostBudget"
+              },
+              {
+                "$ref": "#/components/schemas/RudyChatRouting"
+              }
+            ]
+          },
+          "after": {
+            "$ref": "#/components/schemas/RudyActionInput"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "approval_required": {
+            "const": false
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "result_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audit_ref": {
+            "$ref": "#/components/schemas/Identifier"
           }
         }
       }

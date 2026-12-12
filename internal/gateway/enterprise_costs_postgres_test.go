@@ -116,8 +116,14 @@ func ea5Price(t *testing.T, f fixture, model workbenchProviderModel, route, rout
 
 func ea5Budget(f fixture, workspace, project, currency, period, mode, warning, limit string) {
 	f.t.Helper()
+	var version int64
+	for _, b := range ea5Costs(f.t, f, "workspace_id="+workspace+"&project_id="+project+"&currency="+currency).Budgets {
+		if b.Currency == currency {
+			version = b.Version
+		}
+	}
 	f.want(200, "PUT", "/admin/workspaces/"+workspace+"/projects/"+project+"/cost-budgets/"+currency, testAdmin, "",
-		map[string]string{"period": period, "mode": mode, "warning_micros": warning, "limit_micros": limit})
+		map[string]any{"expected_version": version, "period": period, "mode": mode, "warning_micros": warning, "limit_micros": limit})
 }
 
 func ea5Costs(t *testing.T, f fixture, query string) costPage {

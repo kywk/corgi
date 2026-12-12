@@ -10,7 +10,7 @@ import (
 
 func (g *Gateway) costRoutes() {
 	g.route("GET /v1/admin/costs", workbenchCostRead, "", listCosts)
-	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudgetWithEvents)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudget)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
 	g.keyCostAlertRoutes()
 }
@@ -409,7 +409,7 @@ func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, 
 func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAlert, error) {
 	args := []any{op.now, scope.WorkspaceID, scope.ProjectID, currency}
 	allowed := op.costScopeFilter(&args, "b.workspace_id", "b.project_id")
-	rows, err := op.rows(`SELECT b.workspace_id,b.project_id,b.currency,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
+	rows, err := op.rows(`SELECT b.workspace_id,b.project_id,b.currency,b.version,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
 		v.estimate::text,v.hold::text,
 		CASE WHEN v.estimate+v.hold >= b.limit_micros
 			THEN CASE WHEN b.mode='hard' THEN 'hard_limit_reached' ELSE 'shadow_limit_reached' END
@@ -429,7 +429,7 @@ func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAle
 	}
 	return collect(rows, func(row scanner) (budgetAlert, error) {
 		var b budgetAlert
-		err := row.Scan(&b.WorkspaceID, &b.ProjectID, &b.Currency, &b.Period, &b.Mode, &b.Warning, &b.Limit,
+		err := row.Scan(&b.WorkspaceID, &b.ProjectID, &b.Currency, &b.Version, &b.Period, &b.Mode, &b.Warning, &b.Limit,
 			&b.PeriodStart, &b.PeriodEnd, &b.Estimated, &b.Hold, &b.Status)
 		asUTC(&b.PeriodStart)
 		asUTC(&b.PeriodEnd)

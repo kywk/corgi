@@ -31,13 +31,15 @@ func TestPostgresBudgetAlertModeChange(t *testing.T) {
 		}
 		return deliveries
 	}
-	settings := map[string]string{"period": "month", "mode": "shadow", "warning_micros": "0", "limit_micros": "0"}
+	settings := map[string]any{"expected_version": 0, "period": "month", "mode": "shadow", "warning_micros": "0", "limit_micros": "0"}
 	eventAPI(t, app, "PUT", path, "", settings, 200, nil)
 	if count("reports", "budget.warning") != 1 || count("reports", "budget.exhausted") != 0 {
 		t.Fatal("a shadow limit produced the wrong budget events")
 	}
 	settings["mode"] = "hard"
+	settings["expected_version"] = 1
 	eventAPI(t, app, "PUT", path, "", settings, 200, nil)
+	settings["expected_version"] = 2
 	eventAPI(t, app, "PUT", path, "", settings, 200, nil)
 	if count("reports", "budget.warning") != 1 || count("reports", "budget.exhausted") != 1 {
 		t.Fatal("budget mode change did not preserve one event per state")
@@ -46,6 +48,7 @@ func TestPostgresBudgetAlertModeChange(t *testing.T) {
 	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_event_deliveries WHERE subscription_id LIKE 'other-%'`).Scan(&crossed); err != nil || crossed != 0 {
 		t.Fatalf("budget event crossed Workspace scope (%d deliveries, %v)", crossed, err)
 	}
+	settings["expected_version"] = 0
 	eventAPI(t, app, "PUT", "/v1/admin/workspaces/other/projects/alpha/cost-budgets/TWD", "", settings, 200, nil)
 	if count("other", "budget.warning") != 1 || count("other", "budget.exhausted") != 1 {
 		t.Fatal("budget event deduplication crossed Workspace scope")

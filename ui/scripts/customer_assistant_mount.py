@@ -90,7 +90,7 @@ def configure(admin, review, scope, node, pool, provider_url, agent, policy):
           "effective_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), "currency": "TWD",
           "input_micros_per_token": "10", "output_micros_per_token": "30", "input_token_limit": 8192,
           "output_token_limit": 180, "output_limit_field": "max_completion_tokens"})
-    admin("PUT", project + "/cost-budgets/TWD", {"period": "day", "mode": "hard", "warning_micros": "1000000", "limit_micros": "2000000"})
+    admin("PUT", project + "/cost-budgets/TWD", {"expected_version": 0, "period": "day", "mode": "hard", "warning_micros": "1000000", "limit_micros": "2000000"})
     library = "/admin/agent-resources"
     harness = resource(admin, library, "harness", "guardrail-" + node, "platform-harness.txt")
     path = library + "/" + harness["resource_id"]

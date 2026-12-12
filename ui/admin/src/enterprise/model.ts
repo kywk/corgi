@@ -378,6 +378,7 @@ export interface CostTotals {
 }
 
 export interface CostBudgetAlert {
+  version: number;
   workspace_id?: string;
   project_id: string;
   currency: string;
