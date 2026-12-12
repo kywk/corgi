@@ -35,6 +35,7 @@ export interface RudyTools {
 }
 
 interface RudyAccess extends RudyTools {
+  session?: AdminSession;
   expanded: boolean;
   close: () => void;
   open: (source?: RudyPageContext) => void;
