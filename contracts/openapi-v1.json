@@ -34604,13 +34604,13 @@
             "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
-            "$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/model_requests"
+            "$ref": "#/components/schemas/CreateCompanyAgentRequest/oneOf/0/properties/model_requests"
           },
           "tools": {
             "$ref": "#/components/schemas/NullableIdentifierList"
           },
           "harness": {
-            "$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/harness"
+            "$ref": "#/components/schemas/CreateCompanyAgentRequest/oneOf/0/properties/harness"
           },
           "skills": {
             "$ref": "#/components/schemas/NullableIdentifierList"

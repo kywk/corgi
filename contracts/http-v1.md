@@ -1,8 +1,8 @@
 # Corgi HTTP v1
 
-機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應，`paths` 與 Gateway 註冊的路由一一對應。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。
+機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應，`paths` 與 Gateway 註冊的 `/v1` 路由一一對應。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。
 
-本契約只描述單軌產品：範圍只有 Workspace ⊃ Project 一種，管理端與消費端各自只有一組路由。
+範圍統一為 Workspace ⊃ Project。標準委派與工具呼叫依 [A2A 與消費端 MCP](a2a.md) 驗證，以下通用格式適用於 `/v1`。
 
 | 主題 | 契約 |
 | --- | --- |
@@ -25,7 +25,7 @@
 
 | 身分 | 憑證／授權 |
 | --- | --- |
-| 消費端後端 | `Authorization: Bearer <project_key>` 取得所屬 Workspace 與 Project 的範圍，`X-Gateway-User-ID` 傳遞宿主已驗證的使用者。每次請求都須有使用者。任務及外部資源租約限原使用者與 Key 譜系。Key 只有消費端用途，沒有管理權限。 |
+| 消費端後端 | 以 Bearer 憑證識別服務或委派主體，依[消費端授權](agent-consumers.md)決定範圍。Project Key 代表服務，無管理權限。 |
 | 管理者 | 具名 actor 的 LDAP 管理 session，或 bootstrap 憑證。bootstrap 憑證僅供建立第一位 `superadmin` 與自動化。授權為「角色 × 動作 × 範圍」，見[角色與動作](#角色與動作)。 |
 | 執行節點 | `Authorization: Bearer <node_token>` 綁定唯一 node_id。其他節點或其他身分不能使用此憑證租用席位。 |
 | 宿主內嵌 | `Config.Identity` 為 `gateway.IdentityProvider`，型別為 `func(*http.Request) (gateway.Identity, error)`。由宿主驗證後填入 `WorkspaceID string`、`ProjectID string`、`UserID string`。空身分表示本次未識別，錯誤回 401。節點使用獨立憑證。 |
@@ -34,7 +34,7 @@
 
 ### 消費端身分與錯誤
 
-使用 Project Key 建立的任務及外部資源租約記錄 Key 譜系。讀取任務及結果、續行、取消、讀取或操作既有租約時，必須同時符合 Key 所屬的 Workspace 與 Project、`X-Gateway-User-ID` 指定的原使用者與 Key 譜系。輪替後同譜系的 Key 可沿用原任務與租約。同一 Workspace 的另一個 Project 與另一個 Workspace 一律回 404 `not_found`。受信任的內嵌宿主身分無 Key 譜系，沿用 Workspace、Project 與使用者條件。建立任務的冪等範圍為 Project 與譜系，續行以任務為範圍。
+Project Key 輪替後沿用同一消費端及譜系。任務與對話依發布別名、Workspace、Project、消費端及主體隔離。外部資源租約限原主體與原範圍。宿主共用服務身分時須自行驗證終端使用者的存取權。下表列出業務與治理路由的錯誤。
 
 | HTTP | `error.code` | 條件 |
 | --- | --- | --- |
@@ -53,36 +53,17 @@
 
 ## 消費端
 
-具型別的發布目標、送件與調度軌跡見 [消費端調度 v1](workbench-dispatch-v1.md)。串接步驟與各狀態的處理方式見[消費端串接指南](../docs/guides/consumer-integration.md)。Key 固定 Workspace 與 Project，請求不帶範圍欄位。
+`GET /v1/agents` 是選用的分頁目錄。使用 Bearer 憑證，只列出目前獲授權的發布別名與完整名片 URL。成功回 200，空頁的 `items` 為空陣列。
 
-| 方法與路徑 | Body／參數 | 成功回應 |
-| --- | --- | --- |
-| `GET /targets` | | 200 `{"publication_revision":4,"targets":[{"type":"agent","id":"notes-summary"},{"type":"group","id":"chain","strategy":"ordered"}]}` |
-| `POST /tasks` | `target`（`{type,id}`，`type` 為 `agent` 或 `group`）, `input` (JSON), `idempotency_key` | 202 `{"task_id":"…"}` |
-| `GET /tasks/{id}` | | 200 Task，Group 送件附調度軌跡 |
-| `GET /tasks/{id}/result` | | 200 結果參照 |
-| `POST /tasks/{id}/cancel` | 空 body 或 `{}` | 200 Task |
-| `POST /tasks/{id}/resume` | `input` (JSON), `idempotency_key` | 202 `{"task_id":"…"}` |
-| `POST /tool-grants/{id}/consume` | `arguments` (JSON) | 200 ToolGrant |
-
-探索清單只列出該 Project 已發布、已啟用且符合現行 Project 政策與 Provider 授權的 Agent 與 Group。送件到未發布、已撤銷或已停用的目標回 404 `not_found`，Project 政策或模型設定不符回 403 `policy_denied`。A2A 建立的任務與 `/v1/tasks` 共用同一範圍與可見範圍規則，同一 Project 內互相可見。
-
-送件僅接受表列的三個 JSON 欄位。額外欄位（含 `workspace_id`、`project_id`、`agent_id`）與查詢參數回 400 `invalid_request`。Gateway 解析所選目標的能力、路由、Provider 與模型、額度、工具、Harness、Skill 與費率，並保存生效快照。`input` 依宿主與 Agent 的業務契約處理。排程依 Project 政策、節點就緒、額度與席位判斷。
-
-Task 包含 `task_id`, `project_id`, `workspace_id`, `user_id`, `capability`, `status`, `policy_version`, `created_at`, `updated_at`，以及適用時的 `agent_id`、`reason_code`、`result_ref`、`attempt`。Attempt 包含 `attempt_id`, `node_id`, `lease_version`, `expires_at`。結果參照為宿主定義的識別碼。狀態為 `queued`, `running`, `waiting_input`, `cancelling`, `succeeded`, `failed`, `cancelled`。固定排隊原因包含 `no_eligible_node`, `capacity_exhausted`, `project_concurrency_exhausted`, `key_concurrency_exhausted`, `model_not_ready`, `model_budget_exhausted`, `model_cost_route_unavailable`, `resource_policy_host_not_ready`。固定終止／等待原因包含 `cancelled`, `policy_revoked`, `lease_expired`, `execution_failed`, `input_required`。
-
-Task 建立冪等範圍為 Workspace、Project、使用者與 Key 譜系，續行為 Task。授權有效時，以相同目標、鍵及 JSON 內容重送會回原 `task_id`，Group 的目標類型與 ID 參與比對。JSON 物件鍵順序無關。等待輸入時已回收原席位，續行會安排新 attempt 並沿用原任務的快照。每次實際執行以 `attempt_id` 與 `lease_version` 辨識。只有原任務使用者可讀結果參照。
-
-```http
-POST /v1/tasks
-Authorization: Bearer gw_project_example
-X-Gateway-User-ID: user-1
-Content-Type: application/json
-
-{"target":{"type":"agent","id":"notes-summary"},"input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}
+```json
+{"items":[{"alias":"summary","card_url":"https://gateway.example.invalid/agents/summary/.well-known/agent-card.json"}],"next_cursor":"opaque"}
 ```
 
-成功回 202 `{"task_id":"task-…"}`。以同一 Project Key 替換使用者讀取此任務回 404。以同一使用者及冪等鍵修改輸入回 409。暫無符合資格的執行節點時，任務保留在佇列。
+有下一頁時將 `next_cursor` 原值作為 `cursor` 查詢參數，游標綁定呼叫者與發布版。已取得名片 URL 或 MCP URL 可直接呼叫。[A2A 與消費端 MCP](a2a.md) 共用發布契約，送件時重新驗權，透過協議直接交付成果。
+
+### 業務操作
+
+`POST /v1/tool-grants/{id}/consume` 接受 `arguments`（JSON），成功回 200 ToolGrant。外部席位另見[外部資源租約](#外部資源租約)。
 
 ### 固定兩步工作流試點
 
@@ -91,21 +72,21 @@ Content-Type: application/json
 | 方法與後綴 | 請求 | 成功回應 |
 | --- | --- | --- |
 | POST `/workflow-runs` | `workflow_id`、正整數 `workflow_version`、`parent_agent_id`、`summary_agent_id`、`draft_agent_id`、`approver_id`、RFC 3339 `approval_deadline`、非負整數 `model_request_limit`、`idempotency_key` | 201 WorkflowRun，原請求重送回 200 |
-| GET `/workflow-runs/{run_id}` | 同 Project／Workspace 的原使用者 | 200 WorkflowRun |
+| GET `/workflow-runs/{run_id}` | 同 Project／Workspace 的原主體 | 200 WorkflowRun |
 | POST `/workflow-runs/{run_id}/steps/1/dispatch` | `workflow_version`、`idempotency_key`、`input`（JSON） | 202 WorkflowRun |
 | POST `/admin/workflow-runs/{run_id}/approval` | `workflow_version`、`approval_version` | 200 WorkflowRun |
 | POST `/workflow-runs/{run_id}/steps/2/dispatch` | `workflow_version`、`idempotency_key` | 202 WorkflowRun |
 | POST `/workflow-runs/{run_id}/reports` | `workflow_version`、`event_id`、第二步的 `task_id`、`attempt_id`、`outcome` | 200 WorkflowRun |
 
-原使用者建立工作流、派工與補件。父任務經由 `POST /tasks/{id}/cancel` 取消。它在工作流開放期間使用既有 Task 的 `waiting_input` 與原因 `workflow_managed` 表示暫停，Gateway 不會派出父任務，也拒絕透過任務續行 API 啟動它。開始後只能建立兩個直接子任務。第一步為無工具的摘要，可用原使用者的 `POST /tasks/{id}/resume` 補件，並保留同一子任務 ID。第二步的輸入由 Gateway 以已核准摘要的 `prior_task_id` 及 `prior_result_ref` 組成。第二步只核發一次 attempt，遇到補件回應會關閉 run 並保留待對帳狀態。
+原主體建立工作流、派工與補件。取消父任務時須核對工作流歸屬。它在工作流開放期間使用既有 Task 的 `waiting_input` 與原因 `workflow_managed` 表示暫停，Gateway 不會派出父任務，也拒絕透過任務續行 API 啟動它。開始後只能建立兩個直接子任務。第一步為無工具的摘要，可由原主體補件，並保留同一子任務 ID。第二步的輸入由 Gateway 以已核准摘要的 `prior_task_id` 及 `prior_result_ref` 組成。第二步只核發一次 attempt，遇到補件回應會關閉 run 並保留待對帳狀態。
 
-子任務沿用原使用者、原憑證及 Project／Workspace。能力與 Harness 相同，工具、Skill 及模型使用權限在父層內，試點限受管路由或無模型。所有預留以當次生效版本與政策為準。Gateway 在第二步領件前檢查 E2 Project 政策、目錄和分配版本。父 Agent 的模型請求上限限制整個 run，每筆子任務 attempt 計入核發的請求額度，包含摘要補件。發出 worker 租約仍須通過 Project 請求數預留，受管模型呼叫沿用 E5 預留、許可及結算。
+子任務沿用原主體、原憑證及 Project／Workspace。能力與 Harness 相同，工具、Skill 及模型使用權限在父層內，試點限受管路由或無模型。所有預留以當次生效版本與政策為準。Gateway 在第二步領件前檢查 E2 Project 政策、目錄和分配版本。父 Agent 的模型請求上限限制整個 run，每筆子任務 attempt 計入核發的請求額度，包含摘要補件。發出 worker 租約仍須通過 Project 請求數預留，受管模型呼叫沿用 E5 預留、許可及結算。
 
-摘要完成且有結果參照後才開放核准。`approval.version` 綁定摘要完成的租約版本。核准者須為 `approver_id` 指定的具名人員，使用與原使用者可比對的身分 ID，且在該 Project 範圍擁有動作 `workflow.approve`。核准本身不會建立子任務。準備、核准與尚未領件的工作在 `approval_deadline` 到期後停止。有效範圍內，過期回 409 `workflow_expired`，生效版本不符回 409 `version_conflict`，跳步或終止後的新派工回 409 `invalid_state`。
+摘要完成且有結果參照後才開放核准。`approval.version` 綁定摘要完成的租約版本。核准者須為 `approver_id` 指定的具名人員，使用與原主體可比對的身分 ID，且在該 Project 範圍擁有動作 `workflow.approve`。核准本身不會建立子任務。準備、核准與尚未領件的工作在 `approval_deadline` 到期後停止。有效範圍內，過期回 409 `workflow_expired`，生效版本不符回 409 `version_conflict`，跳步或終止後的新派工回 409 `invalid_state`。
 
-建立冪等範圍為 Workspace、Project、原使用者與 Key 譜系，範圍由 Key 決定，body 帶 `workspace_id` 回 400 `invalid_request`。派工冪等範圍為 run。同鍵同內容重送回同一 run 與子任務 ID，並反映當前狀態。同鍵異內容或跨步重用回 409 `idempotency_conflict`。同版本的核准重送回目前狀態。父任務取消時，排隊子任務直接取消，執行中子任務沿用任務取消與回收。
+建立冪等範圍為 Workspace、Project、原主體與 Key 譜系，範圍由 Key 決定，body 帶 `workspace_id` 回 400 `invalid_request`。派工冪等範圍為 run。同鍵同內容重送回同一 run 與子任務 ID，並反映當前狀態。同鍵異內容或跨步重用回 409 `idempotency_conflict`。同版本的核准重送回目前狀態。父任務取消時，排隊子任務直接取消，執行中子任務沿用任務取消與回收。
 
-宿主流程回報使用原使用者憑證。`event_id` 為宿主的 run 內冪等識別碼，可在取消、逾期或重啟後重送。草稿租約核發後即顯示 `pending_host`。宿主無法確認時回報 `unknown`，持久確認已寫入後回報 `applied`，確認未寫入且後續無法再寫入時回報 `not_applied`。兩種確認結果為終態。相同回報可重送，異內容重用 `event_id` 回 409 `idempotency_conflict`。回報更新對帳狀態，執行狀態與核准維持各自的生命週期。宿主記錄證據並負責對帳；HTTP 回報僅接受表列中繼資料。
+宿主流程回報使用原主體憑證。`event_id` 為宿主的 run 內冪等識別碼，可在取消、逾期或重啟後重送。草稿租約核發後即顯示 `pending_host`。宿主無法確認時回報 `unknown`，持久確認已寫入後回報 `applied`，確認未寫入且後續無法再寫入時回報 `not_applied`。兩種確認結果為終態。相同回報可重送，異內容重用 `event_id` 回 409 `idempotency_conflict`。回報更新對帳狀態，執行狀態與核准維持各自的生命週期。宿主記錄證據並負責對帳；HTTP 回報僅接受表列中繼資料。
 
 [可重跑的合成範例](../examples/workflow-pilot/README.md)
 
@@ -142,7 +123,7 @@ NodeStatus 包含 `node_id`, `name`, `kind`（`manager` 或 `worker`）, `mode`�
 
 重連及心跳維持原 lease_version。過期結果拒絕，該席位只能以原已指派節點及租約確認回收。相同 finish 重送可拿原回應。節點只在停止工作及回收資源後回報終態，取消中的租約只接受取消確認。
 
-ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`, `attempt_id`, `tool_id`, `expires_at`。同一 attempt 及 call_id 配相同工具與參數時回原 grant，內容不同回 409。已撤權、已取消、租約過期或尚未授權的工具不簽發。節點依其部署設定選擇受信任的工具執行端，工作輸入不提供工具回呼網址。領域後端使用自己的 Project key 與受信任的使用者身分，送相同 arguments 至 consume，並核對回傳的工具及領域權限後執行。Grant 單次消費，重用回 409 `invalid_state`。Gateway 只保存參數摘要，領域後端負責其寫入冪等。
+ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`, `attempt_id`, `tool_id`, `expires_at`。同一 attempt 及 call_id 配相同工具與參數時回原 grant，內容不同回 409。已撤權、已取消、租約過期或尚未授權的工具不簽發。節點依其部署設定選擇受信任的工具執行端，工作輸入不提供工具回呼網址。領域後端使用符合授權範圍的 Bearer 憑證，送相同 arguments 至 consume，並核對回傳的工具及領域權限後執行。Grant 單次消費，重用回 409 `invalid_state`。Gateway 只保存參數摘要，領域後端負責其寫入冪等。
 
 ```json
 {"lease_version":1,"call_id":"read-1","tool_id":"records.read","arguments":{"record_id":"synthetic-1"}}
@@ -212,7 +193,7 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 管理 cookie 使用 HttpOnly、SameSite=Strict，Path 為部署前綴加 `/v1/admin`。請求使用 TLS 或管理 origin 為 HTTPS 時加上 Secure。若帶 `Origin` 標頭，須與管理 origin 相符。`GATEWAY_ADMIN_ORIGIN` 使用 `scheme://host[:port]`。
 
-新的宿主可呼叫 `gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: provider})`，由經驗證的 `AdminIdentityProvider` 在每次管理請求回傳 `AdminIdentity{Actor, Assignments}`。使用具名 `human` actor 與穩定 ID。消費端使用 `Identity.UserID` 或 `X-Gateway-User-ID`。
+新的宿主可呼叫 `gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: provider})`，由經驗證的 `AdminIdentityProvider` 在每次管理請求回傳 `AdminIdentity{Actor, Assignments}`。使用具名 `human` actor 與穩定 ID。
 
 ### 角色與動作
 
@@ -536,7 +517,7 @@ PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <
 
 `from`（含）與 `before`（不含）為 RFC 3339 時間，依任務建立時間篩選。`agent_id` 比對送件時的公司 Agent ID，省略涵蓋所有任務，`agent_id=` 只取沒有公司 Agent ID 的任務。`view=statistics` 使用與統計相同的授權範圍，回傳 403 或 404 的條件與統計相同。[公司營運統計](#公司營運統計)
 
-清單與明細皆依角色指派與範圍授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料。attempt 的 `worker_pool`、`worker_slot`、`worker_provider_id` 與 `worker_model` 記錄實際領件群組，未記錄的欄位回 `null`。值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
+清單與明細皆依角色指派與範圍授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料。attempt 的 `worker_pool`、`worker_slot`、`worker_provider_id` 與 `worker_model` 記錄實際領件群組，未記錄的欄位回 `null`。值班投影省略 `user_id`。原主體可透過消費端 API 查詢結果參照。
 
 `GET /v1/admin/tasks` 的清單項目包含 `execution_summary`。
 

@@ -1,7 +1,9 @@
 package contracts
 
 import (
+	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,7 +24,10 @@ type singleTrackStep struct {
 	} `json:"expect"`
 }
 
+type singleTrackScope struct{ Workspace, Project string }
+
 type singleTrackOperation struct {
+	Parameters  []queryParameter
 	ID          string `json:"operationId"`
 	RequestBody struct {
 		Content map[string]struct{ Schema policyWireSchema }
@@ -31,7 +36,7 @@ type singleTrackOperation struct {
 }
 
 // TestSingleTrackScopeFixture 驗證單軌 fixture（Workspace、Project、Key、目標、任務）
-// 的形狀符合 OpenAPI、歸屬鏈完整，且每個步驟的路由、狀態碼與錯誤碼都有文件。
+// 分別依 OpenAPI 與 A2A 驗證，並檢查歸屬、冪等與跨範圍拒絕。
 func TestSingleTrackScopeFixture(t *testing.T) {
 	var spec policyOpenAPI
 	readJSON(t, "openapi-v1.json", &spec)
@@ -40,8 +45,8 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 		Workspaces []json.RawMessage
 		Projects   []json.RawMessage
 		Keys       []json.RawMessage
-		Tasks      []json.RawMessage
-		Targets    map[string]json.RawMessage
+		A2A        map[string]singleTrackStep
+		Directory  map[string]json.RawMessage
 		Principals map[string]struct {
 			Kind  string
 			KeyID string `json:"key_id"`
@@ -53,7 +58,7 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 		t.Fatal("missing single-track scope fixture")
 	}
 
-	type scope struct{ Workspace, Project string }
+	type scope = singleTrackScope
 	workspaces := make(map[string]bool)
 	projects := make(map[scope]bool)
 	check := func(name string, items []json.RawMessage, visit func(raw json.RawMessage)) {
@@ -95,28 +100,45 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 			t.Errorf("key %s belongs to an unknown project", v.ID)
 		}
 	})
-	taskScopes := make(map[string]scope)
-	check("Task", fixture.Tasks, func(raw json.RawMessage) {
-		var v struct {
-			TaskID      string `json:"task_id"`
-			WorkspaceID string `json:"workspace_id"`
-			ProjectID   string `json:"project_id"`
+	aliases := map[string]string{}
+	for project, raw := range fixture.Directory {
+		var page struct {
+			Items []struct {
+				Alias   string
+				CardURL string `json:"card_url"`
+			}
 		}
-		_ = json.Unmarshal(raw, &v)
-		taskScopes[v.TaskID] = scope{v.WorkspaceID, v.ProjectID}
-		if !projects[taskScopes[v.TaskID]] {
-			t.Errorf("task %s belongs to an unknown project", v.TaskID)
+		if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) == 0 {
+			t.Fatalf("invalid fixture directory for %s", project)
 		}
-	})
-	for project, raw := range fixture.Targets {
-		spec.schemaFields(t, policyWireSchema{Ref: "#/components/schemas/Targets"}, raw)
+		for _, item := range page.Items {
+			if item.Alias == "" || aliases[item.Alias] != "" || item.CardURL != "https://gateway.example.invalid/agents/"+item.Alias+"/.well-known/agent-card.json" {
+				t.Fatalf("invalid or duplicate published alias %q", item.Alias)
+			}
+			aliases[item.Alias] = project
+		}
 		if !slices.ContainsFunc(fixture.Projects, func(p json.RawMessage) bool {
 			var v struct{ ID string }
 			_ = json.Unmarshal(p, &v)
 			return v.ID == project
 		}) {
-			t.Errorf("targets refer to unknown project %s", project)
+			t.Errorf("directory refers to unknown project %s", project)
 		}
+	}
+
+	callers := map[string]scope{}
+	for name, principal := range fixture.Principals {
+		if principal.Kind == "key" {
+			keyScope, ok := keyScopes[principal.KeyID]
+			if !ok {
+				t.Fatalf("%s has no project key", name)
+			}
+			callers[name] = keyScope
+		}
+	}
+	checkA2ASteps(t, fixture.A2A, callers, aliases)
+	if step := fixture.Steps["list-agents"]; step.Method != "GET" || step.Path != "/v1/agents" || step.Expect.Status != 200 || step.As != "key-notes" || string(step.Expect.Body) != `"directory/pr-notes"` {
+		t.Fatal("invalid directory request")
 	}
 
 	operationFor := func(method, path string) (singleTrackOperation, bool) {
@@ -133,10 +155,11 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 	}
 	for id, step := range fixture.Steps {
 		t.Run(id, func(t *testing.T) {
-			if _, found := operationFor(step.Method, step.Path); !found {
+			op, found := operationFor(step.Method, step.Path)
+			if !found {
 				t.Fatalf("%s %s is not described in OpenAPI", step.Method, step.Path)
 			}
-			op, _ := operationFor(step.Method, step.Path)
+
 			response, ok := op.Responses[strconv.Itoa(step.Expect.Status)]
 			if !ok {
 				t.Fatalf("HTTP %d is not documented for %s", step.Expect.Status, op.ID)
@@ -153,23 +176,146 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 			if request, ok := op.RequestBody.Content["application/json"]; ok && step.Expect.Status < 400 && len(step.Body) != 0 {
 				spec.schemaFields(t, request.Schema, step.Body)
 			}
-			// 跨範圍讀取一律 404：持有 Key 的範圍與目標資源的範圍不同。
-			if step.Expect.Status == 404 && step.Method == "GET" && strings.HasPrefix(step.Path, "/v1/tasks/") {
-				key := fixture.Principals[step.As].KeyID
-				task := taskScopes[strings.TrimPrefix(step.Path, "/v1/tasks/")]
-				if key == "" || keyScopes[key] == task {
-					t.Errorf("%s: a 404 task read must cross a Project boundary", id)
+			if id == "list-agents" {
+				params := op.Parameters
+				if raw := spec.Paths[step.Path]["parameters"]; raw != nil {
+					var shared []queryParameter
+					if err := json.Unmarshal(raw, &shared); err != nil {
+						t.Fatal(err)
+					}
+					params = append(params, shared...)
 				}
+				if !slices.ContainsFunc(params, func(p queryParameter) bool {
+					if p.Ref != "" {
+						p = spec.Components.Parameters[strings.TrimPrefix(p.Ref, "#/components/parameters/")]
+					}
+					return p.Name == "cursor" && p.In == "query" && !p.Required
+				}) {
+					t.Error("directory must accept an optional cursor")
+				}
+				checkDirectorySchema(t, spec, response.Content["application/json"].Schema, fixture.Directory)
 			}
 		})
 	}
 }
 
-// TestSingleTrackDispatchFixture 驗證調度情境：送件格式符合 TaskSubmission，
+func checkA2ASteps(t *testing.T, steps map[string]singleTrackStep, callers map[string]singleTrackScope, aliases map[string]string) {
+	t.Helper()
+	owner := callers["key-notes"]
+	for id, status := range map[string]int{
+		"submit-direct": 200, "replay-submit": 200, "submit-group": 200, "reject-scope-fields": 400,
+		"submit-unpublished-target": 404, "read-own-task": 200, "read-sibling-project-task": 404, "read-other-workspace-task": 404,
+	} {
+		step := steps[id]
+		caller, ok := callers[step.As]
+		if !ok || step.Expect.Status != status || (status == 404 && caller == owner) || (status != 404 && caller != owner) {
+			t.Fatalf("%s: wrong consumer scope or status", id)
+		}
+		if id == "read-sibling-project-task" && caller.Workspace != owner.Workspace || id == "read-other-workspace-task" && caller.Workspace == owner.Workspace {
+			t.Errorf("%s: wrong workspace boundary", id)
+		}
+		alias := "summary"
+		if id == "submit-group" {
+			alias = "chain"
+		}
+		if aliases[alias] != owner.Project {
+			t.Errorf("%s: wrong publication owner", id)
+		}
+		base := "/agents/" + alias + "/http"
+		if strings.HasPrefix(id, "read-") {
+			if step.Method != "GET" || step.Path != base+"/tasks/task-notes-1" || len(step.Body) != 0 {
+				t.Errorf("%s: invalid GetTask", id)
+			}
+		} else {
+			if step.Method != "POST" || step.Path != base+"/message:send" {
+				t.Errorf("%s: invalid SendMessage", id)
+			}
+			var req struct {
+				Message struct {
+					MessageID string
+					Role      string
+					Parts     []struct{ Data map[string]any }
+				}
+				Configuration struct{ ReturnImmediately bool }
+				WorkspaceID   string `json:"workspace_id"`
+			}
+			decodeStrictFixture(t, step.Body, &req)
+			m := req.Message
+			if (req.WorkspaceID != "") != (status == 400) || !req.Configuration.ReturnImmediately || m.MessageID == "" || m.Role != "ROLE_USER" || len(m.Parts) != 1 || m.Parts[0].Data == nil {
+				t.Errorf("%s: invalid A2A input or scope override case", id)
+			}
+		}
+		if status == 200 {
+			task := decodePolicyObject(t, step.Expect.Body)
+			if step.Method == "POST" {
+				if len(task) != 1 {
+					t.Fatalf("%s: unexpected SendMessage fields", id)
+				}
+				task, _ = task["task"].(map[string]any)
+			}
+			if id == "submit-group" {
+				if task["id"] != "task-chain-1" {
+					t.Error("group must create its own task")
+				}
+			} else if task["id"] != "task-notes-1" || !reflect.DeepEqual(task, decodePolicyObject(t, steps["read-own-task"].Expect.Body)) {
+				t.Errorf("%s: SendMessage and GetTask disagree", id)
+			}
+			if len(task) != 3 || task["contextId"] == nil || task["contextId"] == "" || !reflect.DeepEqual(task["status"], map[string]any{"state": "TASK_STATE_SUBMITTED"}) {
+				t.Errorf("%s: malformed Task", id)
+			}
+		} else if len(step.Expect.Body) != 0 {
+			t.Errorf("%s: rejection exposes task data", id)
+		}
+	}
+	if !reflect.DeepEqual(decodePolicyObject(t, steps["submit-direct"].Body), decodePolicyObject(t, steps["replay-submit"].Body)) || steps["submit-direct"].As != steps["replay-submit"].As {
+		t.Error("replay must repeat the same message and return the same task")
+	}
+}
+
+func decodeStrictFixture(t *testing.T, raw json.RawMessage, dest any) {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkDirectorySchema(t *testing.T, spec policyOpenAPI, page policyWireSchema, pages map[string]json.RawMessage) {
+	t.Helper()
+	resolve := func(schema policyWireSchema) policyWireSchema {
+		if schema.Ref != "" {
+			return spec.Components.Schemas[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]
+		}
+		return schema
+	}
+	page = resolve(page)
+	if _, ok := page.Properties["next_cursor"]; !ok || len(page.Properties) != 2 || !slices.Equal(page.Required, []string{"items"}) {
+		t.Fatal("expected items and optional next_cursor")
+	}
+	var item policyWireSchema
+	if err := json.Unmarshal(resolve(page.Properties["items"]).Items, &item); err != nil {
+		t.Fatal(err)
+	}
+	item = resolve(item)
+	if len(item.Properties) != 2 || !slices.Contains(item.Required, "alias") || !slices.Contains(item.Required, "card_url") {
+		t.Fatal("expected alias and card_url")
+	}
+	for _, raw := range pages {
+		spec.schemaFields(t, page, raw)
+		var body struct{ Items []json.RawMessage }
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range body.Items {
+			spec.schemaFields(t, item, entry)
+		}
+	}
+}
+
+// TestSingleTrackDispatchFixture 驗證內部調度輸入，
 // 發布清冊中的 Group 成員、Provider 授權撤銷後的可用模型與備援結果一致。
 func TestSingleTrackDispatchFixture(t *testing.T) {
-	var spec policyOpenAPI
-	readJSON(t, "openapi-v1.json", &spec)
 	var fixture struct {
 		Contract string
 		Revoke   struct {
@@ -205,11 +351,15 @@ func TestSingleTrackDispatchFixture(t *testing.T) {
 		t.Fatal("missing single-track dispatch fixture")
 	}
 	for name, submission := range fixture.Submissions {
-		spec.schemaFields(t, policyWireSchema{Ref: "#/components/schemas/TaskSubmission"}, submission.Request)
 		var request struct {
 			Target struct{ Type, ID string }
+			Input  map[string]any
+			Key    string `json:"idempotency_key"`
 		}
-		_ = json.Unmarshal(submission.Request, &request)
+		decodeStrictFixture(t, submission.Request, &request)
+		if request.Input == nil || request.Key == "" || request.Target.ID == "" || (request.Target.Type != "agent" && request.Target.Type != "group") {
+			t.Fatalf("%s: invalid internal dispatch request", name)
+		}
 		members := []string{request.Target.ID}
 		if request.Target.Type == "group" {
 			group, ok := fixture.Publication.Groups[request.Target.ID]

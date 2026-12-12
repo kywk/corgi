@@ -30,7 +30,6 @@ var agentResourcePolicyRoutes = map[string]bool{
 	"GET " + policyPath + "/emergency-disables/{disable_id}":        true,
 	"GET " + effectivePath:                                          true,
 	"PUT " + effectivePath + "/{resource_id}/selection":             true,
-	"GET /v1/tasks/{id}/result":                                     true,
 }
 
 type policyWireCase struct {
@@ -106,11 +105,18 @@ type policyWireResponse struct {
 	} `json:"content"`
 }
 
+type queryParameter struct {
+	Ref      string `json:"$ref"`
+	Name, In string
+	Required bool
+}
+
 type policyOpenAPI struct {
 	Paths      map[string]map[string]json.RawMessage `json:"paths"`
 	Components struct {
-		Schemas   map[string]policyWireSchema   `json:"schemas"`
-		Responses map[string]policyWireResponse `json:"responses"`
+		Parameters map[string]queryParameter
+		Schemas    map[string]policyWireSchema   `json:"schemas"`
+		Responses  map[string]policyWireResponse `json:"responses"`
 	} `json:"components"`
 }
 

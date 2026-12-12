@@ -51,6 +51,6 @@ OAuth PUT 範例
 
 ## B3 接線
 
-每次操作在同一交易內呼叫 `op.resolveConsumer(token)`，傳入去除 Bearer 前綴的憑證。該方法忽略 `X-Gateway-User-ID` 與請求指定的範圍。服務主體的 issuer 固定為 `service`、subject 固定為消費端 ID。回傳的 `Actor.ID` 是消費端 ID，`UserID` 是穩定的內部 `principalID`。OAuth 不建立 Key，也不填 Key 歸因。
+每次操作在同一交易內呼叫 `op.resolveConsumer(token)`，傳入去除 Bearer 前綴的憑證。主體與範圍只取自已驗證的憑證及綁定。服務主體的 issuer 固定為 `service`、subject 固定為消費端 ID。回傳的 `Actor.ID` 是消費端 ID，`UserID` 是穩定的內部 `principalID`。OAuth 不建立 Key，也不填 Key 歸因。
 
-以 `WorkspaceID`、`ProjectID` 限定發布查詢，再用 `principal.allows(action, alias)` 檢查實際別名。清單逐筆過濾，呼叫時重新解析。任務及對話另須核對 `consumerID` 與 `principalID`。專案狀態、發布可用性與流量限制由業務入口檢查。B1 保留既有 `gateConsumer` 流程，這些新授權規則尚未套用至舊業務路由。
+以 `WorkspaceID`、`ProjectID` 限定發布查詢，再用 `principal.allows(action, alias)` 檢查實際別名。清單逐筆過濾，呼叫時重新解析。任務及對話另須核對 `consumerID` 與 `principalID`。專案狀態、發布可用性與流量限制由業務入口檢查。[目錄](http-v1.md#消費端)與 [A2A、MCP](a2a.md) 使用相同的消費端授權。

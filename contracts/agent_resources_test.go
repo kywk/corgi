@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -51,13 +52,16 @@ func TestAgentResourceOpenAPIReferences(t *testing.T) {
 }
 
 func TestAgentResourceDomainInstructionsDelegationContract(t *testing.T) {
+	type assignmentSchema struct {
+		Required             []string
+		Properties           map[string]json.RawMessage
+		OneOf                []assignmentSchema
+		AdditionalProperties json.RawMessage
+	}
 	var document struct {
 		Components struct {
-			Schemas map[string]struct {
-				Required   []string                   `json:"required"`
-				Properties map[string]json.RawMessage `json:"properties"`
-			} `json:"schemas"`
-		} `json:"components"`
+			Schemas map[string]assignmentSchema
+		}
 	}
 	readAgentResourceJSON(t, "openapi-v1.json", &document)
 	schemas := document.Components.Schemas
@@ -73,12 +77,31 @@ func TestAgentResourceDomainInstructionsDelegationContract(t *testing.T) {
 	if !slices.Contains(delegation.Required, field) || flag.Type != "boolean" || flag.Default == nil || *flag.Default {
 		t.Fatalf("%s must be explicit in the delegation object and default to false: %+v", field, flag)
 	}
-	for _, name := range []string{"PutWorkspaceAgentRequest", "WorkspaceAgentAssignment", "AssignmentReleaseSettingsInput",
+	const put = "PutWorkspaceAgentRequest"
+	branches := schemas[put].OneOf
+	if len(branches) != 2 {
+		t.Fatal("expected managed and remote assignment branches")
+	}
+	managed, remote := branches[0], branches[1]
+	if slices.Contains(managed.Required, "remote_revision") {
+		managed, remote = remote, managed
+	}
+	if !slices.Contains(managed.Required, "allow_project_customization") {
+		t.Fatal("managed assignment must specify customization policy")
+	}
+	if !slices.Equal(remote.Required, []string{"remote_revision"}) || len(remote.Properties) != 1 || remote.Properties["remote_revision"] == nil || string(remote.AdditionalProperties) != "false" {
+		t.Error("remote assignment must accept only remote_revision")
+	}
+	for _, name := range []string{put, "WorkspaceAgentAssignment", "AssignmentReleaseSettingsInput",
 		"AssignmentReleaseSettings", "AgentResourcePreviewAssignmentSettings"} {
 		var property struct {
 			Ref string `json:"$ref"`
 		}
-		if err := json.Unmarshal(schemas[name].Properties["agent_resource_delegation"], &property); err != nil ||
+		schema := schemas[name]
+		if name == put {
+			schema = managed
+		}
+		if err := json.Unmarshal(schema.Properties["agent_resource_delegation"], &property); err != nil ||
 			property.Ref != "#/components/schemas/AgentResourceDelegation" {
 			t.Errorf("%s does not reference AgentResourceDelegation: %q (%v)", name, property.Ref, err)
 		}
@@ -88,13 +111,21 @@ func TestAgentResourceDomainInstructionsDelegationContract(t *testing.T) {
 func agentResourcePointerExists(document map[string]any, pointer string) bool {
 	var target any = document
 	for _, part := range strings.Split(pointer, "/") {
-		object, ok := target.(map[string]any)
-		if !ok {
-			return false
-		}
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
-		target, ok = object[part]
-		if !ok {
+		switch value := target.(type) {
+		case map[string]any:
+			var ok bool
+			target, ok = value[part]
+			if !ok {
+				return false
+			}
+		case []any:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(value) || strconv.Itoa(index) != part {
+				return false
+			}
+			target = value[index]
+		default:
 			return false
 		}
 	}

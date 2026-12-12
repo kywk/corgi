@@ -213,18 +213,15 @@
   "principals": {
     "key-notes": {
       "kind": "key",
-      "key_id": "key-notes",
-      "user_id": "user-1"
+      "key_id": "key-notes"
     },
     "key-intake": {
       "kind": "key",
-      "key_id": "key-intake",
-      "user_id": "user-1"
+      "key_id": "key-intake"
     },
     "key-records": {
       "kind": "key",
-      "key_id": "key-records",
-      "user_id": "user-1"
+      "key_id": "key-records"
     },
     "superadmin": {
       "kind": "admin",
@@ -239,59 +236,40 @@
       }
     }
   },
-  "targets": {
+  "directory": {
     "pr-notes": {
-      "publication_revision": 4,
-      "targets": [
+      "items": [
         {
-          "type": "agent",
-          "id": "summary"
+          "alias": "summary",
+          "card_url": "https://gateway.example.invalid/agents/summary/.well-known/agent-card.json"
         },
         {
-          "type": "group",
-          "id": "balanced",
-          "strategy": "round_robin"
+          "alias": "balanced",
+          "card_url": "https://gateway.example.invalid/agents/balanced/.well-known/agent-card.json"
         },
         {
-          "type": "group",
-          "id": "chain",
-          "strategy": "ordered"
+          "alias": "chain",
+          "card_url": "https://gateway.example.invalid/agents/chain/.well-known/agent-card.json"
         }
       ]
     },
     "pr-intake": {
-      "publication_revision": 1,
-      "targets": [
+      "items": [
         {
-          "type": "agent",
-          "id": "intake-triage"
+          "alias": "intake-triage",
+          "card_url": "https://gateway.example.invalid/agents/intake-triage/.well-known/agent-card.json"
         }
       ]
     },
     "pr-records": {
-      "publication_revision": 2,
-      "targets": [
+      "items": [
         {
-          "type": "agent",
-          "id": "summary"
+          "alias": "records-summary",
+          "card_url": "https://gateway.example.invalid/agents/records-summary/.well-known/agent-card.json"
         }
       ]
     }
   },
-  "tasks": [
-    {
-      "task_id": "task-notes-1",
-      "workspace_id": "ws-notes",
-      "project_id": "pr-notes",
-      "user_id": "user-1",
-      "capability": "notes.summarize",
-      "status": "queued",
-      "policy_version": 1,
-      "created_at": "2026-12-08T00:00:00Z",
-      "updated_at": "2026-12-08T00:00:00Z",
-      "agent_id": "summary"
-    }
-  ],
   "steps": {
     "create-workspace": {
       "as": "superadmin",
@@ -364,135 +342,190 @@
         "error_code": "not_found"
       }
     },
-    "list-targets": {
+    "list-agents": {
       "as": "key-notes",
       "method": "GET",
-      "path": "/v1/targets",
+      "path": "/v1/agents",
       "expect": {
         "status": 200,
-        "body": "targets/pr-notes"
+        "body": "directory/pr-notes"
       }
-    },
+    }
+  },
+  "a2a": {
     "submit-direct": {
       "as": "key-notes",
       "method": "POST",
-      "path": "/v1/tasks",
+      "path": "/agents/summary/http/message:send",
       "body": {
-        "target": {
-          "type": "agent",
-          "id": "summary"
+        "message": {
+          "messageId": "notes-first",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": {
+                "text": "合成筆記"
+              }
+            }
+          ]
         },
-        "input": {
-          "text": "合成筆記"
-        },
-        "idempotency_key": "notes-first"
+        "configuration": {
+          "returnImmediately": true
+        }
       },
       "expect": {
-        "status": 202,
+        "status": 200,
         "body": {
-          "task_id": "task-notes-1"
+          "task": {
+            "id": "task-notes-1",
+            "contextId": "ctx-notes",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
         }
       }
     },
     "replay-submit": {
       "as": "key-notes",
       "method": "POST",
-      "path": "/v1/tasks",
+      "path": "/agents/summary/http/message:send",
       "body": {
-        "target": {
-          "type": "agent",
-          "id": "summary"
+        "message": {
+          "messageId": "notes-first",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": {
+                "text": "合成筆記"
+              }
+            }
+          ]
         },
-        "input": {
-          "text": "合成筆記"
-        },
-        "idempotency_key": "notes-first"
+        "configuration": {
+          "returnImmediately": true
+        }
       },
       "expect": {
-        "status": 202,
+        "status": 200,
         "body": {
-          "task_id": "task-notes-1"
+          "task": {
+            "id": "task-notes-1",
+            "contextId": "ctx-notes",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
         }
       }
     },
     "submit-group": {
       "as": "key-notes",
       "method": "POST",
-      "path": "/v1/tasks",
+      "path": "/agents/chain/http/message:send",
       "body": {
-        "target": {
-          "type": "group",
-          "id": "chain"
+        "message": {
+          "messageId": "notes-chain",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": {
+                "text": "合成筆記"
+              }
+            }
+          ]
         },
-        "input": {
-          "text": "合成筆記"
-        },
-        "idempotency_key": "notes-chain"
+        "configuration": {
+          "returnImmediately": true
+        }
       },
       "expect": {
-        "status": 202
+        "status": 200,
+        "body": {
+          "task": {
+            "id": "task-chain-1",
+            "contextId": "ctx-chain",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED"
+            }
+          }
+        }
       }
     },
     "reject-scope-fields": {
       "as": "key-notes",
       "method": "POST",
-      "path": "/v1/tasks",
+      "path": "/agents/summary/http/message:send",
       "body": {
-        "workspace_id": "ws-records",
-        "target": {
-          "type": "agent",
-          "id": "summary"
+        "message": {
+          "messageId": "notes-scope",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": {}
+            }
+          ]
         },
-        "input": {},
-        "idempotency_key": "notes-scope"
+        "configuration": {
+          "returnImmediately": true
+        },
+        "workspace_id": "ws-records"
       },
       "expect": {
-        "status": 400,
-        "error_code": "invalid_request"
+        "status": 400
       }
     },
     "submit-unpublished-target": {
       "as": "key-intake",
       "method": "POST",
-      "path": "/v1/tasks",
+      "path": "/agents/summary/http/message:send",
       "body": {
-        "target": {
-          "type": "agent",
-          "id": "summary"
+        "message": {
+          "messageId": "intake-wrong",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "data": {}
+            }
+          ]
         },
-        "input": {},
-        "idempotency_key": "intake-wrong"
+        "configuration": {
+          "returnImmediately": true
+        }
       },
       "expect": {
-        "status": 404,
-        "error_code": "not_found"
+        "status": 404
       }
     },
     "read-own-task": {
       "as": "key-notes",
       "method": "GET",
-      "path": "/v1/tasks/task-notes-1",
+      "path": "/agents/summary/http/tasks/task-notes-1",
       "expect": {
         "status": 200,
-        "body": "tasks/0"
+        "body": {
+          "id": "task-notes-1",
+          "contextId": "ctx-notes",
+          "status": {
+            "state": "TASK_STATE_SUBMITTED"
+          }
+        }
       }
     },
     "read-sibling-project-task": {
       "as": "key-intake",
       "method": "GET",
-      "path": "/v1/tasks/task-notes-1",
+      "path": "/agents/summary/http/tasks/task-notes-1",
       "expect": {
-        "status": 404,
-        "error_code": "not_found"
+        "status": 404
       }
     },
     "read-other-workspace-task": {
       "as": "key-records",
       "method": "GET",
-      "path": "/v1/tasks/task-notes-1",
+      "path": "/agents/summary/http/tasks/task-notes-1",
       "expect": {
-        "status": 404,
-        "error_code": "not_found"
+        "status": 404
       }
     }
   }

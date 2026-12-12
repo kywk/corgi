@@ -203,7 +203,7 @@
     },
     {
       "case": "archived-project-key-revoked",
-      "route": "POST /v1/tasks",
+      "route": "POST /v1/workflow-runs",
       "status": 401,
       "error": {
         "code": "unauthenticated",
@@ -212,7 +212,7 @@
     },
     {
       "case": "key-suspended",
-      "route": "POST /v1/tasks",
+      "route": "POST /v1/workflow-runs",
       "status": 401,
       "error": {
         "code": "credential_suspended",
@@ -221,7 +221,7 @@
     },
     {
       "case": "project-suspended-task",
-      "route": "POST /v1/tasks",
+      "route": "POST /v1/workflow-runs",
       "status": 403,
       "error": {
         "code": "project_suspended",
@@ -275,7 +275,7 @@
     },
     {
       "case": "same-user-other-lineage",
-      "route": "GET /v1/tasks/{id}",
+      "route": "GET /v1/resources/leases/{id}",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -284,7 +284,7 @@
     },
     {
       "case": "other-user",
-      "route": "GET /v1/tasks/{id}",
+      "route": "GET /v1/resources/leases/{id}",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -374,7 +374,7 @@
     },
     {
       "case": "rps-exhausted",
-      "route": "POST /v1/tasks",
+      "route": "POST /v1/workflow-runs",
       "status": 429,
       "error": {
         "code": "rate_limited",

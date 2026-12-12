@@ -57,13 +57,13 @@ P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`
 - `required_steps` 非空時 `result_mode:"gateway_verified"`，其他 Agent 任務為 `host_reference`。節點維持既有 `/finish` 路徑。對 `gateway_verified`，`succeeded` 必附 `output` 字串及既有租約欄位，若以 `result_ref` 取代則回 `409 resource_policy_result_mismatch`。Worker 證據為未知欄位，回 400。`waiting_input`、`failed`、`cancelled` 不得帶可交付結果。`host_reference` 使用宿主的結果 callback 和 `result_ref`。
 - Gateway 在已驗證的活躍 task、attempt、lease 內執行步驟鏈，結果先存在不可公開的伺服器持有儲存。每步保存證據 `{task_id,attempt_id,lease_version,policy_snapshot_digest,resource_id,policy_revision,step_id,step_type,contract_revision,profile_id,profile_revision,profile_sha256,input_sha256,output_sha256,verified_at}`。摘要計算解碼後實際 UTF-8 位元組。後步輸入須等於前步驗證輸出。證據不可跨任務、attempt、租約、摘要或步驟版重用。
 - 驗證全部步驟、授權及封鎖後，原子提交證據、不可變的最終位元組、Gateway 生成的 `result_ref`、完成狀態與成功回執。第一次提交失敗未發布任何可讀結果。以相同 lease 和解碼後的成功請求重送，重驗授權及緊急封鎖後回原結果，禁止重複寫入、交付或計費。相同已接受的 v2 租約改內容回 `409 idempotency_conflict`。步驟失敗回 `409 resource_policy_step_failed`，缺證據、綁定或輸出被換掉回 `409 resource_policy_result_mismatch`，租約已取消／過期／換版回 `409 stale_lease`。
-- `GET /v1/tasks/{id}/result` 由原使用者以 v1 消費端憑證讀取已交付的 Gateway 驗證結果，回 `200 {result_ref,output,output_sha256}` 及 `Cache-Control: no-store`。先驗目前 Project／Workspace／原使用者與結果狀態，再重驗緊急撤銷及實際儲存位元組的摘要。查無、越界或尚未發布回 404。已授權且已封鎖回 `409 resource_policy_emergency_disabled`。HTTP、A2A、工作流及其他結果入口只在同一檢查後暴露參照。callback 的讀取也須核對 Gateway 當下是否向該使用者釋出該結果參照。
+- 交付前驗證 Workspace、Project、消費端、主體、目標及結果狀態，再重驗緊急撤銷與儲存位元組摘要。越界、尚未發布、遭封鎖或驗證失敗均不得交付。A2A 以 Task Artifact、MCP 以工具結果提供核准內容。工作流與 callback 取用內部參照也須通過相同檢查。
 
 ## 入口與強制檢查位置
 
 | 邊界 | 既有實作入口 | P0 檢查位置 |
 | --- | --- | --- |
-| HTTP／A2A 新送件及補件 | [tasks.go](../internal/gateway/tasks.go)、[a2a_tasks.go](../internal/gateway/a2a_tasks.go) | `enqueueTask` 儲存共用快照。`resumeTask`、`resumeA2ATask` 沿原快照重驗撤銷。MCP 或內嵌宿主若提供送件工具，走同一任務操作。 |
+| A2A／MCP 送件與續行 | [共用任務服務](../internal/protocol/service.go) | 受理時保存發布及授權快照，續行沿原快照重驗撤銷。 |
 | 管理預覽與配置發布 | [agent_resources_preview.go](../internal/gateway/agent_resources_preview.go)、[workspace_agents.go](../internal/gateway/workspace_agents.go)、[release_preflight.go](../internal/gateway/release_preflight.go) | 解析前先限域，候選及儲存時驗證固定版、委派、大小與硬限制。 |
 | Workflow 開始、子派工、宿主回報 | [workflows.go](../internal/gateway/workflows.go)、[workflow_lifecycle.go](../internal/gateway/workflow_lifecycle.go) | `startWorkflowRun` 與 `insertWorkflowStep` 在保存前重算並套用父硬限制。摘要參照只從已通過交付閘門的結果傳入下一步。`reportWorkflowEffect` 僅對帳既有副作用。 |
 | 評估試跑 | [evaluation_plan.go](../internal/gateway/evaluation_plan.go)、[evaluation_worker.go](../internal/gateway/evaluation_worker.go)、[evaluation_results.go](../internal/gateway/evaluation_results.go) | quote／submit 時解析兩個配置，執行與顯示前重驗封鎖。內建 runner 須能施加同等載入、工具及交付閘門，否則回 `resource_policy_runtime_unavailable`。替身工具回覆無法提供必要步驟證據。 |

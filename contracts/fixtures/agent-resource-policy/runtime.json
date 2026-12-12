@@ -674,31 +674,6 @@
   ],
   "cases": [
     {
-      "name": "explicit-old-pin-conflicts",
-      "operation_id": "createTask",
-      "actor": "user-a",
-      "setup": "saved-skill-ref-r1-policy-pins-r2",
-      "method": "POST",
-      "path": "/v1/tasks",
-      "expected_status": 409,
-      "expected_body": {
-        "error": {
-          "code": "resource_reference_conflict",
-          "message": "Explicit reference conflicts with the policy pin",
-          "field": "/assignment/agent_resources/platform_skill_refs/0",
-          "resource_revision": 2
-        }
-      },
-      "request": {
-        "target": {
-          "type": "agent",
-          "id": "agent-summary"
-        },
-        "input": {},
-        "idempotency_key": "wrong-skill-pin"
-      }
-    },
-    {
       "name": "new-hard-conflict-blocks-preflight",
       "operation_id": "preflightAgentResourcePolicyDraft",
       "actor": "person-author",
@@ -796,21 +771,6 @@
       }
     },
     {
-      "name": "post-verify-substitution-denied",
-      "operation_id": "getVerifiedTaskResult",
-      "actor": "user-a",
-      "setup": "stored-output-bytes-differ-from-verified-digest",
-      "method": "GET",
-      "path": "/v1/tasks/task-a-summary/result",
-      "expected_status": 409,
-      "expected_body": {
-        "error": {
-          "code": "resource_policy_result_mismatch",
-          "message": "Stored output does not match its verification"
-        }
-      }
-    },
-    {
       "name": "finish-replays-without-new-output",
       "operation_id": "finishAttempt",
       "actor": "worker-approved-mcp",
@@ -842,35 +802,6 @@
         "status": "succeeded",
         "reclaimed": true,
         "output": "候選：demo-token-01，下一組 demo-token。"
-      }
-    },
-    {
-      "name": "result-delivered-to-original-user",
-      "operation_id": "getVerifiedTaskResult",
-      "actor": "user-a",
-      "setup": "same-finish-already-committed",
-      "method": "GET",
-      "path": "/v1/tasks/task-a-summary/result",
-      "expected_status": 200,
-      "expected_body": {
-        "result_ref": "arp-result-task-a-summary",
-        "output": "候選：[REDACTED]，下一組 [REDACTED]。",
-        "output_sha256": "fa6283d7d09977490b8b3d0e1091fc86d08798bb2d502fc356129b6198379a16"
-      }
-    },
-    {
-      "name": "result-hidden-from-other-user",
-      "operation_id": "getVerifiedTaskResult",
-      "actor": "user-other",
-      "setup": "same-finish-already-committed",
-      "method": "GET",
-      "path": "/v1/tasks/task-a-summary/result",
-      "expected_status": 404,
-      "expected_body": {
-        "error": {
-          "code": "not_found",
-          "message": "Resource not found"
-        }
       }
     },
     {
@@ -997,6 +928,37 @@
           "step_id": "mask-finish"
         }
       ]
+    }
+  },
+  "delivery_checks": {
+    "explicit-old-pin-conflicts": {
+      "actor": "user-a",
+      "setup": "saved-skill-ref-r1-policy-pins-r2",
+      "reason": "resource_reference_conflict"
+    },
+    "post-verify-substitution-denied": {
+      "actor": "user-a",
+      "setup": "stored-output-bytes-differ-from-verified-digest",
+      "reason": "resource_policy_result_mismatch"
+    },
+    "result-delivered-to-original-user": {
+      "actor": "user-a",
+      "setup": "same-finish-already-committed",
+      "artifacts": [
+        {
+          "artifactId": "summary",
+          "parts": [
+            {
+              "text": "候選：[REDACTED]，下一組 [REDACTED]。"
+            }
+          ]
+        }
+      ]
+    },
+    "result-hidden-from-other-user": {
+      "actor": "user-other",
+      "setup": "same-finish-already-committed",
+      "reason": "not_found"
     }
   }
 }
