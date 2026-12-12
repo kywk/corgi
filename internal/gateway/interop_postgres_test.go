@@ -34,9 +34,10 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	}
 	scope := Scope{WorkspaceID: "team", ProjectID: "work"}
 	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{scope}, "echo-worker")
-	server := httptest.NewUnstartedServer(nil)
+	mux := http.NewServeMux()
+	server := httptest.NewTLSServer(mux)
 	defer server.Close()
-	f.config.PublicBaseURL = "https://" + server.Listener.Addr().String()
+	f.config.PublicBaseURL = server.URL
 	f.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir()}
 	// Allow for a cold go run before the first request.
 	f.config.LeaseTTL = 4 * time.Minute
@@ -49,19 +50,23 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
 	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
-	f = f.withReleaseAdmin(admin)
-	server.Config.Handler = f.app.Handler()
-	server.StartTLS()
+
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
 
+	remotes := startInteropUpstreams(t, server, ca, &f.config)
+	f = f.withReleaseAdmin(admin)
+	mux.Handle("/", f.app.Handler())
+
 	policy := basicPolicy()
 	policy.Capabilities = []string{"echo"}
 	policy.ModelRequestBudget = 32
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
-	publishInteropEcho(t, f, scope)
+	contract, managed := managedInteropEcho(t, f, scope)
+	path := pw07PublicationPath(scope)
+	revision := publishInteropEcho(t, f, path, 0, contract, "managed-echo", managed)
 	web := f.key(scope.WorkspaceID, scope.ProjectID)
 	grant := consumerGrant{Enabled: true, Actions: []string{"discover", "invoke", "read"}, Targets: []string{"echo"}}
 	consumers := releaseProjectPath(scope) + "/consumers/"
@@ -70,14 +75,44 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	f.want(200, "PUT", consumers+"agent", testAdmin, "", grant)
 	worker := registerInteropWorker(t, f, scope)
 
+	env := append(os.Environ(), "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
+		"HTTP_URL="+server.URL+"/agents/echo/http", "CARD_URL="+server.URL+"/agents/echo/.well-known/agent-card.json", "MCP_URL="+server.URL+"/mcp",
+		"WEB_TOKEN="+web.Token, "SERVICE_TOKEN="+interopJWT(t, key, "agent", "client_credentials"), "DELEGATED_TOKEN="+interopJWT(t, key, "user", "authorization_code"))
+
+	runInteropClients(t, env, worker)
+	entry := checkInteropRound(t, f, path, revision, "managed-echo")
+	for _, remote := range remotes {
+		pin := registerInteropRemote(t, f, scope, remote, contract)
+		revision = publishInteropEcho(t, f, path, revision, contract, remote.id, pin)
+		runInteropClients(t, env, nil)
+		got := checkInteropRound(t, f, path, revision, remote.id)
+		checkInteropEntry(t, entry, got)
+	}
+	bad := contract
+	bad.Output = json.RawMessage(`{"type":"object","required":["result"],"properties":{"result":{"type":"number"}},"additionalProperties":false}`)
+	managed.Contract = &bad
+	draft := interopDraft(t, f, path, revision, contract, "managed-echo", managed)
+	pre := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", path+"/drafts/"+draft.DraftID+"/preflight", policyTestAuthor, releaseExpected(draft.DraftVersion)))
+	if !pre.Blocked || len(pre.TargetChecks) != 1 || pre.TargetChecks[0].ReasonCode != "contract_incompatible" {
+		t.Fatalf("expected incompatible echo member to be blocked: %+v", pre.TargetChecks)
+	}
+	checkInteropEntry(t, entry, interopEntry(t, f, path, revision))
+}
+
+func runInteropClients(t *testing.T, env []string, worker func(int) bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "run.sh", "clients")
 	cmd.Dir = interopDir
-	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
-		"HTTP_URL="+server.URL+"/agents/echo/http", "CARD_URL="+server.URL+"/agents/echo/.well-known/agent-card.json", "MCP_URL="+server.URL+"/mcp",
-		"WEB_TOKEN="+web.Token, "SERVICE_TOKEN="+interopJWT(t, key, "agent", "client_credentials"), "DELEGATED_TOKEN="+interopJWT(t, key, "user", "authorization_code"))
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if worker == nil {
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("remote interop clients: %v", err)
+		}
+		return
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +130,6 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 			if completed != 15 {
 				t.Fatalf("completed %d managed tasks, want 15", completed)
 			}
-			t.Logf("managed-echo completed %d tasks", completed)
 			return
 		case <-tick.C:
 			if worker(i) {
@@ -122,7 +156,7 @@ func interopJWT(t *testing.T, key *rsa.PrivateKey, sub, grant string) string {
 	return input + "." + encode(sig)
 }
 
-func publishInteropEcho(t *testing.T, f fixture, scope Scope) {
+func managedInteropEcho(t *testing.T, f fixture, scope Scope) (PublicationContract, workbenchAgentPin) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(interopDir, "contract.json"))
 	if err != nil {
@@ -133,19 +167,12 @@ func publishInteropEcho(t *testing.T, f fixture, scope Scope) {
 		t.Fatal(err)
 	}
 	db := f.releaseDB()
-	settings := aliasFixture(t, f, db, c)
-	// The fixture's local agent implements "work". Keep the shared echo contract intact.
+	seedReleaseFixtureModel(t, db, scope.WorkspaceID)
 	agent := releaseFixtureAgent("managed-echo")
 	agent.Capability = c.capability()
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", agent)
 	seedConsumerAgent(t, db, scope, agent.ID)
-	settings.DirectAgentIDs = []string{}
-	settings.Agents = map[string]workbenchAgentPin{agent.ID: settings.Agents["local"]}
-	settings.Groups = map[string]workbenchGroup{"echo": {WorkbenchGroupRoute: WorkbenchGroupRoute{"ordered", []string{agent.ID}}}}
-	settings.Aliases = []publicationBinding{{WorkbenchTarget{"group", "echo"}, "echo", "echo", c}}
-	path := pw07PublicationPath(scope)
-	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "publish", settings)))
-	pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
+	return c, workbenchAgentPin{CompanyRevision: 1, AssignmentRevision: 1, Contract: &c}
 }
 
 func registerInteropWorker(t *testing.T, f fixture, s Scope) func(int) bool {
