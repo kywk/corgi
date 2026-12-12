@@ -2,6 +2,12 @@
 
 前端工作區使用 Node.js 22.12 以上版本。管理台、獨立樣板及 Whippet 使用同一版 `@agent-gateway/ui`。
 
+## 維運操作入口
+
+- 按 Ctrl + K 搜尋目前有權使用的頁面。從總覽待辦前往服務、失敗任務、預算、審核與 Key 明細。
+- 在「專案與工作區」建立專案，選擇範本後可回「啟用設定」續作。從頂列開啟 [Rudy](../docs/guides/rudy-assistant.md)，先核對目前範圍再確認變更。
+- 具備專案 `agent.write` 的具名人員可在專案分頁開啟「流程設計器」。清冊和試跑需開放 EvaluationScopes 及對應權限。隔離試跑模擬單線節點順序，正式執行需另一人覆核、發布及[宿主啟動](../examples/linear-workflow/README.md)。既有兩步試點從「執行紀錄」追查。
+
 ## 安裝與啟動
 
 在 `corgi/ui` 執行。

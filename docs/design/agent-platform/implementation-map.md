@@ -5,7 +5,7 @@
 | 工作台入口 | 現行實作依據 | 原型的設計決定 |
 | --- | --- | --- |
 | 登入、頂列與側欄 | [登入](../../../ui/admin/src/admin-login.tsx)、[共用外框](../../../ui/admin/src/workbench-shell.tsx)、[範圍守衛](../../../ui/admin/src/workbench-access.ts) | 正式介面依[六組導覽對照](../../requirements/operations-workbench/interaction.md)與有效授權產生搜尋和收藏，登入返回與離頁行為見[設計規範](../../../ui/admin/DESIGN.md)。 |
-| 專案首頁、Provider 授權、調度演練 | [Project 模型](../../../ui/admin/src/models.tsx)、[節點就緒判定](../../../internal/gateway/node_readiness.go)、[HTTP v1](../../../contracts/http-v1.md) | 移至全域 Provider 模型清單，再按 Workspace 授權。下游可選已發布的 Group 或直接呼叫 Agent。演練可注入逾時並逐次追查。 |
+| 專案首頁、Provider 授權、調度演練 | [Provider 模型](../../../ui/admin/src/providers-models.tsx)、[節點就緒判定](../../../internal/gateway/node_readiness.go)、[HTTP v1](../../../contracts/http-v1.md) | 移至全域 Provider 模型清單，再按 Workspace 授權。下游可選已發布的 Group 或直接呼叫 Agent。演練可注入逾時並逐次追查。 |
 | Agent 工作、工作流程、執行節點 | [工作診斷](../../../ui/admin/src/enterprise/diagnostics.tsx)、[工作流程](../../../internal/gateway/workflow_views.go)、[節點清冊](../../../ui/admin/src/nodes.tsx) | 將工作、嘗試路徑、版本快照、節點心跳與席位放回專案脈絡；流程步驟連到對應工作。 |
 | 用量與費用、專案執行政策 | [費用](../../../ui/admin/src/enterprise/costs.tsx)、[Project 政策](../../../ui/admin/src/projects.tsx) | 分列模型計量、成功任務費及待對帳預留；平台上限限制專案併行席位與模型請求額度。 |
 | 消費端憑證 | [Project Keys](../../../ui/admin/src/keys.tsx) | Project 核發、輪替、撤銷；新舊 Key 可在切換期間並存，示範密鑰僅顯示一次。管理者身分另由存取權頁處理。 |

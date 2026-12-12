@@ -1,6 +1,6 @@
 # 維運工作台與引導式設定規格
 
-狀態為設計基線，尚未逐批驗收。這是 [A 專案工作台](../project-workbench/SPEC.md) 的操作體驗增量。沿用 [產品](../../../ui/admin/PRODUCT.md)、[設計系統](../../../ui/admin/DESIGN.md)、[Rudy](../rudy-assistant/spec.md) 及 [治理](../consumer-governance/spec.md)。若介面與現行授權衝突，先維持授權、標出缺口，依契約流程補齊。
+B0 至 B7b 已完成程式整合。逐批驗證範圍與尚待量測項目見[驗收紀錄](acceptance.md)。這是 [A 專案工作台](../project-workbench/SPEC.md) 的操作體驗增量。沿用 [產品](../../../ui/admin/PRODUCT.md)、[設計系統](../../../ui/admin/DESIGN.md)、[Rudy](../rudy-assistant/spec.md) 及 [治理](../consumer-governance/spec.md)。若介面與現行授權衝突，先維持授權、標出缺口，依契約流程補齊。
 
 [開工](kickoff.md) · [互動設計](interaction.md) · [系統介面](interfaces.md) · [實作計畫](plan.md) · [分工任務](tasks.md) · [驗收](acceptance.md)
 

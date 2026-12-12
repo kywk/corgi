@@ -1,6 +1,6 @@
 # 分工任務與依賴
 
-[開工](kickoff.md) · [計畫](plan.md) · [驗收](acceptance.md)。以下每列為一張可派工單。狀態初始為 T00、T01 可開工，其餘待依賴。實際放行以[驗收表](acceptance.md)為準。T01 可先製作資料，與 T00 合併驗收。所有項目尚未以本計畫結案。`src/` 代表 `ui/admin/src/`，`GW` 代表 `internal/gateway/`，新檔名稱為建議。
+[開工](kickoff.md) · [計畫](plan.md) · [驗收](acceptance.md)。T00 至 T17 已分批合併，T18 的自動化整合結果與未完成的環境、真人驗收見[驗收表](acceptance.md)。以下保留原始分工和退出條件。`src/` 代表 `ui/admin/src/`，`GW` 代表 `internal/gateway/`，新檔名稱為建議。
 
 | ID／批次 | 主責及寫入範圍 | 依賴 | 交付與退出 |
 | --- | --- | --- | --- |
