@@ -17,7 +17,7 @@ go test -count=1 -p 1 ./integration/...
 | `A2` | 透過 `/v1/targets` 探索直連 Agent 並以 `/v1/tasks` 送件。真實 `cmd/node` 驗證 Project 就緒隔離、Provider 中斷、帳務收據和節點替換。直連 Provider 連線建立失敗時，驗證 Group 自動換 Agent，固定 Agent 任務以 `failed` 結束。 |
 | `A4` | 探索外部 Agent 並以消費端調度送件。真實 `worker-mcp` 透過 stdio 驗證領件、Agent 資源、工具授權、結果提交、回應遺失、費率快照、取消、租約到期和未回收席位。 |
 | `manager-pools` | 探索外部 Agent 並以消費端調度送件，驗證固定 Provider／Model 只交給兩個 Worker pool 中對應模型的名額。 |
-| `governance` | Key 核發審核、到期、撤銷、暫停／恢復、外洩、交接、定期複核、閒置通知、事件投遞／重送、費用譜系、成本警示及雙實例流量限制。 |
+| `governance` | Key 核發審核、到期、維運待辦的七天提醒與撤銷後移除、撤銷、暫停／恢復、外洩、交接、定期複核、閒置通知、事件投遞／重送、費用譜系、成本警示及雙實例流量限制。 |
 | `all` | 執行上述案例。沒有管理台和瀏覽器設定時，Go 會列出略過的瀏覽器案例。 |
 
 只跑事件投遞可執行 `./integration/consumer-events.sh GA10`，會核對兩個共用資料庫的 Gateway 重送同一事件時，簽章、事件 ID 及收端去重結果。

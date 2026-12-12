@@ -28,6 +28,8 @@ Key 過期後，宿主送件或查詢會收到 401 `unauthenticated`。換用同
 
 核發非正式環境 Key 時，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys`。以實際的 Workspace、Project、負責人 ID、團隊與用途取代範例值。省略期限時使用平台的 `non_prod_max_days`。管理者可用 `GET /v1/admin/governance-settings` 讀取目前值，修改後用 `PUT` 送回整份設定。 [核發範例](key-issue.json)
 
+具 `key.issue` 的管理身分可用 `GET /v1/admin/operations/inbox?workspace_id=notes&project_id=embedded-example&kind=key` 查到期提醒。確認來源為 `ok` 後讀取 `total`，按 `source_id` 對照實際 Key。輪替後重新查詢，舊 Key 在重疊期結束或到期後退出。
+
 使用具核發權限的管理身分，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate`。`overlap_days` 可省略以套用治理預設。初始預設為 14 天，初始上限為 90 天。管理台可預覽指定天數的撤銷時間，Key 清單的 `revoke_after` 欄位會顯示舊 Key 實際排定的 UTC 時間。 [7 天重疊期範例](key-rotation.json)
 
 收到 `201` 後將一次性憑證存入宿主的機密設定，在 `revoke_after` 前切換部署，並保留原使用者 ID。新舊 Key 在各自有效且尚未撤銷時可並行送件。兩支 Key 共用譜系，新 Key 可重送原請求或查詢原任務與結果。背景工作到期會撤銷舊 Key，後續請求回 `401`，由舊 Key 送出的執行中任務進入取消流程。重複輪替同一支前任 Key 會回 `409 invalid_state`。

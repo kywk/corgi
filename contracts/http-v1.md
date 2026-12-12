@@ -635,6 +635,22 @@ Project 的 `limits.rate_limit_rps` 是 Key 每秒請求數的設定上限。`su
 
 治理指標為 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{project,reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。429 次數在各實例累計。暫停 Key 數來自共用資料庫，`reason` 使用暫停原因碼。指標標籤省略 Key ID 與譜系 ID。
 
+### 維運待辦
+
+`GET /v1/admin/operations/inbox` 使用管理身分。選用 `workspace_id`、`project_id`（須附 Workspace）、`kind`、`from`、`before`、`limit`（1 至 200，預設 50）及 `cursor`。期間沿用公司統計的 UTC 半開區間，僅篩選正式任務建立時間，預設前七個完整 UTC 日，最長 90 日。未登入回 401，超出指派範圍或不存在回 404。
+
+| kind | 動作及納入條件 | source_id／object_key | occurred_at |
+| --- | --- | --- | --- |
+| provider | 全域 `provider.read`，限未指定範圍。啟用但不可用 | Provider ID | 失效時間，缺值依序取同步嘗試、最後連線或觀測時間 |
+| task | `settings.read`，期間內失敗的正式任務 | 任務 ID | 更新時間 |
+| budget | `cost.read`，當期 `warning`、`shadow_limit_reached` 或 `hard_limit_reached` | 幣別 | 當期起點 |
+| review | `release.publish`，沿用 release-inbox 的委派、預檢及決定條件 | 草稿 ID／`agent_id/draft_id` | 草稿更新時間 |
+| key | `key.issue`，依 key.expiring 排除到期、已撤銷與重疊期結束的 Key，取最近已達的 30、7、1 天門檻 | 實際 Key ID | 門檻時間，最早為核發時間 |
+
+回傳 `{as_of,sources[],items[],next_cursor?}`。各來源先驗權再查詢，無權來源完全省略。`sources` 每筆有 `kind,status,last_success_at`，成功為 `ok` 並附完整去重後的 `total`。查詢失敗或逾時為 `unknown`，最後成功時間未知時為 null，省略總數。全部失敗時無法判定。每次重新整理從首頁取得現況。
+
+`items` 每筆有 `kind,scope,source_id,event_version,severity,occurred_at,reason_code,object_key`。依種類、完整範圍與物件鍵保留最新事件。依序為服務不可用與硬上限（critical）、待審（action）、警告（warning）、歷史失敗（history）。同級按時間遞減，再按種類、Workspace、Project、物件鍵遞增。續頁原樣保留條件和筆數，帶入上一頁的 `next_cursor`。游標綁定身分、有效指派、撤權、查詢及可見資料快照，有效五分鐘。參數錯誤、游標失效或快照改變回 400 `invalid_request`，請從首頁重查。
+
 ### 公司營運統計
 
 `GET /v1/admin/statistics` 使用管理 cookie、bootstrap 憑證或可信內嵌管理身分。資料取有效角色指派範圍的聯集，再與 `workspace_id`、`project_id` 篩選交集。`project_id` 需同時指定 `workspace_id`。Workspace 範圍的管理者可指定其下的 Project。憑證無效回 401 `unauthenticated`，缺少動作回 403 `forbidden`，查無或逾越範圍回 404 `not_found`，不合法的查詢參數回 400 `invalid_request`。

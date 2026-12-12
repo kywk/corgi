@@ -162,6 +162,7 @@ func (g *Gateway) routes() {
 	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
+	g.mux.HandleFunc("GET /v1/admin/operations/inbox", routeHandler(g.getOperationsInbox))
 	g.mux.HandleFunc("GET /v1/admin/statistics", routeHandler(g.getAdminStatistics))
 	g.nodeRoutes()
 	g.resourceRoutes()
