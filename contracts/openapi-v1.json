@@ -31000,6 +31000,7 @@
           "mode",
           "warning_micros",
           "limit_micros",
+          "workspace_id",
           "project_id",
           "currency",
           "period_start",
@@ -31010,6 +31011,9 @@
           "version"
         ],
         "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "period": {
             "type": "string",
             "enum": [

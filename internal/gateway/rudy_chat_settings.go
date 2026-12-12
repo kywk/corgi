@@ -37,9 +37,10 @@ type rudyChatSettings struct {
 }
 
 type rudyChatConnection struct {
-	dispatch modelDispatch
-	version  int64
-	digest   []byte
+	availableUntil *time.Time
+	dispatch       modelDispatch
+	version        int64
+	digest         []byte
 }
 
 func (op *operation) rudyChatRouting() (rudyChatRouting, error) {
@@ -57,12 +58,12 @@ func (op *operation) rudyChatConnection(ref ProviderModelRef) (rudyChatConnectio
 	var mode string
 	dispatch := &conn.dispatch
 	err := op.row(`SELECT p.endpoint,p.credential,p.version,sha256(convert_to(p.endpoint,'UTF8') || sha256(p.credential)),
-		p.kind,p.connection_mode,COALESCE(p.manager_revision,0)
+		p.kind,p.connection_mode,COALESCE(p.manager_revision,0),a.available_until
 		FROM gateway_providers p JOIN gateway_provider_models m ON p.id=m.provider_id
 		JOIN gateway_provider_availability a ON p.id=a.provider_id
 		WHERE p.id=$1 AND m.model_id=$2 AND m.enabled AND m.present
 		AND (a.available_until IS NULL OR a.available_until>$3)`, ref.ProviderID, ref.ModelID, op.now).
-		Scan(&dispatch.endpoint, &secret, &conn.version, &conn.digest, &dispatch.providerKind, &mode, &dispatch.managerRevision)
+		Scan(&dispatch.endpoint, &secret, &conn.version, &conn.digest, &dispatch.providerKind, &mode, &dispatch.managerRevision, &conn.availableUntil)
 	if err != nil {
 		return conn, missing(err)
 	}
@@ -152,29 +153,44 @@ func saveRudyChatSettings(op *operation) (reply, error) {
 	if body.ExpectedVersion == nil || *body.ExpectedVersion < 0 || body.Routes == nil || len(body.Routes) > rudyChatMaxRoutes || !body.Confirmed {
 		return reply{}, invalid("Provide the routing version and confirm up to three ordered routes")
 	}
-	settings, err := op.rudyChatRouting()
+	settings, err := op.validateRudyRoutes(*body.ExpectedVersion, body.Routes, nil)
 	if err != nil {
 		return reply{}, err
 	}
-	if settings.Version != *body.ExpectedVersion {
-		return reply{}, errVersion
+	settings.Routes, settings.Version = body.Routes, settings.Version+1
+	return op.commitRudyRoutes(settings)
+}
+
+func (op *operation) validateRudyRoutes(expected int64, routes []rudyChatRoute, expiresAt *time.Time) (rudyChatRouting, error) {
+	settings, err := op.rudyChatRouting()
+	if err != nil {
+		return settings, err
+	}
+	if settings.Version != expected {
+		return settings, errVersion
 	}
 	seen := map[ProviderModelRef]bool{}
-	for _, route := range body.Routes {
+	for _, route := range routes {
 		if !route.valid() || !validID(route.VerificationWorkID) || seen[route.ProviderModelRef] ||
 			(route.DataPolicy != rudyChatWorkspace && route.DataPolicy != rudyChatPlatformOnly) {
-			return reply{}, invalid("Each route needs a distinct Provider/model, evidence, and data policy")
+			return settings, invalid("Each route needs a distinct Provider/model, evidence, and data policy")
 		}
 		seen[route.ProviderModelRef] = true
-		_, reason, err := op.checkedRudyChatConnection(route, Scope{})
+		conn, reason, err := op.checkedRudyChatConnection(route, Scope{})
 		if err != nil {
-			return reply{}, err
+			return settings, err
 		}
 		if reason != "" {
-			return reply{}, errRudyEvidence
+			return settings, errRudyEvidence
+		}
+		if expiresAt != nil && conn.availableUntil != nil && conn.availableUntil.Before(*expiresAt) {
+			*expiresAt = conn.availableUntil.UTC()
 		}
 	}
-	settings.Routes, settings.Version = body.Routes, settings.Version+1
+	return settings, nil
+}
+
+func (op *operation) commitRudyRoutes(settings rudyChatRouting) (reply, error) {
 	if err := op.writeRudyChatRouting(settings); err != nil {
 		return reply{}, err
 	}

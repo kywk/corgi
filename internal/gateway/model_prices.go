@@ -157,6 +157,7 @@ func createModelPrice(op *operation) (reply, error) {
 }
 
 type costBudget struct {
+	Version int64  `json:"version"`
 	Period  string `json:"period"`
 	Mode    string `json:"mode"`
 	Warning int64  `json:"warning_micros,string"`
@@ -173,6 +174,26 @@ func (b costBudget) window(at time.Time) (time.Time, time.Time) {
 	return start, start.AddDate(0, 1, 0)
 }
 
+type budgetWrite struct {
+	Expected *int64 `json:"expected_version"`
+	Period   string `json:"period"`
+	Mode     string `json:"mode"`
+	Warning  *int64 `json:"warning_micros,string"`
+	Limit    *int64 `json:"limit_micros,string"`
+}
+
+func (body budgetWrite) validate(currency string) error {
+	if body.Expected == nil || *body.Expected < 0 {
+		return invalid("Expected a non-negative budget version")
+	}
+	if !agentCurrency.MatchString(currency) || (body.Period != "day" && body.Period != "month") ||
+		(body.Mode != "shadow" && body.Mode != "hard") || body.Warning == nil || body.Limit == nil ||
+		*body.Warning < 0 || *body.Limit < *body.Warning {
+		return invalid("Invalid currency, budget period, mode or thresholds")
+	}
+	return nil
+}
+
 func putCostBudget(op *operation) (reply, error) {
 	project, err := op.pathProject(workbenchBudgetWrite)
 	if err != nil {
@@ -182,26 +203,37 @@ func putCostBudget(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	currency := op.request.PathValue("currency")
-	var body struct {
-		Period  string `json:"period"`
-		Mode    string `json:"mode"`
-		Warning *int64 `json:"warning_micros,string"`
-		Limit   *int64 `json:"limit_micros,string"`
-	}
+	var body budgetWrite
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !agentCurrency.MatchString(currency) || (body.Period != "day" && body.Period != "month") ||
-		(body.Mode != "shadow" && body.Mode != "hard") || body.Warning == nil || body.Limit == nil ||
-		*body.Warning < 0 || *body.Limit < *body.Warning {
-		return reply{}, invalid("Invalid currency, budget period, mode or thresholds")
+	if err := body.validate(currency); err != nil {
+		return reply{}, err
 	}
-	b := costBudget{Period: body.Period, Mode: body.Mode, Warning: *body.Warning, Limit: *body.Limit}
-	_, err = op.exec(`INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (workspace_id,project_id,currency) DO UPDATE
-		SET period=excluded.period,mode=excluded.mode,warning_micros=excluded.warning_micros,limit_micros=excluded.limit_micros`,
-		project.WorkspaceID, project.ID, currency, b.Period, b.Mode, b.Warning, b.Limit)
+	b, err := op.saveCostBudget(project, currency, body)
 	return respond(http.StatusOK, b), err
+}
+
+func (op *operation) saveCostBudget(project Project, currency string, body budgetWrite) (costBudget, error) {
+	b := costBudget{Period: body.Period, Mode: body.Mode, Warning: *body.Warning, Limit: *body.Limit}
+	args := []any{project.WorkspaceID, project.ID, currency, b.Period, b.Mode, b.Warning, b.Limit}
+	query := `INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (workspace_id,project_id,currency) DO NOTHING RETURNING version`
+	if *body.Expected != 0 {
+		query = `UPDATE gateway_cost_budgets SET period=$4,mode=$5,warning_micros=$6,limit_micros=$7,version=version+1
+			WHERE workspace_id=$1 AND project_id=$2 AND currency=$3 AND version=$8 RETURNING version`
+		args = append(args, *body.Expected)
+	}
+	err := op.row(query, args...).Scan(&b.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, errVersion
+	}
+	if err != nil {
+		return b, err
+	}
+	op.event.Revision, op.event.ResourceID = b.Version, currency
+	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$4,$4)`, project.WorkspaceID, project.ID, currency, op.now)
+	return b, err
 }
 
 func (op *operation) hasHardCostBudget(workspaceID, projectID string) (bool, error) {
@@ -213,9 +245,9 @@ func (op *operation) hasHardCostBudget(workspaceID, projectID string) (bool, err
 
 func (op *operation) costBudgetFor(workspaceID, projectID, currency string) (costBudget, error) {
 	var b costBudget
-	err := op.row(`SELECT period,mode,warning_micros,limit_micros FROM gateway_cost_budgets
+	err := op.row(`SELECT version,period,mode,warning_micros,limit_micros FROM gateway_cost_budgets
 		WHERE workspace_id=$1 AND project_id=$2 AND currency=$3`,
-		workspaceID, projectID, currency).Scan(&b.Period, &b.Mode, &b.Warning, &b.Limit)
+		workspaceID, projectID, currency).Scan(&b.Version, &b.Period, &b.Mode, &b.Warning, &b.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, nil
 	}

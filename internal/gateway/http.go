@@ -147,6 +147,7 @@ func (g *Gateway) routes() {
 	g.rudyGatewayRoutes()
 	g.rudyChatRoutes()
 	g.rudyWorkspaceRoutes()
+	g.rudyActionRoutes()
 	// OS09 provider sessions: credentials, sessions, accept and result routes.
 	g.outboundProviderRoutes()
 	g.projectResourcePolicyRoutes()

@@ -2,6 +2,8 @@
 
 管理台從「Rudy」預檢 Workspace 建立時的驗證額度、比較客服模型的實測紀錄。Project 自有 Harness／Skill 從「隔離試跑」維護發布必要案例，在「版本與管理」預檢、覆核與發布。 [OpenAPI](openapi-v1.json) · [RUDY-04 需求](../docs/requirements/rudy-assistant/spec.md) · [操作範例](../examples/rudy-apply/README.md)
 
+建立空專案、調整專案預算及重排客服模型使用 [側欄操作契約](http-v1.md#rudy-側欄操作i4)。預覽最長有效 10 分鐘，受連線可用期限限制。稽核動作為 `rudy.action.preview` 和 `rudy.action.apply`，以 request_id 關聯預覽 ID，reason_code 區分三種操作。
+
 ## Workspace 配額預檢與確認
 
 以下路徑接在 `/v1/admin/rudy/workspaces/preflights`。需要具名管理身分及全平台 `workspace.write` 權限。

@@ -301,7 +301,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
     {budgets && report ? (report.budgets.length ? <BudgetAlerts budgets={report.budgets} />
       : <Panel title="目前 Project 預算"><EmptyState heading="h3" title="此範圍沒有符合的預算" /></Panel>) : null}
     {budgets && budgetRequest && workspace_id && project_id && report && !result.error
-      ? <BudgetEditor request={budgetRequest} workspace={workspace_id} project={project_id} budgets={report.budgets} onSaved={result.reload} /> : null}
+      ? <BudgetEditor key={`${workspace_id}/${project_id}`} request={budgetRequest} workspace={workspace_id} project={project_id} budgets={report.budgets} onSaved={result.reload} /> : null}
     {!budgets && report?.totals.length ? <CostSummary totals={report.totals} lineageHref={lineageHref} /> : null}
     {!budgets && report?.by_price_version?.length ? <PriceVersions versions={report.by_price_version} /> : null}
     {!budgets && report ? <Panel title="逐筆明細" flush={report.entries.length > 0}>
@@ -331,7 +331,7 @@ function BudgetEditor({ request, workspace, project, budgets, onSaved }: {
       if (!limitField.reportValidity()) return;
       setMessage('');
       await request(`/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/cost-budgets/${encodeURIComponent(currency)}`,
-        json('PUT', { period: field(data, 'period'), mode: field(data, 'mode'), warning_micros: warning, limit_micros: limit }));
+        json('PUT', { expected_version: current?.version ?? 0, period: field(data, 'period'), mode: field(data, 'mode'), warning_micros: warning, limit_micros: limit }));
       setMessage(`已儲存 ${currency} 預算。`);
       onSaved();
     }}>
@@ -343,7 +343,7 @@ function BudgetEditor({ request, workspace, project, budgets, onSaved }: {
         <Field label="超額處理" required>{control => <select {...control} name="mode" key={`${currency}/${current?.mode}`}
           defaultValue={current?.mode ?? 'shadow'}><option value="shadow">記錄超額</option><option value="hard">阻擋超額請求</option></select>}</Field>
       </div>
-      <div className="admin-filter-bar" key={currency}>
+      <div className="admin-filter-bar" key={`${currency}/${current?.version}`}>
         <TextField label="提醒門檻（百萬分之一最小貨幣單位）" required name="warning_micros" inputMode="numeric"
           pattern="[0-9]+" maxLength={19} defaultValue={current?.warning_micros}
           onChange={event => (event.currentTarget.form?.elements.namedItem('limit_micros') as HTMLInputElement).setCustomValidity('')} />

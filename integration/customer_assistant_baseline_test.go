@@ -370,7 +370,8 @@ func startCustomerAssistantSandbox(t *testing.T, h harness, p project, sandbox s
 		"input_token_limit": 8192, "output_token_limit": 180, "output_limit_field": "max_completion_tokens",
 	})
 	h.admin.want(t, 200, "PUT", projectPath(p.workspace, p.id)+"/cost-budgets/TWD", object{
-		"period": "day", "mode": "hard", "warning_micros": "1000000", "limit_micros": "2000000",
+		"expected_version": 0,
+		"period":           "day", "mode": "hard", "warning_micros": "1000000", "limit_micros": "2000000",
 	})
 	sandboxToken := h.issueNode(t, customerAssistantSandbox, p.pool, "managed", "gateway", p)
 	client, err := runtime.NewNodeClient(h.admin.base, customerAssistantSandbox, sandboxToken, h.admin.client)

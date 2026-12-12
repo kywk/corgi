@@ -319,28 +319,39 @@ func createProject(op *operation) (reply, error) {
 	}
 	p := Project{WorkspaceID: workspaceID, ID: body.ID, Name: body.Name, Background: body.Background,
 		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
+	if err := op.validateNewProject(&p); err != nil {
+		return reply{}, err
+	}
+	return op.insertProject(p)
+}
+
+func (op *operation) validateNewProject(p *Project) error {
 	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
-		return reply{}, invalid("Invalid project id, name or background")
+		return invalid("Invalid project id, name or background")
 	}
 	if p.Policy.RateLimitRPS != nil {
-		return reply{}, invalid("rate_limit_rps belongs to Project limits")
+		return invalid("rate_limit_rps belongs to Project limits")
 	}
 	if err := normalizePolicy(&p.Limits); err != nil {
-		return reply{}, err
+		return err
 	}
 	if err := normalizePolicy(&p.Policy); err != nil {
-		return reply{}, err
+		return err
 	}
 	if !p.Policy.within(p.Limits) {
-		return reply{}, errPolicy
+		return errPolicy
 	}
-	workspace, err := op.workspaceRecord(workspaceID)
+	workspace, err := op.workspaceRecord(p.WorkspaceID)
 	if err != nil {
-		return reply{}, err
+		return err
 	}
 	if workspace.Status != workspaceActive {
-		return reply{}, errState
+		return errState
 	}
+	return nil
+}
+
+func (op *operation) insertProject(p Project) (reply, error) {
 	limits, _ := json.Marshal(p.Limits)
 	policy, _ := json.Marshal(p.Policy)
 	created, err := scanProject(op.row(`INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy,rps_limit)

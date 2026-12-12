@@ -120,7 +120,8 @@ func TestGA15CostAlerts(t *testing.T) {
 	}))
 	signingKey.Store(configured.Secret)
 	admin.want(t, 200, "PUT", projectPath+"/cost-budgets/TWD", object{
-		"period": "day", "mode": "hard", "warning_micros": "1200", "limit_micros": "1500",
+		"expected_version": 0,
+		"period":           "day", "mode": "hard", "warning_micros": "1200", "limit_micros": "1500",
 	})
 	deliveries := func() []ga10Delivery {
 		return readJSON[struct{ Deliveries []ga10Delivery }](t, peer.want(t, 200, "GET", subscription+"/deliveries", nil)).Deliveries
