@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 import re
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
@@ -13,6 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ldap_fixture import local_gateway, submit_login
 from smoke import model_catalog
+from gateway_fixture import delegate, publication_settings
 
 
 CAPABILITY = "notes.summarize"
@@ -42,7 +44,7 @@ def press(control, key="Enter"):
 
 
 def call(context, base, method, path, data=None, *, status=200, token=None):
-    headers = {"Authorization": f"Bearer {token}", "X-Gateway-User-ID": "synthetic-host-user"} if token else {}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     response = context.request.fetch(base + "v1" + path, method=method, data=data, headers=headers)
     if response.status != status:
         code = response.json().get("error", {}).get("code") if "application/json" in response.headers.get("content-type", "") else None
@@ -255,13 +257,10 @@ def verify_project(page, base, project, other, fragment, agent):
 def publish_target(author, reviewer, base, workspace, project, agent):
     context = author.context
     scope = f"/admin/workspaces/{workspace}/projects/{project}"
-    company = call(context, base, "GET", f"/admin/company-agents/{agent}")
     assignment = call(context, base, "GET", f"{scope}/agents/{agent}")
     publication = f"{scope}/publication"
     revisions = call(context, base, "GET", publication + "/revisions")["revisions"]
-    settings = {"direct_agent_ids": [agent], "groups": {}, "agents": {
-        agent: {"company_revision": company["revision"], "assignment_revision": assignment["revision"]},
-    }}
+    settings = publication_settings(f"{workspace}-{agent}", assignment)
     draft = call(context, base, "POST", publication + "/drafts", {
         "base_revision": revisions[0]["revision"] if revisions else 0, "change_reason_code": "browser-fixture", "settings": settings,
     }, status=201)
@@ -281,7 +280,7 @@ def fixture_queue(platform, base, project, other, agent, node):
         key = call(context, base, "POST", f"/admin/workspaces/{workspace}/projects/{current}/keys",
                    {"name": "EA8 合成消費端", "environment": "non_prod", "owner_actor_id": "fixture-owner",
                     "owning_team": "fixture", "description": "驗證任務範圍"}, status=201)
-        keys.append(key["token"])
+        keys.append(key)
     node_token = call(context, base, "POST", "/admin/nodes", {
         "id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "gateway",
         "pool_id": project, "capacity": 1, "projects": [{"workspace_id": "qa", "project_id": project}],
@@ -289,13 +288,10 @@ def fixture_queue(platform, base, project, other, agent, node):
     call(context, base, "POST", f"/nodes/{node}/register", {
         "kind": "worker", "model_route": "gateway", "capabilities": [CAPABILITY], "ready_model_ids": [],
     }, token=node_token)
-    task = call(context, base, "POST", "/tasks", {
-        "target": {"type": "agent", "id": agent}, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-notes-1",
-    }, status=202, token=keys[0])
-    other_task = call(context, base, "POST", "/tasks", {
-        "target": {"type": "agent", "id": agent}, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-records-1",
-    }, status=202, token=keys[1])
-    return task["task_id"], other_task["task_id"], node_token
+    admin = partial(call, context, base)
+    task = delegate(context.browser, base, f"qa-{agent}", keys[0], "ea8-notes-1", SECRET_MARKER, admin)
+    other_task = delegate(context.browser, base, f"records-{agent}", keys[1], "ea8-records-1", SECRET_MARKER, admin)
+    return task, other_task, node_token
 
 
 def seed_other_assignment(platform, reviewer, base, other, agent):

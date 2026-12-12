@@ -34,10 +34,10 @@ def seed_budget(context, base, sql):
         INSERT INTO gateway_model_calls (attempt_id, request_id, request_hash, status)
         VALUES ('visual-task-6-attempt', 'workbench-budget', ''::bytea, 'succeeded');
         INSERT INTO gateway_model_ledger
-            (attempt_id, request_id, route_attempt, route_key, project_id, model_id, model_version, model_route,
+            (attempt_id, request_id, route_attempt, route_key, workspace_id, project_id, provider_id, model_id, model_version, model_route,
              reserved_at, period_start, period_end, currency, price_snapshot, reserved_cost_micros,
              state, outcome, reason_code, estimated_cost_micros)
-        SELECT a.id, 'workbench-budget', 1, 'primary', t.project_id, 'ea8-assistant', 1, 'node_direct',
+        SELECT a.id, 'workbench-budget', 1, 'primary', t.workspace_id, t.project_id, 'ea8-provider', 'ea8-assistant', 1, 'node_direct',
             now(), date_trunc('day', now(), 'UTC'), date_trunc('day', now(), 'UTC') + interval '1 day',
             'USD', '{}', 200, 'settled', 'succeeded', '', 150
         FROM gateway_attempts a JOIN gateway_tasks t ON a.task_id = t.id
@@ -287,7 +287,7 @@ def main():
     parser.add_argument("--chromium-path", type=Path)
     parser.add_argument("--layout-and-ranking", action="store_true", help="Measure layout and ranking without replaying account, focus or alert flows")
     args = parser.parse_args()
-    for name in ("GATEWAY_A2A_CONFIG", "GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
+    for name in ("GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
         os.environ.pop(name, None)
     with isolated_postgres("postgres:17-alpine") as (dsn, sql), local_gateway(
         args.gateway_bin.resolve(), ADMIN_DIST, dsn,

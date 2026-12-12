@@ -31,7 +31,7 @@ def request(url, token, body=None, headers=None, status=200):
         response = error
     with response:
         check(response.status == status, f"HTTP {response.status}, expected {status}")
-        if status != 200:
+        if status == 404:
             return
         text = response.read().decode()
         if response.headers.get_content_type() == "text/event-stream":
@@ -53,7 +53,7 @@ def rpc(url, token, method, params, code=None):
         params["_meta"] = {"io.modelcontextprotocol/protocolVersion": VERSION,
                            "io.modelcontextprotocol/clientInfo": {"name": "interop", "version": "1"},
                            "io.modelcontextprotocol/clientCapabilities": {}}
-    reply = request(url, token, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers)
+    reply = request(url, token, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers, 400 if code == -32602 else 200)
     check(reply["jsonrpc"] == "2.0" and reply["id"] == 1, method)
     if code is not None:
         check("result" not in reply and reply["error"]["code"] == code, method)

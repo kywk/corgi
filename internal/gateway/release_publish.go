@@ -235,6 +235,10 @@ func publishReleaseDraft(op *operation) (reply, error) {
 		DraftID: d.DraftID, DraftVersion: d.DraftVersion, ChangeReasonCode: d.ChangeReasonCode,
 		Deleted: after.deleted(), Settings: d.Settings, Preflight: d.Preflight, Review: d.Review,
 	}
+	if after.assignment != nil {
+		// Pin the catalog revision verified by preflight, just as saveWorkspaceAgent does.
+		v.Settings = after.json()
+	}
 	if err := op.recordPublishedRevision(v); err != nil {
 		return reply{}, err
 	}

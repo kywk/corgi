@@ -191,11 +191,13 @@ func (op *operation) replayAttemptFinish(a attemptState, t taskState, body finis
 		}
 	}
 	if body.Status == "succeeded" && wantsVerifiedResult(policy) {
-		purged, err := op.taskDeliveryPurged(t)
-		if err != nil {
+		if t.outputRequired {
+			if err := op.checkVerifiedArtifactReplay(a, t, saved); err != nil {
+				return reply{}, err
+			}
+		} else if purged, err := op.taskDeliveryPurged(t); err != nil {
 			return reply{}, err
-		}
-		if purged {
+		} else if purged {
 			if saved.ResultRef != "" || t.ResultRef != "" {
 				return reply{}, errResourcePolicyResultMismatch
 			}

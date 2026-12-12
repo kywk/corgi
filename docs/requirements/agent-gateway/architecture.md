@@ -2,7 +2,7 @@
 
 [需求](spec.md) · [介面邊界](interfaces.md) · [資料模型](data-model.md) · [分批交付](plan.md)
 
-以下描述目標架構。實線依圖例表示呼叫或資料流，虛線表示既有連線上的回傳或非同步通知。圖中的部署元件不等於獨立微服務。
+以下為現行部署與設計要求，放行範圍見[各批落差](plan.md)。實線依圖例表示呼叫或資料流，虛線表示既有連線上的回傳或非同步通知。圖中的部署元件不等於獨立微服務。
 
 ## 1. 誰能呼叫什麼
 
@@ -34,14 +34,14 @@ flowchart LR
     Probe --> Diff{與核准版相符？}
     Diff -->|首次或有差異| Review[檢視差異並核准]
     Review --> Grant[授權 Workspace]
-    Diff -->|無變動| Health[只更新健康狀態]
+    Diff -->|無變動| Health[新增發現版並沿用核准版]
     Grant --> Assign[分配到 Project]
     Assign --> Check[驗證契約與群組能力]
     Check --> Publish[發布別名及版本]
     Publish --> Discover[Agent Card 與工具清單]
 ```
 
-探測失敗保留最後核准版及失敗原因，禁止未核准版本接管既有別名。若原版已無法履約，停止新派工並提示管理者。發布預檢核對能力、資料保存、連線路徑、費用與 Workspace 授權，保留專案既有正式環境擴權與改價的雙人覆核。發布與撤銷均更新版本並失效快取。讀取快取不能略過即時撤權判定。
+每次成功同步均建立發現版。探測失敗保留最後核准版，將來源標為 unhealthy 與 incompatible，禁止未核准版本接管既有別名。若原版已無法履約，停止新派工並提示管理者。驗收時須確認發布預檢核對能力、資料保存、連線路徑、費用與 Workspace 授權，保留專案既有正式環境擴權與改價的雙人覆核。發布與撤銷均更新版本並失效快取。讀取快取不能略過即時撤權判定。
 
 ## 3. 送件、補件與交付
 
@@ -110,8 +110,8 @@ flowchart LR
       G2[Gateway]
     end
     subgraph Edge[可連外網段]
-      C[Connector 或 Manager] -->|主動建立受認證 Session| G2
-      G2 -.->|沿原連線派送| C
+      C[cmd/connector] -->|主動發出認證請求| G2
+      G2 -.->|回應輪詢派送| C
       C -->|HTTPS| A2[核准的遠端服務]
     end
 ```
@@ -123,17 +123,19 @@ flowchart LR
 | IdP 與成果儲存 | 使用部署核准的服務 | 先驗證內網可達的信任資料與儲存端點；無法驗證時拒絕，不自行開外連 |
 | 節點斷線 | 不影響其他已授權路徑 | 待送工作維持排隊，已送未明者查證。禁止改用 Gateway 直接外連 |
 
-連線能力依來源和目的地配置，任務只帶受控識別碼。每個操作綁定授權範圍、請求識別碼、嘗試版本、期限及結果上限。重連後拒絕過期回覆；採本機機密引用，避免把消費端權杖傳給上游。沿用[節點 Session](../../../contracts/node-sessions-v1.md)的主動建連及租約概念，擴充前先凍結訊框與測試。
+連線能力依來源和目的地配置，任務只帶受控識別碼。每個操作綁定授權範圍、請求識別碼、嘗試版本、期限及結果上限。重連後拒絕過期回覆；採本機機密引用，避免把消費端權杖傳給上游。[Connector 用戶端](../../../internal/connector/session/client.go)向 `/v1/connectors/{route}/` 發送 open、heartbeat、poll、result、close。由 [Gateway](../../../internal/gateway/connector.go) 核對路由、世代與租約。此通道與 [Node Session](../../../contracts/node-sessions-v1.md) 分開，Worker 領件憑證無法代用。
 
 ## 6. 程式邊界與故障隔離
 
-| Go 模組（目標） | 責任 | 禁止跨越的界線 |
-| --- | --- | --- |
-| gateway | 獨立及內嵌入口、設定、啟停、依賴組裝 | 不另寫一套內嵌派工流程 |
-| protocol/a2a、protocol/mcp | SDK、輸入驗證、標準錯誤及事件轉換 | 不自行寫入任務表或判定計價 |
-| identity、registry、publication | 主體、來源、授權、契約與快照 | 不把 SDK 型別當永久資料模型 |
-| execution、governance | 狀態轉移、取消、候選、預留與結算 | 不依賴 HTTP handler |
-| connector | 遠端呼叫、模型、MCP、節點傳輸 | 不接受消費端提供任意上游 |
-| artifact、event、storage | 內容、過期、事件投遞、PostgreSQL 存取 | 不透過日誌或事件繞過成果授權 |
+| Go 位置 | 現行責任 |
+| --- | --- |
+| gateway.go、cmd/gateway、internal/gateway | 共用啟停與組裝。protocol_routes.go 掛載公開入口，protocol_service.go 在各操作重驗主體與授權。 |
+| internal/protocol/a2a、mcp | SDK 與協議轉接，將標準操作交給共用服務。 |
+| internal/identity、registry | OAuth 驗證與名片探索。授權、覆核、發布與交易留在 internal/gateway。 |
+| internal/gateway、internal/governance | invocation.go 受理與去重，dispatch_remote.go 及 remote_transport.go 負責遠端委派，governance_remote.go 處理費用與用量對帳。 |
+| internal/connector/{a2a,mcp,session} | 遠端協議、上游工具及隔離傳輸，限制目的地與操作。 |
+| internal/artifact、event、telemetry | 成果、持久事件與選用的 OTLP 追蹤。推播設定與派送在 internal/gateway/push_*.go。 |
 
-交易內保存必要事件，通知只喚醒讀者。重啟後按未完成紀錄續送，慢速訂閱者以有界緩衝處理，超限可斷線重查。OTLP 不可用時限制佇列及重試，排程仍能運作；必要稽核寫入失敗時不得提交受稽核的變更。追蹤以任務及嘗試關聯，指標僅採有限類別，不放原文、憑證或下載網址。
+[Watch](../../../internal/gateway/protocol_service.go) 每 300 毫秒查詢最新任務，版本變更才送出，遇中斷或終態停止。兩次查詢間的中間版本可能合併。持久事件支援投遞與重試，SSE 沒有逐筆回放保證。重連時先查任務，依名片能力重新訂閱。
+
+故障隔離要求包括慢速讀者可斷線重查、OTLP 故障不阻塞排程、必要稽核失敗時交易不可提交。指標僅採有限類別，不放原文、憑證或下載網址。

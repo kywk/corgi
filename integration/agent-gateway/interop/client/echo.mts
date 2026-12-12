@@ -15,7 +15,7 @@ async function request(url: string, token: string, body?: object, headers: Recor
   })
   assert.equal(res.status, status)
   const text = await res.text()
-  if (status !== 200) return
+  if (status === 404) return
   if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
     for (const event of text.replaceAll("\r\n", "\n").split("\n\n")) {
       const data = event.split("\n").filter(s => s.startsWith("data:")).map(s => s.slice(5)).join("\n").trim()
@@ -40,7 +40,7 @@ async function rpc(url: string, token: string, method: string, params: Record<st
       "io.modelcontextprotocol/clientCapabilities": {},
     }
   }
-  const reply = await request(url, token, { jsonrpc: "2.0", method, id: 1, params }, headers)
+  const reply = await request(url, token, { jsonrpc: "2.0", method, id: 1, params }, headers, code === -32602 ? 400 : 200)
   assert.equal(reply.jsonrpc, "2.0")
   assert.equal(reply.id, 1)
   if (code !== undefined) {

@@ -1,12 +1,19 @@
 # Corgi 執行架構
 
-Gateway 位於內網並持久化任務、派工政策、席位、租約和結果引用。每個執行節點以自己的身分主動向 Gateway 報到、領件、續租與提交。Manager 節點與 Worker 節點可以部署在不同主機，各自向 Gateway 領件。領域服務負責保存實際結果，並在使用者讀取時核對權限。
+## 發布與執行邊界
 
-## 公司 Agent 與 Workspace 分配
+Web 後端以 A2A HTTP+JSON 委派工作。獨立 AI Agent 可從發布名片選擇 HTTP+JSON 或 JSON-RPC，也可透過共用 MCP 呼叫工具。Gateway 驗證 Bearer、Workspace、Project、消費端、主體、動作及別名。產品後端若共用服務身分，另負責每位登入者的任務權限。[消費端指南](../guides/consumer-integration.md)
 
-宿主使用 Project key、可信使用者身分及 Workspace 向 Gateway 查詢獲配的公司 Agent。agent_id 代表業務服務，可由不同節點承接。平台設定能力、模型、計價、工具及 Harness／Skill，再將 Agent 分配給 Workspace。專案管理者僅能在獲授權的分配上調整領域指示與 Skill 子集。
+公司目錄的 Agent 取得 Workspace 授權後分配至 Project。發布清冊固定成員版本、業務契約與公開別名，經預檢及雙人覆核後生效。每次嘗試記錄實際執行者，派工時重查授權、政策與額度。[上游操作](../guides/agent-publication.md)
 
-Gateway 接受任務時保存有效設定快照，依能力、路由、模型、工具與資源池政策選擇節點。固定費率以成功任務為計費單位；受管模型呼叫額度繼續由執行路徑逐次記錄。[公司 Agent 規格](../requirements/company-agents/spec.md)
+| 上游 | 連線與執行 |
+| --- | --- |
+| 遠端 Agent | Gateway 經核准的 HTTPS 介面或[隔離 Connector](../../deploy/outbound-sessions/connector.md)委派給遠端 A2A 服務。遠端保有自己的執行環境。 |
+| 受管 Agent | Manager 或 Worker 以獨立身分主動報到、領件、續租與提交。Gateway 按模型、工具、能力、範圍與資源池選擇節點。 |
+| Group | 依發布策略選擇相容成員。允許改派時仍需未送達或執行前拒絕的證據。已受理後失聯須對帳，避免重複副作用與計費。 |
+
+Gateway 以 PostgreSQL 保存任務、事件和執行紀錄。發布成果按契約驗證，透過 A2A Artifact 或 MCP 工具結果交付。單機可用本機目錄，多實例共用 S3 相容儲存。限時連結仍需授權，內容清除後只依保留的中繼資料追查。[發布契約](../../contracts/project-workbench-publication.md)
+
 ## 節點模型出口
 
 | 模型路由 | 發出模型請求的位置 | 憑證持有者 | 適用環境 |
@@ -17,13 +24,13 @@ Gateway 接受任務時保存有效設定快照，依能力、路由、模型、
 
 各模型路由的驗收結果見[實作計畫](../tracking/implementation.md)。內網主機只需能提供 Gateway API 給節點。節點需要連到 Gateway 與配置的結果服務；直連節點另需連到模型端點。有工具的任務還需要節點可達對應的工具服務。經反向代理的 Gateway URL 需包含對外服務的路徑前綴。
 
-## 同一件任務的兩個 MCP 方向
+## Worker 領件與上游工具
 
-外部 Agent 用本機 stdio 呼叫 Worker MCP，轉接器持有節點 token 並代表它處理租約。當任務需要領域操作時，轉接器依任務授權向已綁定的工具服務送出請求。領域工具本身也可由 MCP 伺服器提供。工具連線設定屬於部署配置；任務內容不能自行指定其他服務或取得節點憑證。[Worker MCP 契約](../../contracts/worker-mcp-v1.md) · [領域 MCP 契約](../../contracts/mcp.md)
+消費端 `/mcp` 使用 Project 的消費端授權。擔任 Worker 的外部 Agent 用本機 stdio 呼叫 Worker MCP，轉接器持有節點 token 並代表它處理租約。當任務需要領域操作時，轉接器依任務授權向已綁定的工具服務送出請求。領域工具本身也可由 MCP 伺服器提供。工具連線設定屬於部署配置；任務內容不能自行指定其他服務或取得節點憑證。[Worker MCP 契約](../../contracts/worker-mcp-v1.md) · [領域 MCP 契約](../../contracts/mcp.md)
 
 ## 外部 Agent 擔任 Manager 的適用範圍
 
-建議讓 Agent 產生任務拆解與分工草案，由操作者決定是否送件。心跳、租約續期、重送與取消回收交由常駐 runtime；這些操作需要在模型等待、斷線及程序重啟時維持一致。若要授權 Agent 自動建立子任務，需要另外定義可操作的 Project、每次規劃的額度、重複送件處理及父子任務稽核。本版外部接線使用 Worker 身分。[節點契約](../../contracts/agent-nodes-v1.md)
+建議讓 Agent 產生任務拆解與分工草案，由操作者決定是否送件。心跳、租約續期、重送與取消回收交由常駐 runtime；這些操作需要在模型等待、斷線及程序重啟時維持一致。若要授權 Agent 自動建立子任務，需要另外定義可操作的 Project、每次規劃的額度、重複送件處理及父子任務稽核。領件與委派需分別配置節點與消費端身分。[節點契約](../../contracts/agent-nodes-v1.md)
 
 ## 對外常駐連線
 

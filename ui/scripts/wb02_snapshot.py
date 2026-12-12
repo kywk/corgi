@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from enterprise_ea8 import (
     CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, publish_target, save_draft, sign_in, textbox,
 )
 from enterprise_ldap_fixture import local_gateway
+from gateway_fixture import delegate
 from workbench_acceptance import capture, heading
 
 
@@ -179,11 +181,9 @@ def submit(page, base, project, workspace, agent):
     key = call(page.context, base, "POST", f"/admin/workspaces/{workspace}/projects/{project}/keys", {
         "name": "WB-02 synthetic client", "environment": "non_prod", "owner_actor_id": "fixture-owner",
         "owning_team": "fixture", "description": "驗證配置快照",
-    }, status=201)["token"]
-    return call(page.context, base, "POST", "/tasks", {
-        "target": {"type": "agent", "id": agent}, "input": "WB-02 SYNTHETIC TASK INPUT",
-        "idempotency_key": f"wb02-{workspace}",
-    }, token=key, status=202)["task_id"]
+    }, status=201)
+    return delegate(page.context.browser, base, f"{workspace}-{agent}", key, f"wb02-{workspace}",
+                    "WB-02 SYNTHETIC TASK INPUT", partial(call, page.context, base))
 
 
 def compare_from_workbench(page, task, width, evidence):
@@ -243,7 +243,6 @@ def run(browser, base, project, evidence):
         for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
             target = f"/admin/workspaces/{workspace}/projects/{current}/agents/{agent}"
             publish_settings(platform, reviewer, base, target, assignment_settings)
-            publish_target(platform, reviewer, base, workspace, current, agent)
         actor = sign_in(scoped, base, "project", href)
         expect(source_cell(scoped, "Skill", "Workspace 覆寫")).to_have_text("沿用平台 Skill")
         expect(source_cell(scoped, "Skill", "目前生效")).to_contain_text(SKILLS[1])
@@ -256,6 +255,9 @@ def run(browser, base, project, evidence):
         subset = update_skills(scoped, reviewer, base, assignment_path, href, [SKILLS[0]])
         expect(source_cell(scoped, "Skill", "目前生效")).to_have_text(SKILLS[0])
         expect(source_cell(scoped, "領域指示", "目前生效")).to_have_text(DOMAIN)
+        # 發布時固定分配版本，待 QA 完成 Skill 子集設定再發布。
+        for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
+            publish_target(platform, reviewer, base, workspace, current, agent)
         task = submit(platform, base, project, "qa", agent)
         same_project_task = submit(platform, base, project, "demo", agent)
         other_task = submit(platform, base, other, "records", agent)

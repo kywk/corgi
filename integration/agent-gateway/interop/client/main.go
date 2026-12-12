@@ -128,7 +128,11 @@ func rpc(endpoint, token, method string, params object, code int) json.RawMessag
 			"io.modelcontextprotocol/clientCapabilities": object{}}
 	}
 	var reply envelope
-	request(endpoint, token, object{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers, 200, &reply)
+	status := http.StatusOK
+	if code == -32602 && strings.HasPrefix(method, "tools/") {
+		status = http.StatusBadRequest
+	}
+	request(endpoint, token, object{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers, status, &reply)
 	check(reply.JSONRPC == "2.0" && reply.ID == 1, method)
 	if code != 0 {
 		check(reply.Result == nil && reply.Error != nil && reply.Error.Code == code, method)

@@ -1,90 +1,113 @@
 # 消費端串接指南
 
-給要從自己的後端呼叫 Corgi Agent 的應用開發者。完整欄位與錯誤碼以 [HTTP v1 消費端](../../contracts/http-v1.md#消費端)、[消費端調度 v1](../../contracts/workbench-dispatch-v1.md) 與 [OpenAPI](../../contracts/openapi-v1.json) 為準；本文只說明串接順序與各狀態該怎麼處理。範例使用 `https://gateway.example.invalid/corgi` 與 `notes-summary` 等佔位值。
+先取得[發布資訊](agent-publication.md)，包含完整 Agent Card URL、HTTP+JSON 基底、MCP URL、別名、工具名、輸入輸出 Schema、範例及保存期限。已知網址可直接使用。瀏覽器只連產品後端，AI Agent 使用另一個已登錄的消費端。兩者皆無需安裝 Corgi SDK 或提供內部 Agent、模型及 Project ID。
 
-## 上線前向平台方確認
+## 授權與身分
 
-| 項目 | 由誰準備 | 確認方式 |
-| --- | --- | --- |
-| Workspace 與 Project | 平台管理者 | 對方告知 `workspace_id`、`project_id`；請求本身不帶這兩個欄位。 |
-| Project Key | 具 `key.issue` 的管理者核發；`prod` Key 須另一位管理者核准 | 一次性憑證直接存進後端的機密設定，不放前端、不寫日誌。記下到期日。 |
-| 已發布的目標 | 平台管理者發布 Project 清冊 | 用 Key 呼叫 `GET /v1/targets`，回傳的 `targets` 含要用的 Agent 或 Group。 |
-| 執行端在線 | 平台方的節點與模型 | 送一筆合成任務，確認在預期時間內離開 `queued`。 |
+以 `P=/v1/admin/workspaces/notes/projects/notes-project` 為例。具 `key.issue` 的管理者用 `GET P/consumers` 查詢綁定，`PUT P/consumers/{consumer_id}` 完整取代一筆設定。`targets` 填發布別名。`discover` 用於探索、`invoke` 送件、`read` 查詢、`resume` 續行、`cancel` 取消，按需授予。下例為 OAuth 服務 `notes-web` 的完整操作權限。
 
-`GET /v1/targets` 回 revision `0` 與空陣列代表 Project 尚未發布；清單少了某個目標，通常是未發布、已停用，或 Project 政策、Provider 授權不允許其模型。這些都要請平台方處理，消費端無法自行修正。
-
-客服產品各用獨立的 Project、Agent 分配與 Project Key。請平台方發布強制載入的客服平台 Harness，停用所有工具，並只委派使用 Project 領域 Skill。宿主送件前先遮罩個資，收到結果後依 CA-3 schema 和查詢候選白名單驗證，再顯示回覆或依 `handoff` 轉真人客服。 [客服設定範例](../../examples/customer-assistant/README.md)
-
-## 呼叫流程
-
-每次請求都帶兩個標頭：`Authorization: Bearer <project_key>` 與 `X-Gateway-User-ID`（你的後端已驗證的終端使用者 ID）。同一任務的後續查詢、續行與取消必須使用同一使用者，否則回 `404`。
-
-1. **探索**：`GET /v1/targets`，快取結果並記下 `publication_revision`；revision 改變時重新讀取。
-2. **送件**：`POST /v1/tasks`，body 只能有 `target`、`input`、`idempotency_key` 三個欄位。`idempotency_key` 由你產生並與業務請求一對一（例如表單送出 ID）；網路逾時或 5xx 時用同一個鍵與同一內容重送，會拿回原 `task_id`，不會重複建立。
-3. **追蹤**：輪詢 `GET /v1/tasks/{id}`，建議從 2 秒起逐步拉長到 30 秒。Group 目標的回應另含 `dispatch`，記錄實際選到的 Agent、Provider 與模型。
-4. **取結果**：`status` 為 `succeeded` 後呼叫 `GET /v1/tasks/{id}/result`。回傳的是**結果參照**（`result_ref`），內容格式由 Agent 與宿主的業務契約決定；若 Agent 把結果寫回你的系統，以參照到你那邊讀取。
-5. **補件／取消**：`waiting_input` 時以 `POST /v1/tasks/{id}/resume` 送出補充的 `input` 與新的 `idempotency_key`；不再需要時 `POST /v1/tasks/{id}/cancel`。
-
-```http
-POST /v1/tasks
-Authorization: Bearer <project_key>
-X-Gateway-User-ID: user-1
-Content-Type: application/json
-
-{"target":{"type":"agent","id":"notes-summary"},"input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}
+```json
+{
+  "issuer":"https://idp.example","client_id":"notes-web","enabled":true,
+  "actions":["discover","invoke","read","resume","cancel"],"targets":["notes-summary"]
+}
 ```
 
-`input` 的結構由 Agent 決定，請向 Agent 負責人取得範例；Gateway 只要求它是 JSON。
+- **OAuth**　Gateway 設定 `GATEWAY_OAUTH_CONFIG` 的 `issuer`、`audience` 和 `jwks`，使用企業 IdP 核發的 RS256 存取權杖。服務用 `client_credentials`，`sub=client_id`。委派用 `authorization_code`，`sub` 須為不同於 client 的使用者。權杖 `scope` 為空格分隔的動作，取管理授權交集。另以不同 `consumer_id` 和 `client_id` 登錄 AI Agent。金鑰輪替、必要 claims 見[消費端身分契約](../../contracts/agent-consumers.md)。
+- **Project Key**　非正式環境用 `POST P/keys` 送[核發範例](../../examples/embedded/key-issue.json)。正式環境用 `POST P/key-requests`，由另一位具 `key.approve` 者 `POST P/key-requests/{request_id}/approve`，申請人再 `POST P/key-requests/{request_id}/issue`。立即保管一次性 `token`。初始授權含所有動作與該 Project 全部別名，交付前用 `lineage_id` 當 `consumer_id`，移除上例的 `issuer` 和 `client_id` 後 PUT 限縮。輪替沿用譜系。[Key 治理操作](consumer-key-governance.md)
+- **宿主授權**　每次請求使用 `Authorization: Bearer <憑證>`。Key 和 OAuth 服務權杖代表服務。產品必須持久綁定租戶、登入者、操作、別名、對話及任務，查詢、下載、補件和取消前重驗歸屬。委派時 Gateway 另依已驗證的發行者與使用者隔離。勿把憑證、完整歷史或下載網址回傳瀏覽器。
 
-## 任務狀態與處理
+## Web 後端用 HTTP+JSON
 
-| `status` | 意義 | 消費端動作 |
-| --- | --- | --- |
-| `queued` | 已受理，等待派工 | 繼續輪詢；依 `reason_code` 判斷是否需要通知平台方（見下表）。 |
-| `running` | 執行端已領件 | 繼續輪詢。 |
-| `waiting_input` | Agent 需要補件 | 向使用者取得資料後 `resume`。 |
-| `cancelling` | 取消中 | 等待轉為 `cancelled`。 |
-| `succeeded` | 完成 | 讀取結果參照。 |
-| `failed`／`cancelled` | 終態 | 依 `reason_code` 顯示訊息；要重試請用新的 `idempotency_key` 重新送件。 |
+以下使用 Bash、curl、jq。由後端安全注入 `ACCESS_TOKEN`（原始存取權杖或 Key）。`CARD_URL` 換成管理者交付的完整網址，僅信任已核准的 HTTPS 目的地，不跟隨轉址。此範例以 `notes-summary` 的 `text` 輸入及 `summary` 輸出為準，測試前確認有 `discover`、`invoke` 和 `read`。
 
-排隊原因（`queued` 時的 `reason_code`）：
+```bash
+set -euo pipefail
+: "${ACCESS_TOKEN:?請先注入消費端憑證}"
+CARD_URL='https://gateway.example.invalid/corgi/agents/notes-summary/.well-known/agent-card.json'
+agent_request() {
+  curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" -H 'A2A-Version: 1.0' "$@"
+}
+card=$(agent_request "$CARD_URL")
+http_base=$(jq -er 'first(.supportedInterfaces[] | select(.protocolVersion=="1.0" and .protocolBinding=="HTTP+JSON") | .url)' <<<"$card")
+[[ "$http_base" == "${CARD_URL%/.well-known/agent-card.json}/http" ]] || exit 1
+agent_json() {
+  agent_request -H 'Accept: application/a2a+json' -H 'Content-Type: application/a2a+json' "$@"
+}
+body='{"message":{"messageId":"notes-001","role":"ROLE_USER","parts":[{"data":{"text":"週五完成報告"}}]},"configuration":{"returnImmediately":true}}'
+sent=$(agent_json --data "$body" "$http_base/message:send")
+task_id=$(jq -er '.task.id' <<<"$sent")
+task=$(agent_json "$http_base/tasks/$task_id")
+jq '{id,contextId,state:.status.state}' <<<"$task"
+```
 
-| 原因 | 意義 | 建議 |
-| --- | --- | --- |
-| `capacity_exhausted`、`project_concurrency_exhausted`、`key_concurrency_exhausted` | 席位或併行上限已滿 | 正常尖峰，繼續等；長時間不退再通知平台方調整上限。 |
-| `no_eligible_node` | 沒有符合資格的執行端在線 | 通知平台方確認節點。 |
-| `model_not_ready` | 指定模型的供應端未就緒 | 通知平台方確認 Provider 連線。 |
-| `resource_policy_host_not_ready` | 執行端尚未申報或未獲核准 Agent 資源政策要求的能力 | 通知平台方核對節點申報與部署核准。 |
-| `model_budget_exhausted`、`model_cost_route_unavailable` | Project 模型額度用盡，或路由無法依成本預算計費 | 通知平台方調整預算或路由。 |
+已配置可信 HTTP 基底時可直接指定 `http_base`，省去讀名片步驟。需要分頁探索時才用 `GET /v1/agents`，讀 `items[].card_url`，將 `next_cursor` 編碼為下一頁的 `cursor`。[目錄契約](../../contracts/http-v1.md#消費端)
 
-建議為 `queued` 設定業務上可接受的等待上限（例如 10 分鐘），逾時後提示使用者並附 `task_id` 回報平台方。
+- **立即回傳或等待**　送件讀 `task.id`，查詢直接回 Task。省略 `configuration` 會等待中斷、終態或等待逾時。HTTP 成功後都要判斷 `status.state`。`TASK_STATE_SUBMITTED` 或 `TASK_STATE_WORKING` 時退避重查。已知任務 ID 就查詢原任務。
+- **斷線及去重**　先保存每次業務操作的 `messageId` 及本文。送件回應遺失時用同一主體、別名及原本文重送。新操作換新 ID。不可用同一 ID 修改業務內容，也別因結果未知就另送新工作。
+- **補件與授權**　`TASK_STATE_INPUT_REQUIRED` 時沿用原任務和對話，使用新訊息 ID 與單一 `data` Part。下例處理上次查詢的 `task`，仍在執行時先重新查詢並更新變數。補件分支僅供支援補件且接受 `text` 的發布。`TASK_STATE_AUTH_REQUIRED` 時先循外部授權流程完成授權，以同一主體續行，勿把權杖放入訊息。終態不能重開，多輪追問僅保留 `contextId`。
+- **串流與取消**　確認名片支援串流才用 `POST /message:stream`，接受 `text/event-stream`。斷線先查最新狀態，尚未終止才 `POST /tasks/{id}:subscribe`。需要取消時執行 `agent_json --data '{}' "$http_base/tasks/$task_id:cancel"`，繼續追到終態。等待逾時與斷線都不會自行取消。
+- **終態與成果**　`TASK_STATE_FAILED`、`TASK_STATE_REJECTED`、`TASK_STATE_CANCELED` 皆停止輪詢。`TASK_STATE_COMPLETED` 後核對 `artifacts[].parts[]`、數量及 Schema。只取核准的 `data`、文字或檔案。大檔用相同授權在期限內向可信 Gateway 下載，保留簽章查詢字串。依保存政策及時處理結果，清除後不可假定能重讀。
 
-## 錯誤與重試
+```bash
+case $(jq -er '.status.state' <<<"$task") in
+  TASK_STATE_INPUT_REQUIRED)
+    followup=$(jq -c '{message:{taskId:.id,contextId:.contextId,messageId:"notes-002",
+      role:"ROLE_USER",parts:[{data:{text:"補充資訊：限一段"}}]}}' <<<"$task")
+    agent_json --data "$followup" "$http_base/message:send" | jq '.task.status.state'
+    ;;
+  TASK_STATE_COMPLETED)
+    jq -er '[.artifacts[].parts[].data.summary | select(type=="string")] | if length==1 then .[0] else error("摘要數量不符") end' <<<"$task"
+    ;;
+esac
+```
 
-| HTTP／`error.code` | 處理 |
+## AI Agent 用 A2A 或 MCP
+
+**委派工作**　使用 AI Agent 自己的 Bearer 讀名片，選用 `supportedInterfaces` 的 1.0 綁定。HTTP+JSON 同上。選 `JSONRPC` 時向該介面 URL POST `application/json`，帶 `A2A-Version: 1.0`。`SendMessage` 的 `params` 是上方完整送件本文，取 `result.task`。同一主體也可跨綁定查詢剛才的任務。
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"替換為該主體的任務 ID"}}
+```
+
+先查 `error` 再讀 `result.status.state`。RPC `id` 只配對回應。不可見任務回 `-32001`，同一訊息改內容回 `-32602`。支援推播時在受理後才登錄核准的回呼目的地。[A2A 契約](../../contracts/a2a.md)
+
+**使用工具**　將支援 `2026-07-28` 的 MCP SDK 設為 Streamable HTTP，連 `https://gateway.example.invalid/corgi/mcp`，每次附上消費端 Bearer。OAuth 部署可從 `WWW-Authenticate` 的 `resource_metadata` 找到授權伺服器。由 SDK 處理協議版本與能力協商，依序執行下列操作。
+
+1. `tools/list` 核對工具名、`inputSchema` 與 `outputSchema`。未協商 Tasks 時不會列出需補件的工具。
+2. `tools/call` 傳入 `{"name":"notes_summary","arguments":{"text":"週五完成報告"}}`。同步回應先檢查協議錯誤及 `isError`，再驗證 `structuredContent` 或 `content`。呼叫時會重新驗權，回應遺失勿盲目重送，新的工具呼叫可能建立另一件工作。
+3. 雙方協商 `io.modelcontextprotocol/tasks` 後保存 `taskId`，用 `tasks/get` 追蹤。遇到 `input_required` 時依 `inputRequests` 的原鍵用 `tasks/update` 提交 `inputResponses`。取消用 `tasks/cancel`，完成從 `result` 讀工具結果。[SDK 用戶端案例](../../internal/protocol/mcp/handler_test.go)
+
+以下用 Bash 驗證同步模式，`AGENT_TOKEN` 由 AI Agent 的機密設定注入。先執行清單請求，再確認工具名稱與輸入後才執行最後一行。回應可能是 JSON 或 SSE。
+
+```bash
+MCP_URL='https://gateway.example.invalid/corgi/mcp'
+mcp_request() {
+  local method=$1 params=$2
+  shift 2
+  jq -cn --arg method "$method" --argjson params "$params" '
+    {jsonrpc:"2.0",id:1,method:$method,params:($params + {_meta:{
+      "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities":{},
+      "io.modelcontextprotocol/clientInfo":{"name":"notes-client","version":"1"}
+    }})}' |
+  curl -fsSN -H "Authorization: Bearer ${AGENT_TOKEN:?請注入 Agent 憑證}" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -H 'Mcp-Protocol-Version: 2026-07-28' -H "Mcp-Method: $method" "$@" --data-binary @- "$MCP_URL"
+}
+mcp_request tools/list '{}'
+mcp_request tools/call '{"name":"notes_summary","arguments":{"text":"週五完成報告"}}' -H 'Mcp-Name: notes_summary'
+```
+
+## 排錯與撤權
+
+| 現象 | 處理方式 |
 | --- | --- |
-| `400 invalid_request` | 修正請求；常見原因是 body 多帶了欄位（如 `project_id`）。不要重試。 |
-| `401 unauthenticated` | Key 無效、過期或撤銷。停止送件，改用平台方核發的有效 Key。 |
-| `401 credential_suspended` | Key 被暫停。立即停止重試，恢復後以同一 Key、原使用者與原冪等鍵重送。 |
-| `403 policy_denied` | 目標的模型或能力不符 Project 政策，請平台方處理。 |
-| `403 project_suspended` | Project 暫停中，既有任務仍可查詢。 |
-| `404 not_found` | 目標未發布或已停用，或任務不屬於這個使用者／Key 譜系。重新讀取 `/v1/targets`。 |
-| `409 idempotency_conflict` | 同一鍵送了不同內容；換新鍵或改回原內容。 |
-| `429 rate_limited` | 依 `Retry-After`（秒）等待後重送。 |
-| `5xx`、網路逾時 | 以同一冪等鍵與內容指數退避重送。 |
+| 400 或無效參數 | 核對版本、訊息 ID、業務 Schema、任務狀態與對話關聯。 |
+| 401 | 檢查權杖效期、發行者、受眾、Key 暫停或撤銷。驗證身分後才重試。 |
+| 403、404 或空清單 | 核對動作交集、主體、發布別名、Project、上游授權及啟用狀態。不要嘗試猜測其他任務 ID。 |
+| 429 | 依 `Retry-After` 等待。網路中斷或 5xx 依上方去重規則處理。 |
 
-遇到未列出的錯誤碼時依 HTTP 狀態處理。
+撤權測試先保存名片 URL、工具名與測試任務 ID。用另一個消費端及不同委派使用者嘗試讀取、補件、取消，確認無法跨主體存取。再將原消費端完整設定的 `enabled` 改為 `false` 後 PUT，確認舊權杖不能探索或呼叫。另驗 Key 撤銷及[來源撤權](agent-publication.md#變更與撤權演練)，核對沒有未授權的新派工。
 
-## Key 期限與輪替
-
-- 非正式環境 Key 預設最長 30 天（以平台治理設定為準），到期後所有請求回 `401`。上線前與平台方約定輪替負責人與提醒方式；平台方可訂閱 `key.expiring` 事件。
-- 輪替時新舊 Key 在重疊期（預設 14 天）內都可使用，且屬同一譜系：新 Key 可查詢舊 Key 建立的任務，也可用原冪等鍵重送。分批切換部署，在舊 Key 的 `revoke_after` 前完成。
-- 正式環境需要 `prod` Key，須走申請與另一位管理者核准，不能直接核發（`403 approval_required`）。
-
-操作細節見[消費端 Key 治理操作](consumer-key-governance.md)與 [HTTP v1 Project Key 欄位與輪替](../../contracts/http-v1.md#project-key-欄位與輪替)。
-
-## 可執行範例
-
-- [自治內嵌範例](../../examples/embedded/README.md)：探索、送件、查詢、冪等重送與 Key 暫停後恢復的完整流程。
-- [教室範例](../../examples/stem-demo/README.md)：網站後端以 Project Key 送題，外部 Manager 領件後把答案寫回網站。
-- [Key 層級限流](../../examples/consumer-rate-limit/README.md)、[Key 成本](../../examples/consumer-costs/README.md)。
+可執行範例見 [Python 教室後端](../../examples/stem-demo/README.md)、[Go 內嵌宿主](../../examples/embedded/README.md)、[客服護欄](../../examples/customer-assistant/README.md)、[Key 限流](../../examples/consumer-rate-limit/README.md)與[成本](../../examples/consumer-costs/README.md)。

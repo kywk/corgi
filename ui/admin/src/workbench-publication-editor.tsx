@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useCallback, useId, useRef, useState } from 'react';
 import { Button, Field, SortableList } from '@agent-gateway/ui';
 import { adminResources } from './api';
@@ -92,7 +93,8 @@ function Builder({ request, scope, initial, reason, disabled, onSave, onCancel, 
     onConflictReload={onConflict} onSave={async data => {
       if (typeof candidate === 'string') return;
       await onSave(normalizeSettings(candidate), field(data, 'reason'));
-      setSaved(true);
+      // Release the navigation guard before WebKit delivers the pending hashchange.
+      flushSync(() => setSaved(true));
     }}>
     <div className="admin-filter-bar">
       <TextField label="異動原因代碼" name="reason" defaultValue={reason} onChange={() => setDirty(true)} required {...identifier} />

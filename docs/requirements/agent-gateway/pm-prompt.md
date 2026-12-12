@@ -4,9 +4,9 @@
 
 ```text
 在 Corgi 儲存庫依 AGENTS.md 與 docs/requirements/agent-gateway/kickoff.md 開工。
-依 plan.md、tasks.md、acceptance.md 和實際證據找出最早未完成批次。
-文件包完成後第一批工程為 B1，先做 EG02、EG03，再做 EG04、EG05。
-已有成果要先驗證並接續。只讀本次任務必要文件，不預載整個歷史目錄。
+依 plan.md 的實作與落差、tasks.md 的所有權及 acceptance.md 的條件定位本次變更。
+對照 integration/agent-gateway/README.md 選擇可重跑案例，分清合成環境與真實服務。
+僅讀本次必要文件，先檢查既有程式與證據。
 
 以產品前端 → 自家 Web 後端 → Corgi 的 A2A HTTP+JSON 為主要路徑。
 一般 Web 後端須能只用標準 HTTP 函式庫。另保留已授權 AI Agent 的 A2A 與 MCP 入口。

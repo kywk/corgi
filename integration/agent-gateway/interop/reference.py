@@ -91,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
                 response["error"] = {"code": -32601, "message": "Unknown method"}
         except (KeyError, TypeError, ValueError):
             response["error"] = {"code": -32602, "message": "Invalid parameters"}
-        self.reply(200, response)
+        self.reply(400 if self.path == "/mcp" and "error" in response else 200, response)
 
     def dispatch(self):
         self.owner = self.server.identities.get(self.headers.get("Authorization"))

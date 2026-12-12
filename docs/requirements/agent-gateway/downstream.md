@@ -1,8 +1,8 @@
-# 下游指南草案｜Web 後端優先
+# 下游指南｜Web 後端優先
 
 [系統規格](spec.md) · [欄位與認證](interfaces.md) · [驗收](acceptance.md)
 
-此為 B3 目標契約。現行 Corgi 尚未提供下列多目標 HTTP 綁定。第一個必驗宿主是一般 Web 後端，第二個是獲授權的 AI Agent。兩者使用相同的發布與治理機制。
+啟動時設定 `GATEWAY_PUBLIC_BASE_URL`，內嵌使用 `Config.PublicBaseURL`。未設定時不掛載公開目錄、別名與 MCP。依[消費端授權](../../../contracts/agent-consumers.md)及[發布契約](../../../contracts/a2a.md)配置服務或委派身分。
 
 ## 先選擇呼叫邊界
 
@@ -65,6 +65,6 @@ Accept: application/a2a+json
 - **智慧客服**。兩名使用者同時對話，一人補件，另一人猜測任務 ID。驗證越權被拒、客服輸出經業務 Schema 與允許清單檢查、真人接手交由產品處理。對照[客服範例](../../../examples/customer-assistant/README.md)。
 - **Whippet 類服務**。對話啟動長任務，關閉前端並重啟後端，重新登入查回進度。保留產品負責的核准、取消、報告關聯與回呼授權。服務若同時提供 Worker，使用獨立節點憑證。先以合成宿主驗收，實際外部產品另列環境驗證。
 
-## 協議可行性紀錄
+## 可重跑範例
 
-本次於暫存 Go 模組使用 [a2a-go v2.9.0](https://github.com/a2aproject/a2a-go/releases/tag/v2.9.0) 的 NewRESTHandler、合成回顯執行器與 net/http/httptest，請求端未使用 A2A Client SDK。等待送件回 200 且有 COMPLETED 與結構成果，直接查詢回 200，立即回傳取得 SUBMITTED，串流依序取得 task、artifactUpdate、statusUpdate。這只覆蓋行程內的 HTTP 處理，尚未驗證 Corgi、真實網路、反向代理、認證、補件或跨語言互通。B3 須將上述案例轉為可重跑的實際服務測試。
+[客服與報告宿主](../../../examples/customer-assistant/README.md)示範產品登入與重連。[三語用戶端](../../../integration/agent-gateway/interop/README.md)分別以 HTTP+JSON、JSON-RPC 與 MCP 驗證固定 echo 契約。參考服務只涵蓋該子集，跨綁定重送、代理串流及完整權限矩陣另依 AT-14、18、27 驗證。

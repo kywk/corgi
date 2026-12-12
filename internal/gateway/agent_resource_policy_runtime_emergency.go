@@ -84,6 +84,8 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 		FROM affected t JOIN gateway_attempts a ON a.task_id=t.id
 		WHERE (a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status IN ('running','cancelling'))
 			OR COALESCE(a.finish_response->>'result_ref','')<>''
+			OR (t.status='succeeded' AND t.attempt_id=a.id AND EXISTS (
+				SELECT 1 FROM gateway_artifacts g WHERE g.task_id=t.id AND g.artifact_id='answer'))
 	), task_targets AS (
 		SELECT t.id AS task_id,t.workspace_id,t.project_id,'' AS attempt_id,NULL::bigint AS lease_version,
 			CASE WHEN t.status IN ('queued','waiting_input') OR (t.result_ref='' AND t.prior_result_ref='')

@@ -8,7 +8,7 @@
 
 1. 在「API Keys」選取原 Key，確認環境、負責人與團隊已填妥。同範圍輪替沿用譜系並免審；從非正式環境改為正式環境時，送出含原譜系 `replaces_lineage_id` 的新申請。
 2. 選「輪替」，確認重疊期並核發。預設 14 天，預設上限 90 天，實際值以「治理設定」為準。HTTP 操作用 `POST /v1/admin/workspaces/reports/projects/sample-project/keys/{key_id}/rotate`，可在請求指定 `overlap_days`。核對新 Key 的 `lineage_id`、`supersedes_key_id` 與舊 Key 的 `revoke_after`。
-3. 在重疊期內分批切換宿主。用原使用者在 `reports` 送件、讀取輪替前任務與結果，並以原冪等鍵重送一筆相同請求，確認取得相同的任務 ID。舊 Key 原有的到期時間也會影響切換期限。
+3. 在重疊期內分批切換宿主。以新 Key 在原 Project 及發布別名讀取輪替前任務，並以原 `messageId`重送一筆相同請求，確認取得相同的任務 ID。舊 Key 原有的到期時間也會影響切換期限。
 4. 切換後確認宿主均已改用新 Key。重疊期結束時核對 `key.rotation_completed`、撤銷稽核及舊 Key 新請求的 401。需要提前終止舊 Key 時，先確認在途工作，因撤銷會啟動取消流程。
 
 輪替回 `invalid_state` 時，先在同一譜系查明是否已核發後繼 Key。 [HTTP v1 輪替與期限](../../contracts/http-v1.md#project-key-欄位與輪替)
