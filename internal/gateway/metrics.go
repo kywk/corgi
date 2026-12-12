@@ -3,12 +3,17 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/whippet/corgi/internal/telemetry"
 )
 
 type transactionMetrics struct {
@@ -23,7 +28,8 @@ type gatewayMetrics struct {
 	lockLatency     latencyDistribution
 	lockErrors      uint64
 	eventDeliveries map[string]uint64
-	rateLimited     map[string]uint64
+	rateLimited     uint64
+	traces          atomic.Pointer[telemetry.Exporter]
 }
 
 type routeMetrics struct {
@@ -45,22 +51,33 @@ func (d *latencyDistribution) observe(seconds float64) {
 
 func newGatewayMetrics() *gatewayMetrics {
 	return &gatewayMetrics{
-		routes: make(map[string]*routeMetrics), eventDeliveries: make(map[string]uint64), rateLimited: make(map[string]uint64),
+		routes: make(map[string]*routeMetrics), eventDeliveries: make(map[string]uint64),
 	}
 }
 
-func (m *gatewayMetrics) observeRateLimit(project string) {
+func (m *gatewayMetrics) observeRateLimit(_ string) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.rateLimited[project]++
+	m.rateLimited++
 }
 
 func (op *operation) commit() error {
+	var traces *telemetry.Exporter
+	var started time.Time
+	if m := op.gateway.metrics; m != nil && (op.event.TaskID != "" || op.event.AttemptID != "") {
+		traces = m.traces.Load()
+		if traces != nil {
+			started = time.Now()
+		}
+	}
 	if err := op.tx.Commit(); err != nil {
 		return err
+	}
+	if traces != nil {
+		traces.Committed(op.ctx, op.event.TaskID, op.event.AttemptID, started)
 	}
 	if m := op.gateway.metrics; m != nil && op.metrics != (transactionMetrics{}) {
 		m.mu.Lock()
@@ -110,32 +127,85 @@ func (w *metricResponse) Write(data []byte) (int, error) {
 
 func (w *metricResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// Preserve SSE streaming for handlers that assert http.Flusher directly.
+func (w *metricResponse) Flush() { _ = w.FlushError() }
+func (w *metricResponse) FlushError() error {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// EnableOTLP attaches a single optional traces exporter to OpenWithMetrics.
+// The caller must defer the returned stop function after a successful start.
+func (g *Gateway) EnableOTLP(endpoint string) (func(), error) {
+	if g.metrics == nil {
+		return nil, errors.New("OTLP requires OpenWithMetrics")
+	}
+	e, err := telemetry.New(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return func() {}, nil
+	}
+	if !g.metrics.traces.CompareAndSwap(nil, e) {
+		e.Close()
+		return nil, errors.New("OTLP already enabled")
+	}
+	return func() {
+		if g.metrics.traces.CompareAndSwap(e, nil) {
+			e.Close()
+		}
+	}, nil
+}
+
+func metricRoute(path, pattern string, status int) string {
+	// Protocol SDKs can replace Pattern with their own nested resource paths.
+	switch {
+	case strings.HasPrefix(path, "/agents/"):
+		return "/agents/{alias}/"
+	case path == "/mcp":
+		return "/mcp"
+	case path == "/v1/agents":
+		return "/v1/agents"
+	case pattern == "" || pattern == "/" || status/100 == 3:
+		return "other"
+	default:
+		return pattern
+	}
+}
+
 func (g *Gateway) serveMeasured(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	response := &metricResponse{ResponseWriter: w}
-	// The embedding mux may already have set Pattern. Use only this Gateway's
-	// route templates, or a fixed fallback for early rejection and unmatched paths.
+	traces := g.metrics.traces.Load()
+	original := r
+	path := r.URL.Path
+	ctx := r.Context()
+	if traces != nil {
+		ctx = traces.Start(ctx)
+		r = r.WithContext(ctx)
+	}
 	parentPattern := r.Pattern
 	r.Pattern = ""
 	g.serveHTTP(response, r)
-	route := r.Pattern
-	if r.Pattern == "" {
-		r.Pattern = parentPattern
+	route := metricRoute(path, r.Pattern, response.status)
+	original.Pattern = r.Pattern
+	if original.Pattern == "" {
+		original.Pattern = parentPattern
 	}
 	if response.status == 0 && r.Context().Err() == context.Canceled {
 		return
-	}
-	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
-		route = "POST " + A2APath
-	}
-	if route == "" || route == "/" {
-		route = "other"
 	}
 	class := max(1, min(5, response.status/100))
 	if response.status == 0 {
 		class = 2
 	}
 	elapsed := time.Since(started).Seconds()
+	if traces != nil {
+		traces.End(ctx, route, class, started)
+	}
 	m := g.metrics
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -166,7 +236,10 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		FROM gateway_tasks t WHERE `+managedQueue+` ORDER BY queue_order LIMIT 1
 	), 0)`).Scan(&oldest)
 	backlog, exportErr := g.exportBacklog(ctx)
-	var pendingEvents int64
+	var pendingEvents, pendingTasks, pendingPush int64
+	taskErr := g.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM gateway_tasks WHERE reconciliation_pending),
+		(SELECT count(DISTINCT event_id) FROM gateway_task_deliveries WHERE state='pending')`).Scan(&pendingTasks, &pendingPush)
 	eventErr := g.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT event_id)
 		FROM gateway_event_deliveries WHERE status='pending'`).Scan(&pendingEvents)
 	pool := g.db.Stats()
@@ -186,6 +259,11 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	if exportErr == nil {
 		out.gauge("export_backlog_events", "Events awaiting delivery from the durable checkpoint.", backlog)
 	}
+	out.gauge("event_sample_available", "Whether event and reconciliation snapshots were read.", available(eventErr == nil && taskErr == nil))
+	if taskErr == nil {
+		out.gauge("reconciliation_pending", "Tasks awaiting reconciliation.", pendingTasks)
+		out.gauge("push_pending", "Task events awaiting push delivery.", pendingPush)
+	}
 	if eventErr == nil {
 		fmt.Fprintln(&out, "# HELP gateway_event_outbox_pending Outbox events with one or more pending deliveries.")
 		fmt.Fprintln(&out, "# TYPE gateway_event_outbox_pending gauge")
@@ -201,42 +279,28 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) writeSuspendedKeyMetrics(ctx context.Context, out *metricText) {
-	rows, err := g.db.QueryContext(ctx, `SELECT project_id,COALESCE(suspended_reason_code,'unknown'),count(*)
-		FROM gateway_keys WHERE suspended_at IS NOT NULL AND revoked_at IS NULL
-		AND (expires_at IS NULL OR expires_at>statement_timestamp())
-		GROUP BY 1,2 ORDER BY 1,2`)
-	if err != nil {
-		return
-	}
-	type suspendedCount struct {
-		project, reason string
-		count           int64
-	}
-	counts, err := collect(rows, func(row scanner) (suspendedCount, error) {
-		var value suspendedCount
-		err := row.Scan(&value.project, &value.reason, &value.count)
-		return value, err
-	})
-	if err != nil {
-		return
-	}
-	fmt.Fprintln(out, "# HELP gateway_keys_suspended Currently suspended Keys in the shared database.")
-	fmt.Fprintln(out, "# TYPE gateway_keys_suspended gauge")
-	for _, value := range counts {
-		fmt.Fprintf(out, "gateway_keys_suspended{project=%q,reason=%q} %d\n", value.project, value.reason, value.count)
+	var count int64
+	if err := g.db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_keys WHERE suspended_at IS NOT NULL AND revoked_at IS NULL
+		AND (expires_at IS NULL OR expires_at>statement_timestamp())`).Scan(&count); err == nil {
+		fmt.Fprintln(out, "# HELP gateway_keys_suspended Currently suspended Keys in the shared database.")
+		fmt.Fprintln(out, "# TYPE gateway_keys_suspended gauge")
+		fmt.Fprintf(out, "gateway_keys_suspended %d\n", count)
 	}
 }
 
 func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
+	if e := m.traces.Load(); e != nil {
+		stats := e.Stats()
+		out.counter("otlp_sent_total", "Spans in acknowledged OTLP batches.", stats.Sent)
+		out.counter("otlp_failed_total", "Spans in failed or partially rejected OTLP batches.", stats.Failed)
+		out.counter("otlp_dropped_total", "Spans discarded because the queue was full.", stats.Dropped)
+	}
 	m.mu.Lock()
 	routes := make(map[string]routeMetrics, len(m.routes))
 	for route, values := range m.routes {
 		routes[route] = *values
 	}
-	rateLimited := make(map[string]uint64, len(m.rateLimited))
-	for project, value := range m.rateLimited {
-		rateLimited[project] = value
-	}
+	rateLimited := m.rateLimited
 	leases, lock, lockErrors := m.leases, m.lockLatency, m.lockErrors
 	delivered, retry, dead := m.eventDeliveries[eventDelivered], m.eventDeliveries[eventRetry], m.eventDeliveries[eventDead]
 	m.mu.Unlock()
@@ -266,9 +330,7 @@ func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
 	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventDead, dead)
 	fmt.Fprintln(out, "# HELP gateway_rate_limited_total Requests rejected by the Key rate limiter in this instance.")
 	fmt.Fprintln(out, "# TYPE gateway_rate_limited_total counter")
-	for project, value := range rateLimited {
-		fmt.Fprintf(out, "gateway_rate_limited_total{project=%q} %d\n", project, value)
-	}
+	fmt.Fprintf(out, "gateway_rate_limited_total %d\n", rateLimited)
 }
 
 type metricText struct{ bytes.Buffer }

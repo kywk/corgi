@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -59,4 +60,17 @@ func (m *metricsListener) server(metrics http.Handler) *http.Server {
 		Addr: m.addr, Handler: mux, ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
 	}
+}
+
+// A malformed optional endpoint must not prevent the gateway from starting.
+func startOTLP(app *gateway.Gateway, endpoint string) func() {
+	if endpoint == "" {
+		return func() {}
+	}
+	stop, err := app.EnableOTLP(endpoint)
+	if err != nil {
+		log.Print("gateway: OTLP traces disabled, check OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+		return func() {}
+	}
+	return stop
 }
