@@ -122,10 +122,6 @@
   gap: 16px;
 }
 
-.overview-trend-row.with-pending {
-  grid-template-columns: minmax(0, 2.5fr) minmax(15rem, 1fr);
-}
-
 .overview-trend {
   margin: 0;
 }
@@ -296,37 +292,56 @@
 }
 
 .overview-table small,
-.overview-pending small {
+.overview-events small,
+.overview-sources small {
   display: block;
   color: var(--muted);
   font-size: .875rem;
 }
 
-.overview-pending {
+.overview-sources, .overview-options, .overview-events li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.overview-options label, .overview-events a, .overview-services summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+
+.overview-services summary {
+  display: list-item;
+  padding-block: 10px;
+}
+
+.overview-events {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.overview-pending li {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  overflow-wrap: anywhere;
-}
-
-.overview-pending li + li {
-  margin-block-start: 12px;
-  padding-block-start: 12px;
+.overview-events li {
   border-block-start: 1px solid var(--line);
 }
 
-@container overview (max-width: 56rem) {
-  .overview-trend-row.with-pending > :has(.overview-pending) { order: -1; }
+.overview-events li > div {
+  flex: 1 1 22rem;
+  min-inline-size: 0;
+}
 
-  .overview-trend-row.with-pending {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.overview-events strong {
+  margin-inline-start: 8px;
+}
+
+.overview-events small {
+  margin-block-start: 4px;
 }
 
 @container overview (max-width: 39rem) {
@@ -372,8 +387,7 @@
     min-inline-size: 44px;
   }
 
-  .overview-kpi-value .overview-drill,
-  .overview-pending .overview-drill {
+  .overview-kpi-value .overview-drill {
     justify-content: start;
   }
 

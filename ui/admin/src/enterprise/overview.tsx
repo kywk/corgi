@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { Button, DataTable, EmptyState, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminRequest, AdminScope, AdminSession } from '../api';
 import { field, identifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { taskStatusLabels } from '../operations';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import { hasScopedAction } from '../workbench-access';
-import { workbenchAction } from '../workbench-auth';
-import { atBasisLabels, BudgetAlerts, budgetLabels, count as ledgerCount, money, queryDate, sourceLabels } from './costs';
+import { sessionKey, workbenchAction } from '../workbench-auth';
+import { atBasisLabels, BudgetAlerts, count as ledgerCount, money, queryDate, sourceLabels } from './costs';
 import type { EnterpriseResources } from './model';
 import { agentFilter, agentFilterQuery, overviewReturn, utcBoundary } from './overview-links';
 import type { OverviewCost, OverviewPeriod, OverviewReport, OverviewTasks, OverviewWindow } from './overview-model';
+import { OverviewInbox } from './overview-inbox';
+import { OverviewLayout } from './overview-layout';
 import { OverviewServices } from './overview-services';
 import { OverviewTrend } from './overview-trend';
 import { useAccessRecovery } from './scoped-client';
@@ -29,7 +32,10 @@ const noAgent = '未指定 Agent';
 
 function recentWindow(): OverviewWindow {
   const before = Math.floor(Date.now() / dayMs) * dayMs;
-  return { from: new Date(before - 7 * dayMs).toISOString(), before: new Date(before).toISOString() };
+  return {
+    from: new Date(before - 7 * dayMs).toISOString().replace('.000Z', 'Z'),
+    before: new Date(before).toISOString().replace('.000Z', 'Z'),
+  };
 }
 
 function dayOf(value: string) {
@@ -133,8 +139,9 @@ function Rate({ tasks }: { tasks: OverviewTasks }) {
   </>;
 }
 
-function Metrics({ current, previous, taskValue }: {
+function Metrics({ current, previous, taskValue, statusValue }: {
   current: OverviewPeriod; previous: OverviewPeriod; taskValue: ReactNode;
+  statusValue: (status: keyof typeof taskStatusLabels, count: number) => ReactNode;
 }) {
   const now = current.tasks;
   const prior = previous.tasks;
@@ -164,10 +171,12 @@ function Metrics({ current, previous, taskValue }: {
         {!known ? '未知' : currentRate === null ? '尚無完成任務' : rate.format(currentRate)}
       </span>
       {known && now.task_count > 0 ? <>
-        <small><span className="overview-count">成功 {number.format(now.succeeded)}</span> · <span className="overview-count">失敗 {number.format(now.failed)}</span></small>
-        <small><span className="overview-count">取消 {number.format(now.cancelled)}</span> · <span className="overview-count">執行中 {number.format(now.running)}</span></small>
-        <small><span className="overview-count">排隊 {number.format(now.queued)}</span> · <span className="overview-count">待補件 {number.format(now.waiting_input)}</span> · <span className="overview-count">取消中 {number.format(now.cancelling)}</span></small>
+        <small><span className="overview-count">成功 {statusValue('succeeded', now.succeeded)}</span> · <span className="overview-count">失敗 {statusValue('failed', now.failed)}</span></small>
+        <small><span className="overview-count">取消 {statusValue('cancelled', now.cancelled)}</span> · <span className="overview-count">執行中 {statusValue('running', now.running)}</span></small>
+        <small><span className="overview-count">排隊 {statusValue('queued', now.queued)}</span> · <span className="overview-count">待補件 {statusValue('waiting_input', now.waiting_input)}</span> · <span className="overview-count">取消中 {statusValue('cancelling', now.cancelling)}</span></small>
       </> : null}
+      {known && now.queued > 0 && now.oldest_queued_ms !== null
+        ? <small>最久已排隊 {duration(now.oldest_queued_ms)}</small> : null}
       <small>{rateComparison}</small>
     </dd></div>
     <div><dt>活躍 Workspace</dt><dd>
@@ -236,10 +245,16 @@ function CostBreakdown({ costs, value, caption }: {
   </DataTable> : <EmptyState heading="h3" title="此期間沒有成本紀錄" />;
 }
 
-export function OverviewPage({ request, route, scope, session, resources, onAccessLost }: {
+type OverviewProps = {
   request?: AdminRequest;
   route: AdminRoute; scope: AdminScope; session: AdminSession; resources: EnterpriseResources; onAccessLost: () => void;
-}) {
+};
+
+export function OverviewPage(props: OverviewProps) {
+  return <OverviewContent key={JSON.stringify([sessionKey(props.session), props.scope.workspace_id, props.scope.project_id])} {...props} />;
+}
+
+function OverviewContent({ request, route, scope, session, resources, onAccessLost }: OverviewProps) {
   const { project_id, workspace_id } = scope;
   const from = queryDate(route.query.get('from') ?? '');
   const before = queryDate(route.query.get('before') ?? '');
@@ -269,20 +284,31 @@ export function OverviewPage({ request, route, scope, session, resources, onAcce
   }, [report, requestedFocus]);
 
   if (denied) return null;
-  const heading = <>
-    <PageHeader title={project_id ? '專案統計' : workspace_id ? 'Workspace 統計' : '公司概況'}
-      actions={report ? <Button disabled={result.loading} onClick={() => { setRefresh(value => value + 1); result.reload(); }}>重新整理</Button> : null} />
-    {request && !workspace_id && !project_id ? <OverviewServices key={refresh} request={request} session={session} /> : null}
-  </>;
-  if (unavailable) return <div className="company-overview">{heading}
-    <EmptyState title="此 Gateway 尚未提供營運統計" />
-  </div>;
   const reset = from || before || agent !== undefined || currency || agentOffset
     ? adminHref('overview', { query: scopedQuery(scope) }) : undefined;
   const filterPeriod = {
     from: report?.current.from ?? from ?? defaultPeriod.from,
     before: report?.current.before ?? before ?? defaultPeriod.before,
   };
+  const back = adminHref('overview', { query: {
+    ...scopedQuery(scope), ...filterPeriod, ...agentFilterQuery(agent), currency, agent_offset: agentOffset,
+  } });
+  const heading = <>
+    <PageHeader title={project_id ? '專案統計' : workspace_id ? 'Workspace 統計' : '公司概況'}
+      actions={<Button onClick={() => {
+        setRefresh(value => value + 1);
+        if (!result.loading && resources.overview) result.reload();
+      }}>重新整理</Button>} />
+    {request ? <>
+      <OverviewServices request={request} session={session} scope={scope} refresh={refresh} />
+      <OverviewInbox key={JSON.stringify([filterPeriod.from, filterPeriod.before])}
+        request={request} session={session} scope={scope} period={filterPeriod}
+        refresh={refresh} back={back} onAccessLost={onAccessLost} />
+    </> : null}
+  </>;
+  if (unavailable) return <div className="company-overview">{heading}
+    <EmptyState title="此 Gateway 尚未提供營運統計" />
+  </div>;
   const queryForm = <Filters key={JSON.stringify([dayOf(filterPeriod.from), dayOf(filterPeriod.before), agent, currency])}
     window={filterPeriod} agent={agent} currency={currency} agents={report?.by_agent ?? []} reset={reset} observedAt={report?.observed_at}
     apply={values => { window.location.hash = adminHref('overview', { query: { ...scopedQuery(scope), ...values } }); }} />;
@@ -294,16 +320,16 @@ export function OverviewPage({ request, route, scope, session, resources, onAcce
   const currentQuery = { ...scopedQuery(scope), from: current.from, before: current.before, ...agentFilterQuery(agent), currency };
   const origin = { ...currentQuery, agent_offset: agentOffset };
   const overviewHref = (focus: string) => adminHref('overview', { query: { ...origin, focus } });
-  const canOpenTasks = hasScopedAction(session, scope, 'settings.read', 'statistics.read', 'cost.read') && Boolean(resources.tasks);
-  const canOpenCosts = hasScopedAction(session, scope, 'cost.read') && Boolean(resources.costs);
+  const canOpenTasks = hasScopedAction(session, scope, 'statistics.read') && Boolean(resources.tasks);
+
   function taskHref(id: string, { from, before }: OverviewWindow, agentId = agent, status?: string) {
     return canOpenTasks ? adminHref('tasks', { query: {
       ...scopedQuery(scope), from, before, ...agentFilterQuery(agentId), view: 'statistics', status, return_to: overviewHref(id),
     } }) : undefined;
   }
-  function costHref(id: string, { from, before }: OverviewWindow, filters: Record<string, string | undefined>, target = scope) {
-    return canOpenCosts && hasScopedAction(session, target, 'cost.read') ? adminHref('costs', { query: {
-      ...scopedQuery(target), from, before, ...agentFilterQuery(agent), ...filters, return_to: overviewHref(id),
+  function costHref(id: string, { from, before }: OverviewWindow, filters: Record<string, string | undefined>) {
+    return resources.costs && hasScopedAction(session, scope, 'cost.read') ? adminHref('costs', { query: {
+      ...scopedQuery(scope), from, before, ...agentFilterQuery(agent), ...filters, return_to: overviewHref(id),
     } }) : undefined;
   }
   function taskValue(id: string, tasks: number | null, context: string, window: OverviewWindow, agentId = agent) {
@@ -324,15 +350,10 @@ export function OverviewPage({ request, route, scope, session, resources, onAcce
 
   const knownTasks = current.availability.tasks !== 'unavailable';
   const noDailyActivity = knownTasks && report.by_day.every(day => day.task_count === 0);
-  const queued = knownTasks ? current.tasks.queued : 0;
   const budgets = report.budgets.filter(budget => {
     const budgetScope = { workspace_id: budget.workspace_id ?? scope.workspace_id, project_id: budget.project_id };
-    return budgetScope.workspace_id
-      ? workbenchAction(session, 'cost.read', budgetScope) || workbenchAction(session, 'budget.write', budgetScope)
-      : hasScopedAction(session, { project_id: budget.project_id }, 'cost.read', 'budget.write');
+    return budgetScope.workspace_id && workbenchAction(session, 'cost.read', budgetScope);
   });
-  const alerts = budgets.filter(budget => budget.status !== 'normal');
-  const hasPending = queued > 0 || alerts.length > 0;
   const pageHref = (position: number) => adminHref('overview', {
     query: { ...currentQuery, agent_offset: position ? String(position) : undefined },
   });
@@ -356,53 +377,45 @@ export function OverviewPage({ request, route, scope, session, resources, onAcce
     <ReadFeedback resource={result} label="公司概況" />
     {result.error ? <p className="ag-hint">目前顯示上次成功取得的同範圍資料。</p> : null}
     <Metrics current={current} previous={previous} taskValue={taskValue('overview-task-total',
-      knownTasks ? current.tasks.task_count : null, '本期', current)} />
-    <div className={`overview-trend-row${hasPending ? ' with-pending' : ''}`} data-empty={noDailyActivity || undefined}>
-      {report.available_groupings.includes('day') ? <OverviewTrend
-        days={knownTasks ? report.by_day : report.by_day.map(day => ({ ...day, task_count: null }))}
-        open={dailyOpen} onToggle={setDailyOpen} count={day => taskValue(`overview-day-${day.day}`, day.task_count, day.day, day)} /> : null}
-      {hasPending ? <Panel title="需要處理">
-        <ul className="overview-pending">
-          {queued > 0 ? <li>
-            <strong>排隊中的任務</strong>
-            <DrillValue id="overview-pending-queued" href={taskHref('overview-pending-queued', current, agent, 'queued')}
-              label={`檢視 ${number.format(queued)} 件排隊中的任務`}>{number.format(queued)} 件</DrillValue>
-            {current.tasks.oldest_queued_ms !== null ? <small>最久已排隊 {duration(current.tasks.oldest_queued_ms)}</small> : null}
-          </li> : null}
-          {alerts.map(budget => {
-            const id = `overview-budget-${budget.project_id}-${budget.currency}`;
-            const [label, tone] = budgetLabels[budget.status];
-            return <li key={id}>
-              <strong><code>{budget.project_id}</code> · {budget.currency}</strong>
-              <StatusBadge tone={tone}>{label}</StatusBadge>
-              <small>預算當期 {windowLabel({ from: budget.period_start, before: budget.period_end })}（UTC）</small>
-              {canOpenCosts ? <DrillValue id={id} href={costHref(id, current, { currency: budget.currency, view: 'budgets' }, { project_id: budget.project_id })}
-                label={`查閱 ${budget.project_id} 的 ${budget.currency} 預算`}>查閱預算</DrillValue> : null}
-            </li>;
-          })}
-        </ul>
-      </Panel> : null}
-    </div>
-    {report.available_groupings.includes('agent') ? <Ranking rows={report.by_agent}
-      value={(count, agentId) => taskValue(`overview-agent-${agentId}`, count, agentId || noAgent, current, agentId)}
-      previous={Number(agentOffset) > 0 ? pageHref(Math.max(0, Number(agentOffset) - agentPageSize)) : undefined}
-      next={report.next_agent_offset === undefined ? undefined : pageHref(report.next_agent_offset)} /> : null}
-    <Panel title="成本來源與用量">
-      <p className="overview-section-note">各來源按帳本時間依據與幣別分列。金額以最小貨幣單位呈現。</p>
-      {current.availability.costs === 'partial' ? <p className="overview-availability">本期帳務含待對帳或缺漏的紀錄。</p> : null}
-      <CostBreakdown costs={current.costs} caption="本期成本來源、時間依據與幣別"
-        value={row => costValue(row, current, 'current')} />
-      {previous.costs.length ? <details className="overview-daily" open={previousCostsOpen}
-        onToggle={event => setPreviousCostsOpen(event.currentTarget.open)}>
-        <summary>檢視等長前期成本</summary>
-        {previous.availability.costs === 'partial' ? <p className="overview-availability">前期帳務含待對帳或缺漏的紀錄。</p> : null}
-        <CostBreakdown costs={previous.costs} caption="等長前期成本來源、時間依據與幣別"
-          value={row => costValue(row, previous, 'previous')} />
-      </details> : null}
-    </Panel>
-    {budgets.length ? <div className="overview-budget">
-      <p className="overview-section-note">預算金額使用各 Project 的目前預算週期。</p>
-      <BudgetAlerts budgets={budgets} />
-    </div> : null}
+      knownTasks ? current.tasks.task_count : null, '本期', current)} statusValue={(status, count) => {
+        const id = `overview-status-${status}`;
+        return <DrillValue id={id} href={count ? taskHref(id, current, agent, status) : undefined}
+          label={`檢視 ${number.format(count)} 件${taskStatusLabels[status]}任務`}>{number.format(count)}</DrillValue>;
+      }} />
+    {current.availability.tasks === 'partial' ? <p className="overview-availability">任務統計僅涵蓋已取得的資料。</p> : null}
+    {current.availability.tasks === 'empty' && !current.tasks.task_count && !current.costs.length ? <p className="ag-hint">
+      這段期間沒有任務。可調整篩選。
+      {workbenchAction(session, 'provider.settings.write') && workbenchAction(session, 'provider.read') && !workspace_id
+        ? <a href={adminHref('providers', { query: { create: '1' } })}>接入推論服務</a> : null}
+      {workbenchAction(session, 'project.write', scope) && !project_id
+        ? <a href={adminHref('projects', { query: scopedQuery(scope) })}>前往專案管理</a> : null}
+    </p> : null}
+    <OverviewLayout actor={session.actor} blocks={{
+      trend: report.available_groupings.includes('day') ? <div className="overview-trend-row" data-empty={noDailyActivity || undefined}>
+        <OverviewTrend days={knownTasks ? report.by_day : report.by_day.map(day => ({ ...day, task_count: null }))}
+          open={dailyOpen} onToggle={setDailyOpen} count={day => taskValue(`overview-day-${day.day}`, day.task_count, day.day, day)} />
+      </div> : null,
+      ranking: report.available_groupings.includes('agent') ? <Ranking rows={report.by_agent}
+        value={(count, agentId) => taskValue(`overview-agent-${agentId}`, count, agentId || noAgent, current, agentId)}
+        previous={Number(agentOffset) > 0 ? pageHref(Math.max(0, Number(agentOffset) - agentPageSize)) : undefined}
+        next={report.next_agent_offset === undefined ? undefined : pageHref(report.next_agent_offset)} /> : null,
+      costs: <Panel title="成本來源與用量">
+        <p className="overview-section-note">各來源按帳本時間依據與幣別分列。金額以最小貨幣單位呈現。</p>
+        {current.availability.costs === 'partial' ? <p className="overview-availability">本期帳務含待對帳或缺漏的紀錄。</p> : null}
+        {current.availability.costs === 'unavailable' ? <p>本期成本未取得。</p> : <CostBreakdown costs={current.costs} caption="本期成本來源、時間依據與幣別"
+          value={row => costValue(row, current, 'current')} />}
+        {previous.availability.costs === 'unavailable' ? <p>前期成本未取得。</p> : previous.costs.length ? <details className="overview-daily" open={previousCostsOpen}
+          onToggle={event => setPreviousCostsOpen(event.currentTarget.open)}>
+          <summary>檢視等長前期成本</summary>
+          {previous.availability.costs === 'partial' ? <p className="overview-availability">前期帳務含待對帳或缺漏的紀錄。</p> : null}
+          <CostBreakdown costs={previous.costs} caption="等長前期成本來源、時間依據與幣別"
+            value={row => costValue(row, previous, 'previous')} />
+        </details> : null}
+      </Panel>,
+      budgets: budgets.length ? <div className="overview-budget">
+        <p className="overview-section-note">預算金額使用各 Project 的目前預算週期。</p>
+        <BudgetAlerts budgets={budgets} />
+      </div> : null,
+    }} />
   </div>;
 }
