@@ -1,0 +1,43 @@
+{
+  "source": "synthetic",
+  "workspaces": [
+    {"id":"ws-a","name":"QA","project_ids":["p","q"]},
+    {"id":"ws-b","name":"QA","project_ids":["p"]}
+  ],
+  "assignments": [
+    {"id":"platform","actor_id":"pw01-owner","role":"superadmin","scope":{}},
+    {"id":"provider","actor_id":"pw01-provider","role":"ai manager","scope":{}},
+    {"id":"admin","actor_id":"pw01-admin","role":"workspace admin","scope":{"workspace_id":"ws-a"}},
+    {"id":"builder","actor_id":"pw01-builder","role":"workspace manager","scope":{"workspace_id":"ws-a"}},
+    {"id":"finance","actor_id":"pw01-finance","role":"business manager","scope":{}},
+    {"id":"review","actor_id":"pw01-reviewer","role":"audit","scope":{"workspace_id":"ws-b"}}
+  ],
+  "tasks": [
+    {"task_id":"a-success","workspace_id":"ws-a","project_id":"p","status":"succeeded","created_at":"2026-01-02T03:00:00Z"},
+    {"task_id":"a-failure","workspace_id":"ws-a","project_id":"p","status":"failed","reason_code":"execution_failed","created_at":"2026-01-02T04:00:00Z"},
+    {"task_id":"b-success","workspace_id":"ws-b","project_id":"p","status":"succeeded","created_at":"2026-01-02T05:00:00Z"}
+  ],
+  "providers": [
+    {"id":"ac00-openai","kind":"openai_compatible","models":[{"model_id":"assist","enabled":true},{"model_id":"retired","enabled":false}]},
+    {"id":"release-provider","kind":"mcp_manager","connection_state":"disconnected","models":[{"model_id":"assist","enabled":true}]}
+  ],
+  "review": {"workspace_id":"ws-a","project_id":"p","agent_id":"ac00-agent","author":"pw01-owner","draft_version":1},
+  "cases": [
+    {"actor":"pw01-owner","page":"projects","action":"settings.read","workspace":"ws-b","project":"p","status":200},
+    {"actor":"pw01-admin","page":"projects","action":"settings.read","workspace":"ws-a","project":"p","status":200},
+    {"actor":"pw01-admin","page":"projects","action":"settings.read","workspace":"ws-b","project":"p","status":404},
+    {"actor":"pw01-admin","page":"overview","action":"statistics.read","workspace":"ws-a","project":"p","status":200,"count":2,"failed":1},
+    {"actor":"pw01-admin","page":"overview","action":"statistics.read","workspace":"ws-a","project":"q","status":200,"count":0,"failed":0},
+    {"actor":"pw01-admin","page":"overview","action":"statistics.read","workspace":"ws-b","project":"p","status":404},
+    {"actor":"pw01-finance","page":"overview","action":"statistics.read","workspace":"ws-b","project":"p","status":200,"count":1,"failed":0},
+    {"actor":"pw01-builder","page":"release-inbox","action":"release.publish","workspace":"ws-a","project":"p","status":200},
+    {"actor":"pw01-builder","page":"release-inbox","action":"release.publish","workspace":"ws-b","project":"p","status":404},
+    {"actor":"pw01-builder","page":"overview","action":"statistics.read","workspace":"ws-a","project":"p","status":403},
+    {"actor":"pw01-reviewer","page":"audit","action":"audit.read","workspace":"ws-b","project":"p","status":200},
+    {"actor":"pw01-reviewer","page":"audit","action":"audit.read","workspace":"ws-a","project":"p","status":404},
+    {"actor":"pw01-finance","page":"audit","action":"audit.read","workspace":"ws-b","project":"p","status":403},
+    {"actor":"pw01-provider","page":"providers","action":"provider.read","status":200},
+    {"actor":"pw01-admin","page":"providers","action":"provider.read","status":403},
+    {"actor":"","page":"projects","action":"settings.read","workspace":"ws-a","project":"p","status":401}
+  ]
+}
