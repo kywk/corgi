@@ -1,0 +1,101 @@
+package artifact
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+)
+
+// Objects is scoped to one private directory or S3 bucket/prefix. An S3 adapter
+// must use the SDK's create-only PutObject, GetObject and idempotent DeleteObject.
+// Keys are random, never supplied by the caller. Do not expose public object URLs.
+type Objects interface {
+	Put(context.Context, string, []byte) error
+	Get(context.Context, string) (io.ReadCloser, error)
+	Delete(context.Context, string) error
+}
+
+type Local struct{ root *os.Root }
+
+// OpenLocal opens a dedicated, existing directory on a single host.
+func OpenLocal(dir string) (*Local, error) {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Local{r}, nil
+}
+
+func (l *Local) Close() error { return l.root.Close() }
+
+var digestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
+
+func (l *Local) Put(ctx context.Context, key string, b []byte) error {
+	if !digestPattern.MatchString(key) {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f, err := l.root.OpenFile(key, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}
+
+func (l *Local) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if !digestPattern.MatchString(key) {
+		return nil, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.root.Open(key)
+}
+
+func (l *Local) Delete(ctx context.Context, key string) error {
+	if !digestPattern.MatchString(key) {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := l.root.Remove(key)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Bound memory and verify before any bytes reach the downstream writer.
+func readVerified(ctx context.Context, store Objects, key string, info Info) ([]byte, error) {
+	r, err := store.Get(ctx, key)
+	if err != nil {
+		return nil, ErrStorage
+	}
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, info.Size+1))
+	if err != nil || int64(len(b)) != info.Size || digest(b) != info.SHA256 {
+		return nil, ErrStorage
+	}
+	return b, nil
+}
+
+func verifyUpload(ctx context.Context, store Objects, key string, b []byte, info Info) error {
+	if err := store.Put(ctx, key, b); err != nil {
+		return ErrStorage
+	}
+	got, err := readVerified(ctx, store, key, info)
+	if err != nil || !bytes.Equal(got, b) {
+		return ErrStorage
+	}
+	return nil
+}
