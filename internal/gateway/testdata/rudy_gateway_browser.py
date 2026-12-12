@@ -42,6 +42,7 @@ with sync_playwright() as playwright:
         expect(page.get_by_text("平台驗證配額", exact=True)).to_be_visible()
         expect(page.get_by_text("128 Token，最多輸出 64 Token")).to_be_visible()
         assert page.evaluate("document.scrollingElement.scrollWidth <= window.innerWidth")
+        page.get_by_role("checkbox", name="我確認向上游發送實際推論").check()
         page.get_by_role("button", name="實測指定模型", exact=True).click()
         deadline = time.monotonic() + 4
         original = None
@@ -59,6 +60,7 @@ with sync_playwright() as playwright:
         expect(page.get_by_role("link", name=original).first).to_be_visible()
         expect(page.get_by_text("待確認，保留全額配額")).to_be_visible()
         expect(page.get_by_role("button", name="確認並啟用")).to_have_count(0)
+        page.get_by_role("checkbox", name="我確認向上游發送實際推論").check()
         page.get_by_role("button", name="接受可能的重複費用並重新實測").click()
         expect(page.get_by_text("輸入 7、輸出 3 Token")).to_be_visible()
         page.get_by_role("checkbox", name="我確認在全平台啟用這個 Rudy 客服模型。").press("Space")
