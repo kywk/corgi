@@ -3,7 +3,7 @@ import type { AdminRequest, AdminScope } from './api';
 import type { AgentResourceRef, ManualAgentSkill } from './agent-resource-config';
 import type { AgentResourceManifestMetadata } from './agent-resource-metadata';
 import type { PolicySnapshot } from './agent-resource-policy/api';
-import type { DiagnosticEvent, ReleaseTarget } from './enterprise/model';
+import type { DiagnosticEvent, Governance, ReleaseDraft, ReleaseRevision, ReleaseTarget } from './enterprise/model';
 import { releaseGovernance } from './enterprise/release-api';
 import { scopedEvaluationAPI } from './enterprise/evaluation-api';
 import type { IssuedCredential } from './outbound-sessions';
@@ -138,19 +138,50 @@ export interface PublicationMounts {
 }
 
 export interface PublicationGroup {
+  allow_failover?: boolean;
   strategy: 'ordered' | 'round_robin';
   agent_ids: string[];
   disabled?: boolean;
   resources?: PublicationMounts;
 }
 
+export interface PublicationContract {
+  contract_id: string;
+  version: number;
+  input_schema: { type: 'object'; examples?: unknown[] };
+  output_schema: { type: 'object'; examples?: unknown[] };
+  semantics: { capability: string };
+  capabilities: Record<'streaming' | 'multi_turn' | 'input_required' | 'cancel', boolean>;
+  side_effects: string;
+  idempotency: string;
+  timeout_seconds: number;
+  retention: { mode: 'metadata_only' | 'timed' | 'persistent'; seconds?: number };
+}
+
+export interface PublicationBinding {
+  target: PublicationTarget;
+  alias: string;
+  tool_name: string;
+  contract: PublicationContract;
+}
+
+export interface EffectivePublication extends PublicationBinding {
+  revision: number;
+  card_path: string;
+  http_path: string;
+  jsonrpc_path: string;
+}
+
 export interface PublicationAgent {
-  company_revision: number;
+  company_revision?: number;
+  remote_revision?: number;
+  contract?: PublicationContract;
   assignment_revision: number;
   resources?: PublicationMounts;
 }
 
 export interface PublicationSettings {
+  aliases?: PublicationBinding[];
   direct_agent_ids: string[];
   groups: Record<string, PublicationGroup>;
   agents: Record<string, PublicationAgent>;
@@ -179,8 +210,21 @@ function publicationPath(scope: ReleaseTarget) {
 }
 
 export function publicationAPI(request: AdminRequest) {
+  // The catalog serializer rewrites numeric strings named amount_minor or model_requests.
+  // Business schemas and their examples must keep their original JSON types.
+  const save: Governance<PublicationSettings>['save'] = (target, editor, draft, signal) => {
+    const path = publicationPath(target) + '/drafts';
+    const { settings, change_reason_code } = editor;
+    const version = draft ? { expected_draft_version: draft.draft_version } : { base_revision: editor.base_revision ?? 0 };
+    return request<ReleaseDraft<PublicationSettings>>(draft ? path + '/' + part(draft.draft_id) : path, {
+      ...json(draft ? 'PATCH' : 'POST', { ...version, settings, change_reason_code }), signal,
+    });
+  };
   return {
     ...releaseGovernance<PublicationSettings>(request, publicationPath, response => response.json()),
+    save,
+    current: (scope: ReleaseTarget, signal: AbortSignal) =>
+      request<ReleaseRevision<PublicationSettings> & { publications?: EffectivePublication[] }>(publicationPath(scope), { signal }),
     resources: (scope: ReleaseTarget, target: PublicationTarget, agentId: string) =>
       request<EffectiveResources>(`${publicationPath(scope)}/effective-resources`, json('POST', { target, agent_id: agentId })),
     evaluation: (scope: ReleaseTarget, agent: string, target: PublicationTarget) =>
