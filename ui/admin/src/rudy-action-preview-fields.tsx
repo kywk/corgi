@@ -17,6 +17,7 @@ interface EditorProps {
 const check = <Button type="submit" variant="primary">預覽變更</Button>;
 
 export function ProjectEditor({ scope, submit, changed }: EditorProps) {
+  const [id] = useState(() => 'p-' + crypto.randomUUID());
   return <form className="ag-stack" onChange={changed} onSubmit={event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -24,7 +25,7 @@ export function ProjectEditor({ scope, submit, changed }: EditorProps) {
       project_id: field(data, 'project_id'), name: field(data, 'name').trim() });
   }}>
     <p>在 {scope.workspace_id} 建立空專案。授權與發布需另行設定。</p>
-    <TextField label="新專案 ID" name="project_id" required hint={idHint} {...identifier} />
+    <details><summary>進階識別碼</summary><TextField label="新專案 ID" name="project_id" defaultValue={id} required hint={idHint} {...identifier} /></details>
     <TextField label="專案名稱" name="name" required pattern=".*\S.*" />
     {check}
   </form>;

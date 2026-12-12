@@ -122,7 +122,7 @@ const shareable = new Set([
   'provider_id', 'key_lineage_id', 'resource_id', 'revision', 'draft_id', 'run_id', 'replaces_lineage_id', 'effective_agent_id',
   'all', 'unassigned', 'status', 'execution_kind', 'from', 'before', 'currency', 'group_by', 'view',
   'focus', 'create', 'linked', 'action', 'reason_code', 'outcome', 'kind', 'source', 'at_basis', 'window_end', 'library',
-  'offset', 'agent_offset', 'cursor', 'trace_cursor', 'own_cursor', 'q',
+  'setup', 'resume', 'workspace_preflight', 'offset', 'agent_offset', 'cursor', 'trace_cursor', 'own_cursor', 'q',
 ]);
 
 export function loginReturn(route: AdminRoute) {

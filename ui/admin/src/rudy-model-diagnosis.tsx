@@ -2,7 +2,7 @@ import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } fro
 import type { ReactNode } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
 import { AdminError } from './api';
-import type { AdminRequest, AdminScope, AdminSession } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { DateTime, field, identifier, TextField, useAdminRead } from './components';
 import { RudyChatPanel } from './rudy-chat';
 import { Rudy, rudyDialogAllowed } from './rudy-context';
@@ -13,7 +13,6 @@ import { RudyHistory, SaveRudyEvidence } from './rudy-history';
 import type { RudyEvidenceRef } from './rudy-history-api';
 import type { WorkbenchWorkspace } from './workbench-auth';
 import type { ProviderModelRef } from './workbench-api';
-import { sessionKey } from './workbench-auth';
 import { blockers, DiagnosisLinks, readDiagnosis } from './rudy-model-diagnosis-evidence';
 import './rudy-model-diagnosis.css';
 
@@ -68,10 +67,6 @@ export function RudyAssistant({ tools, request, workspaces, scope, address, page
     setOpening(undefined);
     setExpanded(false);
   }
-  // The shell supplies permission callbacks but no session object.
-  const readSession = useCallback((signal: AbortSignal) => request<AdminSession>('/session', { signal }), [request]);
-  const identity = useAdminRead(readSession, expanded ? 5000 : undefined, Boolean(active && !tools.preview));
-  const session = identity.failure ? undefined : identity.data;
   const trigger = useRef<HTMLElement | null>(null);
   function close() {
     setExpanded(false);
@@ -110,9 +105,9 @@ export function RudyAssistant({ tools, request, workspaces, scope, address, page
       fixed: Boolean(candidate.workspace_id), source: context });
   }
 
-  return <Rudy.Provider value={available ? { ...tools, session, open, register, expanded, close } : null}>
+  return <Rudy.Provider value={available ? { ...tools, open, register, expanded, close } : null}>
     {children}
-    {active && !identity.loading ? <RudyDialog key={identity.data ? sessionKey(identity.data) : 'pending'}
+    {active ? <RudyDialog
       expanded={expanded} preview={tools.preview} request={request} workspaces={workspaces} target={active.scope} fixed={active.fixed} page={page}
       pageId={pageId} canDiagnose={canDiagnose} source={active.source} canReadTasks={canReadTasks} canUseHistory={canUseHistory}
       onSelect={scope => setOpening({ ...active, scope: scope.workspace_id || allowGlobalChat ? scope : undefined })} onClose={close} /> : null}

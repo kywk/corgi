@@ -3,7 +3,7 @@ import { Button, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from './api';
 import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { DateTime, useAdminAction } from './components';
-import { sessionKey } from './workbench-auth';
+import { authorizationKey } from './workbench-auth';
 import { entryHref, pageAllowed } from './workbench-access';
 import { projectHref } from './routes';
 import { useUnsavedChanges } from './unsaved-changes';
@@ -42,7 +42,7 @@ export function RudyActionPreview({ request, session, scope, question }: Props) 
   const actions = allowedActions(session, scope);
   const links = destinations.filter(([page, pattern]) => pattern.test(question ?? '') && pageAllowed(page, session, scope));
   if (!actions.length && !links.length) return null;
-  const key = JSON.stringify([sessionKey(session), scope.workspace_id, scope.project_id, actions]);
+  const key = JSON.stringify([authorizationKey(session), scope.workspace_id, scope.project_id, actions]);
   return <section className="rudy-action-preview ag-stack" aria-label="Rudy 設定操作">
     {links.map(([page, , label]) => <a key={page} href={entryHref(page, scope)}>前往{label}</a>)}
     <Chooser key={key} actions={actions} request={request} scope={scope} />
@@ -125,7 +125,12 @@ function Operation({ request, scope, selected, close }: Pick<Props, 'request' | 
       <p>影響 · {preview.impact}</p>
       {applied ? <>
         <p>結果版本 {preview.result_version} · 稽核參照 <code>{preview.audit_ref}</code></p>
-        {preview.after.action === 'project.create' && <a href={projectHref(preview.after)}>前往新專案繼續設定</a>}
+        {preview.after.action === 'project.create' && <a href={projectHref(preview.after, undefined, { setup: '1' })} onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          window.history.pushState(null, '', event.currentTarget.href);
+          window.location.reload();
+        }}>前往新專案繼續設定</a>}
       </> : <>
         <p>{preview.approval_required ? '需另行覆核，請至專用頁面處理。' : '免覆核'} · 到期時間 <DateTime value={preview.expires_at} /></p>
         <small>預覽 ID · {preview.id}</small>

@@ -185,7 +185,7 @@ func TestPostgresRudyActions(t *testing.T) {
 	}
 	input["expected_version"] = 3
 	pending := preview(input)
-	ea3Exec(t, app.db, `INSERT INTO gateway_admin_grant_revocations(actor_id,permission,workspace_id,project_id) VALUES ('rudy-owner','cost.read','demo','qa')`)
+	f.revokeFixtureAction(app.db, owner, "cost.read", Scope{WorkspaceID: "demo", ProjectID: "qa"})
 	call(403, "GET", path, nil)
 	call(403, "POST", pending+"/apply", confirm("revoked"))
 	call(403, "POST", path+"/apply", confirm("budget"))

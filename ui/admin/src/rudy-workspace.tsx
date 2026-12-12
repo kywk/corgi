@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Button, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, json } from './api';
 import type { AdminRequest } from './api';
@@ -21,9 +21,11 @@ interface WorkspacePreflight {
 
 const preflightPath = '/rudy/workspaces/preflights';
 
-export function RudyWorkspace({ request, visible }: { request: AdminRequest; visible: readonly { id: string }[] }) {
+export function RudyWorkspace({ request, visible, inline = false }: { inline?: boolean; request: AdminRequest; visible: readonly { id: string }[] }) {
   const { query } = useRoute();
-  const id = query.get('workspace_preflight') ?? '';
+  const [localID, setLocalID] = useState('');
+  const [suggested] = useState(() => inline ? 'ws-' + crypto.randomUUID() : '');
+  const id = inline ? localID : query.get('workspace_preflight') ?? '';
   const valid = isIdentifier(id);
   const read = useCallback((signal: AbortSignal) => request<WorkspacePreflight>(`${preflightPath}/${encodeURIComponent(id)}`, { signal }), [id, request]);
   const snapshot = useAdminRead(read, undefined, valid);
@@ -48,11 +50,13 @@ export function RudyWorkspace({ request, visible }: { request: AdminRequest; vis
           const next = await request<WorkspacePreflight>(preflightPath, json('POST', {
             workspace_id: field(input, 'workspace'), validation_limit_tokens: Number(field(input, 'limit')),
           }));
-          window.location.hash = adminHref('rudy', { query: { workspace_preflight: next.preflight_id } });
+          if (inline) setLocalID(next.preflight_id);
+          else window.location.hash = adminHref('rudy', { query: { workspace_preflight: next.preflight_id } });
         });
       }}>
-        <div className="rudy-fields">
-          <Field label="Workspace ID" required>{control => <input {...control} disabled={action.busy} name="workspace" maxLength={128}
+        {inline && <p>將在全平台建立空工作區，初始名稱與識別碼相同，之後可調整名稱。</p>}
+        <div className={inline ? 'ag-stack' : 'rudy-fields'}>
+          <Field label="Workspace ID" required>{control => <input {...control} disabled={action.busy} name="workspace" defaultValue={suggested} maxLength={128}
             pattern={'[A-Za-z0-9][A-Za-z0-9._:\\-]{0,127}'} />}</Field>
           <Field label="驗證預算上限（Token）" required hint="檢查平台配額是否足夠，建立空 Workspace 不會扣除配額。">
             {control => <input {...control} disabled={action.busy} name="limit" type="number" min={0} step={1} defaultValue={128} />}
@@ -91,7 +95,8 @@ export function RudyWorkspace({ request, visible }: { request: AdminRequest; vis
           }}>前往 Workspace</a>
         </div> : null}
       </> : null}
-      {id ? <div><a href={adminHref('rudy')} onClick={action.reset}>{receipt?.applied_at ? '預檢其他 Workspace' : '重新填寫預檢'}</a></div> : null}
+      {id && inline ? <Button disabled={action.busy} onClick={() => { action.reset(); setLocalID(''); }}>重新填寫預檢</Button> :
+        id ? <div><a href={adminHref('rudy')} onClick={action.reset}>{receipt?.applied_at ? '預檢其他 Workspace' : '重新填寫預檢'}</a></div> : null}
     </div>
   </Panel>;
 }

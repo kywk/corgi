@@ -5,6 +5,8 @@ import { AdminForm, field, identifier, idHint, TextField } from './components';
 import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { Rudy, rudyScopeAllowed } from './rudy-context';
 import { scopedHref } from './routes';
+import { RudyActionPreview } from './rudy-action-preview';
+import { RudyWorkspace } from './rudy-workspace';
 import './rudy-actions.css';
 
 // Keywords rank the caller's authorized destinations only. Chat text never supplies a URL or a write payload.
@@ -50,11 +52,15 @@ export function RudyActions(props: Omit<RudyActionPreviewProps, 'session'>) {
   const suggestions = question
     ? links.filter(({ id, label }) => topics[id]?.test(question) || question.includes(label)).slice(0, 2)
     : [...links].sort((a, b) => priority(b.id) - priority(a.id)).slice(0, 3);
-  const offerCreate = createWorkspace && (!question || /工作區|工作空間|workspace/i.test(question));
+  const offerCreate = createWorkspace && (access.preview || session?.actor.kind === 'human' && !scope.workspace_id) && (!question || /工作區|工作空間|workspace/i.test(question));
   const destination = ({ id, label, href }: typeof links[number]) =>
     <a key={id} href={href}>前往 {label}<NavIcon name="back" /></a>;
 
-  if (creating && createWorkspace) return <AdminForm title="新增 Workspace" focusOnMount
+  if (creating && offerCreate && session) return <>
+    <RudyWorkspace request={props.request} visible={session.workspaces} inline />
+    <Button onClick={() => setCreating(false)}>返回對話</Button>
+  </>;
+  if (creating && access.preview && createWorkspace) return <AdminForm title="新增 Workspace" focusOnMount
     submit="確認建立 Workspace" onCancel={() => setCreating(false)}
     onSave={async (data, form) => {
       const workspace = await createWorkspace({ id: field(data, 'id'), name: field(data, 'name').trim() });
@@ -67,11 +73,9 @@ export function RudyActions(props: Omit<RudyActionPreviewProps, 'session'>) {
     <p className="ag-hint">確認後會在平台新增工作區，並開啟它的專案清單。</p>
   </AdminForm>;
 
-  return <nav className="rudy-actions" aria-label="Rudy 操作建議">
-    {session && rudyScopeAllowed(session, scope) && <>
-      {/* T13: import { RudyActionPreview } from './rudy-action-preview';
-          <RudyActionPreview {...props} session={session} /> */}
-    </>}
+  return <>
+    {session && rudyScopeAllowed(session, scope) && <RudyActionPreview {...props} session={session} />}
+    <nav className="rudy-actions" aria-label="Rudy 操作建議">
     {suggestions.map(destination)}
     {offerCreate && <Button compact variant="secondary" onClick={() => setCreating(true)}>在這裡新增 Workspace
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5"><path d="M8 2v12M2 8h12" /></svg>
@@ -82,7 +86,7 @@ export function RudyActions(props: Omit<RudyActionPreviewProps, 'session'>) {
         value={query} onChange={event => setQuery(event.target.value)} />
       {matches.length ? matches.map(destination) : <p className="ag-hint" role="status">找不到符合的頁面，請換個關鍵字。</p>}
     </details>}
-  </nav>;
+  </nav></>;
 }
 
 function priority(id: string) {

@@ -166,7 +166,7 @@ function SessionConsole({ connection, session, onLogout, resources, mode, fixtur
     : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={canOpen ? scope : {}}
-    tools={{ preview: Boolean(fixtureControls),
+    tools={{ preview: Boolean(fixtureControls), session: fixtureControls ? undefined : session,
       links: adminNavigation.flatMap(group => group.pages).filter(([id]) => allowed(id, scope))
         .map(([id, label]) => ({ id, label, href: entryHref(id, scope) })),
       createWorkspace: workbenchAction(session, 'workspace.write') ? connection.createWorkspace : undefined }}

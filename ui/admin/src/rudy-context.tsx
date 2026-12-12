@@ -29,13 +29,13 @@ export interface RudyPageContext {
 }
 
 export interface RudyTools {
+  session?: AdminSession;
   links: { id: string; label: string; href: string }[];
   createWorkspace?: (body: { id: string; name: string }) => Promise<{ id: string }>;
   preview: boolean;
 }
 
 interface RudyAccess extends RudyTools {
-  session?: AdminSession;
   expanded: boolean;
   close: () => void;
   open: (source?: RudyPageContext) => void;

@@ -118,7 +118,7 @@
   "budgets": [
     {
       "workspace_id": "alpha", "project_id": "qa", "currency": "USD", "period": "day", "mode": "shadow",
-      "warning_micros": "1000", "limit_micros": "2000",
+      "version": 1, "warning_micros": "1000", "limit_micros": "2000",
       "period_start": "2025-05-06T00:00:00Z", "period_end": "2025-05-07T00:00:00Z",
       "estimated_cost_micros": "0", "held_micros": "0", "status": "normal"
     }
