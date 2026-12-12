@@ -45,6 +45,14 @@ func run() error {
 			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
 		}
 	}
+	var oauth *gateway.OAuthConfig
+	if raw := os.Getenv("GATEWAY_OAUTH_CONFIG"); raw != "" {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&oauth) != nil || oauth == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+			return errors.New("GATEWAY_OAUTH_CONFIG must contain one valid OAuth configuration JSON object")
+		}
+	}
 	var admin gateway.AdminConfig
 	if raw := os.Getenv("GATEWAY_ADMIN_CONFIG"); raw != "" {
 		decoder := json.NewDecoder(strings.NewReader(raw))
@@ -86,7 +94,7 @@ func run() error {
 	}
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
-		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
+		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a, OAuth: oauth,
 		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
 	if err != nil {

@@ -12,6 +12,7 @@ type (
 	Config                          = core.Config
 	SessionConfig                   = core.SessionConfig
 	A2AConfig                       = core.A2AConfig
+	OAuthConfig                     = core.OAuthConfig
 	Identity                        = core.Identity
 	IdentityProvider                = core.IdentityProvider
 	AdminConfig                     = core.AdminConfig

@@ -22,13 +22,15 @@ const (
 type principal struct {
 	Identity
 	AdminIdentity
-	actionRevocations []actionRevocation
-	keyID             string // Gateway-authenticated Project key ID, empty for host identities.
-	keyLineageID      string
-	keyRateLimitRPS   int64
-	nodeID            string
-	credentialID      string
-	sessionHash       []byte
+	actionRevocations                      []actionRevocation
+	consumerID, principalID, principalKind string
+	consumerActions, consumerTargets       []string
+	keyID                                  string // Gateway-authenticated Project key ID, empty for host identities.
+	keyLineageID                           string
+	keyRateLimitRPS                        int64
+	nodeID                                 string
+	credentialID                           string
+	sessionHash                            []byte
 }
 
 func (p principal) kind() string { return p.Actor.Kind }

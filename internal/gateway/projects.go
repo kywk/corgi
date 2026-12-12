@@ -59,6 +59,9 @@ func (g *Gateway) projectRoutes() {
 	const project = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
 	g.route("PUT "+project+"/status", workbenchProjectWrite, "project.status.update", setProjectStatus)
 	g.route("PUT "+project+"/policy", workbenchProjectWrite, "policy.update", updatePolicy)
+	g.route("GET "+project+"/consumers", workbenchKeyIssue, "", getConsumers)
+	g.route("GET "+project+"/consumers/{consumer_id}", workbenchKeyIssue, "", getConsumers)
+	g.route("PUT "+project+"/consumers/{consumer_id}", workbenchKeyIssue, "consumer.update", putConsumer)
 	g.route("GET "+project+"/keys", workbenchKeyIssue, "", listKeys)
 	g.route("POST "+project+"/keys", workbenchKeyIssue, "key.issue", issueKey)
 	g.route("PATCH "+project+"/keys/{key_id}", workbenchKeyIssue, "key.metadata.update", updateKeyMetadata)
