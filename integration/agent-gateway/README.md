@@ -1,0 +1,22 @@
+# Agent Gateway B1 驗收
+
+從專案根目錄執行 `./integration/agent-gateway/run.sh AT-03` 可單驗 EG02。
+`./integration/agent-gateway/run.sh B1` 會先跑同一組檢查。AT-04～07 尚未接入，
+因此整批會回傳非零。後續請將腳本末段替換為各組必驗指令，保留失敗或略過即阻擋的行為。
+
+執行前需備妥本機 Go 工具鏈及模組快取。入口使用 `GOPROXY=off` 與唯讀模組模式，
+預設使用暫存建置快取，可指定暫存目錄的 `GOCACHE` 重用。標準輸出包含時間、HEAD、
+工具鏈、SDK 版本、建置及各案例結果。工作樹有未提交變更時，HEAD 僅代表基底。
+
+| 項目 | 版本與驗證內容 | 未涵蓋 |
+| --- | --- | --- |
+| Go | 模組下限 1.26.0，工具鏈與 `integration/Dockerfile` 使用 1.27.5。建置 `cmd/gateway`、`examples/embedded` | CI、實際容器、接資料庫啟停與授權一致性 |
+| A2A Go v2.9.0 | 1.0，HTTP+JSON 與 JSON-RPC 各自經同別名路由送出 SendMessage，檢查角色與文字 | 名片探索、跨綁定去重、任務、串流 |
+| MCP Go v1.9.1 | 2026-07-28，Streamable HTTP 協商版本、tools/list、tools/call 與結構化回應 | Tasks 擴充、通知、OAuth |
+
+兩端都使用官方 SDK。測試以行程內 HTTP RoundTripper 將請求交給 ServeMux，
+不開 TCP 連接埠，不需資料庫或憑證。MCP 伺服器須設定 `Stateless: true`，
+否則這版 SDK 會協商到舊版，測試會失敗。兩種宿主沿用同一 Go 模組與 Gateway 核心，
+本批未掛載測試處理器至產品，也未新增對外能力。網路、反向代理及跨範圍拒絕另驗。
+
+完整條件見[驗收規格](../../docs/requirements/agent-gateway/acceptance.md)。
