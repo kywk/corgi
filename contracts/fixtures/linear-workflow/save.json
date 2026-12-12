@@ -1,0 +1,19 @@
+{
+  "expected_revision": 0,
+  "graph": {
+    "model_request_limit": 10,
+    "nodes": [
+      {"id":"start","kind":"start","output":"json"},
+      {"id":"summary","kind":"target","target":{"type":"agent","id":"summary"},"publication_revision":1,"input":"json","output":"result_ref","timeout_seconds":300},
+      {"id":"check","kind":"approval","approver_id":"manager","input":"result_ref","output":"result_ref","timeout_seconds":600},
+      {"id":"draft","kind":"target","target":{"type":"agent","id":"draft"},"publication_revision":1,"input":"result_ref","output":"result_ref","timeout_seconds":300},
+      {"id":"end","kind":"end","input":"result_ref"}
+    ],
+    "edges": [
+      {"from":"start","to":"summary"},
+      {"from":"summary","to":"check"},
+      {"from":"check","to":"draft"},
+      {"from":"draft","to":"end"}
+    ]
+  }
+}
