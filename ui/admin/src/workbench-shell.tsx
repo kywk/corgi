@@ -5,6 +5,8 @@ import { Breadcrumbs, Button, ConsoleShell, Notice } from '@agent-gateway/ui';
 import { CorgiMark, NavIcon } from './brand';
 import { ProjectListFocus } from './project-list-link';
 import { useAdminAction } from './components';
+import { confirmLeave } from './unsaved-changes';
+import { platformPage } from './workbench-access';
 import type { AdminPage } from './routes';
 
 const TopbarSlot = createContext<HTMLDivElement | null>(null);
@@ -34,71 +36,155 @@ export function DetailHeader({ title, id, backHref, backLabel, idLabel = 'ID', f
 
 export type NavigationPage = Exclude<AdminPage, 'scope'>;
 export const adminNavigation: readonly {
-  label?: string; pages: readonly (readonly [NavigationPage, string])[];
+  label: string; pages: readonly (readonly [NavigationPage, string])[];
 }[] = [
-  { pages: [['overview', '公司概況']] },
-  { label: '專案營運', pages: [['projects', 'Projects'], ['tasks', 'Agent 任務'], ['workflows', '工作流程'], ['costs', '成本與預算']] },
-  { label: '配置與發布', pages: [['company-agents', '公司 Agent'], ['agent-resources', 'Harness 與 Skill'], ['release-inbox', '待審收件匣']] },
-  { label: '基礎設施', pages: [['providers', 'Provider 與模型'], ['rudy', 'Rudy 接入設定'], ['key-requests', 'Key 申請單'], ['key-reviews', 'Key 複核'], ['nodes', '執行節點']] },
-  { label: '權限與追查', pages: [['access', '身分與存取權'], ['governance-settings', '治理設定'], ['audit', '稽核紀錄'], ['event-subscriptions', '事件訂閱'], ['key-leak-report', '外洩通報']] },
+  { label: '總覽', pages: [['overview', '公司概況']] },
+  { label: '專案管理', pages: [['projects', '專案與工作區'], ['access', '成員及權限']] },
+  { label: 'AI 管理', pages: [['providers', 'AI Manager 與模型'], ['company-agents', '公司 Agent'],
+    ['agent-resources', '技能與執行設定'], ['rudy', 'Rudy 接入設定']] },
+  { label: '工作流程', pages: [['workflows', '執行紀錄'], ['release-inbox', '待審收件匣']] },
+  { label: '監控與分析', pages: [['tasks', 'Agent 任務'], ['costs', '成本與預算'], ['nodes', '執行節點']] },
+  { label: '系統管理', pages: [['key-requests', 'Key 申請單'], ['key-reviews', 'Key 複核'], ['key-leak-report', '外洩通報'],
+    ['governance-settings', '治理設定'], ['event-subscriptions', '事件訂閱'], ['audit', '稽核紀錄']] },
 ];
 
-export function WorkbenchShell({ page, home, canNavigate, href, workspace, project, location, scopePicker, roles, actor, deployment, controls, topbarAction, onLogout, children }: {
+const aliases: Partial<Record<NavigationPage, string>> = {
+  providers: '供應商 供應服務 provider model', projects: 'workspace project', access: '身分 存取權 角色 授權',
+  'agent-resources': 'harness skill', overview: '待處理 待辦', workflows: '工作流程',
+};
+
+export function searchNavigation(term: string, allowed: (page: NavigationPage) => boolean) {
+  const keyword = term.trim().toLowerCase();
+  return adminNavigation.map(group => ({ ...group, pages: group.pages.filter(([id, label]) =>
+    allowed(id) && [group.label, label, id, aliases[id]].some(value => value?.toLowerCase().includes(keyword))),
+  })).filter(group => group.pages.length);
+}
+
+function readFavorites(key?: string): NavigationPage[] {
+  if (!key) return [];
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+    if (Array.isArray(saved)) return adminNavigation.flatMap(group => group.pages)
+      .map(([id]) => id).filter(id => saved.includes(id));
+  } catch { /* Storage is optional. */ }
+  return [];
+}
+
+function QuickSearch({ canNavigate, href, hint }: {
+  canNavigate: (page: NavigationPage) => boolean;
+  href: (page: NavigationPage) => string;
+  hint: (page: NavigationPage) => ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const [term, setTerm] = useState('');
+  const [active, setActive] = useState(0);
+  const results = searchNavigation(term, canNavigate).flatMap(group =>
+    group.pages.map(([id, label]) => ({ id, label, group: group.label })));
+  const open = useCallback(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        open();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [open]);
+  useEffect(() => {
+    if (dialog.current?.open) dialog.current.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active, term]);
+  function navigate(id: NavigationPage) {
+    dialog.current?.close();
+    window.location.hash = href(id);
+  }
+  return <>
+    <button type="button" className="admin-search-open" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
+      onClick={open}>搜尋<span> ⌘K / Ctrl K</span></button>
+    <dialog ref={dialog} className="admin-search" aria-label="搜尋功能" onClose={() => { setTerm(''); setActive(0); }}>
+      <div>
+        <input ref={input} role="combobox" autoComplete="off" aria-autocomplete="list" aria-label="搜尋功能"
+          aria-expanded="true" aria-controls={listId} aria-activedescendant={results[active] ? listId + active : undefined}
+          placeholder="搜尋功能或群組" value={term} onChange={event => { setTerm(event.target.value); setActive(0); }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || !results.length) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              setActive((active + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
+            } else if (event.key === 'Enter' && results[active]) {
+              event.preventDefault();
+              navigate(results[active].id);
+            }
+          }} />
+        <button type="button" onClick={() => dialog.current?.close()}>關閉</button>
+      </div>
+      <ul id={listId} role="listbox" aria-label="搜尋結果">
+        {results.map(({ id, label, group }, index) =>
+          <li role="option" key={id} id={listId + index} aria-selected={index === active}
+            onClick={() => navigate(id)}><small>{group}</small>{label}{hint(id)}</li>)}
+      </ul>
+      {!results.length ? <p role="status">找不到功能。<button type="button" onClick={() => {
+        setTerm(''); input.current?.focus();
+      }}>清除搜尋</button></p> : null}
+    </dialog>
+  </>;
+}
+
+export function WorkbenchShell({ page, home, canNavigate, href, workspace, project, location, scopePicker, roles, actor, deployment, preferenceKey, controls, topbarAction, onLogout, children }: {
   page: AdminPage; home: string; canNavigate: (page: NavigationPage) => boolean; href: (page: NavigationPage) => string;
   workspace?: string; project?: string; location?: string; scopePicker: ReactNode;
-  roles: string; actor?: string; deployment?: string; controls?: ReactNode; topbarAction?: ReactNode;
+  roles: string; preferenceKey?: string; actor?: string; deployment?: string; controls?: ReactNode; topbarAction?: ReactNode;
   onLogout: () => Promise<void>; children: ReactNode;
 }) {
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const projectListFocus = useRef<string | null>(null);
   const { busy, error, run } = useAdminAction();
-  const [filter, setFilter] = useState('');
-  const term = filter.trim().toLowerCase();
-  const groups = adminNavigation.map(group => ({ ...group,
-    pages: group.pages.filter(([id]) => canNavigate(id)),
-  }));
+  const [favorites, setFavorites] = useState(() => readFavorites(preferenceKey));
+  const groups = searchNavigation('', canNavigate);
+  const saved = groups.flatMap(group => group.pages).filter(([id]) => favorites.includes(id));
+  function toggle(id: NavigationPage) {
+    const next = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
+    setFavorites(next);
+    if (preferenceKey) {
+      try { window.localStorage.setItem(preferenceKey, JSON.stringify(next)); }
+      catch { /* Keep this session's choices in memory. */ }
+    }
+  }
+  const hint = (id: NavigationPage) => workspace && platformPage(id, { project_id: project })
+    ? <small>將切換至全平台</small> : null;
+  const scopeLabel = workspace ?? (platformPage(page, {}) ? '全平台' : '授權範圍');
   const title = location ?? adminNavigation.flatMap(group => group.pages).find(([id]) => id === page)?.[1] ?? '授權範圍';
   useEffect(() => {
     if (page !== 'projects') projectListFocus.current = null;
-    setFilter('');
     document.title = `${title} · Corgi 管理台`;
     return () => { document.title = 'Corgi 管理台'; };
   }, [page, title]);
 
-  const pageCount = groups.reduce((count, group) => count + group.pages.length, 0);
-  const matches = groups.map(group => ({ ...group, pages: group.pages.filter(([id, label]) =>
-    [group.label, label, id, id === 'projects' ? '專案 workspace' : ''].some(value => value?.toLowerCase().includes(term))),
-  })).filter(group => group.pages.length);
-  const navigation = <>
-    {(pageCount > 5 || filter) ? <label className="admin-nav-search">
-      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-      </svg>
-      <input type="search" aria-label="搜尋功能" placeholder="搜尋功能" value={filter}
-        onChange={event => setFilter(event.currentTarget.value)}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Escape' && filter) {
-            event.stopPropagation();
-            setFilter('');
-          } else if (event.key === 'Enter') {
-            event.currentTarget.closest('nav')?.querySelector<HTMLAnchorElement>('a')?.focus();
-          }
-        }} />
-    </label> : null}
-    {term && !matches.length ? <p role="status" className="admin-nav-empty">找不到功能，請換個關鍵字。</p> : null}
-    {matches.map(group => <div key={group.label ?? 'overview'} className="admin-nav-group">
-      {group.label ? <span>{group.label}</span> : null}
+  const navigation = [...(saved.length ? [{ label: '收藏', pages: saved }] : []), ...groups].map(group =>
+    <div key={group.label} className="admin-nav-group">
+      <span>{group.label}</span>
       <ul>{group.pages.map(([id, label]) => <li key={id}>
-        <a href={href(id)} onClick={() => setFilter('')} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>
+        <a href={href(id)} aria-current={page === id ? 'page' : undefined}>
+          <NavIcon name={id} /><span>{label}{hint(id)}</span>
+        </a>
+        <button type="button" aria-label={`收藏${label}`} aria-pressed={favorites.includes(id)}
+          title={favorites.includes(id) ? '取消收藏' : '加入收藏'} onClick={() => toggle(id)}>
+          {favorites.includes(id) ? '★' : '☆'}
+        </button>
       </li>)}</ul>
-    </div>)}
-  </>;
-  return <ConsoleShell className="admin-shell" navigation={navigation} navigationToggleLabel={pageCount ? '導覽' : undefined}
+    </div>);
+  return <ConsoleShell className="admin-shell" navigation={navigation} navigationToggleLabel={groups.length ? '導覽' : undefined}
     brand={<a href={home} className="corgi-brand" aria-label="Corgi 首頁"><CorgiMark />Corgi</a>}
     topbar={<div className="admin-topbar">
       <header className="admin-mast">
-        <Breadcrumbs parents={[workspace ?? '工作台', ...(project && project !== title ? [project] : [])]} current={title} />
+        <Breadcrumbs parents={[scopeLabel, ...(project && project !== title ? [project] : [])]} current={title} />
+        <QuickSearch key={JSON.stringify([page, workspace, project])} canNavigate={canNavigate} href={href} hint={hint} />
         {topbarAction}
         <WorkspaceMenu workspace={workspace}>
           {scopePicker}
@@ -107,7 +193,7 @@ export function WorkbenchShell({ page, home, canNavigate, href, workspace, proje
             <div><dt>目前部署</dt><dd>{deployment ?? `${window.location.host}${new URL('.', window.location.href).pathname}`}</dd></div>
           </dl>
           {error ? <Notice message={error} /> : null}
-          <Button disabled={busy} onClick={() => { void run(onLogout); }}>{busy ? '登出中…' : '登出'}</Button>
+          <Button disabled={busy} onClick={() => { if (confirmLeave()) void run(onLogout); }}>{busy ? '登出中…' : '登出'}</Button>
         </WorkspaceMenu>
       </header>
       <div className="admin-topbar-title" ref={setTitleSlot} />

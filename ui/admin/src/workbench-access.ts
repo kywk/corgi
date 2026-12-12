@@ -14,7 +14,7 @@ export function canReportKeyLeak(session: AdminSession) {
 }
 
 export function canReadGovernanceSettings(session: AdminSession) {
-  return anyWorkbenchAction(session, 'settings.read', 'governance.settings.write');
+  return workbenchAction(session, 'settings.read');
 }
 
 export function canWriteGovernanceSettings(session: AdminSession) {
@@ -57,11 +57,12 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
     case 'access':
       return true;
     case 'providers':
-      return anyWorkbenchAction(session, 'provider.read');
+      return hasScopedAction(session, scope, 'provider.read') &&
+        (!current || routeDetail !== 'edit' || workbenchAction(session, 'provider.settings.write'));
     case 'event-subscriptions':
       return canManageEventSubscriptions(session) && (!current || !scope.workspace_id);
     case 'key-leak-report':
-      return canReportKeyLeak(session) && (!current || !scope.workspace_id);
+      return hasScopedAction(session, scope, 'key.leak.report') && (!current || !scope.workspace_id);
     case 'key-requests':
       return hasScopedAction(session, scope, 'key.issue', 'key.approve');
     case 'key-reviews':
@@ -83,12 +84,24 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
     case 'workflows':
       return hasScopedAction(session, scope, 'settings.read', 'workflow.approve');
     case 'projects':
-      if (current && routeDetail === 'rehearsal') return canReadRehearsals(session, scope);
-      return hasScopedAction(session, scope, ...projectActions) || (!scope.workspace_id && session.workspaces.length > 0);
+      if (current && routeDetail) {
+        const has = (...actions: string[]) => hasScopedAction(session, scope, ...actions);
+        switch (routeDetail) {
+          case 'keys': return has('key.issue', 'key.suspend', 'key.approve', 'key.review');
+          case 'agents': return has('agent.write', 'release.publish', 'settings.read', 'project.write', 'roles.assign');
+          case 'agent-resources': return Boolean(resourceLibraryAccess(session, scope));
+          case 'policy': return has('settings.read', 'project.write');
+          case 'costs': return has('cost.read', 'budget.write');
+          case 'tasks': return has('settings.read', 'statistics.read');
+          case 'evaluation': return has('evaluation.run');
+          case 'rehearsal': return canReadRehearsals(session, scope);
+        }
+      }
+      return hasScopedAction(session, scope, ...projectActions);
     case 'company-agents':
-      return workbenchAction(session, 'agent.write') || workbenchAction(session, 'audit.read') || workbenchAction(session, 'release.publish');
+      return (!current || !scope.workspace_id) && (workbenchAction(session, 'agent.write') || workbenchAction(session, 'audit.read') || workbenchAction(session, 'release.publish'));
     case 'agent-resources':
-      return Boolean(resourceLibraryAccess(session));
+      return (!current || !scope.workspace_id) && Boolean(resourceLibraryAccess(session));
     case 'release-inbox':
       return hasScopedAction(session, scope, 'agent.write', 'release.publish', 'harness.write', 'skill.write');
     case 'nodes':
@@ -98,16 +111,17 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
   }
 }
 
+export function platformPage(page: AdminPage, scope: AdminScope) {
+  return page === 'company-agents' || page === 'agent-resources' || page === 'rudy' ||
+    page === 'event-subscriptions' || page === 'key-leak-report' || page === 'governance-settings' ||
+    (page === 'nodes' && !scope.project_id);
+}
+
 export function entryHref(page: AdminPage, scope: AdminScope) {
   if (page === 'providers') {
     return adminHref(page, { query: scopeQuery({ workspace_id: scope.workspace_id }) });
   }
-  if (page === 'nodes' || page === 'company-agents' || page === 'agent-resources') {
-    return adminHref(page, { query: scopeQuery(page === 'nodes' ? scope : {}) });
-  }
-  if (page === 'rudy' || page === 'event-subscriptions' || page === 'key-leak-report' || page === 'governance-settings' || page === 'access') {
-    return adminHref(page, page === 'access' ? { query: scopeQuery(scope) } : {});
-  }
+  if (platformPage(page, scope)) return adminHref(page);
   if (page === 'projects' && scope.workspace_id && scope.project_id) {
     return projectHref({ workspace_id: scope.workspace_id, project_id: scope.project_id });
   }
@@ -121,10 +135,10 @@ export function homeHref(session: AdminSession, scope: AdminScope = {}) {
   if (!scope.workspace_id && !scope.project_id && workbenchAction(session, 'statistics.read')) {
     return adminHref('overview');
   }
-  if (pageAllowed('projects', session, scope) && anyWorkbenchAction(session, 'release.publish', 'project.write', 'key.issue', 'workspace.write')) {
+  if (pageAllowed('projects', session, scope) && hasScopedAction(session, scope, 'release.publish', 'agent.write', 'project.write', 'key.issue', 'workspace.write')) {
     return adminHref('projects', { query: scopeQuery(scope) });
   }
-  if (pageAllowed('providers', session, scope)) return adminHref('providers');
+  if (pageAllowed('providers', session, scope)) return entryHref('providers', scope);
   if (pageAllowed('overview', session, scope)) return adminHref('overview', { query: scopeQuery(scope) });
   if (pageAllowed('audit', session, scope)) return adminHref('audit', { query: scopeQuery(scope) });
   return adminHref('scope', { query: scopeQuery(scope) });

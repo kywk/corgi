@@ -24,15 +24,15 @@ import { KeyReviewsPage } from './key-reviews';
 import { NodesPage, ProjectNodeAvailability } from './nodes';
 import { ProjectPage, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
-import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
+import { loginReturn, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry, rudyDiagnosisAction, rudyScopeAllowed } from './rudy-context';
 import { RudyGatewayPage } from './rudy-gateway';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
-import { entryHref, homeHref, pageAllowed, resourceLibraryAccess } from './workbench-access';
+import { entryHref, homeHref, pageAllowed, platformPage, resourceLibraryAccess } from './workbench-access';
 import type { WorkbenchWorkspace } from './workbench-auth';
-import { anyWorkbenchAction, isSuperadmin, workbenchAction, workbenchRoles } from './workbench-auth';
+import { anyWorkbenchAction, authorizationKey, coversScope, isSuperadmin, workbenchAction, workbenchRoles } from './workbench-auth';
 import { publicationAPI } from './workbench-api';
 import { IdentityPage } from './workbench-identity';
 import { adminNavigation, WorkbenchShell } from './workbench-shell';
@@ -46,18 +46,35 @@ type Props = {
   fixtureControls?: ReactNode;
 };
 
-export function WorkbenchConsole({ connection, session, onLogout, resources, mode, fixtureControls }: Props) {
+export function WorkbenchConsole(props: Props) {
+  const { session, mode } = props;
+  const effective = useMemo(() => effectiveSession(session), [session]);
+  return <SessionConsole {...props} key={JSON.stringify([mode, authorizationKey(effective)])} session={effective} />;
+}
+
+function effectiveSession(session: AdminSession) {
+  const assignments = session.assignments.filter(item => !item.revoked_at);
+  const workspaces = session.workspaces.flatMap(workspace => {
+    const workspace_id = workspace.id;
+    const project_ids = workspace.project_ids.filter(project_id =>
+      assignments.some(item => coversScope(item, { workspace_id, project_id })));
+    return project_ids.length || assignments.some(item => coversScope(item, { workspace_id }))
+      ? [{ id: workspace_id, project_ids }] : [];
+  });
+  return { ...session, assignments, workspaces };
+}
+
+function SessionConsole({ connection, session, onLogout, resources, mode, fixtureControls }: Props) {
   const route = useRoute();
   const address = window.location.hash;
   const [failed, setFailed] = useState<string>();
   const onAccessLost = useCallback(() => setFailed(address), [address]);
   if (failed !== undefined && failed !== address) setFailed(undefined);
   const accessLost = failed === address;
-  const scope = route.page === 'projects' && !route.id && !route.isEntry && !route.scope.workspace_id &&
-    !route.scope.project_id && session.workspaces.length === 1 ? { workspace_id: session.workspaces[0].id } : route.scope;
+  const scope = route.scope;
   const selected = session.workspaces.find(workspace => workspace.id === scope.workspace_id);
   const globalAdministrator = isSuperadmin(session) || workbenchAction(session, 'roles.assign');
-  const validScope = !scope.workspace_id || isSuperadmin(session) || Boolean(
+  const validScope = !scope.workspace_id || Boolean(
     selected && (!scope.project_id || selected.project_ids.includes(scope.project_id)),
   );
 
@@ -65,19 +82,38 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
     pageAllowed(page, session, target, current ? route.id : '', current ? route.detail : '', current);
 
   const entry = homeHref(session, validScope ? scope : {});
-  const pageAuthorized = !route.notFound && validScope && allowed(route.page, scope, true);
+  const creatingProvider = route.page === 'providers' && route.query.has('create');
+  const pageAuthorized = !route.notFound && validScope && allowed(route.page, scope, true) &&
+    (!creatingProvider || workbenchAction(session, 'provider.settings.write'));
   const canOpen = pageAuthorized && !accessLost;
-  const roles = [...new Set(session.assignments.map(assignment => workbenchRoles[assignment.role] ?? assignment.role))];
+  const currentScope = canOpen ? scope : {};
+  const [previous, setPrevious] = useState<{ href: string; scope: AdminScope }>();
+  const origin = canOpen && scope.workspace_id ? loginReturn(route) : '';
+  useEffect(() => {
+    if (origin) setPrevious({ href: origin, scope: { workspace_id: scope.workspace_id, project_id: scope.project_id } });
+    else if (!canOpen) setPrevious(undefined);
+  }, [origin, canOpen, scope.workspace_id, scope.project_id]);
+  const back = previous && session.workspaces.some(item => item.id === previous.scope.workspace_id &&
+    (!previous.scope.project_id || item.project_ids.includes(previous.scope.project_id))) ? previous.href : undefined;
+  const roles = [...new Set(session.assignments.filter(item =>
+    !currentScope.workspace_id || coversScope(item, currentScope)).map(assignment => workbenchRoles[assignment.role] ?? assignment.role))];
   const scopeKey = JSON.stringify([route.page, scope.workspace_id, scope.project_id]);
   const visibleWorkspaces = session.workspaces;
+  const preferenceKey = session.actor.id ? 'corgi:favorites:' + JSON.stringify([
+    window.location.pathname, mode, session.actor.kind, session.actor.id,
+  ]) : undefined;
+  function switchScope(next: AdminScope) {
+    const keepPage = canOpen && !platformPage(route.page, next) && route.page !== 'scope' &&
+      !(route.page === 'providers' && next.project_id) && allowed(route.page, next);
+    window.location.hash = keepPage ? entryHref(route.page, next) : homeHref(session, next);
+  }
 
   const scopePicker = <div className="enterprise-picker">
     <Field label="目前 Workspace">{control => <select {...control} value={canOpen ? scope.workspace_id ?? '' : ''}
       onChange={event => {
         const workspace = visibleWorkspaces.find(item => item.id === event.currentTarget.value);
         const next: AdminScope = workspace ? { workspace_id: workspace.id } : {};
-        const keepPage = canScopePage(route.page) && allowed(route.page, next);
-        window.location.hash = keepPage ? scopedNavigationHref(route.page, next) : homeHref(session, next);
+        switchScope(next);
       }}>
       <option value="">選擇 Workspace</option>
       {visibleWorkspaces.map(workspace => <option value={workspace.id} key={workspace.id}>{workspace.id}</option>)}
@@ -88,8 +124,7 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
           workspace_id: scope.workspace_id,
           project_id: event.currentTarget.value || undefined,
         };
-        const keepPage = canScopePage(route.page) && allowed(route.page, next);
-        window.location.hash = keepPage ? scopedNavigationHref(route.page, next) : homeHref(session, next);
+        switchScope(next);
       }}>
       <option value="">Workspace 全部 Project</option>
       {selected.project_ids.map(id => <option value={id} key={id}>{id}</option>)}
@@ -98,20 +133,22 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
 
   const location = canOpen && route.page === 'event-subscriptions' && route.detail === 'deliveries' ? '投遞紀錄'
     : canOpen && route.page === 'projects' && route.detail === 'rehearsal' ? '調度演練'
-      : canOpen && route.page === 'projects' && route.id ? route.id : undefined;
+      : undefined;
 
   const shell = <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry} location={location}
-    canNavigate={page => allowed(page, canOpen ? scope : {})}
-    href={page => entryHref(page, canOpen ? scope : {})}
+    canNavigate={page => allowed(page, currentScope)}
+    href={page => entryHref(page, currentScope)}
     workspace={canOpen ? scope.workspace_id : undefined}
     project={canOpen ? scope.project_id : undefined}
-    deployment={mode} controls={fixtureControls}
+    preferenceKey={preferenceKey} deployment={mode} controls={fixtureControls}
     scopePicker={scopePicker} roles={roles.join('、') || '無有效授權'} actor={session.actor?.id} onLogout={onLogout}
     topbarAction={<RudyEntry global />}>
-    {route.isEntry ? <EntryRedirect target={entry} /> : accessLost && pageAuthorized ? <Notice message="此範圍或資料目前無法存取。"
+    {canOpen && back && !scope.workspace_id && platformPage(route.page, scope)
+      ? <a href={back}>返回原工作區或專案頁面</a> : null}
+    {route.isEntry ? <EntryRedirect target={entry} /> : accessLost && pageAuthorized ? <Notice message="找不到或無權存取。"
       retry={() => setFailed(undefined)} retryLabel="重新檢查存取權" /> : !canOpen ? <>
       <PageHeader title="目前無法存取這個頁面" />
-      <Notice message="請從目前已授權的 Workspace 或 Project 重新選擇。" />
+      <Notice message="找不到或無權存取。請選擇已授權的範圍，或聯絡平台管理者確認權限。" />
       <p><a href={entry}>返回授權首頁</a></p>
     </> : route.page === 'scope' ? <ScopeHome workspaces={session.workspaces} href={target => homeHref(session, target)} /> :
       <ScopedWorkbenchContent key={scopeKey} connection={connection} session={session} route={route} scope={scope}
@@ -120,7 +157,7 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
     {canOpen && route.page === 'scope' ? <RudyHandoffRoute request={connection.request} query={route.query} onAccessLost={onAccessLost} /> : null}
   </WorkbenchShell>;
 
-  if (!anyWorkbenchAction(session, rudyDiagnosisAction)) return shell;
+  if (!canOpen || !anyWorkbenchAction(session, rudyDiagnosisAction) || (scope.workspace_id && !rudyScopeAllowed(session, scope))) return shell;
   const canDiagnose = (target: AdminScope) => rudyScopeAllowed(session, target);
   const diagnosisWorkspaces = visibleWorkspaces.map(item => ({
     ...item, project_ids: item.project_ids.filter(id => canDiagnose({ workspace_id: item.id, project_id: id })),
@@ -131,7 +168,7 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={canOpen ? scope : {}}
     tools={{ preview: Boolean(fixtureControls),
       links: adminNavigation.flatMap(group => group.pages).filter(([id]) => allowed(id, scope))
-        .map(([id, label]) => ({ id, label, href: scopedNavigationHref(id, scope) })),
+        .map(([id, label]) => ({ id, label, href: entryHref(id, scope) })),
       createWorkspace: workbenchAction(session, 'workspace.write') ? connection.createWorkspace : undefined }}
     address={JSON.stringify([address, scope.workspace_id, scope.project_id])} available={canOpen} canDiagnose={canDiagnose} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
     allowGlobalChat={canDiagnose({})}
@@ -144,20 +181,6 @@ function EntryRedirect({ target }: { target: string }) {
     if (window.location.hash !== target) window.location.replace(target);
   }, [target]);
   return <Loading text="正在開啟管理台…" />;
-}
-
-function scopedNavigationHref(page: AdminPage, target: AdminScope) {
-  if (page === 'projects') {
-    return target.workspace_id && target.project_id
-      ? projectHref({ workspace_id: target.workspace_id, project_id: target.project_id })
-      : adminHref('projects', { query: scopeQuery(target) });
-  }
-  return entryHref(page, target);
-}
-
-function canScopePage(page: AdminPage) {
-  return page === 'projects' || page === 'providers' || page === 'overview' || page === 'costs' ||
-    page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes' || page === 'key-reviews';
 }
 
 function ScopeHome({ workspaces, href }: { workspaces: readonly WorkbenchWorkspace[]; href: (scope: AdminScope) => string }) {

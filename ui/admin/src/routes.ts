@@ -62,6 +62,7 @@ export function agentTaskHistoryHref(agentId: string, scope: AdminScope = {}) {
   return adminHref('tasks', { query: { ...scopeQuery(scope), all: scope.project_id ? undefined : '1', agent_id: agentId } });
 }
 
+const validId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const projectDetails = new Set(['', 'keys', 'agents', 'agent-resources', 'policy', 'costs', 'tasks', 'rehearsal', 'evaluation']);
 
 export function useRoute(): AdminRoute {
@@ -72,6 +73,10 @@ export function useRoute(): AdminRoute {
     return () => window.removeEventListener('hashchange', sync);
   }, []);
 
+  return parseRoute(hash);
+}
+
+export function parseRoute(hash: string): AdminRoute {
   const separator = hash.indexOf('?');
   const [page, encodedId = '', detail = '', ...rest] = (separator < 0 ? hash : hash.slice(0, separator)).split('/');
   const knownPage = adminPages.find(item => item === page);
@@ -83,6 +88,9 @@ export function useRoute(): AdminRoute {
   const project = (knownPage === 'projects' && id ? id : query.get('project_id')) || undefined;
   const selectingAgent = (page === 'company-agents' && !id) || (page === 'projects' && id && detail === 'agents' && workspace);
 
+  const invalidScope = ['workspace_id', 'project_id'].some(key =>
+    query.has(key) && (query.getAll(key).length !== 1 || !validId.test(query.get(key) ?? ''))) ||
+    (page === 'projects' && id && query.has('project_id') && query.get('project_id') !== id);
   const invalidDetail =
     (page === 'projects' && (detail && (!id || !projectDetails.has(detail)))) ||
     (page === 'company-agents' && Boolean(detail && (detail !== 'evaluation' || !id))) ||
@@ -101,8 +109,25 @@ export function useRoute(): AdminRoute {
     id,
     detail,
     query,
-    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id) || invalidDetail || (project && !workspace))),
+    notFound: Boolean(hash && (invalidScope || !knownPage || rest.length || (encodedId && !validId.test(id)) || invalidDetail || (project && !workspace))),
     scope: { workspace_id: workspace, project_id: project },
     agentId: selectingAgent && query.get('agent_id') || undefined,
   };
+}
+
+// Only public selectors may cross the OIDC redirect. Never forward nested URLs,
+// callback parameters, credentials or arbitrary query keys.
+const shareable = new Set([
+  'workspace_id', 'project_id', 'agent_id', 'task_id', 'attempt_id', 'request_id', 'target_id', 'target_type',
+  'provider_id', 'key_lineage_id', 'resource_id', 'revision', 'draft_id', 'run_id', 'replaces_lineage_id', 'effective_agent_id',
+  'all', 'unassigned', 'status', 'execution_kind', 'from', 'before', 'currency', 'group_by', 'view',
+  'focus', 'create', 'linked', 'action', 'reason_code', 'outcome', 'kind', 'source', 'at_basis', 'window_end', 'library',
+  'offset', 'agent_offset', 'cursor', 'trace_cursor', 'own_cursor', 'q',
+]);
+
+export function loginReturn(route: AdminRoute) {
+  if (route.notFound || route.isEntry) return '';
+  const query = Object.fromEntries([...route.query].filter(([key]) => shareable.has(key)));
+  const href = adminHref(route.page, { id: route.id, detail: route.detail, query });
+  return href.length <= 2048 ? href : '';
 }
