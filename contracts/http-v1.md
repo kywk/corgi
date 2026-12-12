@@ -251,7 +251,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | GET／PATCH `P` | PATCH 選用 `name`、`background` | 200 Project |
 | PUT `P/status` | `status`、`reason` | 200 Project |
 | PUT `P/policy` | `expected_version`, `policy`, optional `limits`（僅 `superadmin`） | 200 Project |
-| PUT `P/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
+| PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
 | POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 | GET／PUT `P/release-governance` | PUT 送 `{"enabled":true}` 或 `{"enabled":false}` | 200 ReleaseGovernance |
 | GET／POST `P/keys` | POST 見[消費端治理管理路由](#消費端治理管理路由) | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
@@ -601,7 +601,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 | --- | --- | --- |
 | GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`agent_id`、`currency`、`source`、`at_basis`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
 | PUT `/providers/{provider_id}/models/{model_id}/prices` | 需要 `model.price.write`。登錄不可變的價目版本，相同版本與內容可重送。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
-| PUT `P/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
+| PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
 | POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 
 價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。價目依模型版本、出口及 `route_key` 指向核准綁定，省略 `route_key` 時為 `primary`。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。每次路由嘗試在預留時選當下最新生效的該路由價目，保存該版本、幣別、費率、上界及原計費週期。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
@@ -702,3 +702,27 @@ Key 格式由前綴 `gw_project_`、43 字元的無填補 base64url 本體、一
 1. 對第 1 組的 43 個 ASCII 位元組計算 CRC-32/IEEE，將結果視為無號整數。
 2. 用 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz` 轉為 base62，由左側補 `0` 至 6 字元。
 3. 比對第 2 組。格式示意為 `gw_project_<本體>_<檢查碼>`。[離線 fixture](fixtures/consumer-governance/README.md) 提供拆開的測試向量。
+
+### Rudy 側欄操作（I4）
+
+具名人員使用管理台 session 與 Origin。Workspace 沿用 [原確認流程](rudy-apply-v1.md)。POST `/v1/admin/rudy/actions/previews` 僅接受以下三種 JSON，成功回 201。建立前固定 project_id，僅建立空專案，後續設定另行授權。
+
+```json
+{"action":"project.create","workspace_id":"demo","project_id":"alpha","name":"Alpha"}
+```
+```json
+{"action":"budget.update","workspace_id":"demo","project_id":"alpha","currency":"TWD","expected_version":0,"period":"month","mode":"hard","warning_micros":"100","limit_micros":"200"}
+```
+```json
+{"action":"rudy.chat.reorder","expected_version":2,"routes":[{"provider_id":"b","model_id":"beta","verification_work_id":"check-b","data_policy":"platform_only"},{"provider_id":"a","model_id":"alpha","verification_work_id":"check-a","data_policy":"workspace_grant"}]}
+```
+
+依序要求 Workspace 的 project.write、Project 的 budget.write 與 cost.read、平台客服設定管理權。排序必須是目前 routes 的完整排列，保留每筆資料政策與有效實測。GET /v1/admin/costs 的 budgets[].version 供預算 PUT 與預覽使用。兩者均須傳 expected_version，首次為 0，成功後加一。UTC day 或 month，shadow 只警示，hard 強制上限，金額為非負整數 micros 十進位字串，警示不得超過上限。
+
+同一路徑加 `/{id}` 以 GET 查回，加 `/{id}/apply` 以 POST 送出 `{"confirmed":true,"request_id":"req-123"}`，均回 200。三個端點共用下列回傳格式。after 是完整預覽請求，before 為 null（新建）、含 version 的預算或 {version,routes}。三項現行領域操作均免覆核。取消即丟棄預覽，改值、切範圍或到期須重做。
+
+```json
+{"id":"action-123","status":"preview","target":"demo/alpha","before":null,"after":{"action":"project.create","workspace_id":"demo","project_id":"alpha","name":"Alpha"},"impact":"建立空專案","approval_required":false,"expires_at":"2026-01-01T00:10:00Z"}
+```
+
+status 為 preview、expired 或 applied。套用後另含 result_version（整數）及 audit_ref（稽核 request_id，值為預覽 ID）。目標分別為 workspace/project、workspace/project/currency、rudy-chat。回應遺失先查回。相同人員、預覽及 request_id 重送回原收據，不重寫。其他組合重用同一人員的鍵或重複套用回 409 idempotency_conflict。版本不符、過期、證據失效回 409。每次重新授權，無權回 403，非本人或不存在回 404。
