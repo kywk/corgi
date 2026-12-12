@@ -445,7 +445,9 @@ export interface WorkflowRunView {
   updated_at: string;
 }
 
-export interface WorkflowReads {
+export interface WorkflowClient {
+  canApprove: (scope: Required<AdminScope>, signal: AbortSignal) => Promise<boolean>;
+  approve: (run: WorkflowRunView, signal: AbortSignal) => Promise<WorkflowRunView>;
   list: (scope: AdminScope, signal: AbortSignal, options?: { cursor?: string; taskId?: string }) =>
     Promise<{ runs: WorkflowRunView[]; next_cursor?: string }>;
   detail: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<WorkflowRunView>;
@@ -461,7 +463,7 @@ export interface EnterpriseResources {
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
   costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   overview?: OverviewRead;
-  workflows?: WorkflowReads;
+  workflows?: WorkflowClient;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
   companyAgent?: (id: string, signal: AbortSignal) => Promise<CompanyAgent>;
   workspaceAgents?: (workspace: string, project: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;

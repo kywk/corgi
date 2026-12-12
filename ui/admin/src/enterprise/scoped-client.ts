@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { AdminError, adminResources, readAgentConfig } from '../api';
 import type { AdminConnection, AdminRequest } from '../api';
+import { workflowReview } from './workflow-review';
 import { evaluationAPI } from './evaluation-api';
 import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ReleaseInbox, ScopeWorkspace, TaskAgentConfiguration, TaskDiagnostics, WorkflowRunView } from './model';
 import type { OverviewReport } from './overview-model';
@@ -65,6 +66,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     costs: (filters, signal) => request<CostReport>(`/costs?${parameters({ ...filters })}`, { signal }),
     overview: (filters, signal) => request<OverviewReport>(`/statistics?${parameters({ ...filters })}`, { signal }),
     workflows: {
+      ...workflowReview(request),
       list: (scope, signal, options) => request<{ runs: WorkflowRunView[]; next_cursor?: string }>(
         `/workflow-runs?${parameters({ ...scope, cursor: options?.cursor, task_id: options?.taskId })}`, { signal }),
       detail: (id, scope, signal) => request<WorkflowRunView>(

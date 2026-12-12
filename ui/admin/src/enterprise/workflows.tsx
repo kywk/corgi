@@ -1,12 +1,14 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
-import type { AdminScope } from '../api';
-import { DateTime, field, identifier, isIdentifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { AdminError, type AdminScope } from '../api';
+import { DateTime, field, identifier, isIdentifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
 import { adminHref, scopeQuery } from '../routes';
-import type { WorkflowReads, WorkflowRunView } from './model';
+import type { WorkflowClient, WorkflowRunView } from './model';
+import { reviewBlock, reviewFailure } from './workflow-review';
 import { useAccessRecovery } from './scoped-client';
+import './workflows.css';
 
 const statusLabels = {
   ready: '待派工',
@@ -45,13 +47,13 @@ function RunStatus({ status }: { status: WorkflowRunView['status'] }) {
   return <StatusBadge tone={tone}>{statusLabels[status]}</StatusBadge>;
 }
 
-type Props = { reads: WorkflowReads; scope: AdminScope; onAccessLost: () => void; cursor?: string; taskId?: string };
+type Props = { reads: WorkflowClient; scope: AdminScope; onAccessLost: () => void; cursor?: string; taskId?: string };
 
 export function WorkflowPage({ id, query, ...props }: Props & { id: string; query?: URLSearchParams }) {
   const task = query?.get('task_id') ?? '';
   const taskId = isIdentifier(task) ? task : undefined;
   const cursor = query?.get('cursor') || undefined;
-  return id ? <WorkflowDetail id={id} {...props} cursor={cursor} taskId={taskId} />
+  return id ? <WorkflowDetail key={id} id={id} {...props} cursor={cursor} taskId={taskId} />
     : <WorkflowList {...props} cursor={cursor} taskId={taskId} />;
 }
 
@@ -105,22 +107,34 @@ function WorkflowDetail({ id, reads, scope, onAccessLost, taskId, cursor }: Prop
   const read = useCallback((signal: AbortSignal) => reads.detail(id, { workspace_id, project_id: workspace_id ? project_id : undefined }, signal),
     [reads, id, workspace_id, project_id]);
   const resource = useAdminRead(read);
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
+  const approval = useAdminAction();
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const missing = approval.failure instanceof AdminError && approval.failure.status === 404;
+  const denied = useAccessRecovery(missing ? approval.failure : resource.failure, onAccessLost);
   if (denied) return null;
   const run = resource.data;
+  function approve(current: WorkflowRunView) {
+    return approval.run(async () => {
+      const controller = new AbortController();
+      active.current = controller;
+      const updated = await reads.approve(current, controller.signal);
+      if (!controller.signal.aborted) resource.replace(updated);
+    });
+  }
   return <>
     <DetailHeader focusHeading title="工作流程執行" id={id} idLabel="執行 ID" backLabel="返回工作流程"
       backHref={adminHref('workflows', { query: { ...scopeQuery(scope), task_id: taskId, cursor } })} />
     <ReadFeedback resource={resource} label="工作流明細" />
     {run ? <>
       <Panel title="執行狀態" actions={<div className="ag-actions"><RunStatus status={run.status} />
-        <Button compact onClick={resource.reload} disabled={resource.loading}>重新整理</Button></div>}>
+        <Button compact onClick={() => { approval.reset(); resource.reload(); }} disabled={resource.loading || approval.busy}>重新整理</Button></div>}>
         {run.reason_code ? <p>{reasonLabels[run.reason_code] ?? run.reason_code}</p> : null}
         <dl className="enterprise-values">
           <div><dt>試點狀態</dt><dd>{pilotStatus}</dd></div>
           <div><dt>流程版本</dt><dd><code>{run.workflow_id}</code> · v{run.workflow_version}</dd></div>
           <div><dt>授權範圍</dt><dd><code>{run.scope.project_id}</code> / <code>{run.scope.workspace_id}</code></dd></div>
-          <div><dt>父任務</dt><dd><a href={taskHref(scope.workspace_id ? scope : run.scope, run.parent_task_id)}><code>{run.parent_task_id}</code></a></dd></div>
+          <div><dt>父任務</dt><dd><a href={taskHref(run.scope, run.parent_task_id)}><code>{run.parent_task_id}</code></a></dd></div>
           <div><dt>政策版本</dt><dd>v{run.policy_version}</dd></div>
           <div><dt>核准</dt><dd>{approvalLabels[run.approval.status]}{run.approval.version ? ` · v${run.approval.version}` : ''}</dd></div>
           <div><dt>核准與派工期限</dt><dd><DateTime value={run.approval.deadline} /></dd></div>
@@ -129,6 +143,12 @@ function WorkflowDetail({ id, reads, scope, onAccessLost, taskId, cursor }: Prop
           <div><dt>更新時間</dt><dd><DateTime value={run.updated_at} /></dd></div>
         </dl>
       </Panel>
+      <Panel title="執行圖">
+        <WorkflowGraph run={run} />
+        {approval.failure ? <p role="alert">{reviewFailure(approval.failure)}</p> :
+          run.status === 'waiting_approval' && !resource.loading && !resource.error ?
+            <WorkflowReview run={run} reads={reads} pending={approval.busy} approve={() => approve(run)} /> : null}
+      </Panel>
       <Panel title="委派步驟" flush>
         <DataTable caption="工作流委派步驟" className="workflow-step-table">
           <thead><tr><th scope="col">步驟</th><th scope="col">任務狀態</th><th scope="col">生效 Agent</th><th scope="col">子任務</th></tr></thead>
@@ -136,11 +156,58 @@ function WorkflowDetail({ id, reads, scope, onAccessLost, taskId, cursor }: Prop
             <th scope="row">{stepLabels[step.step]}</th>
             <td>{step.status === 'undispatched' ? '尚未派工' : <TaskStatusBadge status={step.status} />}</td>
             <td><code>{step.agent_id}</code> · v{step.agent_revision}<br />分配 v{step.assignment_revision}</td>
-            <td>{step.task_id ? <a href={taskHref(scope.workspace_id ? scope : run.scope, step.task_id)}><code>{step.task_id}</code></a> : '—'}
+            <td>{step.task_id ? <a href={taskHref(run.scope, step.task_id)}><code>{step.task_id}</code></a> : '—'}
               {step.attempt_id ? <code className="workflow-id">{step.attempt_id}</code> : null}</td>
           </tr>)}</tbody>
         </DataTable>
       </Panel>
     </> : null}
   </>;
+}
+
+export function WorkflowGraph({ run }: { run: WorkflowRunView }) {
+  const [summary, draft] = run.steps;
+  function stepNode(step: typeof summary) {
+    const current = step.step === 1 ? ['ready', 'summarizing', 'waiting_input'].includes(run.status)
+      : ['approved', 'drafting'].includes(run.status);
+    return <li aria-current={current ? 'step' : undefined}>
+      <strong>{step.step} · {stepLabels[step.step]}</strong>
+      {step.status === 'undispatched' ? '尚未派工' : <TaskStatusBadge status={step.status} />}
+      {step.task_id ? <a href={taskHref(run.scope, step.task_id)}><code>{step.task_id}</code></a> : null}
+      {step.step === 1 && run.status === 'waiting_input' ?
+        <span>請原使用者透過宿主補件，沿用此摘要任務。</span> : null}
+      {step.step === 2 && run.status === 'approved' ? <span>等待宿主派工，核准不會自動執行。</span> : null}
+    </li>;
+  }
+  return <ol className="workflow-graph" aria-label="固定兩步執行順序">
+    {stepNode(summary)}
+    <li aria-current={run.status === 'waiting_approval' ? 'step' : undefined}>
+      <strong>主管審核</strong>
+      <span>{approvalLabels[run.approval.status]}</span>
+      {run.approval.version ? <span>核准版本 v{run.approval.version}</span> : null}
+    </li>
+    {stepNode(draft)}
+  </ol>;
+}
+
+function WorkflowReview({ run, reads, pending, approve }: {
+  run: WorkflowRunView; reads: WorkflowClient; pending: boolean; approve: () => void;
+}) {
+  const check = useCallback((signal: AbortSignal) => reads.canApprove(run.scope, signal), [reads, run.scope]);
+  const [now, setNow] = useState(Date.now);
+  const blocked = reviewBlock(run, now);
+  useEffect(() => {
+    if (blocked) return;
+    const remaining = Date.parse(run.approval.deadline) - Date.now();
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(remaining, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [run.approval.deadline, blocked, now]);
+  const access = useAdminRead(check, undefined, !blocked);
+  if (blocked) return <p role="status">{blocked}</p>;
+  if (access.loading || access.error) return <ReadFeedback resource={access} label="核准權限" />;
+  if (!access.data) return <p>目前身分僅可檢視此流程，請由指定主管核准。</p>;
+  return <div className="workflow-review">
+    <p>請先在宿主核對摘要。僅指定主管可核准，原使用者不得自行核准。核准後仍須由宿主派工。</p>
+    <Button variant="primary" disabled={pending} onClick={approve}>{pending ? '核准中…' : '核准摘要'}</Button>
+  </div>;
 }
