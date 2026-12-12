@@ -1,3 +1,5 @@
+import { CreateProject } from './project-setup-create';
+import { ProjectSetup } from './project-setup';
 import { ProjectListLink } from './project-list-link';
 import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
 import { ListSearch } from './list-search';
@@ -72,7 +74,7 @@ export function ProjectsPage({ client, session, scope }: {
     <PageHeader title={workspaceId ? `Projects · ${workspaceId}` : 'Projects 與 Workspaces'}
       description={workspaceId ? '選擇 Project，管理 Agent、Key、政策與發布。' : '選擇 Workspace，或直接開啟 Project。'}
       actions={<div className="ag-actions">
-        {canWriteProject ? <Button disabled={creatingWorkspace} variant="primary" onClick={() => setCreating(creatingProject ? undefined : 'project')}
+        {canWriteProject ? <Button disabled={creatingWorkspace || creatingProject} variant="primary" onClick={() => setCreating('project')}
           aria-expanded={creatingProject}>新增 Project</Button> : null}
         {canWriteWorkspace ? <Button disabled={creatingProject} variant={canWriteProject ? 'secondary' : 'primary'} onClick={() => setCreating(creatingWorkspace ? undefined : 'workspace')}
           aria-expanded={creatingWorkspace}>新增 Workspace</Button> : null}
@@ -89,20 +91,8 @@ export function ProjectsPage({ client, session, scope }: {
         <TextField label="名稱" name="name" required />
       </AdminForm>
     </Panel> : null}
-    {creatingProject && canWriteProject && workspaceId ? <Panel title={`新增 Project（${workspaceId}）`}>
-      <AdminForm title="Project 基本資料" focusOnMount submit="建立 Project" onCancel={() => setCreating(undefined)} onSave={async data => {
-        const project = await client.createProject(workspaceId, {
-          id: field(data, 'id'), name: field(data, 'name').trim(), background: field(data, 'background'),
-        });
-        window.location.hash = projectHref({ workspace_id: workspaceId, project_id: project.id });
-      }}>
-        <TextField label="Project ID" name="id" required hint={idHint} {...identifier}
-          onInvalid={event => event.currentTarget.setCustomValidity(event.currentTarget.validity.patternMismatch ? idHint : '')}
-          onInput={event => event.currentTarget.setCustomValidity('')} />
-        <TextField label="名稱" name="name" required />
-        <TextAreaField label="背景" name="background" rows={4} hint="提供給 Agent 的工作背景。授權範圍另由任務政策設定。" />
-      </AdminForm>
-    </Panel> : null}
+    {creatingProject && canWriteProject ? <CreateProject key={workspaceId} client={client} workspace={workspaceId}
+      onCancel={() => setCreating(undefined)} /> : null}
 
     {!workspaceId ? <>
       <ReadFeedback resource={workspaces} label="Workspaces" />
@@ -164,6 +154,7 @@ export function ProjectsPage({ client, session, scope }: {
 
 const projectTabs = [
   ['', '概覽與發布', 'workbench'],
+  ['setup', '啟用設定', 'workbench'],
   ['keys', 'Keys 與治理', 'key'],
   ['agents', 'Agent 分配', 'company-agents'],
   ['agent-resources', 'Harness 與 Skill', 'agent-resources'],
@@ -192,16 +183,18 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
   const canRehearse = canReadRehearsals(session, scope);
   const canPublish = workbenchAction(session, 'release.publish', scope) || workbenchAction(session, 'agent.write', scope) || canReadProject;
 
-  const resource = useAdminRead(useCallback(signal => client.project(workspaceId, projectId, signal), [client, workspaceId, projectId]),
+  const setupOpen = !route.detail && route.query.get('setup') === '1';
+  const resource = useAdminRead(useCallback(signal => client.project(workspaceId, projectId, signal), [client, workspaceId, projectId, setupOpen]),
     undefined, canReadProject);
   const denied = useAccessRecovery(canReadProject ? resource.failure : undefined, onAccessLost);
   const project = resource.data;
   const archived = project?.status === 'archived';
 
-  const detail = route.detail === 'evaluation' ? '' : route.detail;
+  const detail = setupOpen ? 'setup' : route.detail === 'evaluation' ? '' : route.detail;
   const tabs = projectTabs.filter(([tab]) => {
     switch (tab) {
       case '': return canPublish;
+      case 'setup': return !archived && workbenchAction(session, 'settings.read', scope);
       case 'keys': return canKeys;
       case 'agents': return canAgents && !archived;
       case 'agent-resources': return Boolean(resourceAccess) && !archived;
@@ -222,8 +215,11 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
       onSaved={resource.replace} onReload={resource.reload} /> : null}
     {tabs.length && active !== undefined ? <>
       <SectionNav label="Project 功能分頁" items={tabs.map(([tab, label, icon]) => ({
-        label, icon, href: projectHref(scope, tab || undefined), current: active === tab,
+        label, icon, href: tab === 'setup' ? projectHref(scope, undefined, { setup: '1' }) : projectHref(scope, tab || undefined), current: active === tab,
       }))} />
+      {active === 'setup' && project && !resource.error ? <ProjectSetup key={`${workspaceId}/${projectId}`}
+        client={client} session={session} project={project} resume={route.query.get('resume')}
+        reloadProject={resource.reload} reloading={resource.loading} /> : null}
       {active === '' ? <WorkbenchPublicationSection request={client.request} route={route} scope={scope} session={session}
         canReadTasks={canTasks} canReadStatistics={canStats} /> : null}
       {active === 'keys' ? <div className="ag-stack">
@@ -312,9 +308,11 @@ function PolicyFields({ title, value, prefix, disabled, rateLimit }: {
 }) {
   return <fieldset className="admin-policy-side ag-stack" disabled={disabled}>
     <legend>{title}</legend>
-    <p className="ag-hint">每行填一個識別碼，也可用逗號分隔。</p>
-    {policyFields.map(([key, label]) => <TextAreaField key={key} label={`${title} · ${label}`} name={`${prefix}${key}`} rows={2}
-      spellCheck={false} autoCapitalize="none" defaultValue={value[key]?.join('\n')} />)}
+    <details><summary>進階允許清單（未設定即不允許）</summary>
+      <p className="ag-hint">每行填一個識別碼，也可用逗號分隔。</p>
+      {policyFields.map(([key, label]) => <TextAreaField key={key} label={`${title} · ${label}`} name={`${prefix}${key}`} rows={2}
+        spellCheck={false} autoCapitalize="none" defaultValue={value[key]?.join('\n')} />)}
+    </details>
     <div className="admin-numeric">
       <TextField label={`${title} · 併行上限`} name={`${prefix}max_concurrency`} type="number" min={0} step={1} required defaultValue={value.max_concurrency} />
       <TextField label={`${title} · 模型請求額度`} name={`${prefix}model_request_budget`} type="number" min={0} step={1} required defaultValue={value.model_request_budget} />
@@ -334,7 +332,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, canWrite
     <div className="admin-policy-info">
       <dl><div><dt>政策版本</dt><dd>{project.policy_version}</dd></div>
         <div><dt>已使用／已保留請求</dt><dd>{project.model_requests_used}／{project.model_requests_reserved}</dd></div></dl>
-      <p className="ag-hint">啟用政策須在平台上限內。併行上限為 0 時暫停派工。載入目前政策會重新讀取已儲存的版本。</p>
+      <p className="ag-hint">啟用政策須在平台上限內。未設定時預設為 0，併行上限 0 暫停派工，模型請求額度 0 表示無可用次數。載入目前政策會重新讀取已儲存的版本。</p>
     </div>
     {reloading ? <p role="status">正在載入目前政策…</p> : readOnly ? <div className="admin-policy-grid">
       {([['平台上限', project.limits], ['啟用政策', project.policy]] as const).map(([title, value]) => <section key={title}>
