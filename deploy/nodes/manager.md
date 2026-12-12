@@ -1,6 +1,6 @@
 # Manager 快速指南
 
-這份指南啟動一個 `manager / managed / gateway` 節點。Manager 自行領件並在同一程序執行內建 Chat Worker，模型請求由 Gateway 發送。準備 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash，以及可儲存結果的 Project 後端。節點主動連出，可從本機或 DMZ 執行。
+這份指南啟動一個 `manager / managed / gateway` 節點。Manager 自行領件並在同一程序執行內建 Chat Worker，模型請求由 Gateway 發送。準備 Gateway、Go 1.26 以上或同版 `corgi-node` 執行檔、Bash，以及可儲存結果的 Project 後端。節點主動連出，可從本機或 DMZ 執行。
 
 ## Gateway 無法連到模型時
 

@@ -1,6 +1,6 @@
 # Worker 快速指南
 
-這份指南啟動一個 `worker / managed / node_direct` 節點。Worker 在本機或 DMZ 獨立領件，由 Gateway 放行及計量，從節點連至核准的模型端點。準備 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash、供應商憑證，以及可儲存結果的 Project 後端。節點主動連出。
+這份指南啟動一個 `worker / managed / node_direct` 節點。Worker 在本機或 DMZ 獨立領件，由 Gateway 放行及計量，從節點連至核准的模型端點。準備 Gateway、Go 1.26 以上或同版 `corgi-node` 執行檔、Bash、供應商憑證，以及可儲存結果的 Project 後端。節點主動連出。
 
 ## 核發身分與設定模型
 

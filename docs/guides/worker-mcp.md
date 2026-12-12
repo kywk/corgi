@@ -1,6 +1,6 @@
 # 外部 Worker MCP 快速指南
 
-以 Codex、Pi 或 Claude Code 的模型讀取並完成一件 Corgi 任務。每個工作階段由客戶端啟動一個本機 `worker-mcp`，由轉接器主動連 Gateway。準備 Go 1.23 以上、macOS 或 Linux、支援 `external` 節點路由的 Gateway，以及能依 attempt 冪等存放結果的領域端點。參見 [Worker MCP v1](../../contracts/worker-mcp-v1.md) 與 [節點設定 v1](../../contracts/agent-nodes-v1.md#節點設定-v1)。
+以 Codex、Pi 或 Claude Code 的模型讀取並完成一件 Corgi 任務。每個工作階段由客戶端啟動一個本機 `worker-mcp`，由轉接器主動連 Gateway。準備 Go 1.26 以上、macOS 或 Linux、支援 `external` 節點路由的 Gateway，以及能依 attempt 冪等存放結果的領域端點。參見 [Worker MCP v1](../../contracts/worker-mcp-v1.md) 與 [節點設定 v1](../../contracts/agent-nodes-v1.md#節點設定-v1)。
 
 常駐部署請從[常駐模式](#常駐模式serveattach預設)開始。下列接線步驟供互動式單件模式使用。
 

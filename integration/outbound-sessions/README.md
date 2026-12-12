@@ -10,7 +10,7 @@
 
 ## 指令
 
-從儲存庫根目錄執行。需要 Go 1.23 以上與 `curl`、`python3`；toxiproxy 選用（需要 Docker）。
+從儲存庫根目錄執行。需要 Go 1.26 以上與 `curl`、`python3`；toxiproxy 選用（需要 Docker）。
 
 | 腳本 | 內容 | 對應驗收 |
 | --- | --- | --- |

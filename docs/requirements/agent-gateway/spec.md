@@ -22,7 +22,7 @@
 
 依[執行架構](../../adr/0005-modular-gateway-runtime.md)與[產品後端決策](../../adr/0006-web-service-consumers.md)，維持 Go 模組化單體、獨立與內嵌模式、React 工作台、PostgreSQL 與 Flyway。純推論使用模型介面。本期不增加下游模型相容入口、私有通用任務 API、瀏覽器直連或自建授權伺服器。
 
-- 優先採用官方 [A2A Go SDK](https://github.com/a2aproject/a2a-go/releases/tag/v2.9.0) 與 [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.1)。B1 驗證候選版、相依和能力後鎖版。A2A Go v2.9.0 的 go.mod 要求 Go 1.26，現行專案宣告 Go 1.23.0、工具鏈 1.27.5，須一起核對 CI、容器及內嵌宿主。尚未改動專案依賴。
+- 優先採用官方 [A2A Go SDK](https://github.com/a2aproject/a2a-go/releases/tag/v2.9.0) 與 [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.1)。B1 已鎖定 Go 1.26.0 下限與工具鏈 1.27.5，行程內傳輸驗證見[AT-03](../../../integration/agent-gateway/README.md)。
 - 一般後端優先採 A2A HTTP+JSON，另支援 JSON-RPC。要求同一別名跨綁定可查同一任務及去重。用戶端必須能跳過私有探索。產品後端自行決定前端通訊格式。
 - 直連與隔離網段均須支援可控的遠端接入。多實例共享成果以 S3 相容服務為主，單機開發可使用本機儲存。選用 OpenTelemetry，匯出失敗不影響交易或稽核。
 - 工作台沿用六種角色及動作與範圍授權。平台管理者管理公司來源，AI Manager 依授權管理 Workspace 可用來源，Workspace Admin 管理 Project 身分與發布，Workspace Manager 依指派編輯與試跑。業務管理者與稽核角色維持授權範圍內唯讀及獨立匯出權限。

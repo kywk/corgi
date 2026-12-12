@@ -294,7 +294,7 @@ Provider 的 `state`：
 
 ## 相依與授權
 
-Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，`go.mod` 要求 Go 1.19，相容本專案 Go 1.23）。`go.sum` 已鎖定雜湊，`go mod verify` 通過。Python 推論供應服務使用 `websockets` 套件，未安裝時只用長輪詢。升級此相依須走下節變更流程。
+Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，`go.mod` 要求 Go 1.19，相容本專案 Go 1.26）。`go.sum` 已鎖定雜湊，`go mod verify` 通過。Python 推論供應服務使用 `websockets` 套件，未安裝時只用長輪詢。升級此相依須走下節變更流程。
 
 ## 相容與變更流程
 

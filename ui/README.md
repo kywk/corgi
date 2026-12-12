@@ -75,7 +75,7 @@ Whippet 的 Web 映像會從自己的 Docker build context 安裝該套件檔。
 
 ## 真 API 瀏覽器 smoke
 
-從 Corgi 專案根目錄執行。準備 Node.js 22.12 以上、Go 1.23 以上、`openssl`、`curl` 與空白的 PostgreSQL 測試資料庫。確認 `python3` 指向支援 `venv` 與 `pip` 的 Python 3.10 以上版本。
+從 Corgi 專案根目錄執行。準備 Node.js 22.12 以上、Go 1.26 以上、`openssl`、`curl` 與空白的 PostgreSQL 測試資料庫。確認 `python3` 指向支援 `venv` 與 `pip` 的 Python 3.10 以上版本。
 
 安裝指令會將固定版本的 Playwright 和配套 Chromium 裝到 `ui/.venv/`。支援的 Linux 環境若需一起安裝 Chromium 系統套件，可在安裝指令後加上 `-- --with-deps`。 [Playwright 瀏覽器安裝說明](https://playwright.dev/python/docs/browsers#install-system-dependencies)
 
