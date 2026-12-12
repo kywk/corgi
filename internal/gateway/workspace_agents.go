@@ -16,10 +16,11 @@ type AgentCustomization struct {
 }
 
 type WorkspaceAgentAssignment struct {
-	grantEnabled bool
-	ProjectID    string `json:"project_id"`
-	WorkspaceID  string `json:"workspace_id"`
-	AgentID      string `json:"agent_id"`
+	RemoteRevision int64 `json:"remote_revision,omitempty"`
+	grantEnabled   bool
+	ProjectID      string `json:"project_id"`
+	WorkspaceID    string `json:"workspace_id"`
+	AgentID        string `json:"agent_id"`
 	ProviderModelRef
 	Revision                  int64                      `json:"revision"`
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
@@ -28,7 +29,7 @@ type WorkspaceAgentAssignment struct {
 	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
 }
 
-const workspaceAgentSelect = `SELECT grant_row.enabled,s.project_id,s.workspace_id,s.agent_id,s.provider_id,s.model_id,s.allow_project_customization,
+const workspaceAgentSelect = `SELECT grant_row.enabled,s.project_id,s.workspace_id,s.agent_id,COALESCE(s.provider_id,''),COALESCE(s.model_id,''),COALESCE(s.remote_revision,0),s.allow_project_customization,
 	s.domain_instructions,s.skills,s.agent_resources,s.agent_resource_delegation,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.workspace_id=s.workspace_id AND r.project_id=s.project_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
@@ -38,7 +39,7 @@ const workspaceAgentSelect = `SELECT grant_row.enabled,s.project_id,s.workspace_
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
 	var s WorkspaceAgentAssignment
-	dest := []any{&s.grantEnabled, &s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.ProviderID, &s.ModelID, &s.AllowProjectCustomization,
+	dest := []any{&s.grantEnabled, &s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.ProviderID, &s.ModelID, &s.RemoteRevision, &s.AllowProjectCustomization,
 		&s.Customization.DomainInstructions, pq.Array(&s.Customization.Skills),
 		agentResourceColumn[agentresources.Customization]{&s.Customization.Resources},
 		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation}, &s.Revision}
@@ -84,12 +85,16 @@ func listWorkspaceAgents(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	assignments, err := op.workspaceAgents(p.ID, p.WorkspaceID)
-	return respond(http.StatusOK, map[string][]WorkspaceAgentAssignment{"assignments": assignments}), err
+	items := make([]any, 0, len(assignments))
+	for _, s := range assignments {
+		items = append(items, assignmentView(s))
+	}
+	return respond(http.StatusOK, map[string]any{"assignments": items}), err
 }
 
 func getWorkspaceAgent(op *operation) (reply, error) {
 	s, err := op.managedWorkspaceAgent()
-	return respond(http.StatusOK, s), err
+	return respond(http.StatusOK, assignmentView(s)), err
 }
 
 func decodeAssignmentResources(raw json.RawMessage, inherited *agentresources.Customization, field string) (*agentresources.Customization, error) {
@@ -178,6 +183,9 @@ func putWorkspaceAgent(op *operation) (reply, error) {
 	}
 	if err := op.requireDirectReleaseWrite(ReleaseTarget{Scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, AgentID: a.ID}); err != nil {
 		return reply{}, err
+	}
+	if a.Kind == "remote" {
+		return putRemoteAssignment(op, p, a)
 	}
 	var body struct {
 		AllowProjectCustomization *bool           `json:"allow_project_customization"`

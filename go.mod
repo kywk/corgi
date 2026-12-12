@@ -8,6 +8,7 @@ require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/coder/websocket v1.8.13
 	github.com/go-ldap/ldap/v3 v3.4.12
+	github.com/google/jsonschema-go v0.4.3
 	github.com/lib/pq v1.10.9
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 )
@@ -15,7 +16,6 @@ require (
 require (
 	github.com/Azure/go-ntlmssp v0.0.0-20221128193559-754e69321358 // indirect
 	github.com/go-asn1-ber/asn1-ber v1.5.8-0.20250403174932-29230038a667 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect

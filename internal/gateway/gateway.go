@@ -36,7 +36,9 @@ type IdentityProvider func(*http.Request) (Identity, error)
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
-	DatabaseURL string
+	RemoteConfig RemoteConfig
+	OAuth        *OAuthConfig
+	DatabaseURL  string
 	// BootstrapToken is GATEWAY_BOOTSTRAP_TOKEN: a bootstrap credential for
 	// creating the first superadmin and for automation.
 	BootstrapToken    string
@@ -77,6 +79,8 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
+	remoteConfig RemoteConfig
+	oauth        *consumerOAuth
 	// sessionExpireAt is the last unix-nano time a session request ran the
 	// lease expiry pass; see sessionExpireDue.
 	sessionExpireAt  atomic.Int64
@@ -142,6 +146,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		if !slices.Contains(evaluationScopes, scope) {
 			evaluationScopes = append(evaluationScopes, scope)
 		}
+	}
+	oauth, err := configureConsumerOAuth(cfg.OAuth)
+	if err != nil {
+		return nil, err
 	}
 	policyHosts, err := configureResourcePolicyHosts(admin.AgentResourcePolicyHostApprovals)
 	if err != nil {
@@ -219,7 +227,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
-		bootstrap: bootstrap, ldap: ldap, a2a: a2a,
+		remoteConfig: cfg.RemoteConfig, oauth: oauth, bootstrap: bootstrap, ldap: ldap, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL, clock: clock,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,

@@ -1,8 +1,7 @@
 # Agent Gateway B1 驗收
 
 從專案根目錄執行 `./integration/agent-gateway/run.sh AT-03` 可單驗 EG02。
-`./integration/agent-gateway/run.sh B1` 會先跑同一組檢查。AT-04～07 尚未接入，
-因此整批會回傳非零。後續請將腳本末段替換為各組必驗指令，保留失敗或略過即阻擋的行為。
+`./integration/agent-gateway/run.sh B1` 涵蓋 AT-03～07。AT-04～07 需設定指向隔離測試庫且具 CREATEDB 權限的 `GATEWAY_TEST_DATABASE_URL`，分別檢查資料約束、身分、遠端探索與覆核、發布契約。缺少必驗案例或略過即失敗。
 
 執行前需備妥本機 Go 工具鏈及模組快取。入口使用 `GOPROXY=off` 與唯讀模組模式，
 預設使用暫存建置快取，可指定暫存目錄的 `GOCACHE` 重用。標準輸出包含時間、HEAD、

@@ -280,7 +280,7 @@ func (op *operation) recordPublishedRevision(v ReleaseRevision) error {
 func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after releaseSettings) error {
 	t := v.Target
 	if t.AgentID == workbenchPublicationSubject {
-		return nil
+		return op.publishAliases(v, after.publication)
 	}
 	key, _ := json.Marshal(t)
 	if _, err := op.exec(`SELECT set_config('gateway.release_target',$1,true),set_config('gateway.release_actor',$2,true)`,

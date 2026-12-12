@@ -40,6 +40,7 @@ type WorkbenchPublishedCatalog struct {
 }
 
 type workbenchPublicationSettings struct {
+	Aliases        []publicationBinding         `json:"aliases,omitempty"`
 	DirectAgentIDs []string                     `json:"direct_agent_ids"`
 	Groups         map[string]workbenchGroup    `json:"groups"`
 	Agents         map[string]workbenchAgentPin `json:"agents"`
@@ -52,7 +53,9 @@ type workbenchGroup struct {
 }
 
 type workbenchAgentPin struct {
-	CompanyRevision    int64                   `json:"company_revision"`
+	RemoteRevision     int64                   `json:"remote_revision,omitempty"`
+	Contract           *PublicationContract    `json:"contract,omitempty"`
+	CompanyRevision    int64                   `json:"company_revision,omitempty"`
 	AssignmentRevision int64                   `json:"assignment_revision"`
 	Resources          workbenchResourceMounts `json:"resources,omitempty"`
 }
@@ -107,14 +110,14 @@ func decodeWorkbenchPublication(raw json.RawMessage) (*workbenchPublicationSetti
 		return nil, invalid("Each Agent pin must appear in the publication")
 	}
 	for _, pin := range settings.Agents {
-		if pin.CompanyRevision < 1 || pin.AssignmentRevision < 1 {
-			return nil, invalid("Company and assignment revisions must be positive")
+		if pin.AssignmentRevision < 1 || pin.CompanyRevision < 0 || pin.RemoteRevision < 0 || (pin.CompanyRevision == 0) == (pin.RemoteRevision == 0) {
+			return nil, invalid("Pin an assignment and exactly one company or remote revision")
 		}
 		if err := pin.Resources.validate(); err != nil {
 			return nil, err
 		}
 	}
-	return &settings, nil
+	return &settings, settings.validateAliases()
 }
 
 func (p *workbenchPublicationSettings) members(target WorkbenchTarget) []string {
@@ -208,7 +211,17 @@ func getWorkbenchPublication(op *operation) (reply, error) {
 	if err := op.projectWorkbenchPublicationRead(&v); err != nil {
 		return reply{}, err
 	}
-	return respond(http.StatusOK, v), nil
+	entries, err := op.effectivePublications(target.Scope, "")
+	if err != nil {
+		return reply{}, err
+	}
+	if len(entries) == 0 {
+		return respond(http.StatusOK, v), nil
+	}
+	return respond(http.StatusOK, struct {
+		ReleaseRevision
+		Publications []EffectivePublication `json:"publications"`
+	}{v, entries}), nil
 }
 
 func (op *operation) workbenchPublishedSettings(scope Scope, revision int64) (int64, *workbenchPublicationSettings, error) {
@@ -230,9 +243,14 @@ func (op *operation) workbenchPublishedCatalog(scope Scope) (WorkbenchPublishedC
 	if err != nil {
 		return WorkbenchPublishedCatalog{}, err
 	}
-	out := WorkbenchPublishedCatalog{Revision: rev, DirectAgentIDs: settings.DirectAgentIDs, Groups: make(map[string]WorkbenchGroupRoute, len(settings.Groups))}
+	// The generic dispatcher only has a managed model executor.
+	managed := func(ids []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return settings.Agents[id].RemoteRevision != 0 })
+	}
+	out := WorkbenchPublishedCatalog{Revision: rev, DirectAgentIDs: managed(settings.DirectAgentIDs), Groups: make(map[string]WorkbenchGroupRoute, len(settings.Groups))}
 	for id, group := range settings.Groups {
-		if !group.Disabled {
+		group.AgentIDs = managed(group.AgentIDs)
+		if !group.Disabled && len(group.AgentIDs) > 0 {
 			out.Groups[id] = group.WorkbenchGroupRoute
 		}
 	}
@@ -356,6 +374,9 @@ func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error
 }
 
 func (op *operation) workbenchPinnedAssignment(scope Scope, agentID string, pin workbenchAgentPin) (WorkspaceAgentAssignment, error) {
+	if pin.RemoteRevision != 0 {
+		return WorkspaceAgentAssignment{}, errNotFound
+	}
 	current, err := op.workspaceAgent(scope.ProjectID, scope.WorkspaceID, agentID)
 	if err != nil {
 		return current, err

@@ -1,32 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || ( $1 != B1 && $1 != AT-03 ) ]]; then
-  echo "Usage: $0 B1|AT-03" >&2
-  exit 2
-fi
+case "${1:-}" in
+  B1|AT-0[3-7]) ;;
+  *) echo "Usage: $0 B1|AT-03…AT-07" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../.."
 export GOPROXY=off
-work=$(mktemp -d "${TMPDIR:-/tmp}/corgi-at03.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/corgi-agent-gateway.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export GOCACHE="${GOCACHE:-$work/cache}"
 
-printf 'AT-03 %s commit=%s target=%s\n' "$(date -u +%FT%TZ)" "$(git rev-parse --short HEAD)" "$1"
-go version
-go list -mod=readonly -m github.com/a2aproject/a2a-go/v2 github.com/modelcontextprotocol/go-sdk
-go build -mod=readonly -o "$work/" ./cmd/gateway ./examples/embedded
-echo 'PASS ./cmd/gateway ./examples/embedded'
-echo 'A2A 1.0 / MCP 2026-07-28'
-go test -mod=readonly -count=1 -timeout=30s -v ./internal/protocol | tee "$work/tests"
-for name in TestA2A/HTTP+JSON TestA2A/JSONRPC TestMCP; do
-  if ! grep -Fq -- "--- PASS: $name (" "$work/tests"; then
-    echo "Missing required test: $name" >&2
-    exit 1
+# Go exits successfully when a filter matches nothing or a database test skips.
+require_tests() {
+  local package=$1 filter=$2 name
+  shift 2
+  go test -mod=readonly -count=1 -timeout=3m -run "$filter" -v "$package" | tee "$work/tests"
+  if grep -Fq -- '--- SKIP:' "$work/tests"; then
+    echo "Required test skipped in $package" >&2
+    return 1
   fi
-done
-echo 'PASS AT-03'
+  for name in "$@"; do
+    if ! grep -Fq -- "--- PASS: $name (" "$work/tests"; then
+      echo "Missing required test: $name" >&2
+      return 1
+    fi
+  done
+}
 
-if [[ $1 == B1 ]]; then
-  echo 'B1 incomplete: AT-04, AT-05, AT-06, AT-07 are not wired yet' >&2
-  exit 1
+printf '%s commit=%s target=%s\n' "$(date -u +%FT%TZ)" "$(git rev-parse --short HEAD)" "$1"
+go version
+if [[ $1 != AT-03 ]]; then
+  : "${GATEWAY_TEST_DATABASE_URL:?Set an isolated PostgreSQL test URL with CREATEDB}"
+fi
+if [[ $1 == AT-03 || $1 == B1 ]]; then
+  go list -mod=readonly -m github.com/a2aproject/a2a-go/v2 github.com/modelcontextprotocol/go-sdk
+  go build -mod=readonly -o "$work/" ./cmd/gateway ./examples/embedded
+  require_tests ./internal/protocol '^(TestA2A|TestMCP)$' TestA2A/HTTP+JSON TestA2A/JSONRPC TestMCP
+  echo 'PASS AT-03'
+fi
+if [[ $1 == AT-04 || $1 == B1 ]]; then
+  require_tests ./internal/testdb '^TestAgentGatewaySchema$' TestAgentGatewaySchema
+  require_tests ./internal/gateway '^TestOpenChecksFlywayVersion$' TestOpenChecksFlywayVersion
+  echo 'PASS AT-04'
+fi
+if [[ $1 == AT-05 || $1 == B1 ]]; then
+  require_tests ./internal/identity '^TestVerify$' TestVerify
+  require_tests ./internal/gateway '^Test(AT05ConsumerGrant|PostgresAT05ConsumerIdentity)$' TestAT05ConsumerGrant TestPostgresAT05ConsumerIdentity
+  echo 'PASS AT-05'
+fi
+if [[ $1 == AT-06 || $1 == B1 ]]; then
+  require_tests ./internal/registry '^Test(Discover|InterfacePolicy)$' TestDiscover TestInterfacePolicy
+  require_tests ./internal/gateway '^Test(RemoteDestinationBinding|PostgresRemoteAgentAT06)$' TestRemoteDestinationBinding TestPostgresRemoteAgentAT06
+  echo 'PASS AT-06'
+fi
+if [[ $1 == AT-07 || $1 == B1 ]]; then
+  require_tests ./internal/gateway '^Test(PublicationAliasCompatibility|PostgresPublicationAliases)$' TestPublicationAliasCompatibility TestPostgresPublicationAliases
+  echo 'PASS AT-07'
 fi
