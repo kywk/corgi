@@ -1,23 +1,26 @@
-# Agent Gateway B1、B2 驗收
+# Agent Gateway B1～B6 檢查入口
 
-從專案根目錄執行 `./integration/agent-gateway/run.sh AT-03` 可單驗 EG02。
-`./integration/agent-gateway/run.sh B1` 涵蓋 AT-03～07。AT-04～07 需設定指向隔離測試庫且具 CREATEDB 權限的 `GATEWAY_TEST_DATABASE_URL`，分別檢查資料約束、身分、遠端探索與覆核、發布契約。缺少必驗案例或略過即失敗。
+從儲存庫根目錄執行。每個批次只執行表列子集，成功退出僅表示該子集完成。完整放行條件依[驗收矩陣](../../docs/requirements/agent-gateway/acceptance.md)，環境案例須另行核對。
 
-執行前需備妥本機 Go 工具鏈及模組快取。入口使用 `GOPROXY=off` 與唯讀模組模式，
-預設使用暫存建置快取，可指定暫存目錄的 `GOCACHE` 重用。標準輸出包含時間、HEAD、
-工具鏈、SDK 版本、建置及各案例結果。工作樹有未提交變更時，HEAD 僅代表基底。
+```sh
+unset GOROOT
+export GOPROXY=off GOCACHE="$(mktemp -d "${TMPDIR:-/tmp}/corgi-go.XXXXXXXX")"
+./integration/agent-gateway/run.sh AT-03
+```
 
-| 項目 | 版本與驗證內容 | 未涵蓋 |
+先準備 Go 1.27.5（模組下限 1.26.0）和模組快取。Go 測試使用唯讀模組模式，缺少指定案例、略過或失敗即中止。輸出含 UTC 時間、基底 commit、目標與 Go 版本。未指定 GOCACHE 時腳本使用一次性目錄。
+
+將最後一個參數換成下表批次或列出的單項編號。B1～B5 需設定具 CREATEDB 權限的隔離 PostgreSQL 連線 `GATEWAY_TEST_DATABASE_URL`，由 [testdb](../../internal/testdb/testdb.go) 使用 Flyway 範本。單跑 AT-03、AT-15、AT-16、AT-21 及 B6 參考服務不需資料庫。
+
+| 批次 | 可單跑的檢查與內容 | 需另外驗證 |
 | --- | --- | --- |
-| Go | 模組下限 1.26.0，工具鏈與 `integration/Dockerfile` 使用 1.27.5。建置 `cmd/gateway`、`examples/embedded` | CI、實際容器、接資料庫啟停與授權一致性 |
-| A2A Go v2.9.0 | 1.0，HTTP+JSON 與 JSON-RPC 各自經同別名路由送出 SendMessage，檢查角色與文字 | 名片探索、跨綁定去重、任務、串流 |
-| MCP Go v1.9.1 | 2026-07-28，Streamable HTTP 協商版本、tools/list、tools/call 與結構化回應 | Tasks 擴充、通知、OAuth |
+| B1 | AT-03 建置獨立與內嵌宿主，行程內檢查 A2A Go v2.9.0 的 HTTP+JSON、JSON-RPC 及 MCP Go v1.9.1 的無狀態 Streamable HTTP。AT-04～07 檢查 schema、身分、探索與發布 | 實際啟停、企業 IdP 與上游信任設定 |
+| B2 | AT-08／09 共用送件交易，AT-10 事件排序與重試，AT-11／12 共用本機與測試 TLS 物件服務，AT-13 改派與對帳 | 真實 S3、多實例清除與故障注入 |
+| B3 | AT-14 A2A 互動及推播，AT-15 合成遠端傳輸，AT-16 MCP Tools 與 Tasks，AT-17 上游工具與核准綁定 | AT-18 跨範圍拒絕矩陣、AT-27 純 HTTP 與跨綁定重送、反向代理 SSE |
+| B4 | AT-19 Connector 協議與資料庫，AT-20 固定費用與對帳，AT-21 OTLP 故障與路由指標 | 封鎖直連的隔離網段、並行限額與實際告警 |
+| B5 | 批次含發布及工作清單投影。AT-28 執行客服宿主單元測試與合成服務、委派雙身分旅程 | AT-22、23 的 Chromium／WebKit 桌機與手機操作、外部產品 |
+| B6 | 呼叫 `interop/run.sh reference`，對獨立 Python 服務執行 Go、Python、TypeScript 用戶端，涵蓋 AT-24、29 的參考端 | 真實 Corgi 對照、AT-25 上游替換、AT-26 空庫與打包核銷 |
 
-兩端都使用官方 SDK。測試以行程內 HTTP RoundTripper 將請求交給 ServeMux，
-不開 TCP 連接埠，不需資料庫或憑證。MCP 伺服器須設定 `Stateless: true`，
-否則這版 SDK 會協商到舊版，測試會失敗。兩種宿主沿用同一 Go 模組與 Gateway 核心，
-本批未掛載測試處理器至產品，也未新增對外能力。網路、反向代理及跨範圍拒絕另驗。
+B6 需可監聽回送位址，建議 Python 3.13、Node 22.23.2。依[互通操作](interop/README.md)準備 echo 發布、三個網址及三個不同的權杖，再執行 `./integration/agent-gateway/run.sh clients`。比對同一份程式及輸入摘要。受管、Go、Python 上游的切換、成員與拒絕不相容版本的斷言由管理端另驗，腳本不代為建立或修改發布。
 
-完整條件見[驗收規格](../../docs/requirements/agent-gateway/acceptance.md)。
-
-執行 `./integration/agent-gateway/run.sh B2` 需要同一組隔離資料庫設定。AT-08／09 共用送件交易案例，AT-10 驗事件排序與重試，AT-11／12 以本機目錄與 AWS SDK 連線至測試用 TLS 物件伺服器，AT-13 驗遠端改派與對帳。這些檢查不代表實際 S3、企業 IdP 或外部上游驗收。
+工作台單元測試使用 `npm --prefix ui/admin test`。全域回歸與打包範圍見[整合導覽](../README.md)及[契約清冊](../../docs/requirements/agent-gateway/inventory.md)。

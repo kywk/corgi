@@ -6,8 +6,8 @@
 
 1. 讀根目錄 [AGENTS.md](../../../AGENTS.md)，檢查 `git status -sb` 與所在分支。保留既有工作。若使用 worktree，依專案規則置於 `~/workspace/worktrees/corgi/` 下。根目錄有 .codegraph 才優先使用 CodeGraph。
 2. 依[清冊](inventory.md)比對本次變動處及目前 develop 的最高 Flyway 版本。確認前置工作與檔案擁有者。實際本地部署與驗測先依私人環境入口，任何機密與環境紀錄不得進入共用文件。
-3. 第一批工程同步派 EG02 與 EG03。EG02 先驗證 Go 與 SDK，再交出可重跑的 HTTP+JSON、JSON-RPC、MCP 最小案例；EG03 從空庫驗證授權、版本與發布約束。兩份結果齊備後接 EG04、EG05。
-4. 建立隔離 PostgreSQL、合成 IdP 身分及參考服務。依[驗收入口](acceptance.md)區分現有與待建指令。B2 加入本機及 S3 測試，B3 加入反向代理，B4 加入隔離網段與 OTLP，B5 準備 Chromium／WebKit，B6 保留獨立語言環境與版本鎖。
+3. 對照[各批實作與落差](plan.md)及[可執行入口](../../../integration/agent-gateway/README.md)，依變更選擇最小測試，另列需要隔離資料庫、企業 IdP、S3、代理、隔離網段、Collector 或雙瀏覽器的案例。
+4. 互通測試依[三語操作](../../../integration/agent-gateway/interop/README.md)分開執行參考端及真實發布，核對用戶端與輸入摘要。
 5. 每個變更同批更新正式契約、設定、範例、整合與操作文件。建立 commit 前依根規範載入 smart-commit。未執行案例與未可用環境分開交代。
 
 ## 最小閱讀範圍
@@ -15,9 +15,9 @@
 | 任務 | 先讀 | 現有入口 |
 | --- | --- | --- |
 | EG02～05 | [介面](interfaces.md)、[資料 B1](data-model.md)、[上游](upstream.md) | go.mod、gateway.go、internal/gateway/auth.go、workbench_publications.go、db/embed.go |
-| EG06～08 | [任務與故障圖](architecture.md)、[資料 B2](data-model.md) | tasks.go、workbench_dispatch_execution.go、events.go、agent_resource_verified_results.go |
-| EG09～12 | [下游](downstream.md)、[介面](interfaces.md)、[清冊](inventory.md) | a2a.go、a2a_tasks.go、runtime/mcp.go、examples/stem-demo、integration/harness_test.go |
-| EG13～14 | [隔離拓撲](architecture.md)、[常駐連線](../outbound-sessions/kickoff.md)、[治理](../consumer-governance/kickoff.md) | session_notify.go、event_delivery.go、runtime、cmd/worker-mcp |
+| EG06～08 | [任務與故障圖](architecture.md)、[資料 B2](data-model.md) | invocation.go、dispatch_remote.go、internal/event、internal/artifact |
+| EG09～12 | [下游](downstream.md)、[介面](interfaces.md)、[清冊](inventory.md) | protocol_routes.go、protocol_service.go、internal/protocol、internal/connector、examples/stem-demo、integration/harness_test.go |
+| EG13～14 | [隔離拓撲](architecture.md)、[常駐連線](../outbound-sessions/kickoff.md)、[治理](../consumer-governance/kickoff.md) | connector.go、cmd/connector、governance_remote.go、internal/telemetry |
 | EG15～16 | [上下游旅程](downstream.md)、[產品](../../../ui/admin/PRODUCT.md)、[設計](../../../ui/admin/DESIGN.md)、[原型](../../design/agent-platform/index.html) | ui/admin/src、ui/packages/design-system、examples/customer-assistant |
 | EG17～18 | [驗收](acceptance.md)、[清冊](inventory.md)、[整合入口](../../../integration/README.md) | examples、integration、deploy、ui/scripts |
 

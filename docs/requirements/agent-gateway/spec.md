@@ -1,6 +1,6 @@
 # 企業級 Agent Gateway
 
-**B0 設計交付。** 首要使用者是提供互動式前端的產品團隊。瀏覽器只連自己的 Web 後端，後端以一般 HTTP 函式庫向 Corgi 委派工作。獨立 AI Agent 完成註冊授權後也能直接委派或使用工具。兩種途徑都不要求下游部署 Agent 執行框架。
+首要使用者是提供互動式前端的產品團隊。瀏覽器只連自己的 Web 後端，後端以一般 HTTP 函式庫向 Corgi 委派工作。獨立 AI Agent 完成註冊授權後也能直接委派或使用工具。兩種途徑都不要求下游部署 Agent 執行框架。
 
 | 閱讀目的 | 入口 |
 | --- | --- |
@@ -9,7 +9,7 @@
 | 排定交付 | [分批計畫](plan.md) · [任務與所有權](tasks.md) · [契約清冊](inventory.md) |
 | 開工及驗收 | [開工說明](kickoff.md) · [派工指令](pm-prompt.md) · [驗收矩陣](acceptance.md) |
 
-以下為已決定的目標與交付條件，實作尚未完成。決策依據見 [協議選擇](../../adr/0001-agent-gateway-interoperability.md)與[可替換性](../../adr/0002-portable-agent-contracts.md)，名詞見[領域用語](../../../GLOSSARY.md)。
+以下保留產品要求與放行標準。查現行能力請對照[各批實作與落差](plan.md)及[檢查入口](../../../integration/agent-gateway/README.md)。決策依據見 [協議選擇](../../adr/0001-agent-gateway-interoperability.md)與[可替換性](../../adr/0002-portable-agent-contracts.md)，名詞見[領域用語](../../../GLOSSARY.md)。
 
 ## 服務邊界
 
