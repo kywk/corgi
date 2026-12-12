@@ -232,3 +232,45 @@ textarea.ag-input { resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   :where(.ag-ui) .button { transition: none; }
 }
+
+:where(.ag-ui) :is(.ag-stepper, .ag-changes, .ag-sort) {
+  display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere;
+}
+:where(.ag-ui) :is(.ag-stepper, .ag-sort) ol,
+:where(.ag-ui) .ag-changes dl {
+  display: grid; margin: 0; padding: 0; list-style: none;
+}
+:where(.ag-ui) .ag-stepper ol {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 8px;
+}
+:where(.ag-ui) .ag-stepper li {
+  display: grid; align-content: start; justify-items: start; gap: 4px;
+  padding-block: 8px; border-block-start: 3px solid var(--line);
+}
+:where(.ag-ui) .ag-stepper [aria-current="step"] { border-color: var(--blue); color: var(--blue); }
+:where(.ag-ui) .ag-status {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere;
+}
+:where(.ag-ui) .ag-status .status-badge { max-width: 100%; white-space: normal; box-sizing: border-box; }
+:where(.ag-ui) .ag-changes dl > div {
+  display: grid; gap: 8px; padding-block: 12px; border-block-start: 1px solid var(--line);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  font-variant-numeric: tabular-nums;
+}
+:where(.ag-ui) .ag-changes dd { margin: 0; white-space: pre-wrap; }
+:where(.ag-ui) .ag-sort li {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px; padding: 8px; border-block-start: 1px solid var(--line);
+}
+:where(.ag-ui) .ag-sort [draggable="true"] { cursor: grab; user-select: none; }
+:where(.ag-ui) .ag-sort [data-drop="valid"] { outline: 2px solid var(--blue); background: var(--subtle); }
+:where(.ag-ui) .ag-sort [data-drop="invalid"] { outline: 2px dashed var(--bad); }
+:where(.ag-ui) .ag-sort-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+:where(.ag-ui) .ag-sort [aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+:where(.ag-ui) :is(.ag-stepper, .ag-sort) .button {
+  box-sizing: border-box; min-height: 38px; padding: 6px 12px; border-radius: 6px;
+  font-size: .875rem; line-height: 1.375rem;
+}
+@media (any-pointer: coarse), (max-width: 760px) {
+  .ag-ui :is(.ag-stepper, .ag-sort) .button { min-height: 44px; }
+}
