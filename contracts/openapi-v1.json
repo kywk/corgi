@@ -15585,6 +15585,126 @@
         }
       }
     },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/setup": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "讀取專案啟用計畫",
+        "operationId": "getProjectSetup",
+        "description": "尚未儲存時 revision 為 0。來源不可見或失效時省略該參照並標示 partial。",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "目前可見的專案啟用計畫。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSetup"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-corgi-action": "settings.read"
+      },
+      "put": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "替換專案啟用計畫",
+        "operationId": "updateProjectSetup",
+        "description": "首次 expected_revision 為 0。衝突須重新讀取，無法選取的參照回 404。",
+        "security": [
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProjectSetupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "目前可見的專案啟用計畫。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSetup"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/policy": {
       "parameters": [
         {
@@ -32827,6 +32947,145 @@
           }
         },
         "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
+      },
+      "ProjectSetupAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "revision"
+        ],
+        "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "UpdateProjectSetupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_revision",
+          "template_key",
+          "template_version",
+          "models",
+          "agents",
+          "resources"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "template_key": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "document",
+              "code",
+              "automation",
+              "blank"
+            ]
+          },
+          "template_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "models": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ProviderModelRef"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ProjectSetupAgent"
+            }
+          },
+          "resources": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            }
+          }
+        }
+      },
+      "ProjectSetup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "partial",
+          "models",
+          "agents",
+          "resources"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "updated_by": {
+            "type": "string"
+          },
+          "template_key": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "document",
+              "code",
+              "automation",
+              "blank"
+            ]
+          },
+          "template_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "models": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ProviderModelRef"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ProjectSetupAgent"
+            }
+          },
+          "resources": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            }
+          }
+        }
       },
       "Project": {
         "type": "object",

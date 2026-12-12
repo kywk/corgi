@@ -252,6 +252,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | POST `W/projects` | `id`, `name`, optional `background`, `limits`, `policy` | 201 Project |
 | GET／PATCH `P` | PATCH 選用 `name`、`background` | 200 Project |
 | PUT `P/status` | `status`、`reason` | 200 Project |
+| GET／PUT `P/setup` | PUT 見下方啟用計畫 | 200 ProjectSetup |
 | PUT `P/policy` | `expected_version`, `policy`, optional `limits`（僅 `superadmin`） | 200 Project |
 | PUT `P/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
 | POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
@@ -272,6 +273,16 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | GET `/tasks` | 選用 `workspace_id`、`project_id`、`agent_id`、`from`、`before`、`view`、`status`、`reason_code`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
 | GET `/tasks/{id}` | 選用 `workspace_id`、`project_id` | 200 AdminTask |
 | GET `/audit` | 選用 `workspace_id`、`project_id`、`after_id`（前頁最後一筆 ID）、`limit`（預設 50、上限 200） | 200 `{"events":[AuditEvent]}` |
+
+**專案啟用計畫**　GET `P/setup` 需 `settings.read`，尚未儲存回 `{"revision":0,"partial":false,"models":[],"agents":[],"resources":[]}`。PUT 需 `project.write`，以完整內容替換計畫，所有欄位必填。例如：
+
+```json
+{"expected_revision":0,"template_key":"document","template_version":1,"models":[{"provider_id":"provider-a","model_id":"model-a"}],"agents":[{"agent_id":"writer","revision":0}],"resources":[{"resource_id":"skill-a","revision":1}]}
+```
+
+- `template_key` 為 `chat`、`document`、`code`、`automation` 或 `blank`，版本為正整數。每類最多 64 筆，可為空。模型依 W/models 的來源與模型配對，Agent 依 P/agents 的分配 revision（未發布為 0），資源固定平台或同專案可讀的正版本。同一配對或同類 ID 不重複。
+- 成功回傳選擇內容，以遞增的 `revision`、最後修改者 `updated_by` 與 `partial` 取代 `expected_revision`。GET 每次按來源權限與現況過濾，若有隱藏或失效參照則 `partial:true`，不提供其明細或數量。須重新核對再替換。PUT 無法選取的參照回 404，修訂不符回 409 `version_conflict`，重新 GET 比較後再送。
+- 專案建立後若儲存失敗或結果未知，回原專案 GET 續作。計畫不變更授權、配置、測試或發布狀態，進度由各領域現況重算。
 
 節點的 `projects` 列出允許使用節點的 Project，每一項同時含 `workspace_id` 與 `project_id`。查詢 `project_id` 時必須一併指定 `workspace_id`，否則回 400 `invalid_request`。
 
