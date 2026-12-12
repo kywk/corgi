@@ -82,6 +82,26 @@ func TestStdioOneAttemptAndLostResponses(t *testing.T) {
 	}
 }
 
+func TestPublicationOutputReplay(t *testing.T) {
+	f := &fixture{t: t, queued: true, outputRequired: true, loseFinish: true}
+	c := newTestSession(t, testConfig(t, f, false))
+	c.call(checkInName, `{}`).wantValue(t, "status", "ready")
+	claim := c.call(claimName, `{}`).wantValue(t, "status", "assigned")
+	if claim["assignment"].(map[string]any)["output_required"] != true {
+		t.Fatal("missing output requirement")
+	}
+	c.call(finishName, finishSuccess).wantCode(t, invalidRequest)
+	const success = `{"attempt_id":"attempt-test","status":"succeeded","output":"{\"count\":2}"}`
+	c.call(finishName, success).wantCode(t, gatewayUnavailable)
+	c.call(finishName, success).wantValue(t, "status", "succeeded")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var fields map[string]any
+	if json.Unmarshal([]byte(f.finishBody), &fields) != nil || fields["output"] != `{"count":2}` || fields["result_ref"] != nil || f.resultCalls != 0 || f.finishCalls != 2 {
+		t.Fatalf("unexpected delivery %s, callback calls %d", f.finishBody, f.resultCalls)
+	}
+}
+
 func TestEmptyEndsSessionAndWrongIdentityFails(t *testing.T) {
 	f := &fixture{t: t, wrongIdentity: true}
 	c := newTestSession(t, testConfig(t, f, false))
@@ -438,6 +458,7 @@ func (r testReply) wantCode(t *testing.T, code fault) {
 // fixture implements each deployment endpoint in process so the contract can be
 // tested in a sandbox without permission to bind a TCP listener.
 type fixture struct {
+	outputRequired                                                        bool
 	t                                                                     *testing.T
 	mu                                                                    sync.Mutex
 	queued, assigned, draining, wrongIdentity, offline                    bool
@@ -511,7 +532,6 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 	if r.URL.Path == "/corgi/v1/tool-grants/grant-test/consume" {
 		f.consumes++
 		f.requireHeader(r, "Authorization", "Bearer PROJECT_KEY")
-		f.requireHeader(r, "X-Gateway-User-ID", "user-test")
 		var body map[string]json.RawMessage
 		f.decode(r, &body)
 		if string(body["arguments"]) != `{"n":9007199254740993,"note_id":"welcome"}` {
@@ -520,7 +540,6 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		return response(200, f.grant()), nil
 	}
 	f.requireHeader(r, "Authorization", "Bearer GATEWAY_NODE_TOKEN")
-	f.requireHeader(r, "X-Gateway-User-ID", "")
 	if f.offline {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -627,8 +646,9 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 
 func (f *fixture) work() assignment {
 	a := assignment{Assignment: runtime.Assignment{
-		Lease:  runtime.Lease{AttemptID: wantAssignment, LeaseVersion: 41},
-		TaskID: "task-test", ProjectID: "project-test", WorkspaceID: "workspace-test", UserID: "user-test",
+		OutputRequired: f.outputRequired,
+		Lease:          runtime.Lease{AttemptID: wantAssignment, LeaseVersion: 41},
+		TaskID:         "task-test", ProjectID: "project-test", WorkspaceID: "workspace-test", UserID: "user-test",
 		Capability: "notes.summarize", ExpiresAt: f.expiry, Input: json.RawMessage(`{"note_id":"welcome"}`), ModelRoute: "external",
 		Background: "notes", Tools: []string{wantTool, "notes.unbound"},
 		ResumeInput: json.RawMessage(`"resume"`), PriorResultRef: "results/prior",
@@ -733,7 +753,7 @@ func (f *fixture) finish(r *http.Request) (*http.Response, error) {
 		Ref       string `json:"result_ref"`
 	}
 	if json.Unmarshal(data, &body) != nil || !body.Reclaimed || body.Version != 41 ||
-		body.Status == "succeeded" && body.Ref != "results/attempt-test" || body.Status == "cancelled" && body.Ref != "" {
+		body.Status == "succeeded" && !f.outputRequired && body.Ref != "results/attempt-test" || body.Status == "cancelled" && body.Ref != "" {
 		f.t.Errorf("changed finish identity or result reference: %s", data)
 	}
 	if f.final != "" && f.finishBody != string(data) || f.cancelReason != "" && body.Status != "cancelled" {
@@ -749,7 +769,6 @@ func (f *fixture) finish(r *http.Request) (*http.Response, error) {
 
 func (f *fixture) mcp(r *http.Request) (*http.Response, error) {
 	f.requireHeader(r, "Authorization", "Bearer MCP_TOKEN")
-	f.requireHeader(r, "X-Gateway-User-ID", "")
 	f.requireHeader(r, "MCP-Protocol-Version", mcpCurrentVersion)
 	var request mcpRequest
 	f.decode(r, &request)

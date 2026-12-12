@@ -44,6 +44,7 @@ type taskState struct {
 	keyLineageID                  string
 	externalModels                []string
 	workbench                     bool
+	outputRequired                bool
 	Tools                         []string
 	ResourcePools                 []string
 	Input                         json.RawMessage
@@ -67,7 +68,7 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
 	EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
-	t.key_lineage_id
+	t.key_lineage_id,t.publication_id IS NOT NULL
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
 
@@ -81,7 +82,7 @@ func scanTask(row scanner) (taskState, error) {
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
 		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools),
-		&t.keyID, &t.workbench, &t.attemptModelVersion, &t.keyLineageID)
+		&t.keyID, &t.workbench, &t.attemptModelVersion, &t.keyLineageID, &t.outputRequired)
 	if err != nil {
 		return t, missing(err)
 	}

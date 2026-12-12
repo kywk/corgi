@@ -70,6 +70,28 @@ func TestChatWorkerRequiresSnapshotAndCurrentToolAuthorization(t *testing.T) {
 	}
 }
 
+func TestPublicationWorkerOutput(t *testing.T) {
+	const result = `{"count":9007199254740993}`
+	node := testNode(t, func(req *http.Request) (*http.Response, error) {
+		return respond(200, map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": result}}}})
+	})
+	worker, err := NewChatWorker(node, nil, nil, func(context.Context, Assignment, string) (string, error) {
+		t.Fatal("unexpected host store")
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Assignment{Lease: Lease{AttemptID: "attempt", LeaseVersion: 1}, OutputRequired: true, Input: json.RawMessage(`{}`), ModelID: "model", ModelRequests: 1}
+	out, err := worker(context.Background(), a)
+	if err != nil || !a.validOutcome(out) || out.Output == nil || *out.Output != result {
+		t.Fatalf("output %+v: %v", out, err)
+	}
+	if a.validOutcome(Outcome{Status: Succeeded, ResultRef: "private/ref"}) {
+		t.Fatal("accepted reference-only success")
+	}
+}
+
 func TestManagedWorkerReportsWorkbenchNonDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		code, evidence string

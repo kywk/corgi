@@ -509,7 +509,7 @@ func (b *bridge) stopWork(reason string) fault {
 	b.packageEntrypoints = nil
 	if reason == string(resourcePolicyEmergency) {
 		b.resourceReceipt = nil
-		if f := b.state.Finish; f != nil && !f.Confirmed && f.GatewayVerified {
+		if f := b.state.Finish; f != nil && !f.Confirmed && f.SendOutput {
 			f.Output, f.Rejected, f.Rejection = "", true, resourcePolicyEmergency
 		}
 	}
@@ -609,7 +609,8 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		harness, domain = "", ""
 	}
 	return map[string]any{"status": "assigned", "assignment": publicAssignment{
-		TaskID: a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
+		OutputRequired: a.OutputRequired,
+		TaskID:         a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
 		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, AgentID: a.AgentID, Capability: a.Capability, Input: a.Input,
 		Background: a.Background, Tools: b.tools.specs, ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
 		Harness: harness, DomainInstructions: domain, Skills: a.Skills, AgentResources: a.PolicyResources,
@@ -707,6 +708,7 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 }
 
 type publicAssignment struct {
+	OutputRequired     bool                           `json:"output_required,omitempty"`
 	TaskID             string                         `json:"task_id"`
 	AttemptID          string                         `json:"attempt_id"`
 	ExpiresAt          time.Time                      `json:"expires_at"`

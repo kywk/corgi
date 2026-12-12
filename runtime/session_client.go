@@ -326,7 +326,7 @@ func (l *sessionLink) open(ctx context.Context) (*sessionOpened, http.Header, er
 	ctx, cancel := context.WithTimeout(ctx, sessionPostTimeout)
 	defer cancel()
 	_, headers, err := postGateway(ctx, &l.endpoint.client, l.endpoint.root+l.endpoint.path+"/sessions",
-		l.endpoint.token, "", l.openBody(fallbacks), &opened, func(req *http.Request) { l.endpoint.addHeaders(req.Header) })
+		l.endpoint.token, l.openBody(fallbacks), &opened, func(req *http.Request) { l.endpoint.addHeaders(req.Header) })
 	if err != nil {
 		return nil, headers, l.retryAfter(err, headers)
 	}
@@ -656,7 +656,7 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 		var st sessionState
 		httpClient := l.endpoint.client
 		httpClient.Timeout = 0
-		_, headers, err := postGateway(pollCtx, &httpClient, l.endpoint.root+opened.Transports.LongPoll, l.endpoint.token, "", struct {
+		_, headers, err := postGateway(pollCtx, &httpClient, l.endpoint.root+opened.Transports.LongPoll, l.endpoint.token, struct {
 			sessionPayload
 			WaitSeconds int64 `json:"wait_seconds"`
 		}{beat, wait}, &st, func(req *http.Request) {

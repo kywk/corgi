@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-
-	"github.com/whippet/corgi/runtime"
 )
 
 // Registration leaves the node draining until the previous process's work is
@@ -126,8 +124,8 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	}
 	wanted := finishRecord{Status: status, Output: output}
 	if status == "succeeded" {
-		wanted.GatewayVerified = b.assignment.GatewayVerified()
-		if wanted.GatewayVerified && !runtime.ValidGatewayOutput(output) {
+		wanted.SendOutput = b.assignment.RequiresOutput()
+		if wanted.SendOutput && !b.assignment.ValidOutput(output) {
 			return nil, invalidRequest
 		}
 		wanted.Digest = digest([]byte(output))
@@ -140,7 +138,7 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 		}
 		if status == "succeeded" && b.assignment.HasAgentResources() {
 			replay := *f
-			if replay.GatewayVerified {
+			if replay.SendOutput {
 				replay.Output = output
 			}
 			if code := b.gateway.finish(ctx, *b.state.Lease, replay); code != "" {
@@ -230,7 +228,7 @@ func (b *bridge) submit(ctx context.Context) fault {
 	if b.storing || b.state.toolUnconfirmed() || f.Status == "cancelled" && f.StoreUnconfirmed {
 		return reclaimPending
 	}
-	if f.Status == "succeeded" && f.ResultRef == "" && !f.GatewayVerified {
+	if f.Status == "succeeded" && f.ResultRef == "" && !f.SendOutput {
 		if code := b.saveResult(ctx, f); code != "" {
 			return code
 		}
@@ -273,7 +271,7 @@ func (b *bridge) submit(ctx context.Context) fault {
 		}
 		return code
 	}
-	if f.GatewayVerified && (code == resourcePolicyStepFailed || code == resourcePolicyResultMismatch) {
+	if f.SendOutput && (code == resourcePolicyStepFailed || code == resourcePolicyResultMismatch) {
 		f.Rejected, f.Rejection, f.Output = true, code, ""
 		if disk := b.save(); disk != "" {
 			return disk
@@ -282,7 +280,7 @@ func (b *bridge) submit(ctx context.Context) fault {
 	}
 	if f.Status != "cancelled" && (code == staleLease || code == policyDenied) {
 		f.Rejected = true
-		if f.GatewayVerified {
+		if f.SendOutput {
 			f.Output = ""
 		}
 		if disk := b.stopWork("stale_lease"); disk != "" {
@@ -325,7 +323,7 @@ func (b *bridge) saveResult(ctx context.Context, f *finishRecord) fault {
 }
 
 func storeResult(ctx context.Context, client *http.Client, project projectConfig, lease workLease, output string) (string, fault) {
-	status, body, received := postJSON(ctx, client, project.ResultURL, project.callbackToken, "", map[string]string{
+	status, body, received := postJSON(ctx, client, project.ResultURL, project.callbackToken, map[string]string{
 		"project_id": lease.ProjectID, "workspace_id": lease.WorkspaceID, "user_id": lease.UserID,
 		"task_id": lease.TaskID, "attempt_id": lease.AttemptID, "output": output,
 	})

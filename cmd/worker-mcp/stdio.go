@@ -46,7 +46,7 @@ var definitions = []toolDefinition{
 	{callToolName, "Call one authorized domain tool. Retry with the same call ID and arguments.", inputSchema(map[string]any{
 		"attempt_id": idSchema(), "call_id": idSchema(), "tool_id": idSchema(), "arguments": map[string]string{"type": "object"},
 	}, "attempt_id", "call_id", "tool_id", "arguments")},
-	{finishName, "Acknowledge that work has stopped. Send output only for succeeded.", inputSchema(map[string]any{
+	{finishName, "Acknowledge that work has stopped. Send output only for succeeded. When assignment.output_required is true, output must be a string containing one JSON value.", inputSchema(map[string]any{
 		"attempt_id": idSchema(), "status": map[string]any{"type": "string", "enum": []string{"succeeded", "failed", "cancelled"}},
 		"output": map[string]string{"type": "string"},
 	}, "attempt_id", "status")},

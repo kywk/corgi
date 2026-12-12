@@ -155,6 +155,6 @@ func (c *NodeClient) retryRudySandboxPost(ctx context.Context, path string, body
 func (c *NodeClient) rudySandboxPost(ctx context.Context, path string, body, result any, timeout time.Duration) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	status, _, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+rudySandboxPath+path, c.token, "", body, result)
+	status, _, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+rudySandboxPath+path, c.token, body, result)
 	return status, err
 }

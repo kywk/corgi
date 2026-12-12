@@ -216,7 +216,7 @@ func (g gatewayClient) grant(ctx context.Context, lease runtime.Lease, callID, t
 func (g gatewayClient) consume(ctx context.Context, key string, grant runtime.ToolGrant, arguments json.RawMessage) (runtime.ToolGrant, fault) {
 	var consumed runtime.ToolGrant
 	status, body, received := postJSON(ctx, g.client, g.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
-		key, grant.UserID, struct {
+		key, struct {
 			Arguments json.RawMessage `json:"arguments"`
 		}{arguments})
 	code := decodeGateway(status, body, received, &consumed)
@@ -232,7 +232,7 @@ func (g gatewayClient) finish(ctx context.Context, lease workLease, f finishReco
 		Status string `json:"status"`
 	}
 	var output *string
-	if f.Status == "succeeded" && f.GatewayVerified {
+	if f.Status == "succeeded" && f.SendOutput {
 		output = &f.Output
 	}
 	code := g.post(ctx, attemptPath(lease.Lease, "/finish"), struct {
@@ -268,7 +268,7 @@ func (g gatewayClient) request(ctx context.Context, path string, payload, result
 		// manifest, including escapes and ordered tool identifiers.
 		limit += 3 << 20
 	}
-	status, headers, body, received := postBoundedJSON(ctx, g.client, g.baseURL+g.nodePath+path, g.token, "", payload, limit)
+	status, headers, body, received := postBoundedJSON(ctx, g.client, g.baseURL+g.nodePath+path, g.token, payload, limit)
 	return status, headers, decodeGateway(status, body, received, result)
 }
 
@@ -304,12 +304,12 @@ func decodeGateway(status int, body []byte, received bool, result any) fault {
 }
 
 // Read bounded JSON and leave all response diagnostics at the trust boundary.
-func postJSON(ctx context.Context, client *http.Client, endpoint, token, userID string, payload any) (int, []byte, bool) {
-	status, _, body, received := postBoundedJSON(ctx, client, endpoint, token, userID, payload, maxHTTPBody)
+func postJSON(ctx context.Context, client *http.Client, endpoint, token string, payload any) (int, []byte, bool) {
+	status, _, body, received := postBoundedJSON(ctx, client, endpoint, token, payload, maxHTTPBody)
 	return status, body, received
 }
 
-func postBoundedJSON(ctx context.Context, client *http.Client, endpoint, token, userID string, payload any, limit int) (int, http.Header, []byte, bool) {
+func postBoundedJSON(ctx context.Context, client *http.Client, endpoint, token string, payload any, limit int) (int, http.Header, []byte, bool) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return 0, nil, nil, false
@@ -323,9 +323,7 @@ func postBoundedJSON(ctx context.Context, client *http.Client, endpoint, token, 
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if userID != "" {
-		req.Header.Set("X-Gateway-User-ID", userID)
-	}
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, false

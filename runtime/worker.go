@@ -189,8 +189,8 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		}
 		return Outcome{}, err
 	}
-	if a.GatewayVerified() {
-		if !ValidGatewayOutput(result) {
+	if a.RequiresOutput() {
+		if !a.ValidOutput(result) {
 			return Outcome{}, errors.New("invalid Gateway result candidate")
 		}
 		return Outcome{Status: Succeeded, Output: &result}, nil
@@ -205,15 +205,32 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	return Outcome{Status: Succeeded, ResultRef: ref}, nil
 }
 
+// RequiresOutput reports whether success must bypass the host result store.
+func (a Assignment) RequiresOutput() bool {
+	return a.OutputRequired || a.GatewayVerified()
+}
+
+// ValidOutput additionally requires a JSON value for published tasks.
+func (a Assignment) ValidOutput(output string) bool {
+	return ValidGatewayOutput(output) && (!a.OutputRequired || json.Valid([]byte(output)))
+}
+
 func (a Assignment) newChatRequest() (chatRequest, error) {
 	input := agentchat.Input{
 		Background: a.Background, DomainInstructions: a.DomainInstructions, Skills: a.Skills, Input: a.Input,
 		ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
 	}
+	var request chatRequest
+	var err error
 	if a.PolicyResources != nil {
-		return agentchat.NewPolicyResourceRequest(input, a.PolicyResources)
+		request, err = agentchat.NewPolicyResourceRequest(input, a.PolicyResources)
+	} else {
+		request, err = agentchat.NewRequest(a.Harness, input)
 	}
-	return agentchat.NewRequest(a.Harness, input)
+	if err == nil && a.OutputRequired {
+		*request.Messages[0].Content += "\n\nReturn the final result as one valid JSON value without Markdown fences."
+	}
+	return request, err
 }
 
 func (w chatWorker) gatewayCompletion(ctx context.Context, lease Lease, requestID string, request chatRequest,
