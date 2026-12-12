@@ -130,7 +130,7 @@ func (b *bridge) rearm() {
 		b.guard = nil
 	}
 	if b.tools != nil && b.tools.mcp != nil {
-		b.tools.mcp.close(b.ctx)
+		b.tools.mcp.Close()
 	}
 	b.state = journal{Scope: b.state.Scope}
 	b.publishHeld()
@@ -148,7 +148,7 @@ func (b *bridge) close() {
 		b.guard.stop()
 	}
 	if b.tools != nil && b.tools.mcp != nil {
-		b.tools.mcp.close(b.ctx)
+		b.tools.mcp.Close()
 	}
 }
 

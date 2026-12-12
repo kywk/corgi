@@ -305,7 +305,7 @@ func (p projectConfig) prepareTools(static map[string]toolSpec, getenv func(stri
 		if alias == "" {
 			alias = binding.Name
 		}
-		if !identifier.MatchString(id) || p.ToolURLs[id] != "" || binding.Name == "" ||
+		if !sha256Digest.MatchString(binding.SHA256) || !identifier.MatchString(id) || p.ToolURLs[id] != "" || binding.Name == "" ||
 			!utf8.ValidString(binding.Name) || utf8.RuneCountInString(binding.Name) > 128 ||
 			!functionName.MatchString(alias) || aliases[alias] {
 			return false

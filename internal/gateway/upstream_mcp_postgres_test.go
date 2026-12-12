@@ -22,43 +22,41 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, db, scope, testAgent)
 	token := f.node(node, "managed", "alpha")
-	taskID := f.seedTask(f.key("alpha", "qa").Token, snapshot, "at17")
+	key := f.key("alpha", "qa").Token
+	taskID := f.seedTask(key, snapshot, "at17")
 	a := f.claimLoaded(node, token, "at17")
 	grant := unpack[ToolGrant](t, f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/tool-grants", token, "", map[string]any{
 		"lease_version": a.LeaseVersion, "call_id": "read", "tool_id": tool, "arguments": map[string]any{},
 	}))
 	digest := strings.Repeat("a", 64)
-	check := func(project, hash string, want error) {
+	path := "/admin/workspaces/alpha/projects/qa/agents/" + testAgent + "/mcp-tools/" + tool
+	const reviewer = testAdminPrefix + workbenchSuperadmin + "|"
+	review := map[string]string{"binding_sha256": digest}
+	consume := "/tool-grants/" + grant.ID + "/consume"
+	check := func(status int, token, hash string) {
 		t.Helper()
-		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
+		body := map[string]any{"arguments": map[string]any{}}
+		if hash != "" {
+			body["binding_sha256"] = hash
 		}
-		defer tx.Rollback()
-		op := operation{ctx: t.Context(), tx: tx, now: time.Now()}
-		task := taskState{Task: Task{ID: taskID, WorkspaceID: "alpha", ProjectID: project, AgentID: testAgent}}
-		if err := op.markToolGrantUsed(task, a.AttemptID, grant.ID, tool, hash); err != want {
-			t.Fatalf("got %v, want %v", err, want)
-		}
-		if want == nil {
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-		}
+		f.want(status, "POST", consume, token, "alice", body)
 	}
-	check("qa", digest, errPolicy)
-	releaseExec(t, db, `INSERT INTO gateway_mcp_tools(workspace_id,project_id,agent_id,tool_id,binding_sha256,approved_by)
- VALUES ('alpha','qa',$1,$2,$3,'reviewer')`, testAgent, tool, digest)
-	check("sibling", digest, errPolicy)
-	check("qa", "", errPolicy)
-	check("qa", strings.Repeat("b", 64), errPolicy)
-	releaseExec(t, db, "UPDATE gateway_mcp_tools SET revoked_at=clock_timestamp() WHERE agent_id=$1", testAgent)
-	check("qa", digest, errPolicy)
-	releaseExec(t, db, "UPDATE gateway_mcp_tools SET revoked_at=NULL WHERE agent_id=$1", testAgent)
-	check("qa", digest, nil)
-	check("qa", digest, errState)
+	check(403, key, digest)
+	f.want(403, "PUT", path, f.workspaceAdmin("alpha"), "", review)
+	f.want(204, "PUT", path, reviewer, "", review)
+	check(404, f.key("alpha", "sibling").Token, digest)
+	check(403, key, "")
+	check(403, key, strings.Repeat("b", 64))
+	f.want(204, "DELETE", path, reviewer, "", nil)
+	check(403, key, digest)
+	check(403, key, "")
+	f.want(204, "PUT", path, reviewer, "", review)
+	check(404, f.key("alpha", "qa").Token, digest)
+	f.want(409, "POST", consume, key, "", map[string]any{"arguments": map[string]any{"changed": true}, "binding_sha256": digest})
+	check(200, key, digest)
+	check(409, key, digest)
 	var recorded bool
-	if err := db.QueryRow(`SELECT g.used_at IS NOT NULL AND g.mcp_binding_sha256=$1 AND g.mcp_approved_by='reviewer'
+	if err := db.QueryRow(`SELECT g.used_at IS NOT NULL AND g.mcp_binding_sha256=$1 AND g.mcp_approved_by='test-superadmin-'
  FROM gateway_tool_grants g JOIN gateway_attempts a ON a.id=g.attempt_id WHERE g.id=$2 AND a.task_id=$3`, digest, grant.ID, taskID).Scan(&recorded); err != nil || !recorded {
 		t.Fatalf("missing task receipt: %v", err)
 	}

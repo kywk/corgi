@@ -11938,6 +11938,74 @@
         }
       }
     },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/mcp-tools/{tool_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/CompanyAgentId"
+        },
+        {
+          "in": "path",
+          "name": "tool_id",
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "required": true
+        }
+      ],
+      "put": {
+        "operationId": "putMCPToolBinding",
+        "summary": "核准工具綁定",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "204": {
+            "description": "已更新"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "binding_sha256"
+                ],
+                "properties": {
+                  "binding_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMCPToolBinding",
+        "summary": "撤銷工具綁定",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "204": {
+            "description": "已更新"
+          }
+        }
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}": {
       "parameters": [
         {
@@ -29666,6 +29734,7 @@
           "arguments"
         ],
         "properties": {
+          "binding_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "arguments": {
             "$ref": "#/components/schemas/JSONValue"
           }

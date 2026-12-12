@@ -213,12 +213,13 @@ func (g gatewayClient) grant(ctx context.Context, lease runtime.Lease, callID, t
 	return grant, code
 }
 
-func (g gatewayClient) consume(ctx context.Context, key string, grant runtime.ToolGrant, arguments json.RawMessage) (runtime.ToolGrant, fault) {
+func (g gatewayClient) consume(ctx context.Context, key string, grant runtime.ToolGrant, arguments json.RawMessage, digest string) (runtime.ToolGrant, fault) {
 	var consumed runtime.ToolGrant
 	status, body, received := postJSON(ctx, g.client, g.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
 		key, struct {
 			Arguments json.RawMessage `json:"arguments"`
-		}{arguments})
+			Digest    string          `json:"binding_sha256"`
+		}{arguments, digest})
 	code := decodeGateway(status, body, received, &consumed)
 	if status == http.StatusNoContent {
 		code = gatewayUnavailable

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/whippet/corgi/internal/connector/mcp"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -19,7 +20,7 @@ type toolSpec struct {
 type boundTools struct {
 	specs []toolSpec
 	ids   map[string]bool
-	mcp   *mcpSession
+	mcp   *mcp.Session
 }
 
 func discoverTools(ctx context.Context, cfg config, a assignment) (*boundTools, fault) {
@@ -38,19 +39,17 @@ func discoverTools(ctx context.Context, cfg config, a assignment) (*boundTools, 
 		}
 	}
 	if len(bindings) > 0 {
-		mcp := &mcpSession{endpoint: project.MCP.Endpoint, token: project.MCP.token, client: cfg.domainHTTP}
-		specs, code := mcp.discover(ctx, bindings)
-		if code != "" {
-			mcp.close(ctx)
-			if code == policyDenied {
-				return nil, code
-			}
+		session, defs, err := mcp.Discover(ctx, mcp.Config{
+			WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID, Endpoint: project.MCP.Endpoint,
+			Token: project.MCP.token, HTTPClient: cfg.domainHTTP, Tools: bindings,
+		})
+		if err != nil {
 			return nil, toolFailed
 		}
-		for id, spec := range specs {
-			known[id] = spec
+		for id, d := range defs {
+			known[id] = toolSpec{id, d.Description, d.Parameters}
 		}
-		tools.mcp = mcp
+		tools.mcp = session
 	}
 	for _, id := range a.Tools {
 		if spec, ok := known[id]; ok && !tools.ids[id] {
@@ -126,17 +125,6 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 		return nil, fault(r.Stage)
 	}
 	project, _ := b.cfg.project(b.state.Lease.WorkspaceID, b.state.Lease.ProjectID)
-	var mcpName string
-	var headers http.Header
-	if b.tools.mcp != nil {
-		mcpName = project.MCP.Tools[toolID].Name
-		if mcpName != "" {
-			headers, err = b.tools.mcp.toolHeaders[mcpName].argumentHeaders(values)
-			if err != nil {
-				return nil, invalidRequest
-			}
-		}
-	}
 	if !known {
 		r = callReceipt{ToolID: toolID, Digest: fingerprint, Stage: callPrepared}
 		if code := b.saveCall(callID, r); code != "" {
@@ -147,30 +135,45 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 	if code != "" {
 		return nil, code
 	}
-	if mcpName != "" {
-		if code := b.consume(work, project.MCP.projectKey, grant, args, callID, r); code != "" {
+	session := b.tools.mcp
+	useMCP := session != nil && project.MCP.Tools[toolID].Name != ""
+	if !useMCP {
+		r.Stage = callDispatched
+		if code := b.saveCall(callID, r); code != "" {
 			return nil, code
 		}
-	}
-	if work.Err() != nil {
-		return nil, b.recordToolFault(callID, r, staleLease)
-	}
-	r.Stage = callDispatched
-	if code := b.saveCall(callID, r); code != "" {
-		return nil, code
 	}
 	b.activeCalls[callID] = true
 	b.mu.Unlock()
 	var output json.RawMessage
-	if mcpName != "" {
-		output, code = b.tools.mcp.execute(work, mcpName, grant, args, headers)
+	if useMCP {
+		// Validate before redemption. Persist both boundaries under the bridge
+		// lock, but keep the upstream network call outside it.
+		output, err = session.Call(work, mcp.Grant(grant), args, func(ctx context.Context, g mcp.Grant, normalized json.RawMessage, digest string) (mcp.Grant, error) {
+			used, faultCode := b.consumeMCPGrant(ctx, project.MCP.projectKey, runtime.ToolGrant(g), normalized, digest, callID, r)
+			if faultCode != "" {
+				code = faultCode
+				return mcp.Grant{}, mcp.ErrGrant
+			}
+			return mcp.Grant(used), nil
+		})
+		if err != nil && code == "" {
+			switch err {
+			case mcp.ErrArguments:
+				code = invalidRequest
+			case mcp.ErrGrant, mcp.ErrBinding:
+				code = policyDenied
+			default:
+				code = toolOutcomeUnknown
+			}
+		}
 	} else {
 		output, code = executeCallback(work, b.cfg.domainHTTP, project, grant, args)
 	}
 	b.mu.Lock()
 	delete(b.activeCalls, callID)
 	if code == toolOutcomeUnknown {
-		// The dispatched receipt remains even if shutting down this process.
+		// Preserve the consuming or dispatched receipt across restarts.
 		return nil, code
 	}
 	if code != "" {
@@ -239,33 +242,29 @@ func (b *bridge) authorizedToolGrant(ctx context.Context, callID, toolID string,
 	return grant, ""
 }
 
-func (b *bridge) consume(ctx context.Context, key string, grant runtime.ToolGrant, args json.RawMessage, id string, r callReceipt) fault {
-	r.Stage = callConsuming
-	if code := b.saveCall(id, r); code != "" {
-		return code
+func (b *bridge) consumeMCPGrant(ctx context.Context, key string, grant runtime.ToolGrant, args json.RawMessage, digest, callID string, r callReceipt) (runtime.ToolGrant, fault) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.active() || ctx.Err() != nil {
+		return runtime.ToolGrant{}, staleLease
 	}
-	consumed, code := b.gateway.consume(ctx, key, grant, args)
+	r.Stage = callConsuming
+	if code := b.saveCall(callID, r); code != "" {
+		return runtime.ToolGrant{}, code
+	}
+	used, code := b.gateway.consume(ctx, key, grant, args, digest)
 	code = b.observePolicyFault(code)
 	switch code {
 	case gatewayUnavailable, invalidState:
-		// The grant may have been consumed. No domain call was sent, and
-		// neither this grant nor a new call ID may retry the same operation.
-		return b.recordToolFault(id, r, toolOutcomeUnknown)
+		// Keep the consuming receipt when redemption may have committed.
+		code = toolOutcomeUnknown
 	case unauthenticated, notFound:
-		return b.recordToolFault(id, r, policyDenied)
+		code = policyDenied
 	case "":
-		consumed.ExpiresAt = consumed.ExpiresAt.UTC()
-		grant.ExpiresAt = grant.ExpiresAt.UTC()
-		if consumed != grant {
-			return b.recordToolFault(id, r, policyDenied)
-		}
-		if !grant.ExpiresAt.After(time.Now()) {
-			return b.recordToolFault(id, r, staleLease)
-		}
-		return ""
-	default:
-		return b.recordToolFault(id, r, code)
+		r.Stage = callDispatched
+		code = b.saveCall(callID, r)
 	}
+	return used, code
 }
 
 func executeCallback(ctx context.Context, client *http.Client, project projectConfig, grant runtime.ToolGrant, args json.RawMessage) (json.RawMessage, fault) {

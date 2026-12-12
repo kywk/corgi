@@ -137,6 +137,7 @@ func (g *Gateway) routes() {
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.remoteAgentRoutes()
+ g.upstreamMCPRoutes()
 	if g.artifacts != nil {
 		g.mux.HandleFunc("/artifacts/download", g.downloadArtifact)
 	}
