@@ -1,6 +1,6 @@
 # 分工任務與依賴
 
-[開工](kickoff.md) · [計畫](plan.md) · [驗收](acceptance.md)。以下每列為一張可派工單。狀態初始為 T00、T01 可開工，其餘待依賴。T01 可先製作資料，與 T00 合併驗收。所有項目尚未以本計畫結案。`src/` 代表 `ui/admin/src/`，`GW` 代表 `internal/gateway/`，新檔名稱為建議。
+[開工](kickoff.md) · [計畫](plan.md) · [驗收](acceptance.md)。以下每列為一張可派工單。狀態初始為 T00、T01 可開工，其餘待依賴。實際放行以[驗收表](acceptance.md)為準。T01 可先製作資料，與 T00 合併驗收。所有項目尚未以本計畫結案。`src/` 代表 `ui/admin/src/`，`GW` 代表 `internal/gateway/`，新檔名稱為建議。
 
 | ID／批次 | 主責及寫入範圍 | 依賴 | 交付與退出 |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | T05 B2 | 營運資料，GW 統計及 inbox 查詢、資料測試 | T00、T01 | I1 授權、穩定分頁、來源失效與去重，無跨作用域計數洩漏 |
 | T06 B2 | 總覽前端，`src/enterprise/overview*` 及專屬 client | T02、T03、T05 | 服務、待辦、趨勢、偏好與異常導覽，AC02 |
 | T07 B3 | 供應整合，GW Provider、清冊及模型異動 | T00、T01 | I2 兩種 MCP 方向、同步語意、依賴預檢、並發及部分結果契約 |
-| T08 B3 | 供應前端，`src/providers*`、`models.tsx`、`rudy-gateway.tsx` | T02、T03、T07 | 四步接入、續查、實測、批次停用及結果，AC03a、AC03b |
+| T08 B3 | 供應前端，`src/providers*`、`rudy-gateway.tsx` | T02、T03、T07 | 四步接入、續查、實測、批次停用及結果，AC03a、AC03b |
 | T09 B4 | 專案領域，GW scopes、setup 及儲存測試 | T00、T07 清冊凍結 | I3 進度、修訂、衝突與可見性，建立後可續作 |
 | T10 B4 | 專案前端，`src/projects.tsx`、`project-setup*`、範本 | T02、T03、T08、T09 | 五範本、缺項交接、額度、測試與發布分離，AC04 |
 | T11 B5 | Rudy 對話，`src/rudy-{context,chat,actions,model-diagnosis}*`，不含設定及共用 client | T02、T06 | 標註證據、跨頁及範圍隔離、離線指引，AC05a |
