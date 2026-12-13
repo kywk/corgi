@@ -1,0 +1,45 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const checkOnly = process.argv.includes("--check");
+
+function findTsc() {
+  const candidates = [
+    resolve(rootDir, "node_modules/.bin/tsc"),
+    resolve(rootDir, "../../ui/node_modules/.bin/tsc"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return "tsc";
+}
+
+function runTsc(args) {
+  const tsc = findTsc();
+  execFileSync(tsc, args, { cwd: rootDir, stdio: "inherit" });
+}
+
+if (checkOnly) {
+  runTsc(["-p", "tsconfig.esm.json", "--noEmit"]);
+  runTsc(["-p", "tsconfig.cjs.json", "--noEmit"]);
+} else {
+  rmSync(resolve(rootDir, "dist"), { recursive: true, force: true });
+  runTsc(["-p", "tsconfig.esm.json"]);
+  runTsc(["-p", "tsconfig.cjs.json"]);
+
+  mkdirSync(resolve(rootDir, "dist/esm"), { recursive: true });
+  mkdirSync(resolve(rootDir, "dist/cjs"), { recursive: true });
+  writeFileSync(
+    resolve(rootDir, "dist/esm/package.json"),
+    JSON.stringify({ type: "module" }, null, 2) + "\n",
+  );
+  writeFileSync(
+    resolve(rootDir, "dist/cjs/package.json"),
+    JSON.stringify({ type: "commonjs" }, null, 2) + "\n",
+  );
+}
