@@ -1,0 +1,436 @@
+package com.whippet.corgi.sdk;
+
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Execution-plane client bound to a single published A2A 1.0 agent.
+ */
+public final class AgentClient {
+    public static final String A2A_VERSION = "1.0";
+    public static final String MEDIA_TYPE_A2A_JSON = "application/a2a+json";
+    public static final String MEDIA_TYPE_SSE = "text/event-stream";
+
+    private static final byte[] EMPTY_JSON_OBJECT = "{}".getBytes(StandardCharsets.UTF_8);
+
+    private final URI cardUri;
+    private volatile URI httpBaseUri;
+    private final TokenProvider tokenProvider;
+    private final HttpTransport transport;
+    private final Duration pollInterval;
+    private final HttpTransport.Sleeper sleeper;
+
+    AgentClient(
+            URI cardUri,
+            URI httpBaseUri,
+            TokenProvider tokenProvider,
+            HttpTransport transport,
+            Duration pollInterval,
+            HttpTransport.Sleeper sleeper) {
+        if (cardUri == null && httpBaseUri == null) {
+            throw new IllegalArgumentException("Either cardUri or httpBaseUri must be provided");
+        }
+        this.cardUri = cardUri;
+        this.httpBaseUri = httpBaseUri;
+        this.tokenProvider = tokenProvider;
+        this.transport = transport;
+        this.pollInterval = pollInterval != null ? pollInterval : Duration.ofMillis(500);
+        this.sleeper = sleeper != null ? sleeper : d -> Thread.sleep(d.toMillis());
+    }
+
+    public URI getCardUri() {
+        return cardUri;
+    }
+
+    public URI getHttpBaseUri() {
+        return httpBaseUri;
+    }
+
+    public AgentCard discoverCard() {
+        return discoverCard(RequestOptions.defaults());
+    }
+
+    /**
+     * Fetches and validates the Agent Card. Sends Bearer + Accept: application/json without A2A-Version,
+     * and enforces HTTPS + same-origin for the A2A 1.0 HTTP+JSON interface URL.
+     */
+    public AgentCard discoverCard(RequestOptions opts) {
+        if (cardUri == null) {
+            throw new IllegalStateException("Cannot discover Agent Card: this AgentClient was created without a cardUrl");
+        }
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Accept", "application/json");
+        applyBearerAuth(headers, effectiveOpts);
+
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "GET",
+                cardUri,
+                headers,
+                null,
+                effectiveOpts.getTimeout(),
+                true);
+
+        AgentCard card = transport.readJson(response.body(), AgentCard.class);
+        URI discoveredHttpBase = extractAndValidateHttpInterface(card, cardUri);
+        this.httpBaseUri = discoveredHttpBase;
+        return card;
+    }
+
+    public SendMessageResponse sendMessage(SendMessageRequest req) {
+        return sendMessage(req, RequestOptions.defaults());
+    }
+
+    /**
+     * Sends an A2A 1.0 message via {@code POST <httpBase>/message:send}.
+     * Generates a UUID v4 {@code messageId} if missing and reuses it across retries for idempotency.
+     */
+    public SendMessageResponse sendMessage(SendMessageRequest req, RequestOptions opts) {
+        if (req == null || req.getMessage() == null) {
+            throw new IllegalArgumentException("SendMessageRequest and its message must not be null");
+        }
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        SendMessageRequest normalized = ensureMessageId(req);
+        byte[] payload = transport.writeJson(normalized);
+
+        Map<String, String> headers = a2aJsonHeaders(effectiveOpts, true);
+        URI target = appendPath(base, "/message:send");
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "POST",
+                target,
+                headers,
+                payload,
+                effectiveOpts.getTimeout(),
+                true);
+        return transport.readJson(response.body(), SendMessageResponse.class);
+    }
+
+    public Task sendAndWait(SendMessageRequest req) {
+        return sendAndWait(req, RequestOptions.defaults());
+    }
+
+    /**
+     * Sends a message and polls {@link #getTask(String, RequestOptions)} with backoff while the task
+     * remains in {@code TASK_STATE_SUBMITTED} or {@code TASK_STATE_WORKING}, stopping at
+     * {@code TASK_STATE_INPUT_REQUIRED}, {@code TASK_STATE_AUTH_REQUIRED}, or any terminal state.
+     */
+    public Task sendAndWait(SendMessageRequest req, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        SendMessageResponse sent = sendMessage(req, effectiveOpts);
+        Task task = sent.getTask();
+        if (task == null) {
+            throw new CorgiApiException(0, "missing_task", "sendMessage response did not include a task", null, false, null);
+        }
+
+        Duration currentDelay = pollInterval;
+        Duration maxPollDelay = Duration.ofMillis(Math.max(pollInterval.toMillis() * 8L, 5000L));
+
+        while (TaskState.isPending(task.getState())) {
+            sleepPoll(currentDelay);
+            task = getTask(task.getId(), effectiveOpts);
+            long nextMs = Math.min(Math.round(currentDelay.toMillis() * 1.5), maxPollDelay.toMillis());
+            currentDelay = Duration.ofMillis(Math.max(1L, nextMs));
+        }
+        return task;
+    }
+
+    public EventStream streamMessage(SendMessageRequest req) {
+        return streamMessage(req, RequestOptions.defaults());
+    }
+
+    /**
+     * Streams task events via {@code POST <httpBase>/message:stream}. Never auto-retries.
+     */
+    public EventStream streamMessage(SendMessageRequest req, RequestOptions opts) {
+        if (req == null || req.getMessage() == null) {
+            throw new IllegalArgumentException("SendMessageRequest and its message must not be null");
+        }
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        SendMessageRequest normalized = ensureMessageId(req);
+        byte[] payload = transport.writeJson(normalized);
+
+        Map<String, String> headers = a2aStreamHeaders(effectiveOpts);
+        URI target = appendPath(base, "/message:stream");
+        HttpResponse<InputStream> response = transport.sendStream(
+                "POST",
+                target,
+                headers,
+                payload,
+                effectiveOpts.getTimeout());
+        return new EventStream(response.body(), transport.objectMapper());
+    }
+
+    public Task getTask(String taskId) {
+        return getTask(taskId, RequestOptions.defaults());
+    }
+
+    public Task getTask(String taskId, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId));
+        Map<String, String> headers = a2aJsonHeaders(effectiveOpts, false);
+
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "GET",
+                target,
+                headers,
+                null,
+                effectiveOpts.getTimeout(),
+                true);
+        return transport.readJson(response.body(), Task.class);
+    }
+
+    public TaskListPage listTasks(ListTasksQuery query) {
+        return listTasks(query, RequestOptions.defaults());
+    }
+
+    public TaskListPage listTasks(ListTasksQuery query, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        StringBuilder path = new StringBuilder("/tasks");
+        if (query != null) {
+            StringBuilder qs = new StringBuilder();
+            appendQuery(qs, "contextId", query.getContextId());
+            appendQuery(qs, "status", query.getStatus());
+            if (query.getPageSize() != null) {
+                appendQuery(qs, "pageSize", query.getPageSize().toString());
+            }
+            appendQuery(qs, "pageToken", query.getPageToken());
+            if (query.getHistoryLength() != null) {
+                appendQuery(qs, "historyLength", query.getHistoryLength().toString());
+            }
+            if (query.getIncludeArtifacts() != null) {
+                appendQuery(qs, "includeArtifacts", query.getIncludeArtifacts().toString());
+            }
+            if (qs.length() > 0) {
+                path.append('?').append(qs);
+            }
+        }
+        URI target = appendPath(base, path.toString());
+        Map<String, String> headers = a2aJsonHeaders(effectiveOpts, false);
+
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "GET",
+                target,
+                headers,
+                null,
+                effectiveOpts.getTimeout(),
+                true);
+        return transport.readJson(response.body(), TaskListPage.class);
+    }
+
+    public SendMessageResponse resumeInput(String taskId, String contextId, Map<String, Object> data) {
+        return resumeInput(taskId, contextId, data, RequestOptions.defaults());
+    }
+
+    /**
+     * Resumes a task in {@code TASK_STATE_INPUT_REQUIRED} using the original {@code taskId} and
+     * {@code contextId} with a freshly generated UUID v4 {@code messageId} and a single data part.
+     */
+    public SendMessageResponse resumeInput(
+            String taskId,
+            String contextId,
+            Map<String, Object> data,
+            RequestOptions opts) {
+        if (taskId == null || taskId.isBlank()) {
+            throw new IllegalArgumentException("taskId must not be blank");
+        }
+        if (contextId == null || contextId.isBlank()) {
+            throw new IllegalArgumentException("contextId must not be blank");
+        }
+        if (data == null) {
+            throw new IllegalArgumentException("data must not be null");
+        }
+        Message message = Message.builder()
+                .messageId(UUID.randomUUID().toString())
+                .role(Message.ROLE_USER)
+                .taskId(taskId)
+                .contextId(contextId)
+                .parts(List.of(Part.data(data)))
+                .build();
+        SendMessageRequest request = SendMessageRequest.builder()
+                .message(message)
+                .build();
+        return sendMessage(request, opts);
+    }
+
+    public Task cancelTask(String taskId) {
+        return cancelTask(taskId, RequestOptions.defaults());
+    }
+
+    public Task cancelTask(String taskId, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId) + ":cancel");
+        Map<String, String> headers = a2aJsonHeaders(effectiveOpts, true);
+
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "POST",
+                target,
+                headers,
+                EMPTY_JSON_OBJECT,
+                effectiveOpts.getTimeout(),
+                false);
+        return transport.readJson(response.body(), Task.class);
+    }
+
+    public EventStream subscribeTask(String taskId) {
+        return subscribeTask(taskId, RequestOptions.defaults());
+    }
+
+    public EventStream subscribeTask(String taskId, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI base = resolveHttpBaseUri(effectiveOpts);
+        URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId) + ":subscribe");
+        Map<String, String> headers = a2aStreamHeaders(effectiveOpts);
+
+        HttpResponse<InputStream> response = transport.sendStream(
+                "POST",
+                target,
+                headers,
+                EMPTY_JSON_OBJECT,
+                effectiveOpts.getTimeout());
+        return new EventStream(response.body(), transport.objectMapper());
+    }
+
+    public ArtifactDownload downloadArtifact(String downloadUrl) {
+        return downloadArtifact(downloadUrl, RequestOptions.defaults());
+    }
+
+    /**
+     * Downloads a protected artifact after validating same-origin and HTTPS, preserving signed query parameters,
+     * and attaching a single Authorization: Bearer header without following redirects.
+     */
+    public ArtifactDownload downloadArtifact(String downloadUrl, RequestOptions opts) {
+        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        URI trustedOrigin = httpBaseUri != null ? httpBaseUri : cardUri;
+        URI target = UrlGuard.parseAndValidate(downloadUrl, transport.isAllowInsecureHttp());
+        UrlGuard.validateSameOrigin(trustedOrigin, target, transport.isAllowInsecureHttp());
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        applyBearerAuth(headers, effectiveOpts);
+
+        HttpResponse<byte[]> response = transport.sendBytes(
+                "GET",
+                target,
+                headers,
+                null,
+                effectiveOpts.getTimeout(),
+                true);
+
+        String contentType = response.headers().firstValue("Content-Type").orElse(null);
+        String contentDisposition = response.headers().firstValue("Content-Disposition").orElse(null);
+        return new ArtifactDownload(response.body(), contentType, contentDisposition);
+    }
+
+    private URI resolveHttpBaseUri(RequestOptions opts) {
+        URI base = this.httpBaseUri;
+        if (base != null) {
+            return base;
+        }
+        discoverCard(opts);
+        return this.httpBaseUri;
+    }
+
+    private URI extractAndValidateHttpInterface(AgentCard card, URI expectedOrigin) {
+        if (card == null || card.getSupportedInterfaces().isEmpty()) {
+            throw new CorgiApiException(0, "invalid_agent_card", "Agent Card has no supportedInterfaces", null, false, null);
+        }
+        for (AgentCard.AgentInterface iface : card.getSupportedInterfaces()) {
+            if (iface == null) {
+                continue;
+            }
+            if (A2A_VERSION.equals(iface.getProtocolVersion())
+                    && "HTTP+JSON".equals(iface.getProtocolBinding())) {
+                String rawUrl = iface.getUrl();
+                URI candidate = UrlGuard.parseAndValidate(rawUrl, transport.isAllowInsecureHttp());
+                UrlGuard.validateSameOrigin(expectedOrigin, candidate, transport.isAllowInsecureHttp());
+                return URI.create(UrlGuard.stripTrailingSlashes(candidate.toString()));
+            }
+        }
+        throw new CorgiApiException(
+                0,
+                "unsupported_interface",
+                "Agent Card does not advertise a valid A2A 1.0 HTTP+JSON interface",
+                null,
+                false,
+                null);
+    }
+
+    private SendMessageRequest ensureMessageId(SendMessageRequest req) {
+        Message msg = req.getMessage();
+        if (msg.getMessageId() != null && !msg.getMessageId().isBlank()) {
+            if (msg.getRole() == null || msg.getRole().isBlank()) {
+                return req.withMessage(msg.withMessageId(msg.getMessageId()));
+            }
+            return req;
+        }
+        String generatedId = UUID.randomUUID().toString();
+        return req.withMessage(msg.withMessageId(generatedId));
+    }
+
+    private Map<String, String> a2aJsonHeaders(RequestOptions opts, boolean withContentType) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("A2A-Version", A2A_VERSION);
+        headers.put("Accept", MEDIA_TYPE_A2A_JSON);
+        if (withContentType) {
+            headers.put("Content-Type", MEDIA_TYPE_A2A_JSON);
+        }
+        applyBearerAuth(headers, opts);
+        return headers;
+    }
+
+    private Map<String, String> a2aStreamHeaders(RequestOptions opts) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("A2A-Version", A2A_VERSION);
+        headers.put("Content-Type", MEDIA_TYPE_A2A_JSON);
+        headers.put("Accept", MEDIA_TYPE_SSE);
+        applyBearerAuth(headers, opts);
+        return headers;
+    }
+
+    private void applyBearerAuth(Map<String, String> headers, RequestOptions opts) {
+        String token = opts.resolveToken(tokenProvider);
+        if (token != null && !token.isBlank()) {
+            headers.put("Authorization", "Bearer " + token);
+        }
+    }
+
+    private static URI appendPath(URI base, String suffix) {
+        String cleanBase = UrlGuard.stripTrailingSlashes(base.toString());
+        return URI.create(cleanBase + suffix);
+    }
+
+    private static void appendQuery(StringBuilder qs, String key, String value) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        if (qs.length() > 0) {
+            qs.append('&');
+        }
+        qs.append(UrlGuard.encodeQueryParam(key))
+                .append('=')
+                .append(UrlGuard.encodeQueryParam(value));
+    }
+
+    private void sleepPoll(Duration delay) {
+        if (delay == null || delay.isZero() || delay.isNegative()) {
+            return;
+        }
+        try {
+            sleeper.sleep(delay);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CorgiApiException(0, "interrupted", "Polling interrupted", null, false, null, e);
+        }
+    }
+}
