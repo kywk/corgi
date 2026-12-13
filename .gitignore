@@ -1,3 +1,12 @@
 /gateway
+/node
+/connector
+/worker-mcp
+/rudy-sandbox-worker
+/consumer-key-idle-report
+/bin/
 /local/
+/.impeccable/
+ui/.venv/
 __pycache__/
+
