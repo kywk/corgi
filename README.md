@@ -25,13 +25,14 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 | `contracts/`、`integration/` | 對外協定與 OpenAPI 契約測試、跨程序整合測試 |
 | `docs/`、`deploy/` | 設計與操作文件、部署設定與腳本 |
 | `examples/`、`plugins/` | 宿主與 Worker 整合範例、Worker 技能 |
+| `sdks/` | Web 後端三語消費端 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)），含獨立 `admin` 消費端註冊模組 |
 
 [A2A](internal/protocol/a2a/) 與[消費端 MCP](internal/protocol/mcp/) 共用 [Gateway 協議服務](internal/gateway/protocol_service.go)。節點就緒規則見 [node_readiness.go](internal/gateway/node_readiness.go)，領件與指派見 [nodes.go](internal/gateway/nodes.go)。
 
 ## 消費端快速入門
 
 1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Project Key，瀏覽器只連產品後端。
-2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)
+2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)，或直接使用官方三語 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)，設計邊界見 [ADR-0007](docs/adr/0007-web-consumer-sdks.md)）。
 3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在共用 `/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
 ## 啟動獨立服務
@@ -73,6 +74,8 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 執行 `./integration/run.sh workbench` 驗證共用發布流程。Bloodhound、Charlotte 與 LADDI 另依[站點交接清單](docs/guides/product-tenant-acceptance.md)驗證。
 
 Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./integration/rudy.sh all` 重播。 [工作台操作指南](docs/guides/rudy-assistant.md) · [三旅程驗收](integration/rudy.sh)
+
+三語消費端 SDK 可各自獨立驗證：`cd sdks/go && go test -race ./...`、`cd sdks/node && npm run typecheck && npm test`、`cd sdks/java && mvn test`。
 
 ## 同源管理台與節點
 

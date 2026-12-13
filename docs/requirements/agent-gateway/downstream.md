@@ -68,3 +68,5 @@ Accept: application/a2a+json
 ## 可重跑範例
 
 [客服與報告宿主](../../../examples/customer-assistant/README.md)示範產品登入與重連。[三語用戶端](../../../integration/agent-gateway/interop/README.md)分別以 HTTP+JSON、JSON-RPC 與 MCP 驗證固定 echo 契約。參考服務只涵蓋該子集，跨綁定重送、代理串流及完整權限矩陣另依 AT-14、18、27 驗證。
+
+若 Web 後端需要開箱即用的 A2A 1.0 HTTP+JSON 探索、固定 `messageId` 冪等重試、SSE 串流、補件、大檔簽章下載、OAuth 自動續期與獨立的消費端管理面註冊客戶端，可使用官方三語 SDK：[Go](../../../sdks/go/README.md)、[Java](../../../sdks/java/README.md)、[Node.js](../../../sdks/node/README.md)（設計取捨見 [ADR-0007](../../adr/0007-web-consumer-sdks.md)）。

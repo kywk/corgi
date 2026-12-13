@@ -1,6 +1,6 @@
 # 消費端串接指南
 
-先取得[發布資訊](agent-publication.md)，包含完整 Agent Card URL、HTTP+JSON 基底、MCP URL、別名、工具名、輸入輸出 Schema、範例及保存期限。已知網址可直接使用。瀏覽器只連產品後端，AI Agent 使用另一個已登錄的消費端。兩者皆無需安裝 Corgi SDK 或提供內部 Agent、模型及 Project ID。
+先取得[發布資訊](agent-publication.md)，包含完整 Agent Card URL、HTTP+JSON 基底、MCP URL、別名、工具名、輸入輸出 Schema、範例及保存期限。已知網址可直接使用。瀏覽器只連產品後端，AI Agent 使用另一個已登錄的消費端。兩者皆無需安裝 Corgi SDK 或提供內部 Agent、模型及 Project ID；若 Web 後端希望省去重複實作 A2A 1.0 探索、冪等重試、SSE 串流、大檔下載、OAuth 續期與消費端註冊流程，亦可使用官方提供的三語 SDK（[Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md)、[Node.js](../../sdks/node/README.md)，設計取捨見 [ADR-0007](../adr/0007-web-consumer-sdks.md)）。
 
 ## 授權與身分
 

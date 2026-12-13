@@ -9,7 +9,7 @@
 | 排定交付 | [分批計畫](plan.md) · [任務與所有權](tasks.md) · [契約清冊](inventory.md) |
 | 開工及驗收 | [開工說明](kickoff.md) · [派工指令](pm-prompt.md) · [驗收矩陣](acceptance.md) |
 
-以下保留產品要求與放行標準。查現行能力請對照[各批實作與落差](plan.md)及[檢查入口](../../../integration/agent-gateway/README.md)。決策依據見 [協議選擇](../../adr/0001-agent-gateway-interoperability.md)與[可替換性](../../adr/0002-portable-agent-contracts.md)，名詞見[領域用語](../../../GLOSSARY.md)。
+以下保留產品要求與放行標準。查現行能力請對照[各批實作與落差](plan.md)及[檢查入口](../../../integration/agent-gateway/README.md)。決策依據見 [協議選擇](../../adr/0001-agent-gateway-interoperability.md)、[可替換性](../../adr/0002-portable-agent-contracts.md)與[Web 消費端 SDK](../../adr/0007-web-consumer-sdks.md)，名詞見[領域用語](../../../GLOSSARY.md)。
 
 ## 服務邊界
 
