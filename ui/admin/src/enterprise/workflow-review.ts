@@ -1,6 +1,6 @@
 import { AdminError } from '../api';
 import type { AdminRequest, AdminSession } from '../api';
-import { workbenchAction } from '../workbench-auth';
+import { workbenchAction } from '../workbench/workbench-auth';
 import type { WorkflowClient, WorkflowRunView } from './model';
 
 export function reviewBlock(run: WorkflowRunView, now = Date.now()) {

@@ -1,7 +1,7 @@
 import { AdminError, describeAdminError, json } from '../api';
 import type { AdminActor, AdminRequest, AdminScope } from '../api';
-import type { ResourceKind } from '../agent-resources-api';
-import type { AgentResourceDelivery, AgentResourceEntryMetadata } from '../agent-resource-metadata';
+import type { ResourceKind } from '../agent-resources/agent-resources-api';
+import type { AgentResourceDelivery, AgentResourceEntryMetadata } from '../agent-resources/agent-resource-metadata';
 import type { ProjectOption } from '../enterprise/model';
 
 export type PolicyState = 'blocked' | 'optional' | 'default_on' | 'required';

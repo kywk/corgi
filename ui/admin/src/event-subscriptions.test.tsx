@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { adminResources } from './api';
 import { EventSubscriptionsPage } from './event-subscriptions';
-import { canManageEventSubscriptions } from './workbench-access';
+import { canManageEventSubscriptions } from './workbench/workbench-access';
 
 test('訂閱表單提供凍結目錄的所有事件類型與投遞深連結', () => {
   const fixture = JSON.parse(readFileSync('../../contracts/fixtures/consumer-governance/events.json', 'utf8'));

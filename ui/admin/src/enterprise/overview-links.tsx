@@ -1,5 +1,5 @@
 import { PageHeader } from '@agent-gateway/ui';
-import { DetailHeader } from '../workbench-shell';
+import { DetailHeader } from '../workbench/workbench-shell';
 
 export function agentFilter(query: URLSearchParams) {
   return query.get('agent_id') ?? (query.get('unassigned') === '1' ? '' : undefined);

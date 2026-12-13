@@ -8,9 +8,9 @@ import { AdminError, adminResources } from '../api';
 import type { AdminConnection, AdminRequest, AdminScope, AdminSession, CompanyAgent, CompanyAgentSettings, GatewayTask, Workspace, WorkspaceAgentAssignment } from '../api';
 import { isIdentifier } from '../components';
 import { createRudyFixture } from './rudy-fixture';
-import { WorkbenchConsole } from '../workbench-console';
-import { anyWorkbenchAction, isSuperadmin, sessionKey, workbenchAction } from '../workbench-auth';
-import type { WorkbenchAssignment, WorkbenchRole, WorkbenchWorkspace } from '../workbench-auth';
+import { WorkbenchConsole } from '../workbench/workbench-console';
+import { anyWorkbenchAction, isSuperadmin, sessionKey, workbenchAction } from '../workbench/workbench-auth';
+import type { WorkbenchAssignment, WorkbenchRole, WorkbenchWorkspace } from '../workbench/workbench-auth';
 import type {
   AgentLifecycleFixture, AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft,
   ReleaseInboxDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget,

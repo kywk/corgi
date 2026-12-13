@@ -4,13 +4,13 @@ import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge, TaskStat
 import { AdminError } from '../api';
 import type { AdminScope, AdminSession, GatewayTask } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
-import { DetailHeader } from '../workbench-shell';
+import { DetailHeader } from '../workbench/workbench-shell';
 import { taskReasons, taskStatusLabels } from '../operations';
-import { AttemptWorker } from '../outbound-sessions-view';
+import { AttemptWorker } from '../outbound-sessions/outbound-sessions-view';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
-import { isRudyModelReason, RudyEntry, useRudyPageContext } from '../rudy-context';
-import { workbenchAction } from '../workbench-auth';
+import { isRudyModelReason, RudyEntry, useRudyPageContext } from '../rudy/rudy-context';
+import { workbenchAction } from '../workbench/workbench-auth';
 import { lifecycleFieldLabels } from './agent-lifecycle';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, TaskDiagnostics, TaskReadiness } from './model';
 import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
@@ -18,7 +18,7 @@ import { useAccessRecovery } from './scoped-client';
 import { PolicyLoadReceipt, PolicyStepEvidence } from '../agent-resource-policy/runtime';
 import { ResourceEntry, TaskAgentConfigurationPage } from './task-agent-configuration';
 import { count, money } from './costs';
-import type { AuditExportFilters } from '../workbench-api';
+import type { AuditExportFilters } from '../workbench/workbench-api';
 
 const pageSize = 50;
 const pollMs = 3000;

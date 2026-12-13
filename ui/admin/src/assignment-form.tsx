@@ -1,16 +1,16 @@
 import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Field } from '@agent-gateway/ui';
-import { delegatedResources, delegationKeys, delegationLabels, emptyAssignmentResources, noResourceDelegation } from './agent-resource-config';
-import type { AgentResourceRef } from './agent-resource-config';
-import { ResourceDisclosure } from './agent-resource-controls';
-import { WorkspaceResourceFields } from './agent-resource-fields';
-import { WorkspaceResourcePreview } from './agent-resource-preview';
-import type { ResourcePreviewTarget } from './agent-resource-reads';
+import { delegatedResources, delegationKeys, delegationLabels, emptyAssignmentResources, noResourceDelegation } from './agent-resources/agent-resource-config';
+import type { AgentResourceRef } from './agent-resources/agent-resource-config';
+import { ResourceDisclosure } from './agent-resources/agent-resource-controls';
+import { WorkspaceResourceFields } from './agent-resources/agent-resource-fields';
+import { WorkspaceResourcePreview } from './agent-resources/agent-resource-preview';
+import type { ResourcePreviewTarget } from './agent-resources/agent-resource-reads';
 import type { AdminRequest, AgentCustomization, CompanyAgent, WorkspaceAssignmentSettings } from './api';
 import { AdminForm, field, identifier, IdentifierList, TextAreaField, TextField } from './components';
-import { assignmentPlatformCaseRefs, PlatformCaseMountLinks, platformCaseProblem } from './platform-case-links';
-import { platformCaseLocation } from './platform-case-problems';
+import { assignmentPlatformCaseRefs, PlatformCaseMountLinks, platformCaseProblem } from './agent-resources/platform-case-links';
+import { platformCaseLocation } from './agent-resources/platform-case-problems';
 
 const inheritedCustomization: AgentCustomization = { domain_instructions: '', skills: null };
 const noSkills: string[] = [];

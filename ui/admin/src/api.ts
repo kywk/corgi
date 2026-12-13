@@ -1,9 +1,9 @@
 import type { AgentTaskStatus } from '@agent-gateway/ui';
-import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
-import type { WorkbenchAssignment, WorkbenchWorkspace } from './workbench-auth';
-import type { AttemptTrace, WorkerPool } from './outbound-sessions';
+import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resources/agent-resource-config';
+import type { WorkbenchAssignment, WorkbenchWorkspace } from './workbench/workbench-auth';
+import type { AttemptTrace, WorkerPool } from './outbound-sessions/outbound-sessions';
 import type { GovernanceSettings } from './governance-settings';
-import { platformCaseMessages } from './platform-case-problems';
+import { platformCaseMessages } from './agent-resources/platform-case-problems';
 
 export interface Policy {
   capabilities: string[];
@@ -254,7 +254,7 @@ interface AdminErrorDetails {
   field?: string;
   limit_bytes?: number;
   actual_bytes?: number;
-  platform_case?: import('./platform-case-problems').PlatformCaseMountLocation;
+  platform_case?: import('./agent-resources/platform-case-problems').PlatformCaseMountLocation;
 }
 
 export class AdminError extends Error {

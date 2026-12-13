@@ -1,6 +1,6 @@
 import type { AdminRequest, AdminScope, AdminSession } from '../api';
 import { adminHref, projectHref, scopedHref } from '../routes';
-import { isSuperadmin, workbenchAction } from '../workbench-auth';
+import { isSuperadmin, workbenchAction } from '../workbench/workbench-auth';
 import type { OverviewWindow } from './overview-model';
 
 export const sourceLabels = {

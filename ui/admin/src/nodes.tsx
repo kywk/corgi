@@ -1,9 +1,9 @@
 import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
-import type { NodeAgentResourceCapabilities } from './agent-resource-metadata';
+import type { NodeAgentResourceCapabilities } from './agent-resources/agent-resource-metadata';
 import type { AdminClient, AdminRequest, AdminScope, GatewayNode, NodeProjectScope, NodeSettings } from './api';
-import { ConnectionSummary, WorkerPools } from './outbound-sessions-view';
+import { ConnectionSummary, WorkerPools } from './outbound-sessions/outbound-sessions-view';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, isIdentifier, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
 const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> = {

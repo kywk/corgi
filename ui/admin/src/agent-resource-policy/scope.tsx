@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Button, DataTable, Field } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField } from '../components';
 import type { useAdminRead } from '../components';
-import type { ResourceOption } from '../agent-resource-reads';
+import type { ResourceOption } from '../agent-resources/agent-resource-reads';
 import type { ProjectOption } from '../enterprise/model';
 import { agentResourcesHref } from '../routes';
 import { policyProject, policyProjectKey, policyProjectLabels } from './api';

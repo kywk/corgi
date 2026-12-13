@@ -4,7 +4,7 @@ import { AdminError } from '../api';
 import type { AdminRequest, AdminScope, AdminSession } from '../api';
 import { DateTime, Panel, ReadFeedback } from '../components';
 import { taskReasons } from '../operations';
-import { RudyEntry, rudyScopeAllowed } from '../rudy-context';
+import { RudyEntry, rudyScopeAllowed } from '../rudy/rudy-context';
 import { inboxRows, itemHref, readInbox, sourceLabels } from './overview-client';
 import type { InboxItem, Kind } from './overview-client';
 import { useLive } from './overview-live';

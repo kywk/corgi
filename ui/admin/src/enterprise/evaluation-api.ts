@@ -1,6 +1,6 @@
 import { json } from '../api';
 import type { AdminRequest } from '../api';
-import type { PublicationTarget } from '../workbench-api';
+import type { PublicationTarget } from '../workbench/workbench-api';
 
 export interface EvaluationScope {
   project_id: string;

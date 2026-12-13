@@ -3,10 +3,10 @@ import { Button, DataTable, EmptyState, Notice } from '@agent-gateway/ui';
 import type { AdminRequest } from './api';
 import { DateTime, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { adminHref } from './routes';
-import { auditExportAPI } from './workbench-api';
-import type { AuditExportFilters } from './workbench-api';
-import type { WorkbenchScope } from './workbench-auth';
-import { DetailHeader } from './workbench-shell';
+import { auditExportAPI } from './workbench/workbench-api';
+import type { AuditExportFilters } from './workbench/workbench-api';
+import type { WorkbenchScope } from './workbench/workbench-auth';
+import { DetailHeader } from './workbench/workbench-shell';
 
 export function AuditExportStart({ request, scope, filters, keyword }: {
   request: AdminRequest; scope: WorkbenchScope; filters: AuditExportFilters; keyword?: string;

@@ -1,13 +1,13 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
-import { delegationKeys, delegationLabels } from '../agent-resource-config';
-import { ReferenceValues, ResourceDisclosure } from '../agent-resource-controls';
-import { WorkspaceResourcePreview } from '../agent-resource-preview';
+import { delegationKeys, delegationLabels } from '../agent-resources/agent-resource-config';
+import { ReferenceValues, ResourceDisclosure } from '../agent-resources/agent-resource-controls';
+import { WorkspaceResourcePreview } from '../agent-resources/agent-resource-preview';
 import type { AdminRequest, CompanyAgent, WorkspaceAgentAssignment } from '../api';
 import { AgentSkillList, CompanyAgentRuntimeSettings, CompanyAgentStatus } from '../company-agents';
 import { Panel } from '../components';
 import { NavIcon } from '../brand';
-import { DetailHeader } from '../workbench-shell';
+import { DetailHeader } from '../workbench/workbench-shell';
 import { SectionNav } from '../section-nav';
 
 interface InspectorProps {

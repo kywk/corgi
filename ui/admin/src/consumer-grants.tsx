@@ -3,7 +3,7 @@ import { Button, Field, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, json, type AdminRequest, type AdminScope, type KeyEntry } from './api';
 import { AdminForm, field, identifier, idHint, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { useUnsavedChanges } from './unsaved-changes';
-import type { PublicationTarget } from './workbench-api';
+import type { PublicationTarget } from './workbench/workbench-api';
 import './consumer-grants.css';
 
 const actions = {

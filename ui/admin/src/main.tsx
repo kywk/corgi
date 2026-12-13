@@ -6,7 +6,7 @@ import type { AdminSession } from './api';
 import { LoginForm, LoginScreen } from './admin-login';
 import { useAdminRead } from './components';
 import { clearAgentWorkbench } from './enterprise/agent-workbench';
-import { WorkbenchConsole } from './workbench-console';
+import { WorkbenchConsole } from './workbench/workbench-console';
 import '@agent-gateway/ui/styles.css';
 import './styles.css';
 

@@ -5,10 +5,10 @@ import type {
 } from '../api';
 import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
-import type { AgentResourceManifestMetadata } from '../agent-resource-metadata';
-import type { AttemptTrace } from '../outbound-sessions';
+import type { AgentResourceManifestMetadata } from '../agent-resources/agent-resource-metadata';
+import type { AttemptTrace } from '../outbound-sessions/outbound-sessions';
 import type { PolicyDelivery } from '../agent-resource-policy/api';
-import type { PublicationCheck } from '../workbench-api';
+import type { PublicationCheck } from '../workbench/workbench-api';
 
 export type ProjectOption = Pick<Project, 'id' | 'workspace_id' | 'name'>;
 export type ScopeWorkspace = Pick<Workspace, 'id' | 'name'>;

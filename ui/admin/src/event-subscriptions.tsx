@@ -4,7 +4,7 @@ import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge }
 import type { AdminClient, EventDelivery } from './api';
 import { DateTime, OneTimeToken, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { adminHref } from './routes';
-import { DetailHeader } from './workbench-shell';
+import { DetailHeader } from './workbench/workbench-shell';
 import './event-subscriptions.css';
 
 const eventTypes = [

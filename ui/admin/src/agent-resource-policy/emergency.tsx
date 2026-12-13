@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import { Button, DataTable, Field, StatusBadge } from '@agent-gateway/ui';
-import { useResourceOperationKey } from '../agent-resource-editor';
+import { useResourceOperationKey } from '../agent-resources/agent-resource-editor';
 import { DateTime, field, idHint, identifier, isIdentifier, TextField, useAdminAction, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
 import { policyProject, policyProjectKey, policyProjectLabels } from './api';

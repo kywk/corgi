@@ -1,5 +1,5 @@
 import { DataTable, StatusBadge } from '@agent-gateway/ui';
-import { resourceKindLabel } from '../agent-resources-api';
+import { resourceKindLabel } from '../agent-resources/agent-resources-api';
 import { NavIcon } from '../brand';
 import { DateTime, Panel } from '../components';
 import type { PolicyDelivery, PolicyLayer, PolicySnapshot } from './api';

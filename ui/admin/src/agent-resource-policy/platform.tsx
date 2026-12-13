@@ -1,12 +1,12 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Button, Notice, StatusBadge } from '@agent-gateway/ui';
-import { readResourceVersions } from '../agent-resource-reads';
-import type { AgentResource } from '../agent-resources-api';
+import { readResourceVersions } from '../agent-resources/agent-resource-reads';
+import type { AgentResource } from '../agent-resources/agent-resources-api';
 import type { AdminActor, AdminRequest } from '../api';
 import { field, idHint, identifier, isIdentifier, Panel, TextField, useAdminAction, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
-import { useResourceOperationKey } from '../agent-resource-editor';
+import { useResourceOperationKey } from '../agent-resources/agent-resource-editor';
 import { policyNeedsReload, policyProjectLabels, readPolicyProjects, resourcePolicyAPI } from './api';
 import type { EmergencyDisable, PolicyDraft, PolicyRules, PublishedPolicy, ResourcePolicyAPI } from './api';
 import { PolicyFailure, PolicyReadFeedback, RuleSummary } from './presentation';

@@ -47,7 +47,7 @@ inbound MCP Manager 使用 `corgi/models/chat`。outbound Provider 透過既有 
 ## 私人對話接線
 
 - 工作台送出 Workspace 或 Project 的第一則問題前會在該範圍建立私人對話。有可查證的頁面引用時會一併連結工作證據。重開私人歷程選取對話後，可沿用同一 ID 繼續提問。全平台客服沿用全平台工作紀錄。 [私人歷程契約](rudy-history-v1.md)
-- `rudy-chat-api.ts` 匯出 `RudyChatRequest`、`RudyChatTurn` 和 `rudyChatAPI`。`RudyChatPanel` 接受選定的 `conversationId`。前端以 Workspace／Project 與會話 ID 重建元件，回應帶 `conversation_id` 及穩定的 `work_id`。 [客服面板](../ui/admin/src/rudy-chat.tsx)
+- `rudy-chat-api.ts` 匯出 `RudyChatRequest`、`RudyChatTurn` 和 `rudyChatAPI`。`RudyChatPanel` 接受選定的 `conversationId`。前端以 Workspace／Project 與會話 ID 重建元件，回應帶 `conversation_id` 及穩定的 `work_id`。 [客服面板](../ui/admin/src/rudy/rudy-chat.tsx)
 - Gateway 在預留額度前驗證對話擁有權與完整範圍，在結算交易中附加實際問答或固定導引。
 - 對話刪除交易呼叫 `deleteRudyChatContent(scope Scope, conversationID string) error` 清除該使用者的重播密文。`gateway_rudy_chat_turns` 保存收據和冪等紀錄，`gateway_audit` 保存客服派送、完成及具名設定事件。問答文字存放於私人資料。原本已刪除的工作會回 `404`，晚到結果仍可結算正式收據及稽核。
 

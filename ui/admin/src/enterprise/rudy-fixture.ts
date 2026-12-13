@@ -1,8 +1,8 @@
 import { AdminError } from '../api';
 import type { AdminScope, AdminSession } from '../api';
-import type { RudyChatRequest, RudyChatState, RudyChatTurn } from '../rudy-chat-api';
-import { rudyScopeAllowed } from '../rudy-context';
-import type { RudyConversationDetail, RudyEvidenceRef } from '../rudy-history-api';
+import type { RudyChatRequest, RudyChatState, RudyChatTurn } from '../rudy/rudy-chat-api';
+import { rudyScopeAllowed } from '../rudy/rudy-context';
+import type { RudyConversationDetail, RudyEvidenceRef } from '../rudy/rudy-history-api';
 
 function guide(question: string, page?: string) {
   if (/模型|provider|gateway/i.test(question)) return '先確認 Provider 已啟用並授權給目前的 Workspace，再到 Project 的「政策與設定」核對允許使用的模型。';

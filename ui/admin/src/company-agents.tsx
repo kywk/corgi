@@ -1,12 +1,12 @@
-import { RemoteCatalogPanel, RemoteDetail } from './remote-agent';
+import { RemoteCatalogPanel, RemoteDetail } from './remote-agent/remote-agent';
 import { ListSearch } from './list-search';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
 import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
-import { configValueJSON, emptyCatalogResources } from './agent-resource-config';
-import { ResourceDisclosure } from './agent-resource-controls';
-import { CatalogResourceFields, CatalogResourceValues } from './agent-resource-fields';
+import { configValueJSON, emptyCatalogResources } from './agent-resources/agent-resource-config';
+import { ResourceDisclosure } from './agent-resources/agent-resource-controls';
+import { CatalogResourceFields, CatalogResourceValues } from './agent-resources/agent-resource-fields';
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
 import { AdminError } from './api';
 import type { AdminClient, AdminRequest, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';

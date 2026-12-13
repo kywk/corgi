@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminActor, AdminRequest, AdminScope } from '../api';
-import { agentResourcesAPI, resourceKindLabel } from '../agent-resources-api';
+import { agentResourcesAPI, resourceKindLabel } from '../agent-resources/agent-resources-api';
 import { field, idHint, identifier, isIdentifier, Panel, TextField, useAdminAction, useAdminRead } from '../components';
 import { useScopedClient } from '../enterprise/scoped-client';
 import { agentResourcesHref, useRoute } from '../routes';

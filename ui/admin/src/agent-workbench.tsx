@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { DetailHeader } from './workbench-shell';
+import { DetailHeader } from './workbench/workbench-shell';
 import { StatusBadge } from '@agent-gateway/ui';
 import type { AdminScope, CompanyAgent } from './api';
 import { adminHref, agentSelectionHref } from './routes';

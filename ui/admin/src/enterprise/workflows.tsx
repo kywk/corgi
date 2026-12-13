@@ -3,7 +3,7 @@ import { Button, DataTable, EmptyState, PageHeader, StatusBadge, TaskStatusBadge
 import type { BadgeTone } from '@agent-gateway/ui';
 import { AdminError, type AdminScope } from '../api';
 import { DateTime, field, identifier, isIdentifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from '../components';
-import { DetailHeader } from '../workbench-shell';
+import { DetailHeader } from '../workbench/workbench-shell';
 import { adminHref, scopeQuery } from '../routes';
 import type { WorkflowClient, WorkflowRunView } from './model';
 import { reviewBlock, reviewFailure } from './workflow-review';

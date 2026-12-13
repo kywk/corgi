@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
-import { DetailHeader } from '../workbench-shell';
+import { DetailHeader } from '../workbench/workbench-shell';
 import { AdminError } from '../api';
 import { AdminForm, DateTime, Panel, ReadFeedback, TextAreaField, TextField, useAdminAction, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref } from '../routes';
@@ -8,8 +8,8 @@ import type { AdminSession } from '../api';
 import type { EvaluationAPI, EvaluationCase, EvaluationQuote, EvaluationScope, EvaluationSuite, ScopedEvaluationAPI } from './evaluation-api';
 import { EvaluationHistory, EvaluationCosts, evaluationVersionLabel } from './evaluation-results';
 import type { Governance, ReleaseTarget } from './model';
-import type { PublicationSettings } from '../workbench-api';
-import { workbenchAction } from '../workbench-auth';
+import type { PublicationSettings } from '../workbench/workbench-api';
+import { workbenchAction } from '../workbench/workbench-auth';
 import './agent-evaluation.css';
 
 const canRead = (session: AdminSession) => session.actor.kind === 'human' &&

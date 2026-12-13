@@ -7,8 +7,8 @@ import { field, identifier, Panel, ReadFeedback, TextField, useAdminRead } from 
 import { taskStatusLabels } from '../operations';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
-import { hasScopedAction } from '../workbench-access';
-import { sessionKey, workbenchAction } from '../workbench-auth';
+import { hasScopedAction } from '../workbench/workbench-access';
+import { sessionKey, workbenchAction } from '../workbench/workbench-auth';
 import { atBasisLabels, BudgetAlerts, count as ledgerCount, money, queryDate, sourceLabels } from './costs';
 import type { EnterpriseResources } from './model';
 import { agentFilter, agentFilterQuery, overviewReturn, utcBoundary } from './overview-links';

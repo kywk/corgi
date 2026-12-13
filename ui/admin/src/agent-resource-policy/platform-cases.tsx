@@ -1,7 +1,7 @@
 import { Button, Field } from '@agent-gateway/ui';
 import { idHint, identifier, isIdentifier, TextAreaField, TextField } from '../components';
-import type { ResourceKind } from '../agent-resources-api';
-import { configValueJSON } from '../agent-resource-config';
+import type { ResourceKind } from '../agent-resources/agent-resources-api';
+import { configValueJSON } from '../agent-resources/agent-resource-config';
 import type { PlatformAcceptanceCase, PolicyRule, PolicyRules } from './api';
 
 const maxCases = 10;

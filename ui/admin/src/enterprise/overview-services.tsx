@@ -3,10 +3,10 @@ import { StatusBadge } from '@agent-gateway/ui';
 import type { AdminRequest, AdminScope, AdminSession } from '../api';
 import { DateTime, ReadFeedback } from '../components';
 import { adminHref, scopedHref } from '../routes';
-import { rudyChatAPI } from '../rudy-chat-api';
-import type { RudyChatSettings } from '../rudy-chat-api';
-import { providerAPI } from '../workbench-api';
-import { workbenchAction } from '../workbench-auth';
+import { rudyChatAPI } from '../rudy/rudy-chat-api';
+import type { RudyChatSettings } from '../rudy/rudy-chat-api';
+import { providerAPI } from '../workbench/workbench-api';
+import { workbenchAction } from '../workbench/workbench-auth';
 import { useLive } from './overview-live';
 
 function Freshness({ resource }: { resource: ReturnType<typeof useLive> }) {
