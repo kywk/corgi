@@ -4,7 +4,8 @@
 
 ## 共通規則
 
-- 範圍為 Workspace ⊃ Project，Key 掛在 Project 之下；路徑為 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}/…`，下文省略前綴。
+- Workspace ⊃ Project。以下以 W 表示 `/workspaces/{workspace_id}`，使用正式 Project ID 指定授權。
+
 - 管理路徑皆以 `/v1/admin` 開頭，沿用既有錯誤形狀、作用域判定（角色不足回 403，超出範圍回 404）與稽核欄位。
 - 時間一律 UTC RFC 3339。天數設定為正整數。
 - 簽發的原始憑證僅供認證、核發與輪替時一次性回傳，以及外洩通報的當次比對。事件訂閱的簽章金鑰僅在建立或輪替時一次性回傳。稽核、事件與日誌均排除這些原值。
@@ -17,45 +18,13 @@
 | audit | 無（讀取複核紀錄沿用 `audit.read`） |
 | 其他角色 | 無；`key.leak.report` 可用 assignment 的 `permissions` 個別授予資安人員 |
 
-平台管理者（v1 `platform_admin`）擁有全部新增動作。
-
-CG01 凍結更正了憑證傳輸的共通敘述，使其與核發、輪替、外洩通報及訂閱的必要欄位一致。正式形狀與可攜的驗證規則見 [HTTP v1](../../../contracts/http-v1.md#消費端治理的身分與錯誤)及[消費端事件 v1](../../../contracts/consumer-events-v1.md)。
-
 ## 資料
 
-下表列出治理相關資料。消費端、任務與流程的主體關聯見[資料庫版本](../../../db/README.md)。
-
-| 批次 | 內容 |
-| --- | --- |
-| G1 | `gateway_keys`：`lineage_id`、`supersedes_key_id`、`revoke_after`（輪替重疊期結束時間）。`gateway_tasks` 與外部資源租約：`key_lineage_id`。 |
-| G2 | `gateway_keys`：`environment`（`prod`／`non_prod`）、`owner_actor_id`、`owning_team`、`description`、`suspended_at`、`suspended_reason`、`handover_state`、`handover_due_at`。`gateway_projects`：`status`（`active`／`suspended`／`archived`）、`status_reason`、`status_changed_at`。表 `gateway_key_requests`、`gateway_governance_settings`、`gateway_event_outbox`、`gateway_event_subscriptions`、`gateway_event_deliveries`、`gateway_key_reviews`（譜系、到期時間、確認者、確認時間、結果）。 |
-| G3 | `gateway_keys`：`rate_limit_rps`、`max_concurrency`。成本帳本與任務費用：`key_id`、`key_lineage_id`。表 `gateway_key_cost_alerts`（譜系、幣別、週期、`warning_micros`、本週期已發送狀態）。 |
+`gateway_key_lineages` 儲存 Workspace 層級的治理資料，`gateway_keys` 儲存憑證版本與輪替關係，`gateway_consumers` 依專案保留授權與任務歸屬。見[資料模型](../project-availability/data-model.md)及[資料庫版本](../../../db/README.md)。
 
 ## Key 物件
 
-v1 Key 新增欄位，皆出現在列表與單筆回應：
-
-```json
-{
-  "id": "key-…",
-  "lineage_id": "key-…",
-  "supersedes_key_id": "key-…",
-  "status": "active",
-  "environment": "prod",
-  "owner_actor_id": "ldap:…",
-  "owning_team": "payments",
-  "description": "報表服務呼叫摘要 Agent",
-  "revoke_after": "2027-01-01T00:00:00Z",
-  "suspended_reason": null,
-  "handover_state": "none",
-  "rate_limit_rps": 0,
-  "max_concurrency": 0
-}
-```
-
-- `status`：`active`、`suspended`、`expired`、`revoked`，依欄位推導。判斷順序：撤銷、過期、暫停、有效。
-- `handover_state`：`none`、`pending`、`suspended_pending`。
-- `rate_limit_rps`、`max_concurrency`：`0` 表示不限。
+完整欄位見 [HTTP v1](../../../contracts/http-v1.md#workspace-api-key-欄位與輪替) 與 [OpenAPI](../../../contracts/openapi-v1.json) 的 WorkspaceKey。Key 管理須涵蓋 Workspace 與全部相關專案。僅具 `settings.read` 的清單回傳 WorkspaceKeySummary，沒有真實 ID、譜系或憑證。寫入帶目前 `revision`，過期回 409，重讀差異後再決定。
 
 ## 認證行為
 
@@ -64,60 +33,35 @@ v1 Key 新增欄位，皆出現在列表與單筆回應：
 | Key 撤銷、過期或不存在 | 401 `unauthenticated`（不變） |
 | Key 暫停 | 401 `credential_suspended` |
 | Project `suspended`，建立任務或租約 | 403 `project_suspended`；讀取既有任務照常 |
-| Project `archived` | 所有 Key 已撤銷，回 401 `unauthenticated` |
+| Project `archived` | 有效 Key 存取此專案回 404 `project_inaccessible`，其他專案授權不變 |
 | 超過 Key 每秒請求數 | 429 `rate_limited`，`Retry-After` 為整數秒 |
 
 ## 可見範圍（CG-01）
 
-任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。Project Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。
+任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。Workspace API Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。
 
 Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原範圍。A2A 跨綁定重送使用相同別名、主體、訊息識別與內容，先驗權再去重。詳見[消費端授權](../../../contracts/agent-consumers.md)與[A2A 與 MCP](../../../contracts/a2a.md)。
 ## 輪替與期限（CG-03–CG-05）
 
-`POST /projects/{project_id}/keys/{key_id}/rotate` 新增選用的 `overlap_days`（預設與上限取自治理設定，預設 14 天、上限 90 天）。
-
-- 新 Key 繼承 `lineage_id`、範圍、環境、負責人、所屬團隊、說明與流量設定；`supersedes_key_id` 指向舊 Key。
-- 舊 Key 設 `revoke_after = now + overlap_days`。背景工作到期時撤銷舊 Key，原因碼 `rotation_completed`，發出 `key.rotation_completed`。
-- 對已有後繼者的舊 Key 再輪替回 409 `invalid_state`，避免譜系分岔。
-
-過期、暫停讓執行中任務照常完成；撤銷（手動、輪替完成、外洩、封存、交接逾期）在背景工作中取消執行中任務，原因碼 `policy_revoked`。G1 以契約測試鎖定此語意，不改變現行程式行為。
+`POST W/api-keys/{lineage}/rotate` 送 `revision` 與選填 `overlapDays`（預設 14 天、上限預設 90 天）。新舊版本共用授權譜系。前一版本到達 `revokeAfter` 即失效，輪替完成會送出 `key.rotation_completed`。過期、暫停及撤銷阻擋所有新請求，已受理的工作繼續執行。
 
 ## 中繼資料與核發（CG-06、CG-09、CG-10）
 
-`POST /projects/{project_id}/keys` 新增 `environment`、`owner_actor_id`、`owning_team`、`description`。
-
-- `environment:"prod"` 回 403 `approval_required`，須改用申請單。
-- `environment:"non_prod"` 的 `expires_at` 不得超過 30 天，省略時為 30 天。
-- `name`、`environment`、`owner_actor_id`、`owning_team` 必填，缺少任一回 400 `invalid_request`。
-
-| 方法與路徑 | Body | 回應 | 權限 |
-| --- | --- | --- | --- |
-| PATCH `/projects/{project_id}/keys/{key_id}` | 選用 `owner_actor_id`、`owning_team`、`description`、`rate_limit_rps`、`max_concurrency` | 200 Key | `key.issue` |
-| POST `/projects/{project_id}/key-requests` | `name`、`workspace_ids`、`owner_actor_id`、`owning_team`、`description`、選用 `expires_at`、`replaces_lineage_id` | 201 KeyRequest | `key.issue` |
-| GET `/key-requests` | 選用 `project_id`、`workspace_id`、`status` | 200 `{"requests":[KeyRequest]}` | `key.issue` 或 `key.approve` |
-| POST `/projects/{project_id}/key-requests/{request_id}/approve` | 選用 `note` | 200 KeyRequest | `key.approve`，且不是申請人 |
-| POST `/projects/{project_id}/key-requests/{request_id}/reject` | `reason` | 200 KeyRequest | `key.approve`，且不是申請人 |
-| POST `/projects/{project_id}/key-requests/{request_id}/issue` | | 201 `{"key":Key,"token":"…"}` | 僅申請人 |
-
-- KeyRequest：`{id,project_id,workspace_ids,name,environment:"prod",owner_actor_id,owning_team,description,expires_at,replaces_lineage_id,status,requested_by,decided_by,decided_at,reason,request_expires_at,key_id}`。`expires_at` 是將核發 Key 的期限，`request_expires_at` 是申請單本身的失效時間。
-- `status`：`pending`、`approved`、`rejected`、`expired`、`issued`。
-- `pending` 7 天未處理轉為 `expired`；`approved` 7 天未領取也轉為 `expired`。
-- 申請人自己核准或駁回回 403 `self_approval_forbidden`。非申請人領取回 404；重複領取回 409 `invalid_state`。
-- `replaces_lineage_id` 用於擴大範圍或由測試改為正式：新 Key 開新譜系，舊譜系照常存在，直到管理者撤銷。
-- 同範圍輪替仍用 `rotate`，不需申請單。
+- 非正式環境以 `POST W/api-keys` 核發。帶 `revision,name,environment,owner,owningTeam,grants`。以 `PATCH W/api-keys/{lineage}` 更新，省略 grants 保留現況，提供則整份替換。
+- 正式環境以 `POST W/key-requests` 申請，第二人核准後，原申請人以 `POST W/key-requests/{request_id}/issue` 領取。申請與核准後的領取期限各為 7 天。自審 403、非申請人領取 404、重複領取 409。正式環境擴權須重新申請，詳見[操作指南](../../guides/consumer-key-governance.md)。
 
 ## 暫停、Project 狀態與離職（CG-07、CG-08、CG-11）
 
 | 方法與路徑 | Body | 回應 | 權限 |
 | --- | --- | --- | --- |
-| POST `/projects/{project_id}/keys/{key_id}/suspend` | `reason` | 200 Key | `key.suspend` |
-| POST `/projects/{project_id}/keys/{key_id}/resume` | `reason` | 200 Key | `key.suspend` |
-| POST `/projects/{project_id}/keys/{key_id}/claim` | `owning_team`（選用，預設不變） | 200 Key，負責人改為呼叫者 | `key.issue` 且涵蓋該 Key 範圍 |
-| PUT `/projects/{project_id}/status` | `status`、`reason` | 200 Project | 平台管理者 |
-| POST `/actors/{actor_id}/offboard` | `reason` | 200 `{"revoked_sessions":n,"revoked_assignments":n,"handover_keys":n}` | 平台管理者 |
+| POST `W/api-keys/{lineage}/suspend` 或 `resume` | `revision`、`reason` | 200 Key | `key.suspend` |
+| POST `W/api-keys/{lineage}/claim` | `revision`、選填 `owningTeam` | 200 Key，負責人改為呼叫者，不核發 token | `key.issue` |
+| PUT `W/projects/{project_id}/availability` | `enabled`、`revision` | 200 開關狀態 | `project.write` |
+| PUT `W/projects/{project_id}/status` | `status:archived`、`reason` | 200 Project | `project.write` |
+| POST `/actors/{actor_id}/offboard` | `reason` | 200 撤銷會話、指派及交接筆數 | superadmin |
 
 - 恢復只適用於暫停中的 Key；因交接逾期而暫停的 Key 須先接手才能恢復。
-- Project 狀態轉換：`active ↔ suspended`、`active|suspended → archived`。`archived` 不可回復，同時撤銷全部 Key（原因碼 `project_archived`）。
+- Project 狀態轉換：`active ↔ suspended`、`active|suspended → archived`。`archived` 不可回復，只移除此專案的授權。
 - `offboard` 依序撤銷會話、撤銷該操作者全部角色指派、把 `owner_actor_id` 為該操作者的有效 Key 設為 `handover_state:pending`、`handover_due_at = now + 14 天`，並發出 `key.handover_pending`。重送結果相同。
 - 交接逾期：暫停 Key（原因 `handover_overdue`），`handover_state:suspended_pending`；再 30 天撤銷（原因 `handover_abandoned`）。
 
@@ -125,8 +69,8 @@ Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原�
 
 | 方法與路徑 | Body | 回應 | 權限 |
 | --- | --- | --- | --- |
-| GET `/key-reviews` | 選用 `project_id`、`workspace_id`、`status`（`due`、`overdue`、`done`） | 200 `{"reviews":[KeyReview]}` | `key.review` 或 `audit.read` |
-| POST `/projects/{project_id}/key-reviews/{review_id}/attest` | `outcome`（`keep`、`revoke`）、`note` | 200 KeyReview | `key.review`，所屬範圍 |
+| GET `/key-reviews` | 選用 `workspace_id`、`status`（`due`、`overdue`、`done`） | 200 `{"reviews":[KeyReview]}` | `key.review` 或 `audit.read` |
+| POST `W/key-reviews/{review_id}/attest` | `revision`、`outcome`（`keep`、`revoke`）、`note` | 200 KeyReview | `key.review`，所屬範圍 |
 
 - 每個有效譜系一筆待複核項目，週期依環境（設定值，預設 `prod` 90 天、`non_prod` 180 天，未指定環境視為 `prod`）。到期前 14 天發出 `review.due`。
 - `outcome:revoke` 撤銷該譜系所有有效 Key，原因碼 `review_revoked`。
@@ -138,17 +82,17 @@ Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原�
 
 | 方法與路徑 | Body | 回應 | 權限 |
 | --- | --- | --- | --- |
-| POST `/security/leaked-tokens` | `{"token":"…","source":"…"}` | 200 `{"matched":true,"key_id":"…","project_id":"…"}` 或 `{"matched":false}` | `key.leak.report` |
+| POST `/security/leaked-tokens` | `{"token":"…","source":"…"}` | 200 `{"matched":true,"keyId":"…","lineageId":"…"}` 或 `{"matched":false}` | `key.leak.report` |
 
-- 也接受節點 token 前綴的格式，但本規格只處理 Project Key；其他前綴回 `matched:false`。
+- 也接受節點 token 前綴的格式，但本規格只處理 Workspace API Key；其他前綴回 `matched:false`。
 - 稽核保存 token 的雜湊前 8 碼、來源與結果，不保存原始 token。
-- Token 格式：`gw_project_` + base64url(32 bytes) + `_` + base62(CRC32(body))，長度固定；檢查碼不符者視為未知。
+- Token 格式：環境前綴（`corgi_live_` 或 `corgi_test_`） + base64url(32 bytes) + `_` + base62(CRC32(body))，長度固定；檢查碼不符者視為未知。
 - 提供檢查碼驗證的正規表示式與範例給 secret scanning 規則使用，放在契約附錄。
 
 ## 成本與流量（CG-16–CG-18）
 
-- `GET /costs` 新增篩選 `key_lineage_id`，`entries` 新增 `key_id`、`key_lineage_id`；新增 `group_by=key_lineage` 讓 `totals` 依譜系分組。遷移前的明細兩個欄位為 `null`。
-- `PUT /projects/{project_id}/keys/{key_id}/cost-alerts/{currency}`：`{period,warning_micros}`，以該 Key 的譜系儲存；權限 `budget.write`。`DELETE` 移除。
+- `GET /costs` 新增篩選 `key_lineage_id`，`entries` 新增 `key_id`、`key_lineage_id`；新增 `group_by=key_lineage` 讓 `totals` 依譜系分組。
+- `PUT W/projects/{project_id}/api-keys/{lineage}/cost-alerts/{currency}`：`{period,warning_micros}`，以該 Key 的譜系儲存；權限 `budget.write`。`DELETE` 移除。
 - 超過門檻發出 `key.cost_warning`，每週期一次；不阻擋請求。
 - `rate_limit_rps` 以每實例 token bucket 實作，容量為 `ceil(rps / GATEWAY_INSTANCE_COUNT)`，屬近似限制；`GATEWAY_INSTANCE_COUNT` 預設 1。
 - `max_concurrency` 在派工時以資料庫精確計算同譜系執行中的 attempt；額滿時任務排隊，原因 `key_concurrency_exhausted`（新增排隊原因）。
@@ -166,8 +110,7 @@ Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原�
   "type": "key.suspended",
   "version": 1,
   "occurred_at": "2026-12-08T00:00:00Z",
-  "project_id": "…",
-  "workspace_ids": ["…"],
+  "workspace_id": "…",
   "subject": {"kind": "key", "id": "key-…", "lineage_id": "key-…"},
   "data": {"reason_code": "idle"}
 }
@@ -189,7 +132,7 @@ Key 輪替沿用同一消費端及主體。外部資源租約限原主體與原�
 | `project.status_changed` | Project 狀態變更 | `status`、`reason` |
 
 - 事件與造成事件的狀態變更在同一交易寫入 outbox；背景投遞器在多實例下以 `FOR UPDATE SKIP LOCKED` 取件。
-- 訂閱：`PUT /event-subscriptions/{id}` `{url,event_types,project_id?,enabled}`；建立時回傳一次 `secret`。`POST /event-subscriptions/{id}/rotate-secret` 回新 secret，舊 secret 24 小時內並行簽章。`GET /event-subscriptions/{id}/deliveries`、`POST /event-deliveries/{id}/redeliver`。權限 `event.subscription.write`。
+- 訂閱：`PUT /event-subscriptions/{id}` `{url,event_types,workspace_id?,project_id?,enabled}`；建立時回傳一次 `secret`。`POST /event-subscriptions/{id}/rotate-secret` 回新 secret，舊 secret 24 小時內並行簽章。`GET /event-subscriptions/{id}/deliveries`、`POST /event-deliveries/{id}/redeliver`。權限 `event.subscription.write`。
 - 簽章標頭：`X-Gateway-Event-ID`、`X-Gateway-Event-Timestamp`（Unix 秒）、`X-Gateway-Signature: v1=<hex(HMAC-SHA256(secret, timestamp + "." + body))>`。收端應拒絕與現在相差超過 300 秒的時間戳，並以事件 ID 去重。
 - 投遞：2xx 視為成功；其他狀態或逾時（10 秒）以 30 秒起、倍增、上限 1 小時重試，累計 24 小時後標為 `dead`。
 - 訂閱 URL 須為 `https`；本機測試可用設定允許 `http://127.0.0.1`。

@@ -1,14 +1,14 @@
 # 消費端治理規格
 
-範圍模型為 Workspace ⊃ Project（[單軌重建](../single-track/spec.md)）；Key 掛在 Project 之下，沒有舊範圍、相容期或資料轉移。
+範圍模型為 Workspace ⊃ Project（[單軌重建](../single-track/spec.md)）；API Key 由 Workspace 核發，逐專案授權，依[多專案可用性規格](../project-availability/spec.md)驗收。
 
-本頁適用於以 Project Key 呼叫 Gateway 的宿主。本規格補齊 Key 的歸屬、審核、生命週期、成本歸屬、流量保護與事件通知，讓平台團隊能以可稽核、低人工的方式管理大量消費端。介面見[介面設計](interfaces.md)，批次見[實作計畫](implementation.md)，分工見[分工任務](delegation.md)，派工見[開工說明](kickoff.md)，結果記於[驗收紀錄](acceptance.md)。
+本頁適用於以 Workspace API Key 呼叫 Gateway 的宿主。本規格補齊 Key 的歸屬、審核、生命週期、成本歸屬、流量保護與事件通知，讓平台團隊能以可稽核、低人工的方式管理大量消費端。介面見[介面設計](interfaces.md)，批次見[實作計畫](implementation.md)，分工見[分工任務](delegation.md)，派工見[開工說明](kickoff.md)，結果記於[驗收紀錄](acceptance.md)。
 
 ## 名詞
 
 | 名詞 | 定義 |
 | --- | --- |
-| 消費端 | 持有 `project` 角色 Key（`purpose:consumer`）呼叫消費端入口的宿主後端。授權邊界仍是 Project 與其 Workspace。 |
+| 消費端 | 持有 Workspace API Key呼叫消費端入口的宿主後端。授權邊界仍是 Project 與其 Workspace。 |
 | Key 譜系（lineage） | 一支新核發的 Key 及其所有輪替後繼者。任務可見範圍、成本歸屬與 Key 層級門檻以譜系計算，輪替不會中斷。 |
 | 負責人（owner） | 對 Key 負責的具名操作者（LDAP actor）。離職、複核、閒置通知都送到負責人與所屬團隊。 |
 | 所屬團隊（owning team） | 負責人離開時接手 Key 的團隊識別碼，通常對應一個 Workspace 管理群組。 |
@@ -51,7 +51,7 @@
 3. 身為宿主開發者，我要輪替時指定新舊 Key 的重疊期，讓部署有足夠時間切換。
 4. 身為資安負責人，我要重疊期一到舊 Key 就自動撤銷，以免舊 Key 被遺忘。
 5. 身為資安負責人，我要每支 Key 有明確期限並通知負責人。
-6. 身為宿主開發者，我要知道 Key 過期時執行中的任務會跑完、撤銷時會中止，以設計重試策略。
+6. 身為宿主開發者，我要知道 Key 過期或撤銷後已受理的任務仍會繼續，以設計重試策略。
 7. 身為 Workspace 管理者，我要在管理台看到每支 Key 的期限與最後使用時間，以判斷是否需要輪替或收回。
 8. 身為 Workspace 管理者，我要核發 Key 時填寫負責人、所屬團隊、環境與用途，讓之後的人知道它是做什麼的。
 9. 身為 Workspace 管理者，我要看到哪些既有 Key 仍是「未指定負責人」，以逐步補齊。
@@ -63,7 +63,7 @@
 15. 身為值班工程師，我要同範圍輪替免審，以便在事故時立即換 Key。
 16. 身為資安負責人，我要擴大 Workspace 範圍或由測試改為正式時重新申請，以免權限悄悄變大。
 17. 身為 Workspace 管理者，我要暫停一支 Key 並在之後恢復，以處理不確定是否仍在使用的 Key。
-18. 身為平台管理者，我要暫停整個 Project 停止接新任務，或封存 Project 撤銷全部 Key，以處理專案結束或事故。
+18. 身為平台管理者，我要暫停整個 Project 停止接新任務，或封存 Project 移除該專案授權，以處理專案結束或事故。
 19. 身為 Workspace 管理者，我要同事離職時他負責的 Key 進入待交接並通知我，以免 Key 成為孤兒。
 20. 身為接手人，我要主動確認接手並留下稽核紀錄，以證明責任轉移。
 21. 身為資安負責人，我要待交接逾期的 Key 自動暫停、再逾期自動撤銷，以免無人處理。
@@ -91,17 +91,17 @@
 | --- | --- | --- |
 | CG-01 譜系可見範圍 | 任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。Key 輪替保留消費端與服務主體。 | 同 Project 不同譜系不可互讀，輪替後在授權內可讀原任務。 |
 | CG-03 輪替重疊期 | 輪替時指定重疊期（預設 14 天、上限 90 天）。重疊期結束時舊 Key 自動撤銷，原因碼 `rotation_completed`。 | 重疊期內新舊 Key 都可用；到期後舊 Key 回 401，且有稽核事件與 `key.rotation_completed` 事件。 |
-| CG-04 Key 期限 | 核發的 Key 必有 `expires_at`（預設 365 天）；到期前由提醒發出 `key.expiring`。 | 新核發的 Key 都有期限；到期前 30、7、1 天各發一次 `key.expiring`。 |
-| CG-05 過期與撤銷語意 | 過期與暫停只拒絕新請求，執行中任務照常完成；撤銷（含外洩）立即取消執行中任務，原因碼 `policy_revoked`。 | 過期後執行中任務成功提交；撤銷後執行中任務被取消。 |
-| CG-06 Key 中繼資料 | Key 有負責人、所屬團隊、環境、說明；核發時 `name`、`environment`、`owner_actor_id`、`owning_team` 必填。 | 管理台強制必填；缺少任一必填欄位回 400 `invalid_request`。 |
+| CG-04 Key 期限 | 核發的 Key 必有 `expiresAt`（依環境套用期限）；到期前由提醒發出 `key.expiring`。 | 新核發的 Key 都有期限；到期前 30、7、1 天各發一次 `key.expiring`。 |
+| CG-05 過期與撤銷語意 | 過期、暫停及撤銷拒絕所有新請求，已受理的任務繼續執行。 | 失效後執行端仍能提交結果，原憑證不能讀取。 |
+| CG-06 Key 中繼資料 | Key 有負責人、所屬團隊、環境、說明；核發時 `name`、`environment`、`owner`、`owningTeam`、`grants` 必填。 | 管理台強制必填；缺少任一必填欄位回 400 `invalid_request`。 |
 | CG-07 Key 暫停與恢復 | Key 可暫停與恢復，暫停中請求回 401 `credential_suspended`。所有治理自動化只會暫停。 | 暫停後新請求回 401、執行中任務完成；恢復後可再使用。 |
-| CG-08 Project 狀態 | Project 有 `active`、`suspended`、`archived`。暫停拒絕新任務；封存撤銷全部 Key 且不可回復。只有平台管理者可變更。 | 暫停後送件回 403 `project_suspended`；封存後所有 Key 回 401，Project 只能讀取。 |
+| CG-08 Project 狀態 | 暫停拒絕新任務，封存不可回復，只移除該專案授權。管理者須具備該範圍的 `project.write`。 | 暫停後送件回 403 `project_suspended`。封存後有效 Key 對該專案回 404，其他獲授權專案仍可使用。 |
 | CG-09 分級核發 | `non_prod` Key 由具 `key.issue` 的管理者直接核發，期限上限 30 天。`prod` Key 必須經申請單。 | 直接核發 `prod` Key 回 403 `approval_required`；`non_prod` 期限超過 30 天回 400。 |
 | CG-10 正式環境審核 | 申請單由同範圍具 `key.approve` 且非申請人的管理者核准或駁回；7 天未處理自動失效。核准後只有申請人能領取一次 token。同範圍輪替免審；範圍或環境變更須重新申請。 | 自己核准回 403 `self_approval_forbidden`；逾期後狀態為 `expired`；非申請人領取回 404；第二次領取回 409。 |
 | CG-11 離職交接 | 平台管理者執行離職時，撤銷該操作者的會話與角色，負責的 Key 進入待交接並通知所屬團隊。14 天未接手自動暫停，再 30 天未接手自動撤銷。接手需由接手人確認。 | 離職後 Key 狀態為待交接並發出事件；時間推進後依序暫停、撤銷；接手後負責人更新且有稽核。 |
 | CG-12 定期複核 | `prod` 每季、`non_prod` 每半年產生複核項目，由所屬團隊管理者確認；到期未確認寬限 14 天後暫停。複核紀錄可經稽核匯出。 | 到期提醒、確認與逾期暫停都有事件與稽核；匯出包含複核紀錄。 |
-| CG-13 閒置處理 | 依 `last_used_at`：`prod` 90 天通知、120 天暫停；`non_prod` 30 天通知、45 天暫停。從未使用的 Key 以核發時間計。 | 時間推進後依序收到 `key.idle` 事件與暫停。 |
-| CG-14 外洩通報 | 具 `key.leak.report` 權限者提交原始 token，比對成功立即撤銷，原因碼 `leaked`，並發出 `key.leaked`。 | 通報後該 Key 回 401、執行中任務取消；不符的 token 回 `matched:false`；請求與稽核都不保存原始 token。 |
+| CG-13 閒置處理 | 依 `lastUsedAt`：`prod` 90 天通知、120 天暫停；`non_prod` 30 天通知、45 天暫停。從未使用的 Key 以核發時間計。 | 時間推進後依序收到 `key.idle` 事件與暫停。 |
+| CG-14 外洩通報 | 具 `key.leak.report` 權限者提交原始 token，比對成功立即撤銷，原因碼 `leaked`，並發出 `key.leaked`。 | 通報後該 Key 回 401，已受理的任務繼續執行；不符的 token 回 `matched:false`；請求與稽核都不保存原始 token。 |
 | CG-15 Key 格式 | 核發格式依[介面](interfaces.md)驗證。 | 可離線檢查格式，實際使用仍須驗證憑證與狀態。 |
 | CG-16 Key 層級成本 | 成本明細記錄 Key ID 與譜系；成本 API 可依譜系篩選與彙總。 | 兩支 Key 在同 Project 各跑任務，依譜系查詢只得到各自的成本，合計等於 Project 總額。 |
 | CG-17 Key 層級軟性警示 | 可依譜系與幣別設定週期警示門檻；超過時發出 `key.cost_warning`，不阻擋請求。硬上限仍只在 Project。 | 超過門檻時事件只發一次，請求照常成功。 |
@@ -119,16 +119,16 @@ Key 治理決策與現行消費端身分契約如下。
 | 編號 | 決策 |
 | --- | --- |
 | D1 | 不新增「應用程式」實體。中繼資料放在 Key 上，成本中心沿用 Project。 |
-| D2 | Project Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。見[消費端授權](../../../contracts/agent-consumers.md)。 |
+| D2 | Workspace API Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。見[消費端授權](../../../contracts/agent-consumers.md)。 |
 | D3 | `non_prod` 自助核發、強制短期限；`prod` 以申請單雙人審核。同範圍輪替免審，擴大範圍或環境變更須重新申請。 |
 | D4 | 成本依 Key 譜系歸屬；使用者 ID 只供參考，不作分攤依據。Key 層級只有軟性警示，硬上限只在 Project。 |
 | D5 | Key 層級每秒請求數與並行上限可選，預設不限；超過回 429。 |
 | D6 | 重疊期結束自動撤銷舊 Key。 |
-| D7 | 過期與暫停讓執行中任務完成，撤銷立即中止。 |
+| D7 | 過期、暫停與撤銷不取消已受理的任務。 |
 | D8 | 通知統一走事件出口（outbox 加簽章 webhook）；email 由企業既有系統串接。 |
 | D9 | 所有治理自動化先暫停、不直接撤銷；外洩例外，直接撤銷。Prometheus 不使用 `key_id` 標籤。 |
 | D10 | 任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。 |
-| T1 | 離職以新增的「離職」管理入口觸發，組合既有的撤權與會話撤銷，再處理 Key 交接。現行沒有單一離職掛鉤。 |
+| T1 | 離職以新增的「離職」管理入口觸發，組合既有的撤權與會話撤銷，再處理 Key 交接。由 `POST /v1/admin/actors/{actor_id}/offboard` 執行。 |
 | T2 | 每秒請求數在各 Gateway 實例各自計算，以設定的實例數平分上限，屬近似值；並行上限由資料庫精確控制。 |
 | T3 | 正式環境 token 由申請人在核准後領取，不經過核准者。 |
 | T4 | OAuth 主體不建立 Key 或填入 Key 歸因。 |
