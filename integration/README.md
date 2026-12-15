@@ -151,3 +151,8 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 - `go test -count=1 -v ./integration -run '^TestCustomerAssistantBaseline(Schema)?$'` 驗證三個客服 Project 取得同一平台政策版號與六題 CA-3 轉接案例，且三個 Project 都拒絕寫入領域指示。保戶領域 Skill 通過首版掛載驗證後，新增「可提供投資建議」的候選草稿會被預檢與發布阻擋，修正後全數通過並可發布。 [客服 Agent 設定基準](../examples/customer-assistant/README.md)
 - `./integration/rudy.sh CA-6` 驗證平台政策的雙人覆核、案例失敗的發布阻擋、通過後發布、政策改版重驗及跨 Project 拒絕讀取原試跑。此入口執行 API 與 Worker 流程。 [Rudy 合成政策範例](../examples/rudy-apply/platform-policy-cases.json)
+
+
+## 消費端註冊與配給
+
+[CR01 共用向量](testdata/consumer-registration/README.md) 可離線執行。使用上方的隔離 PostgreSQL 測試設定執行 `go test -count=1 -v ./integration -run '^TestRegistrationAccessClient$'`。此案例以 Flyway 範本啟動 Gateway，讀取 [Access Client 範例](../examples/embedded/access-client.json)，核對不同權限的兩把 Key、拒絕擴權、輪替與收窄上限。不需常駐節點。未設定 GATEWAY_TEST_DATABASE_URL 時會略過，不能列為通過。

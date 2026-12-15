@@ -35,6 +35,8 @@ go run ./examples/embedded status '<task-id>'
 
 以具名管理身分操作，以下 `W` 代表 `/v1/admin/workspaces/{workspace}`。建立 Project 時提供名稱與選填的 Slug，將回傳的兩個正式 ID 依序填入樣本的 `grants[].projectId`。同名的 `notes-summary` 在第一案可送件及查詢，在第二案只能查詢。執行 CLI 時請選第一案。
 
+若 CI 和正式服務需共用註冊身分，先讀 `GET W/access-clients` 的 revision，以[Access Client 範例](access-client.json)更新版本與 Project ID，送 `PUT W/access-clients/ac_reports`。該例只允許第一個 Project。核發樣本須移除第二個 Project，再加 `"accessClient":"ac_reports"`。CI 授予 requestAgent、registerSkill，targets 留空陣列。正式 Key 可用 discover、invoke、read，targets 只填 notes-summary。兩把 Key 保留各自的譜系。未指定身分時，每次新核發都建立獨立身分。
+
 1. 讀取 `GET W/api-keys`，將最新的 `revision` 填入樣本，將 `expiresAt` 換成治理期限內的未來 UTC 時間。非正式環境可省略期限，沿用治理上限。用 `POST W/api-keys` 核發，將一次性 `token` 直接存入機密管理。清單與明細只使用 `maskedKey` 辨識憑證。
 2. 正式環境改送 `POST W/key-requests`。由另一位覆核者送 `POST W/key-requests/{id}/approve`，申請人再送 `POST W/key-requests/{id}/issue` 領取一次。各步驟都要帶目前的 `revision`。
 3. 使用回傳的 `key.lineageId` 操作 `W/api-keys/{lineage}`。PATCH 提供 `grants` 會整份替換，省略則保留。輪替以 POST 送到該路徑下的 `/rotate`，離職時將交接樣本的 `offboard` 送到 `POST /v1/admin/actors/{owner}/offboard`，接手者再將 `claim` 送到 `POST W/api-keys/{lineage}/claim`，複核用 `POST W/key-reviews/{review_id}/attest`。寫入前重讀版本，409 時核對差異再決定是否重送。

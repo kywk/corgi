@@ -83,6 +83,7 @@
           "id": "W",
           "name": "Demo"
         },
+        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -121,6 +122,7 @@
           "id": "W",
           "name": "Demo"
         },
+        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -159,6 +161,7 @@
           "id": "W",
           "name": "Demo"
         },
+        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -186,6 +189,7 @@
           "id": "W",
           "name": "Demo"
         },
+        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"

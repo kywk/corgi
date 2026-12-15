@@ -49,6 +49,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("GET "+project+"/consumers/{consumer_id}", workbenchKeyIssue, "", getConsumers)
 	g.route("PUT "+project+"/consumers/{consumer_id}", workbenchKeyIssue, "consumer.update", putConsumer)
 	g.workspaceKeyRoutes()
+	g.accessClientRoutes()
 	g.route("GET /v1/admin/audit", workbenchAuditRead, "", listAudit)
 	g.governanceSettingsRoutes()
 }

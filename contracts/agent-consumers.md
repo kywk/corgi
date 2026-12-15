@@ -1,5 +1,11 @@
 # 消費端身分與授權
 
+## Access Client 與憑證
+
+Access Client 在 Workspace 內持久存在。具名管理者以 key.issue 操作 `GET /v1/admin/workspaces/{workspace_id}/access-clients` 取得清單與 Workspace revision。以 `PUT /v1/admin/workspaces/{workspace_id}/access-clients/{accessClient}` 建立或取代身分和 Project 授權上限。ID 使用 ac_ 加 1–125 個 ASCII 英數、底線或連字號。[範例](../examples/embedded/access-client.json)的 name、enabled、grants、revision 均須提供。省略原有 Project 會清空該 Project 的權限，保留歷史參照。停用整個 Client 會阻擋所屬憑證。操作前須涵蓋原有與新清單的全部範圍。
+
+API Key 核發、正式環境申請與 OAuth consumer 建立可明選 `accessClient`。省略時分配新的獨立身分，初始上限依該次授權設定。不同服務不可因同名而共用。綁定後不可重新指定。權限為 Workspace、Project、Client 與憑證的交集，OAuth 再限 token scopes。啟用純申請權限 requestAgent、registerSkill、registerHarness 時允許 targets 為空陣列，不授予探索、執行或管理權限。申請端點按註冊工作包另行交付。
+
 ## Workspace API Key
 
 Corgi SDK 使用 Gateway 位址、Workspace API Key 和至少一個 Project ID 或 Slug。HTTP 使用 `Authorization: Bearer <API Key>`。Key 只決定 Workspace，`POST /v1/handshake` 與 `GET /v1/projects` 以外的 Corgi 操作還要指定專案。握手成功不授予額外權限。[HTTP v1](http-v1.md#消費端) 說明狀態、目錄及下載特例。

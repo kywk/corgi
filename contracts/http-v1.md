@@ -34,7 +34,7 @@ Workspace ⊃ Project。Workspace API Key 屬於單一 Workspace，經 `grants` 
 
 ### 消費端身分與錯誤
 
-Workspace API Key 輪替後沿用同一消費端及譜系。任務與對話依發布別名、Workspace、Project、消費端及主體隔離。外部資源租約限原主體與原範圍。宿主共用服務身分時須自行驗證終端使用者的存取權。下表列出業務與治理路由的錯誤。
+Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略即建立獨立身分。握手回應頂層提供 `accessClient`，permissions.actions 為授權交集。詳見[身分與權限](agent-consumers.md)。Workspace API Key 輪替後沿用同一消費端及譜系。任務與對話依發布別名、Workspace、Project、消費端及主體隔離。外部資源租約限原主體與原範圍。宿主共用服務身分時須自行驗證終端使用者的存取權。下表列出業務與治理路由的錯誤。
 
 | HTTP | `error.code` | 條件 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Workspace API Key 輪替後沿用同一消費端及譜系。任務與對話依�
 `POST /v1/handshake` 接受 `{"projects":["notes","other"]}`。SDK 各專案並行各送一項。空陣列或格式錯誤回 400，無效 Key 回 401。有效 Key 即使個別項目遭拒也回 200，依從零開始的 `index` 對應輸入。只回傳要求的範圍。
 
 ```json
-{"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"},"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","slug":"notes","name":"Notes","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[{"index":1,"code":"project_inaccessible"}]}
+{"accessClient":"ac_reports","workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"},"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","slug":"notes","name":"Notes","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[{"index":1,"code":"project_inaccessible"}]}
 ```
 
 - `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。`parentProjectId` 目前為 null，`createSubproject` 保留為 false。現行版本未提供建立子專案的消費端路由。
@@ -276,6 +276,8 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 | PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
 | POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 | GET／PUT `P/release-governance` | PUT 送 `{"enabled":true}` 或 `{"enabled":false}` | 200 ReleaseGovernance |
+| GET `W/access-clients` | 具名管理者、Workspace key.issue，僅回可管理全部 Project 的身分 | 200 `{items,revision}` |
+| PUT `W/access-clients/{accessClient}` | 同上。傳 name、enabled、grants 與 Workspace revision。完整取代上限，省略的 Project 停權。失去部分管理範圍回 404，版本過期回 409 | 200 `{accessClient,name,enabled,grants,revision}` |
 | GET／POST `W/api-keys` | 見[消費端治理管理路由](#消費端治理管理路由) | 200 `{items,revision}`／201 `{key,token}` |
 | POST `/providers/{provider_id}/model-changes/preview`、`…/apply` | 具名 provider.read，套用另需 provider.settings.write | [模型批次啟停](workbench-providers-v1.md#模型批次啟停i2) |
 | GET／PUT `/providers/…`、`/workspaces/{workspace_id}/provider-grants/…` | 見[Provider 契約](workbench-providers-v1.md) | |

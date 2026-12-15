@@ -1,0 +1,14 @@
+{
+  "name": "Reports",
+  "enabled": true,
+  "revision": 2,
+  "grants": [
+    {
+      "projectId": "prj_00000000-0000-4000-8000-000000000001",
+      "enabled": true,
+      "actions": ["requestAgent", "registerSkill", "registerHarness", "discover", "invoke", "read"],
+      "targets": ["notes-summary"],
+      "createSubproject": false
+    }
+  ]
+}

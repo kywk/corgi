@@ -15733,6 +15733,276 @@
         }
       }
     },
+    "/v1/admin/workspaces/{workspace_id}/access-clients": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "列出可完整管理的 Access Client",
+        "operationId": "listAccessClients",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "角色、管理請求的 Origin 或 Workspace 授權不允許此操作。正式環境 Key 需由申請單核發。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Error"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "forbidden",
+                                    "policy_denied"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "approval_required"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "examples": {
+                  "approval_required": {
+                    "value": {
+                      "error": {
+                        "code": "approval_required",
+                        "message": "Approval is required"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
+          },
+          "200": {
+            "description": "列出可完整管理的 Access Client",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessClientList"
+                }
+              }
+            }
+          }
+        },
+        "x-corgi-action": "key.issue"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/access-clients/{accessClient}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "in": "path",
+          "name": "accessClient",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AccessClientId"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "建立或取代 Access Client 授權上限",
+        "operationId": "putAccessClient",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "角色、管理請求的 Origin 或 Workspace 授權不允許此操作。正式環境 Key 需由申請單核發。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Error"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "forbidden",
+                                    "policy_denied"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "approval_required"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "examples": {
+                  "approval_required": {
+                    "value": {
+                      "error": {
+                        "code": "approval_required",
+                        "message": "Approval is required"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
+          },
+          "200": {
+            "description": "建立或取代 Access Client 授權上限",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessClientResult"
+                }
+              }
+            }
+          }
+        },
+        "x-corgi-action": "key.issue",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutAccessClient"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/api-keys": {
       "parameters": [
         {
@@ -26749,6 +27019,123 @@
       }
     },
     "schemas": {
+      "AccessClientId": {
+        "type": "string",
+        "pattern": "^ac_[A-Za-z0-9_-]{1,125}$"
+      },
+      "AccessClient": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            }
+          }
+        },
+        "required": [
+          "accessClient",
+          "name",
+          "enabled",
+          "grants"
+        ]
+      },
+      "AccessClientList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessClient"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "revision"
+        ]
+      },
+      "AccessClientResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "accessClient",
+          "name",
+          "enabled",
+          "grants",
+          "revision"
+        ]
+      },
+      "PutAccessClient": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "grants",
+          "revision"
+        ]
+      },
       "LinearGraph": {"type": "object", "additionalProperties": false, "properties": {"model_request_limit": {"type": "integer", "minimum": 0}, "nodes": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"id": {"$ref": "#/components/schemas/Identifier"}, "kind": {"type": "string", "enum": ["start", "target", "approval", "end"]}, "target": {"$ref": "#/components/schemas/WorkbenchTarget"}, "publication_revision": {"type": "integer", "minimum": 1}, "input": {"type": "string"}, "output": {"type": "string"}, "approver_id": {"$ref": "#/components/schemas/Identifier"}, "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}, "x": {"type": "number"}, "y": {"type": "number"}}, "required": ["id", "kind"]}, "maxItems": 64}, "edges": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"from": {"$ref": "#/components/schemas/Identifier"}, "to": {"$ref": "#/components/schemas/Identifier"}}, "required": ["from", "to"]}, "maxItems": 128}}, "required": ["nodes", "edges", "model_request_limit"]},
       "LinearCheck": {"type": "object", "additionalProperties": false, "properties": {"valid": {"type": "boolean"}, "order": {"type": "array", "items": {"$ref": "#/components/schemas/Identifier"}}, "model_requests": {"type": "integer", "minimum": 0}}, "required": ["valid", "order", "model_requests"]},
       "LinearDefinition": {"type": "object", "additionalProperties": false, "properties": {"workspace_id": {"$ref": "#/components/schemas/Identifier"}, "project_id": {"$ref": "#/components/schemas/Identifier"}, "definition_id": {"$ref": "#/components/schemas/Identifier"}, "revision": {"type": "integer", "minimum": 1}, "graph": {"$ref": "#/components/schemas/LinearGraph"}, "updated_by": {"$ref": "#/components/schemas/Identifier"}, "published_version": {"type": "integer", "minimum": 0}, "trial": {"$ref": "#/components/schemas/LinearCheck"}, "approved_by": {"$ref": "#/components/schemas/Identifier"}}, "required": ["workspace_id", "project_id", "definition_id", "revision", "graph", "updated_by", "published_version"]},
@@ -35040,6 +35427,9 @@
           "maskedKey": {
             "type": "string",
             "pattern": "^corgi_(?:live|test)_…[0-9A-Za-z]{6}$"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -35221,6 +35611,9 @@
             "$ref": "#/components/schemas/NonNegativeInteger",
             "default": 0,
             "description": "0 表示未設定譜系並行上限。"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -43399,7 +43792,10 @@
                 "invoke",
                 "read",
                 "resume",
-                "cancel"
+                "cancel",
+                "requestAgent",
+                "registerSkill",
+                "registerHarness"
               ]
             }
           },
@@ -43408,7 +43804,8 @@
             "items": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "description": "限 Project 內別名或單一 *。純申請動作可用空陣列。"
           },
           "issuer": {
             "type": "string",
@@ -43417,6 +43814,9 @@
           "client_id": {
             "type": "string",
             "minLength": 1
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         },
         "required": [
@@ -43452,7 +43852,10 @@
                 "invoke",
                 "read",
                 "resume",
-                "cancel"
+                "cancel",
+                "requestAgent",
+                "registerSkill",
+                "registerHarness"
               ]
             }
           },
@@ -43461,7 +43864,8 @@
             "items": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "description": "限 Project 內別名或單一 *。純申請動作可用空陣列。"
           },
           "issuer": {
             "type": "string",
@@ -43470,6 +43874,9 @@
           "client_id": {
             "type": "string",
             "minLength": 1
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         },
         "required": [
@@ -46181,6 +46588,9 @@
             "enum": [
               "prod"
             ]
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -46302,6 +46712,9 @@
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
             "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。本申請單的逐專案授權。"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -48134,7 +48547,10 @@
                     "invoke",
                     "read",
                     "resume",
-                    "cancel"
+                    "cancel",
+                    "requestAgent",
+                    "registerSkill",
+                    "registerHarness"
                   ]
                 }
               }
@@ -48149,7 +48565,8 @@
           "workspace",
           "apiKey",
           "projects",
-          "errors"
+          "errors",
+          "accessClient"
         ],
         "properties": {
           "workspace": {
@@ -48212,6 +48629,9 @@
                 }
               }
             }
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -48442,7 +48862,10 @@
                 "invoke",
                 "read",
                 "resume",
-                "cancel"
+                "cancel",
+                "requestAgent",
+                "registerSkill",
+                "registerHarness"
               ]
             }
           },
@@ -48452,7 +48875,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "限專案內別名，或僅含 *。啟用時 actions 與 targets 不得為空。"
+            "description": "限 Project 內別名或單一 *。純申請動作可用空陣列。"
           },
           "createSubproject": {
             "type": "boolean",

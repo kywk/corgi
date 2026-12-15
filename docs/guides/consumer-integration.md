@@ -10,6 +10,10 @@
 | 獨立標準 A2A | 完整名片或 HTTP+JSON URL，使用服務或委派權杖。無 Corgi 握手及背景狀態管理。呼叫 Corgi 時 URL 仍須含專案 |
 | 管理 SDK 或後臺 | 具名管理會話與對應動作、範圍。另行引入 admin 模組，消費端憑證無管理權限 |
 
+## 配置共用身分
+
+同一服務的 CI 與執行程序共用 Access Client 時，請管理者先按[核發範例](../../examples/embedded/README.md#治理驗收資料)建立 Project 權限上限，再分別核發不同用途的 Key。握手回應的 accessClient 來自憑證。輪替保留身分與譜系，獨立核發的另一把 Key 無法讀取原譜系任務。新增權限要先調整 Client 上限，再設定個別 Key。若收到 409，重讀清單的 revision 並確認差異。403 時核對動作與目標，404 時核對 Workspace、Project 與身分的可見範圍。不要刪去 accessClient 重試，以免建立另一個身分。
+
 ## 三語 SDK 連線
 
 在服務啟動時建立長期共用的 Client，結束時關閉。以下 `client` 為連線結果，`p` 為選定的專案。完整初始化、錯誤與清理範例見各語言 README。
