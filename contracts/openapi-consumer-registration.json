@@ -1325,6 +1325,35 @@
         },
         "required": ["operationId", "bindingId", "bindingRevision", "reason"]
       },
+      "ReviewEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "actorId": {"type": "string", "minLength": 1},
+          "target": {"type": "string", "enum": ["item", "resource", "binding"]},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "action": {"type": "string", "enum": ["review", "assign_namespace", "reject", "request_changes", "reopen", "derive", "approve", "enable", "disable", "retire", "revoke", "set_default", "clear_default"]},
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"}
+        },
+        "required": ["itemId", "createdAt", "actorId", "target", "revision", "action"]
+      },
+      "TrialResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "itemRevision": {"$ref": "#/components/schemas/Revision"},
+          "candidateId": {"type": "string", "minLength": 1},
+          "candidateRevision": {"$ref": "#/components/schemas/Revision"},
+          "policyRevision": {"$ref": "#/components/schemas/Revision"},
+          "passed": {"type": "boolean"},
+          "verifiedCases": {"type": "integer", "minimum": 0},
+          "missingSuites": {"type": "integer", "minimum": 0}
+        },
+        "required": ["itemId", "itemRevision", "candidateId", "candidateRevision", "policyRevision", "passed", "verifiedCases", "missingSuites"]
+      },
       "Review": {
         "type": "object",
         "additionalProperties": false,
@@ -1332,7 +1361,9 @@
           "registrationId": {"$ref": "#/components/schemas/RegistrationId"},
           "accessClient": {"$ref": "#/components/schemas/ClientId"},
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/ReviewItem"}},
-          "submittedAt": {"type": "string", "format": "date-time"}
+          "submittedAt": {"type": "string", "format": "date-time"},
+          "history": {"type": "array", "items": {"$ref": "#/components/schemas/ReviewEvent"}},
+          "trials": {"type": "array", "items": {"$ref": "#/components/schemas/Evidence"}}
         },
         "required": ["registrationId", "accessClient", "items"]
       },
@@ -1356,7 +1387,11 @@
           "diff": {"type": "array", "items": {"type": "string", "minLength": 1}},
           "requirement": {"$ref": "#/components/schemas/Agent"},
           "contentHash": {"$ref": "#/components/schemas/Digest"},
-          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"}
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"},
+          "isDefault": {"type": "boolean"},
+          "defaultBinding": {"$ref": "#/components/schemas/Pin"},
+          "previousContent": {"$ref": "#/components/schemas/Content"},
+          "evidenceExpiresAt": {"type": "string", "format": "date-time"}
         },
         "required": ["itemId", "kind", "name", "revision", "status"],
         "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]}
@@ -1493,9 +1528,12 @@
           "trialId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
           "status": {"type": "string", "enum": ["testing", "passed", "failed"]},
           "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"},
-          "expiresAt": {"type": "string", "format": "date-time"}
+          "expiresAt": {"type": "string", "format": "date-time"},
+          "actorId": {"type": "string", "minLength": 1},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/TrialResult"}}
         },
-        "required": ["trialId", "status"],
+        "required": ["trialId", "status", "actorId", "createdAt", "results"],
         "if": {"properties": {"status": {"type": "string", "enum": ["passed"]}}, "required": ["status"]},
         "then": {"required": ["evidenceId", "expiresAt"]}
       },
