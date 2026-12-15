@@ -1,7 +1,7 @@
 package com.whippet.corgi.sdk;
 
 /**
- * Provides a Bearer access token (Project Key or OAuth access token) for authenticating requests.
+ * Provides a Bearer access token (API key or OAuth access token) for authenticating requests.
  */
 @FunctionalInterface
 public interface TokenProvider {

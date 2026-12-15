@@ -47,45 +47,8 @@ class CorgiClientExecutionTest {
     void enforcesHttpsByDefault() {
         IllegalArgumentException ex = assertThrows(
                 IllegalArgumentException.class,
-                () -> CorgiClient.builder().baseUrl("http://gateway.example.invalid").token("tok").build());
+                () -> Corgi.connect(new Corgi.Options("http://gateway.example.invalid", "fixture", List.of("demo-a"))));
         assertTrue(ex.getMessage().contains("HTTPS"));
-    }
-
-    @Test
-    void listAgentsPaginatesWithCursorAndBearer() {
-        List<String> seenQueries = new CopyOnWriteArrayList<>();
-        List<String> seenAuth = new CopyOnWriteArrayList<>();
-        server.createContext("/v1/agents", exchange -> {
-            seenQueries.add(exchange.getRequestURI().getRawQuery());
-            seenAuth.add(exchange.getRequestHeaders().getFirst("Authorization"));
-            String query = exchange.getRequestURI().getRawQuery();
-            String body = (query == null)
-                    ? "{\"items\":[{\"alias\":\"notes-summary\",\"card_url\":\"" + baseUrl
-                            + "/agents/notes-summary/.well-known/agent-card.json\"}],\"next_cursor\":\"page-2\"}"
-                    : "{\"items\":[{\"alias\":\"doc-draft\",\"card_url\":\"" + baseUrl
-                            + "/agents/doc-draft/.well-known/agent-card.json\"}]}";
-            sendJson(exchange, 200, body);
-        });
-
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
-                .token("service-key-1")
-                .allowInsecureHttp(true)
-                .build();
-
-        AgentListPage first = client.listAgents();
-        assertEquals(1, first.getItems().size());
-        assertEquals("notes-summary", first.getItems().get(0).getAlias());
-        assertEquals("page-2", first.getNextCursor());
-
-        AgentListPage second = client.listAgents(first.getNextCursor());
-        assertEquals(1, second.getItems().size());
-        assertEquals("doc-draft", second.getItems().get(0).getAlias());
-        assertNull(second.getNextCursor());
-
-        assertEquals(List.of("Bearer service-key-1", "Bearer service-key-1"), seenAuth);
-        assertNull(seenQueries.get(0));
-        assertEquals("cursor=page-2", seenQueries.get(1));
     }
 
     @Test
@@ -111,7 +74,7 @@ class CorgiClientExecutionTest {
             sendJson(exchange, 200, card);
         });
 
-        CorgiClient client = CorgiClient.builder()
+        A2aClient client = A2aClient.builder()
                 .token("svc-token")
                 .allowInsecureHttp(true)
                 .build();
@@ -152,7 +115,7 @@ class CorgiClientExecutionTest {
             sendJson(exchange, 200, card);
         });
 
-        CorgiClient client = CorgiClient.builder().token("tok").allowInsecureHttp(true).build();
+        A2aClient client = A2aClient.builder().token("tok").allowInsecureHttp(true).build();
 
         AgentClient evil = client.fromCardUrl(baseUrl + "/agents/evil/.well-known/agent-card.json");
         assertThrows(SecurityException.class, evil::discoverCard);
@@ -193,15 +156,14 @@ class CorgiClientExecutionTest {
                     """);
         });
 
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
+        A2aClient client = A2aClient.builder()
                 .token("tok")
                 .allowInsecureHttp(true)
                 .retryPolicy(RetryPolicy.builder().maxAttempts(3).initialDelay(Duration.ofMillis(50)).build())
                 .sleeper(slept::add)
                 .build();
 
-        SendMessageResponse resp = client.agent("notes").sendMessage(
+        SendMessageResponse resp = client.fromHttpBaseUrl(baseUrl + "/agents/notes/http").sendMessage(
                 SendMessageRequest.ofData(Map.of("text", "hello")));
 
         assertEquals("task-1", resp.getTask().getId());
@@ -258,7 +220,7 @@ class CorgiClientExecutionTest {
         });
 
         List<Duration> pollDelays = new ArrayList<>();
-        CorgiClient client = CorgiClient.builder()
+        A2aClient client = A2aClient.builder()
                 .token("svc-token")
                 .allowInsecureHttp(true)
                 .pollInterval(Duration.ofMillis(100))
@@ -302,13 +264,12 @@ class CorgiClientExecutionTest {
                     """);
         });
 
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
+        A2aClient client = A2aClient.builder()
                 .token("default-service-token")
                 .allowInsecureHttp(true)
                 .build();
 
-        TaskListPage page = client.agent("notes").listTasks(
+        TaskListPage page = client.fromHttpBaseUrl(baseUrl + "/agents/notes/http").listTasks(
                 ListTasksQuery.builder()
                         .contextId("chat-1")
                         .status(TaskState.TASK_STATE_COMPLETED)
@@ -348,12 +309,11 @@ class CorgiClientExecutionTest {
             exchange.close();
         });
 
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
+        A2aClient client = A2aClient.builder()
                 .token("svc-key")
                 .allowInsecureHttp(true)
                 .build();
-        AgentClient agent = client.agent("notes");
+        AgentClient agent = client.fromHttpBaseUrl(baseUrl + "/agents/notes/http");
 
         ArtifactDownload dl = agent.downloadArtifact(
                 baseUrl + "/artifacts/download?id=art-1&exp=1700000000&sig=abc123");

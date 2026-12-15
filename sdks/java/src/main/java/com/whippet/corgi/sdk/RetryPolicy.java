@@ -57,17 +57,15 @@ public final class RetryPolicy {
      * Respects server-provided Retry-After when present.
      */
     public Duration delayForAttempt(int attempt, Duration retryAfter) {
-        if (retryAfter != null && !retryAfter.isNegative()) {
-            return retryAfter;
-        }
         double factor = Math.pow(backoffMultiplier, Math.max(0, attempt - 1));
         long delayMs = Math.round(initialDelay.toMillis() * factor);
         long maxMs = maxDelay.toMillis();
-        return Duration.ofMillis(Math.min(delayMs, maxMs));
+        Duration delay = Duration.ofMillis(Math.min(delayMs, maxMs));
+        return retryAfter != null && retryAfter.compareTo(delay) > 0 ? retryAfter : delay;
     }
 
     public static final class Builder {
-        private int maxAttempts = 3;
+        private int maxAttempts = 4;
         private Duration initialDelay = Duration.ofMillis(200);
         private Duration maxDelay = Duration.ofSeconds(5);
         private double backoffMultiplier = 2.0;
@@ -75,8 +73,8 @@ public final class RetryPolicy {
         private Builder() {}
 
         public Builder maxAttempts(int maxAttempts) {
-            if (maxAttempts < 1) {
-                throw new IllegalArgumentException("maxAttempts must be >= 1");
+            if (maxAttempts < 1 || maxAttempts > 4) {
+                throw new IllegalArgumentException("maxAttempts must be 1 to 4");
             }
             this.maxAttempts = maxAttempts;
             return this;

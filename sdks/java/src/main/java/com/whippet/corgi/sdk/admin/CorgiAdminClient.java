@@ -18,7 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Isolated administration-plane client for Corgi consumer registration, Project Key governance,
+ * Isolated administration-plane client for Corgi consumer registration, Workspace API key governance,
  * and production key request approval workflows.
  *
  * <p>Supports Bearer token authentication (bootstrap / automation) and Session Cookie authentication
@@ -168,237 +168,126 @@ public final class CorgiAdminClient {
         return transport.readJson(response.body(), ConsumerView.class);
     }
 
-    // ---- Project Keys ----
+    public record Keys(List<ApiKey> items, long revision,
+                       @com.fasterxml.jackson.annotation.JsonProperty("next_cursor") String nextCursor) {}
+    public record Requests(List<KeyRequest> items, long revision,
+                           @com.fasterxml.jackson.annotation.JsonProperty("next_cursor") String nextCursor) {}
+    public record SwitchState(long revision, Boolean enabled, Boolean available, String reason, String alias,
+                              List<String> affectedTargets) {}
 
-    public List<ProjectKey> listKeys(String workspaceId, String projectId) {
-        return listKeys(workspaceId, projectId, RequestOptions.defaults());
+    private static String workspace(String ws) {
+        return "/v1/admin/workspaces/" + UrlGuard.encodePathSegment(ws);
     }
 
-    public List<ProjectKey> listKeys(String workspaceId, String projectId, RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId) + "/keys";
-        HttpResponse<byte[]> response = sendJson("GET", path, null, opts, true, true);
-        KeysEnvelope envelope = transport.readJson(response.body(), KeysEnvelope.class);
-        return envelope != null && envelope.keys != null ? envelope.keys : Collections.emptyList();
+    private static String key(String ws, String lineage) {
+        return workspace(ws) + "/api-keys/" + UrlGuard.encodePathSegment(lineage);
     }
 
-    public IssuedKey createKey(String workspaceId, String projectId, CreateKeyRequest req) {
-        return createKey(workspaceId, projectId, req, RequestOptions.defaults());
+    private <T> T read(String path, Class<T> type) {
+        return transport.readJson(sendJson("GET", path, null, null, true, true).body(), type);
     }
 
-    public IssuedKey createKey(String workspaceId, String projectId, CreateKeyRequest req, RequestOptions opts) {
-        if (req == null) {
-            throw new IllegalArgumentException("req must not be null");
-        }
-        String path = projectPath(workspaceId, projectId) + "/keys";
-        HttpResponse<byte[]> response = sendJson("POST", path, transport.writeJson(req), opts, true, false);
-        return transport.readJson(response.body(), IssuedKey.class);
+    private <T> T write(String method, String path, Object data, Class<T> type, RequestOptions opts) {
+        if (data == null) throw new IllegalArgumentException("Request body required");
+        var response = sendJson(method, path, transport.writeJson(data), opts, true, false);
+        return transport.readJson(response.body(), type);
     }
 
-    public ProjectKey updateKey(String workspaceId, String projectId, String keyId, UpdateKeyRequest req) {
-        return updateKey(workspaceId, projectId, keyId, req, RequestOptions.defaults());
+    public Keys listKeys(String ws) { return listKeys(ws, null); }
+
+    public Keys listKeys(String ws, String cursor) {
+        return read(workspace(ws) + "/api-keys" + query(null, cursor), Keys.class);
     }
 
-    public ProjectKey updateKey(
-            String workspaceId,
-            String projectId,
-            String keyId,
-            UpdateKeyRequest req,
-            RequestOptions opts) {
-        if (req == null) {
-            throw new IllegalArgumentException("req must not be null");
-        }
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId);
-        HttpResponse<byte[]> response = sendJson("PATCH", path, transport.writeJson(req), opts, true, false);
-        return transport.readJson(response.body(), ProjectKey.class);
+    public ApiKey getKey(String ws, String lineage) {
+        return read(key(ws, lineage), ApiKey.class);
     }
 
-    public IssuedKey rotateKey(String workspaceId, String projectId, String keyId, RotateKeyRequest req) {
-        return rotateKey(workspaceId, projectId, keyId, req, RequestOptions.defaults());
+    public IssuedKey createKey(String ws, CreateKeyRequest request) {
+        return write("POST", workspace(ws) + "/api-keys", request, IssuedKey.class, null);
     }
 
-    public IssuedKey rotateKey(
-            String workspaceId,
-            String projectId,
-            String keyId,
-            RotateKeyRequest req,
-            RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId) + "/rotate";
-        byte[] body = req != null ? transport.writeJson(req) : EMPTY_JSON_OBJECT;
-        HttpResponse<byte[]> response = sendJson("POST", path, body, opts, true, false);
-        return transport.readJson(response.body(), IssuedKey.class);
+    public ApiKey updateKey(String ws, String lineage, UpdateKeyRequest request) {
+        return write("PATCH", key(ws, lineage), request, ApiKey.class, null);
     }
 
-    public ProjectKey suspendKey(String workspaceId, String projectId, String keyId, String reason) {
-        return suspendKey(workspaceId, projectId, keyId, reason, RequestOptions.defaults());
+    public IssuedKey rotateKey(String ws, String lineage, RotateKeyRequest request) {
+        return write("POST", key(ws, lineage) + "/rotate", request, IssuedKey.class, null);
     }
 
-    public ProjectKey suspendKey(
-            String workspaceId,
-            String projectId,
-            String keyId,
-            String reason,
-            RequestOptions opts) {
-        if (reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("reason must not be blank");
-        }
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId) + "/suspend";
-        HttpResponse<byte[]> response = sendJson(
-                "POST",
-                path,
-                transport.writeJson(Map.of("reason", reason)),
-                opts,
-                true,
-                false);
-        return transport.readJson(response.body(), ProjectKey.class);
+    public IssuedKey claimKey(String ws, String lineage, long revision) {
+        return write("POST", key(ws, lineage) + "/claim", Map.of("revision", revision), IssuedKey.class, null);
     }
 
-    public ProjectKey resumeKey(String workspaceId, String projectId, String keyId, String reason) {
-        return resumeKey(workspaceId, projectId, keyId, reason, RequestOptions.defaults());
+    private static Map<String, Object> reason(long revision, String reason) {
+        if (reason == null || reason.isBlank()) throw new IllegalArgumentException("Reason required");
+        return Map.of("revision", revision, "reason", reason);
     }
 
-    public ProjectKey resumeKey(
-            String workspaceId,
-            String projectId,
-            String keyId,
-            String reason,
-            RequestOptions opts) {
-        if (reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("reason must not be blank");
-        }
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId) + "/resume";
-        HttpResponse<byte[]> response = sendJson(
-                "POST",
-                path,
-                transport.writeJson(Map.of("reason", reason)),
-                opts,
-                true,
-                false);
-        return transport.readJson(response.body(), ProjectKey.class);
+    public ApiKey suspendKey(String ws, String lineage, long revision, String reason) {
+        return write("POST", key(ws, lineage) + "/suspend", reason(revision, reason), ApiKey.class, null);
     }
 
-    public ProjectKey claimKey(String workspaceId, String projectId, String keyId, String owningTeam) {
-        return claimKey(workspaceId, projectId, keyId, owningTeam, RequestOptions.defaults());
+    public ApiKey resumeKey(String ws, String lineage, long revision, String reason) {
+        return write("POST", key(ws, lineage) + "/resume", reason(revision, reason), ApiKey.class, null);
     }
 
-    public ProjectKey claimKey(
-            String workspaceId,
-            String projectId,
-            String keyId,
-            String owningTeam,
-            RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId) + "/claim";
-        byte[] body = (owningTeam != null && !owningTeam.isBlank())
-                ? transport.writeJson(Map.of("owning_team", owningTeam))
-                : EMPTY_JSON_OBJECT;
-        HttpResponse<byte[]> response = sendJson("POST", path, body, opts, true, false);
-        return transport.readJson(response.body(), ProjectKey.class);
+    public ApiKey revokeKey(String ws, String lineage, long revision, String reason) {
+        return write("POST", key(ws, lineage) + "/revoke", reason(revision, reason), ApiKey.class, null);
     }
 
-    public void deleteKey(String workspaceId, String projectId, String keyId) {
-        deleteKey(workspaceId, projectId, keyId, RequestOptions.defaults());
+    private static String query(String status, String cursor) {
+        StringBuilder qs = new StringBuilder();
+        appendQuery(qs, "status", status);
+        appendQuery(qs, "cursor", cursor);
+        return qs.isEmpty() ? "" : "?" + qs;
     }
 
-    public void deleteKey(String workspaceId, String projectId, String keyId, RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId) + "/keys/" + UrlGuard.encodePathSegment(keyId);
-        sendJson("DELETE", path, null, opts, true, false);
+    public Requests listKeyRequests(String ws) { return listKeyRequests(ws, null, null); }
+
+    public Requests listKeyRequests(String ws, String status, String cursor) {
+        return read(workspace(ws) + "/key-requests" + query(status, cursor), Requests.class);
     }
 
-    // ---- Key Requests ----
-
-    public KeyRequest createKeyRequest(String workspaceId, String projectId, CreateKeyRequestInput req) {
-        return createKeyRequest(workspaceId, projectId, req, RequestOptions.defaults());
+    public KeyRequest createKeyRequest(String ws, CreateKeyRequest request) {
+        return write("POST", workspace(ws) + "/key-requests", request, KeyRequest.class, null);
     }
 
-    public KeyRequest createKeyRequest(
-            String workspaceId,
-            String projectId,
-            CreateKeyRequestInput req,
-            RequestOptions opts) {
-        if (req == null) {
-            throw new IllegalArgumentException("req must not be null");
-        }
-        String path = projectPath(workspaceId, projectId) + "/key-requests";
-        HttpResponse<byte[]> response = sendJson("POST", path, transport.writeJson(req), opts, true, false);
-        return transport.readJson(response.body(), KeyRequest.class);
+    public KeyRequest approveKeyRequest(String ws, String id, long revision, String note) {
+        return approveKeyRequest(ws, id, revision, note, null);
     }
 
-    public List<KeyRequest> listKeyRequests(ListKeyRequestsQuery query) {
-        return listKeyRequests(query, RequestOptions.defaults());
+    public KeyRequest approveKeyRequest(String ws, String id, long revision, String note, RequestOptions opts) {
+        String path = workspace(ws) + "/key-requests/" + UrlGuard.encodePathSegment(id) + "/approve";
+        return write("POST", path, note == null ? Map.of("revision", revision)
+                : Map.of("revision", revision, "note", note), KeyRequest.class, opts);
     }
 
-    public List<KeyRequest> listKeyRequests(ListKeyRequestsQuery query, RequestOptions opts) {
-        StringBuilder path = new StringBuilder("/v1/admin/key-requests");
-        if (query != null) {
-            StringBuilder qs = new StringBuilder();
-            appendQuery(qs, "workspace_id", query.getWorkspaceId());
-            appendQuery(qs, "project_id", query.getProjectId());
-            appendQuery(qs, "status", query.getStatus());
-            if (qs.length() > 0) {
-                path.append('?').append(qs);
-            }
-        }
-        HttpResponse<byte[]> response = sendJson("GET", path.toString(), null, opts, true, true);
-        KeyRequestsEnvelope envelope = transport.readJson(response.body(), KeyRequestsEnvelope.class);
-        return envelope != null && envelope.requests != null ? envelope.requests : Collections.emptyList();
+    public KeyRequest rejectKeyRequest(String ws, String id, long revision, String reason) {
+        String path = workspace(ws) + "/key-requests/" + UrlGuard.encodePathSegment(id) + "/reject";
+        return write("POST", path, reason(revision, reason), KeyRequest.class, null);
     }
 
-    public KeyRequest approveKeyRequest(String workspaceId, String projectId, String requestId, String note) {
-        return approveKeyRequest(workspaceId, projectId, requestId, note, RequestOptions.defaults());
+    public SwitchState projectAvailability(String ws, String project) {
+        return read(projectPath(ws, project) + "/availability", SwitchState.class);
     }
 
-    public KeyRequest approveKeyRequest(
-            String workspaceId,
-            String projectId,
-            String requestId,
-            String note,
-            RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId)
-                + "/key-requests/" + UrlGuard.encodePathSegment(requestId) + "/approve";
-        byte[] body = (note != null && !note.isBlank())
-                ? transport.writeJson(Map.of("note", note))
-                : EMPTY_JSON_OBJECT;
-        HttpResponse<byte[]> response = sendJson("POST", path, body, opts, true, false);
-        return transport.readJson(response.body(), KeyRequest.class);
+    public SwitchState setProjectAvailability(String ws, String project, boolean enabled, long revision) {
+        return write("PUT", projectPath(ws, project) + "/availability",
+                Map.of("enabled", enabled, "revision", revision), SwitchState.class, null);
     }
 
-    public KeyRequest rejectKeyRequest(String workspaceId, String projectId, String requestId, String reason) {
-        return rejectKeyRequest(workspaceId, projectId, requestId, reason, RequestOptions.defaults());
+    private static String publication(String ws, String project, String alias) {
+        return projectPath(ws, project) + "/publications/" + UrlGuard.encodePathSegment(alias) + "/availability";
     }
 
-    public KeyRequest rejectKeyRequest(
-            String workspaceId,
-            String projectId,
-            String requestId,
-            String reason,
-            RequestOptions opts) {
-        if (reason == null || reason.isBlank()) {
-            throw new IllegalArgumentException("reason must not be blank");
-        }
-        String path = projectPath(workspaceId, projectId)
-                + "/key-requests/" + UrlGuard.encodePathSegment(requestId) + "/reject";
-        HttpResponse<byte[]> response = sendJson(
-                "POST",
-                path,
-                transport.writeJson(Map.of("reason", reason)),
-                opts,
-                true,
-                false);
-        return transport.readJson(response.body(), KeyRequest.class);
+    public SwitchState publicationAvailability(String ws, String project, String alias) {
+        return read(publication(ws, project, alias), SwitchState.class);
     }
 
-    public IssuedKey issueKeyRequest(String workspaceId, String projectId, String requestId) {
-        return issueKeyRequest(workspaceId, projectId, requestId, RequestOptions.defaults());
-    }
-
-    public IssuedKey issueKeyRequest(
-            String workspaceId,
-            String projectId,
-            String requestId,
-            RequestOptions opts) {
-        String path = projectPath(workspaceId, projectId)
-                + "/key-requests/" + UrlGuard.encodePathSegment(requestId) + "/issue";
-        HttpResponse<byte[]> response = sendJson("POST", path, EMPTY_JSON_OBJECT, opts, true, false);
-        return transport.readJson(response.body(), IssuedKey.class);
+    public SwitchState setPublicationAvailability(String ws, String project, String alias, boolean enabled, long revision) {
+        return write("PUT", publication(ws, project, alias),
+                Map.of("enabled", enabled, "revision", revision), SwitchState.class, null);
     }
 
     // ---- Internal Helpers ----
@@ -501,14 +390,6 @@ public final class CorgiAdminClient {
 
     private static final class ConsumersEnvelope {
         public List<ConsumerView> consumers;
-    }
-
-    private static final class KeysEnvelope {
-        public List<ProjectKey> keys;
-    }
-
-    private static final class KeyRequestsEnvelope {
-        public List<KeyRequest> requests;
     }
 
     public static final class Builder {

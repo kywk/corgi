@@ -16,6 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Shared HTTP transport with Redirect.NEVER, Retry-After handling, and structured error parsing.
@@ -83,6 +86,26 @@ public final class HttpTransport {
         return allowInsecureHttp;
     }
 
+    // Bound the entire background exchange, including a stalled response body. No transport retries.
+    HttpResponse<byte[]> check(URI uri, Map<String, String> headers, byte[] body, Duration timeout) {
+        UrlGuard.validateUri(uri, allowInsecureHttp);
+        HttpRequest request = buildRequest(body == null ? "GET" : "POST", uri, headers, body, timeout);
+        var pending = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+        try {
+            var response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            if (response.statusCode() == 200) return response;
+            throw CorgiApiException.fromHttpResponse(response.statusCode(),
+                    new String(response.body(), StandardCharsets.UTF_8), parseRetryAfter(response), objectMapper);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CorgiApiException(0, "interrupted", "Check interrupted", null, false, null, e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new CorgiApiException(0, "transport_error", "Check failed", null, true, null, e);
+        } finally {
+            pending.cancel(true);
+        }
+    }
+
     public HttpResponse<byte[]> sendBytes(
             String method,
             URI uri,
@@ -90,10 +113,16 @@ public final class HttpTransport {
             byte[] body,
             Duration timeout,
             boolean allowRetry) {
+        return sendBytes(method, uri, headers, body, timeout, allowRetry, () -> {});
+    }
+
+    HttpResponse<byte[]> sendBytes(String method, URI uri, Map<String, String> headers, byte[] body,
+                                   Duration timeout, boolean allowRetry, Runnable beforeAttempt) {
         UrlGuard.validateUri(uri, allowInsecureHttp);
         int maxAttempts = allowRetry ? retryPolicy.getMaxAttempts() : 1;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            beforeAttempt.run();
             HttpRequest request = buildRequest(method, uri, headers, body, timeout);
             try {
                 HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
@@ -229,7 +258,13 @@ public final class HttpTransport {
                 return Duration.ofSeconds(seconds);
             }
         } catch (NumberFormatException ignored) {
-            // Only integer seconds are required by Corgi contract.
+            try {
+                var date = java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+                Duration remaining = Duration.between(java.time.Instant.now(), date.toInstant());
+                return remaining.isNegative() ? Duration.ZERO : remaining;
+            } catch (java.time.format.DateTimeParseException invalid) {
+                return null;
+            }
         }
         return null;
     }

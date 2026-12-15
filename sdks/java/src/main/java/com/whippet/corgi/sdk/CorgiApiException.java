@@ -151,7 +151,8 @@ public class CorgiApiException extends RuntimeException {
     }
 
     public static boolean isRetryableError(int statusCode, String code) {
-        if ("-32602".equals(code)) {
+        if ("-32602".equals(code) || (code != null && (code.startsWith("budget_")
+                || code.startsWith("subproject_limit") || code.equals("slug_conflict")))) {
             return false;
         }
         if (statusCode == 400 || statusCode == 401 || statusCode == 403

@@ -162,165 +162,79 @@ class CorgiAdminClientTest {
         assertTrue(seenPutBody.get().contains("\"client_id\":\"notes-web\""));
     }
 
-    @Test
-    void keysLifecycleRoutes() throws Exception {
-        AtomicReference<String> lastMethod = new AtomicReference<>();
-        AtomicReference<String> lastPath = new AtomicReference<>();
-        AtomicReference<String> lastBody = new AtomicReference<>();
-
-        server.createContext("/v1/admin/workspaces/ws-1/projects/pr-1/keys", exchange -> {
-            String method = exchange.getRequestMethod();
-            String path = exchange.getRequestURI().getPath();
-            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            lastMethod.set(method);
-            lastPath.set(path);
-            lastBody.set(body);
-
-            if ("GET".equals(method) && path.endsWith("/keys")) {
-                sendJson(exchange, 200, "{\"keys\":[{\"id\":\"key-1\",\"name\":\"dev-key\",\"status\":\"active\",\"lineage_id\":\"key-1\"}]}");
-            } else if ("POST".equals(method) && path.endsWith("/keys")) {
-                sendJson(exchange, 201, "{\"key\":{\"id\":\"key-1\",\"name\":\"dev-key\",\"environment\":\"non_prod\",\"status\":\"active\"},\"token\":\"cgk_secret_1\"}");
-            } else if ("PATCH".equals(method) && path.endsWith("/keys/key-1")) {
-                sendJson(exchange, 200, "{\"id\":\"key-1\",\"owning_team\":\"platform\",\"rate_limit_rps\":20,\"status\":\"active\"}");
-            } else if ("POST".equals(method) && path.endsWith("/keys/key-1/rotate")) {
-                sendJson(exchange, 201, "{\"key\":{\"id\":\"key-2\",\"lineage_id\":\"key-1\",\"supersedes_key_id\":\"key-1\",\"status\":\"active\"},\"token\":\"cgk_secret_2\"}");
-            } else if ("POST".equals(method) && path.endsWith("/keys/key-1/suspend")) {
-                sendJson(exchange, 200, "{\"id\":\"key-1\",\"status\":\"suspended\",\"suspended_reason\":\"incident\"}");
-            } else if ("POST".equals(method) && path.endsWith("/keys/key-1/resume")) {
-                sendJson(exchange, 200, "{\"id\":\"key-1\",\"status\":\"active\"}");
-            } else if ("POST".equals(method) && path.endsWith("/keys/key-1/claim")) {
-                sendJson(exchange, 200, "{\"id\":\"key-1\",\"owning_team\":\"sre\",\"handover_state\":\"none\"}");
-            } else if ("DELETE".equals(method) && path.endsWith("/keys/key-1")) {
-                exchange.sendResponseHeaders(204, -1);
-                exchange.close();
-            }
+    @Test void workspaceLifecycleAndApproval() {
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var bodies = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();
+        String key = """
+                {"lineageId":"L","revision":8,"grants":[{"projectId":"A","enabled":true,"actions":["invoke"],"targets":["x"]}]}
+                """;
+        server.createContext("/v1/admin/workspaces/W/", ex -> {
+            String path = ex.getRequestURI().toString().substring("/v1/admin/workspaces/W".length());
+            calls.add(ex.getRequestMethod() + " " + path);
+            bodies.add(MAPPER.readTree(ex.getRequestBody()));
+            String issued = "{\"key\":" + key + ",\"token\":\"once\"}";
+            String body = switch (path) {
+                case "/api-keys", "/key-requests" -> ex.getRequestMethod().equals("GET")
+                        ? "{\"items\":[" + key + "],\"revision\":8}" : path.equals("/api-keys") ? issued : key;
+                case "/api-keys/L/claim", "/api-keys/L/rotate" -> issued;
+                default -> key;
+            };
+            sendJson(ex, 200, body);
         });
-
-        CorgiAdminClient admin = CorgiAdminClient.builder()
-                .baseUrl(baseUrl)
-                .token("admin-tok")
-                .allowInsecureHttp(true)
-                .build();
-
-        IssuedKey created = admin.createKey("ws-1", "pr-1", CreateKeyRequest.builder()
-                .name("dev-key")
-                .environment("non_prod")
-                .ownerActorId("actor-1")
-                .owningTeam("notes")
-                .description("dev backend")
-                .rateLimitRps(10)
-                .maxConcurrency(2)
-                .build());
-        assertEquals("cgk_secret_1", created.getToken());
-        assertEquals("key-1", created.getKey().getId());
-
-        List<ProjectKey> keys = admin.listKeys("ws-1", "pr-1");
-        assertEquals(1, keys.size());
-
-        ProjectKey updated = admin.updateKey("ws-1", "pr-1", "key-1", UpdateKeyRequest.builder()
-                .owningTeam("platform")
-                .rateLimitRps(20)
-                .build());
-        assertEquals("PATCH", lastMethod.get());
-        assertEquals(20, updated.getRateLimitRps());
-
-        IssuedKey rotated = admin.rotateKey("ws-1", "pr-1", "key-1", RotateKeyRequest.builder()
-                .overlapDays(7)
-                .expiresAt(Instant.parse("2027-01-01T00:00:00Z"))
-                .build());
-        assertEquals("key-2", rotated.getKey().getId());
-        assertEquals("key-1", rotated.getKey().getSupersedesKeyId());
-        assertEquals("cgk_secret_2", rotated.getToken());
-        JsonNode rotateJson = MAPPER.readTree(lastBody.get());
-        assertEquals(7, rotateJson.get("overlap_days").asInt());
-
-        ProjectKey suspended = admin.suspendKey("ws-1", "pr-1", "key-1", "incident");
-        assertEquals("suspended", suspended.getStatus());
-        assertEquals("incident", suspended.getSuspendedReason());
-
-        ProjectKey resumed = admin.resumeKey("ws-1", "pr-1", "key-1", "resolved");
-        assertEquals("active", resumed.getStatus());
-
-        ProjectKey claimed = admin.claimKey("ws-1", "pr-1", "key-1", "sre");
-        assertEquals("sre", claimed.getOwningTeam());
-        assertEquals("none", claimed.getHandoverState());
-
-        admin.deleteKey("ws-1", "pr-1", "key-1");
-        assertEquals("DELETE", lastMethod.get());
-        assertTrue(lastPath.get().endsWith("/keys/key-1"));
+        var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
+        var grant = new ProjectGrant("A", true, List.of("invoke"), List.of("x"), false);
+        var grants = List.of(grant, new ProjectGrant("B", true, List.of("read"), List.of(), false));
+        var create = new CreateKeyRequest("demo", "description", Instant.EPOCH, "non_prod", "actor", "team",
+                grants, 7, null, null, null);
+        assertEquals(8, admin.listKeys("W").revision());
+        assertEquals("once", admin.createKey("W", create).getToken());
+        assertEquals(grant, admin.getKey("W", "L").grants().get(0));
+        admin.updateKey("W", "L", new UpdateKeyRequest(7, null, "edit", null, null, null, null, null, null));
+        admin.updateKey("W", "L", new UpdateKeyRequest(7, null, null, null, null, null, grants, null, null));
+        assertEquals("once", admin.rotateKey("W", "L", new RotateKeyRequest(7, null, 1)).getToken());
+        admin.suspendKey("W", "L", 7, "pause");
+        admin.resumeKey("W", "L", 7, "resume");
+        admin.revokeKey("W", "L", 7, "retire");
+        assertEquals("L", admin.listKeyRequests("W").items().get(0).lineageId());
+        admin.createKeyRequest("W", new CreateKeyRequest("prod", "reason", null, "prod", "actor", "team",
+                grants, 7, null, null, null));
+        admin.approveKeyRequest("W", "R", 7, "ok", RequestOptions.withToken("reviewer"));
+        admin.rejectKeyRequest("W", "S", 7, "denied");
+        assertEquals("once", admin.claimKey("W", "L", 7).getToken());
+        assertEquals(List.of("GET /api-keys", "POST /api-keys", "GET /api-keys/L", "PATCH /api-keys/L",
+                "PATCH /api-keys/L", "POST /api-keys/L/rotate", "POST /api-keys/L/suspend", "POST /api-keys/L/resume",
+                "POST /api-keys/L/revoke", "GET /key-requests", "POST /key-requests", "POST /key-requests/R/approve",
+                "POST /key-requests/S/reject", "POST /api-keys/L/claim"), calls);
+        assertEquals("actor", bodies.get(1).get("owner").asText());
+        assertEquals("team", bodies.get(1).get("owningTeam").asText());
+        assertFalse(bodies.get(3).has("grants"));
+        assertEquals(2, bodies.get(4).get("grants").size());
+        assertEquals("false", bodies.get(4).at("/grants/0/createSubproject").asText());
+        for (int i = 0; i < calls.size(); i++)
+            if (!calls.get(i).startsWith("GET")) assertEquals(7, bodies.get(i).path("revision").asInt());
+        assertThrows(IllegalArgumentException.class, () -> new UpdateKeyRequest(7, null, null, null, null, null,
+                List.of(grant, grant), null, null));
     }
 
-    @Test
-    void keyRequestsApprovalWorkflow() {
-        AtomicReference<String> seenListQuery = new AtomicReference<>();
-        AtomicReference<String> seenIssueAuth = new AtomicReference<>();
-
-        server.createContext("/v1/admin/key-requests", exchange -> {
-            seenListQuery.set(exchange.getRequestURI().getRawQuery());
-            sendJson(exchange, 200, """
-                    {"requests":[{"id":"req-1","workspace_id":"ws-1","project_id":"pr-1","name":"prod-key","environment":"prod","status":"pending"}]}
-                    """);
+    @Test void switchesUseRevisionAndNeverReplayConflict() {
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        server.createContext("/v1/admin/workspaces/W/projects/A/", ex -> {
+            calls.add(ex.getRequestMethod() + " " + ex.getRequestURI());
+            JsonNode body = MAPPER.readTree(ex.getRequestBody());
+            if (body.path("revision").asInt() == 9) sendJson(ex, 409, "{}");
+            else sendJson(ex, 200, "{\"revision\":8,\"enabled\":false}");
         });
-        server.createContext("/v1/admin/workspaces/ws-1/projects/pr-1/key-requests", exchange -> {
-            String path = exchange.getRequestURI().getPath();
-            if (path.endsWith("/key-requests")) {
-                sendJson(exchange, 201, """
-                        {"id":"req-1","workspace_id":"ws-1","project_id":"pr-1","name":"prod-key","environment":"prod","status":"pending"}
-                        """);
-            } else if (path.endsWith("/req-1/approve")) {
-                sendJson(exchange, 200, """
-                        {"id":"req-1","status":"approved","decided_by":"approver-1"}
-                        """);
-            } else if (path.endsWith("/req-2/reject")) {
-                sendJson(exchange, 200, """
-                        {"id":"req-2","status":"rejected","reason":"missing justification"}
-                        """);
-            } else if (path.endsWith("/req-1/issue")) {
-                seenIssueAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
-                sendJson(exchange, 201, """
-                        {"key":{"id":"key-prod-1","environment":"prod","status":"active"},"token":"cgk_prod_once"}
-                        """);
-            }
-        });
-
-        CorgiAdminClient admin = CorgiAdminClient.builder()
-                .baseUrl(baseUrl)
-                .token("requester-token")
-                .allowInsecureHttp(true)
-                .build();
-
-        KeyRequest created = admin.createKeyRequest("ws-1", "pr-1", CreateKeyRequestInput.builder()
-                .name("prod-key")
-                .environment("prod")
-                .ownerActorId("actor-1")
-                .owningTeam("notes")
-                .description("prod backend")
-                .build());
-        assertEquals("req-1", created.getId());
-        assertEquals("pending", created.getStatus());
-
-        List<KeyRequest> pending = admin.listKeyRequests(ListKeyRequestsQuery.builder()
-                .workspaceId("ws-1")
-                .projectId("pr-1")
-                .status("pending")
-                .build());
-        assertEquals(1, pending.size());
-        assertTrue(seenListQuery.get().contains("workspace_id=ws-1"));
-        assertTrue(seenListQuery.get().contains("project_id=pr-1"));
-        assertTrue(seenListQuery.get().contains("status=pending"));
-
-        KeyRequest approved = admin.approveKeyRequest(
-                "ws-1", "pr-1", "req-1", "looks good", RequestOptions.withToken("approver-token"));
-        assertEquals("approved", approved.getStatus());
-
-        KeyRequest rejected = admin.rejectKeyRequest(
-                "ws-1", "pr-1", "req-2", "missing justification", RequestOptions.withToken("approver-token"));
-        assertEquals("rejected", rejected.getStatus());
-
-        IssuedKey issued = admin.issueKeyRequest("ws-1", "pr-1", "req-1");
-        assertEquals("cgk_prod_once", issued.getToken());
-        assertEquals("key-prod-1", issued.getKey().getId());
-        assertEquals("Bearer requester-token", seenIssueAuth.get());
+        var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
+        assertEquals(8, admin.projectAvailability("W", "A").revision());
+        admin.setProjectAvailability("W", "A", false, 7);
+        admin.publicationAvailability("W", "A", "g");
+        admin.setPublicationAvailability("W", "A", "g", false, 7);
+        assertEquals(409, assertThrows(com.whippet.corgi.sdk.CorgiApiException.class,
+                () -> admin.setProjectAvailability("W", "A", true, 9)).getStatusCode());
+        String root = "/v1/admin/workspaces/W/projects/A/";
+        assertEquals(List.of("GET " + root + "availability", "PUT " + root + "availability",
+                "GET " + root + "publications/g/availability", "PUT " + root + "publications/g/availability",
+                "PUT " + root + "availability"), calls);
     }
 
     private static void sendJson(HttpExchange exchange, int status, String json) throws IOException {

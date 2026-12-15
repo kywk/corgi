@@ -60,9 +60,9 @@ class StreamingAndErrorTest {
             }
         });
 
-        CorgiClient client = CorgiClient.builder().baseUrl(baseUrl).token("tok").allowInsecureHttp(true).build();
+        A2aClient client = A2aClient.builder().token("tok").allowInsecureHttp(true).build();
         List<StreamEvent> events = new ArrayList<>();
-        try (EventStream stream = client.agent("notes").streamMessage(SendMessageRequest.ofData(Map.of("text", "hi")))) {
+        try (EventStream stream = client.fromHttpBaseUrl(baseUrl + "/agents/notes/http").streamMessage(SendMessageRequest.ofData(Map.of("text", "hi")))) {
             for (StreamEvent ev : stream) {
                 events.add(ev);
             }
@@ -104,8 +104,7 @@ class StreamingAndErrorTest {
             }
         });
 
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
+        A2aClient client = A2aClient.builder()
                 .token("tok")
                 .allowInsecureHttp(true)
                 .retryPolicy(RetryPolicy.builder().maxAttempts(3).initialDelay(Duration.ZERO).build())
@@ -113,12 +112,12 @@ class StreamingAndErrorTest {
 
         CorgiApiException ex = assertThrows(
                 CorgiApiException.class,
-                () -> client.agent("notes").streamMessage(SendMessageRequest.ofText("hi")));
+                () -> client.fromHttpBaseUrl(baseUrl + "/agents/notes/http").streamMessage(SendMessageRequest.ofText("hi")));
         assertEquals(503, ex.getStatusCode());
         assertEquals(1, streamAttempts.get(), "streamMessage must never auto-retry");
 
         List<StreamEvent> subEvents = new ArrayList<>();
-        try (EventStream sub = client.agent("notes").subscribeTask("t-9")) {
+        try (EventStream sub = client.fromHttpBaseUrl(baseUrl + "/agents/notes/http").subscribeTask("t-9")) {
             for (StreamEvent ev : sub) {
                 subEvents.add(ev);
             }
@@ -162,13 +161,12 @@ class StreamingAndErrorTest {
             sendJson(ex, 400, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"messageId content mismatch\"}}");
         });
 
-        CorgiClient client = CorgiClient.builder()
-                .baseUrl(baseUrl)
+        A2aClient client = A2aClient.builder()
                 .token("tok")
                 .allowInsecureHttp(true)
                 .retryPolicy(RetryPolicy.builder().maxAttempts(3).initialDelay(Duration.ZERO).build())
                 .build();
-        AgentClient agent = client.agent("err");
+        AgentClient agent = client.fromHttpBaseUrl(baseUrl + "/agents/err/http");
 
         CorgiApiException e400 = assertThrows(CorgiApiException.class, () -> agent.getTask("t400"));
         assertEquals(400, e400.getStatusCode());
