@@ -1410,19 +1410,57 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
-                "expectedRevision": {"$ref": "#/components/schemas/Revision"},
-                "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
-                "candidateRevision": {"$ref": "#/components/schemas/Revision"},
-                "missing": {"type": "array", "items": {"type": "string", "minLength": 1}},
-                "permissions": {"type": "array", "items": {"type": "string", "minLength": 1}}
+                "itemId": {
+                  "type": "string",
+                  "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+                },
+                "expectedRevision": {
+                  "$ref": "#/components/schemas/Revision"
+                },
+                "candidateId": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+                },
+                "candidateRevision": {
+                  "$ref": "#/components/schemas/Revision"
+                },
+                "missing": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               },
-              "required": ["itemId", "candidateId", "candidateRevision", "missing", "permissions"]
+              "required": [
+                "itemId",
+                "candidateId",
+                "candidateRevision",
+                "missing",
+                "permissions"
+              ]
             }
           },
-          "impact": {"$ref": "#/components/schemas/Impact"}
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          },
+          "policyRevision": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
-        "required": ["candidates", "impact"]
+        "required": [
+          "candidates",
+          "impact",
+          "policyRevision"
+        ]
       },
       "Trial": {
         "type": "object",

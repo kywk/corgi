@@ -1566,11 +1566,16 @@
       },
       "impact": {
         "$ref": "#/$defs/Impact"
+      },
+      "policyRevision": {
+        "type": "integer",
+        "minimum": 1
       }
     },
     "required": [
       "candidates",
-      "impact"
+      "impact",
+      "policyRevision"
     ]
   },
   "Impact": {

@@ -69,7 +69,8 @@ func (h harness) assignDefault(t *testing.T, p project, target string, tools ...
 	admin.want(t, 200, "POST", path+"/decisions", batch("review", object{"itemId": item.ItemID, "expectedRevision": item.Revision, "action": "review", "reason": "inspect requirement"}))
 	s := object{"itemId": item.ItemID, "expectedRevision": item.Revision + 1}
 	plan := readJSON[struct {
-		Candidates []struct {
+		PolicyRevision int64
+		Candidates     []struct {
 			CandidateID       string
 			CandidateRevision int64
 			Missing           []string
@@ -86,9 +87,7 @@ func (h harness) assignDefault(t *testing.T, p project, target string, tools ...
 		t.Fatalf("no compatible publication %s: %+v", target, plan)
 	}
 	trial := batch("test", s)
-	trial["policyRevision"] = readJSON[struct {
-		Version int64 `json:"policy_version"`
-	}](t, h.admin.want(t, 200, "GET", project, nil)).Version
+	trial["policyRevision"] = plan.PolicyRevision
 	ev := readJSON[struct{ EvidenceID string }](t, admin.want(t, 202, "POST", path+"/test", trial))
 	if ev.EvidenceID == "" {
 		t.Fatal("missing composition evidence")

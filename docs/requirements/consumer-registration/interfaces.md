@@ -61,7 +61,7 @@ Workspace admin 或 superadmin 須有有效範圍與對應動作。Workspace man
 | --- | --- | --- |
 | GET A/registrations | registration.read | status、accessClient、kind、cursor 篩選申請與項目版本，範圍外不列 |
 | GET A/registrations/{registrationId} | registration.read | 項目原文、差異、相依、處理人與證據，另驗正文讀權，越界 404 |
-| POST A/registrations/{registrationId}/preview | registration.preview | 項目預期版及可選候選組，回候選版、缺件、權限與影響，過期 409 |
+| POST A/registrations/{registrationId}/preview | registration.preview | 項目預期版及可選候選組，回 policyRevision、候選版、缺件、權限與影響，過期 409 |
 | POST A/registrations/{registrationId}/test | registration.test | 指定候選版、政策版及項目版，隔離試跑回 202 trialId。未授權工具 403 |
 | GET A/registrations/{registrationId}/trials/{trialId} | registration.test | 試跑狀態、通過時的 evidenceId 與期限，跨單 404 |
 | POST A/registrations/{registrationId}/decisions | registration.decide | 按項目版本、動作、理由、證據判定，200 逐項結果。自審 403、證據失效 409 |

@@ -374,7 +374,8 @@ func TestRegistrationPartialActivation(t *testing.T) {
 	}
 	reviewer.want(t, 200, "POST", path+"/decisions", object{"operationId": "begin", "items": start})
 	plans := readJSON[struct {
-		Candidates []struct {
+		PolicyRevision int64
+		Candidates     []struct {
 			ItemID, CandidateID                 string
 			ExpectedRevision, CandidateRevision int64
 			Missing                             []string
@@ -393,10 +394,7 @@ func TestRegistrationPartialActivation(t *testing.T) {
 	if err := json.Unmarshal(caller.want(t, 200, "GET", root+"/bindings", nil).body, &noBindings); err != nil || noBindings.Bindings == nil || len(noBindings.Bindings) != 0 {
 		t.Fatal("preview must not enable bindings")
 	}
-	proj := readJSON[struct {
-		Policy int64 `json:"policy_version"`
-	}](t, h.admin.want(t, 200, "GET", projectPath(workspace, p.id), nil))
-	trial := readJSON[struct{ TrialID string }](t, reviewer.want(t, 202, "POST", path+"/test", object{"operationId": "test", "items": selected, "policyRevision": proj.Policy}))
+	trial := readJSON[struct{ TrialID string }](t, reviewer.want(t, 202, "POST", path+"/test", object{"operationId": "test", "items": selected, "policyRevision": plans.PolicyRevision}))
 	proof := readJSON[struct{ Status, EvidenceID string }](t, reviewer.want(t, 200, "GET", path+"/trials/"+trial.TrialID, nil))
 	if proof.Status != "passed" || proof.EvidenceID == "" {
 		t.Fatal("isolated composition did not pass")

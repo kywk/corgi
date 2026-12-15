@@ -52220,11 +52220,16 @@
           },
           "impact": {
             "$ref": "#/components/schemas/RegistrationImpact"
+          },
+          "policyRevision": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
           "candidates",
-          "impact"
+          "impact",
+          "policyRevision"
         ]
       },
       "RegistrationImpact": {

@@ -375,5 +375,5 @@ func (q *reviewRequest) preview() (crObject, error) {
 			impact.Projects = reviewSet(append(impact.Projects, v.Projects...))
 		}
 	}
-	return crObject{"candidates": list, "impact": impact}, nil
+	return crObject{"candidates": list, "impact": impact, "policyRevision": q.project.PolicyVersion}, nil
 }
