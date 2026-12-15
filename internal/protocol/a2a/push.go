@@ -11,9 +11,9 @@ func (h handler) push(ctx context.Context, id a2a.TaskID, action string, c proto
 	if id == "" || ((action == "get" || action == "delete") && c.ID == "") {
 		return nil, a2a.ErrInvalidParams
 	}
-	p, err := h.publication(ctx)
+	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: "read", TaskID: string(id)})
 	if err != nil {
-		return nil, err
+		return nil, apiError(err)
 	}
 	if !p.Push {
 		return nil, a2a.ErrPushNotificationNotSupported

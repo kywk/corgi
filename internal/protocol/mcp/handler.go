@@ -17,10 +17,10 @@ import (
 
 const version = "2026-07-28"
 
-type adapter struct{ protocol.Service }
+type adapter struct{ protocol.TargetService }
 
 // Handler is scoped to the authenticated Service supplied by the gateway.
-func Handler(s protocol.Service) http.Handler {
+func Handler(s protocol.TargetService) http.Handler {
 	caps := &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}
 	caps.AddExtension(tasksExtension, nil)
 	server := sdk.NewServer(&sdk.Implementation{Name: "Corgi", Version: "1.0.0"}, &sdk.ServerOptions{
@@ -39,7 +39,7 @@ func Handler(s protocol.Service) http.Handler {
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true})
 }
 
-// Resolve the catalog on every call. SDK ToolHandler only returns CallToolResult,
+// Resolve individual calls separately from discovery. SDK ToolHandler only returns CallToolResult,
 // so use receiving middleware for the polymorphic CreateTaskResult as well.
 func (a adapter) tools(next sdk.MethodHandler) sdk.MethodHandler {
 	return func(ctx context.Context, method string, r sdk.Request) (sdk.Result, error) {
@@ -49,27 +49,35 @@ func (a adapter) tools(next sdk.MethodHandler) sdk.MethodHandler {
 		if !sdk.HasParams(r) || r.GetParams().GetMeta()[sdk.MetaKeyProtocolVersion] != version {
 			return nil, rpcError(protocol.ErrInvalid)
 		}
+		tasks := negotiated(r.GetParams())
+		if method == "tools/call" {
+			req := r.(*sdk.CallToolRequest)
+			name := req.Params.Name
+			if name == "" {
+				return nil, rpcError(protocol.ErrMissing)
+			}
+			pub, err := a.Resolve(ctx, protocol.Target{Tool: name, Action: "invoke"})
+			if err != nil {
+				return nil, rpcError(err)
+			}
+			if pub.ToolName != name || pub.InputRequired && !tasks {
+				return nil, rpcError(protocol.ErrMissing)
+			}
+			return a.call(ctx, req, pub, tasks)
+		}
+		if r.(*sdk.ListToolsRequest).Params.Cursor != "" {
+			return nil, rpcError(protocol.ErrInvalid)
+		}
 		pubs, err := a.Discover(ctx, "")
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		tasks := negotiated(r.GetParams())
 		list := &sdk.ListToolsResult{Tools: []*sdk.Tool{}}
 		for _, p := range pubs {
 			if p.ToolName == "" || p.InputRequired && !tasks {
 				continue
 			}
-			if method == "tools/list" {
-				list.Tools = append(list.Tools, &sdk.Tool{Name: p.ToolName, Description: p.Capability, InputSchema: p.Input, OutputSchema: p.Output})
-			} else if req := r.(*sdk.CallToolRequest); req.Params.Name == p.ToolName {
-				return a.call(ctx, req, p, tasks)
-			}
-		}
-		if method == "tools/call" {
-			return nil, rpcError(protocol.ErrMissing)
-		}
-		if r.(*sdk.ListToolsRequest).Params.Cursor != "" {
-			return nil, rpcError(protocol.ErrInvalid)
+			list.Tools = append(list.Tools, &sdk.Tool{Name: p.ToolName, Description: p.Capability, InputSchema: p.Input, OutputSchema: p.Output})
 		}
 		return list, nil
 	}

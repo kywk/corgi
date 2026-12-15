@@ -52,8 +52,15 @@ func (op *operation) consumerKeyProject(identity WorkbenchConsumerIdentity) (Pro
 	var scope Scope
 	var lineageID string
 	var suspended bool
-	err := op.row(`SELECT workspace_id,project_id,lineage_id,suspended_at IS NOT NULL
-		FROM gateway_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND revoked_at IS NULL AND expires_at>$4`,
+	err := op.row(`SELECT k.workspace_id,c.project_id,k.lineage_id,l.suspended_at IS NOT NULL
+ FROM gateway_keys k JOIN gateway_key_lineages l USING(workspace_id,lineage_id)
+ JOIN gateway_workspaces w ON w.id=k.workspace_id AND w.status='active'
+ JOIN gateway_consumers c ON (c.workspace_id,c.lineage_id)=(k.workspace_id,k.lineage_id)
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+ WHERE k.id=$1 AND k.workspace_id=$2 AND c.project_id=$3 AND p.status='active'
+ AND k.revoked_at IS NULL AND l.revoked_at IS NULL AND k.expires_at>$4
+ AND (k.revoke_after IS NULL OR k.revoke_after>$4) AND c.enabled
+ AND 'discover'=ANY(c.actions) AND '*'=ANY(c.targets) FOR SHARE`,
 		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).
 		Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
 	if err != nil {
@@ -115,6 +122,30 @@ func (op *operation) enqueueWorkbenchTask(p Project, body WorkbenchTaskSubmissio
 		return "", err
 	}
 	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	if op.actor.WorkspaceID != scope.WorkspaceID || op.actor.ProjectID != scope.ProjectID {
+		return "", errForbidden
+	}
+	enabled, err := op.dispatchTargetEnabled(scope, body.Target)
+	if err != nil {
+		return "", err
+	}
+	if !enabled {
+		return "", errNotFound
+	}
+	var alias string
+	err = op.row(`SELECT alias FROM gateway_publications WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, scope.WorkspaceID, scope.ProjectID, publicationBinding{Target: body.Target}.id()).Scan(&alias)
+	switch err {
+	case nil:
+		if err := op.checkPublishedAvailability(alias, "invoke"); err != nil {
+			return "", err
+		}
+	case sql.ErrNoRows:
+		if !op.actor.allows("invoke", body.Target.ID) {
+			return "", errForbidden
+		}
+	default:
+		return "", err
+	}
 	revision, route, err := op.currentWorkbenchRoute(scope, body.Target)
 	if err != nil {
 		return "", err
@@ -236,4 +267,16 @@ func (op *operation) selectWorkbenchCandidate(scope Scope, target WorkbenchTaskT
 		skipped = append(skipped, workbenchSkippedAgent{candidates[i], err.Error()})
 	}
 	return workbenchCandidate{}, skipped, lastErr
+}
+
+// Admission and failover select only enabled members. The shared Workspace
+// lock serializes this read with management writes, including a first switch.
+func (op *operation) dispatchTargetEnabled(s Scope, target WorkbenchTarget) (bool, error) {
+	var enabled bool
+	if err := op.row("SELECT true FROM gateway_workspaces WHERE id=$1 AND status='active' FOR SHARE", s.WorkspaceID).Scan(&enabled); err != nil {
+		return false, missing(err)
+	}
+	err := op.row(`SELECT NOT EXISTS(SELECT FROM gateway_target_availability WHERE
+ (workspace_id,project_id,target_kind,target_id)=($1,$2,$3,$4) AND NOT enabled)`, s.WorkspaceID, s.ProjectID, target.Type, target.ID).Scan(&enabled)
+	return enabled, missing(err)
 }

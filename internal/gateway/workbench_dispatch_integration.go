@@ -27,6 +27,15 @@ func (workbenchDispatchOwners) catalog(op *operation, scope Scope) (int64, []wor
 
 func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agentID string,
 	revision int64, admitted time.Time) (WorkbenchAttemptConfiguration, error) {
+	if admitted.IsZero() {
+		enabled, err := op.dispatchTargetEnabled(scope, WorkbenchTarget{"agent", agentID})
+		if err != nil {
+			return WorkbenchAttemptConfiguration{}, err
+		}
+		if !enabled {
+			return WorkbenchAttemptConfiguration{}, errNotFound
+		}
+	}
 	config, err := op.resolveWorkbenchAttempt(scope, target, agentID, revision, admitted)
 	if err == nil && revision != 0 && config.PublicationRevision != revision {
 		return WorkbenchAttemptConfiguration{}, errVersion

@@ -25,8 +25,11 @@ type invocationPublication struct {
 
 func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
 	a := op.actor
-	if a.consumerID == "" || a.principalID == "" || !a.allows(action, alias) {
+	if a.consumerID == "" || a.principalID == "" || alias == "" {
 		return invocationPublication{}, errForbidden
+	}
+	if err := op.checkPublishedAvailability(alias, action); err != nil {
+		return invocationPublication{}, err
 	}
 	s := Scope{WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID}
 	entries, err := op.effectivePublications(s, alias)
@@ -236,7 +239,14 @@ func (op *operation) invocationMember(p Project, pub invocationPublication, sele
 	last := error(errNotFound)
 	for i, id := range members {
 		pin := settings.Agents[id]
-		grant, err := op.checkPublicationMember(pub.scope, id, pin)
+		enabled, err := op.dispatchTargetEnabled(pub.scope, WorkbenchTarget{"agent", id})
+		if err != nil {
+			return empty, err
+		}
+		var grant int64
+		if enabled {
+			grant, err = op.checkPublicationMember(pub.scope, id, pin)
+		}
 		if err != nil {
 			return empty, err
 		}
@@ -355,8 +365,32 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	return op.notifyQueuedTask(p.ID, p.WorkspaceID, t.Capability, t.ModelRoute)
 }
 
+// Existing tasks retain their admitted contract even when a target is switched off.
+func (op *operation) acceptedPublication(alias, id, action string) (invocationPublication, error) {
+	a := op.actor
+	var pub invocationPublication
+	if !a.allows(action, alias) {
+		return pub, errNotFound
+	}
+	var raw []byte
+	err := op.row(`SELECT t.publication_id,t.publication_revision,to_jsonb(c)-'workspace_id'-'project_id'
+ FROM gateway_tasks t
+ JOIN gateway_publications p ON (p.workspace_id,p.project_id,p.id)=(t.workspace_id,t.project_id,t.publication_id)
+ JOIN gateway_publication_revisions r ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=
+ (t.workspace_id,t.project_id,t.publication_id,t.publication_revision)
+ JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=
+ (r.workspace_id,r.project_id,r.contract_id,r.contract_version)
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.consumer_id=$3 AND t.principal_id=$4 AND p.alias=$5 AND t.id=$6`,
+		append(protocolArgs(a, alias), id)...).Scan(&pub.id, &pub.Revision, &raw)
+	if err != nil {
+		return pub, missing(err)
+	}
+	pub.Alias = alias
+	return pub, json.Unmarshal(raw, &pub.Contract)
+}
+
 func (op *operation) cancelPublished(alias, id string) error {
-	pub, err := op.invocationTarget(alias, "cancel")
+	pub, err := op.acceptedPublication(alias, id, "cancel")
 	if err != nil {
 		return err
 	}

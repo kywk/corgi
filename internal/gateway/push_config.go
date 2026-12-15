@@ -30,7 +30,7 @@ func (op *operation) pushAvailable(alias string) (bool, error) {
 	rows, err := op.rows(`SELECT d.url FROM gateway_push_destinations d
  JOIN gateway_publications p ON (p.workspace_id,p.project_id,p.id)=(d.workspace_id,d.project_id,d.publication_id)
  WHERE d.workspace_id=$1 AND d.project_id=$2 AND d.consumer_id=$3 AND p.alias=$4
- AND p.enabled AND d.enabled AND d.expires_at>clock_timestamp()`, p.WorkspaceID, p.ProjectID, p.consumerID, alias)
+ AND d.enabled AND d.expires_at>clock_timestamp()`, p.WorkspaceID, p.ProjectID, p.consumerID, alias)
 	if err != nil {
 		return false, err
 	}
@@ -75,18 +75,11 @@ func (op *operation) protocolPush(alias, id, action string, cfg protocol.PushCon
 	default:
 		return nil, protocol.ErrInvalid
 	}
-	entries, err := op.effectivePublications(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ProjectID}, alias)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, protocol.ErrMissing
-	}
 	var pub, status string
-	err = op.row(`SELECT t.publication_id,t.status FROM gateway_tasks t
+	err := op.row(`SELECT t.publication_id,t.status FROM gateway_tasks t
  JOIN gateway_publications p ON (p.workspace_id,p.project_id,p.id)=(t.workspace_id,t.project_id,t.publication_id)
  WHERE t.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.consumer_id=$4
- AND t.principal_id=$5 AND t.user_id=$5 AND p.alias=$6 AND p.enabled FOR UPDATE OF t`,
+ AND t.principal_id=$5 AND t.user_id=$5 AND p.alias=$6 FOR UPDATE OF t`,
 		id, p.WorkspaceID, p.ProjectID, p.consumerID, p.principalID, alias).Scan(&pub, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, protocol.ErrMissing

@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -10,10 +11,8 @@ func TestPostgresInvocation(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
 	}))
-	s := Scope{WorkspaceID: "team", ProjectID: "work"}
-	policy := basicPolicy()
-	policy.ModelRequestBudget = 8
-	f.project(s.WorkspaceID, policy, policy, s.ProjectID)
+	f.project("team", basicPolicy(), basicPolicy())
+	s := invocationProject(t, f, "work")
 	db := f.releaseDB()
 	c := aliasTestContract()
 	c.Capabilities["multi_turn"], c.Capabilities["input_required"] = true, true
@@ -24,13 +23,15 @@ func TestPostgresInvocation(t *testing.T) {
 	}
 	pw07Publish(t, f, draft(0), path, policyTestAuthor, policyTestReviewer)
 
-	key := seedConsumerKey(t, db, s, "")
-	other := seedConsumerKey(t, db, s, "")
+	key := invocationKey(t, f, s)
+	other := invocationKey(t, f, s)
 	ctx := t.Context()
 	app := &Gateway{db: db}
 	run := func(g *Gateway, token string, m invocationMessage) (string, error) {
 		var id string
 		err := g.evaluationTx(ctx, func(op *operation) error {
+			op.request = httptest.NewRequest("POST", "/", nil)
+			op.request.SetPathValue("project", s.ProjectID)
 			actor, err := op.resolveConsumer(token)
 			if err != nil {
 				return err
@@ -69,7 +70,7 @@ func TestPostgresInvocation(t *testing.T) {
 	var contextID string
 	if err := db.QueryRow(`SELECT a2a_context_id FROM gateway_tasks WHERE id=$1 AND agent_id='remote'
  AND model_id IS NULL AND status='queued' AND NOT EXISTS(SELECT FROM gateway_attempts WHERE task_id=$1)
- AND (SELECT count(*) FROM gateway_tasks WHERE consumer_id=$2)=1`, id, key.Key.ID).Scan(&contextID); err != nil {
+ AND (SELECT count(*) FROM gateway_tasks WHERE key_id=$2)=1`, id, key.Key.ID).Scan(&contextID); err != nil {
 		t.Fatal(err)
 	}
 	retry := send
@@ -84,9 +85,11 @@ func TestPostgresInvocation(t *testing.T) {
 	expect(key.Token, resume, errState)
 	resume.Action = "auth"
 	expect(other.Token, resume, errNotFound)
-	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{invoke,cancel}' WHERE id=$1`, key.Key.ID)
-	expect(key.Token, resume, errForbidden)
-	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{invoke,resume,cancel}' WHERE id=$1`, key.Key.ID)
+	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{invoke,cancel}' WHERE lineage_id=$1`, key.Key.LineageID)
+	if _, err := run(app, key.Token, resume); err == nil || err.Error() != "action_denied" {
+		t.Fatalf("resume permission: %v", err)
+	}
+	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{invoke,resume,cancel}' WHERE lineage_id=$1`, key.Key.LineageID)
 	if expect(key.Token, resume, nil) != id {
 		t.Fatal("authorization changed task")
 	}

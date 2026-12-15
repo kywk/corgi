@@ -19,28 +19,30 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	if j.attempt != "" {
 		action = "resume"
 	}
-	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.key_lineage_id,''),coalesce(k.max_concurrency,0),
+	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.key_lineage_id,''),coalesce(l.max_concurrency,0),
  a.pricing_kind,a.price_amount_minor,a.price_currency
  FROM gateway_tasks t
  JOIN gateway_workspaces w ON w.id=t.workspace_id AND w.status='active'
- JOIN gateway_projects p ON p.workspace_id=w.id AND p.id=t.project_id AND p.status='active'
+ JOIN gateway_projects p ON p.workspace_id=w.id AND p.id=t.project_id
  JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id) AND b.enabled
- JOIN gateway_consumers c ON c.workspace_id=w.id AND c.project_id=p.id AND c.id=t.consumer_id AND c.enabled
+ JOIN gateway_consumers c ON c.workspace_id=w.id AND c.project_id=p.id AND c.id=t.consumer_id
  JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
  JOIN gateway_company_agents a ON a.id=g.agent_id AND a.enabled AND a.deleted_at IS NULL AND a.capability=t.capability
  JOIN gateway_remote_agents r ON r.agent_id=a.id AND r.approved_revision=$3 AND NOT r.incompatible AND r.health='healthy'
  JOIN gateway_project_agents x ON x.workspace_id=w.id AND x.project_id=p.id AND x.agent_id=a.id AND x.remote_revision=$3
  JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision,m.agent_id,m.remote_revision)=
  (w.id,p.id,b.id,t.publication_revision,x.agent_id,x.remote_revision)
- LEFT JOIN gateway_keys k ON k.id=t.key_id
- WHERE t.id=$1 AND $4=ANY(c.actions) AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets))
+ LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(t.workspace_id,t.key_lineage_id,t.key_id)
+ LEFT JOIN gateway_key_lineages l ON (l.workspace_id,l.lineage_id)=(k.workspace_id,k.lineage_id)
+ WHERE t.id=$1 AND t.principal_id=t.user_id
  AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
  SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
  AND h.revision>m.assignment_revision AND h.settings IS NULL)
- AND ((t.key_id IS NOT NULL AND k.revoked_at IS NULL AND k.suspended_at IS NULL AND k.expires_at>$5
- AND (k.revoke_after IS NULL OR k.revoke_after>$5)) OR (t.key_id IS NULL AND EXISTS
- (SELECT FROM gateway_oauth_clients o WHERE o.consumer_id=c.id AND o.enabled)))
- FOR SHARE OF w,p,b,c,g,a,r,x`, j.task, j.AgentID, j.Revision, action, op.now).
+ AND ((k.id IS NOT NULL AND l.lineage_id=c.lineage_id) OR
+ (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND $4=ANY(c.actions)
+ AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND EXISTS
+ (SELECT FROM gateway_oauth_clients o WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)))
+ FOR SHARE OF w,p,b,c,g,a,r,x`, j.task, j.AgentID, j.Revision, action).
 		Scan(&w, &p, &key.lineageID, &key.limit, &stored.Kind, &stored.AmountMinor, &stored.Currency)
 	if err == sql.ErrNoRows {
 		return "remote_denied", nil
@@ -251,7 +253,10 @@ func (j remoteJob) reselect(op *operation) (bool, error) {
  FROM gateway_tasks t JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision)=
  (t.workspace_id,t.project_id,t.publication_id,t.publication_revision)
  JOIN gateway_remote_revisions d ON d.agent_id=m.agent_id AND d.revision=m.remote_revision
- WHERE t.id=$1 AND m.kind='remote' AND NOT EXISTS (SELECT FROM gateway_attempts a JOIN gateway_remote_attempts r
+ WHERE t.id=$1 AND m.kind='remote'
+ AND NOT EXISTS (SELECT FROM gateway_target_availability sw
+ WHERE (sw.workspace_id,sw.project_id,sw.target_kind,sw.target_id)=(t.workspace_id,t.project_id,'agent',m.agent_id) AND NOT sw.enabled)
+ AND NOT EXISTS (SELECT FROM gateway_attempts a JOIN gateway_remote_attempts r
  ON r.attempt_id=a.id WHERE a.task_id=t.id AND r.agent_id=m.agent_id) ORDER BY m.position`, j.task)
 	if err != nil {
 		return false, err

@@ -5,7 +5,8 @@ import "github.com/whippet/corgi/internal/modelmeter"
 var errWorkbenchModelNotSent = &apiError{502, "workbench_model_not_sent", "Gateway confirmed the model request was not sent"}
 
 // Internal runs have no publication. Published tasks retain the consumer
-// and principal binding, including when OAuth admission has no Project Key.
+// and principal binding. A Key grant authorizes admission, not the lifetime
+// of an accepted task. OAuth clients keep their separate execution policy.
 func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchState) error {
 	if d.Scope != (Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) || !validID(t.UserID) {
 		return errPolicy
@@ -15,20 +16,18 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
  SELECT FROM gateway_tasks t
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(t.workspace_id,t.project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
- LEFT JOIN gateway_keys k ON (k.workspace_id,k.project_id,k.id,k.lineage_id)=(w.id,p.id,t.key_id,t.key_lineage_id)
+ LEFT JOIN gateway_keys k ON (k.workspace_id,k.id,k.lineage_id)=(w.id,t.key_id,t.key_lineage_id)
  LEFT JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.id)=(w.id,p.id,t.consumer_id)
  LEFT JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id)
- WHERE t.id=$1 AND w.id=$2 AND p.id=$3 AND p.status<>'archived'
- AND ((t.key_id IS NOT NULL AND k.id IS NOT NULL AND k.revoked_at IS NULL AND k.suspended_at IS NULL
- AND (t.consumer_id IS NULL OR (k.expires_at>$4 AND (k.revoke_after IS NULL OR k.revoke_after>$4))))
- OR (t.key_id IS NULL AND EXISTS (SELECT FROM gateway_oauth_clients o
- WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)))
- AND (t.consumer_id IS NULL OR (p.status='active' AND c.enabled AND b.enabled
- AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
- AND t.principal_id=t.user_id AND t.publication_revision=$5 AND b.id=$6
+ WHERE t.id=$1 AND w.id=$2 AND p.id=$3
+ AND ((k.id IS NOT NULL AND (t.consumer_id IS NULL OR c.lineage_id=k.lineage_id))
+ OR (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND EXISTS (SELECT FROM gateway_oauth_clients o
+ WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(c.actions)
- AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND p.policy->'capabilities' ? t.capability))
- )`, t.ID, t.WorkspaceID, t.ProjectID, op.now, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&active)
+ AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets))))
+ AND (t.consumer_id IS NULL OR (b.enabled AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
+ AND t.principal_id=t.user_id AND t.publication_revision=$4 AND b.id=$5 AND p.policy->'capabilities' ? t.capability))
+ )`, t.ID, t.WorkspaceID, t.ProjectID, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&active)
 	if err != nil {
 		return err
 	}
@@ -145,6 +144,15 @@ func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchS
 		}
 		if err != nil {
 			return false, err
+		}
+		enabled, err := op.dispatchTargetEnabled(d.Scope, WorkbenchTarget{"agent", candidate.Snapshot.AgentID})
+		if err != nil {
+			return false, err
+		}
+		if !enabled {
+			skipped = append(skipped, workbenchSkippedAgent{candidate.Snapshot.AgentID, "target_disabled"})
+			start = candidate.index + 1
+			continue
 		}
 		if budgetFits(p, candidate.Snapshot.ModelRequests) {
 			return true, op.projectWorkbenchCandidate(t.ID, candidate, skipped)

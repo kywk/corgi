@@ -14,14 +14,14 @@ import (
 )
 
 type handler struct {
-	service protocol.Service
+	service protocol.TargetService
 	alias   string
 }
 
 var _ a2asrv.RequestHandler = handler{}
 
 // Handler receives full agent paths. Only advertised URLs include the external prefix.
-func Handler(s protocol.Service, publicBase, alias string) http.Handler {
+func Handler(s protocol.TargetService, publicBase, alias string) http.Handler {
 	h := handler{s, alias}
 	base := "/agents/" + alias
 	rest := http.StripPrefix(base+"/http", a2asrv.NewRESTHandler(h))
@@ -91,6 +91,12 @@ func (handler) GetExtendedAgentCard(context.Context, *a2a.GetExtendedAgentCardRe
 }
 
 func apiError(err error) error {
+	var target *protocol.TargetError
+	if errors.As(err, &target) {
+		// Preserve the standard A2A status and add the Gateway reason for SDK cache invalidation.
+		status := apiError(target.Err)
+		return a2a.NewError(status, status.Error()).WithDetails(map[string]any{"reason": target.Reason})
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -109,9 +115,13 @@ func apiError(err error) error {
 
 func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Task, protocol.Publication, error) {
 	var empty protocol.Task
-	p, err := h.publication(ctx)
+	action := "invoke"
+	if r.Message != nil && r.Message.TaskID != "" {
+		action = "resume"
+	}
+	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: action})
 	if err != nil {
-		return empty, p, err
+		return empty, p, apiError(err)
 	}
 	if stream && !p.Streaming {
 		return empty, p, a2a.ErrUnsupportedOperation
