@@ -6,6 +6,7 @@ import type { AdminRequest, AdminSession } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
 import { scopedHref } from '../routes';
 import { workbenchAction } from '../workbench/workbench-auth';
+import { ExportPanel } from './export';
 import { ReviewDetail } from './detail';
 import { blockers, elapsed, initial, kinds, listReviews, matches, needsMe, pending, reviewPath, states, views } from './reviews';
 import type { Filters, Review, Scope } from './reviews';
@@ -30,6 +31,8 @@ export function RegistrationCenter(props: Props) {
   return <div className="registration-center ag-stack">
     {id ? <Application history={history} {...props} key={id} /> : <>
       <PageHeader title="註冊審核中心" />
+      {workbenchAction(props.session, 'binding.export', scope) && <ExportPanel request={props.request} scope={scope}
+        development={workbenchAction(props.session, 'resource.export', scope)} />}
       <FilterBar filters={filters} apply={next => { setFilters(next); setPages(['']); }} />
       <ReviewList {...props} filters={filters} pages={pages} position={position}
         change={setPages} clear={() => { setFilters({ ...initial, view: 'history' }); setPages(['']); }} />
@@ -57,6 +60,8 @@ function Application({ request, session, scope, id, onAccessLost, history }: Pro
     <h1 ref={title} tabIndex={-1}>申請 {id}</h1>
     <ReadFeedback resource={read} label="申請詳情" />
     <div role="status">{flow.messages.map((m, i) => <p key={i}>{m}</p>)}</div>
+    {read.data && flow.can('binding.export') && <ExportPanel key={flow.epoch} request={request} scope={scope}
+      client={read.data.accessClient} development={flow.can('resource.export')} />}
     {read.data && <ReviewDetail flow={flow} review={read.data} actor={session.actor.id}
       preview={workbenchAction(session, 'registration.preview', scope) ? request : undefined}
       path={reviewPath(scope, id)} onAccessLost={onAccessLost} />}
