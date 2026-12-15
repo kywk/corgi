@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -228,5 +229,27 @@ func TestRegistrationConcurrentFirstContact(t *testing.T) {
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM gateway_registration_namespaces WHERE workspace_id=$1`, ws).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("unexpected namespace grant: %d: %v", n, err)
+	}
+}
+
+func TestRegistrationLiveSDK(t *testing.T) {
+	if os.Getenv("CORGI_TEST_LIVE_SDK") != "1" {
+		t.Skip("set CORGI_TEST_LIVE_SDK=1 with all three SDK toolchains installed")
+	}
+	for _, lang := range []string{"go", "java", "node"} {
+		t.Run(lang, func(t *testing.T) {
+			h := openHarness(t, governanceTestConfig(t), "")
+			const ws = "sdk-registration"
+			h.createWorkspace(t, ws)
+			p := h.createProject(t, ws, "accounting", "pool", []string{"model"}, nil)
+			key := h.admin.keyBody(t, "ci", p)
+			key["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill"}, "targets": []string{}}}
+			issued := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(ws), key))
+			cmd := exec.CommandContext(t.Context(), "bash", "sdk_registration/live.sh", lang)
+			cmd.Env = append(os.Environ(), "CR_TEST_ENDPOINT="+h.public.URL, "CR_TEST_KEY="+issued.Token)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		})
 	}
 }

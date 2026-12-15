@@ -3,12 +3,23 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	corgi "github.com/whippet/corgi/sdks/go"
 	"os"
 )
 
 func main() {
+	if endpoint := os.Getenv("CR_TEST_ENDPOINT"); endpoint != "" {
+		result, err := corgi.Register(context.Background(), corgi.Options{Endpoint: endpoint, APIKey: os.Getenv("CR_TEST_KEY"), Manifest: &corgi.ManifestInput{Path: os.Args[1]}})
+		if err != nil {
+			panic(err)
+		}
+		if len(result.Projects) != 1 || result.Projects[0].Registration == nil || len(result.Projects[0].Registration.Items) != 9 {
+			panic("missing registration items")
+		}
+		return
+	}
 	for _, path := range os.Args[1:] {
 		manifest, err := corgi.Validate(corgi.ManifestInput{Path: path})
 		if err != nil {

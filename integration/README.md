@@ -160,3 +160,5 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 在 sdks/node 執行 npm ci 後，從根目錄執行 `bash integration/sdk_registration/run.sh`。工具以三語 SDK 比對首次宣告的 YAML、JSON 和兩種匯出，核對握手索引與完整補送結果。只讀合成樣本，暫存輸出含正文，結束自動刪除。
 
 執行 `go test -count=1 -v ./integration -run '^TestRegistrationConcurrentFirstContact$'` 驗證空專案並行申請、禁止偽造摘要、無探索權與跨 Client 拒絕。需隔離測試資料庫。
+
+以隔離的 GATEWAY_TEST_DATABASE_URL、Go、Java、Maven 和已安裝依賴的 Node.js 執行 `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistrationLiveSDK$'`。每一語言使用獨立空庫與僅能申請的測試 Key，從 first.yaml 走完整握手與補送，必須收到九項結果。未設定開關時略過跨工具鏈測試。

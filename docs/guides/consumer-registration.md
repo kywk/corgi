@@ -1,6 +1,6 @@
-# 消費端設定與使用指南（目標版本）
+# 消費端設定與使用指南
 
-三語 SDK 已支援離線驗證與身分管理，連線、註冊及 CLI 範例仍供開發預覽。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
+三語 SDK 已支援離線驗證、身分管理、物件握手與註冊。固定配給送件、心跳與 CLI 範例仍供開發預覽。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
 
 ## 先選一條接入路徑
 
@@ -35,6 +35,18 @@ agents:
 ```
 
 將檢查指令寫入設定檔同層的 skills/invoice-validation.md。正文保留換行，連空白改變都可能產生新版本。可將 file 換成 content，不可兩者並用。首次註冊須等管理者核准命名空間、資源與配給。核准後心跳會自動更新。
+
+## 比對與提交
+
+先設定 endpoint、apiKey 和 Manifest 檔案路徑。首次申請需 requestAgent 與 registerSkill，包含 Harness 時另需 registerHarness。只有探索可見配給或使用 hybrid 才需 discover。
+
+| SDK | 只比對 | 明確申請 |
+| --- | --- | --- |
+| Go | `corgi.Plan(ctx, opts)` | `corgi.Register(ctx, opts)` |
+| Java | `Corgi.plan(options)` | `Corgi.register(options)` |
+| Node.js | `await Corgi.plan(options)` | `await Corgi.register(options)` |
+
+比對只送索引，檢查回傳的 Project、Access Client、missing 及逐項狀態。明確申請會再次比對，只補上缺少的正文。空專案首次提交 first.yaml 預期收到一個 registrationId 和九個待審項目，含一個 Namespace、五個 Skill 及三個需求。以相同憑證呼叫 `GET /v1/projects/{project}/registrations/{registrationId}` 追蹤結果。背景連線使用 auto 自動補送，正式環境使用 verify-only 只比對。請勿將正文、憑證或完整握手回應寫入日誌。
 
 ## 啟動、等待與送件
 

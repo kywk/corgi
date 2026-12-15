@@ -2,7 +2,7 @@
 # Only synthetic fixtures may be passed to the probes. They print request bodies.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-unset GATEWAY_TEST_DATABASE_URL GOROOT CORGI_API_KEY
+unset CR_TEST_ENDPOINT CR_TEST_KEY GATEWAY_TEST_DATABASE_URL GOROOT CORGI_API_KEY
 src="$PWD/integration/sdk_registration"
 data="$PWD/integration/testdata/consumer-registration"
 out=$(mktemp -d)

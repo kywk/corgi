@@ -139,6 +139,8 @@ class AvailabilityTest {
         client = Corgi.connect(options("demo-a", a));
         var byId = client.project(a);
         assertTrue(byId.waitUntilReady(Duration.ofSeconds(2)));
+        // Readiness of the ID does not imply the independent slug handshake has completed.
+        eventually(() -> client.project(a) == client.project("demo-a"));
         assertSame(client.project(a), client.project("demo-a"));
         nanos.set(Duration.ofSeconds(90).toNanos());
         assertEquals("snapshot_expired", byId.status().reason());
