@@ -27,7 +27,7 @@ export function readiness(item: Item, items: Item[], enable: boolean, flow: Work
     if (item.status !== 'testing' || item.kind === 'namespace') return states[item.status];
     if ((enable || item.kind === 'retirement') && !flow.can(manage(item))) return '缺少管理權限';
     const run = flow.runs[item.itemId]?.trial;
-    if (!item.evidenceId || (run && (run.status === 'testing' ||
+    if (!item.evidenceId || (item.evidenceExpiresAt && Date.parse(item.evidenceExpiresAt) <= Date.now()) || (run && (run.status === 'testing' ||
       (run.evidenceId === item.evidenceId && Date.parse(run.expiresAt ?? '') <= Date.now())))) return '需重新試跑';
     for (const id of dependencies(item, items)) {
       const dep = items.find(i => i.itemId === id);
@@ -110,8 +110,11 @@ function executeTrial(flow: Workflow, choices: TrialChoice[]) {
     for (const { item, candidate, policyRevision } of choices) {
       flow.remember(item.itemId, { trial, candidate: candidate.candidateId + ' r' + candidate.candidateRevision, policy: policyRevision });
     }
-    return { messages: [choices.map(c => c.item.name).join('、') + ' · ' +
-      (trial.status === 'passed' ? '試跑通過' : trial.status === 'testing' ? '試跑中' : '試跑失敗')] };
+    return { messages: choices.map(({ item }) => {
+      const result = trial.results?.find(r => r.itemId === item.itemId);
+      return item.name + ' · ' + (result?.passed ? (trial.status === 'passed' ? '試跑通過' : '單項通過，整批未取得證據') :
+        result ? '試跑失敗' : trial.status === 'testing' ? '試跑中' : '未提供單項結果');
+    }) };
   });
 }
 
@@ -132,7 +135,7 @@ export function BatchTrial({ flow }: { flow: Workflow }) {
 function TrialPanel({ item, flow, candidate, policyRevision }: Omit<Props, 'review'>) {
   const { request, path, runs, remember, refresh } = flow;
   const last = runs[item.itemId];
-  const run = last?.trial.status === 'testing' || last?.trial.evidenceId === item.evidenceId ? last : undefined;
+  const run = last?.trial.status === 'testing' ? last : undefined;
   const trialId = run?.trial.trialId;
   const polling = run?.trial.status === 'testing';
   const progress = useAdminRead(useCallback((signal: AbortSignal) =>
@@ -148,10 +151,8 @@ function TrialPanel({ item, flow, candidate, policyRevision }: Omit<Props, 'revi
   const disabled = !choice || !trialBody([choice]) || polling;
   return <section>
     <h3>隔離試跑</h3>
-    <p>使用替身工具檢查組合。Gateway 未提供個別案例、輸入、期望與實際輸出。</p>
-    {run && <div role="status">{run.candidate} · 政策 v{run.policy} · {trialId}
-      <p>{polling ? '試跑中' : run.trial.status === 'failed' ? '試跑失敗，請檢查配置後重跑或要求修改。' :
-        '通過 · 有效至 ' + new Date(run.trial.expiresAt!).toLocaleString('zh-TW')}</p></div>}
+    <p>使用替身工具檢查組合。</p>
+    {run && <p role="status">{run.candidate} · 政策 v{run.policy} · {trialId} · 試跑中</p>}
     {progress.failure != null && <ReadFeedback resource={progress} label="試跑結果" />}
     {!candidate ? <p>請先預覽並選取候選。</p> :
       !Number.isSafeInteger(policyRevision) || !policyRevision || policyRevision < 1 ?

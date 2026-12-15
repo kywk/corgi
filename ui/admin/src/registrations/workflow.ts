@@ -3,9 +3,9 @@ import { AdminError, describeAdminError, json } from '../api';
 import type { AdminRequest, AdminSession } from '../api';
 import { workbenchAction } from '../workbench/workbench-auth';
 import { reviewPath, states } from './reviews';
-import type { Impact, Item, Scope, TrialChoice } from './reviews';
+import type { Impact, Item, Scope, TrialChoice, SavedTrial } from './reviews';
 
-export type Trial = { trialId: string; status: string; expiresAt?: string; evidenceId?: string };
+export type Trial = Pick<SavedTrial, 'trialId' | 'status'> & Partial<SavedTrial>;
 export type Run = { trial: Trial; candidate: string; policy: number };
 type Result = { impact?: Impact; messages: string[]; failed?: string[]; conflict?: boolean };
 export function outcomes(items: Item[]): Result {

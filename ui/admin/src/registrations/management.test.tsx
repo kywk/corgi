@@ -6,7 +6,7 @@ import type { Item, Preview } from './reviews';
 import type { Workflow } from './workflow';
 
 const agent: Item = { itemId: 'item_a', name: 'reader', kind: 'agent', revision: 9, status: 'enabled',
-  bindingId: 'binding_reader', bindingRevision: 2 };
+  bindingId: 'binding_reader', bindingRevision: 2, isDefault: false };
 const skill: Item = { itemId: 'item_s', name: 'demo.read', kind: 'skill', revision: 4, status: 'disabled', suggestion: 'res_read' };
 const preview: Preview = { policyRevision: 6, candidates: [{ itemId: 'item_s', candidateId: 'res_read', candidateRevision: 3, missing: [], permissions: [] }],
   impact: { bindings: [] } };
@@ -28,7 +28,10 @@ test('只有啟用配給可設定與清除預設，撤銷後無動作，管理�
   assert.equal(render(a => a === 'resource.manage'), '');
   const html = render(a => a === 'binding.manage');
   assert.match(html, /指定標準協定預設配給/);
-  assert.match(html, /清除標準協定預設配給/);
+  assert.doesNotMatch(html, /清除標準協定預設配給/);
+  assert.deepEqual(allowedActions({ ...agent, isDefault: true }), ['disable', 'retire', 'revoke', 'clear_default']);
+  assert.deepEqual(allowedActions({ ...agent, defaultBinding: { bindingId: 'binding_reader', bindingRevision: 1 } }),
+    ['disable', 'retire', 'revoke']);
   assert.match(html, /緊急撤銷/);
   assert.doesNotMatch(html, /確認緊急撤銷/);
 });

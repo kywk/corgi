@@ -94,3 +94,23 @@ test('正文只呈現伺服器回傳的純文字，缺權時不補造內容', ()
   assert.match(hidden, /正文權限/);
   assert.doesNotMatch(hidden, /<pre|完整原文/);
 });
+
+test('重開申請保留決策與個別試跑結果，缺權時遮蔽證據及兩版正文', () => {
+  const createdAt = '2026-01-02T00:00:00Z';
+  const data: Review = { ...review, items: [{ ...skill, status: 'enabled', previousContent: 'prior-text', diff: ['version_mismatch'] }],
+    history: [{ itemId: skill.itemId, actorId: 'approver', createdAt, action: 'approve', target: 'item', revision: 2, evidenceId: 'ev_saved' }],
+    trials: [{ trialId: 'trial_saved', createdAt, actorId: 'runner', status: 'failed', results: [
+      { itemId: skill.itemId, itemRevision: 2, candidateId: 'res_read', candidateRevision: 5, policyRevision: 7,
+        passed: true, verifiedCases: 2, missingSuites: 0 },
+    ] }],
+  };
+  const render = (allowed: boolean) => renderToStaticMarkup(<ReviewDetail review={data} actor="manager" path="/review"
+    flow={{ can: (action: string) => allowed && ['registration.test', 'resource.export'].includes(action),
+      entries: [], planned: [], runs: {}, notes: {} } as unknown as import('./workflow').Workflow} onAccessLost={assert.fail} />);
+  const html = render(true);
+  for (const text of ['approver', 'trial_saved', '單項通過', '整批未通過', 'res_read r5', '政策 v7', '2 筆案例', '− prior-text',
+    '+ &lt;script&gt;', '相同版本標籤']) assert.ok(html.includes(text), text);
+  const hidden = render(false);
+  assert.match(hidden, /approver/);
+  assert.doesNotMatch(hidden, /trial_saved|ev_saved|runner|prior-text|private-review-text/);
+});
