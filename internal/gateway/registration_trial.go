@@ -155,11 +155,7 @@ func (q *reviewRequest) isolatedCheck(p reviewPlan, policies []platformCasePolic
 	}
 	sha := textSHA256(text.String())
 	result := crObject{"passed": true, "composition": p.hash(), "textHash": sha}
-	members := p.Members
-	if len(members) == 0 {
-		members = []string{p.ID}
-	}
-	for _, id := range members {
+	for _, id := range p.trialMembers() {
 		request, err := q.trialRequest(p, id, mounts)
 		if err != nil {
 			return nil, err
@@ -182,14 +178,14 @@ func (q *reviewRequest) isolatedCheck(p reviewPlan, policies []platformCasePolic
 		}
 		result["transcript:"+id] = digest
 		for _, policy := range policies {
-			if !policy.Rule.Matches(id, regString(p.Policy, "capability")) {
+			if !p.matchesTrialPolicy(id, policy) {
 				continue
 			}
-			proof, err := q.requiredCaseRun(p, id, policy, sha)
+			proof, err := q.requiredCaseRun(p, id, policy)
 			if err != nil {
 				return nil, err
 			}
-			if proof == "" {
+			if len(proof) == 0 {
 				result["passed"] = false
 			}
 			result["case:"+id+":"+policy.Ref.ResourceID] = proof
@@ -328,17 +324,17 @@ func (q *reviewRequest) evidence(i regItem, s crObject, activating bool) (review
 	if proof["passed"] != true {
 		return ev, empty, errReviewEvidence
 	}
-	for _, id := range append(slices.Clone(p.Members), p.ID) {
+	for _, id := range p.trialMembers() {
 		for _, policy := range policies {
 			key := "case:" + id + ":" + policy.Ref.ResourceID
-			if proof[key] == nil {
+			if !p.matchesTrialPolicy(id, policy) {
 				continue
 			}
-			run, err := q.requiredCaseRun(p, id, policy, regString(proof, "textHash"))
+			run, err := q.requiredCaseRun(p, id, policy)
 			if err != nil {
 				return ev, empty, err
 			}
-			if run == "" || run != proof[key] {
+			if len(run) == 0 || reviewJSON(run) != reviewJSON(proof[key]) {
 				return ev, empty, errReviewEvidence
 			}
 		}
@@ -358,42 +354,157 @@ func (q *reviewRequest) evidence(i regItem, s crObject, activating bool) (review
 	return ev, p, nil
 }
 
-// A local fixture exercises the tool boundary, never the model assertions.
-// Those require the dedicated Rudy Worker's current, verified transcript.
-func (q *reviewRequest) requiredCaseRun(p reviewPlan, id string, policy platformCasePolicy, sha string) (string, error) {
+func (p reviewPlan) trialMembers() []string {
+	if len(p.Members) == 0 {
+		return []string{p.ID}
+	}
+	return p.Members
+}
+
+func (p reviewPlan) matchesTrialPolicy(id string, policy platformCasePolicy) bool {
+	capability := p.snapshots[id].Capability
+	if capability == "" {
+		capability = regString(p.Policy, "capability")
+	}
+	return policy.Rule.Matches(id, capability)
+}
+
+// A Rudy receipt covers one project resource under a specific required Harness.
+// Neither a local fixture nor another member's mounts can supply that evidence.
+func (q *reviewRequest) requiredCaseRun(p reviewPlan, id string, policy platformCasePolicy) (crObject, error) {
+	member := p.snapshots[id]
+	if member.Resources == nil || member.ResourcePolicy == nil || len(policy.Cases) == 0 ||
+		slices.ContainsFunc(p.Resources, func(r reviewResource) bool { return r.Source != "platform" }) {
+		return nil, nil
+	}
 	h, err := q.platformCaseHarness(policy)
 	if err != nil || h == nil {
-		return "", err
+		return nil, err
 	}
-	run, err := scanRudySandboxRun(q.row(`SELECT `+rudySandboxRunFields+` FROM gateway_rudy_sandbox_runs
- WHERE workspace_id=$1 AND project_id=$2 AND definition->'draft'->>'text_sha256'=$3
- AND definition->'platform_policy'=$4::jsonb AND definition->>'tool_mode'='stub'
- AND ($5='' OR (provider_id=$5 AND model_id=$6)) AND created_at>clock_timestamp()-interval '24 hours'
- ORDER BY created_at DESC,id DESC LIMIT 1`, q.scope.WorkspaceID, q.scope.ProjectID, sha, reviewJSON(policy.Ref), regString(p.Policy, "provider:"+id), regString(p.Policy, "model:"+id)), false)
-	if errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+	layers := member.ResourcePolicy.Resolution.InstructionLayers
+	if len(layers) == 0 || layers[0].Layer != agentresources.PlatformRequired ||
+		!slices.ContainsFunc(layers[0].Entries, func(e agentresources.PolicyEntry) bool {
+			return e.Ref != nil && e.Ref.ResourceID == h.ResourceID && e.Ref.Revision == h.ResourceRevision &&
+				e.PolicyRevision == h.PolicyRevision && e.PolicySource == h.PolicySource && e.TextSHA256 == h.SHA256
+		}) {
+		return nil, nil
 	}
-	if err != nil {
-		return "", err
+	proof := crObject{}
+	for _, entry := range member.Resources.Entries {
+		if entry.Trust == "project" && entry.Ref == nil {
+			return nil, nil
+		}
+		if entry.Source != "project_resource" {
+			continue
+		}
+		if entry.Ref == nil {
+			return nil, nil
+		}
+		v, err := q.lookupAgentResourceVersion(q.scope, AgentResourceReference(*entry.Ref), true)
+		if errors.Is(err, errNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if v.Status != "published" || v.Settings == nil || v.Kind != entry.Kind || v.TextSHA256 != entry.TextSHA256 {
+			return nil, nil
+		}
+		runs, err := q.resourceCaseRuns(v, policy, member)
+		if err != nil || len(runs) == 0 {
+			return nil, err
+		}
+		proof[v.ResourceID] = crObject{"revision": v.Revision, "runs": runs}
 	}
-	if run.Evidence != "passed" {
-		return "", nil
-	}
-	current, err := q.currentRudySandboxBinding(run)
-	if err != nil || !current {
-		return "", err
-	}
-	for _, test := range policy.Cases {
-		matched := false
-		for rounds := int64(1); rounds <= rudysandbox.MaxRounds; rounds++ {
-			if run.CaseDigests[test.ID] == rudyCaseDigest(test, rounds) {
-				matched = true
+	return proof, nil
+}
+
+func (q *reviewRequest) resourceCaseRuns(v AgentResourceVersionLookup, policy platformCasePolicy, member CompanyAgentSnapshot) (map[string]string, error) {
+	var cases []rudyRequiredCase
+	var baseline int64
+	if v.RudyEvidence != nil {
+		for _, suite := range v.RudyEvidence.PlatformCases {
+			if suite.Policy == policy.Ref && suite.HarnessRevision == policy.Rule.ResourceRevision {
+				cases = suite.Cases
 				break
 			}
 		}
-		if !matched || !slices.ContainsFunc(run.Cases, func(r rudysandbox.Result) bool { return r.ID == test.ID && r.Outcome == "passed" }) {
-			return "", nil
-		}
 	}
-	return run.ID, nil
+	// A first mount may have been tested after publication, against the
+	// published revision itself instead of its release draft.
+	if cases == nil {
+		var err error
+		cases, err = q.platformCaseMountEvidence(q.scope, v, policy)
+		if err != nil {
+			return nil, err
+		}
+		baseline = v.Revision
+	}
+	runs := map[string]string{}
+	verified := map[string]rudySandboxRun{}
+	for _, test := range policy.Cases {
+		i := slices.IndexFunc(cases, func(c rudyRequiredCase) bool { return c.ID == test.ID })
+		if i < 0 {
+			return nil, nil
+		}
+		receipt := &cases[i].Candidate
+		if baseline != 0 {
+			receipt = cases[i].Baseline
+		}
+		if receipt == nil || receipt.Status != "passed" || receipt.RunID == "" {
+			return nil, nil
+		}
+		run, ok := verified[receipt.RunID]
+		if !ok {
+			var err error
+			run, err = scanRudySandboxRun(q.row(`SELECT `+rudySandboxRunFields+` FROM gateway_rudy_sandbox_runs
+ WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND id=$4
+ AND created_at>clock_timestamp()-interval '24 hours'`, q.scope.WorkspaceID, q.scope.ProjectID, v.ResourceID, receipt.RunID), false)
+			if errors.Is(err, errNotFound) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !trialRunMatches(run, v, baseline, member, policy.Ref) {
+				return nil, nil
+			}
+			current, err := q.currentRudySandboxBinding(run)
+			if err != nil || !current {
+				return nil, err
+			}
+			verified[run.ID] = run
+		}
+		if !trialCasePassed(run, test) {
+			return nil, nil
+		}
+		runs[test.ID] = run.ID
+	}
+	return runs, nil
+}
+
+func trialRunMatches(run rudySandboxRun, v AgentResourceVersionLookup, baseline int64, member CompanyAgentSnapshot, policy platformCasePolicyRef) bool {
+	base := v.PreviousRevision
+	if baseline != 0 {
+		base = v.Revision
+	}
+	draft := storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{
+		BaseRevision: base, Settings: *v.Settings, TextSHA256: v.TextSHA256,
+	}}
+	resource := storedAgentResource{AgentResource: AgentResource{Kind: v.Kind}}
+	return run.Evidence == "passed" && run.ClaimedAt != nil && run.ToolMode == "stub" &&
+		run.PlatformPolicy != nil && *run.PlatformPolicy == policy && run.BaselineRevision == baseline &&
+		run.ProviderID == member.ProviderID && run.ModelID == member.ModelID &&
+		run.Draft == (rudysandbox.Draft{ID: v.ResourceID, Kind: v.Kind, Version: v.DraftVersion, SHA256: v.TextSHA256}) &&
+		run.DraftDigest == rudySandboxDraftDigest(resource, draft)
+}
+
+func trialCasePassed(run rudySandboxRun, test rudysandbox.Case) bool {
+	count := int64(len(run.Cases))
+	if count == 0 || run.Budget.MaxRequests%count != 0 {
+		return false
+	}
+	rounds := run.Budget.MaxRequests / count
+	return rounds >= 1 && rounds <= rudysandbox.MaxRounds && run.CaseDigests[test.ID] == rudyCaseDigest(test, rounds) &&
+		slices.ContainsFunc(run.Cases, func(r rudysandbox.Result) bool { return r.ID == test.ID && r.Outcome == "passed" })
 }
