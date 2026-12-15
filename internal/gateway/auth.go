@@ -83,6 +83,9 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 			if len(r.Header.Values("Authorization")) != 1 {
 				return principal{}, errUnauthenticated
 			}
+			if gate != gateConsumer {
+				return principal{}, errForbidden
+			}
 			actor, err = op.resolveConsumer(token)
 		} else {
 			actor, err = op.bearer(token)

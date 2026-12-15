@@ -68,7 +68,6 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 	JOIN gateway_workflow_steps s2 ON s2.run_id=r.id AND s2.step=2
 	LEFT JOIN gateway_tasks t1 ON t1.id=s1.task_id
 	LEFT JOIN gateway_tasks t2 ON t2.id=s2.task_id
-	LEFT JOIN gateway_keys k ON k.id=p.key_id
 	CROSS JOIN LATERAL (SELECT CASE
 		WHEN p.status='cancelled' THEN p.reason_code
 		WHEN t1.status='succeeded' AND EXISTS (
@@ -83,7 +82,7 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 		WHEN t1.status='succeeded' AND t1.result_ref='' THEN 'workflow_summary_missing'
 		WHEN t1.status IN ('cancelling','cancelled') THEN t1.reason_code
 		WHEN t2.status IN ('cancelling','cancelled') THEN t2.reason_code
-		WHEN w.status<>'active' OR project.status='archived' OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
+		WHEN w.status<>'active' OR project.status='archived' THEN 'policy_revoked'
 		WHEN t2.attempt_id IS NULL AND r.approval_deadline <= $1 THEN 'workflow_expired'
 		WHEN t2.attempt_id IS NULL AND (project.policy_version <> p.policy_version OR EXISTS (
 			SELECT 1 FROM (

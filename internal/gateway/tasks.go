@@ -347,7 +347,7 @@ func (op *operation) expire() error {
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
-			WHEN w.status<>'active' OR p.status='archived' OR k.revoked_at IS NOT NULL
+			WHEN w.status<>'active' OR p.status='archived'
 				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR NOT (p.policy->'model_ids' ? COALESCE(t.agent_snapshot->>'model_id',NULLIF(t.model_id,'')))
@@ -394,7 +394,6 @@ func (op *operation) expire() error {
 		JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
 		JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 		JOIN gateway_workspaces w ON w.id=t.workspace_id
-		LEFT JOIN gateway_keys k ON k.id=t.key_id
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id

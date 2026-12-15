@@ -491,10 +491,9 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	checkFault(t, f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", aKey.Token, "", nil), "unauthenticated")
 	checkFault(t, f.want(401, "POST", "/projects/"+fixtureQA+"/tool-grants/"+late.ID+"/consume", newKey.Token, "",
 		map[string]any{"arguments": args}), "unauthenticated")
-	checkFault(t, f.finish(409, "shared-node", node, a, "succeeded", "ref:late"), "stale_lease")
-	f.finish(200, "shared-node", node, a, "cancelled", "")
-	if got := f.adminTask(id); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
-		t.Fatalf("key revocation did not fence the active attempt: %+v", got)
+	completed := unpack[Task](t, f.finish(200, "shared-node", node, a, "succeeded", "ref:late"))
+	if got := f.adminTask(id); got.Status != "succeeded" || completed.ResultRef != "ref:late" {
+		t.Fatal("accepted task did not complete after key revocation")
 	}
 	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id="+fixtureQA, testAdminPrefix+workbenchAudit+"|alpha", "", nil)
 	if bytes.Contains(audit.body, []byte(args["record"])) || bytes.Contains(audit.body, []byte(aKey.Token)) {
@@ -514,6 +513,7 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	if !allowed || !denied {
 		t.Fatal("audit lacks grant scope and outcomes")
 	}
+	newKey = f.key("alpha", fixtureQA)
 	oldPoolTask := f.seedTask(newKey.Token, snapshot, "bound-to-old-pool")
 	aPolicy.ResourcePools = []string{"shared", "alternate"}
 	policyChange := map[string]any{"expected_version": 1, "policy": aPolicy, "limits": aPolicy}

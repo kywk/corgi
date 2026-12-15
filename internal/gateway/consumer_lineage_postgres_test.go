@@ -170,9 +170,12 @@ func TestPostgresConsumerLineageD7(t *testing.T) {
 	id = seedGovernedTask(t, app, key, "in-flight-at-revoke")
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
 	f.revokeFixtureKey(key)
-	task := adminTask(id)
-	if task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
-		t.Fatal("credential revocation did not stop the active attempt")
+	f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", key.Token, "", nil)
+	if task := adminTask(id); task.Status != "running" {
+		t.Fatalf("revocation changed the active attempt: %s", task.Status)
 	}
-	checkFault(t, f.finish(409, workerID, worker, attempt, "succeeded", "result/late"), "stale_lease")
+	finished = unpack[Task](t, f.finish(200, workerID, worker, attempt, "succeeded", "result/late"))
+	if task := adminTask(id); task.Status != "succeeded" || finished.ResultRef != "result/late" {
+		t.Fatal("accepted attempt lost its result after revocation")
+	}
 }
