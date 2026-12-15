@@ -42,7 +42,7 @@ def report(page, key_field, source_field, submit, candidate):
     return response.json()
 
 
-base, key_id = sys.argv[1:]
+base, key_id, lineage = sys.argv[1:]
 credential = sys.stdin.read()
 step = "launch the browser"
 try:
@@ -62,7 +62,7 @@ try:
             expect(page.get_by_role("heading", name="外洩通報", exact=True)).to_be_visible()
             assert_width(page, 390)
             form = page.locator(".key-leak-report")
-            key_field = form.get_by_label("疑似外洩的 Project Key")
+            key_field = form.get_by_label("疑似外洩的 Workspace API Key")
             source_field = form.get_by_label("通報來源")
             submit = form.get_by_role("button", name="送出外洩通報", exact=True)
             assert key_field.get_attribute("type") == "password"
@@ -72,14 +72,15 @@ try:
             step = "submit an unmatched report"
             assert report(page, key_field, source_field, submit, uuid.uuid4().hex) == {"matched": False}
             status = form.get_by_role("status")
-            expect(status).to_contain_text("查無相符的 Project Key")
+            expect(status).to_contain_text("查無相符的 Workspace API Key")
 
             step = "submit a matched report and inspect the result"
             assert report(page, key_field, source_field, submit, credential) == {
-                "matched": True, "key_id": key_id, "project_id": "sample-project",
+                "matched": True, "keyId": key_id, "lineageId": lineage,
             }
             expect(status).to_contain_text("已撤銷 Key")
             expect(status.get_by_text(key_id, exact=True)).to_be_visible()
+            expect(status.get_by_text(lineage, exact=True)).to_be_visible()
             assert_width(page, 390)
             assert not any(credential_in_console)
             assert page.evaluate("""candidate => !document.documentElement.outerHTML.includes(candidate)

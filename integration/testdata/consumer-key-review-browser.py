@@ -24,12 +24,29 @@ def check_width(page, region):
     assert region.evaluate("node => node.scrollWidth <= node.clientWidth")
 
 
+def open_review(page, dialog, lineage):
+    path = f"/v1/admin/workspaces/{workspace}/api-keys/{lineage}"
+    with page.expect_response(lambda r: r.request.method == "GET" and r.url.endswith(path)) as detail:
+        page.keyboard.press("Enter")
+    assert detail.value.status == 200
+    key = detail.value.json()
+    assert key["workspaceId"] == workspace and key["lineageId"] == lineage
+    # The outcome radios are disabled while the grant details load.
+    expect(dialog.get_by_role("textbox", name="複核備註", exact=True)).to_be_focused()
+    keep = dialog.get_by_role("radio", name="保留譜系", exact=True)
+    expect(keep).to_be_enabled()
+    expect(keep).to_be_checked()
+    page.keyboard.press("Shift+Tab")
+    expect(keep).to_be_focused()
+    return key["revision"]
+
+
 def capture(page, state):
     if directory := os.getenv("GATEWAY_TEST_KEY_REVIEW_SCREENSHOTS"):
         page.screenshot(path=Path(directory) / f"ga12-{state}.png", full_page=True)
 
 
-base, due, overdue, fixture = sys.argv[1:]
+base, workspace, due, overdue, fixture = sys.argv[1:]
 step = "read fixture and launch Chromium"
 try:
     examples = json.loads(Path(fixture).read_text(encoding="utf-8"))
@@ -69,16 +86,13 @@ try:
             trigger = table.get_by_role("button", name=f"確認複核 {due}", exact=True)
             assert trigger.bounding_box()["height"] >= 44
             tab_to(page, trigger)
-            page.keyboard.press("Enter")
             dialog = page.get_by_role("dialog", name="確認 Key 複核", exact=True)
             choice = dialog.get_by_role("group", name="複核結果", exact=True)
-            keep_choice = choice.get_by_role("radio", name="保留譜系", exact=True)
-            expect(keep_choice).to_be_focused()
+            open_review(page, dialog, due)
             page.keyboard.press("Escape")
             expect(dialog).to_have_count(0)
             expect(trigger).to_be_focused()
-            page.keyboard.press("Enter")
-            expect(keep_choice).to_be_focused()
+            examples["keep"]["revision"] = open_review(page, dialog, due)
             note = dialog.get_by_role("textbox", name="複核備註", exact=True)
             keep = dialog.get_by_role("button", name="確認保留", exact=True)
             tab_to(page, keep)
@@ -104,11 +118,10 @@ try:
             check_width(page, table)
             capture(page, "390-overdue")
             tab_to(page, table.get_by_role("button", name=f"確認複核 {overdue}", exact=True))
-            page.keyboard.press("Enter")
-            expect(keep_choice).to_be_focused()
+            examples["revoke"]["revision"] = open_review(page, dialog, overdue)
             page.keyboard.press("ArrowRight")
             expect(choice.get_by_role("radio", name="撤銷譜系", exact=True)).to_be_checked()
-            expect(dialog.get_by_text("將撤銷整個譜系的有效 Key，並取消相關執行中的工作。", exact=True)).to_be_visible()
+            expect(dialog.get_by_text("將撤銷整個譜系的有效 Key，且無法恢復。", exact=True)).to_be_visible()
             tab_to(page, note)
             page.keyboard.insert_text(examples["revoke"]["note"])
             revoke = dialog.get_by_role("button", name="確認撤銷", exact=True)

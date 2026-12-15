@@ -97,7 +97,7 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 		}
 		browserCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		command := exec.CommandContext(browserCtx, python, "testdata/consumer-key-review-browser.py", base, due, overdue, keyReviewExample)
+		command := exec.CommandContext(browserCtx, python, "testdata/consumer-key-review-browser.py", base, governanceWorkspace, due, overdue, keyReviewExample)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("GA12 browser failed: %s", output)

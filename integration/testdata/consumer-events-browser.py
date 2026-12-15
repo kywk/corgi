@@ -25,7 +25,7 @@ def assert_width(page, width):
     assert page.evaluate("(width) => innerWidth === width && document.documentElement.scrollWidth <= width", width)
 
 
-base, receiver_url, key_id = sys.argv[1:]
+base, receiver_url, workspace, lineage, revision = sys.argv[1:]
 step = "launch"
 try:
     with sync_playwright() as playwright:
@@ -43,8 +43,7 @@ try:
             for label, value in [
                 ("訂閱 ID", "ga10-browser"),
                 ("Webhook URL", receiver_url),
-                ("Workspace ID", "reports"),
-                ("Project ID", "sample-project"),
+                ("Workspace ID", workspace),
             ]:
                 tab_to(page, page.get_by_role("textbox", name=label, exact=True))
                 page.keyboard.type(value)
@@ -65,7 +64,8 @@ try:
             with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/ga10-browser")) as update:
                 activate(page, save)
             assert update.value.ok
-            expect(page.get_by_role("status").filter(has_text="已儲存訂閱（reports／sample-project）。")).to_be_visible()
+            assert update.value.request.post_data_json["project_id"] is None
+            expect(page.get_by_role("status").filter(has_text=f"已儲存訂閱（{workspace}）。")).to_be_visible()
             expect(one_time).to_have_count(0)
             activate(page, page.get_by_role("button", name="輪替簽章金鑰", exact=True))
             expect(one_time).to_be_focused()
@@ -75,7 +75,9 @@ try:
             activate(page, page.get_by_role("link", name="查看投遞紀錄", exact=True))
             expect(page.get_by_role("heading", name="投遞紀錄", exact=True)).to_be_focused()
             expect(one_time).to_have_count(0)
-            assert page.request.delete(f"{base}/v1/admin/workspaces/reports/projects/sample-project/keys/{key_id}").status == 204
+            revoke = page.request.post(f"{base}/v1/admin/workspaces/{workspace}/api-keys/{lineage}/revoke",
+                                       data={"revision": int(revision)})
+            assert revoke.status == 200
             refresh = page.get_by_role("button", name="重新整理", exact=True)
             activate(page, refresh)
             expect(page.get_by_text("已送達", exact=True)).to_be_visible(timeout=12000)
