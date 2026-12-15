@@ -42,6 +42,8 @@
 
 ## 宿主與 Worker
 
+本範例只有保戶客服需要送件。使用具備 `requestAgent` 的 Key 申請配給，管理者登入後選定發布版本並試跑。Gateway 逐一核對成員掛載的 Project 資源版本與六題 Rudy 收據，確認試跑通過後才能核准並啟用指定配給。業務員入口與內部儀表板僅授予 `discover` 以讀取名片，無須申請配給。
+
 Worker 需申報並獲部署端依節點、Project 和模型路由核准 `layered_load` 與 `gateway_tools_only`，才能領取本範例的任務。以 CA-3 schema 設定模型的結構化輸出。模型只支援文字輸出時，Worker 應在產生可讀結果前驗證 JSON。驗證失敗時以既有 `failed` 結束任務，消費端收到 `execution_failed`。 [節點能力核准](../../docs/guides/agent-resource-policy.md#部署與節點核准) · [任務狀態契約](../../contracts/http-v1.md#消費端)
 
 宿主送件前先遮罩個資，只提供已核准的功能、卡片及唯讀查詢候選。結果通過 CA-3 schema 與候選 ID 白名單檢查後，才顯示回覆或以終端使用者身分查詢。收到 `scope: "out"` 時，依 `handoff` 提供真人客服管道。 [消費端串接指南](../../docs/guides/consumer-integration.md)

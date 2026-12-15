@@ -184,7 +184,14 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 			}
 		}
 		revision := publishCustomerTargets(t, h, p, company.ID, "")
-		p.consumer = h.assignedService(t, p, company.ID)
+		if p.id == policyholder.id {
+			p.consumer = h.assignedService(t, p, company.ID)
+		} else {
+			body := h.admin.keyBody(t, "support-discovery", p)
+			body["grants"].([]object)[0]["actions"] = []string{"discover"}
+			key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(p.workspace), body))
+			p.consumer = h.serviceKey(key.Token)
+		}
 		p.requireAgentTarget(t, revision, company.ID)
 		if p.id == policyholder.id {
 			policyholder = p
