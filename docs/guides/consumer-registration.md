@@ -1,6 +1,6 @@
 # 消費端設定與使用指南
 
-三語 SDK 已支援離線驗證、身分管理、物件握手與註冊。固定配給送件、心跳與 CLI 範例仍供開發預覽。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
+三語 SDK 已支援離線驗證、身分管理、物件握手與註冊。三語 SDK 已提供固定配給送件，需搭配支援原生送件的 Gateway。心跳與 CLI 範例仍供開發預覽。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
 
 ## 先選一條接入路徑
 
@@ -50,7 +50,7 @@ agents:
 
 ## 啟動、等待與送件
 
-以下為 Node.js 目標用法示意。整個後端共用長生命週期的 Client，在服務結束時關閉。Go 與 Java 的方法對照見 [SDK 規格](../requirements/consumer-registration/sdk.md)。
+以下為 Node.js 用法。整個後端共用長生命週期的 Client，在服務結束時關閉。Go 與 Java 的方法對照見 [SDK 規格](../requirements/consumer-registration/sdk.md)。
 
 ```typescript
 const client = Corgi.connect({
@@ -64,8 +64,8 @@ try {
   if (!await agent.waitUntilAvailable({timeout: 30000})) {
     return agent.status();
   }
-  const result = await agent.send({invoice: "範例發票"});
-  return result;
+  const { task } = await agent.send({invoice: "範例發票"});
+  return task;
 } finally {
   await client.close();
 }

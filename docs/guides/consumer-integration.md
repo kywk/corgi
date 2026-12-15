@@ -1,12 +1,12 @@
 # 消費端串接指南
 
-本頁說明現行介面。Manifest 與申請操作和待交付的配給、心跳另見[消費端設定與使用指南（目標版本）](consumer-registration.md)。
+本頁說明現行介面。Manifest、申請與配給範例另見[消費端設定與使用指南](consumer-registration.md)。
 
-先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、專案內別名、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。
+先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、需求名稱、已啟用的配給版本、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。
 
 | 用途 | 身分與入口 |
 | --- | --- |
-| Corgi SDK | Workspace API Key、Gateway 位址、專案清單。各專案獨立握手，不能用 OAuth 或單次權杖覆寫 |
+| Corgi SDK | Workspace API Key、Gateway 位址及 Manifest 或具探索權限的專案清單。各專案獨立握手，不能用 OAuth 或單次權杖覆寫 |
 | 獨立標準 A2A | 完整名片或 HTTP+JSON URL，使用服務或委派權杖。無 Corgi 握手及背景狀態管理。呼叫 Corgi 時 URL 仍須含專案 |
 | 管理 SDK 或後臺 | 具名管理會話與對應動作、範圍。另行引入 admin 模組，消費端憑證無管理權限 |
 
@@ -25,9 +25,11 @@
 | [Node.js](../../sdks/node/README.md) | `Corgi.connect({ endpoint, apiKey, projects: ["notes"] })` | `client.project("notes")`、`p.agent("notes-summary")` | `client.projects.open("reports")` |
 
 1. 連線立即回傳。每個專案背景各送一次 `POST /v1/handshake`，例如 `{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[{"ref":"notes","manifestVersion":"1.0","source":"discover"}]}`。HTTP 200 仍要按 `index` 檢查 `projects` 與 `errors`。只有通過的專案才以回傳的正式 ID 查 `GET /v1/projects/{project}/availability`。`GET /v1/projects` 只列可選專案。多專案一定要明選，其他專案慢或拒絕時，已就緒的專案仍能服務。
-2. 用 `waitUntilReady` 等目標，逾時只結束本次等待。`status()`、`isAvailable()` 只讀本機（Go 方法首字母大寫）。Project 和目標都為 `AVAILABLE` 才送新工作。Group 與 Agent 使用同一入口。無 `discover` 但有 `invoke` 時，SDK 以 `?alias=notes-summary` 精查已知別名，不延長其他目標的有效期。
-3. 預設正常每 30 秒檢查，單次逾時 5 秒，異常從 5 秒指數退避到 60 秒。快照達 90 秒即失效，停止新送件。監聽 `project.statusChanged`、`agent.statusChanged`，依專案 ID 和別名處理降級。恢復後只送新請求，不補送遭拒工作。
-4. 一般 GET 與固定 `messageId` 的送件遇暫時網路錯誤、429 或 502–504，初次後最多重試 3 次。固定原專案、別名與訊息，遵守 `Retry-After`。串流、取消與管理寫入不自動重送。停用時既有任務的讀取、訂閱、取消及下載仍由 Gateway 驗權。
+2. 使用 Manifest 需求名稱選取 Agent，檢查個別配給狀態。缺少 bindingId 或 bindingRevision 時不能送件。只有發布別名、名片、已核准申請或可見專案都不足以執行。Group 與 Agent 使用相同入口。
+3. 原生送件使用 `messages:send`，串流使用 `messages:stream`。SDK 自動擷取這次送件的配給版本。待補件時保留原 Client，帶入原 taskId 與 contextId，補件使用新的 messageId。重連後不猜測舊任務版本。
+4. 固定 messageId 的一般送件遇暫時網路錯誤、429 或 502–504，初次後最多重試 3 次。保持原身分、專案、配給版本、Context 與完整訊息，遵守 Retry-After。串流、撤銷、版本衝突與管理寫入不自動重送。停用時既有任務的讀取、訂閱、取消及下載仍由 Gateway 驗權。
+
+獨立外部 A2A 依對方服務契約運作。透過標準 A2A 或 MCP 呼叫 Corgi 時，管理者必須為該 Access Client、Project 與發布別名指定唯一有效預設配給。OAuth 仍受 scope、主體和原 Project 限制。
 
 ## 授權與身分
 
