@@ -70,7 +70,7 @@ func TestProviderModelChangeCoverage(t *testing.T) {
 		t.Fatal("missing global coverage")
 	}
 	for _, action := range []string{workbenchAgentWrite, workbenchSettingsRead, workbenchProviderGrantWrite, workbenchProviderSettingsWrite, workbenchPlatformPolicyWrite} {
-		op.actor.actionRevocations = []actionRevocation{{Action: action, Scope: Scope{WorkspaceID: "hidden", ProjectID: "secret"}}}
+		op.actor.actionRevocations = []actionRevocation{{Action: action, Scope: Scope{WorkspaceID: "hidden", ProjectID: fixtureMissing}}}
 		if op.fullModelImpactAccess() {
 			t.Fatalf("ignored scoped revocation of %s", action)
 		}
@@ -99,7 +99,7 @@ func TestPostgresProviderModelChangeImpact(t *testing.T) {
 	}
 	preview := unpack[modelPreview](t, f.want(200, "POST", path+"preview", modelChangeAdmin, "", body))
 	m := preview.Items[0]
-	if !m.CanApply || !m.Complete || len(m.Dependencies) != 4 || m.Dependencies[0].AgentID != "pw01-backup" || m.Dependencies[1].ProjectID != "pw01-alpha" || m.Dependencies[3].UserID != "alice" {
+	if !m.CanApply || !m.Complete || len(m.Dependencies) != 4 || m.Dependencies[0].AgentID != "pw01-backup" || m.Dependencies[1].ProjectID != fixturePw01Alpha || m.Dependencies[3].UserID != "alice" {
 		t.Fatalf("impact: %+v", m)
 	}
 	req := modelApplyRequest{ID: preview.ID, Items: []modelApplyItem{{modelChange: modelChange{ModelID: m.ModelID, Enabled: &m.Enabled}, ObservedVersion: m.ObservedVersion, Key: "one"}}}
@@ -114,10 +114,10 @@ func TestPostgresProviderModelChangeImpact(t *testing.T) {
 		t.Fatalf("reused invalid preview: %+v", got)
 	}
 	for _, action := range []string{workbenchAgentWrite, workbenchSettingsRead} {
-		f.revokeFixtureAction(s.db, "test-superadmin-", action, Scope{WorkspaceID: "pw01-team-a", ProjectID: "pw01-alpha"})
+		f.revokeFixtureAction(s.db, "test-superadmin-", action, Scope{WorkspaceID: "pw01-team-a", ProjectID: fixturePw01Alpha})
 	}
 	hidden := f.want(200, "POST", path+"preview", modelChangeAdmin, "", body)
-	if strings.Contains(string(hidden.body), "pw01-alpha") || strings.Contains(string(hidden.body), "alice") || unpack[modelPreview](t, hidden).Items[0].Complete {
+	if strings.Contains(string(hidden.body), fixturePw01Alpha) || strings.Contains(string(hidden.body), "alice") || unpack[modelPreview](t, hidden).Items[0].Complete {
 		t.Fatal("revoked project leaked")
 	}
 	got = unpack[map[string][]modelChangeResult](t, f.want(200, "POST", path+"apply", modelChangeAdmin, "", req))["items"][0]
@@ -132,7 +132,7 @@ func TestPostgresProviderModelChangeImpact(t *testing.T) {
 func TestPostgresProviderModelChangeBatch(t *testing.T) {
 	f := postgresFixture(t)
 	db := f.releaseDB()
-	seedScope(t, db, "team", "app")
+	seedScope(t, db, "team", fixtureApp)
 	for _, model := range []string{"a", "b", "c"} {
 		seedConsumerModel(t, db, "team", ProviderModelRef{ProviderID: "atlas", ModelID: model})
 	}

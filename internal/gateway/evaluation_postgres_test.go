@@ -15,16 +15,16 @@ import (
 
 const evaluationAgentID = "evaluation-fixture"
 const evaluationCatalogPath = "/admin/company-agents/" + evaluationAgentID
-const evaluationPublicationPath = "/admin/workspaces/alpha/projects/evaluation/publication"
+const evaluationPublicationPath = "/admin/workspaces/alpha/projects/" + fixtureEvaluation + "/publication"
 const evaluationPath = evaluationPublicationPath + "/agents/" + evaluationAgentID + "/evaluation"
-const evaluationSiblingPath = "/admin/workspaces/alpha/projects/sibling/publication/agents/" + evaluationAgentID + "/evaluation"
+const evaluationSiblingPath = "/admin/workspaces/alpha/projects/" + fixtureSibling + "/publication/agents/" + evaluationAgentID + "/evaluation"
 const evaluationModelID = "shared-model"
 
 func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseDraft) {
 	t.Helper()
 	f := newPostgresFixture(t)
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "evaluation"}
-	sibling := Scope{WorkspaceID: "alpha", ProjectID: "sibling"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureEvaluation}
+	sibling := Scope{WorkspaceID: "alpha", ProjectID: fixtureSibling}
 	grants := map[string][]RoleAssignment{
 		"evaluation-writer":  {{Role: workbenchSuperadmin}},
 		"evaluation-peer":    {{Role: workbenchSuperadmin}},
@@ -40,7 +40,7 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	f.base = server.URL
 	policy := basicPolicy()
 	policy.ModelIDs = []string{evaluationModelID}
-	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, sibling.ProjectID, "production")
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, sibling.ProjectID, fixtureProduction)
 	db := f.releaseDB()
 
 	calls := new(atomic.Int64)
@@ -180,7 +180,7 @@ func TestPostgresEvaluation(t *testing.T) {
 		return map[string]json.RawMessage{"quote_token": quote["quote_token"]}
 	}
 	options := f.releaseWant(200, "GET", evaluationCatalogPath+"/evaluation", writer, nil)
-	if !strings.Contains(string(options.body), `"project_id":"evaluation"`) || !strings.Contains(string(options.body), `"can_run":true`) {
+	if !strings.Contains(string(options.body), `"project_id":"`+fixtureEvaluation+`"`) || !strings.Contains(string(options.body), `"can_run":true`) {
 		t.Fatal("evaluation options did not include the configured Project")
 	}
 	f.want(403, "GET", evaluationCatalogPath+"/evaluation", testAdmin, "", nil)
@@ -202,7 +202,7 @@ func TestPostgresEvaluation(t *testing.T) {
 
 	db := f.releaseDB()
 	const taskID = "ordinary-task"
-	seedReleaseTask(t, db, Scope{WorkspaceID: "alpha", ProjectID: "production"}, taskID, nil)
+	seedReleaseTask(t, db, Scope{WorkspaceID: "alpha", ProjectID: fixtureProduction}, taskID, nil)
 
 	f.releaseWant(200, "PUT", evaluationPath+"/suite", writer, save(1, first, second))
 	checkFault(t, f.releaseWant(409, "POST", evaluationPath+"/runs", writer, getToken(oldQuote)), "evaluation_quote_stale")
@@ -244,7 +244,7 @@ func TestPostgresEvaluation(t *testing.T) {
 	f.releaseWant(404, "GET", evaluationSiblingPath+"/runs/"+run.ID, reader, nil)
 	var tasks, charges, modelUsed, evaluationCalls, auditEvents int
 	err := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_tasks), (SELECT count(*) FROM gateway_model_ledger),
-		(SELECT model_used FROM gateway_projects WHERE workspace_id='alpha' AND id='production'), (SELECT count(*) FROM gateway_evaluation_model_calls),
+		(SELECT model_used FROM gateway_projects WHERE workspace_id='alpha' AND id='`+fixtureProduction+`'), (SELECT count(*) FROM gateway_evaluation_model_calls),
 		(SELECT count(DISTINCT action) FROM gateway_audit WHERE request_id=$1)`, run.ID).
 		Scan(&tasks, &charges, &modelUsed, &evaluationCalls, &auditEvents)
 	if err != nil || tasks != 1 || charges != 0 || modelUsed != 0 || evaluationCalls != 8 || auditEvents != 4 {

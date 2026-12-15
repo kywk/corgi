@@ -261,7 +261,7 @@ func TestPostgresRudyPlatformAcceptanceCases(t *testing.T) {
 		releaseExpected(check.DraftVersion)), platformCasesFailed, publicationField)
 	assertLocation(problem.PlatformCase, unmounted, []string{investment})
 
-	_, foreign := publishTestAgentResource(s.fixture, "/admin/workspaces/beta/projects/qa/agent-resources", "skill", "Synthetic foreign Skill.")
+	_, foreign := publishTestAgentResource(s.fixture, "/admin/workspaces/beta/projects/"+fixtureQA+"/agent-resources", "skill", "Synthetic foreign Skill.")
 	problem = mountProblem(mount(404, active.Customization.Resources.ProjectSkillRefs[0], foreign), "not_found", assignmentField)
 	if problem.PlatformCase != nil {
 		t.Fatalf("cross-Project assignment returned platform case details: %+v", problem)

@@ -15,12 +15,12 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	}))
 	basePolicy := basicPolicy()
 	basePolicy.ModelRequestBudget = 100
-	f.project("alpha", basePolicy, basePolicy, "qa")
-	consumer := f.key("alpha", "qa").Token
+	f.project("alpha", basePolicy, basePolicy, fixtureQA)
+	consumer := f.key("alpha", fixtureQA).Token
 	admin := "alpha"
 	const agentID = "policy-resolution"
 	const company = "/admin/company-agents/" + agentID
-	const assignment = "/admin/workspaces/alpha/projects/qa/agents/" + agentID
+	const assignment = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + agentID
 	platform, oldRef := publishTestAgentResource(f, platformAgentResourcesPath, "harness", "Earlier instructions.")
 	upgrade := agentResourceTestSettings("Pinned mandatory instructions.")
 	upgrade.RequiredTools = []string{}
@@ -53,7 +53,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	}
 	defer db.Close()
 	noTools := []string{}
-	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 1, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, agentresources.PlatformPolicyRule{
+	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 1, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, agentresources.PlatformPolicyRule{
 		State: agentresources.PlatformPolicyRequired, ResourceRevision: fixedRef.Revision, ToolAllowlist: &noTools,
 	})
 	previewBody := map[string]any{"agent_revision": agent.Revision, "assignment_revision": assigned.Revision}
@@ -73,7 +73,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		*layers[1].Entries[0].Ref != projectSkill {
 		t.Fatalf("required and Project resources did not resolve separately: %+v", layers)
 	}
-	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agentID)
 	in := resourceTaskInput("managed-policy-task", agentID)
 	taskID := f.invoke(consumer, in, nil)
 	readSnapshot := func() CompanyAgentSnapshot {
@@ -100,7 +100,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		(id,resource_id,policy_revision,actor,reason,created_at)
 		VALUES ('resolution-block',$1,1,'{}','test',clock_timestamp())`, fixedRef.ResourceID)
 	ea3Exec(t, db, `INSERT INTO gateway_agent_resource_policy_emergency_blocks
-		(operation_id,resource_id,workspace_id,project_id) VALUES ('resolution-block',$1,'alpha','qa')`, fixedRef.ResourceID)
+		(operation_id,resource_id,workspace_id,project_id) VALUES ('resolution-block',$1,'alpha','`+fixtureQA+`')`, fixedRef.ResourceID)
 	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 2, Scope{}, agentresources.PlatformPolicyRule{})
 	in.MessageID = "managed-policy-after-block"
 	f.invoke(consumer, in, errResourcePolicyEmergencyDisabled)

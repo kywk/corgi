@@ -37,11 +37,11 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	t.Cleanup(server.Close)
 	f.base = server.URL
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa", "ops")
-	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
+	f.project("beta", policy, policy, fixtureQA, fixtureOps)
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA})
 	projectAdmin := f.workspaceAdmin("alpha")
-	consumer := f.key("alpha", "qa").Token
+	consumer := f.key("alpha", fixtureQA).Token
 	db := adminTaskFixtureDB(t, f)
 
 	want := unpack[adminStatistics](t, wireResponse{body: statisticsFixtureJSON(t)})
@@ -55,6 +55,7 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	oldest := got.ObservedAt.Sub(queuedAt).Milliseconds()
 	want.Current.Tasks.OldestQueuedMS = &oldest
 	want.ByAgent[0].Tasks.OldestQueuedMS = &oldest
+	want.Budgets[0].ProjectID = fixtureQA
 	want.Budgets[0].PeriodStart = got.ObservedAt.Truncate(24 * time.Hour)
 	want.Budgets[0].PeriodEnd = want.Budgets[0].PeriodStart.Add(24 * time.Hour)
 	if !reflect.DeepEqual(got, want) {
@@ -76,12 +77,12 @@ func TestPostgresAdminStatistics(t *testing.T) {
 			}
 			return response
 		}
-		limited := unpack[adminStatistics](t, readRole(statisticsPath+"&workspace_id=alpha&project_id=qa", "mixed", 200))
+		limited := unpack[adminStatistics](t, readRole(statisticsPath+"&workspace_id=alpha&project_id="+fixtureQA, "mixed", 200))
 		if limited.Current.Tasks.TaskCount != 5 || limited.Current.Tasks.ActiveWorkspaces != 1 ||
 			len(limited.Current.Costs) != 3 || len(limited.Budgets) != 1 {
 			t.Fatalf("overlapping grants or extra roles changed the Workspace aggregate: %+v", limited)
 		}
-		for _, extra := range []string{"&workspace_id=beta&project_id=qa", "&workspace_id=alpha&project_id=missing"} {
+		for _, extra := range []string{"&workspace_id=beta&project_id=" + fixtureQA, "&workspace_id=alpha&project_id=" + fixtureMissing} {
 			checkFault(t, readRole(statisticsPath+extra, "mixed", 404), "not_found")
 		}
 		for _, role := range []string{"operator", "auditor", "revoked"} {
@@ -89,20 +90,20 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		}
 		checkFault(t, readRole(statisticsPath, "", 401), "unauthenticated")
 		checkFault(t, f.want(403, "GET", statisticsPath, consumer, "", nil), "forbidden")
-		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=alpha&project_id=missing", testAdmin, "", nil), "not_found")
+		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=alpha&project_id="+fixtureMissing, testAdmin, "", nil), "not_found")
 		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=beta", projectAdmin, "", nil), "not_found")
-		checkFault(t, f.want(400, "GET", statisticsPath+"&project_id=qa", testAdmin, "", nil), "invalid_request")
+		checkFault(t, f.want(400, "GET", statisticsPath+"&project_id="+fixtureQA, testAdmin, "", nil), "invalid_request")
 		project := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath, projectAdmin, "", nil))
 		if project.Current.Tasks.TaskCount != 6 || project.Current.Tasks.ActiveWorkspaces != 2 || len(project.Budgets) != 1 {
 			t.Fatalf("unexpected Workspace administrator view: %+v", project)
 		}
-		scopedProject := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath+"&workspace_id=alpha&project_id=qa", projectAdmin, "", nil))
+		scopedProject := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath+"&workspace_id=alpha&project_id="+fixtureQA, projectAdmin, "", nil))
 		if scopedProject.Current.Tasks.TaskCount != 5 || len(scopedProject.Budgets) != 1 {
 			t.Fatalf("Project projection included a sibling Project: %+v", scopedProject)
 		}
 
 		day := statisticsWindowParams(got.ByDay[0].statisticsWindow).Encode()
-		taskPath := "/admin/tasks?workspace_id=alpha&project_id=qa&limit=1&view=statistics&" + day
+		taskPath := "/admin/tasks?workspace_id=alpha&project_id=" + fixtureQA + "&limit=1&view=statistics&" + day
 		first := unpack[adminTaskPage](t, readRole(taskPath, "mixed", 200))
 		wantAdminTaskIDs(t, first.Tasks, "unattributed-succeeded")
 		if first.NextCursor == "" {
@@ -180,17 +181,17 @@ func TestPostgresAdminStatistics(t *testing.T) {
 			}
 		}
 		const costs = "/admin/costs?"
-		scopeQuery := periodQuery + "&workspace_id=alpha&project_id=qa"
+		scopeQuery := periodQuery + "&workspace_id=alpha&project_id=" + fixtureQA
 		scoped := unpack[costPage](t, f.want(200, "GET", costs+scopeQuery, projectAdmin, "", nil))
 		if len(scoped.Entries) != 3 {
 			t.Fatalf("expected three cost entries in the selected Project, got %d", len(scoped.Entries))
 		}
 		for _, entry := range scoped.Entries {
-			if entry.WorkspaceID != "alpha" || entry.ProjectID != "qa" {
+			if entry.WorkspaceID != "alpha" || entry.ProjectID != fixtureQA {
 				t.Fatalf("cost report crossed the selected Workspace/Project scope: %+v", entry)
 			}
 		}
-		checkFault(t, f.want(404, "GET", costs+periodQuery+"&workspace_id=beta&project_id=qa", projectAdmin, "", nil), "not_found")
+		checkFault(t, f.want(404, "GET", costs+periodQuery+"&workspace_id=beta&project_id="+fixtureQA, projectAdmin, "", nil), "not_found")
 		checkFault(t, f.want(403, "GET", costs+scopeQuery, testAdminPrefix+workbenchAudit+"|alpha", "", nil), "forbidden")
 		unattributed := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?view=statistics&agent_id=&"+periodQuery, testAdmin, "", nil))
 		wantAdminTaskIDs(t, unattributed.Tasks, "unattributed-succeeded")
@@ -208,16 +209,16 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 		id, workspace, project, agent, status string
 		at                                    time.Time
 	}{
-		{"review-succeeded", "alpha", "qa", "review", "succeeded", w.From},
-		{"review-failed", "beta", "qa", "review", "failed", w.From.Add(6 * time.Hour)},
-		{"review-cancelled", "alpha", "qa", "review", "cancelled", w.From.Add(24 * time.Hour)},
-		{"review-queued", "alpha", "qa", "review", "queued", queuedAt},
-		{"writer-succeeded", "alpha", "qa", "writer", "succeeded", w.From.Add(36 * time.Hour)},
-		{"writer-cancelling", "alpha", "ops", "writer", "cancelling", w.From.Add(37 * time.Hour)},
-		{"unattributed-succeeded", "alpha", "qa", "", "succeeded", w.From.Add(20 * time.Hour)},
-		{"previous-cancelled", "alpha", "ops", "writer", "cancelled", w.From.Add(-time.Second)},
-		{"older-succeeded", "alpha", "qa", "review", "succeeded", previousFrom.Add(-time.Second)},
-		{"boundary-succeeded", "alpha", "qa", "review", "succeeded", w.Before},
+		{"review-succeeded", "alpha", fixtureQA, "review", "succeeded", w.From},
+		{"review-failed", "beta", fixtureQA, "review", "failed", w.From.Add(6 * time.Hour)},
+		{"review-cancelled", "alpha", fixtureQA, "review", "cancelled", w.From.Add(24 * time.Hour)},
+		{"review-queued", "alpha", fixtureQA, "review", "queued", queuedAt},
+		{"writer-succeeded", "alpha", fixtureQA, "writer", "succeeded", w.From.Add(36 * time.Hour)},
+		{"writer-cancelling", "alpha", fixtureOps, "writer", "cancelling", w.From.Add(37 * time.Hour)},
+		{"unattributed-succeeded", "alpha", fixtureQA, "", "succeeded", w.From.Add(20 * time.Hour)},
+		{"previous-cancelled", "alpha", fixtureOps, "writer", "cancelled", w.From.Add(-time.Second)},
+		{"older-succeeded", "alpha", fixtureQA, "review", "succeeded", previousFrom.Add(-time.Second)},
+		{"boundary-succeeded", "alpha", fixtureQA, "review", "succeeded", w.Before},
 	}
 	for _, task := range baseTasks {
 		ea3Exec(t, db, `INSERT INTO gateway_tasks
@@ -245,11 +246,11 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
 		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,reserved_at,period_start,period_end,
 		currency,price_snapshot,reserved_cost_micros,state,outcome,reason_code,input_tokens,output_tokens,estimated_cost_micros) VALUES
-		($1,'usage',1,'primary','beta','qa','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'pending','unknown','usage_unreported',4,NULL,NULL),
-		($1,'usage',2,'fallback','beta','qa','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'settled','succeeded','',2,1,60)`,
+		($1,'usage',1,'primary','beta','`+fixtureQA+`','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'pending','unknown','usage_unreported',4,NULL,NULL),
+		($1,'usage',2,'fallback','beta','`+fixtureQA+`','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'settled','succeeded','',2,1,60)`,
 		managed, w.From.Add(6*time.Hour+4*time.Second), w.From, w.Before)
 	ea3Exec(t, db, `INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
-		VALUES ('alpha','qa','USD','day','shadow',1000,2000)`)
+		VALUES ('alpha','`+fixtureQA+`','USD','day','shadow',1000,2000)`)
 	return queuedAt
 }
 
@@ -268,9 +269,9 @@ func seedStatisticsAttempt(t *testing.T, db *sql.DB, taskID string, version int,
 func TestPostgresAdminStatisticsPlan(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa", "ops")
-	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
+	f.project("beta", policy, policy, fixtureQA, fixtureOps)
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA})
 	db := adminTaskFixtureDB(t, f)
 	end := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
 	ea3Exec(t, db, `INSERT INTO gateway_tasks
@@ -279,7 +280,7 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 		SELECT id,project_id,workspace_id,agent_id,jsonb_build_object('agent_id',agent_id),status,created_at,created_at,
 			'plan-user','work','{}','',0,'null','',1,id,''::bytea,'fixture-lineage'
 		FROM (SELECT 'plan-task-'||n AS id, CASE WHEN n%2=0 THEN 'alpha' ELSE 'beta' END AS workspace_id,
-			CASE WHEN n%3=0 THEN 'ops' ELSE 'qa' END AS project_id,'agent-'||(n%32) AS agent_id,
+			CASE WHEN n%3=0 THEN '`+fixtureOps+`' ELSE '`+fixtureQA+`' END AS project_id,'agent-'||(n%32) AS agent_id,
 			CASE WHEN n%9=0 THEN 'failed' ELSE 'succeeded' END AS status,
 			$1::timestamptz-(n%300+1)*interval '1 day'-(n%100)*interval '1 minute' AS created_at
 			FROM generate_series(1,24000) AS series(n)) AS data`, end)

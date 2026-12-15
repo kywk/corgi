@@ -18,7 +18,7 @@ import (
 func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	t.Helper()
 	const approvedNode = "approved-runner"
-	const project = "project-a"
+	const project = fixtureProjectA
 	capabilities := []string{agentresources.GatewayToolsOnly, agentresources.GatewayVerifiedFinish, agentresources.LayeredLoad}
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
 		policyTestAuthor:   {{Role: workbenchSuperadmin}},

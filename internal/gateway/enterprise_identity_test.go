@@ -87,8 +87,8 @@ func TestPostgresEnterpriseEmergency(t *testing.T) {
 func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 	f := postgresFixture(t)
 	p := basicPolicy()
-	f.project("alpha", p, p, "qa", "staging")
-	f.project("beta", p, p, "qa", "staging")
+	f.project("alpha", p, p, fixtureQA, fixtureStaging)
+	f.project("beta", p, p, fixtureQA, fixtureStaging)
 	var revoked atomic.Bool
 	g := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		if r.Header.Get("X-Test-Admin-Role") != "actor" {
@@ -115,33 +115,33 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 		}
 	}
 	body := map[string]any{"name": "Scoped"}
-	request(200, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
-	request(404, "PATCH", "/admin/workspaces/alpha/projects/missing", body)
-	request(404, "PATCH", "/admin/workspaces/beta/projects/qa", body)
+	request(200, "PATCH", "/admin/workspaces/alpha/projects/"+fixtureQA, body)
+	request(404, "PATCH", "/admin/workspaces/alpha/projects/"+fixtureMissing, body)
+	request(404, "PATCH", "/admin/workspaces/beta/projects/"+fixtureQA, body)
 	request(404, "GET", "/admin/workspaces/beta", nil)
 	request(200, "GET", "/admin/workspaces/alpha", nil)
 	request(403, "PATCH", "/admin/workspaces/alpha", body)
 	revoked.Store(true)
-	request(403, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
+	request(403, "PATCH", "/admin/workspaces/alpha/projects/"+fixtureQA, body)
 }
 
 func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	f := postgresFixture(t)
 	p := basicPolicy()
-	f.project("alpha", p, p, "qa")
-	f.project("beta", p, p, "qa")
-	oldKey := f.key("alpha", "qa")
-	keyPath := "/admin/workspaces/alpha/projects/qa/keys/" + oldKey.Key.ID
-	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
-		map[string]any{"expires_at": time.Now().Add(time.Hour)}))
+	f.project("alpha", p, p, fixtureQA)
+	f.project("beta", p, p, fixtureQA)
+	oldKey := f.key("alpha", fixtureQA)
+	expires := time.Now().Add(time.Hour)
+	newKey := f.rotateFixtureKey(oldKey, &expires)
 	for _, key := range []issuedKey{oldKey, newKey} {
-		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != "qa" || key.Key.ExpiresAt == nil {
+		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != fixtureQA || key.Key.ExpiresAt == nil {
 			t.Fatalf("invalid issued key: %+v", key.Key)
 		}
 		f.service(key.Token)
 	}
-	f.want(204, "DELETE", keyPath, testAdmin, "", nil)
-	checkFault(t, f.want(401, "GET", "/resources/leases/missing", oldKey.Token, "", nil), "unauthenticated")
+	// End the overlap without revoking the whole lineage.
+	releaseExec(t, f.app.db, `UPDATE gateway_keys SET revoke_after=clock_timestamp() WHERE id=$1`, oldKey.Key.ID)
+	checkFault(t, f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", oldKey.Token, "", nil), "unauthenticated")
 	f.service(newKey.Token)
 
 	oldNode := f.node("node-one", "self_managed", "alpha")
@@ -181,21 +181,21 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	if _, err := db.Exec(`UPDATE gateway_node_credentials SET expires_at=clock_timestamp() WHERE id=$1`, newNode.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, f.want(401, "GET", "/resources/leases/missing", newKey.Token, "", nil), "unauthenticated")
+	checkFault(t, f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", newKey.Token, "", nil), "unauthenticated")
 	checkFault(t, f.beatWant(401, "/nodes/node-one", newNode.Token, nil), "unauthenticated")
 }
 
 func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 30*time.Second
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
 	snapshot.Tools = []string{"records.read"}
 	f = f.withResourceHosts(routeGateway, []Scope{scope}, "model-node")
 	f.base = f.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
 	called, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -218,9 +218,9 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	model := ea5SetupOpenAIModel(t, f, testProvider, provider.URL, "fixture", testModel, []string{routeGateway}, nil)
 	f.grantProvider(scope.WorkspaceID, model.ProviderID)
 	f.addConsumerAgent(snapshot)
-	f.assignAgent("alpha", "qa", testAgent)
+	f.assignAgent("alpha", fixtureQA, testAgent)
 	token := f.node("model-node", "managed", "alpha")
-	f.seedTask(f.key("alpha", "qa").Token, snapshot, "node-rotate-in-flight")
+	f.seedTask(f.key("alpha", fixtureQA).Token, snapshot, "node-rotate-in-flight")
 	attempt := f.claimLoaded("model-node", token, "rotation-claim")
 	path := "/nodes/model-node/attempts/" + attempt.AttemptID + "/model"
 	call := modelCall{Version: attempt.LeaseVersion, RequestID: "rotation-model",

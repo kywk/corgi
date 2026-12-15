@@ -9,30 +9,30 @@ import (
 func TestPostgresProjectRevocationCollections(t *testing.T) {
 	const reader = "collection-reader"
 	const workspaceReader = "workspace-reader"
-	revoked := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
-	sibling := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
-	sameID := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	revoked := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
+	sibling := Scope{WorkspaceID: "alpha", ProjectID: fixtureOps}
+	sameID := Scope{WorkspaceID: "beta", ProjectID: fixtureQA}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		reader:          {{Role: workbenchSuperadmin}},
 		workspaceReader: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa", "ops")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
+	f.project("beta", policy, policy, fixtureQA, fixtureOps)
 	db := f.releaseDB()
 	scopes := []Scope{revoked, sibling, sameID}
 	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	ids := make(map[Scope]string, len(scopes))
+	lineages := map[string]Scope{}
 	for _, scope := range scopes {
-		path := releaseProjectPath(scope)
 		key := f.key(scope.WorkspaceID, scope.ProjectID).Key
-		f.want(201, "POST", path+"/key-requests", testAdmin, "", map[string]string{
-			"name": "Fixture request", "owner_actor_id": "fixture-owner", "owning_team": "fixture-team",
-			"description": "Fixture request for the scope",
+		lineages[key.LineageID] = scope
+		f.want(201, "POST", "/admin/workspaces/"+scope.WorkspaceID+"/key-requests", f.workspaceAdmin(scope.WorkspaceID), "", map[string]any{
+			"revision": f.workspaceRevision(scope.WorkspaceID), "name": "Fixture request", "owner": "fixture-owner", "owningTeam": "fixture-team", "description": "Fixture request for the scope",
+			"grants": []map[string]any{{"projectId": scope.ProjectID, "enabled": true, "actions": []string{"read"}, "targets": []string{"*"}}},
 		})
-		releaseExec(t, db, `INSERT INTO gateway_key_reviews (id,workspace_id,project_id,lineage_id,due_at)
-			VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, "review-"+key.ID, scope.WorkspaceID, scope.ProjectID,
-			key.LineageID, at.AddDate(0, 0, 3))
+		releaseExec(t, db, `INSERT INTO gateway_key_reviews (id,workspace_id,lineage_id,due_at)
+ VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, "review-"+key.ID, scope.WorkspaceID, key.LineageID, at.AddDate(0, 0, 3))
 		id := "task-" + scope.WorkspaceID + "-" + scope.ProjectID
 		ids[scope] = id
 		seedScopedTask(t, db, key, Task{ID: id, Status: "succeeded", CreatedAt: at})
@@ -47,40 +47,54 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 		f.revokeFixtureAction(db, reader, action, revoked)
 	}
 
-	t.Run("Key requests with alternative actions", func(t *testing.T) {
-		readScopes := func(query string) []Scope {
-			response := unpack[map[string][]keyRequest](t, read("/admin/key-requests"+query))
-			got := make([]Scope, 0, len(response["requests"]))
-			for _, request := range response["requests"] {
-				got = append(got, Scope{WorkspaceID: request.WorkspaceID, ProjectID: request.ProjectID})
+	readGrants := func(path string) []Scope {
+		t.Helper()
+		page := unpack[struct {
+			Items []struct {
+				Workspace string `json:"workspaceId"`
+				Grants    []struct {
+					Project string `json:"projectId"`
+				} `json:"grants"`
+			} `json:"items"`
+		}](t, read(path))
+		var got []Scope
+		for _, item := range page.Items {
+			if len(item.Grants) != 1 {
+				t.Fatalf("expected one grant per item, got %d", len(item.Grants))
 			}
-			return got
+			got = append(got, Scope{WorkspaceID: item.Workspace, ProjectID: item.Grants[0].Project})
 		}
-		wantProjectScopes(t, readScopes(""), scopes...)
+		return got
+	}
+	t.Run("Key requests with alternative actions", func(t *testing.T) {
+		const path = "/admin/workspaces/alpha/key-requests"
+		wantProjectScopes(t, readGrants(path), revoked, sibling)
 		revoke(workbenchKeyApprove)
-		wantProjectScopes(t, readScopes(""), sibling, sameID)
-		wantProjectScopes(t, readScopes("?workspace_id=alpha"), sibling)
-		checkFault(t, f.releaseWant(403, "GET", "/admin/key-requests?workspace_id=alpha&project_id=qa", reader, nil), "forbidden")
+		wantProjectScopes(t, readGrants(path), sibling)
+		wantProjectScopes(t, readGrants("/admin/workspaces/beta/key-requests"), sameID)
 	})
-
-	t.Run("Key list at a fixed Project", func(t *testing.T) {
-		path := releaseProjectPath(revoked) + "/keys"
-		if keys := unpack[map[string][]ProjectKey](t, read(path))["keys"]; len(keys) != 1 {
-			t.Fatalf("want one visible Key, got %d", len(keys))
-		}
+	t.Run("Workspace keys filter revoked grants", func(t *testing.T) {
+		const path = "/admin/workspaces/alpha/api-keys"
+		wantProjectScopes(t, readGrants(path), revoked, sibling)
 		revoke(workbenchKeyIssue)
-		checkFault(t, f.releaseWant(403, "GET", path, reader, nil), "forbidden")
-		if keys := unpack[map[string][]ProjectKey](t, read(releaseProjectPath(sameID)+"/keys"))["keys"]; len(keys) != 1 {
-			t.Fatalf("same Project ID in another Workspace: want one visible Key, got %d", len(keys))
+		wantProjectScopes(t, readGrants(path), sibling)
+		wantProjectScopes(t, readGrants("/admin/workspaces/beta/api-keys"), sameID)
+		for lineage, scope := range lineages {
+			if scope == revoked {
+				checkFault(t, f.releaseWant(404, "GET", path+"/"+lineage, reader, nil), "not_found")
+			}
 		}
 	})
-
 	t.Run("Key reviews", func(t *testing.T) {
 		readScopes := func() []Scope {
 			page := unpack[keyReviewList](t, read("/admin/key-reviews"))
 			got := make([]Scope, 0, len(page.Reviews))
 			for _, review := range page.Reviews {
-				got = append(got, Scope{WorkspaceID: review.WorkspaceID, ProjectID: review.ProjectID})
+				scope, ok := lineages[review.LineageID]
+				if !ok || scope.WorkspaceID != review.WorkspaceID {
+					t.Fatal("unexpected review lineage")
+				}
+				got = append(got, scope)
 			}
 			return got
 		}
@@ -152,14 +166,14 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 			page := unpack[map[string][]AuditEvent](t, read("/admin/audit?limit=200"))
 			var got []Scope
 			for _, e := range page["events"] {
-				if e.Action == "key.issue" {
+				if e.Action == "cost.budget" {
 					got = append(got, Scope{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID})
 				}
 			}
 			return got
 		}
 		readEvents := func() []Scope {
-			page := unpack[auditEventPage](t, read("/admin/audit/events?action=key.issue"))
+			page := unpack[auditEventPage](t, read("/admin/audit/events?action=cost.budget"))
 			var got []Scope
 			for _, e := range page.Events {
 				got = append(got, e.Scope)
@@ -175,8 +189,8 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 
 	t.Run("Rudy conversation list at a fixed Project", func(t *testing.T) {
 		const alpha = "/admin/workspaces/alpha/rudy/conversations"
-		const beta = "/admin/workspaces/beta/rudy/conversations?project_id=qa"
-		const project = alpha + "?project_id=qa"
+		const beta = "/admin/workspaces/beta/rudy/conversations?project_id=" + fixtureQA
+		const project = alpha + "?project_id=" + fixtureQA
 		for _, path := range []string{project, alpha, beta} {
 			f.releaseWant(201, "POST", path, reader, struct{}{})
 			if conversations := unpack[map[string][]rudyConversation](t, read(path))["conversations"]; len(conversations) != 1 {
@@ -194,7 +208,7 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 
 	t.Run("Workspace and Project lists", func(t *testing.T) {
 		revoke(workbenchSettingsRead)
-		f.revokeFixtureAction(db, reader, workbenchSettingsRead, Scope{WorkspaceID: "beta", ProjectID: "ops"})
+		f.revokeFixtureAction(db, reader, workbenchSettingsRead, Scope{WorkspaceID: "beta", ProjectID: fixtureOps})
 		for _, scope := range []Scope{sibling, sameID} {
 			path := "/admin/workspaces/" + scope.WorkspaceID + "/projects"
 			projects := unpack[map[string][]Project](t, read(path))["projects"]

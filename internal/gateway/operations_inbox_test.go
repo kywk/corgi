@@ -134,7 +134,7 @@ func TestPostgresOperationsInbox(t *testing.T) {
 	const path = "/admin/operations/inbox?from=2026-01-02T04:00:00Z&before=2026-01-02T05:00:00Z"
 	releaseExec(t, db, `UPDATE gateway_keys SET expires_at=now()+interval '6 days'`)
 	releaseExec(t, db, `INSERT INTO gateway_cost_budgets(workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
- VALUES ('ws-a','p','USD','day','hard',0,0),('ws-b','p','USD','day','shadow',0,0),('ws-a','p','TWD','month','shadow',0,1)`)
+ VALUES ('ws-a','`+fixtureP+`','USD','day','hard',0,0),('ws-b','`+fixtureP+`','USD','day','shadow',0,0),('ws-a','`+fixtureP+`','TWD','month','shadow',0,1)`)
 	read := func(actor, suffix string) operationsInbox {
 		t.Helper()
 		return unpack[operationsInbox](t, f.releaseWant(200, "GET", path+suffix, actor, nil))
@@ -170,12 +170,12 @@ func TestPostgresOperationsInbox(t *testing.T) {
 		t.Fatal(p)
 	}
 	limited := read("pw01-admin", "&limit=1")
-	f.revokeFixtureAction(db, "pw01-admin", workbenchKeyIssue, Scope{WorkspaceID: "ws-a", ProjectID: "p"})
+	f.revokeFixtureAction(db, "pw01-admin", workbenchKeyIssue, Scope{WorkspaceID: "ws-a", ProjectID: fixtureP})
 	f.releaseWant(400, "GET", path+"&limit=1&cursor="+limited.Next, "pw01-admin", nil)
 	if p := read("pw01-admin", "&kind=key"); len(p.Items) != 0 || len(p.Sources) != 1 || p.Sources[0].Total == nil || *p.Sources[0].Total != 0 {
 		t.Fatal(p)
 	}
-	if p := read("pw01-admin", "&kind=key&workspace_id=ws-a&project_id=p"); len(p.Sources) != 0 {
+	if p := read("pw01-admin", "&kind=key&workspace_id=ws-a&project_id="+fixtureP); len(p.Sources) != 0 {
 		t.Fatal(p)
 	}
 	first := read("pw01-owner", "&limit=1")

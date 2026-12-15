@@ -13,9 +13,9 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	base := newPostgresFixture(t)
 	// Keep background maintenance out of the production-state snapshot comparison.
 	base.config.HeartbeatInterval, base.config.LeaseTTL = time.Hour, 3*time.Hour
-	scope := Scope{ProjectID: "pw09-project", WorkspaceID: "pw09-team"}
-	otherScope := Scope{ProjectID: "pw09-other", WorkspaceID: scope.WorkspaceID}
-	productionScope := Scope{ProjectID: "pw09-production", WorkspaceID: scope.WorkspaceID}
+	scope := Scope{ProjectID: fixturePw09Project, WorkspaceID: "pw09-team"}
+	otherScope := Scope{ProjectID: fixturePw09Other, WorkspaceID: scope.WorkspaceID}
+	productionScope := Scope{ProjectID: fixturePw09Production, WorkspaceID: scope.WorkspaceID}
 	const author, reviewer, writer, reader = "rehearsal-author", "rehearsal-reviewer", "rehearsal-writer", "rehearsal-reader"
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
 		author:               {{Role: workbenchSuperadmin}},

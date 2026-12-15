@@ -232,7 +232,7 @@ func TestPostgresRudyChat(t *testing.T) {
 		t.Fatalf("support answer changed target evidence: %+v", currentTarget)
 	}
 
-	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, HardLimitTokens: &limit,
+	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, HardLimitTokens: &limit,
 		Question: "這個 Attempt 為何失敗？", Context: rudyChatContext{Page: "tasks", TaskID: "rudy-task", AttemptID: f.attempt}}
 	type result struct {
 		wire wireResponse
@@ -351,18 +351,18 @@ func TestPostgresRudyChatHistoryIntegration(t *testing.T) {
 			Answer   string `json:"answer"`
 		} `json:"exchanges"`
 	}
-	const projectQuery = "?project_id=pr-notes"
+	const projectQuery = "?project_id=" + fixturePrNotes
 	created := chatWant(f.fixture, reader, 201, "POST", conversations+projectQuery, "", map[string]any{})
 	if err := json.Unmarshal(created.body, &history); err != nil || history.ID == "" {
 		t.Fatalf("created conversation: %s (%v)", created.body, err)
 	}
 	path := conversations + "/" + history.ID + projectQuery
 	limit := int64(rudyChatCallLimit)
-	input := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, ConversationID: history.ID, HardLimitTokens: &limit,
+	input := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, ConversationID: history.ID, HardLimitTokens: &limit,
 		Question: "Workspace 目前有哪些設定？", Context: rudyChatContext{Page: "workbench"}}
 	chatWant(f.fixture, admin, 404, "POST", turns, "foreign-conversation", input)
 	wrongProject := input
-	wrongProject.Scope.ProjectID = "pr-other"
+	wrongProject.Scope.ProjectID = fixturePrOther
 	chatWant(f.fixture, reader, 404, "POST", turns, "wrong-project-conversation", wrongProject)
 	upstream.pause <- struct{}{}
 	answer := unpack[rudyChatTurn](t, chatWant(f.fixture, reader, 201, "POST", turns, "save-exchange", input))

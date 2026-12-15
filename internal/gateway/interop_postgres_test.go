@@ -32,7 +32,7 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	if os.Getenv("GATEWAY_TEST_DATABASE_URL") == "" {
 		t.Fatal("interop requires GATEWAY_TEST_DATABASE_URL")
 	}
-	scope := Scope{WorkspaceID: "team", ProjectID: "work"}
+	scope := Scope{WorkspaceID: "team", ProjectID: fixtureWork}
 	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{scope}, "echo-worker")
 	mux := http.NewServeMux()
 	server := httptest.NewTLSServer(mux)
@@ -70,13 +70,13 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 
 	grant := consumerGrant{Issuer: interopIssuer, ClientID: "web", Enabled: true, Actions: []string{"discover", "invoke", "read"}, Targets: []string{"echo"}}
 	consumers := releaseProjectPath(scope) + "/consumers/"
-	f.want(200, "PUT", consumers+"web", testAdmin, "", grant)
+	f.want(200, "PUT", consumers+"web", f.workspaceAdmin(scope.WorkspaceID), "", grant)
 	grant.ClientID = "agent"
-	f.want(200, "PUT", consumers+"agent", testAdmin, "", grant)
+	f.want(200, "PUT", consumers+"agent", f.workspaceAdmin(scope.WorkspaceID), "", grant)
 	worker := registerInteropWorker(t, f, scope)
 
 	env := append(os.Environ(), "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
-		"HTTP_URL="+server.URL+"/agents/echo/http", "CARD_URL="+server.URL+"/agents/echo/.well-known/agent-card.json", "MCP_URL="+server.URL+"/mcp",
+		"HTTP_URL="+server.URL+"/v1/projects/"+fixtureWork+"/agents/echo/http", "CARD_URL="+server.URL+"/v1/projects/"+fixtureWork+"/agents/echo/.well-known/agent-card.json", "MCP_URL="+server.URL+"/v1/projects/"+fixtureWork+"/mcp",
 		"WEB_TOKEN="+interopJWT(t, key, "web", "web", "client_credentials"), "SERVICE_TOKEN="+interopJWT(t, key, "agent", "agent", "client_credentials"), "DELEGATED_TOKEN="+interopJWT(t, key, "agent", "user", "authorization_code"))
 
 	runInteropClients(t, env, worker)

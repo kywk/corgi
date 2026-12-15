@@ -36,8 +36,8 @@ func TestRemoteDestinationBinding(t *testing.T) {
 
 func TestPostgresRemoteAgentAT06(t *testing.T) {
 	f := postgresFixture(t)
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
-	f.project("beta", basicPolicy(), basicPolicy(), "qa")
+	f.project("alpha", basicPolicy(), basicPolicy(), fixtureQA)
+	f.project("beta", basicPolicy(), basicPolicy(), fixtureQA)
 	g := openEnterprise(t, f.config, releaseTestAdmin(map[string][]RoleAssignment{
 		"editor": {{Role: workbenchSuperadmin}}, "reviewer": {{Role: workbenchSuperadmin}},
 		"manager": {{Role: workbenchAIManager, Scope: Scope{WorkspaceID: "alpha"}}},
@@ -64,7 +64,7 @@ func TestPostgresRemoteAgentAT06(t *testing.T) {
 	f.base = server.URL
 	const path = companyAgentCatalogPath + "/upstream"
 	const grant = "/admin/workspaces/alpha/agent-grants/upstream"
-	const project = "/admin/workspaces/alpha/projects/qa/agents/upstream"
+	const project = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/upstream"
 	input := map[string]any{"kind": "remote", "id": "upstream", "name": "Upstream", "enabled": true, "capability": "work",
 		"remote": remoteSettings{CardURL: remoteTestCardURL, CredentialRef: "private-ref", ConnectionMode: "direct", Timeout: 10, CostPolicyID: "basic"}}
 	input["model_id"] = ""

@@ -137,7 +137,7 @@ func TestPostgresEventDeliveryBackoff(t *testing.T) {
 	app := eventTestGateway(t, fixture.config, clock)
 	const id = "retry-receiver"
 	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", Scope{}, "key.revoked"), 200, nil)
-	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: "alpha"}, true)
+	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: fixtureAlpha}, true)
 
 	attempts := 0
 	willRecover := false
@@ -225,7 +225,7 @@ func TestPostgresEventDeliveryTenMinuteOutage(t *testing.T) {
 	app := eventTestGateway(t, fixture.config, clock)
 	const id = "outage-receiver"
 	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", Scope{}, "key.revoked"), 200, nil)
-	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: "alpha"}, true)
+	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: fixtureAlpha}, true)
 	event := eventDeliveriesFor(t, app, id)[0]
 
 	online := false
@@ -294,7 +294,7 @@ func TestPostgresEventSubscriptionScope(t *testing.T) {
 	f := newPostgresFixture(t)
 	clock := newEventTestClock()
 	app := eventTestGateway(t, f.config, clock)
-	project := Scope{WorkspaceID: "reports", ProjectID: "alpha"}
+	project := Scope{WorkspaceID: "reports", ProjectID: fixtureAlpha}
 	workspace := Scope{WorkspaceID: project.WorkspaceID}
 	other := Scope{WorkspaceID: "other", ProjectID: project.ProjectID}
 	seedScope(t, app.db, project.WorkspaceID, project.ProjectID)
@@ -310,7 +310,7 @@ func TestPostgresEventSubscriptionScope(t *testing.T) {
 	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+"forbidden", "workspace-admin",
 		eventSubscriptionBody(endpoint, workspace, "key.revoked"), 403, nil)
 	subscribe("missing-workspace", Scope{ProjectID: project.ProjectID}, 400)
-	subscribe("unknown-project", Scope{WorkspaceID: project.WorkspaceID, ProjectID: "unknown"}, 404)
+	subscribe("unknown-project", Scope{WorkspaceID: project.WorkspaceID, ProjectID: fixtureMissing}, 404)
 
 	projectSub := subscribe("project", project, 200)
 	workspaceSub := subscribe("workspace", workspace, 200)

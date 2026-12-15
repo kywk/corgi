@@ -26,9 +26,9 @@ func TestPostgresReleaseInbox(t *testing.T) {
 		"no-grants": {},
 	}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "ops")
-	f.project("beta", basicPolicy(), basicPolicy(), "qa")
-	f.project("empty", basicPolicy(), basicPolicy(), "qa")
+	f.project("alpha", basicPolicy(), basicPolicy(), fixtureQA, fixtureOps)
+	f.project("beta", basicPolicy(), basicPolicy(), fixtureQA)
+	f.project("empty", basicPolicy(), basicPolicy(), fixtureQA)
 	seedReleaseFixtureModel(t, f.releaseDB(), alpha.WorkspaceID, beta.WorkspaceID)
 
 	catalog := companyAgentCatalogPath + "/agent-a"
@@ -37,12 +37,12 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	for _, id := range []string{"agent-a", "agent-b", "agent-disabled"} {
 		f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", CompanyAgent{ID: id, companyAgentConfig: config})
 	}
-	f.want(200, "PUT", "/admin/workspaces/alpha/projects/qa/agents/agent-disabled", testAdmin, "",
+	f.want(200, "PUT", "/admin/workspaces/alpha/projects/"+fixtureQA+"/agents/agent-disabled", testAdmin, "",
 		map[string]bool{"allow_project_customization": false})
 	f.want(200, "PATCH", companyAgentCatalogPath+"/agent-disabled", testAdmin, "", map[string]bool{"enabled": false})
-	const alphaAgent = "/admin/workspaces/alpha/projects/qa/agents/agent-a"
-	const opsAgent = "/admin/workspaces/alpha/projects/ops/agents/agent-a"
-	const betaAgent = "/admin/workspaces/beta/projects/qa/agents/agent-a"
+	const alphaAgent = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/agent-a"
+	const opsAgent = "/admin/workspaces/alpha/projects/" + fixtureOps + "/agents/agent-a"
+	const betaAgent = "/admin/workspaces/beta/projects/" + fixtureQA + "/agents/agent-a"
 	delegation := agentresources.Delegation{WriteDomainInstructions: true}
 	for _, path := range []string{alphaAgent, opsAgent, betaAgent} {
 		f.want(200, "PUT", path, testAdmin, "", map[string]any{
@@ -126,17 +126,17 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	}
 
 	t.Run("grants and projection", func(t *testing.T) {
-		check(read("workspace", "?workspace_id=alpha&project_id=qa"), 2, 1, qaDraft.DraftID)
+		check(read("workspace", "?workspace_id=alpha&project_id="+fixtureQA), 2, 1, qaDraft.DraftID)
 		check(read("workspace", "?workspace_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
 		check(read("overlap", ""), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
 		check(read("mixed", ""), 4, 3, betaDraft.DraftID, opsDraft.DraftID, qaDraft.DraftID)
-		check(read("mixed", "?workspace_id=beta&project_id=qa"), 1, 1, betaDraft.DraftID)
-		check(read(author, "?workspace_id=empty&project_id=qa"), 0, 0)
+		check(read("mixed", "?workspace_id=beta&project_id="+fixtureQA), 1, 1, betaDraft.DraftID)
+		check(read(author, "?workspace_id=empty&project_id="+fixtureQA), 0, 0)
 		check(read(author, "?view=counts"), 4, 6)
 		f.releaseWant(200, "GET", alphaAgent+"/drafts/"+qaDraft.DraftID, "workspace", nil)
 		checkFault(t, f.releaseWant(403, "GET", alphaPrivatePath+"/drafts/"+alphaPrivate.DraftID, "workspace", nil), "forbidden")
 		checkFault(t, f.releaseWant(403, "GET", catalog+"/drafts/"+catalogDraft.DraftID, "mixed", nil), "forbidden")
-		for _, query := range []string{"?workspace_id=alpha&project_id=missing", "?workspace_id=beta&project_id=ops", "?workspace_id=beta"} {
+		for _, query := range []string{"?workspace_id=alpha&project_id=missing", "?workspace_id=beta&project_id=" + fixtureOps, "?workspace_id=beta"} {
 			checkFault(t, f.releaseWant(404, "GET", inbox+query, "workspace", nil), "not_found")
 		}
 		for _, actor := range []string{"observer", "auditor", "no-grants"} {
@@ -149,14 +149,14 @@ func TestPostgresReleaseInbox(t *testing.T) {
 			t.Fatalf("anonymous inbox: HTTP %d (%v)", anonymous.code, err)
 		}
 		checkFault(t, anonymous, "unauthenticated")
-		for _, query := range []string{"?project_id=qa", "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=qa&project_id=ops"} {
+		for _, query := range []string{"?project_id=" + fixtureQA, "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=" + fixtureQA + "&project_id=" + fixtureOps} {
 			checkFault(t, f.releaseWant(400, "GET", inbox+query, author, nil), "invalid_request")
 		}
 	})
 
 	t.Run("Project action revocations", func(t *testing.T) {
 		db := f.releaseDB()
-		scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+		scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 		for _, suffix := range []string{"/drafts", "/revisions", "/agent-revisions"} {
 			list := f.releaseWant(200, "GET", alphaAgent+suffix, "mixed", nil)
 			page := unpack[struct {

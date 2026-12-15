@@ -16,12 +16,12 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
-	f.project("alpha", policy, policy, "qa")
-	consumer := f.key("alpha", "qa").Token
+	f.project("alpha", policy, policy, fixtureQA)
+	consumer := f.key("alpha", fixtureQA).Token
 
 	path, ref := publishTestAgentResource(f, alphaAgentResourcesPath, "skill", "Use a short answer.")
 	const agent = "revoke-resource-agent"
-	const agentPath = "/admin/workspaces/alpha/projects/qa/agents/" + agent
+	const agentPath = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + agent
 	seedResourceGatewayModel(t, f, "alpha")
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", resourceGatewayAgent(agent))
 	f.want(200, "PUT", agentPath, testAdmin, "", map[string]any{
@@ -32,7 +32,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 		HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{ref}, ManualSkills: []agentresources.ManualSkill{},
 	}
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"agent_resources": selection})
-	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agent)
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agent)
 	archive := map[string]string{"change_reason_code": "retired", "idempotency_key": "archive-revoke-fixture"}
 	f.want(200, "POST", path+"/archive", testAdmin, "", archive)
 	// Archiving blocks new bindings but the current binding remains usable.
@@ -41,7 +41,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	body.MessageID = "archive-queued"
 	second := f.invoke(consumer, body, nil)
 
-	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	project := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	n := resourceTestNode(f, nodeID, project)
 	caps := resourceCapabilities(agentresources.MaxResolveBytes)
 	f.want(200, "POST", "/nodes/"+nodeID+"/register", n, "", resourceNodeReport(&caps))
@@ -72,7 +72,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f.invoke(consumer, body, errResourceRevoked)
 	selection.ProjectSkillRefs = []agentresources.Ref{}
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"agent_resources": selection})
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	publishResourceTestAgents(t, f, scope, 1, agent)
 	var cutoff time.Time
 	if err := f.releaseDB().QueryRow("SELECT clock_timestamp()").Scan(&cutoff); err != nil {

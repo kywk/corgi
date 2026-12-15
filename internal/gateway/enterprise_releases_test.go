@@ -13,6 +13,9 @@ import (
 
 func releaseTestAdmin(grants map[string][]RoleAssignment) AdminConfig {
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
+		if r.Header.Get("X-Test-Admin") != "" {
+			return testAdminIdentity(r)
+		}
 		id := r.Header.Get("X-Test-Release-Actor")
 		if roles := grants[id]; roles != nil {
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: slices.Clone(roles)}, nil
@@ -132,9 +135,9 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	db := f.releaseDB()
 
 	policy := basicPolicy()
-	qa := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
-	ops := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
-	betaQA := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	qa := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
+	ops := Scope{WorkspaceID: "alpha", ProjectID: fixtureOps}
+	betaQA := Scope{WorkspaceID: "beta", ProjectID: fixtureQA}
 	f.project(qa.WorkspaceID, policy, policy, qa.ProjectID, ops.ProjectID)
 	f.project(betaQA.WorkspaceID, policy, policy, betaQA.ProjectID)
 	seedReleaseFixtureModel(t, db, qa.WorkspaceID, betaQA.WorkspaceID)

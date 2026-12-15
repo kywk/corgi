@@ -95,13 +95,13 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	read := func(client *http.Client, status int, method, path string, body any) wireResponse {
 		t.Helper()
 		if strings.HasPrefix(path, rudyNotesHistory+"/") && !strings.Contains(path, "?") {
-			path += "?project_id=pr-notes"
+			path += "?project_id=" + fixturePrNotes
 		}
 		return historyRequest(t, f.fixture, client, status, method, path, body)
 	}
-	ref := &rudyEvidenceRef{Kind: "task", ProjectID: "pr-notes", WorkID: "rudy-task", AttemptID: f.attempt}
+	ref := &rudyEvidenceRef{Kind: "task", ProjectID: fixturePrNotes, WorkID: "rudy-task", AttemptID: f.attempt}
 	c := historyConversation(t, f, owner, rudyNotesHistory, ref)
-	if c.Scope != (Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}) {
+	if c.Scope != (Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}) {
 		t.Fatalf("conversation did not retain the Project scope: %+v", c)
 	}
 	other := historyConversation(t, f, owner, rudyRecordsHistory, nil)
@@ -113,7 +113,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 		checkFault(t, read(peer, 404, access.method, access.path, nil), errNotFound.Code)
 	}
 	read(owner, 404, "GET", rudyRecordsHistory+"/conversations/"+c.ID, nil)
-	read(owner, 404, "GET", path+"?project_id=pr-other", nil)
+	read(owner, 404, "GET", path+"?project_id="+fixturePrOther, nil)
 	historyRequest(t, f.fixture, owner, 404, "GET", path, nil)
 	read(owner, 404, "GET", rudyNotesHistory+"/conversations/"+other.ID, nil)
 	read(owner, 404, "POST", rudyRecordsHistory+"/conversations", map[string]any{"evidence": ref})
@@ -169,7 +169,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 		return unpack[historyPreview](t, clean(read(owner, 200, "POST", path+"/handoff-preview", nil)))
 	}
 	before := preview()
-	if before.Summary.Evidence.ProjectID != "pr-notes" || before.Summary.Evidence.AttemptID != f.attempt ||
+	if before.Summary.Evidence.ProjectID != fixturePrNotes || before.Summary.Evidence.AttemptID != f.attempt ||
 		!slices.Contains(before.Summary.Results, rudyEvidenceFact{"reason_code", "provider_connect_failed"}) || len(before.Summary.Pending) == 0 {
 		t.Fatalf("bad preview: %+v", before.Summary)
 	}
@@ -188,7 +188,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	read(limited, 404, "GET", handoffPath, nil)
 	read(auditor, 404, "GET", handoffPath, nil)
 	read(owner, 404, "GET", rudyRecordsHistory+"/handoffs/"+handoff.ID, nil)
-	read(owner, 404, "GET", handoffPath+"?project_id=pr-other", nil)
+	read(owner, 404, "GET", handoffPath+"?project_id="+fixturePrOther, nil)
 	read(enterpriseBrowserClient(t), 401, "GET", handoffPath, nil)
 	if shared := unpack[rudyHandoff](t, clean(read(peer, 200, "GET", handoffPath, nil))); !slices.Contains(shared.Summary.Results, rudyEvidenceFact{"reason_code", "provider_timeout"}) {
 		t.Fatalf("recipient received the old preview: %+v", shared)
@@ -217,7 +217,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 		t.Fatal("deleting a conversation retained a private exchange", err)
 	}
 	clean(read(peer, 200, "GET", handoffPath, nil))
-	audit := unpack[auditEventPage](t, clean(read(auditor, 200, "GET", "/admin/audit/events?workspace_id=ws-notes&project_id=pr-notes&action=rudy.handoff.share", nil)))
+	audit := unpack[auditEventPage](t, clean(read(auditor, 200, "GET", "/admin/audit/events?workspace_id=ws-notes&project_id="+fixturePrNotes+"&action=rudy.handoff.share", nil)))
 	if len(audit.Events) != 1 || audit.Events[0].RequestID != handoff.ID || audit.Events[0].Actor == nil || audit.Events[0].Actor.Kind != "human" {
 		t.Fatalf("handoff audit was removed or duplicated: %+v", audit.Events)
 	}

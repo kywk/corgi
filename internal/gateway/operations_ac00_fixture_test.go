@@ -207,6 +207,6 @@ func TestPostgresOperationsAC00(t *testing.T) {
 	scope := d.Review.Scope
 	f.revokeFixtureAction(f.releaseDB(), "pw01-admin", workbenchSettingsRead, scope)
 	f.releaseWant(403, "GET", releaseProjectPath(scope), "pw01-admin", nil)
-	scope.ProjectID = "q"
+	scope.ProjectID = fixtureQ
 	f.releaseWant(200, "GET", releaseProjectPath(scope), "pw01-admin", nil)
 }

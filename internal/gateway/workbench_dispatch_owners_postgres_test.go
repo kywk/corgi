@@ -13,7 +13,7 @@ import (
 func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	base := newPostgresFixture(t)
 	base.config.LeaseTTL = 2 * time.Minute
-	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
+	scope := Scope{ProjectID: fixturePw10Project, WorkspaceID: "pw10-team"}
 	const node = "pw10-worker"
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
 		policyTestAuthor:   {{Role: workbenchSuperadmin}},

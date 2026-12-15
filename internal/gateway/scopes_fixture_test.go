@@ -27,6 +27,47 @@ func (f fixture) adminConfig() AdminConfig {
 	return AdminConfig{Identity: testAdminIdentity, AgentResourcePolicyHostApprovals: f.resourceHosts}
 }
 
+// Stable project IDs preserve ordering and allow the same ID in different Workspaces.
+const (
+	fixtureAlpha          = "prj_00000000-0000-4000-8000-000000000101"
+	fixtureApp            = "prj_00000000-0000-4000-8000-000000000102"
+	fixtureBeta           = "prj_00000000-0000-4000-8000-000000000103"
+	fixtureDemo           = "prj_00000000-0000-4000-8000-000000000104"
+	fixtureEvaluation     = "prj_00000000-0000-4000-8000-000000000105"
+	fixtureGamma          = "prj_00000000-0000-4000-8000-000000000106"
+	fixtureNotesProject   = "prj_00000000-0000-4000-8000-000000000107"
+	fixtureOps            = "prj_00000000-0000-4000-8000-000000000108"
+	fixtureOther          = "prj_00000000-0000-4000-8000-000000000109"
+	fixtureOtherProject   = "prj_00000000-0000-4000-8000-000000000110"
+	fixtureP              = "prj_00000000-0000-4000-8000-000000000111"
+	fixtureP1             = "prj_00000000-0000-4000-8000-000000000112"
+	fixtureP2             = "prj_00000000-0000-4000-8000-000000000113"
+	fixturePr1            = "prj_00000000-0000-4000-8000-000000000114"
+	fixturePrIntake       = "prj_00000000-0000-4000-8000-000000000115"
+	fixturePrNotes        = "prj_00000000-0000-4000-8000-000000000116"
+	fixturePrOther        = "prj_00000000-0000-4000-8000-000000000117"
+	fixturePrPrivate      = "prj_00000000-0000-4000-8000-000000000118"
+	fixturePrRecords      = "prj_00000000-0000-4000-8000-000000000119"
+	fixturePrUnconfirmed  = "prj_00000000-0000-4000-8000-000000000120"
+	fixtureProduction     = "prj_00000000-0000-4000-8000-000000000121"
+	fixtureProjectA       = "prj_00000000-0000-4000-8000-000000000122"
+	fixtureProjectB       = "prj_00000000-0000-4000-8000-000000000123"
+	fixtureProjectC       = "prj_00000000-0000-4000-8000-000000000124"
+	fixturePw01Alpha      = "prj_00000000-0000-4000-8000-000000000125"
+	fixturePw09Other      = "prj_00000000-0000-4000-8000-000000000126"
+	fixturePw09Production = "prj_00000000-0000-4000-8000-000000000127"
+	fixturePw09Project    = "prj_00000000-0000-4000-8000-000000000128"
+	fixturePw10Project    = "prj_00000000-0000-4000-8000-000000000136"
+	fixtureQ              = "prj_00000000-0000-4000-8000-000000000129"
+	fixtureQA             = "prj_00000000-0000-4000-8000-000000000130"
+	fixtureRouteProject   = "prj_00000000-0000-4000-8000-000000000131"
+	fixtureSibling        = "prj_00000000-0000-4000-8000-000000000132"
+	fixtureSiblingProject = "prj_00000000-0000-4000-8000-000000000133"
+	fixtureStaging        = "prj_00000000-0000-4000-8000-000000000134"
+	fixtureMissing        = "prj_00000000-0000-4000-8000-000000000137"
+	fixtureWork           = "prj_00000000-0000-4000-8000-000000000135"
+)
+
 // seedScope creates a Workspace and a Project directly in the database for
 // fixtures that need a scope without going through the admin API.
 func seedScope(t testing.TB, db *sql.DB, workspaceID, projectID string) {
@@ -37,8 +78,36 @@ func seedScope(t testing.TB, db *sql.DB, workspaceID, projectID string) {
 	if projectID == "" {
 		return
 	}
-	if _, err := db.Exec(`INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy)
-		VALUES ($1,$2,$2,'',1,'{}','{}') ON CONFLICT DO NOTHING`, workspaceID, projectID); err != nil {
+	seedFixtureProject(t, db, workspaceID, projectID, "", Policy{}, Policy{})
+}
+
+func seedFixtureProject(t testing.TB, db *sql.DB, workspaceID, projectID, background string, policy, limits Policy) {
+	t.Helper()
+	if err := normalizePolicy(&limits); err != nil {
+		t.Fatal(err)
+	}
+	if err := normalizePolicy(&policy); err != nil {
+		t.Fatal(err)
+	}
+	if policy.RateLimitRPS != nil || !policy.within(limits) {
+		t.Fatal("invalid fixture project policy")
+	}
+	rawPolicy, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawLimits, err := json.Marshal(limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`WITH project AS (
+ INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy,rps_limit)
+ VALUES ($1,$2,$2,$3,1,$4,$5,$6)
+ RETURNING workspace_id,id,policy_version,limits,policy
+ )
+ INSERT INTO gateway_policy_versions (workspace_id,project_id,version,limits,policy)
+ SELECT workspace_id,id,policy_version,limits,policy FROM project`, workspaceID, projectID, background, rawLimits, rawPolicy, projectRateLimit(limits))
+	if err != nil {
 		t.Fatal(err)
 	}
 }

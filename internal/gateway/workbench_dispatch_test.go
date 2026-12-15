@@ -74,7 +74,7 @@ func TestPW06SubmissionHashCanonicalScopeAndTarget(t *testing.T) {
 	if bytes.Equal(hash, taskSubmissionHash(f.Scope, bob, reordered, nil)) ||
 		bytes.Equal(hash, taskSubmissionHash(f.Scope, anotherKey, reordered, nil)) ||
 		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: "ws-records", ProjectID: f.Scope.ProjectID}, alice, reordered, nil)) ||
-		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: f.Scope.WorkspaceID, ProjectID: "pr-intake"}, alice, reordered, nil)) {
+		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: f.Scope.WorkspaceID, ProjectID: fixturePrIntake}, alice, reordered, nil)) {
 		t.Fatal("user, Key lineage and full Project scope must participate in the intent")
 	}
 	reordered.Target.Type = "group"

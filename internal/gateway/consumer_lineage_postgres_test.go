@@ -34,9 +34,9 @@ func lineageFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) 
 	start := time.Now().UTC().Truncate(time.Second)
 	clock := new(atomic.Int64)
 	clock.Store(start.Unix())
-	f, app := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
+	f, app := startConsumerLineageFixture(f, f.adminConfig(), func() time.Time { return time.Unix(clock.Load(), 0) })
 	p := basicPolicy()
-	f.project("alpha", p, p, "qa", "ops")
+	f.project("alpha", p, p, fixtureQA, fixtureOps)
 	return f, app, clock, start
 }
 
@@ -48,7 +48,7 @@ func (f fixture) seedGovernanceAgent(db *sql.DB, workspaces ...string) {
 	}
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	for _, workspace := range workspaces {
-		seedConsumerAgent(f.t, db, Scope{WorkspaceID: workspace, ProjectID: "qa"}, testAgent)
+		seedConsumerAgent(f.t, db, Scope{WorkspaceID: workspace, ProjectID: fixtureQA}, testAgent)
 	}
 }
 
@@ -60,7 +60,7 @@ func seedGovernedTask(t *testing.T, app *Gateway, key issuedKey, name string) st
 		t.Fatal(err)
 	}
 	err = app.evaluationTx(t.Context(), func(op *operation) error {
-		a, err := op.resolveConsumer(key.Token)
+		a, err := fixtureConsumer(op, key.Token)
 		if err != nil {
 			return err
 		}
@@ -106,38 +106,39 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 
 func TestPostgresConsumerLineageGA1(t *testing.T) {
 	f, _, _, _ := lineageFixture(t)
-	root := f.scopeKey("alpha", "qa")
-	other := f.scopeKey("alpha", "qa")
-	otherProject := f.scopeKey("alpha", "ops")
-	if root.Key.LineageID != root.Key.ID || other.Key.LineageID != other.Key.ID {
+	root := f.scopeKey("alpha", fixtureQA)
+	other := f.scopeKey("alpha", fixtureQA)
+	otherProject := f.scopeKey("alpha", fixtureOps)
+	if root.Key.LineageID == "" || other.Key.LineageID == "" || root.Key.LineageID == other.Key.LineageID || root.Key.LineageID == root.Key.ID || other.Key.LineageID == other.Key.ID {
 		t.Fatal("newly issued keys must begin their own lineages")
 	}
-	rotate := "/admin/workspaces/alpha/projects/qa/keys/" + root.Key.ID + "/rotate"
 	f.node("lineage-worker", "self_managed", "alpha")
 	reserve := map[string]any{"node_id": "lineage-worker", "idempotency_key": "first-lease"}
-	lease := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", root.Token, "", reserve))
-	leasePath := "/resources/leases/" + lease.ID
-	rotated := unpack[issuedKey](t, f.want(201, "POST", rotate, testAdmin, "", nil))
+	lease := unpack[ResourceLease](t, f.want(201, "POST", "/projects/"+fixtureQA+"/resources/leases", root.Token, "", reserve))
+	leasePath := "/projects/" + fixtureQA + "/resources/leases/" + lease.ID
+	rotated := f.rotateFixtureKey(root, nil)
 	if rotated.Key.ID == root.Key.ID || rotated.Key.LineageID != root.Key.LineageID {
 		t.Fatal("rotation must use a new key ID in the original lineage")
 	}
 	f.want(200, "GET", leasePath, rotated.Token, "", nil)
 	f.want(401, "GET", leasePath, "", "", nil)
 	f.want(200, "POST", leasePath+"/renew", rotated.Token, "", map[string]int{"lease_version": 1})
-	if replay := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", rotated.Token, "", reserve)); replay.ID != lease.ID || replay.UserID != lease.UserID || lease.UserID == "" {
+	if replay := unpack[ResourceLease](t, f.want(201, "POST", "/projects/"+fixtureQA+"/resources/leases", rotated.Token, "", reserve)); replay.ID != lease.ID || replay.UserID != lease.UserID || lease.UserID == "" {
 		t.Fatal("rotation changed the service or its lease")
 	}
 	for _, key := range []issuedKey{other, otherProject} {
-		f.want(404, "GET", leasePath, key.Token, "", nil)
-		f.want(404, "POST", leasePath+"/renew", key.Token, "", map[string]int{"lease_version": 1})
-		f.want(404, "POST", leasePath+"/release", key.Token, "", map[string]any{"lease_version": 1, "reclaimed": true})
+		f.want(404, "GET", "/projects/"+key.Key.ProjectID+"/resources/leases/"+lease.ID, key.Token, "", nil)
+		f.want(404, "POST", "/projects/"+key.Key.ProjectID+"/resources/leases/"+lease.ID+"/renew", key.Token, "", map[string]int{"lease_version": 1})
+		f.want(404, "POST", "/projects/"+key.Key.ProjectID+"/resources/leases/"+lease.ID+"/release", key.Token, "", map[string]any{"lease_version": 1, "reclaimed": true})
 	}
 	f.want(200, "POST", leasePath+"/release", rotated.Token, "", map[string]any{"lease_version": 1, "reclaimed": true})
 
-	keys := unpack[map[string][]ProjectKey](t, f.want(200, "GET", "/admin/workspaces/alpha/projects/qa/keys", testAdmin, "", nil))["keys"]
+	keys := unpack[struct {
+		Items []ProjectKey `json:"items"`
+	}](t, f.want(200, "GET", "/admin/workspaces/alpha/api-keys", f.workspaceAdmin("alpha"), "", nil)).Items
 	for _, key := range keys {
 		if key.ID == rotated.Key.ID {
-			if key.LineageID != root.Key.ID || key.ExpiresAt == nil || key.LastUsedAt == nil {
+			if key.LineageID != root.Key.LineageID || key.ExpiresAt == nil || key.LastUsedAt == nil {
 				t.Fatal("rotated key list entry is missing lineage or timestamps")
 			}
 			return
@@ -148,16 +149,16 @@ func TestPostgresConsumerLineageGA1(t *testing.T) {
 
 func TestPostgresConsumerLineageD7(t *testing.T) {
 	f, app, clock, start := lineageFixture(t)
-	key := f.scopeKey("alpha", "qa", func(m map[string]any) {
+	key := f.scopeKey("alpha", fixtureQA, func(m map[string]any) {
 		m["name"] = "Short expiry"
-		m["expires_at"] = start.Add(time.Second)
+		m["expiresAt"] = start.Add(time.Second)
 	})
 	const workerID = "lineage-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
 	id := seedGovernedTask(t, app, key, "in-flight-at-expiry")
 	attempt := f.claim(200, workerID, worker, "expire-claim")
 	clock.Store(start.Add(time.Second).Unix())
-	f.want(401, "GET", "/resources/leases/missing", key.Token, "", nil)
+	f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", key.Token, "", nil)
 	finished := unpack[Task](t, f.finish(200, workerID, worker, attempt, "succeeded", "result/finished"))
 	adminTask := func(id string) Task {
 		return unpack[Task](t, f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil))
@@ -165,10 +166,10 @@ func TestPostgresConsumerLineageD7(t *testing.T) {
 	if task := adminTask(id); task.Status != "succeeded" || finished.ResultRef != "result/finished" {
 		t.Fatalf("credential expiry changed the completed task: status %s, result %q", task.Status, finished.ResultRef)
 	}
-	key = f.scopeKey("alpha", "qa")
+	key = f.scopeKey("alpha", fixtureQA)
 	id = seedGovernedTask(t, app, key, "in-flight-at-revoke")
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
-	f.want(204, "DELETE", "/admin/workspaces/alpha/projects/qa/keys/"+key.Key.ID, testAdmin, "", nil)
+	f.revokeFixtureKey(key)
 	task := adminTask(id)
 	if task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
 		t.Fatal("credential revocation did not stop the active attempt")

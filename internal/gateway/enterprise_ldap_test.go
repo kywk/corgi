@@ -233,8 +233,8 @@ func TestPostgresEnterpriseLDAPScope(t *testing.T) {
 	f := postgresFixture(t)
 	notes := basicPolicy()
 	records := basicPolicy()
-	f.project("notes-project", notes, notes, "qa", "staging", "demo")
-	f.project("records-project", records, records, "qa")
+	f.project("notes-project", notes, notes, fixtureQA, fixtureStaging, fixtureDemo)
+	f.project("records-project", records, records, fixtureQA)
 
 	test := enterpriseLDAPGateway(t, f, "/corgi")
 	f = test.fixture
@@ -244,7 +244,7 @@ func TestPostgresEnterpriseLDAPScope(t *testing.T) {
 
 	// The session lists only the Workspaces and Projects its assignments cover.
 	if len(identity.Workspaces) != 1 || identity.Workspaces[0].ID != "notes-project" ||
-		!slices.Equal(identity.Workspaces[0].ProjectIDs, []string{"demo", "qa", "staging"}) {
+		!slices.Equal(identity.Workspaces[0].ProjectIDs, []string{fixtureDemo, fixtureQA, fixtureStaging}) {
 		t.Fatalf("session Workspaces: %+v", identity.Workspaces)
 	}
 	_, wire := enterpriseRequest(t, signIn, "GET", base+"/workspaces", nil, 200)
@@ -253,7 +253,7 @@ func TestPostgresEnterpriseLDAPScope(t *testing.T) {
 	}
 	// Another Workspace is 404; an action no assignment holds is 403.
 	enterpriseRequest(t, signIn, "GET", base+"/workspaces/records-project", nil, 404)
-	enterpriseRequest(t, signIn, "GET", base+"/workspaces/records-project/projects/qa", nil, 404)
+	enterpriseRequest(t, signIn, "GET", base+"/workspaces/records-project/projects/"+fixtureQA, nil, 404)
 	enterpriseRequest(t, signIn, "PATCH", base+"/workspaces/notes-project", map[string]any{"name": "x"}, 403)
 
 	_, wire = enterpriseRequest(t, signIn, "GET", base+"/audit?limit=200", nil, 200)
@@ -294,7 +294,7 @@ func TestPostgresEnterpriseLDAPScope(t *testing.T) {
 }
 
 func TestPostgresEnterpriseLDAPBrowser(t *testing.T) {
-	const deepLink = "#tasks/task-notes-b?workspace_id=notes-project&project_id=qa"
+	const deepLink = "#tasks/task-notes-b?workspace_id=notes-project&project_id=" + fixtureQA
 	python := os.Getenv("GATEWAY_TEST_BROWSER_PYTHON")
 	if python == "" {
 		t.Skip("set GATEWAY_TEST_BROWSER_PYTHON to a Python interpreter with Playwright")
@@ -303,8 +303,8 @@ func TestPostgresEnterpriseLDAPBrowser(t *testing.T) {
 		t.Run(prefix+"/", func(t *testing.T) {
 			f := postgresFixture(t)
 			policy := basicPolicy()
-			f.project("notes-project", policy, policy, "qa")
-			f.project("records-project", policy, policy, "qa")
+			f.project("notes-project", policy, policy, fixtureQA)
+			f.project("records-project", policy, policy, fixtureQA)
 			f = enterpriseLDAPGateway(t, f, prefix).fixture
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()

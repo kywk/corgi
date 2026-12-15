@@ -23,11 +23,11 @@ func TestPostgresAdminTaskTrace(t *testing.T) {
 		}
 	}
 	releaseExec(t, g.db, `INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
- VALUES ('w','other','Other','','{}',1,'{}');
+ VALUES ('w','`+fixtureOther+`','Other','','{}',1,'{}');
  UPDATE gateway_tasks SET cancel_requested_at=now(),input='private-input' WHERE id='trace';
  INSERT INTO gateway_artifacts(task_id,artifact_id,contract_digest,retention,expires_at)
  VALUES ('trace','private-artifact',repeat('a',64),'timed','2025-01-01T00:00:00Z')`)
-	scope := Scope{WorkspaceID: "w", ProjectID: "p"}
+	scope := Scope{WorkspaceID: "w", ProjectID: fixtureP}
 	read := func(query, workspace, revoked string, want error) string {
 		t.Helper()
 		tx, err := g.db.Begin()
@@ -52,13 +52,13 @@ func TestPostgresAdminTaskTrace(t *testing.T) {
 		}
 		return string(body)
 	}
-	read("?workspace_id=w&project_id=other", "w", "", errNotFound)
+	read("?workspace_id=w&project_id="+fixtureOther, "w", "", errNotFound)
 	read("", "foreign", "", errNotFound)
 	read("", "w", workbenchSettingsRead, errNotFound)
 	if body := read("", "w", workbenchCostRead, nil); !strings.Contains(body, `"remote_fees":null`) || strings.Contains(body, "amount_minor") {
 		t.Fatal("cost revocation ignored")
 	}
-	body := read("?workspace_id=w&project_id=p", "w", "", nil)
+	body := read("?workspace_id=w&project_id="+fixtureP, "w", "", nil)
 	for _, field := range []string{
 		`"target":{"type":"group","id":"group"}`, `"effective_agent_id":"r2"`,
 		`"delivery":"not_delivered"`, `"usage_count":null`, `"status":"waiting_auth"`,

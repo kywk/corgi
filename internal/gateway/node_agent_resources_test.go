@@ -68,8 +68,8 @@ func resourceDispatchFixture(t *testing.T) (fixture, string) {
 	f = f.withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
+	f.project("beta", policy, policy, fixtureQA)
 	seedResourceGatewayModel(t, f, "alpha")
 	a := resourceGatewayAgent(resourceDispatchAgent)
 	a.Harness, a.Skills = resourceDispatchHarness, []string{"notes.format"}
@@ -79,10 +79,10 @@ func resourceDispatchFixture(t *testing.T) (fixture, string) {
 	plain := resourceGatewayAgent(testAgent)
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", plain)
 	for _, id := range []string{a.ID, plain.ID} {
-		f.want(200, "PUT", "/admin/workspaces/alpha/projects/qa/agents/"+id, testAdmin, "", map[string]bool{"allow_project_customization": false})
+		f.want(200, "PUT", "/admin/workspaces/alpha/projects/"+fixtureQA+"/agents/"+id, testAdmin, "", map[string]bool{"allow_project_customization": false})
 	}
-	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, a.ID, plain.ID)
-	return f, f.key("alpha", "qa").Token
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, a.ID, plain.ID)
+	return f, f.key("alpha", fixtureQA).Token
 }
 
 func resourceNodeAdmin(nodeIDs ...string) AdminConfig {
@@ -93,7 +93,7 @@ func resourceNodeAdmin(nodeIDs ...string) AdminConfig {
 	})
 	for _, nodeID := range nodeIDs {
 		admin.AgentResourcePolicyHostApprovals = append(admin.AgentResourcePolicyHostApprovals, AgentResourcePolicyHostApproval{
-			NodeID: nodeID, WorkspaceID: "alpha", ProjectID: "qa", ModelRoute: routeGateway,
+			NodeID: nodeID, WorkspaceID: "alpha", ProjectID: fixtureQA, ModelRoute: routeGateway,
 			RuntimeCapabilities: []string{agentresources.LayeredLoad},
 		})
 	}
@@ -178,7 +178,7 @@ func (f fixture) finishPublished(node, token string, a assignment, status, outpu
 func TestPostgresAgentResourceV2Dispatch(t *testing.T) {
 	f, key := resourceDispatchFixture(t)
 	const node, nodePath = "dispatch-worker", "/nodes/dispatch-worker"
-	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	project := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	token := resourceTestNode(f, node, project)
 	versionOne := resourceCapabilities(131072)
 	versionOne.ManifestVersions = []int{1}
@@ -216,7 +216,7 @@ func TestPostgresAgentResourceV2Dispatch(t *testing.T) {
 func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	f, key := resourceDispatchFixture(t)
 	const node, nodePath = "receipt-worker", "/nodes/receipt-worker"
-	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	project := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	token := resourceTestNode(f, node, project)
 	foreignToken := resourceTestNode(f, "another-worker", project)
 	caps := resourceCapabilities(agentresources.MaxResolveBytes)

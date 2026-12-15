@@ -59,7 +59,7 @@ func TestRudyActionClosedInputs(t *testing.T) {
 			t.Errorf("accepted %s", raw)
 		}
 	}
-	raw := []byte(`{"action":"budget.update","workspace_id":"demo","project_id":"qa","period":"day","mode":"hard","currency":"USD","expected_version":0,"warning_micros":"0","limit_micros":"9007199254740993"}`)
+	raw := []byte(`{"action":"budget.update","workspace_id":"demo","project_id":"` + fixtureQA + `","period":"day","mode":"hard","currency":"USD","expected_version":0,"warning_micros":"0","limit_micros":"9007199254740993"}`)
 	input, err := parseRudyAction(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestPostgresRudyActions(t *testing.T) {
 		}
 	}
 	call(201, "POST", "/admin/workspaces", map[string]string{"id": "demo", "name": "Demo"})
-	create := map[string]string{"action": "project.create", "workspace_id": "demo", "project_id": "qa", "name": "QA"}
+	create := map[string]string{"action": "project.create", "workspace_id": "demo", "project_id": fixtureQA, "name": "QA"}
 	rudyWant(f, 403, "POST", actionPath, "bootstrap", "", create)
 	rudyWant(f, 404, "POST", actionPath, "rudy-project", "", create)
 	path := preview(create)
@@ -130,21 +130,29 @@ func TestPostgresRudyActions(t *testing.T) {
 	rudyWant(f, 404, "GET", path, "rudy-peer", "", nil)
 	rudyWant(f, 404, "POST", path+"/apply", "rudy-peer", "", confirm("create"))
 	call(400, "POST", path+"/apply", map[string]any{"confirmed": false, "request_id": "cancel"})
-	call(400, "POST", path+"/apply", map[string]any{"confirmed": true, "request_id": "change", "project_id": "other"})
-	const project = "/admin/workspaces/demo/projects/qa"
-	call(404, "GET", project, nil)
+	call(400, "POST", path+"/apply", map[string]any{"confirmed": true, "request_id": "change", "project_id": fixtureOther})
+	const collection = "/admin/workspaces/demo/projects"
+	call(404, "GET", collection+"/"+fixtureQA, nil)
 	verify(path, "create", 1)
+	projects := unpack[struct {
+		Projects []Project `json:"projects"`
+	}](t, call(200, "GET", collection, nil)).Projects
+	if len(projects) != 1 || projects[0].Name != "QA" || !strings.HasPrefix(projects[0].ID, "prj_") {
+		t.Fatalf("expected one issued QA project, got %+v", projects)
+	}
+	id := projects[0].ID
+	project := collection + "/" + id
 	call(200, "GET", project, nil)
 	call(409, "POST", second+"/apply", confirm("other"))
 	call(409, "POST", path+"/apply", confirm("new-key"))
 
 	budget := map[string]any{"period": "month", "mode": "shadow", "warning_micros": "10", "limit_micros": "20", "expected_version": 0}
-	input := map[string]any{"action": "budget.update", "workspace_id": "demo", "project_id": "qa", "currency": "TWD"}
+	input := map[string]any{"action": "budget.update", "workspace_id": "demo", "project_id": id, "currency": "TWD"}
 	for k, v := range budget {
 		input[k] = v
 	}
 	path = preview(input)
-	const put = project + "/cost-budgets/TWD"
+	put := project + "/cost-budgets/TWD"
 	call(200, "PUT", put, budget)
 	call(409, "PUT", put, budget)
 	checkFault(t, call(409, "POST", path+"/apply", confirm("stale")), errVersion.Code)
@@ -155,7 +163,7 @@ func TestPostgresRudyActions(t *testing.T) {
 	verify(path, "budget", 2)
 	budget["expected_version"] = 1
 	call(409, "PUT", put, budget)
-	page := unpack[costPage](t, call(200, "GET", "/admin/costs?workspace_id=demo&project_id=qa", nil))
+	page := unpack[costPage](t, call(200, "GET", "/admin/costs?workspace_id=demo&project_id="+id, nil))
 	if len(page.Budgets) != 1 || page.Budgets[0].Version != 2 || page.Budgets[0].Mode != "hard" {
 		t.Fatal("missing budget update")
 	}
@@ -185,7 +193,7 @@ func TestPostgresRudyActions(t *testing.T) {
 	}
 	input["expected_version"] = 3
 	pending := preview(input)
-	f.revokeFixtureAction(app.db, owner, "cost.read", Scope{WorkspaceID: "demo", ProjectID: "qa"})
+	f.revokeFixtureAction(app.db, owner, "cost.read", Scope{WorkspaceID: "demo", ProjectID: id})
 	call(403, "GET", path, nil)
 	call(403, "POST", pending+"/apply", confirm("revoked"))
 	call(403, "POST", path+"/apply", confirm("budget"))

@@ -12,8 +12,8 @@ import (
 func TestProjectAgentResourcePolicySelectionPostgres(t *testing.T) {
 	f := agentResourcePolicyPostgresFixture(t)
 	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "selectable-skill", "Private instruction bytes.")
-	alpha := Scope{WorkspaceID: "qa", ProjectID: "project-a"}
-	beta := Scope{WorkspaceID: "other", ProjectID: "project-a"}
+	alpha := Scope{WorkspaceID: "qa", ProjectID: fixtureProjectA}
+	beta := Scope{WorkspaceID: "other", ProjectID: fixtureProjectA}
 	resourcePath := releaseProjectPath(alpha) + "/effective-agent-resources"
 	otherPath := releaseProjectPath(beta) + "/effective-agent-resources"
 	optional := agentResourcePolicyTestOverride(alpha.ProjectID, agentresources.PlatformPolicyOptional, 1)

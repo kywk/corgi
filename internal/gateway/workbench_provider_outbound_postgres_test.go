@@ -107,7 +107,7 @@ type outboundScenario struct {
 
 func newOutboundScenario(t *testing.T) *outboundScenario {
 	t.Helper()
-	const workspace, project = "pw01-team-a", "pw01-alpha"
+	const workspace, project = "pw01-team-a", fixturePw01Alpha
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: workspace, ProjectID: project}}, "provider-worker")
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 30*time.Second
 	old := providerCallTick

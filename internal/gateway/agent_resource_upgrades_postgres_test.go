@@ -8,7 +8,7 @@ import (
 )
 
 func TestAgentResourceUpgradesPostgres(t *testing.T) {
-	scope := Scope{ProjectID: "qa", WorkspaceID: "alpha"}
+	scope := Scope{ProjectID: fixtureQA, WorkspaceID: "alpha"}
 	manager := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"author": {manager}, "another-author": {manager},
@@ -46,7 +46,7 @@ func TestAgentResourceUpgradesPostgres(t *testing.T) {
 		assignment := unpack[WorkspaceAgentAssignment](t, response)
 		targets = append(targets, agentResourceUpgradeTarget{assignment.releaseTarget(), assignment.Revision})
 	}
-	targets = append(targets, agentResourceUpgradeTarget{ReleaseTarget{Scope{ProjectID: "qa", WorkspaceID: "beta"}, "upgrade-first"}, 2})
+	targets = append(targets, agentResourceUpgradeTarget{ReleaseTarget{Scope{ProjectID: fixtureQA, WorkspaceID: "beta"}, "upgrade-first"}, 2})
 	db := f.releaseDB()
 	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_revocations(resource_id,revision,revocation) VALUES ($1,1,$2)`,
 		resource.ResourceID, `{"actor":{"kind":"human","id":"author"},"at":"2026-01-01T00:00:00Z","change_reason_code":"emergency"}`); err != nil {

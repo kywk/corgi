@@ -61,8 +61,8 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
+	f.project("beta", policy, policy, fixtureQA)
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, "alpha")
 	projectAdmin := f.workspaceAdmin("alpha")
@@ -75,7 +75,7 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	external.ModelID = a.ModelID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", external)
 	agentPath := companyAgentCatalogPath + "/" + a.ID
-	const collection = "/admin/workspaces/alpha/projects/qa/agents"
+	const collection = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents"
 	assignmentPath := collection + "/" + a.ID
 	delegate := map[string]any{"allow_project_customization": true,
 		"agent_resource_delegation": agentresources.Delegation{WriteDomainInstructions: true}}
@@ -109,7 +109,7 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": true})
 	checkFault(t, f.want(403, "PATCH", assignmentPath, projectAdmin, "", customize), "policy_denied")
 	f.want(200, "PUT", assignmentPath, testAdmin, "", delegate)
-	checkFault(t, f.want(404, "GET", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID, projectAdmin, "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/alpha/projects/"+fixtureOps+"/agents/"+a.ID, projectAdmin, "", nil), "not_found")
 	checkFault(t, f.want(404, "PATCH", assignmentPath, otherAdmin, "", customize), "not_found")
 	for _, field := range []string{"allow_project_customization", "harness", "tools", "model_id", "model_route", "pricing", "node_id", "credential"} {
 		checkFault(t, f.want(400, "PATCH", assignmentPath, projectAdmin, "", map[string]any{field: nil}), "invalid_request")
@@ -124,7 +124,7 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	}
 	preview := map[string]int64{"agent_revision": updated.Agent.Revision, "assignment_revision": updated.Revision}
 	f.want(200, "POST", assignmentPath+"/agent-resources/preview", projectAdmin, "", preview)
-	checkFault(t, f.want(404, "POST", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID+"/agent-resources/preview",
+	checkFault(t, f.want(404, "POST", "/admin/workspaces/alpha/projects/"+fixtureOps+"/agents/"+a.ID+"/agent-resources/preview",
 		projectAdmin, "", preview), "not_found")
 
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"skills": []string{"summarize"}})
@@ -158,14 +158,14 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
 	admin := f.workspaceAdmin("alpha")
 	a := testCompanyAgent()
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, "alpha")
 	secondary := ProviderModelRef{ProviderID: "other-manager", ModelID: a.ModelID}
 	seedReleaseProvider(t, db, secondary, providerManager, "", nil, "alpha")
-	const collection = "/admin/workspaces/alpha/projects/qa/agents"
+	const collection = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents"
 	assignmentPath := collection + "/" + a.ID
 	agentPath := companyAgentCatalogPath + "/" + a.ID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
@@ -201,7 +201,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	}
 	discover := func(want []CompanyAgentSummary) {
 		t.Helper()
-		out, err := call("qa", func(op *operation, p Project) (reply, error) {
+		out, err := call(fixtureQA, func(op *operation, p Project) (reply, error) {
 			agents, err := op.listCompanyAgents(p, p.WorkspaceID)
 			return respond(200, agents), err
 		})
@@ -209,38 +209,38 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 			t.Fatalf("unexpected discovery: %+v (%v)", out.body, err)
 		}
 	}
-	resolve("ops", errNotFound)
+	resolve(fixtureOps, errNotFound)
 	releaseExec(t, db, "UPDATE gateway_agent_grants SET enabled=false WHERE workspace_id='alpha' AND agent_id=$1", a.ID)
-	resolve("qa", errNotFound)
+	resolve(fixtureQA, errNotFound)
 	discover(nil)
 	f.want(403, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true})
 	releaseExec(t, db, "UPDATE gateway_agent_grants SET enabled=true WHERE workspace_id='alpha' AND agent_id=$1", a.ID)
 	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id='alpha' AND provider_id=$1",
 		a.ProviderID)
-	resolve("qa", errPolicy)
+	resolve(fixtureQA, errPolicy)
 	discover(nil)
 	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=true WHERE workspace_id='alpha' AND provider_id=$1",
 		a.ProviderID)
 	discover([]CompanyAgentSummary{{ID: a.ID, Name: a.Name}})
-	defaultSnapshot := resolve("qa", nil)
+	defaultSnapshot := resolve(fixtureQA, nil)
 	if defaultSnapshot.AgentID != a.ID || defaultSnapshot.ProviderID != a.ProviderID || defaultSnapshot.Harness != a.Harness ||
 		!slices.Equal(defaultSnapshot.Skills, a.Skills) {
 		t.Fatalf("wrong platform defaults: %+v", defaultSnapshot)
 	}
 	f.want(200, "PATCH", assignmentPath, admin, "", map[string]any{"domain_instructions": "Project terms", "skills": []string{}})
-	snapshot := resolve("qa", nil)
+	snapshot := resolve(fixtureQA, nil)
 	if snapshot.DomainInstructions != "Project terms" || snapshot.Skills == nil || len(snapshot.Skills) != 0 ||
 		snapshot.ModelID != a.ModelID || snapshot.ModelRoute != a.ModelRoute || snapshot.ModelRequests != a.ModelRequests ||
 		!slices.Equal(snapshot.Tools, a.Tools) || snapshot.Pricing != a.Pricing {
 		t.Fatalf("wrong resolved configuration: %+v", snapshot)
 	}
 	f.want(200, "PATCH", assignmentPath, admin, "", map[string]any{"skills": nil})
-	if inherited := resolve("qa", nil); !slices.Equal(inherited.Skills, a.Skills) || inherited.DomainInstructions != "Project terms" {
+	if inherited := resolve(fixtureQA, nil); !slices.Equal(inherited.Skills, a.Skills) || inherited.DomainInstructions != "Project terms" {
 		t.Fatalf("skills reset affected other settings: %+v", inherited)
 	}
 	pin := workbenchAgentPin{CompanyRevision: snapshot.AgentRevision, AssignmentRevision: snapshot.AssignmentRevision}
 	resolvePin := func() (reply, error) {
-		return call("qa", func(op *operation, p Project) (reply, error) {
+		return call(fixtureQA, func(op *operation, p Project) (reply, error) {
 			assignment, err := op.workbenchPinnedAssignment(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, a.ID, pin)
 			return respond(200, assignment), err
 		})
@@ -250,7 +250,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	}
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true,
 		"agent_resource_delegation": agentresources.Delegation{}})
-	if revoked := resolve("qa", nil); revoked.DomainInstructions != "" {
+	if revoked := resolve(fixtureQA, nil); revoked.DomainInstructions != "" {
 		t.Fatalf("revoked domain instructions reached the snapshot: %+v", revoked)
 	}
 	_, err := resolvePin()
@@ -261,17 +261,17 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 
 	checkFault(t, f.want(400, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway}), "invalid_request")
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"model_route": routeNodeDirect, "enabled": false})
-	resolve("qa", errNotFound)
+	resolve(fixtureQA, errNotFound)
 	discover(nil)
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]bool{"enabled": true})
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]string{"provider_id": secondary.ProviderID})
-	updated := resolve("qa", nil)
+	updated := resolve(fixtureQA, nil)
 	if updated.ProviderID != secondary.ProviderID || updated.AssignmentRevision <= snapshot.AssignmentRevision {
 		t.Fatalf("changing provider did not version the assignment or update the next snapshot: %+v", updated)
 	}
 	policy.Tools = nil
-	f.want(200, "PUT", "/admin/workspaces/alpha/projects/qa/policy", admin, "", map[string]any{"expected_version": 1, "policy": policy})
-	resolve("qa", errPolicy)
+	f.want(200, "PUT", "/admin/workspaces/alpha/projects/"+fixtureQA+"/policy", admin, "", map[string]any{"expected_version": 1, "policy": policy})
+	resolve(fixtureQA, errPolicy)
 	f.want(204, "DELETE", assignmentPath, testAdmin, "", nil)
-	resolve("qa", errNotFound)
+	resolve(fixtureQA, errNotFound)
 }
