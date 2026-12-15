@@ -10,7 +10,8 @@ case "$1" in
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
     mvn -q -f sdks/java/pom.xml compile dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile="$out/cp"
-    java -cp "sdks/java/target/classes:$(cat "$out/cp")" "$src/Probe.java" "$file" ;;
+    keytool -importcert -noprompt -file "$SSL_CERT_FILE" -keystore "$out/ca" -storepass changeit
+    java -Djavax.net.ssl.trustStore="$out/ca" -Djavax.net.ssl.trustStorePassword=changeit -cp "sdks/java/target/classes:$(cat "$out/cp")" "$src/Probe.java" "$file" ;;
   node) (cd sdks/node && npm run build) && node "$src/probe.mjs" "$file" ;;
   *) exit 2 ;;
 esac

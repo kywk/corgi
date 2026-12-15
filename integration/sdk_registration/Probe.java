@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import java.util.Set;
 
 class Probe {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
         var endpoint = System.getenv("CR_TEST_ENDPOINT");
         if (endpoint != null) {
             var result = Corgi.register(new Corgi.Options(endpoint, System.getenv("CR_TEST_KEY"),

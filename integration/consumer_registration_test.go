@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -245,8 +246,12 @@ func TestRegistrationLiveSDK(t *testing.T) {
 			key := h.admin.keyBody(t, "ci", p)
 			key["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill"}, "targets": []string{}}}
 			issued := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(ws), key))
+			cert := t.TempDir() + "/gateway.pem"
+			if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.public.Certificate().Raw}), 0600); err != nil {
+				t.Fatal(err)
+			}
 			cmd := exec.CommandContext(t.Context(), "bash", "sdk_registration/live.sh", lang)
-			cmd.Env = append(os.Environ(), "CR_TEST_ENDPOINT="+h.public.URL, "CR_TEST_KEY="+issued.Token)
+			cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "NODE_EXTRA_CA_CERTS="+cert, "CR_TEST_ENDPOINT="+h.public.URL, "CR_TEST_KEY="+issued.Token)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}

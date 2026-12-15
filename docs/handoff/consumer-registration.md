@@ -1,8 +1,16 @@
 # 消費端註冊、配給與心跳交接
 
-**CR1 已放行，下一批 CR2。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
+**CR2 已放行，下一批 CR3。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
 
 設計基準 1adc20c，功能分支 feature/consumer-registration。CR00 由 c01ecfa、e38b1a7、2b6ab38 定版，CR01 為 23fbc7d，CR02 為 8a67d67。由最新包含這些提交的整合版本接手。先檢查 git status -sb、git log -1 --oneline 和 git ls-files --others --exclude-standard。保留現有工作樹變更。
+
+## CR2 放行紀錄
+
+整合基準 06b3743，Gateway f2fa58e、464a519，SDK e7cc026，共用 HTTP fc84230。三語使用[消費端設定指南](../guides/consumer-registration.md)的比對與申請方法。未開放以待審 Agent 執行。
+
+- 通過隔離空庫 `go test -count=1 ./integration ./internal/gateway -run 'Test(Registration|CR2|PA21|CR11|AccessClient|ProjectStatus)'` 的註冊與權限案例。20 組同時握手補送只建一單九項。測試涵蓋四項配三項、正文與摘要、跨 Client 隔離、限流和額度。另以 CORGI_TEST_LIVE_SDK=1 驗 TestRegistrationLiveSDK，三語各自透過 TLS 對獨立 Gateway 取得九項結果。
+- 通過 Go SDK race、Java Maven、Node.js 46 項、integration/sdk_registration/run.sh、42 步重播、go test ./contracts ./examples/embedded、contracts 下 15 項 Python 測試。預先套用未合併路由未帶齊依賴，已在合併樹重驗。Java 等待兩個參照解析、測試憑證信任與例外宣告均已修正，無未解失敗。
+- 略過未變更的 UI、節點及 CLI。AC01、03、07 僅認列本批部分。待驗管理決策後不重開、固定配給執行與撤銷。CR30 先完成候選及版本閉包，再進 CR31 審核、CR32 執行。
 
 ## CR1 放行紀錄
 

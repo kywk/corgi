@@ -1,6 +1,6 @@
 # 必要驗收與證據
 
-CR0 的契約與原型已通過[離線驗證](../../handoff/consumer-registration.md)，以下案例仍須以正式實作驗收。以[空專案範例](fixtures/first.yaml)為共同資料，加第二個 Project、不同 Client 與同 Client 的兩把不同權限 Key。測試只用隔離資料。以下 CR 編號為主要驗收批次，CR6 全量重跑。
+CR2 的 AC01、03、07 註冊部分已通過實連與並行測試，仍須驗證啟用、拒絕與熱更新。CR0 的契約與原型已通過[離線驗證](../../handoff/consumer-registration.md)，以下案例仍須以正式實作驗收。以[空專案範例](fixtures/first.yaml)為共同資料，加第二個 Project、不同 Client 與同 Client 的兩把不同權限 Key。測試只用隔離資料。以下 CR 編號為主要驗收批次，CR6 全量重跑。
 
 | 案例 | 主要批次 | 操作與必要斷言 |
 | --- | --- | --- |

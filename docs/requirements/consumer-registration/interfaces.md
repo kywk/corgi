@@ -1,6 +1,6 @@
 # 消費端註冊與配給 HTTP 目標契約
 
-CR00 凍結，尚未上線。[獨立 OpenAPI 3.1](../../../contracts/openapi-consumer-registration.json) 收錄新增或取代的操作。[現行 HTTP](../../../contracts/http-v1.md) 與 [OpenAPI v1](../../../contracts/openapi-v1.json) 仍描述已實作行為。現行 consumer_availability.go 接受 projects 字串陣列、按譜系查 Project，狀態依發布目標產生。三語 SDK 目前經 A2A 送件。目標改為物件陣列、Access Client 配給及原生送件，切換時移除舊格式。標準協定仍用自己的封包。
+[獨立 OpenAPI 3.1](../../../contracts/openapi-consumer-registration.json) 收錄完整目標。[現行 HTTP](../../../contracts/http-v1.md) 與 [OpenAPI v1](../../../contracts/openapi-v1.json) 以實作為準。CR2 已改用物件陣列握手，支援補送、進度、配給清單與退役申請。三語 SDK 不透過發布別名執行待審需求。原生送件與配給驗權由 CR3 提供，心跳由 CR4 接續。
 
 ## 共通規則
 

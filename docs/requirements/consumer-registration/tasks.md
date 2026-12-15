@@ -1,6 +1,6 @@
 # 分工、寫入範圍與交接
 
-[批次](plan.md) · [開工](kickoff.md)。CR00、CR01、CR02、CR10、CR11 已完成，CR41–43 已交付離線驗證與管理模組，證據見[交接](../../handoff/consumer-registration.md)。GW 代表 internal/gateway/。同一批的共用檔由整合者收斂，避免多人改同一份 OpenAPI、路由註冊、版本檢查或前台外框。
+[批次](plan.md) · [開工](kickoff.md)。CR00、CR01、CR02、CR10、CR11、CR20、CR21 已完成，CR41–43 已交付離線驗證、管理、握手與註冊，證據見[交接](../../handoff/consumer-registration.md)。GW 代表 internal/gateway/。同一批的共用檔由整合者收斂，避免多人改同一份 OpenAPI、路由註冊、版本檢查或前台外框。
 
 | 任務 | 主責與寫入範圍 | 前置 | 交付與退出條件 |
 | --- | --- | --- | --- |
