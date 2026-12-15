@@ -27,7 +27,7 @@ func TestPostgresAdminTaskTrace(t *testing.T) {
  UPDATE gateway_tasks SET cancel_requested_at=now(),input='private-input' WHERE id='trace';
  INSERT INTO gateway_artifacts(task_id,artifact_id,contract_digest,retention,expires_at)
  VALUES ('trace','private-artifact',repeat('a',64),'timed','2025-01-01T00:00:00Z')`)
-	scope := Scope{WorkspaceID: "w", ProjectID: fixtureP}
+	scope := Scope{WorkspaceID: "w", ProjectID: projectA}
 	read := func(query, workspace, revoked string, want error) string {
 		t.Helper()
 		tx, err := g.db.Begin()
@@ -58,7 +58,7 @@ func TestPostgresAdminTaskTrace(t *testing.T) {
 	if body := read("", "w", workbenchCostRead, nil); !strings.Contains(body, `"remote_fees":null`) || strings.Contains(body, "amount_minor") {
 		t.Fatal("cost revocation ignored")
 	}
-	body := read("?workspace_id=w&project_id="+fixtureP, "w", "", nil)
+	body := read("?workspace_id=w&project_id="+scope.ProjectID, "w", "", nil)
 	for _, field := range []string{
 		`"target":{"type":"group","id":"group"}`, `"effective_agent_id":"r2"`,
 		`"delivery":"not_delivered"`, `"usage_count":null`, `"status":"waiting_auth"`,

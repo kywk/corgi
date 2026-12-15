@@ -57,7 +57,7 @@ func scanKeyReview(row scanner) (keyReview, error) {
 	return review, missing(err)
 }
 
-// Access to a lineage requires coverage of its Workspace.
+// Access to a lineage requires coverage of its Workspace and every configured grant.
 func listKeyReviews(op *operation) (reply, error) {
 	q, err := eventQueryValues(op.request.URL.RawQuery, "workspace_id", "status")
 	if err != nil {
@@ -72,9 +72,16 @@ func listKeyReviews(op *operation) (reply, error) {
 	}
 	args := []any{op.now, status}
 	allowed := op.scopeFilter(op.gate, &args, "r.workspace_id", "''")
+	grantAllowed := op.scopeFilter(op.gate, &args, "c.workspace_id", "c.project_id")
 	rows, err := op.rows(`SELECT `+keyReviewFields+keyReviewRoot+`
 		WHERE ($2='' OR (`+keyReviewStatus+`)=$2) AND (r.attested_at IS NOT NULL OR `+reviewLiveLineage+`)
-		AND `+allowed+` ORDER BY r.due_at,r.id`, args...)
+		AND `+allowed+`
+		AND NOT EXISTS (
+			SELECT 1 FROM gateway_consumers c
+			WHERE c.workspace_id=r.workspace_id AND c.lineage_id=r.lineage_id
+			AND (c.enabled OR cardinality(c.actions)>0 OR cardinality(c.targets)>0)
+			AND NOT (`+grantAllowed+`)
+		) ORDER BY r.due_at,r.id`, args...)
 	if err != nil {
 		return reply{}, err
 	}
