@@ -1,6 +1,6 @@
 # 分工、寫入範圍與交接
 
-依[分批計畫](plan.md)排程。所有任務初始狀態為待開工。下表的 Go 檔名相對於 `internal/gateway/`。每位主責同時負責對應測試。實作前依[清冊](inventory.md)核對位置。
+依[分批計畫](plan.md)排程。PA01、PA02 已通過 B0，見[實測紀錄](verification.md)。PA11 可開工，PA12、PA13 等待 PA11。下表的 Go 檔名相對於 `internal/gateway/`。每位主責同時負責對應測試。實作前依[清冊](inventory.md)核對位置。
 
 | 任務 | 主責與寫入範圍 | 前置任務 | 交付與退出條件 |
 | --- | --- | --- | --- |
@@ -22,3 +22,9 @@
 **共通 SDK 驗收**涵蓋非阻塞初始化、依專案握手、動態加入、同名隔離、狀態快取有效期、事件、恢復、重試及關閉。每套 SDK 同步更新管理模組、測試、README 和範例。
 
 **共享檔案**由 PA01 整合者自 B0 起統一維護 `contracts/`、`docs/guides/consumer-integration.md`、`protocol_routes.go`、`http.go` 與 `gateway.go`。各主責交付 handler、契約差異與測試給整合者。PA12 與 PA13 可並行，PA21 與 PA22 共用同一份授權判定，PA31–PA34 按目錄平行。若需要共寫同一檔案，先由整合者分配唯一寫入者。
+
+## B0 → B1 寫入交接
+
+1. PA11 先改 db/、internal/testdb/，交付空庫 migrate、validate、版本與範本證據，以及譜系、逐專案授權、複合外鍵、開關與修訂鎖的 SQL 契約。Gateway 版本接線交整合者。
+2. PA12、PA13 等 PA11 交付後並行。PA12 獨寫 consumer_identity*.go、key_*.go 及其測試，承接現行 projects.go 內 Key 邏輯至 key_*.go。由 PA13 唯一修改 projects.go，配合移除已接手的定義與舊路由。PA13 另負責 scopes.go、project_status.go、publication_store.go、workbench_publications.go 與對應測試。封存只撤單一授權，避免影響共用譜系。
+3. PA01 整合者另統一修改 auth.go 與上述共享檔，接 PA12 的身分解析。B1 合併前確認正式申請、一次領取、成本警示識別及權限。PA21、PA22 需 PA12 與 PA13 均完成。PA31～34 可先消費 B0 樣本，真實串接仍依上表。
