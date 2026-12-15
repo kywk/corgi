@@ -215,6 +215,17 @@ describe("CorgiAdminClient (Management Plane)", () => {
 });
 
 describe("Workspace key governance", () => {
+  it("keeps a settings-only list distinct from actionable keys", async () => {
+    const row = { id: "row-1", grants: [{ projectId: "A", enabled: true, actions: [], targets: [] }] };
+    const client = new CorgiAdminClient({
+      baseUrl: "https://example.invalid",
+      tokenProvider: new StaticTokenProvider("test"),
+      fetch: async () => Response.json({ items: [row], revision: 4 }),
+    });
+    const { items } = await client.listKeys("W");
+    assert.deepEqual(items, [row]);
+    assert.equal("lineageId" in items[0], false);
+  });
   it("preserves revisions, grants, scoped requests and one-time issue and handover", async () => {
     const calls = [];
     const admin = new CorgiAdminClient({

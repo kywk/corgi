@@ -25,6 +25,7 @@ import type {
   ListKeyRequestsQuery,
   LoginWithTokenOptions,
   WorkspaceKey,
+  WorkspaceKeySummary,
   PutConsumerRequest,
   RotateKeyRequest,
   UpdateKeyRequest,
@@ -273,7 +274,7 @@ export class CorgiAdminClient {
     return (await response.json()) as T;
   }
   listKeys(workspaceId: string, cursor?: string, opts?: AdminRequestOptions) {
-    return this.#workspace<Page<WorkspaceKey>>(
+    return this.#workspace<Page<WorkspaceKey | WorkspaceKeySummary>>(
       workspaceId,
       "GET",
       `/api-keys` + filters({ cursor }),

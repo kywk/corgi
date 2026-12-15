@@ -162,6 +162,16 @@ class CorgiAdminClientTest {
         assertTrue(seenPutBody.get().contains("\"client_id\":\"notes-web\""));
     }
 
+    @Test void settingsOnlyListHasNoManagementIdentifier() {
+        server.createContext("/v1/admin/workspaces/W/api-keys", ex -> sendJson(ex, 200, """
+                {"items":[{"id":"row-1","grants":[{"projectId":"A","enabled":true,"actions":[],"targets":[]}]}],"revision":4}
+                """));
+        var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
+        var row = admin.listKeys("W").items().get(0);
+        assertNull(row.lineageId());
+        assertEquals("A", row.grants().get(0).projectId());
+    }
+
     @Test void workspaceLifecycleAndApproval() {
         var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var bodies = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();

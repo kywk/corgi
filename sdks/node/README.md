@@ -94,6 +94,8 @@ await discovered.discoverCard();
 
 ## Workspace 管理
 
+僅有 `settings.read` 時，Key 清單回傳[遮罩摘要](../../contracts/http-v1.md#管理清單的唯讀欄位)。若 `!("lineageId" in key)`，僅顯示名稱、狀態與可見專案。不可將列 ID 當成譜系或用空的動作與目標覆寫授權。
+
 管理腳本獨立匯入 `@whippet/corgi-sdk/admin`，使用管理者身分。支援 LDAP、管理 Token 登入、Session Cookie、Origin 與 Bearer。消費端登錄仍由 `listConsumers`、`getConsumer`、`putConsumer` 依 Workspace 與正式 Project ID 操作。
 
 ```js

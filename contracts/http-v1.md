@@ -332,13 +332,20 @@ Workspace API Key 以 `id` 識別當前憑證，以 `lineageId` 管理譜系。�
 
 部署設定的額外 bootstrap Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和 `GATEWAY_BOOTSTRAP_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依已失效憑證建立的 cookie 也會在該憑證失效後被拒絕。
 
+### 管理清單的唯讀欄位
+
+`GET W/projects` 需要 `project.write` 或 `settings.read`。選單回傳 `id,workspace_id,name,slug`，唯讀清單另含 `status`。只有在該 Workspace 有寫入權才提供完整設定。
+
+`GET W/api-keys` 依當前 Workspace 判斷權限。僅具 `settings.read` 時，項目只包含本次清單用的 `id`（如 `row-1`）、`workspaceId,name,environment,status,createdAt,expiresAt,lastUsedAt,revokedAt,grants`。每筆授權只顯示 `projectId,enabled`，`actions,targets` 固定為空陣列。清單不含譜系、真實 Key ID、遮罩片段、負責人或限制設定。角色在其他 Workspace 的管理權不會擴大本次回應。同一譜系只要任一授權不在可見範圍，整筆排除。
+
 ### 消費端治理管理路由
 
 以下路徑以 `/v1/admin` 開頭。角色不足回 403，角色允許但資源超出有效作用域回 404。`superadmin` 擁有各治理動作。`workspace admin` 在授予的範圍內取得 `key.approve`、`key.suspend`、`key.review`。`audit` 以 `audit.read` 讀取複核。資安人員可由角色指派的 `permissions` 獲得 `key.leak.report`。
 
 | 方法與後綴 | Body／參數 | 成功回應 | 權限 |
 | --- | --- | --- | --- |
-| GET `W/api-keys`、`W/api-keys/{lineage}` | 清單或單筆 | 200 `{items,revision}` 或 Key | `key.issue` |
+| GET `W/api-keys` | 清單 | 200 `{items,revision}` | `key.issue` 或 `settings.read` |
+| GET `W/api-keys/{lineage}` | 單筆 | 200 Key | `key.issue` |
 | POST `W/api-keys` | 非正式核發，見下方 | 201 `{key,token}` | `key.issue` |
 | PATCH `W/api-keys/{lineage}` | `revision`，選填 `name`、`owner`、`owningTeam`、`description`、`rateLimitRps`、`maxConcurrency`、`grants` | 200 Key | `key.issue` |
 | POST `W/api-keys/{lineage}/rotate` | `revision`，選填 `expiresAt`、`overlapDays` | 201 `{key,token}` | `key.issue` |

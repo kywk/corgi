@@ -70,6 +70,8 @@ try (EventStream stream = direct.streamMessage(SendMessageRequest.ofText("摘要
 
 ## 管理面
 
+僅有 `settings.read` 時，Key 清單回傳[遮罩摘要](../../contracts/http-v1.md#管理清單的唯讀欄位)。若 `key.lineageId() == null`，僅顯示名稱、狀態與可見專案。不可將列 ID 當成譜系或用空的動作與目標覆寫授權。
+
 ```java
 import com.whippet.corgi.sdk.admin.*;
 import java.util.List;

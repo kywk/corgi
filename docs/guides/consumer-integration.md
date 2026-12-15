@@ -38,6 +38,16 @@
 - **Workspace API Key**　依[治理操作](consumer-key-governance.md)核發並指定逐專案 `grants`，後端保管一次性 `token`。輪替保留原譜系與各專案的任務歸屬。Key 授權只從 Workspace 管理。
 - **宿主授權**　每次請求使用 `Authorization: Bearer <憑證>`。Key 和 OAuth 服務權杖代表服務。產品必須持久綁定租戶、登入者、Workspace、正式 Project ID、操作、別名、對話及任務，查詢、下載、補件和取消前重驗歸屬。委派時 Gateway 另依已驗證的發行者與使用者隔離。勿把憑證、完整歷史或下載網址回傳瀏覽器。
 
+### 管理端領取與交接
+
+管理操作使用具名身分。以 `W=/v1/admin/workspaces/{workspace}` 為基底，每次寫入帶最新 `revision`，409 時重讀並核對差異。
+
+- 正式環境由第二人核准後，原申請人用申請單 ID 呼叫 `POST W/key-requests/{request_id}/issue`。Go 使用 `IssueKeyRequest`，Java、Node.js 使用 `issueKeyRequest`。201 只回傳一次 `{key,token}`，重複領取回 409。
+- 負責人交接用譜系 ID 呼叫 `POST W/api-keys/{lineage}/claim`，可附 `owningTeam`。Go 使用 `ClaimKey`，Java、Node.js 使用 `claimKey`。200 回傳更新後的 Key，沒有 token。
+- 僅有 `settings.read` 時，Key 清單的列 ID 只供顯示，不能用來接手或輪替。依[唯讀欄位](../../contracts/http-v1.md#管理清單的唯讀欄位)判讀，勿將空的動作和目標陣列寫回。
+
+A2A HTTP 錯誤若同時含數字狀態及多筆 `error.details`，三語 SDK 依首個 Gateway 原因判斷失效範圍。`target_disabled` 只影響該專案的指定目標，`project_suspended` 只影響該專案。一般任務 404 不會停用目標。
+
 ## Web 後端用 HTTP+JSON
 
 以下使用 Bash、curl、jq。由後端安全注入 `ACCESS_TOKEN`（原始存取權杖或 Key）。`CARD_URL` 換成管理者交付的完整網址，僅信任已核准的 HTTPS 目的地，不跟隨轉址。此範例以 `notes-summary` 的 `text` 輸入及 `summary` 輸出為準，測試前確認有 `discover`、`invoke` 和 `read`。

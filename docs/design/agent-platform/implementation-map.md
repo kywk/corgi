@@ -8,9 +8,9 @@
 | 專案首頁、Provider 授權、調度演練 | [Provider 模型](../../../ui/admin/src/providers-models.tsx)、[節點就緒判定](../../../internal/gateway/node_readiness.go)、[HTTP v1](../../../contracts/http-v1.md) | 移至全域 Provider 模型清單，再按 Workspace 授權。下游可選已發布的 Group 或直接呼叫 Agent。演練可注入逾時並逐次追查。 |
 | Agent 工作、工作流程、執行節點 | [工作診斷](../../../ui/admin/src/enterprise/diagnostics.tsx)、[工作流程](../../../internal/gateway/workflow_views.go)、[節點清冊](../../../ui/admin/src/nodes.tsx) | 將工作、嘗試路徑、版本快照、節點心跳與席位放回專案脈絡；流程步驟連到對應工作。 |
 | 用量與費用、專案執行政策 | [費用](../../../ui/admin/src/enterprise/costs.tsx)、[Project 政策](../../../ui/admin/src/projects.tsx) | 分列模型計量、成功任務費及待對帳預留；平台上限限制專案併行席位與模型請求額度。 |
-| 消費端憑證 | [Project Keys](../../../ui/admin/src/keys.tsx) | Project 核發、輪替、撤銷；新舊 Key 可在切換期間並存，示範密鑰僅顯示一次。管理者身分另由存取權頁處理。 |
+| 消費端憑證 | [Workspace API Keys](../../../ui/admin/src/keys/keys.tsx) | Workspace 核發、輪替、撤銷；新舊 Key 可在切換期間並存，示範密鑰僅顯示一次。管理者身分另由存取權頁處理。 |
 | 版本與發布、Harness／Skill | [發布預檢](../../../internal/gateway/release_preflight.go)、[發布收件匣](../../../internal/gateway/release_inbox.go)、[資源版本](../../../contracts/agent-resources-v1.md)、[資源政策](../../../contracts/agent-resource-policy.md) | 區別公司版本、專案分配與下游可呼叫目標；草稿可預檢、覆核與發布。套件採單一入口附件示範正式系統的多附件流程。 |
 | 版本試跑 | [版本比較與成本上限](../../../ui/admin/src/enterprise/evaluation-api.ts)、[試跑執行](../../../internal/gateway/evaluation_worker.go) | 編輯合成案例與兩份示範輸出，預覽費用上限，逐案比較結果。試跑歷程與營運工作分開計量。 |
 | 身分與存取權、稽核事件 | [LDAP 映射](../../../internal/gateway/ldap.go)、[授權判定](../../../internal/gateway/admin_authorization.go)、[稽核匯出](../../../internal/gateway/enterprise_diagnostics_routes.go) | 六種角色作為新版產品範本，介面呈現直接指派、群組映射、範圍與有效權限。LDAP 群組、會話、具名覆核與匯出均以本機資料模擬。 |
 
-正式串接前需決定既有 Workspace 識別碼如何移轉、既有 Project Key 如何對應新版 Project，以及六種角色如何映射到每條 API 的動作與範圍。這三項決策會影響既有下游服務與後端授權。
+Workspace API Key 依專案授權。正式 ID 由系統核發，操作及範圍依[後臺權限](../../requirements/project-availability/admin.md)逐次驗證。

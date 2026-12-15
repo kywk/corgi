@@ -141,6 +141,8 @@ if apiErr, ok := corgi.IsAPIError(err); ok {
 
 ## 管理面子套件（`sdks/go/admin`）
 
+僅有 `settings.read` 時，Key 清單回傳[遮罩摘要](../../contracts/http-v1.md#管理清單的唯讀欄位)。若 `key.LineageID == ""`，僅顯示名稱、狀態與可見專案。不可將列 ID 當成譜系或用空的動作與目標覆寫授權。
+
 管理面操作請獨立匯入 `github.com/whippet/corgi/sdks/go/admin`，支援 Bearer Token 或 Session Cookie（自動保存與附帶 `gateway_admin_session`）：
 
 ```go

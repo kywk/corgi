@@ -229,7 +229,7 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 			io.WriteString(w, `{"items":[{"id":"S","status":"approved","keyId":null}],"revision":4}`)
 			return
 		case 1:
-			io.WriteString(w, `{"items":[{"id":"item"}],"revision":4}`)
+			io.WriteString(w, `{"items":[{"id":"row-1","grants":[{"projectId":"A","enabled":true,"actions":[],"targets":[]}]}],"revision":4}`)
 			return
 		case 2, 10:
 			var grants any
@@ -293,7 +293,7 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 		}
 	}
 	page, err := c.ListKeys(ctx, "W", "")
-	if err != nil || page.Revision != 4 || len(page.Items) != 1 {
+	if err != nil || page.Revision != 4 || len(page.Items) != 1 || page.Items[0].LineageID != "" || len(page.Items[0].Grants) != 1 || page.Items[0].Grants[0].ProjectID != "A" {
 		t.Fatal(page, err)
 	}
 	req := CreateKeyRequest{Name: "example", Owner: "user", OwningTeam: "team", Revision: 4, Grants: []Grant{{ProjectID: "P", Enabled: true, Actions: []string{"invoke"}, Targets: []string{"x"}}}}

@@ -131,6 +131,14 @@ export interface WorkspaceKey extends CreateKeyRequest {
   createdAt: string;
   lastUsedAt?: string | null;
 }
+/** settings.read returns response-local row IDs and omits management identifiers. */
+export interface WorkspaceKeySummary
+  extends Pick<WorkspaceKey, "id" | "workspaceId" | "environment" | "name" | "status" | "createdAt"> {
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  grants: Array<Pick<Grant, "projectId" | "enabled"> & { actions: []; targets: [] }>;
+}
 export interface IssuedWorkspaceKey {
   key: WorkspaceKey;
   token: string;

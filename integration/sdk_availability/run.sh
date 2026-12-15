@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 : "${GATEWAY_TEST_DATABASE_URL:?Set an isolated test database}"
 unset GOROOT
 src="$PWD/integration/sdk_availability"
-build=$(mktemp -d "$src/.build.XXXXXXXX")
+build=$(mktemp -d "${TMPDIR:-/tmp}/corgi-at41.XXXXXXXX")
 trap 'rm -rf "$build"' EXIT
 (
   unset GATEWAY_TEST_DATABASE_URL

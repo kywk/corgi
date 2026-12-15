@@ -24,7 +24,7 @@
 
 4. 工具 callback 接收 `grant` 與 `arguments`，驗證呼叫方並消費 grant 後才執行。以同步成功回應的 JSON 作為工具結果。結果 callback 接收原 `project_id`、`workspace_id`、`user_id`、`task_id`、`attempt_id` 與 `output`。相同 attempt 與內容回原 `result_ref`，內容不同回 HTTP 409。參照僅供 callback 流程使用。收到 `output_required` 或要求 Gateway 驗證時，依租約直接提交候選成果。參見 [Callback 格式](../../runtime/README.md#獨立節點)。
 
-   若工具已由領域 MCP 提供，將該工具移出 `tool_urls`，改用 Project 的 `mcp` 綁定。先覆核並登錄工具定義摘要，填入相同的 `binding_sha256`。將 Project Key 和領域 MCP token 各自注入指定的環境變數。`function_name` 採 runtime 的格式，以下用 `read_note` 對映到領域 server 的 `notes.read`。參見 [受管工具 MCP 契約](../../contracts/mcp.md#部署設定)。
+   若工具已由領域 MCP 提供，將該工具移出 `tool_urls`，改用 Project 的 `mcp` 綁定。先覆核並登錄工具定義摘要，填入相同的 `binding_sha256`。將 Workspace API Key 和領域 MCP token 各自注入指定的環境變數。`function_name` 採 runtime 的格式，以下用 `read_note` 對映到領域 server 的 `notes.read`。參見 [受管工具 MCP 契約](../../contracts/mcp.md#部署設定)。
 
    ```json
    {

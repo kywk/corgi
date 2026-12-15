@@ -10054,7 +10054,9 @@
         "summary": "列出可存取的 Project",
         "operationId": "listProjects",
         "security": [
-          {}
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
           {
@@ -10066,7 +10068,7 @@
         ],
         "responses": {
           "200": {
-            "description": "依授權過濾 Project，選單與唯讀角色取得 Workspace ID、Project ID、名稱及 Slug。",
+            "description": "依授權過濾。選單只含 ID、Workspace ID、名稱及 Slug，唯讀清單另含 status。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -10098,7 +10100,8 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "x-corgi-action": "project.write or settings.read"
       },
       "post": {
         "tags": [
@@ -15752,7 +15755,7 @@
         ],
         "responses": {
           "200": {
-            "description": "含治理欄位的 Key 清單。",
+            "description": "僅有 settings.read 時回傳遮罩摘要，id 僅供此回應辨識列，不可用於管理操作。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -15782,7 +15785,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "x-corgi-action": "key.issue"
+        "x-corgi-action": "key.issue or settings.read"
       },
       "post": {
         "tags": [
@@ -34162,6 +34165,14 @@
           },
           "slug": {
             "$ref": "#/components/schemas/ProjectSlug"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ]
           }
         }
       },
@@ -35032,6 +35043,96 @@
           }
         }
       },
+      "WorkspaceKeySummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "workspaceId",
+          "name",
+          "environment",
+          "status",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt",
+          "revokedAt",
+          "grants"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspaceId": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "non_prod"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "expired",
+              "revoked"
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "lastUsedAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "revokedAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "projectId",
+                "enabled",
+                "actions",
+                "targets"
+              ],
+              "properties": {
+                "projectId": {
+                  "$ref": "#/components/schemas/CanonicalProjectId"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 0
+                },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        }
+      },
       "WorkspaceKeys": {
         "type": "object",
         "additionalProperties": false,
@@ -35043,7 +35144,14 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/WorkspaceKey"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/WorkspaceKey"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkspaceKeySummary"
+                }
+              ]
             }
           },
           "revision": {

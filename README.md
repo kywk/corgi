@@ -31,7 +31,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 
 ## 消費端快速入門
 
-1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Project Key，瀏覽器只連產品後端。
+1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Workspace API Key，瀏覽器只連產品後端。
 2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)，或直接使用官方三語 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)，設計邊界見 [ADR-0007](docs/adr/0007-web-consumer-sdks.md)）。
 3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在共用 `/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
@@ -46,7 +46,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 | `GATEWAY_PUBLIC_BASE_URL` | 發布服務的 HTTPS 基底，例如 `https://gateway.example.invalid/corgi`，不含查詢參數與片段 |
 | `GATEWAY_ARTIFACT_DIR` | 單機用可讀寫成果目錄，與 S3 擇一 |
 | `GATEWAY_ARTIFACT_BUCKET`、`AWS_REGION`、`GATEWAY_ARTIFACT_ENDPOINT` | 多實例共用 S3 bucket 與區域，按需指定相容服務端點，透過 AWS SDK 配置存取權 |
-| `GATEWAY_OAUTH_CONFIG` | [企業 IdP 設定](contracts/agent-consumers.md)，未配置時仍可使用 Project Key |
+| `GATEWAY_OAUTH_CONFIG` | [企業 IdP 設定](contracts/agent-consumers.md)，未配置時仍可使用 Workspace API Key |
 | `GATEWAY_REMOTE_TARGETS`、`GATEWAY_REMOTE_TOKEN_<參照>` | [遠端目的地與直連憑證](docs/guides/agent-publication.md)，憑證與下游分開 |
 | `GATEWAY_CONNECTORS` | [隔離路由與連線環境變數](deploy/outbound-sessions/connector.md) |
 | `GATEWAY_ENCRYPTION_KEY` | 32 bytes 的 base64 編碼，用於加密模型憑證 |
@@ -65,7 +65,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 
 ## 自治宿主
 
-先由 Flyway 建立 schema。以 `gateway.Open` 或 `gateway.OpenWithAdmin` 開啟服務，`gateway.Config` 設定 `PublicBaseURL`、`Artifacts` 及所需的 `OAuth`、`RemoteConfig`、`Connectors`。將部署前綴下的完整請求交給 `app.Handler()`，結束時呼叫 `app.Close()`。[Go 內嵌範例](examples/embedded/README.md) 使用已發布的別名與 Project Key 送件及查詢。
+先由 Flyway 建立 schema。以 `gateway.Open` 或 `gateway.OpenWithAdmin` 開啟服務，`gateway.Config` 設定 `PublicBaseURL`、`Artifacts` 及所需的 `OAuth`、`RemoteConfig`、`Connectors`。將部署前綴下的完整請求交給 `app.Handler()`，結束時呼叫 `app.Close()`。[Go 內嵌範例](examples/embedded/README.md) 使用已發布的別名與 Workspace API Key 送件及查詢。
 
 ## 驗證
 

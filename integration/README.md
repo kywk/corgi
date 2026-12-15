@@ -6,9 +6,9 @@
 
 建立 Project 時送 Slug，將回應的 `prj_` UUID 用於節點核准清單、授權、管理操作與 A2A 網址。需要節點的案例先在同一個測試庫建立 Project，再以正式 ID 啟動執行端 Gateway。兩個 Project 可以發布相同別名。
 
-管理端先讀 `GET /v1/admin/workspaces/{workspace}/api-keys` 的 `items` 和 `revision`。核發時帶入最新版本與逐專案 `grants`，從回應 `{key,token}` 取得一次性明文。輪替、暫停、恢復與撤銷均以 `key.lineageId` 定位，寫入時附上版本。正式環境透過 Workspace 的 `/key-requests` 申請、覆核與領取。Key 生命週期事件以 Workspace 為範圍，成本警示仍區分專案。Key 到期或撤銷會拒絕新請求，已接受的任務可完成。
+管理端先讀 `GET /v1/admin/workspaces/{workspace}/api-keys` 的 `items` 和 `revision`。核發時帶入最新版本與逐專案 `grants`，從回應 `{key,token}` 取得一次性明文。輪替、暫停、恢復與撤銷均以 `key.lineageId` 定位，寫入時附上版本。正式環境透過 Workspace 的 `/key-requests` 申請、覆核後，由原申請人以申請單 ID 呼叫 `/issue`。負責人交接使用譜系的 `/claim`，不發新憑證。Key 生命週期事件以 Workspace 為範圍，成本警示仍區分專案。Key 到期或撤銷會拒絕新請求，已接受的任務可完成。
 
-`./integration/run.sh workbench` 也會執行 `TestWorkbenchAvailability`。同一把 Key 分別以 Slug 與 ID 握手，驗證未授權與跨 Workspace 拒絕。管理端切換 A 的 Agent 兩輪，檢查舊網址送件遭拒、暫停及恢復後的狀態、同專案其他 Agent 與 B 同名目標的實際領件。另驗 Group 獨立開關、成員全停、單一授權移除、整把 Key 撤銷及封存後的隔離。此入口直接使用 HTTP，三語 SDK 的背景同步與本機阻擋需另驗。
+`./integration/run.sh workbench` 也會執行 `TestWorkbenchAvailability`。同一把 Key 分別以 Slug 與 ID 握手，驗證未授權與跨 Workspace 拒絕。管理端切換 A 的 Agent 兩輪，檢查舊網址送件遭拒、暫停及恢復後的狀態、同專案其他 Agent 與 B 同名目標的實際領件。另驗 Group 獨立開關、成員全停、單一授權移除、整把 Key 撤銷及封存後的隔離。此入口直接使用 HTTP。另執行 [`./integration/sdk_availability/run.sh`](sdk_availability/README.md)，以三語 SDK 實測背景同步、舊快取拒絕與本機阻擋。
 
 僅驗證測試端送出的 HTTP 格式及客服輸出 schema，可執行 `env -u GOROOT go test -count=1 -v ./integration -run '^(TestAvailabilityFixture|TestCustomerAssistantBaselineSchema)$'`，無須資料庫。
 
