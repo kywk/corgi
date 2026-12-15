@@ -12,7 +12,6 @@ type KeyRequestInput = Omit<KeyIssue, 'environment'> & { replacesLineageId?: str
 export interface KeyRequest extends Omit<KeyRequestInput, 'expiresAt' | 'replacesLineageId'> {
   id: string;
   workspaceId: string;
-  lineageId?: string;
   environment: 'prod';
   expiresAt: string | null;
   replacesLineageId: string | null;
@@ -59,10 +58,9 @@ export const decideKeyRequest = (request: AdminRequest, item: KeyRequest, decisi
   request<KeyRequest>(`${requestsPath(item.workspaceId)}/${encodeURIComponent(item.id)}/${decision}`,
     json('POST', { revision: item.revision, [decision === 'approve' ? 'note' : 'reason']: reason || undefined }));
 
-export function claimKeyRequest(request: AdminRequest, item: KeyRequest) {
-  if (!item.lineageId) throw new AdminError(409);
+export function issueRequestedKey(request: AdminRequest, item: KeyRequest) {
   return request<{ key: KeyEntry; token: string }>(
-    `/workspaces/${encodeURIComponent(item.workspaceId)}/api-keys/${encodeURIComponent(item.lineageId)}/claim`,
+    `${requestsPath(item.workspaceId)}/${encodeURIComponent(item.id)}/issue`,
     json('POST', { revision: item.revision }));
 }
 
@@ -72,5 +70,5 @@ export function canOpenKeyRequests(session: AdminSession, scope: AdminScope = {}
 }
 
 export function canActOnKeyRequest(session: AdminSession, action: 'key.issue' | 'key.approve', scope: AdminScope) {
-  return managementAction(session, action, { workspace_id: scope.workspace_id });
+  return Boolean(session.actor.id && scope.workspace_id) && managementAction(session, action, { workspace_id: scope.workspace_id });
 }

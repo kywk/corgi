@@ -9,7 +9,7 @@ import { KeyCostAlertDialog } from './key-cost-alerts';
 import { isPendingKeyHandover, KeyHandoverDialog } from './key-handover';
 import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLifecycleFilter } from './key-lifecycle';
 import { KeyRateLimitForm } from './key-rate-limit';
-import { keyRequestsHref, submitKeyRequest } from './key-requests-api';
+import { canActOnKeyRequest, keyRequestsHref, submitKeyRequest } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
 import { managementAction, workbenchAction } from '../workbench/workbench-auth';
 
@@ -73,7 +73,7 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
   const locked = Boolean(!directory.data || directory.error || rotationTarget || suspensionTarget || issued || revokeTarget || alertTarget || issuing || editTarget ||
     limitTarget || handoverTarget || resource.loading || resource.error);
   const masked = !['key.issue', 'key.suspend', 'key.approve', 'key.review'].some(action => managementAction(session, action, scope));
-  const canIssue = managementAction(session, 'key.issue', scope);
+  const canIssue = canActOnKeyRequest(session, 'key.issue', scope);
   const canWriteBudget = managementAction(session, 'budget.write', scope);
   const canReadIdlePolicy = canReadGovernanceSettings(session);
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);

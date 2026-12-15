@@ -98,19 +98,22 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
   const prod = environment === 'prod';
   const visible = new Set(projects.filter(p => matchesProject(p, query)));
   const review = prod && entry && expandsGrants(entry.grants, grants);
+  const requiresDescription = prod && (!entry || Boolean(review));
   const inactive = (!entry || review) && !grants.some(g => projects.some(p => p.id === g.projectId && p.status === 'active'));
   const initialExpiry = entry?.expiresAt ? localDate(entry.expiresAt) : '';
   return <AdminForm title={entry ? '編輯 API Key' : production ? '申請資料' : '核發 API Key'} focusOnMount
     submit={review ? '送出擴權申請' : entry ? '儲存授權與資料' : prod ? '送出申請' : '核發'} disabled={invalid || inactive || conflict}
     onCancel={onCancel} onSave={async data => {
       const name = field(data, 'name').trim();
+      const description = field(data, 'description').trim();
+      if (requiresDescription && !description) return setProblem('請填寫正式環境 Key 的用途說明。');
       const expiry = field(data, 'expiresAt');
       if (!name) return setProblem('請填寫名稱。');
       if (expiry && (Date.parse(expiry) <= Date.now() || (!prod && Date.parse(expiry) > Date.now() + maxDays * millisecondsPerDay))) {
         return setProblem('請確認期限符合環境政策。');
       }
       const href = await onSave({ name, owner: field(data, 'owner'), owningTeam: field(data, 'owningTeam'), environment,
-        description: field(data, 'description').trim() || null, revision,
+        description: description || null, revision,
         expiresAt: expiry === initialExpiry ? entry?.expiresAt ?? undefined : new Date(expiry).toISOString(),
         grants: grants.map(({ projectId, actions, targets }) => ({ projectId, actions, targets, enabled: true, createSubproject: false })) });
       setDirty(false);
@@ -126,7 +129,8 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
         <TextField label="負責人 ID" name="owner" {...identifier} defaultValue={entry?.owner ?? ''} required />
         <TextField label="所屬團隊" name="owningTeam" {...identifier} defaultValue={entry?.owningTeam ?? ''} required />
       </div>
-      <TextAreaField label="用途說明（選填）" name="description" rows={2} maxLength={256} defaultValue={entry?.description ?? ''} />
+      <TextAreaField label={requiresDescription ? '用途說明' : '用途說明（選填）'} required={requiresDescription}
+        name="description" rows={2} maxLength={256} defaultValue={entry?.description ?? ''} />
       <TextField label="Key 到期時間（本地時間）" name="expiresAt" type="datetime-local" defaultValue={initialExpiry}
         required={!!entry} hint={prod ? '正式環境須由第二位管理者核准後領取。擴權須申請新譜系。' : `上限 ${maxDays} 天。留空套用平台預設。`} />
       {lineage && <p>替換譜系 <code>{lineage}</code></p>}

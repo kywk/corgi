@@ -3,7 +3,7 @@ import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '
 import { AdminError, type AdminClient, type AdminScope, type AdminSession } from '../api';
 import { AdminForm, DateTime, field, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, useAdminAction, useAdminRead } from '../components';
-import { canActOnKeyRequest, claimKeyRequest, decideKeyRequest, keyRequestsHref, keyRequestStatuses,
+import { canActOnKeyRequest, issueRequestedKey, decideKeyRequest, keyRequestsHref, keyRequestStatuses,
   readKeyRequests, submitKeyRequest } from './key-requests-api';
 import type { KeyRequest, KeyRequestStatus } from './key-requests-api';
 import { KeyForm } from './grants';
@@ -131,7 +131,7 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
   const [updated, setUpdated] = useState<KeyRequest>();
   const item = updated ?? initial;
   const [decision, setDecision] = useState<'approve' | 'reject'>();
-  const [issued, setIssued] = useState<Awaited<ReturnType<typeof claimKeyRequest>>>();
+  const [issued, setIssued] = useState<Awaited<ReturnType<typeof issueRequestedKey>>>();
   const { busy, error, run } = useAdminAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const approveButton = useRef<HTMLButtonElement>(null);
@@ -142,7 +142,7 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
   const target = { workspace_id: item.workspaceId };
   const allows = (action: 'key.issue' | 'key.approve') => canActOnKeyRequest(session, action, target);
   const canDecide = item.status === 'pending' && !mine && allows('key.approve');
-  const canClaim = !!item.lineageId && !error && item.status === 'approved' && mine && allows('key.issue');
+  const canIssue = !error && item.status === 'approved' && mine && allows('key.issue');
 
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
@@ -205,12 +205,10 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
           }}>
           <TextAreaField name="reason" label={decision === 'approve' ? '審核備註' : '駁回理由'} required={decision === 'reject'} rows={3} />
         </AdminForm> : null}
-        {mine && item.status === 'approved' && !item.lineageId &&
-          <Notice message="申請已核准，但回應缺少領取所需的譜系 ID。請重新載入或聯絡管理者。" retry={reload} />}
-        {canClaim ? <div className="ag-stack">
+        {canIssue ? <div className="ag-stack">
           <p className="ag-hint">領取後，憑證只會顯示一次。</p>
           <div><Button variant="primary" disabled={busy} onClick={() => { void run(async () => {
-            const result = await claimKeyRequest(client.request, item);
+            const result = await issueRequestedKey(client.request, item);
             setIssued(result);
             setUpdated({ ...item, status: 'issued', keyId: result.key.id });
           }); }}>{busy ? '領取中…' : '領取正式環境 Key'}</Button></div>

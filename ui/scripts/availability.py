@@ -1,4 +1,5 @@
 """AT-34. Run against the built management UI and B0 synthetic HTTP snapshots."""
+from argparse import ArgumentParser
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -26,6 +27,7 @@ class Gateway(Contract):
                          for k, p in DATA['projects'].items() if p['workspace'] == 'W']
         self.keys = []
         self.requests_queue = []
+        self.key_revision = 10
         self.actor_id = 'operator'
         self.version = 1
         self.secret = str(uuid4())
@@ -57,26 +59,36 @@ class Gateway(Contract):
             body = req.post_data_json
             self.writes.append((req.method, path, body))
             if path == BASE + '/key-requests':
-                assert body['environment'] == 'prod' and body['revision'] == 11
-                item = dict(body, id='r', workspaceId='W', requestedBy=self.actor_id, status='pending')
+                assert body['environment'] == 'prod' and body['description'] == 'Reports integration'
+                assert body['revision'] == self.key_revision
+                self.key_revision += 1
+                item = dict(body, id='r', workspaceId='W', requestedBy=self.actor_id, status='pending',
+                            revision=self.key_revision, requestExpiresAt=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+                            expiresAt=None, replacesLineageId=None, decidedBy=None, decidedAt=None, reason=None, keyId=None)
                 self.requests_queue.append(item)
                 return route.fulfill(status=201, json=item)
             if path == BASE + '/key-requests/r/approve':
                 item, = self.requests_queue
-                assert self.actor_id != item['requestedBy'] and body['revision'] == 12
-                item.update(status='approved', lineageId='approved', decidedBy=self.actor_id)
+                assert self.actor_id != item['requestedBy'] and body['revision'] == self.key_revision
+                self.key_revision += 1
+                item.update(status='approved', revision=self.key_revision, decidedBy=self.actor_id, decidedAt=WHEN)
                 return route.fulfill(json=item)
-            if path == BASE + '/api-keys/approved/claim':
+            if path == BASE + '/key-requests/r/issue':
                 item, = self.requests_queue
-                assert self.actor_id == item['requestedBy'] and item['status'] == 'approved' and body == {'revision': 13}
-                item.update(status='issued')
-                return route.fulfill(json={'key': {'id': 'claimed'}, 'token': self.secret})
+                assert self.actor_id == item['requestedBy'] and item['status'] == 'approved' and req.method == 'POST'
+                assert body == {'revision': self.key_revision}
+                self.key_revision += 1
+                item.update(status='issued', keyId='issued-key', revision=self.key_revision)
+                key = dict(id=item['keyId'], workspaceId='W', lineageId='issued-line', grants=item['grants'],
+                           environment='prod', name=item['name'], createdAt=WHEN, status='active', revision=self.key_revision)
+                return route.fulfill(status=201, json={'key': key, 'token': self.secret})
             if path == BASE + '/api-keys':
                 assert req.method == 'POST' and body['revision'] == 10
                 assert [g['projectId'] for g in body['grants']] == [A, B, C]
                 key = dict(body, id='test', workspaceId='W', lineageId='line', createdAt=WHEN,
                            expiresAt=(datetime.now(timezone.utc) + timedelta(days=10)).isoformat(), status='active')
                 self.keys.append(key)
+                self.key_revision += 1
                 return route.fulfill(status=201, json={'key': key, 'token': self.secret})
             if path == BASE + '/api-keys/line/rotate':
                 assert body['revision'] == 11
@@ -96,10 +108,9 @@ class Gateway(Contract):
             self.version += 1
             return route.fulfill(json=step['response'])
         if path == BASE + '/api-keys':
-            return route.fulfill(json={'items': self.keys, 'revision': 10 + len(self.keys)})
+            return route.fulfill(json={'items': self.keys, 'revision': self.key_revision})
         if path == BASE + '/key-requests':
-            return route.fulfill(json={'items': self.requests_queue,
-                                       'revision': 13 if self.requests_queue and self.requests_queue[0]['status'] == 'approved' else 12})
+            return route.fulfill(json={'items': self.requests_queue, 'revision': self.key_revision})
         if path == BASE + '/projects':
             return route.fulfill(json={'projects': self.projects})
         for project in self.projects:
@@ -126,7 +137,39 @@ class Gateway(Contract):
         return route.fulfill(status=404, json={'error': {'code': 'not_found'}})
 
 
-def verify(browser, width):
+def verify_requests(page, gateway, button):
+    page.goto(ORIGIN + '#key-requests/new?workspace_id=W')
+    form = page.get_by_role('form', name='申請資料')
+    form.locator('[name=name]').fill('Live')
+    form.locator('[name=owner]').fill('owner')
+    form.locator('[name=owningTeam]').fill('team')
+    form.get_by_label('允許存取 專案A').press('Space')
+    description = form.locator('[name=description]')
+    assert description.evaluate('el => el.required')
+    description.fill('Reports integration')
+    button('送出申請').press('Enter')
+    expect(page.get_by_text('等待另一位管理者審核。')).to_be_visible()
+    expect(button('核准申請')).to_have_count(0)
+    gateway.actor_id = 'approver'
+    page.reload()
+    button('核准申請').press('Enter')
+    button('確認核准').press('Enter')
+    expect(page.get_by_text('待領取', exact=True)).to_be_visible()
+    expect(button('領取正式環境 Key')).to_have_count(0)
+    gateway.actor_id = 'operator'
+    page.reload()
+    with page.expect_response(lambda r: r.url.endswith('/key-requests/r/issue') and r.status == 201):
+        button('領取正式環境 Key').press('Enter')
+    expect(page.get_by_text('issued-key', exact=True)).to_be_visible()
+    expect(page.locator('.admin-token-value')).to_have_text(gateway.secret)
+    page.reload()
+    expect(page.get_by_text('已領取', exact=True)).to_be_visible()
+    expect(page.locator('.admin-token-value')).to_have_count(0)
+    expect(button('領取正式環境 Key')).to_have_count(0)
+    assert sum(path.endswith('/issue') for _, path, _ in gateway.writes) == 1
+
+
+def verify(browser, width, requests_only=False):
     gateway = Gateway()
     page = browser.new_page(viewport={'width': width, 'height': 900})
     page.route(ORIGIN + '**', gateway.handle)
@@ -140,6 +183,13 @@ def verify(browser, width):
 
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
+
+    if requests_only:
+        verify_requests(page, gateway, button)
+        assert not errors, errors
+        print(browser.browser_type.name, browser.version, width, 'production issue OK', flush=True)
+        page.close()
+        return
 
     def overflow():
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
@@ -216,28 +266,7 @@ def verify(browser, width):
     assert gateway.version == 7
     page.goto(ORIGIN + PROJECT.replace(A, B))
     expect(button('停用 Agent x')).to_be_enabled()
-    page.goto(ORIGIN + '#key-requests/new?workspace_id=W')
-    form = page.get_by_role('form', name='申請資料')
-    form.locator('[name=name]').fill('Live')
-    form.locator('[name=owner]').fill('owner')
-    form.locator('[name=owningTeam]').fill('team')
-    form.get_by_label('允許存取 專案A').press('Space')
-    button('送出申請').press('Enter')
-    expect(page.get_by_text('等待另一位管理者審核。')).to_be_visible()
-    expect(button('核准申請')).to_have_count(0)
-    gateway.actor_id = 'approver'
-    page.reload()
-    button('核准申請').press('Enter')
-    button('確認核准').press('Enter')
-    expect(page.get_by_text('待領取', exact=True)).to_be_visible()
-    expect(button('領取正式環境 Key')).to_have_count(0)
-    gateway.actor_id = 'operator'
-    page.reload()
-    button('領取正式環境 Key').press('Enter')
-    expect(page.locator('.admin-token-value')).to_have_text(gateway.secret)
-    page.reload()
-    expect(page.get_by_text('已領取', exact=True)).to_be_visible()
-    expect(page.locator('.admin-token-value')).to_have_count(0)
+    verify_requests(page, gateway, button)
     page.goto(ORIGIN + PROJECT.replace(A, B))
     expect(button('停用 Agent x')).to_be_enabled()
     gateway.role = 'workspace manager'
@@ -269,11 +298,14 @@ def verify(browser, width):
 
 
 if __name__ == '__main__':
+    parser = ArgumentParser()
+    parser.add_argument('--requests-only', action='store_true')
+    args = parser.parse_args()
     with sync_playwright() as engine:
         for browser_type in [engine.chromium, engine.webkit]:
             browser = browser_type.launch()
             try:
                 for width in [1440, 390]:
-                    verify(browser, width)
+                    verify(browser, width, args.requests_only)
             finally:
                 browser.close()
