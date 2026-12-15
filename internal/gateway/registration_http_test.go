@@ -33,3 +33,18 @@ func TestRegistrationHTTPBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistrationActionErrors(t *testing.T) {
+	const p = "/v1/admin/workspaces/w/projects/p/"
+	for _, path := range []string{p + "registrations", p + "registrations/reg_x/decisions", p + "registrations/reg_x/trials/t", p + "resources/r/actions", p + "bindings/b/actions", p + "access-clients/c/export", "/v1/projects/p/messages:send", "/v1/projects/p/messages:stream"} {
+		r := httptest.NewRequest("POST", path, nil)
+		w := httptest.NewRecorder()
+		writeRequestError(w, r, errUnauthenticated)
+		if requestBodyLimit(r) != requestLimit || !strings.Contains(w.Body.String(), `"traceId"`) || w.Code != 401 {
+			t.Errorf("%s: unexpected limit or error %s", path, w.Body)
+		}
+		if (w.Header().Get("WWW-Authenticate") == "Bearer") == strings.HasPrefix(path, p) {
+			t.Errorf("%s: wrong authentication challenge", path)
+		}
+	}
+}

@@ -69,7 +69,16 @@
       "key.review",
       "event.subscription.write",
       "governance.settings.write",
-      "workflow.approve"
+      "workflow.approve",
+      "registration.read",
+      "registration.preview",
+      "registration.test",
+      "instance.read",
+      "registration.decide",
+      "binding.manage",
+      "resource.manage",
+      "binding.export",
+      "resource.export"
     ],
     "ai manager": [
       "provider.read",
@@ -93,7 +102,16 @@
       "key.approve",
       "key.suspend",
       "key.review",
-      "workflow.approve"
+      "workflow.approve",
+      "registration.read",
+      "registration.preview",
+      "registration.test",
+      "instance.read",
+      "registration.decide",
+      "binding.manage",
+      "resource.manage",
+      "binding.export",
+      "resource.export"
     ],
     "workspace manager": [
       "agent.write",
@@ -102,7 +120,11 @@
       "skill.write",
       "release.publish",
       "evaluation.run",
-      "rudy.model.diagnose"
+      "rudy.model.diagnose",
+      "registration.read",
+      "registration.preview",
+      "registration.test",
+      "instance.read"
     ],
     "business manager": [
       "statistics.read",
@@ -622,6 +644,84 @@
       "scope": {},
       "expect": {
         "decision": "forbidden"
+      }
+    },
+    {
+      "id": "cr-admin-registration-decide",
+      "actor_id": "pw01-admin",
+      "action": "registration.decide",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-admin"
+        ]
+      }
+    },
+    {
+      "id": "cr-builder-registration-test",
+      "actor_id": "pw01-builder",
+      "action": "registration.test",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-builder"
+        ]
+      }
+    },
+    {
+      "id": "cr-builder-registration-decide",
+      "actor_id": "pw01-builder",
+      "action": "registration.decide",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "cr-builder-resource-export",
+      "actor_id": "pw01-builder",
+      "action": "resource.export",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "cr-reviewer-registration-read",
+      "actor_id": "pw01-reviewer",
+      "action": "registration.read",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "cr-admin-binding-manage",
+      "actor_id": "pw01-admin",
+      "action": "binding.manage",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "not_found"
       }
     }
   ],

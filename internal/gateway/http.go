@@ -351,7 +351,12 @@ func writeError(w http.ResponseWriter, err *apiError) {
 
 // Registration operations carry the same actionable problem shape even
 // when authentication or buffering fails before the handler runs.
+var adminRegistrationPath = regexp.MustCompile(`^/v1/admin/workspaces/[^/]+/projects/[^/]+/(registrations(/[^/]+(/(preview|test|decisions|trials/[^/]+))?)?|(bindings|resources)/[^/]+/actions|access-clients/[^/]+/(export|instances))$`)
+
 func registrationHTTP(r *http.Request) bool {
+	if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+		return adminRegistrationPath.MatchString(r.URL.Path)
+	}
 	if r.URL.Path == "/v1/handshake" {
 		return r.Method == http.MethodPost
 	}
@@ -364,7 +369,7 @@ func registrationHTTP(r *http.Request) bool {
 		return false
 	}
 	if r.Method == http.MethodPost {
-		return op == "registrations" || op == "retirements" || op == "availability/query"
+		return op == "registrations" || op == "retirements" || op == "availability/query" || op == "messages:send" || op == "messages:stream"
 	}
 	return r.Method == http.MethodGet && (op == "bindings" || strings.HasPrefix(op, "registrations/"))
 }
@@ -374,7 +379,7 @@ func writeRequestError(w http.ResponseWriter, r *http.Request, fault *apiError) 
 		writeError(w, fault)
 		return
 	}
-	if fault.status == http.StatusUnauthorized {
+	if fault.status == http.StatusUnauthorized && !strings.HasPrefix(r.URL.Path, "/v1/admin/") {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
 	trace, err := randomID("trace_")
@@ -402,7 +407,8 @@ const requestLimit = 1 << 20
 const providerResultLimit = 2 << 20
 
 func requestBodyLimit(r *http.Request) int64 {
-	if registrationHTTP(r) && r.Method == http.MethodPost && !strings.HasSuffix(r.URL.Path, "/retirements") {
+	if r.Method == http.MethodPost && registrationHTTP(r) && !strings.HasPrefix(r.URL.Path, "/v1/admin/") &&
+		(r.URL.Path == "/v1/handshake" || strings.HasSuffix(r.URL.Path, "/registrations") || strings.HasSuffix(r.URL.Path, "/availability/query")) {
 		return 4 << 20
 	}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/model-providers/") && strings.HasSuffix(r.URL.Path, "/result") {

@@ -58,16 +58,19 @@ var workbenchRoleActions = map[string][]string{
 		workbenchModelPriceWrite, workbenchStatistics, workbenchCostRead, workbenchSettingsRead, workbenchAuditRead, PermissionAuditExport,
 		rudyDiagnoseModel, PermissionKeyLeakReport, workbenchWorkspaceWrite, workbenchKeyApprove, workbenchKeySuspend, workbenchKeyReview,
 		workbenchEventSubscriptionWrite, workbenchGovernanceSettingsWrite, workbenchWorkflowApprove,
+		"registration.read", "registration.preview", "registration.test", "instance.read", "registration.decide", "binding.manage", "resource.manage", "binding.export", "resource.export",
 	},
 	workbenchAIManager: {workbenchProviderRead, workbenchProviderGrantWrite, rudyDiagnoseModel},
 	workbenchWorkspaceAdmin: {
 		workbenchProjectWrite, workbenchAgentWrite, workbenchGroupWrite, workbenchHarnessWrite, workbenchSkillWrite,
 		workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite, workbenchStatistics, workbenchCostRead, workbenchSettingsRead,
 		rudyDiagnoseModel, workbenchKeyApprove, workbenchKeySuspend, workbenchKeyReview, workbenchWorkflowApprove,
+		"registration.read", "registration.preview", "registration.test", "instance.read", "registration.decide", "binding.manage", "resource.manage", "binding.export", "resource.export",
 	},
-	workbenchWorkspaceManager: {workbenchAgentWrite, workbenchGroupWrite, workbenchHarnessWrite, workbenchSkillWrite, workbenchPublish, workbenchEvaluate, rudyDiagnoseModel},
-	workbenchBusinessManager:  {workbenchStatistics, workbenchCostRead, workbenchSettingsRead, rudyDiagnoseModel},
-	workbenchAudit:            {workbenchAuditRead, workbenchKeyReview},
+	workbenchWorkspaceManager: {workbenchAgentWrite, workbenchGroupWrite, workbenchHarnessWrite, workbenchSkillWrite, workbenchPublish, workbenchEvaluate, rudyDiagnoseModel,
+		"registration.read", "registration.preview", "registration.test", "instance.read"},
+	workbenchBusinessManager: {workbenchStatistics, workbenchCostRead, workbenchSettingsRead, rudyDiagnoseModel},
+	workbenchAudit:           {workbenchAuditRead, workbenchKeyReview},
 }
 
 type workbenchDecision struct {
