@@ -262,7 +262,8 @@ func TestRegistrationLiveSDK(t *testing.T) {
 // The same application may be delivered again after the reviewer has acted.
 // A retry must not reset a rejected candidate or disturb unrelated items.
 func TestRegistrationRejectedRetry(t *testing.T) {
-	h := openHarness(t, governanceTestConfig(t), "")
+	cfg := governanceTestConfig(t)
+	h := openHarness(t, cfg, "")
 	const ws = "retry-review"
 	h.createWorkspace(t, ws)
 	p := h.createProject(t, ws, "accounting", "pool", []string{"model"}, nil)
@@ -283,11 +284,12 @@ func TestRegistrationRejectedRetry(t *testing.T) {
 	first := readJSON[receipt](t, caller.want(t, 201, "POST", path, payload))
 	review := projectPath(ws, p.id) + "/registrations/" + first.RegistrationID
 	// A consumer token alone must never grant management operations.
+	reviewer := reviewSession(t, cfg, ws)
 	unprivileged := h.admin
 	unprivileged.actor = ""
 	unprivileged.token = key.Token
 	unprivileged.want(t, 401, "GET", review, nil)
-	detail := readJSON[receipt](t, h.admin.want(t, 200, "GET", review, nil))
+	detail := readJSON[receipt](t, reviewer.want(t, 200, "GET", review, nil))
 	var target item
 	for _, i := range detail.Items {
 		if i.Name == "invoice-writer" {
@@ -297,12 +299,13 @@ func TestRegistrationRejectedRetry(t *testing.T) {
 	if target.ItemID == "" || target.Status != "pending_review" || target.Revision < 1 {
 		t.Fatalf("missing review item: %+v", target)
 	}
-	change := object{"itemId": target.ItemID, "expectedRevision": target.Revision, "action": "reject", "reason": "outside reporting scope"}
+	reviewer.want(t, 200, "POST", review+"/decisions", object{"operationId": "begin-review", "items": []object{{"itemId": target.ItemID, "expectedRevision": target.Revision, "action": "review", "reason": "inspect request"}}})
+	change := object{"itemId": target.ItemID, "expectedRevision": target.Revision + 1, "action": "reject", "reason": "outside reporting scope"}
 	decision := object{"operationId": "review-1", "items": []object{change}}
-	h.admin.want(t, 200, "POST", review+"/decisions", decision)
-	h.admin.want(t, 200, "POST", review+"/decisions", decision)
+	reviewer.want(t, 200, "POST", review+"/decisions", decision)
+	reviewer.want(t, 200, "POST", review+"/decisions", decision)
 	change["reason"] = "different request"
-	h.admin.want(t, 409, "POST", review+"/decisions", decision)
+	reviewer.want(t, 409, "POST", review+"/decisions", decision)
 	again := readJSON[receipt](t, caller.want(t, 200, "POST", path, payload))
 	if again.RegistrationID != first.RegistrationID || len(again.Items) != 9 {
 		t.Fatalf("retry changed application: %+v", again)
@@ -319,5 +322,121 @@ func TestRegistrationRejectedRetry(t *testing.T) {
 	}
 	if rejected != 1 {
 		t.Error("retry reopened a rejected requirement")
+	}
+}
+
+// AC01 starts with no publication. Only the reviewed dependency closure
+// should appear as a binding, even for an invoke key with a wildcard ceiling.
+func TestRegistrationPartialActivation(t *testing.T) {
+	cfg := governanceTestConfig(t)
+	h := openHarness(t, cfg, "")
+	h.createWorkspace(t, workspace)
+	p := h.createProject(t, workspace, "accounting", "default", []string{modelID}, nil)
+	body := h.admin.keyBody(t, "reader", p)
+	body["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill", "discover", "invoke", "read", "resume"}, "targets": []string{"*"}}}
+	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(workspace), body))
+	caller := h.serviceKey(key.Token)
+	hello, payload := registrationFixture(t)
+	root := "/v1/projects/" + p.id
+	caller.want(t, 200, "POST", "/v1/handshake", hello)
+	first := readJSON[struct{ RegistrationID string }](t, caller.want(t, 201, "POST", root+"/registrations", payload))
+	reviewer := reviewSession(t, cfg, workspace)
+	path := projectPath(workspace, p.id) + "/registrations/" + first.RegistrationID
+	type item struct {
+		ItemID, Name, Status, BindingID string
+		Revision, BindingRevision       int64
+	}
+	type review struct {
+		AccessClient string
+		Items        []item
+	}
+	detail := readJSON[review](t, reviewer.want(t, 200, "GET", path, nil))
+	if len(detail.Items) != 9 || detail.AccessClient == "" {
+		t.Fatal("expected namespace, three requirements and five skills")
+	}
+	h.configureGatewayModel(t, workspace)
+	const agent = "reporting"
+	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
+	h.assignAgent(t, p, agent)
+	h.publish(t, p, agent)
+	var start, preview []object
+	for _, i := range detail.Items {
+		if i.Status != "pending_review" {
+			t.Fatal("publication must not approve requirements")
+		}
+		s := object{"itemId": i.ItemID, "expectedRevision": i.Revision, "reason": "enable invoice reading", "action": "review"}
+		switch i.Name {
+		case "erp":
+			s["action"] = "assign_namespace"
+			s["ownerId"] = "reviewer"
+			s["submitters"] = []string{detail.AccessClient}
+		case "erp.read", "erp.check", "invoice-reader":
+			preview = append(preview, object{"itemId": i.ItemID, "expectedRevision": i.Revision + 1})
+		default:
+			continue
+		}
+		start = append(start, s)
+	}
+	if len(start) != 4 {
+		t.Fatalf("missing dependencies: %+v", detail.Items)
+	}
+	reviewer.want(t, 200, "POST", path+"/decisions", object{"operationId": "begin", "items": start})
+	plans := readJSON[struct {
+		Candidates []struct {
+			ItemID, CandidateID                 string
+			ExpectedRevision, CandidateRevision int64
+			Missing                             []string
+		}
+	}](t, reviewer.want(t, 200, "POST", path+"/preview", object{"items": preview}))
+	var selected []object
+	for _, c := range plans.Candidates {
+		if len(c.Missing) == 0 {
+			selected = append(selected, object{"itemId": c.ItemID, "expectedRevision": c.ExpectedRevision, "candidateId": c.CandidateID, "candidateRevision": c.CandidateRevision})
+		}
+	}
+	if len(selected) != 3 {
+		t.Fatalf("expected one eligible candidate per item: %+v", plans)
+	}
+	var noBindings struct{ Bindings []object }
+	if err := json.Unmarshal(caller.want(t, 200, "GET", root+"/bindings", nil).body, &noBindings); err != nil || noBindings.Bindings == nil || len(noBindings.Bindings) != 0 {
+		t.Fatal("preview must not enable bindings")
+	}
+	proj := readJSON[struct {
+		Policy int64 `json:"policy_version"`
+	}](t, h.admin.want(t, 200, "GET", projectPath(workspace, p.id), nil))
+	trial := readJSON[struct{ TrialID string }](t, reviewer.want(t, 202, "POST", path+"/test", object{"operationId": "test", "items": selected, "policyRevision": proj.Policy}))
+	proof := readJSON[struct{ Status, EvidenceID string }](t, reviewer.want(t, 200, "GET", path+"/trials/"+trial.TrialID, nil))
+	if proof.Status != "passed" || proof.EvidenceID == "" {
+		t.Fatal("isolated composition did not pass")
+	}
+	for _, s := range selected {
+		s["expectedRevision"] = s["expectedRevision"].(int64) + 1
+		s["evidenceId"] = proof.EvidenceID
+		s["action"] = "approve_and_enable"
+		s["reason"] = "verified dependency closure"
+	}
+	reviewer.want(t, 200, "POST", path+"/decisions", object{"operationId": "activate", "items": selected})
+	after := readJSON[review](t, reviewer.want(t, 200, "GET", path, nil))
+	if len(after.Items) != 9 {
+		t.Fatal("lost unreviewed items")
+	}
+	for _, i := range after.Items {
+		want := "pending_review"
+		switch i.Name {
+		case "erp", "erp.read", "erp.check", "invoice-reader":
+			want = "enabled"
+		}
+		if i.Status != want {
+			t.Errorf("%s status %s, want %s", i.Name, i.Status, want)
+		}
+	}
+	result := readJSON[struct{ Projects []struct{ Agents []item } }](t, caller.want(t, 200, "POST", "/v1/handshake", hello))
+	if len(result.Projects) != 1 || len(result.Projects[0].Agents) != 3 {
+		t.Fatalf("missing agent results: %+v", result)
+	}
+	for _, a := range result.Projects[0].Agents {
+		if (a.Name == "invoice-reader") != (a.BindingID != "" && a.BindingRevision > 0) {
+			t.Errorf("unexpected assignment: %+v", a)
+		}
 	}
 }
