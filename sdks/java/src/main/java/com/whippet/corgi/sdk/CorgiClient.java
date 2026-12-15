@@ -22,6 +22,7 @@ public final class CorgiClient implements AutoCloseable {
     final Duration interval, timeout, ttl, initial, maximum;
     final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, daemon("corgi-check"));
     private final ExecutorService events = Executors.newSingleThreadExecutor(daemon("corgi-event"));
+    private final Set<EventStream> streams = new HashSet<>();
     private final Set<Subscription> listeners = new LinkedHashSet<>();
     private final Map<String, ProjectClient> refs = new HashMap<>();
     private final Projects projects = new Projects();
@@ -111,11 +112,11 @@ public final class CorgiClient implements AutoCloseable {
     <T> T get(ProjectClient p, String path, Class<T> type) {
         try {
             var response = transport.sendBytes("GET", URI.create(endpoint + path), headers, null, null, true,
-                    () -> { if (p == null) checkKey(); else p.require(null, false); });
+                    () -> { if (p == null) checkKey(); else p.require(); });
             return transport.readJson(response.body(), type);
         } catch (CorgiApiException e) {
             if (e.getStatusCode() == 401) invalidate("invalid_key");
-            else if (p != null) p.reject(null, e, false);
+            else if (p != null) p.reject(null, e);
             throw e;
         }
     }
@@ -175,6 +176,7 @@ public final class CorgiClient implements AutoCloseable {
     synchronized void invalidate(String reason) {
         if (closed || invalid) return;
         invalid = true;
+        closeStreams();
         distinct().forEach(p -> p.stop(UNAUTHORIZED, reason));
     }
 
@@ -209,10 +211,26 @@ public final class CorgiClient implements AutoCloseable {
         });
     }
 
+    synchronized EventStream track(EventStream stream) {
+        if (closed || invalid) {
+            stream.closeQuietly();
+            checkKey();
+        }
+        streams.add(stream);
+        return stream;
+    }
+
+    synchronized void release(EventStream stream) { streams.remove(stream); }
+
+    private void closeStreams() {
+        List.copyOf(streams).forEach(EventStream::closeQuietly);
+    }
+
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
         listeners.clear();
+        closeStreams();
         distinct().forEach(p -> p.stop(CLOSED, "closed"));
         scheduler.shutdownNow();
         events.shutdownNow();

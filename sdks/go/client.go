@@ -104,6 +104,9 @@ func (c *Client) FromCardURL(cardURL string) (*AgentClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("corgi: invalid card URL: %w", err)
 	}
+	if err := checkExternalAgent(u); err != nil {
+		return nil, err
+	}
 	return &AgentClient{
 		client:  c,
 		cardURL: u.String(),
@@ -115,6 +118,9 @@ func (c *Client) FromHTTPBaseURL(httpBaseURL string) (*AgentClient, error) {
 	u, err := ValidateURL(httpBaseURL, c.allowInsecureHTTP)
 	if err != nil {
 		return nil, fmt.Errorf("corgi: invalid HTTP base URL: %w", err)
+	}
+	if err := checkExternalAgent(u); err != nil {
+		return nil, err
 	}
 	return &AgentClient{
 		client:      c,
@@ -222,6 +228,11 @@ func (c *Client) doBuffered(ctx context.Context, method, rawURL string, body []b
 			return nil, nil, rejection
 		}
 		lastErr = apiErr
+		if co.native != nil {
+			problem := controlError(ctx, apiErr, "ExecutionError")
+			apiErr.Retryable = problem.Retryable
+			apiErr.RetryAfter = max(apiErr.RetryAfter, time.Duration(problem.RetryAfter)*time.Second)
+		}
 		if !retryable || !apiErr.Retryable || attempt == maxAttempts-1 {
 			return nil, nil, apiErr
 		}

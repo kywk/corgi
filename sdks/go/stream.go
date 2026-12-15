@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// EventStream reads Server-Sent Events (SSE) from an A2A 1.0 streaming endpoint
-// (/message:stream or /tasks/{id}:subscribe).
+// EventStream reads native task events or independent A2A events.
 type EventStream struct {
+	native  func([]byte) (*Task, error)
 	body    io.ReadCloser
 	scanner *bufio.Scanner
 	current StreamEvent
@@ -71,6 +71,12 @@ func (s *EventStream) Next() bool {
 }
 
 func (s *EventStream) decodeEvent(payload string) bool {
+	if s.native != nil {
+		task, err := s.native([]byte(payload))
+		s.err = err
+		s.current = StreamEvent{Task: task}
+		return err == nil
+	}
 	trimmed := strings.TrimSpace(payload)
 	if trimmed == "" || trimmed == "[DONE]" {
 		return false

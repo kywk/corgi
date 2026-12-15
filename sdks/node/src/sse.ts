@@ -79,6 +79,10 @@ export async function* parseSseStream(
   response: Response,
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent, void, undefined> {
+  for await (const data of sseData(response, signal)) yield decodeStreamEvent(data);
+}
+
+export async function* sseData(response: Response, signal?: AbortSignal) {
   const body = response.body;
   if (!body) {
     return;
@@ -89,7 +93,7 @@ export async function* parseSseStream(
   let buffer = "";
   let dataLines: string[] = [];
 
-  const flushEvent = (): StreamEvent | undefined => {
+  const flushEvent = (): string | undefined => {
     if (dataLines.length === 0) {
       return undefined;
     }
@@ -98,7 +102,7 @@ export async function* parseSseStream(
     if (payload.trim().length === 0) {
       return undefined;
     }
-    return decodeStreamEvent(payload);
+    return payload;
   };
 
   try {

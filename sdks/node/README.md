@@ -1,6 +1,6 @@
 # Corgi Node.js SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。CR2 已支援離線驗證、握手與註冊。Corgi 模式暫時封鎖業務送件，固定配給執行、Availability 心跳與換版待後續批次整合。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。支援離線驗證、握手、註冊及 CR3 原生固定配給送件。需要支援[原生訊息契約](../../docs/requirements/consumer-registration/interfaces.md)的 Gateway。心跳與 Manifest 重載留待 CR4。
 
 適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm ci` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
 
@@ -94,7 +94,32 @@ export async function shutdown() {
 
 CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可直接 `client.agent(name)`，多專案必須明選。ID 與 Slug 解析為同一專案時共用狀態。Project 的 status().project 保存握手投影，status().receipt 保存補送結果。Agent 的 status() 保留名稱、required、requirementHash、配給版本、registration、item 及原因。未回傳的宣告仍可按名稱取得，預設 unassigned。
 
-本批 Project 可連線不代表 Agent 可以送件。Agent 的 isAvailable() 固定為 false。新件、續行與串流都在本機拒絕，絕不改用發布別名。既有任務的查詢、訂閱、取消與下載仍由 Gateway 驗權。Client、Project 和 Agent 的 waitUntilAvailable、waitUntilReady 接受 `{ timeout, signal? }`，逾時回 false，取消等待回 AbortError，不會中斷連線。必要需求未可用時整體等待不成功。CR2 不會背景刷新審核進度，請重新 plan 取得最新結果。
+## 固定配給送件、串流與續行
+
+使用 Manifest 的邏輯名稱選取 Agent。先設定環境變數 `CORGI_ENDPOINT` 和 `CORGI_API_KEY`，依實際輸入契約調整[送件範例](examples/messages.mjs)。範例使用 verify-only。以下兩個命令各建立一個新任務，請擇一執行。
+
+```sh
+node examples/messages.mjs ./corgi.yaml invoice-reader send
+node examples/messages.mjs ./corgi.yaml invoice-reader stream
+```
+
+Project 連線成功後，SDK 逐項檢查握手的 enabled、available、bindingId、bindingRevision 和 invoke 授權。未指派、待審、撤銷或缺版時不送件，其他有效配給仍可用。申請回條和發布別名都不能授予執行權。Client、Project 的等待只計必要需求，Agent 可以單獨等待。可排隊時 `waitUntilAvailable({ timeout, signal })` 可先成功，`waitUntilReady` 還要求 ready。逾時回 false，取消等待回 AbortError。此版只使用握手快照，審核或配給更新後需重新連線。
+
+```js
+// agent 取自上方 client.project(...).agent(...)，須於 close() 前呼叫。
+if (await agent.waitUntilAvailable({ timeout: 15000 })) {
+  const { task } = await agent.send({ invoice: "範例發票" });
+  if (task.status === "input_required") {
+    const reply = await agent.resumeInput(task.taskId, task.contextId, { currency: "TWD" });
+    console.log(reply.task.status);
+  }
+}
+```
+
+- `send(input, { messageId?, signal? })` 和 `sendMessage({ input, messageId?, contextId?, taskId? }, { signal? })` 呼叫正式 Project ID 下的 `POST messages:send`。輸入為文字或 JSON 物件。SDK 固定握手的名稱和配給版本，已宣告需求另帶 manifestHash。省略 messageId 時產生 UUID。回傳 `SendMessageResponse` 的 task 是原生 `NativeTask`，含 taskId、contextId、字串 status 和選填 output。
+- `streamMessage({ input }, { signal? })` 呼叫 `POST messages:stream`。以 `for await (const event of ...)` 讀取每筆 `StreamEvent` 的 event.task。`sendAndWait` 讀到串流結束，回傳最後一筆 Task，可傳 timeoutMs。兩種訊息方法也接受 `SendMessageRequest` 中單一使用者 text 或 data part，不接受 A2A 專屬設定。
+- 續行需 resume 權限。使用同一 Client、Project 和 Agent，沿用原 taskId、contextId 和配給版本，新補件使用新 messageId。串流續行可直接傳 `{ input, taskId, contextId }`。SDK 在記憶體保留非終態任務的配給，未知任務、跨 Agent 或對話不符回 version_mismatch。重新連線後不會用新配給猜測原任務的版本。
+- 每次送件都由 Gateway 重新驗權。業務請求遇斷線、限流或版本衝突不會自動重送，也不會改走別名。收到 version_mismatch 或 resource_revoked 會停用該配給的本機送件狀態。若要處理結果未知的操作，須保留相同身分、版本、messageId、對話與完整輸入。既有任務查詢、訂閱、取消和下載仍由 Gateway 驗權。
 
 ### 錯誤、重試與關閉
 
@@ -104,7 +129,7 @@ CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可
 
 ## 獨立標準 A2A
 
-對接其他 A2A 1.0 HTTP+JSON 服務可使用獨立 Client。此入口沒有 Corgi 握手、專案目錄或狀態排程。支援 StaticTokenProvider、OAuthClientCredentialsProvider 與單次 token 或 tokenProvider。
+對接其他 A2A 1.0 HTTP+JSON 服務可使用獨立 Client。外部 A2A 的回應和事件型別分別以 `A2ASendMessageResponse`、`A2AStreamEvent` 匯出。此入口沒有 Corgi 握手、專案目錄或狀態排程。支援 StaticTokenProvider、OAuthClientCredentialsProvider 與單次 token 或 tokenProvider。
 
 ```js
 import { A2AClient, StaticTokenProvider } from "@whippet/corgi-sdk";

@@ -198,7 +198,7 @@ test("abort during backoff and close during upload release timers and ignore lat
   assert.equal(count, 1);
 });
 
-test("a precise declaration keeps all four positions and cannot execute a returned alias", async t => {
+test("three approved bindings are available independently of the fourth demand", async t => {
   const { fetch, calls, p } = setup();
   p.permissions.actions = ["invoke"];
   p.missing = [];
@@ -215,9 +215,11 @@ test("a precise declaration keeps all four positions and cannot execute a return
   for (const { name } of agents) {
     const agent = client.agent(name);
     assert.ok(agent.status().requirementHash);
-    assert.equal(agent.isAvailable(), false);
-    await assert.rejects(agent.send("demo"), AgentUnavailableError);
+    assert.equal(agent.isAvailable(), name !== "four");
   }
+  assert.ok(await client.agent("one").waitUntilReady({ timeout: 100 }));
+  assert.equal(await client.waitUntilAvailable({ timeout: 5 }), false);
+  await assert.rejects(client.agent("four").send("demo"), AgentUnavailableError);
   assert.equal(client.agent("four").status().reason, "unassigned");
   assert.equal(client.agent("one").status().bindingRevision, 1);
   assert.equal(calls.length, 1);

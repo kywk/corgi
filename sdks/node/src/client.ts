@@ -1,4 +1,6 @@
 import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
+import { Messages, message, events, type MessageRequest, type MessageInput, type NativeTask, type SendMessageResponse } from "./messages.js";
+export type { NativeTask, NativeMessage, NativeStreamEvent as StreamEvent, SendMessageResponse, MessageRequest, MessageInput } from "./messages.js";
 import { AgentClient } from "./agent-client.js";
 import { StaticTokenProvider } from "./auth.js";
 import { CorgiApiError, parseApiError } from "./errors.js";
@@ -16,9 +18,6 @@ import {
 import type {
   AgentCatalogPage,
   FetchLike,
-  SendMessageRequest,
-  SendAndWaitOptions,
-  ResumeInputOptions,
   ListTasksQuery,
 } from "./types.js";
 
@@ -39,7 +38,7 @@ export type ConnectOptions = Options;
 export type CorgiClient = Corgi;
 type Call = { signal?: AbortSignal };
 export type Wait = { timeout: number; signal?: AbortSignal };
-type Scoped<T> = Omit<T, "token" | "tokenProvider">;
+type SendOptions = Call & { messageId?: string };
 
 export class Corgi {
   static validate(input: ManifestInput): Manifest {
@@ -88,14 +87,14 @@ export class Corgi {
     return { state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects };
   }
 
-  async waitUntilAvailable(opts: Wait) {
+  async #wait(opts: Wait, method: "waitUntilAvailable" | "waitUntilReady") {
     const group = new AbortController();
     const abort = () => group.abort();
     if (opts.signal?.aborted) abort();
     opts.signal?.addEventListener("abort", abort, { once: true });
     try {
       const waits = [...new Set(this.#refs.values())].map(b =>
-        b.handle.waitUntilAvailable({ timeout: opts.timeout, signal: group.signal }));
+        b.handle[method]({ timeout: opts.timeout, signal: group.signal }));
       return (await Promise.all(waits)).every(Boolean);
     } finally {
       abort();
@@ -103,8 +102,10 @@ export class Corgi {
     }
   }
 
+  waitUntilAvailable(opts: Wait) { return this.#wait(opts, "waitUntilAvailable"); }
+
   waitUntilReady(opts: Wait) {
-    return this.waitUntilAvailable(opts);
+    return this.#wait(opts, "waitUntilReady");
   }
 
   project(ref?: string): ProjectClient {
@@ -181,6 +182,14 @@ export class Corgi {
         bind: (binding, hello) => this.#bind(binding, hello),
         get: <T>(path: string, opts: Call | undefined, b: Binding) =>
           this.#get<T>(path, opts, b),
+        post: (b, stream, body, signal) => executeHttpRequest({
+          url: this.#endpoint + b.path + (stream ? "/messages:stream" : "/messages:send"),
+          method: "POST", body, signal, fetch: this.#transport(b),
+          headers: { Authorization: "Bearer " + this.#options.apiKey,
+            "Content-Type": "application/json", Accept: stream ? "text/event-stream" : "application/json" },
+          allowRetry: false, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
+          allowInsecureHttp: !!this.#options.allowInsecureHttp,
+        }),
         agent: (b, alias) => this.#agent(b, alias),
         check: () => this.#checkKey(),
         invalid: error => this.#invalidate(error.code, error),
@@ -249,7 +258,7 @@ export class Corgi {
     return (await res.json()) as T;
   }
 
-  #transport(b?: Binding, alias?: string): FetchLike {
+  #transport(b?: Binding): FetchLike {
     return async (url, init) => {
       if (!this.#checkKey())
         throw new ProjectUnavailableError({
@@ -258,7 +267,8 @@ export class Corgi {
           revision: -1,
         });
       const send = init?.method === "POST" && /\/message:(send|stream)$/.test(String(url));
-      b?.guard(send ? alias : undefined);
+      if (send) throw failure("alias_execution_forbidden", "AuthorizationError");
+      b?.guard();
       const headers = new Headers(init?.headers);
       if (headers.get("authorization") !== "Bearer " + this.#options.apiKey)
         throw new CorgiApiError({
@@ -270,7 +280,7 @@ export class Corgi {
       const res = await (this.#options.fetch ?? globalThis.fetch)(url, init);
       if ([401, 403, 404].includes(res.status)) {
         const err = parseApiError(res.status, await res.text(), res.headers.get("retry-after"));
-        if (res.status === 401) this.#invalidate("invalid_key");
+        if (res.status === 401) this.#invalidate(err.code, err);
         else if (err.code === "project_inaccessible") b?.finish("UNAUTHORIZED", err.code);
         throw err;
       }
@@ -285,7 +295,7 @@ export class Corgi {
       cardUrl: base + "/.well-known/agent-card.json",
       httpBaseUrl: base + "/http",
       tokenProvider: new StaticTokenProvider(this.#options.apiKey),
-      fetch: this.#transport(b, alias),
+      fetch: this.#transport(b),
       retryPolicy: this.#options.retryPolicy,
       allowInsecureHttp: this.#options.allowInsecureHttp,
     });
@@ -301,6 +311,7 @@ interface Host {
   control: Control;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
+  post: (b: Binding, stream: boolean, body: string, signal?: AbortSignal) => Promise<Response>;
   agent: (b: Binding, alias: string) => AgentClient;
   check: () => boolean;
   invalid: (error: CorgiApiError) => void;
@@ -310,6 +321,7 @@ interface Host {
 class Binding {
   id?: string;
   cache: Cache;
+  private readonly messages = new Messages();
   private redirect?: Binding;
   private active?: AbortController;
   private waiters = new Set<() => void>();
@@ -372,6 +384,7 @@ class Binding {
 
   finish(state: "CLOSED" | "UNAUTHORIZED", reason: string, error?: CorgiApiError) {
     this.active?.abort();
+    this.messages.clear();
     this.cache.state = state;
     this.cache.reason = reason;
     this.cache.clear();
@@ -390,21 +403,50 @@ class Binding {
     return this.cache.status(alias);
   }
 
-  guard(alias?: string) {
-    const p = this.status();
-    if (
-      !this.id ||
-      ["CLOSED", "UNAUTHORIZED", "ARCHIVED", "HANDSHAKING"].includes(p.state) ||
-      (alias && p.state !== "AVAILABLE")
-    )
-      throw new ProjectUnavailableError(p);
-    if (alias) {
-      // No Corgi send may fall through to the legacy A2A alias transport.
-      throw new AgentUnavailableError(this.status(alias));
+  guard() {
+    if (!this.host.check() || !this.id ||
+        ["CLOSED", "UNAUTHORIZED", "ARCHIVED", "HANDSHAKING"].includes(this.cache.state))
+      throw new ProjectUnavailableError(this.status());
+  }
+
+  private async submit(name: string, request: MessageRequest, stream: boolean, opts?: Call) {
+    this.guard();
+    const status = this.status(name);
+    if (!status.available || !status.bindingId || !status.bindingRevision)
+      throw new AgentUnavailableError(status);
+    const req = message(request);
+    if (req.taskId !== undefined && !this.cache.project?.permissions.actions.includes("resume"))
+      throw failure("permission_denied", "AuthorizationError");
+    const { bindingId, bindingRevision } = status;
+    const { body, decode } = this.messages.prepare({ name, bindingId, bindingRevision }, req,
+      status.requirementHash ? this.declaration.manifest?.manifestHash : undefined);
+    try {
+      const response = await this.host.post(this, stream, body, opts?.signal);
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        throw failure("invalid_response", "ExecutionError");
+      }
+      return { response, decode };
+    } catch (err) {
+      if (err instanceof CorgiApiError) {
+        if (["project_suspended", "access_client_mismatch"].includes(err.code)) {
+          this.finish("UNAUTHORIZED", err.code, err);
+        } else if (["version_mismatch", "version_conflict", "binding_conflict", "binding_disabled",
+          "binding_revoked", "resource_revoked", "target_disabled", "dependency_unavailable",
+          "permission_denied"].includes(err.code)) {
+          const row = this.cache.project?.agents.find(a => a.name === name);
+          if (row?.bindingId === bindingId && row.bindingRevision === bindingRevision) {
+            row.available = row.ready = false;
+            row.reason = err.code;
+            this.notify();
+          }
+        }
+      }
+      throw err;
     }
   }
 
-  private wait({ timeout, signal }: Wait, alias?: string) {
+  private wait({ timeout, signal }: Wait, alias?: string, ready = false) {
     return new Promise<boolean>((resolve, reject) => {
       if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) throw RangeError("timeout");
       const timer = setTimeout(() => done(false), timeout);
@@ -424,8 +466,10 @@ class Binding {
           done(new ProjectUnavailableError(s));
         else if (s.registration && ["rejected", "revoked", "retired"].includes(s.registration))
           done(new AgentUnavailableError(s));
-        else if (s.state === "AVAILABLE" && !b.declaration.manifest?.agents.some(a => a.required))
-          done(true);
+        else if (s.state === "AVAILABLE") {
+          const required = alias ? [s] : s.agents!.filter(a => a.required);
+          if (required.every(a => ready ? a.ready : a.available)) done(true);
+        }
       };
       if (signal?.aborted) return abort();
       signal?.addEventListener("abort", abort, { once: true });
@@ -439,7 +483,7 @@ class Binding {
       status: () => this.current.status(alias),
       isAvailable: () => this.current.status(alias).state === "AVAILABLE",
       waitUntilAvailable: (opts: Wait) => this.current.wait(opts, alias),
-      waitUntilReady: (opts: Wait) => this.current.wait(opts, alias),
+      waitUntilReady: (opts: Wait) => this.current.wait(opts, alias, true),
     };
   }
 
@@ -470,28 +514,33 @@ class Binding {
   private agent(alias: string) {
     if (typeof alias !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(alias))
       throw TypeError("Invalid agent name");
-    const get = (send = false) => {
-      const b = this.current;
-      b.guard(send ? alias : undefined);
-      return b.host.agent(b, alias);
+    const get = () => this.current.host.agent(this.current, alias);
+    const sendMessage = async (req: MessageRequest, opts?: Call): Promise<SendMessageResponse> => {
+      const { response, decode } = await this.current.submit(alias, req, false, opts);
+      return { task: decode(await response.text()) };
     };
+    const binding = this;
+    async function* streamMessage(req: MessageRequest, opts?: Call) {
+      const { response, decode } = await binding.current.submit(alias, req, true, opts);
+      yield* events(response, decode, opts?.signal);
+    }
     return {
       ...this.observable(alias),
-      send: async (input: string | Record<string, unknown>, opts?: Call) =>
-        get(true).sendMessage({ message: { role: "ROLE_USER", parts: [typeof input === "string" ? { text: input } : { data: input }] } }, opts),
-      sendMessage: async (req: SendMessageRequest, opts?: Call) =>
-        get(true).sendMessage(req, opts),
-      sendAndWait: async (req: SendMessageRequest, opts?: Scoped<SendAndWaitOptions>) =>
-        get(true).sendAndWait(req, opts),
-      resumeInput: async (
-        task: string,
-        context: string,
-        data: Record<string, unknown>,
-        opts?: Scoped<ResumeInputOptions>,
-      ) => get(true).resumeInput(task, context, data, opts),
-      async *streamMessage(req: SendMessageRequest, opts?: Call) {
-        yield* get(true).streamMessage(req, opts);
+      isReady: () => !!this.current.status(alias).ready,
+      send: (input: MessageInput, opts?: SendOptions) =>
+        sendMessage({ input, messageId: opts?.messageId }, opts),
+      sendMessage,
+      streamMessage,
+      sendAndWait: async (req: MessageRequest, opts?: Call & { timeoutMs?: number }) => {
+        const signal = opts?.timeoutMs === undefined ? opts?.signal :
+          AbortSignal.any([AbortSignal.timeout(opts.timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
+        let last: NativeTask | undefined;
+        for await (const event of streamMessage(req, { signal })) last = event.task;
+        if (!last) throw failure("empty_stream", "ExecutionError");
+        return last;
       },
+      resumeInput: (taskId: string, contextId: string, input: MessageInput, opts?: SendOptions) =>
+        sendMessage({ taskId, contextId, input, messageId: opts?.messageId }, opts),
       discoverCard: async (opts?: Call) => {
         if (!this.current.cache.project?.permissions.actions.includes("discover"))
           throw failure("permission_denied", "AuthorizationError");

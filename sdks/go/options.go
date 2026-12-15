@@ -97,6 +97,7 @@ func normalizeRetryPolicy(p *RetryPolicy) RetryPolicy {
 type CallOption func(*callOptions)
 
 type callOptions struct {
+	native          *nativeMessage
 	project         *Project
 	connection      *Connection
 	alias           string

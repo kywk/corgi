@@ -12,17 +12,25 @@ import java.util.Iterator;
 import java.util.NoSuchElementException;
 
 /**
- * Streaming SSE reader for A2A 1.0 {@code message:stream} and {@code tasks/{id}:subscribe}.
+ * Streaming SSE reader for native Corgi tasks and A2A 1.0 {@code message:stream} and {@code tasks/{id}:subscribe}.
  * Parses initial {@link Task}, {@link StreamEvent.TaskArtifactUpdateEvent}, and
  * {@link StreamEvent.TaskStatusUpdateEvent} frames.
  */
 public final class EventStream implements AutoCloseable, Iterable<StreamEvent> {
     private final BufferedReader reader;
     private final ObjectMapper mapper;
-    private boolean closed;
+    private final NativeMessage nativeMessage;
+    private final InputStream input;
+    private volatile boolean closed;
     private boolean iteratorCreated;
 
     public EventStream(InputStream inputStream, ObjectMapper mapper) {
+        this(inputStream, mapper, null);
+    }
+
+    EventStream(InputStream inputStream, ObjectMapper mapper, NativeMessage nativeMessage) {
+        this.nativeMessage = nativeMessage;
+        this.input = inputStream;
         this.reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
         this.mapper = mapper;
     }
@@ -40,7 +48,11 @@ public final class EventStream implements AutoCloseable, Iterable<StreamEvent> {
     public void close() throws IOException {
         if (!closed) {
             closed = true;
-            reader.close();
+            try {
+                input.close();
+            } finally {
+                if (nativeMessage != null) nativeMessage.release(this);
+            }
         }
     }
 
@@ -81,6 +93,10 @@ public final class EventStream implements AutoCloseable, Iterable<StreamEvent> {
             }
             closeQuietly();
             return null;
+        } catch (CorgiApiException e) {
+            closeQuietly();
+            if (nativeMessage != null) nativeMessage.reject(e);
+            throw e;
         } catch (IOException e) {
             closeQuietly();
             throw new CorgiApiException(0, "stream_read_error", "Failed reading SSE stream: " + e.getMessage(), null, true, null, e);
@@ -96,6 +112,7 @@ public final class EventStream implements AutoCloseable, Iterable<StreamEvent> {
         if (root.has("error")) {
             throw CorgiApiException.fromHttpResponse(0, payload, null, mapper);
         }
+        if (nativeMessage != null) return StreamEvent.ofTask(nativeMessage.decode(root), payload);
         if (root.hasNonNull("task")) {
             Task task = mapper.treeToValue(root.get("task"), Task.class);
             return StreamEvent.ofTask(task, payload);
@@ -132,7 +149,7 @@ public final class EventStream implements AutoCloseable, Iterable<StreamEvent> {
         throw new CorgiApiException(0, "unknown_stream_event", "Unrecognized A2A SSE event payload", null, false, payload);
     }
 
-    private void closeQuietly() {
+    void closeQuietly() {
         try {
             close();
         } catch (IOException ignored) {

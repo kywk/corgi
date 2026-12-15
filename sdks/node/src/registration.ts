@@ -111,6 +111,8 @@ export interface RegistrationResult extends PlanResult {
 
 const ajv = new Ajv2020({ strict: false, ownProperties: true });
 (formats as unknown as typeof import("ajv-formats").default)(ajv);
+export const validMessage = ajv.compile({ ...schemas, $ref: "#/components/schemas/Message" });
+export const validTask = ajv.compile<import("./messages.js").NativeTask>({ ...schemas, $ref: "#/components/schemas/Task" });
 const handshake = ajv.compile<PlanResult>({ ...schemas, $ref: "#/components/schemas/HandshakeResult" });
 const registration = ajv.compile<Registration>({ ...schemas, $ref: "#/components/schemas/Registration" });
 

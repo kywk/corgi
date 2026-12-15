@@ -1,0 +1,104 @@
+package com.whippet.corgi.sdk;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.time.Duration;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** One native dispatch. Its binding never follows later handshake updates. */
+final class NativeMessage {
+    record Binding(String name, String id, long revision) {}
+    record Pin(Binding binding, String context) {}
+    private static final Pattern ID = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}");
+    private final ProjectClient project;
+    private final Binding binding;
+    private final Map<String, Object> body = new LinkedHashMap<>();
+    private String taskId, contextId;
+
+    NativeMessage(ProjectClient project, Binding binding, SendMessageRequest request, Manifest manifest) {
+        this.project = project;
+        this.binding = binding;
+        var msg = request.getMessage();
+        if (request.getConfiguration() != null || request.getMetadata() != null || msg.getMetadata() != null
+                || msg.getRole() != null && !Message.ROLE_USER.equals(msg.getRole()) || msg.getParts().size() != 1)
+            throw new IllegalArgumentException("Expected a single native user input");
+        var part = msg.getParts().get(0);
+        if (part == null || (part.getText() == null) == (part.getData() == null) || part.getUrl() != null
+                || part.getRaw() != null || part.getMediaType() != null || part.getFilename() != null || part.getMetadata() != null)
+            throw new IllegalArgumentException("Expected text or object input");
+        body.put("name", binding.name());
+        body.put("bindingId", binding.id());
+        body.put("bindingRevision", binding.revision());
+        body.put("input", part.getText() != null ? part.getText() : part.getData());
+        body.put("messageId", msg.getMessageId() == null ? UUID.randomUUID().toString() : checked(msg.getMessageId()));
+        taskId = msg.getTaskId();
+        contextId = msg.getContextId();
+        if (taskId != null) body.put("taskId", checked(taskId));
+        if (contextId != null) body.put("contextId", checked(contextId));
+        if (manifest != null) body.put("manifestHash", manifest.manifestHash());
+    }
+
+    private static String checked(String id) {
+        if (!ID.matcher(id).matches()) throw new IllegalArgumentException("Invalid native message identifier");
+        return id;
+    }
+
+    private URI uri(String action) {
+        return URI.create(project.client.endpoint + project.path() + "/messages:" + action);
+    }
+
+    SendMessageResponse send(Duration timeout) {
+        var client = project.client;
+        try {
+            var response = client.transport.sendBytes("POST", uri("send"), client.headers,
+                    client.transport.writeJson(body), timeout == null ? client.timeout : timeout, false);
+            var result = new SendMessageResponse();
+            result.setTask(decode(client.transport.readJson(response.body(), JsonNode.class)));
+            return result;
+        } catch (CorgiApiException e) {
+            project.reject(binding, e);
+            throw e;
+        }
+    }
+
+    EventStream stream(Duration timeout) {
+        var client = project.client;
+        var headers = new LinkedHashMap<>(client.headers);
+        headers.put("Accept", AgentClient.MEDIA_TYPE_SSE);
+        try {
+            var response = client.transport.sendStream("POST", uri("stream"), headers,
+                    client.transport.writeJson(body), timeout == null ? client.timeout : timeout);
+            return client.track(new EventStream(response.body(), client.transport.objectMapper(), this));
+        } catch (CorgiApiException e) {
+            project.reject(binding, e);
+            throw e;
+        }
+    }
+
+    Task decode(JsonNode node) {
+        String id = node.path("taskId").asText("");
+        String context = node.path("contextId").asText("");
+        var status = node.path("status");
+        var output = node.get("output");
+        if (!node.path("taskId").isTextual() || !ID.matcher(id).matches()
+                || !node.path("contextId").isTextual() || !ID.matcher(context).matches()
+                || !status.isTextual() || status.asText().isEmpty()
+                || output != null && !output.isTextual() && !output.isObject()
+                || taskId != null && !taskId.equals(id) || contextId != null && !contextId.equals(context))
+            throw new CorgiApiException(0, "invalid_response", "Invalid native task", null, false, null);
+        project.remember(id, new Pin(binding, context));
+        taskId = id;
+        contextId = context;
+        var task = new Task();
+        task.setId(id);
+        task.setContextId(context);
+        task.setStatus(new TaskStatus(status.textValue(), null, null));
+        task.setOutput(output);
+        return task;
+    }
+
+    void release(EventStream stream) { project.client.release(stream); }
+
+    void reject(CorgiApiException error) { project.reject(binding, error); }
+}

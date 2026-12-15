@@ -277,6 +277,7 @@ func (c *Connection) compare(ctx context.Context, d declaration) (PlanResult, er
 	return h, nil
 }
 
+var agentName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var clientIDPattern = regexp.MustCompile(`^ac_[a-zA-Z0-9_-]{1,125}$`)
 
 func (c *Connection) acceptIdentity(h PlanResult) error {
@@ -311,7 +312,7 @@ func (d declaration) normalize(p *ProjectResult) error {
 	}
 	byName := make(map[string]AgentStatus)
 	for _, a := range p.Agents {
-		if !validSegment(a.Name) || a.BindingID != "" && (!bindingIDPattern.MatchString(a.BindingID) || a.BindingRevision < 1) ||
+		if !agentName.MatchString(a.Name) || a.BindingID != "" && (!bindingIDPattern.MatchString(a.BindingID) || a.BindingRevision < 1 || a.BindingRevision > 9007199254740991) ||
 			a.BindingID == "" && (a.BindingRevision != 0 || a.Enabled) || a.Available && !a.Enabled {
 			return invalidHandshake()
 		}
