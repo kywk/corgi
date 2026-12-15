@@ -17,7 +17,11 @@ const entry: KeyEntry = {
 };
 
 test('AT-34 grant summaries retain all IDs, suspension and filtered selections', () => {
-  const html = renderToStaticMarkup(<GrantSummary entry={{ ...entry, status: 'suspended' }} projects={projects} />);
+  const html = renderToStaticMarkup(<GrantSummary masked={false} entry={{ ...entry, status: 'suspended' }} projects={projects} />);
+  const masked = renderToStaticMarkup(<GrantSummary masked entry={entry} projects={projects} />);
+  assert.match(masked, /操作與發布目標已遮罩/);
+  assert.doesNotMatch(masked, /invoke| · x</);
+  assert.match(html, /invoke · x/);
   assert.match(html, /目前無法存取/);
   assert.match(html, /A、B，另 1 個/);
   for (const p of projects) {

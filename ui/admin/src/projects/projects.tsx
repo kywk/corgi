@@ -68,8 +68,11 @@ export function ProjectsPage({ client, session, scope }: {
   const matches = directory.filter(ws => [ws.id, ws.name, ...ws.projectIds].some(value => value.toLowerCase().includes(term)));
   const visible = projects.filter(project =>
     matchesProject(project, term));
-  const enabled = projects.filter(project => project.status === 'active' && project.policy.max_concurrency > 0).length;
-  const totalUsed = projects.reduce((sum, project) => sum + project.model_requests_used, 0);
+  // The read-only directory omits policy and usage fields.
+  const metrics = canWriteProject ? {
+    enabled: projects.filter(project => project.status === 'active' && project.policy.max_concurrency > 0).length,
+    used: projects.reduce((sum, project) => sum + project.model_requests_used, 0),
+  } : null;
 
   return <>
     <PageHeader title={workspaceId ? `Projects · ${workspaceId}` : 'Projects 與 Workspaces'}
@@ -129,21 +132,27 @@ export function ProjectsPage({ client, session, scope }: {
       {projectsRead.data ? <>
         {projects.length ? <dl className="project-summary" aria-label="Project 總覽">
           <div><dt>Project 總數</dt><dd>{number.format(projects.length)}</dd></div>
-          <div><dt>已開放派工</dt><dd>{number.format(enabled)}</dd></div>
-          <div><dt>已使用模型請求</dt><dd>{number.format(totalUsed)} <small>次</small></dd></div>
+          {metrics && <>
+            <div><dt>已開放派工</dt><dd>{number.format(metrics.enabled)}</dd></div>
+            <div><dt>已使用模型請求</dt><dd>{number.format(metrics.used)} <small>次</small></dd></div>
+          </>}
         </dl> : null}
         <Panel title="Project 清單" flush actions={<Button compact disabled={projectsRead.loading} onClick={projectsRead.reload}>重新整理</Button>}>
           {projects.length ? <>
             <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
               matches={visible.length} total={projects.length} />
             {visible.length ? <DataTable caption="Project 清單" className="project-table">
-              <thead><tr><th scope="col">Project</th><th scope="col">狀態</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
+              <thead><tr><th scope="col">Project</th><th scope="col">狀態</th>{metrics && <>
+                <th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th>
+              </>}</tr></thead>
               <tbody>{visible.map(project => <tr key={project.id}>
                 <td><ProjectListLink {...project} href={projectHref({ workspace_id: workspaceId, project_id: project.id })} />{project.slug && <span className="admin-subline">{project.slug}</span>}</td>
                 <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
-                <td data-label="政策版本">v{project.policy_version}</td>
-                <td data-label="派工上限">{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
-                <td data-label="模型請求"><ProjectQuota project={project} /></td>
+                {metrics && <>
+                  <td data-label="政策版本">v{project.policy_version}</td>
+                  <td data-label="派工上限">{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
+                  <td data-label="模型請求"><ProjectQuota project={project} /></td>
+                </>}
               </tr>)}</tbody>
             </DataTable> : <EmptyState title="找不到符合的 Project" text="請試試其他名稱或 ID。" heading="h3"
               action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}
@@ -219,7 +228,7 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
     {canKeys && <div><a className="button" href={scopedHref('api-keys', scope)}>專案的 API Key</a></div>}
     {canReadProject ? <ReadFeedback resource={resource} label="Project" /> : null}
     {project?.status || (publisher && !canReadProject) ? <ProjectStatusPanel key={projectId}
-      project={project ?? { id: projectId, workspace_id: workspaceId, name: projectId }} status={project?.status} client={client} editable={canWriteProject} publish={publisher}
+      project={project ?? { id: projectId, workspace_id: workspaceId, name: projectId }} status={project?.status} client={client} editable={canWriteProject} publish={publisher} reloading={resource.loading}
       onSaved={resource.replace} onReload={resource.reload} /> : null}
     {tabs.length && active !== undefined ? <>
       <SectionNav label="Project 功能分頁" items={tabs.map(([tab, label, icon]) => ({
