@@ -61,7 +61,9 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 
 ## EG13 隔離網段驗收（AT-19）
 
-先依 [Connector 部署](../../deploy/outbound-sessions/connector.md) 完成宿主接線。節點驗收的 Go 與 Python 送件端都以 Project Key 的服務身分呼叫發布別名，測試資料需包含正式發布契約、別名與該消費端的動作授權。宿主需掛載 A2A HTTP+JSON 入口。
+先依 [Connector 部署](../../deploy/outbound-sessions/connector.md) 完成宿主接線。節點驗收的 Go 與 Python 送件端都透過 Workspace 的 `/api-keys` 核發服務憑證，送出最新 `revision` 與限制動作及別名的專案授權。送件和取消使用 `/v1/projects/{project}/agents/{alias}/http`。
+
+`provider.sh` 與 `netfault.sh` 先啟動準備用 Gateway，以 Slug 建立專案並取得正式 ID。關閉準備程序後，兩個測試實例及重啟程序共用同一份節點核准清單。其餘案例由 osctl 在建立測試資料時取得 ID。
 
 ```sh
 go test ./internal/connector/session -run '^TestConnectorProtocols$'

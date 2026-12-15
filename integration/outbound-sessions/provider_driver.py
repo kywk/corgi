@@ -201,7 +201,8 @@ class Scope:
     def __init__(self, name, gateway, which_python):
         self.name, self.gateway, self.python = name, gateway, PYTHONS[which_python]
         self.upstream = Upstream()
-        self.project, self.team, self.agent, self.node = name + "-proj", name + "-team", name + "-agent", name + "-node"
+        self.team, self.agent, self.node = name + "-team", name + "-agent", name + "-node"
+        self.project = json.loads(ENV["OS_PROJECT_IDS"])[self.team]
         self.model = "summary-v1"
         self.token = None
         self.checks, self.evidence = [], {}
@@ -242,13 +243,8 @@ class Scope:
         return sorted(m["model_id"] for m in listing.get("models", []) if m.get("present"))
 
     def build_fixture(self):
-        policy = {"capabilities": ["work"], "resource_pools": ["default"],
-                  "max_concurrency": 1, "model_ids": [self.model], "model_request_budget": 1000}
         workspace = "/admin/workspaces/" + self.team
         project = workspace + "/projects/" + self.project
-        admin("POST", "/admin/workspaces", {"id": self.team, "name": self.team}, 201)
-        admin("POST", workspace + "/projects", {"id": self.project, "name": self.project,
-                                                 "policy": policy, "limits": policy}, 201)
         admin("PUT", workspace + "/provider-grants/" + self.name, {"enabled": True}, 200)
         admin("POST", "/admin/company-agents", {"id": self.agent, "name": self.agent, "enabled": True,
                                                 "capability": "work", "model_route": "gateway",
@@ -273,10 +269,11 @@ class Scope:
         admin("POST", draft_path + "/preflight", expected, 200)
         admin("POST", draft_path + "/approve", expected, 200, reviewer=True)
         admin("POST", draft_path + "/publish", expected, 200)
-        _, key = admin("POST", project + "/keys", {"name": "fixture", "environment": "non_prod",
-                       "owner_actor_id": "fixture-author", "owning_team": "qa"}, 201)
-        admin("PUT", project + "/consumers/" + key["key"]["lineage_id"],
-              {"enabled": True, "actions": ["discover", "invoke", "read"], "targets": [self.agent]}, 200)
+        _, keys = admin("GET", workspace + "/api-keys", expect=200)
+        _, key = admin("POST", workspace + "/api-keys", {
+            "name": "fixture", "environment": "non_prod", "owner": "fixture-author", "owningTeam": "qa",
+            "revision": keys["revision"], "grants": [{"projectId": self.project, "enabled": True,
+                "actions": ["discover", "invoke", "read"], "targets": [self.agent]}]}, 201)
         _, node = admin("POST", "/admin/nodes", {"id": self.node, "name": self.node, "kind": "worker", "mode": "managed",
                                                  "pool_id": "default", "capacity": 1, "projects": [
                                                      {"workspace_id": self.team, "project_id": self.project}]}, 201)
@@ -294,7 +291,7 @@ class Scope:
         if status != 200:
             raise RuntimeError("open session 回 %s %s" % (status, code_of(opened)))
         self.node_session = opened["session_id"]
-        status_task, task = request("POST", GW[1] + "/agents/" + self.agent + "/http/message:send", key["token"],
+        status_task, task = request("POST", GW[1] + "/v1/projects/" + self.project + "/agents/" + self.agent + "/http/message:send", key["token"],
                                     {"message": {"messageId": "k-" + self.name, "role": "ROLE_USER",
                                                  "parts": [{"data": {"x": "synthetic-task", "y": 1}}]},
                                      "configuration": {"returnImmediately": True}},

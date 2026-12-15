@@ -13,9 +13,9 @@ import (
 )
 
 // scan（SA13）：掃描隔離 schema 的所有資料表欄位與指定檔案，確認沒有 token 與合成推論正文。
-// 比對規則：token 樣式（gw_node_／gw_project_／gw_session_／gw_provider_ 前綴）與 -literals 檔案內的已知字串。
+// 比對規則：token 樣式（gw_node_／corgi_test_／corgi_live_／gw_session_／gw_provider_ 前綴）與 -literals 檔案內的已知字串。
 // -literals 檔每行 `標籤<TAB>字串`，權限須為 0600；輸出只含標籤、位置與命中數，不輸出字串本身。
-const tokenPattern = `gw_(node|project|session|provider)_[A-Za-z0-9_-]{8,}`
+const tokenPattern = `(gw_(node|session|provider)|corgi_(test|live))_[A-Za-z0-9_-]{8,}`
 
 type needle struct {
 	label string
