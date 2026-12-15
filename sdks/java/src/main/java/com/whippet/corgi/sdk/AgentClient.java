@@ -20,6 +20,8 @@ public final class AgentClient {
 
     private static final byte[] EMPTY_JSON_OBJECT = "{}".getBytes(StandardCharsets.UTF_8);
 
+    private final ProjectClient project;
+    private final String alias;
     private final URI cardUri;
     private volatile URI httpBaseUri;
     private final TokenProvider tokenProvider;
@@ -37,6 +39,8 @@ public final class AgentClient {
         if (cardUri == null && httpBaseUri == null) {
             throw new IllegalArgumentException("Either cardUri or httpBaseUri must be provided");
         }
+        this.project = null;
+        this.alias = null;
         this.cardUri = cardUri;
         this.httpBaseUri = httpBaseUri;
         this.tokenProvider = tokenProvider;
@@ -45,12 +49,40 @@ public final class AgentClient {
         this.sleeper = sleeper != null ? sleeper : d -> Thread.sleep(d.toMillis());
     }
 
+    AgentClient(ProjectClient project, String alias) {
+        this.project = project;
+        this.alias = alias;
+        this.transport = project.client.transport;
+        this.tokenProvider = project.client.token;
+        this.pollInterval = Duration.ofMillis(500);
+        this.sleeper = d -> Thread.sleep(d.toMillis());
+        this.cardUri = null;
+    }
+
+    private String agentBase() {
+        return project.client.endpoint + project.path() + "/agents/" + UrlGuard.encodePathSegment(alias);
+    }
+
+    public Availability status() {
+        if (project == null) throw new IllegalStateException("Availability requires a Corgi project");
+        return project.status(alias);
+    }
+
+    public boolean isAvailable() { return status().available(); }
+
+    public boolean waitUntilReady(Duration timeout) throws InterruptedException {
+        if (project == null) throw new IllegalStateException("Availability requires a Corgi project");
+        return project.waitUntilReady(alias, timeout);
+    }
+
+    public SendMessageResponse send(String text) { return sendMessage(SendMessageRequest.ofText(text)); }
+
     public URI getCardUri() {
-        return cardUri;
+        return project == null ? cardUri : URI.create(agentBase() + "/.well-known/agent-card.json");
     }
 
     public URI getHttpBaseUri() {
-        return httpBaseUri;
+        return project == null ? httpBaseUri : URI.create(agentBase() + "/http");
     }
 
     public AgentCard discoverCard() {
@@ -62,6 +94,7 @@ public final class AgentClient {
      * and enforces HTTPS + same-origin for the A2A 1.0 HTTP+JSON interface URL.
      */
     public AgentCard discoverCard(RequestOptions opts) {
+        URI cardUri = getCardUri();
         if (cardUri == null) {
             throw new IllegalStateException("Cannot discover Agent Card: this AgentClient was created without a cardUrl");
         }
@@ -70,7 +103,7 @@ public final class AgentClient {
         headers.put("Accept", "application/json");
         applyBearerAuth(headers, effectiveOpts);
 
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "GET",
                 cardUri,
                 headers,
@@ -80,6 +113,8 @@ public final class AgentClient {
 
         AgentCard card = transport.readJson(response.body(), AgentCard.class);
         URI discoveredHttpBase = extractAndValidateHttpInterface(card, cardUri);
+        if (project != null && !getHttpBaseUri().equals(discoveredHttpBase))
+            throw new SecurityException("Agent Card changed project or alias");
         this.httpBaseUri = discoveredHttpBase;
         return card;
     }
@@ -103,7 +138,7 @@ public final class AgentClient {
 
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, true);
         URI target = appendPath(base, "/message:send");
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "POST",
                 target,
                 headers,
@@ -160,7 +195,7 @@ public final class AgentClient {
 
         Map<String, String> headers = a2aStreamHeaders(effectiveOpts);
         URI target = appendPath(base, "/message:stream");
-        HttpResponse<InputStream> response = transport.sendStream(
+        HttpResponse<InputStream> response = sendStream(
                 "POST",
                 target,
                 headers,
@@ -179,7 +214,7 @@ public final class AgentClient {
         URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId));
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, false);
 
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "GET",
                 target,
                 headers,
@@ -218,7 +253,7 @@ public final class AgentClient {
         URI target = appendPath(base, path.toString());
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, false);
 
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "GET",
                 target,
                 headers,
@@ -273,7 +308,7 @@ public final class AgentClient {
         URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId) + ":cancel");
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, true);
 
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "POST",
                 target,
                 headers,
@@ -293,7 +328,7 @@ public final class AgentClient {
         URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId) + ":subscribe");
         Map<String, String> headers = a2aStreamHeaders(effectiveOpts);
 
-        HttpResponse<InputStream> response = transport.sendStream(
+        HttpResponse<InputStream> response = sendStream(
                 "POST",
                 target,
                 headers,
@@ -312,14 +347,16 @@ public final class AgentClient {
      */
     public ArtifactDownload downloadArtifact(String downloadUrl, RequestOptions opts) {
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
-        URI trustedOrigin = httpBaseUri != null ? httpBaseUri : cardUri;
+        URI trustedOrigin = getHttpBaseUri() != null ? getHttpBaseUri() : cardUri;
         URI target = UrlGuard.parseAndValidate(downloadUrl, transport.isAllowInsecureHttp());
         UrlGuard.validateSameOrigin(trustedOrigin, target, transport.isAllowInsecureHttp());
+        if (project != null && !target.getRawPath().equals(URI.create(agentBase()).getRawPath() + "/artifacts/download"))
+            throw new SecurityException("Artifact URL outside bound agent");
 
         Map<String, String> headers = new LinkedHashMap<>();
         applyBearerAuth(headers, effectiveOpts);
 
-        HttpResponse<byte[]> response = transport.sendBytes(
+        HttpResponse<byte[]> response = sendBytes(
                 "GET",
                 target,
                 headers,
@@ -332,8 +369,33 @@ public final class AgentClient {
         return new ArtifactDownload(response.body(), contentType, contentDisposition);
     }
 
+    private HttpResponse<byte[]> sendBytes(String method, URI uri, Map<String, String> headers,
+                                           byte[] body, Duration timeout, boolean retry) {
+        boolean newWork = uri.getPath().endsWith("/message:send");
+        try {
+            return transport.sendBytes(method, uri, headers, body, timeout, retry, () -> {
+                if (project != null) project.require(alias, newWork);
+            });
+        } catch (CorgiApiException e) {
+            if (project != null) project.reject(alias, e, newWork);
+            throw e;
+        }
+    }
+
+    private HttpResponse<InputStream> sendStream(String method, URI uri, Map<String, String> headers,
+                                                 byte[] body, Duration timeout) {
+        boolean newWork = uri.getPath().endsWith("/message:stream");
+        if (project != null) project.require(alias, newWork);
+        try {
+            return transport.sendStream(method, uri, headers, body, timeout);
+        } catch (CorgiApiException e) {
+            if (project != null) project.reject(alias, e, newWork);
+            throw e;
+        }
+    }
+
     private URI resolveHttpBaseUri(RequestOptions opts) {
-        URI base = this.httpBaseUri;
+        URI base = getHttpBaseUri();
         if (base != null) {
             return base;
         }
@@ -399,6 +461,8 @@ public final class AgentClient {
     }
 
     private void applyBearerAuth(Map<String, String> headers, RequestOptions opts) {
+        if (project != null && (opts.getToken() != null || opts.getTokenProvider() != null))
+            throw new IllegalArgumentException("Cannot override a project credential");
         String token = opts.resolveToken(tokenProvider);
         if (token != null && !token.isBlank()) {
             headers.put("Authorization", "Bearer " + token);

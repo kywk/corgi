@@ -1,173 +1,195 @@
 package com.whippet.corgi.sdk;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
-/**
- * Entry point for Corgi Web backend consumers (execution plane).
- * Supports catalog discovery ({@code GET /v1/agents}), alias binding ({@link #agent(String)}),
- * and portable A2A 1.0 bindings ({@link #fromCardUrl(String)}, {@link #fromHttpBaseUrl(String)}).
- */
-public final class CorgiClient {
-    private static final Duration DEFAULT_POLL_INTERVAL = Duration.ofMillis(500);
+import static com.whippet.corgi.sdk.Availability.State.*;
 
-    private final URI baseUri;
-    private final TokenProvider tokenProvider;
-    private final HttpTransport transport;
-    private final Duration pollInterval;
-    private final HttpTransport.Sleeper sleeper;
+/** Owns one immutable credential. State transitions use this monitor, never held over HTTP or callbacks. */
+public final class CorgiClient implements AutoCloseable {
+    final String endpoint;
+    final StaticTokenProvider token;
+    final HttpTransport transport;
+    final Map<String, String> headers;
+    final Clock clock;
+    final LongSupplier ticker;
+    final Duration interval, timeout, ttl, initial, maximum;
+    final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, daemon("corgi-check"));
+    private final ExecutorService events = Executors.newSingleThreadExecutor(daemon("corgi-event"));
+    private final Set<Subscription> listeners = new LinkedHashSet<>();
+    private final Map<String, ProjectClient> refs = new HashMap<>();
+    private final Projects projects = new Projects();
+    private String workspace;
+    private Instant expiresAt;
+    private boolean invalid;
+    private volatile boolean closed;
 
-    private CorgiClient(Builder builder) {
-        this.baseUri = builder.baseUrl != null && !builder.baseUrl.isBlank()
-                ? URI.create(UrlGuard.stripTrailingSlashes(
-                        UrlGuard.parseAndValidate(builder.baseUrl, builder.allowInsecureHttp).toString()))
-                : null;
-        this.tokenProvider = builder.tokenProvider;
-        this.sleeper = builder.sleeper != null ? builder.sleeper : d -> Thread.sleep(d.toMillis());
-        this.transport = new HttpTransport(
-                builder.httpClient,
-                builder.retryPolicy,
-                builder.allowInsecureHttp,
-                this.sleeper);
-        this.pollInterval = builder.pollInterval != null ? builder.pollInterval : DEFAULT_POLL_INTERVAL;
+    private static ThreadFactory daemon(String name) {
+        return task -> {
+            Thread thread = new Thread(task, name);
+            thread.setDaemon(true);
+            return thread;
+        };
     }
 
-    public static Builder builder() {
-        return new Builder();
+    CorgiClient(Corgi.Options options) {
+        URI uri = UrlGuard.parseAndValidate(options.endpoint, options.insecure);
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getPort() > 65535)
+            throw new IllegalArgumentException("Invalid endpoint");
+        endpoint = UrlGuard.stripTrailingSlashes(uri.toString());
+        token = new StaticTokenProvider(options.apiKey);
+        headers = Map.of("Authorization", "Bearer " + options.apiKey, "Accept", "application/json",
+                "Content-Type", "application/json");
+        transport = new HttpTransport(null, options.retry, options.insecure);
+        clock = options.clock;
+        ticker = options.ticker;
+        interval = options.interval;
+        timeout = options.timeout;
+        ttl = options.ttl;
+        initial = options.initial;
+        maximum = options.maximum;
+        scheduler.setRemoveOnCancelPolicy(true);
+        synchronized (this) {
+            new LinkedHashSet<>(options.projects).forEach(projects::open);
+        }
     }
 
-    public AgentListPage listAgents() {
-        return listAgents(null, RequestOptions.defaults());
-    }
+    public Projects projects() { return projects; }
 
-    public AgentListPage listAgents(String cursor) {
-        return listAgents(cursor, RequestOptions.defaults());
-    }
+    public final class Projects {
+        private Projects() {}
 
-    /**
-     * Lists authorized published agents via {@code GET /v1/agents?cursor=...}.
-     */
-    public AgentListPage listAgents(String cursor, RequestOptions opts) {
-        if (baseUri == null) {
-            throw new IllegalStateException("baseUrl must be configured to call listAgents");
-        }
-        RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
-        String path = "/v1/agents";
-        if (cursor != null && !cursor.isEmpty()) {
-            path = path + "?cursor=" + UrlGuard.encodeQueryParam(cursor);
-        }
-        URI target = URI.create(baseUri.toString() + path);
-
-        Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("Accept", "application/json");
-        String token = effectiveOpts.resolveToken(tokenProvider);
-        if (token != null && !token.isBlank()) {
-            headers.put("Authorization", "Bearer " + token);
-        }
-
-        HttpResponse<byte[]> response = transport.sendBytes(
-                "GET",
-                target,
-                headers,
-                null,
-                effectiveOpts.getTimeout(),
-                true);
-        return transport.readJson(response.body(), AgentListPage.class);
-    }
-
-    /**
-     * Returns an {@link AgentClient} bound to {@code <baseUrl>/agents/<alias>}.
-     */
-    public AgentClient agent(String alias) {
-        if (baseUri == null) {
-            throw new IllegalStateException("baseUrl must be configured to bind an agent by alias");
-        }
-        String encodedAlias = UrlGuard.encodePathSegment(alias);
-        String agentBase = baseUri.toString() + "/agents/" + encodedAlias;
-        URI cardUri = URI.create(agentBase + "/.well-known/agent-card.json");
-        URI httpBaseUri = URI.create(agentBase + "/http");
-        return new AgentClient(cardUri, httpBaseUri, tokenProvider, transport, pollInterval, sleeper);
-    }
-
-    /**
-     * Returns a portable {@link AgentClient} bound directly to an A2A 1.0 Agent Card URL,
-     * without depending on Corgi's {@code /v1/agents} catalog.
-     */
-    public AgentClient fromCardUrl(String cardUrl) {
-        URI validatedCardUri = UrlGuard.parseAndValidate(cardUrl, transport.isAllowInsecureHttp());
-        return new AgentClient(validatedCardUri, null, tokenProvider, transport, pollInterval, sleeper);
-    }
-
-    /**
-     * Returns a portable {@link AgentClient} bound directly to a trusted A2A 1.0 HTTP+JSON base URL,
-     * skipping card discovery and without depending on Corgi's {@code /v1/agents} catalog.
-     */
-    public AgentClient fromHttpBaseUrl(String httpBaseUrl) {
-        URI validated = UrlGuard.parseAndValidate(httpBaseUrl, transport.isAllowInsecureHttp());
-        URI clean = URI.create(UrlGuard.stripTrailingSlashes(validated.toString()));
-        return new AgentClient(null, clean, tokenProvider, transport, pollInterval, sleeper);
-    }
-
-    public static final class Builder {
-        private String baseUrl;
-        private TokenProvider tokenProvider;
-        private HttpClient httpClient;
-        private boolean allowInsecureHttp;
-        private RetryPolicy retryPolicy;
-        private Duration pollInterval = DEFAULT_POLL_INTERVAL;
-        private HttpTransport.Sleeper sleeper;
-
-        private Builder() {}
-
-        public Builder baseUrl(String baseUrl) {
-            this.baseUrl = baseUrl;
-            return this;
-        }
-
-        public Builder tokenProvider(TokenProvider tokenProvider) {
-            this.tokenProvider = tokenProvider;
-            return this;
-        }
-
-        public Builder token(String staticToken) {
-            this.tokenProvider = new StaticTokenProvider(staticToken);
-            return this;
-        }
-
-        public Builder httpClient(HttpClient httpClient) {
-            this.httpClient = httpClient;
-            return this;
-        }
-
-        public Builder allowInsecureHttp(boolean allowInsecureHttp) {
-            this.allowInsecureHttp = allowInsecureHttp;
-            return this;
-        }
-
-        public Builder retryPolicy(RetryPolicy retryPolicy) {
-            this.retryPolicy = retryPolicy;
-            return this;
-        }
-
-        public Builder pollInterval(Duration pollInterval) {
-            if (pollInterval == null || pollInterval.isNegative()) {
-                throw new IllegalArgumentException("pollInterval must be non-negative");
+        public ProjectClient open(String ref) {
+            Corgi.validateRef(ref);
+            synchronized (CorgiClient.this) {
+                checkKey();
+                ProjectClient p = refs.computeIfAbsent(ref, key -> new ProjectClient(CorgiClient.this, key));
+                scheduler.setCorePoolSize(distinct().size());
+                if (p.state == INITIALIZING || p.state == UNAUTHORIZED) p.start();
+                return p;
             }
-            this.pollInterval = pollInterval;
-            return this;
         }
 
-        Builder sleeper(HttpTransport.Sleeper sleeper) {
-            this.sleeper = sleeper;
-            return this;
-        }
+        public ProjectInfo.Page list() { return list(null); }
 
-        public CorgiClient build() {
-            return new CorgiClient(this);
+        public ProjectInfo.Page list(String cursor) {
+            return get(null, "/v1/projects" + cursorQuery(cursor), ProjectInfo.Page.class);
         }
+    }
+
+    static String cursorQuery(String cursor) {
+        return cursor == null || cursor.isEmpty() ? "" : "?cursor=" + UrlGuard.encodeQueryParam(cursor);
+    }
+
+    public synchronized ProjectClient project(String ref) {
+        ProjectClient p = refs.get(ref);
+        if (p == null) throw new IllegalArgumentException("Unknown project, use projects().open(ref)");
+        return p;
+    }
+
+    private Set<ProjectClient> distinct() { return new LinkedHashSet<>(refs.values()); }
+
+    public synchronized ProjectClient project() {
+        Set<ProjectClient> projects = distinct();
+        if (projects.size() != 1) throw new IllegalStateException("Select a project explicitly");
+        return projects.iterator().next();
+    }
+
+    public AgentClient agent(String alias) { return project().agent(alias); }
+
+    <T> T get(ProjectClient p, String path, Class<T> type) {
+        try {
+            var response = transport.sendBytes("GET", URI.create(endpoint + path), headers, null, null, true,
+                    () -> { if (p == null) checkKey(); else p.require(null, false); });
+            return transport.readJson(response.body(), type);
+        } catch (CorgiApiException e) {
+            if (e.getStatusCode() == 401) invalidate("invalid_key");
+            else if (p != null) p.reject(null, e, false);
+            throw e;
+        }
+    }
+
+    // The first successful handshake pins the workspace. Never redirect an existing slug binding.
+    boolean bind(ProjectClient p, String ws, Instant expires, ProjectInfo info) {
+        if (ws == null || ws.isBlank() || (workspace != null && !workspace.equals(ws)))
+            throw new IllegalArgumentException("Unexpected workspace");
+        workspace = ws;
+        if (expires != null && (expiresAt == null || expires.isBefore(expiresAt))) expiresAt = expires;
+        expireKey();
+        if (invalid) return false;
+        ProjectClient existing = refs.get(info.id());
+        if (existing != null && existing != p && existing.id != null) {
+            p.mergeInto(existing);
+            refs.replaceAll((key, value) -> value == p ? existing : value);
+            return false;
+        }
+        if (existing != null && existing != p) {
+            existing.mergeInto(p);
+            refs.replaceAll((key, value) -> value == existing ? p : value);
+        }
+        refs.put(info.id(), p);
+        if (info.slug() != null && !info.slug().isBlank() && !info.slug().startsWith("prj_"))
+            refs.putIfAbsent(info.slug(), p);
+        return true;
+    }
+
+    synchronized void checkKey() {
+        expireKey();
+        if (closed || invalid) throw new IllegalStateException("Client closed or key invalid");
+    }
+
+    void expireKey() {
+        if (!closed && !invalid && expiresAt != null && !clock.instant().isBefore(expiresAt))
+            invalidate("key_expired");
+    }
+
+    synchronized void invalidate(String reason) {
+        if (closed || invalid) return;
+        invalid = true;
+        distinct().forEach(p -> p.stop(UNAUTHORIZED, reason));
+    }
+
+    public final class Subscription implements AutoCloseable {
+        private final Consumer<Availability.Change> callback;
+        private volatile boolean active = true;
+        private Subscription(Consumer<Availability.Change> callback) { this.callback = callback; }
+        public void close() {
+            synchronized (CorgiClient.this) {
+                active = false;
+                listeners.remove(this);
+            }
+        }
+    }
+
+    public synchronized Subscription subscribe(Consumer<Availability.Change> callback) {
+        checkKey();
+        Subscription sub = new Subscription(Objects.requireNonNull(callback));
+        listeners.add(sub);
+        return sub;
+    }
+
+    void publish(Availability.Change change) {
+        if (closed || listeners.isEmpty()) return;
+        var subscribers = List.copyOf(listeners);
+        events.execute(() -> {
+            for (var sub : subscribers) {
+                if (closed || !sub.active) continue;
+                try { sub.callback.accept(change); }
+                catch (RuntimeException ignored) { /* Isolate subscribers without logging user data. */ }
+            }
+        });
+    }
+
+    @Override public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        listeners.clear();
+        distinct().forEach(p -> p.stop(CLOSED, "closed"));
+        scheduler.shutdownNow();
+        events.shutdownNow();
     }
 }

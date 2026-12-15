@@ -3,7 +3,7 @@ package com.whippet.corgi.sdk;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * An entry in the {@code GET /v1/agents} paginated catalog.
+ * An entry in the {@code GET /v1/projects/{project}/agents} paginated catalog.
  */
 public final class AgentListItem {
     private String alias;

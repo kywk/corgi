@@ -6,7 +6,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Paginated response for {@code GET /v1/agents}.
+ * Paginated response for {@code GET /v1/projects/{project}/agents}.
  */
 public final class AgentListPage {
     private List<AgentListItem> items;

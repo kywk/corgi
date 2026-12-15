@@ -97,8 +97,8 @@ public final class UrlGuard {
     }
 
     public static String encodePathSegment(String segment) {
-        if (segment == null || segment.isBlank()) {
-            throw new IllegalArgumentException("Path segment must not be blank");
+        if (segment == null || segment.isBlank() || segment.equals(".") || segment.equals("..")) {
+            throw new IllegalArgumentException("Invalid path segment");
         }
         return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }

@@ -1,19 +1,19 @@
 package com.whippet.corgi.sdk.admin;
 
 /**
- * Response returned when issuing or rotating a Project Key, containing the one-time token.
+ * Response returned when issuing or rotating a Workspace API key, containing the one-time token.
  */
 public final class IssuedKey {
-    private ProjectKey key;
+    private ApiKey key;
     private String token;
 
     public IssuedKey() {}
 
-    public ProjectKey getKey() {
+    public ApiKey getKey() {
         return key;
     }
 
-    public void setKey(ProjectKey key) {
+    public void setKey(ApiKey key) {
         this.key = key;
     }
 
