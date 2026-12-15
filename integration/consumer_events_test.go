@@ -19,9 +19,7 @@ import (
 	"github.com/whippet/corgi/internal/testdb"
 )
 
-const ga10Workspace = "reports"
-const ga10Project = "sample-project"
-const ga10ProjectPath = "/v1/admin/workspaces/" + ga10Workspace + "/projects/" + ga10Project
+const governanceSlug = "sample-project"
 const ga10Subscription = "/v1/admin/event-subscriptions/ga10-receiver"
 
 func governanceTestConfig(t *testing.T) gateway.Config {
@@ -95,26 +93,24 @@ func ga10API(t *testing.T, ctx context.Context, base, method, path string, body 
 	}
 }
 
-type consumerEventKey struct {
-	Key struct {
-		ID        string
-		LineageID string `json:"lineage_id"`
+type workspaceKey struct {
+	ID, Name, Status string
+	LineageID        string `json:"lineageId"`
+	WorkspaceID      string `json:"workspaceId"`
+	Revision         int64
+	Grants           []struct {
+		ProjectID string `json:"projectId"`
+		Enabled   bool
 	}
-	Token string
+	ExpiresAt     *time.Time `json:"expiresAt"`
+	OwnerActorID  string     `json:"owner"`
+	OwningTeam    string     `json:"owningTeam"`
+	HandoverState string     `json:"handoverState"`
 }
 
-func issueConsumerEventKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
-	t.Helper()
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces",
-		map[string]any{"id": ga10Workspace, "name": "Reports"}, 201, nil)
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces/"+ga10Workspace+"/projects",
-		map[string]any{"id": ga10Project, "name": "事件驗收專案"}, 201, nil)
-	var issued consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, ga10ProjectPath+"/keys", map[string]any{
-		"name": "fixture-key", "environment": "non_prod", "owner_actor_id": "ga10-operator",
-		"owning_team": "qa", "description": "Event delivery fixture",
-	}, 201, &issued)
-	return issued
+type consumerEventKey struct {
+	Key   workspaceKey
+	Token string
 }
 
 type ga10Delivery struct {
@@ -148,7 +144,7 @@ func TestGA10EventOutlet(t *testing.T) {
 	peer := governanceTestGateway(t, cfg, "", "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	keyID := issueConsumerEventKey(t, ctx, primary).Key.ID
+	key := setupGovernanceKey(t, ctx, primary).Key
 
 	type receiverHandler struct{ http.Handler }
 	var verified atomic.Pointer[receiverHandler]
@@ -171,10 +167,10 @@ func TestGA10EventOutlet(t *testing.T) {
 		ProjectID   string `json:"project_id"`
 	}
 	ga10API(t, ctx, primary, http.MethodPut, ga10Subscription, map[string]any{
-		"url": server.URL + "/events", "workspace_id": ga10Workspace, "project_id": ga10Project,
+		"url": server.URL + "/events", "workspace_id": governanceWorkspace,
 		"event_types": []string{"key.revoked"}, "enabled": true,
 	}, 200, &subscription)
-	if subscription.WorkspaceID != ga10Workspace || subscription.ProjectID != ga10Project {
+	if subscription.WorkspaceID != governanceWorkspace || subscription.ProjectID != "" {
 		t.Fatal("subscription response lost the selected scope")
 	}
 	handler, err := receiver.Handler(state, [][]byte{[]byte(subscription.Secret)})
@@ -182,7 +178,7 @@ func TestGA10EventOutlet(t *testing.T) {
 		t.Fatal("start signing example failed")
 	}
 	verified.Store(&receiverHandler{handler})
-	ga10API(t, ctx, primary, http.MethodDelete, ga10ProjectPath+"/keys/"+keyID, nil, 204, nil)
+	ga10API(t, ctx, primary, http.MethodPost, governanceKeys+"/"+key.LineageID+"/revoke", object{"revision": key.Revision}, 200, nil)
 
 	first := waitConsumerEventDelivery(t, ctx, peer, ga10Subscription, 1)
 	if first.EventID == "" || calls.Load() != 1 {
@@ -206,7 +202,7 @@ func TestGA10EventOutletBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := issueConsumerEventKey(t, ctx, base).Key.ID
+	key := setupGovernanceKey(t, ctx, base).Key.LineageID
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer server.Close()
 	command := exec.CommandContext(ctx, python, "testdata/consumer-events-browser.py", base, server.URL, key)

@@ -70,32 +70,41 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	expect(t, "platform policy baseline", policy.Baseline.State, agentresources.PlatformPolicyBlocked)
 	expect(t, "customer support Project count", len(policy.ProjectOverrides), 3)
 
-	const sampleWorkspace, policyholderID = "sample-support", "policyholder-support"
+	const sampleWorkspace = "sample-support"
+	slugs := []string{"policyholder-support", "agent-portal-support", "staff-dashboard-support"}
 	const pool, nodeID = "support-pool", "support-worker"
-	policyholder := project{workspace: sampleWorkspace, id: policyholderID, pool: pool}
-	host := fixtureResourceHost(policyholder, nodeID, "gateway")
-	host.RuntimeCapabilities = append(host.RuntimeCapabilities, agentresources.GatewayToolsOnly)
-	sandboxHost := fixtureResourceHost(policyholder, customerAssistantSandbox, "gateway")
-	sandboxHost.RuntimeCapabilities = append(sandboxHost.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
-	h := newHarness(t, nil, host, sandboxHost)
-	policyholder.admin = h.admin
-	h.createWorkspace(t, sampleWorkspace)
+	cfg := governanceTestConfig(t)
+	setup := bootstrapHarness(t, cfg, sampleWorkspace)
 	harnessText := string(customerAssistantFile(t, "platform-harness.txt"))
 	skillText := string(customerAssistantFile(t, "policyholder-skill.txt"))
-	h.registerGatewayProvider(t, customerAssistantModel(t, harnessText, skillText), sampleWorkspace)
-	company := readJSON[gateway.CompanyAgent](t, h.admin.want(t, 201, "POST", companyAgentsPath,
+	setup.registerGatewayProvider(t, customerAssistantModel(t, harnessText, skillText), sampleWorkspace)
+	company := readJSON[gateway.CompanyAgent](t, setup.admin.want(t, 201, "POST", companyAgentsPath,
 		json.RawMessage(customerAssistantFile(t, "company-agent.json"))))
 	projectPolicy := fixturePolicy(pool, []string{company.ModelID}, nil)
 	projectPolicy["capabilities"] = []string{company.Capability}
 	projectPolicy["tools"] = []string{}
 	// The baseline, conflicting draft, and fixed draft run in one budget window.
 	projectPolicy["model_request_budget"] = 32
-	for _, override := range policy.ProjectOverrides {
-		h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+override.WorkspaceID+"/projects", object{
-			"id": override.ProjectID, "name": override.ProjectID, "limits": projectPolicy, "policy": projectPolicy,
-		})
+	var policyholder project
+	for i, override := range policy.ProjectOverrides {
+		p := setup.createWithPolicy(t, override.WorkspaceID, slugs[i], pool, projectPolicy)
+		if slugs[i] == "policyholder-support" {
+			policyholder = p
+		}
+		policy.ProjectOverrides[i].ProjectID = p.id
 	}
-
+	draftBody := readJSON[object](t, response{body: policyBody})
+	draftBody["settings"].(object)["project_overrides"] = policy.ProjectOverrides
+	policyBody, err := json.Marshal(draftBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := fixtureResourceHost(policyholder, nodeID, "gateway")
+	host.RuntimeCapabilities = append(host.RuntimeCapabilities, agentresources.GatewayToolsOnly)
+	sandboxHost := fixtureResourceHost(policyholder, customerAssistantSandbox, "gateway")
+	sandboxHost.RuntimeCapabilities = append(sandboxHost.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
+	h := openHarness(t, cfg, "", host, sandboxHost)
+	policyholder.admin = h.admin
 	const platformLibrary = "/v1/admin/agent-resources"
 	guardrail := publishCustomerAssistantResource(t, h.admin, platformLibrary, "harness", "support-guardrail", "客服平台護欄", harnessText, []string{})
 	policyPath := platformLibrary + "/" + guardrail.ResourceID + "/policy"
@@ -121,7 +130,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	publishedPolicy := readJSON[gateway.AgentResourcePolicy](t, h.admin.want(t, 200, "POST", policyPath+"/publish", binding))
 	expect(t, "published platform cases", len(publishedPolicy.Settings.PlatformCases), 6)
 
-	projectLibrary := projectPath(sampleWorkspace, policyholderID) + "/agent-resources"
+	projectLibrary := projectPath(sampleWorkspace, policyholder.id) + "/agent-resources"
 	toolSkill := publishCustomerAssistantResource(t, h.admin, projectLibrary, "skill", "tool-skill", "範例工具 Skill", "範例查詢。", []string{"sample.lookup"})
 	assignmentBody := json.RawMessage(customerAssistantFile(t, "assignment.json"))
 	var skill agentresources.Ref
@@ -133,14 +142,14 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 		h.admin.want(t, 200, "PUT", path, assignmentBody)
 		wantError(t, h.admin, 403, "policy_denied", "PATCH", path, object{"domain_instructions": "客服範例指示。"})
 		domainText := "提供本產品的客服功能導引。"
-		if p.id == policyholderID {
+		if p.id == policyholder.id {
 			domainText = skillText
 		}
 		candidate := createCustomerAssistantResource(t, h.admin, projectURL+"/agent-resources", "skill", "support-domain", "客服領域 Skill", domainText, []string{})
 		resourcePath := projectURL + "/agent-resources/" + candidate.ResourceID
 		evidence := readJSON[gateway.AgentResourcePreflight](t, h.admin.want(t, 200, "GET", resourcePath+"/sandbox/evidence", nil))
 		assertCustomerAssistantSuite(t, evidence, publishedPolicy, guardrail, false)
-		if p.id == policyholderID {
+		if p.id == policyholder.id {
 			skill = verifyCustomerAssistantSkillRelease(t, h, p, path, resourcePath, candidate, company, publishedPolicy, guardrail)
 			resources := agentresources.Customization{
 				HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{skill}, ManualSkills: []agentresources.ManualSkill{},
@@ -168,16 +177,16 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 		if len(required.Entries) != 1 || required.Entries[0].Ref == nil || *required.Entries[0].Ref != guardrail {
 			t.Fatalf("%s does not pin the shared Harness: %+v", p.id, required)
 		}
-		if p.id == policyholderID {
+		if p.id == policyholder.id {
 			entries := preview.InstructionLayers[1].Entries
 			if len(entries) != 1 || entries[0].Ref == nil || *entries[0].Ref != skill {
 				t.Fatalf("expected the Project domain Skill: %+v", entries)
 			}
 		}
 		revision := publishCustomerTargets(t, h, p, company.ID, "")
-		p.consumer = h.projectKey(t, p)
+		p.consumer = h.serviceFor(t, p)
 		p.requireAgentTarget(t, revision, company.ID)
-		if p.id == policyholderID {
+		if p.id == policyholder.id {
 			policyholder = p
 			taskID = readJSON[struct{ Task a2aTask }](t, p.consumer.want(t, 200, "POST", p.httpPath(company.ID)+"/message:send",
 				message("support-example", object{"text": customerAssistantQuestion, "feature_candidates": []string{"policy-documents"}}))).Task.ID

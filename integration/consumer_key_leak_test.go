@@ -60,12 +60,12 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 	const source = "synthetic-scan"
 	var report struct {
 		Matched   bool
-		KeyID     string `json:"key_id"`
-		ProjectID string `json:"project_id"`
+		KeyID     string `json:"keyId"`
+		LineageID string `json:"lineageId"`
 	}
 	ga10API(t, ctx, primary, http.MethodPost, "/v1/admin/security/leaked-tokens",
 		map[string]string{"token": issued.Token, "source": source}, http.StatusOK, &report)
-	if !report.Matched || report.KeyID != issued.Key.ID || report.ProjectID != ga10Project {
+	if !report.Matched || report.KeyID != issued.Key.ID || report.LineageID != issued.Key.LineageID {
 		t.Fatal("Gateway did not match the reported Key")
 	}
 	delivery := waitConsumerEventDelivery(t, ctx, peer, subscriptionPath, 1)
@@ -88,7 +88,7 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 		Data map[string]string
 	}
 	if json.Unmarshal(body, &event) != nil || event.ID == "" || event.ID != delivery.EventID ||
-		event.Type != "key.leaked" || event.Version != 1 || event.ProjectID != ga10Project || event.OccurredAt.IsZero() ||
+		event.Type != "key.leaked" || event.Version != 1 || event.ProjectID != "" || event.OccurredAt.IsZero() ||
 		event.WorkspaceID != governanceWorkspace ||
 		event.Subject.Kind != "key" || event.Subject.ID != issued.Key.ID || event.Subject.LineageID != issued.Key.LineageID ||
 		len(event.Data) != 1 || event.Data["source"] != source {

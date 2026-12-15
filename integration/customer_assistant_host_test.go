@@ -124,16 +124,14 @@ func TestCustomerAssistantAT28(t *testing.T) {
 	const support, report, nodeID = "support", "report", "product-worker"
 	cfg := governanceTestConfig(t)
 	tokens := customerTokens(t, &cfg)
-	h := newHarness(t, &cfg, fixtureResourceHost(project{workspace: workspace, id: "product"}, nodeID, "gateway"))
-	h.createWorkspace(t, workspace)
-	p := h.createProject(t, workspace, "product", "default", []string{modelID}, nil)
+	h, p := workerHarness(t, cfg, "", workspace, "product", "default", []string{modelID}, nil, "gateway", nodeID)
 	h.configureGatewayModel(t, workspace)
 	for _, id := range []string{support, report} {
 		h.createAgent(t, id, "gateway", gatewayProviderID, modelID, nil, nil)
 		h.assignAgent(t, p, id)
 	}
 	revision := publishCustomerTargets(t, h, p, support, report)
-	p.consumer = h.projectKey(t, p)
+	p.consumer = h.serviceFor(t, p)
 	p.requireAgentTarget(t, revision, support)
 	p.requireAgentTarget(t, revision, report)
 	h.admin.want(t, 200, "PUT", projectPath(workspace, p.id)+"/consumers/product", object{"issuer": customerIssuer, "client_id": "product", "enabled": true,

@@ -79,22 +79,59 @@ PYDSN
       "$OS_ROOT/scripts/flyway.sh" migrate >"$OS_TMP/flyway.log" 2>&1; then
     os_log "Flyway migrate 失敗，見 $OS_TMP/flyway.log"; exit 1
   fi
+  # Resolve server-generated IDs before both measured instances load their approvals.
+  export GATEWAY_ADMIN_CONFIG='{}' OS_PROJECT_IDS='{}'
+  if [[ "$OS_NAME" == provider || "$OS_NAME" == netfault ]]; then
+    os_start_gateway 1
+    OS_PROJECT_IDS=$(os_create_projects "$OS_GW_URL_1")
+    os_stop_gateway 1
+    GATEWAY_ADMIN_CONFIG=$(os_resource_hosts)
+  fi
+}
+
+os_create_projects() {
+  python3 -I - "$OS_NAME" "$OS_FIXTURE_RUN" "$1" <<'PYPROJECTS'
+import json, os, sys, urllib.request
+
+scenario, run, base = sys.argv[1:]
+def create(path, body):
+    req = urllib.request.Request(base + "/v1/admin/workspaces" + path, data=json.dumps(body).encode(),
+        headers={"Authorization": "Bearer " + os.environ["OS_ADMIN_TOKEN"], "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        if response.status != 201:
+            raise RuntimeError("fixture creation failed")
+        return json.load(response)
+
+projects = {}
+if scenario == "provider":
+    policy = {"capabilities": ["work"], "resource_pools": ["default"], "max_concurrency": 1,
+              "model_ids": ["summary-v1"], "model_request_budget": 1000}
+    scopes = [(case + "-team", case + "-proj") for case in ("sa9-nows", "sa9-ws", "sa10", "sa11", "sa11-late", "sa1")]
+else:
+    policy = {"capabilities": ["notes.summarize"], "resource_pools": ["os12-pool-" + run],
+              "max_concurrency": 100000, "model_ids": ["assistant"], "model_request_budget": 100000}
+    scopes = [("os12-ws-" + run, "os12-" + run)]
+for workspace, slug in scopes:
+    create("", {"id": workspace, "name": workspace})
+    projects[workspace] = create("/" + workspace + "/projects",
+        {"slug": slug, "name": slug, "policy": policy, "limits": policy})["id"]
+print(json.dumps(projects))
+PYPROJECTS
 }
 
 # Only scenarios that claim work need resource host approvals.
 os_resource_hosts() {
   python3 -I - "$OS_NAME" "$OS_FIXTURE_RUN" <<'PYHOSTS'
-import json
-import sys
-
+import json, os, sys
+projects = json.loads(os.environ["OS_PROJECT_IDS"])
 scenario, run = sys.argv[1:]
 hosts = []
 if scenario == "provider":
-    for case in ("sa9-nows", "sa9-ws", "sa10", "sa11", "sa11-late", "sa1"):
-        hosts.append((case + "-team", case + "-proj", case + "-node"))
+    for ws, project in projects.items():
+        hosts.append((ws, project, ws.removesuffix("-team") + "-node"))
 elif scenario == "netfault":
     for case in ("outage_45s", "outage_70s", "reject_upgrade", "proxy_read_timeout_60s", "gateway_rolling_restart"):
-        hosts.append(("os12-ws-" + run, "os12-" + run, "os12-" + case.replace("_", "-")))
+        hosts.append(("os12-ws-" + run, projects["os12-ws-" + run], "os12-" + case.replace("_", "-")))
 print(json.dumps({"agent_resource_policy_host_approvals": [
     {"workspace_id": w, "project_id": p, "node_id": n, "model_route": "gateway",
      "runtime_capabilities": ["layered_load"]} for w, p, n in hosts]}))
@@ -106,7 +143,6 @@ os_start_gateway() {
   local n=$1; shift
   local port=$((OS_BASE_PORT + n)) mport=$((OS_BASE_PORT + 100 + n))
   [[ $port -ne 18081 && $mport -ne 18081 ]] || { os_log '拒絕使用 18081'; exit 2; }
-  export GATEWAY_ADMIN_CONFIG="$(os_resource_hosts)"
   env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
     GATEWAY_ADDR="127.0.0.1:$port" GATEWAY_METRICS_ADDR="127.0.0.1:$mport" GATEWAY_METRICS_TOKEN="$OS_METRICS_TOKEN" "$@" \
     "$OS_GATEWAY_BIN" >>"$OS_TMP/gateway-$n.log" 2>&1 &

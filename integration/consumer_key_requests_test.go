@@ -19,32 +19,40 @@ import (
 )
 
 const governanceWorkspace = "reports"
-const governanceProjectPath = "/v1/admin/workspaces/" + governanceWorkspace + "/projects/" + ga10Project
-const ga8RequestPath = governanceProjectPath + "/key-requests"
+const governanceRoot = "/v1/admin/workspaces/" + governanceWorkspace
+const governanceKeys = governanceRoot + "/api-keys"
+const ga8RequestPath = governanceRoot + "/key-requests"
 const ga8RequestExample = "../examples/embedded/prod-key-request.json"
 
-func ga8Project(t *testing.T, ctx context.Context, base string) {
+func ga8Project(t *testing.T, ctx context.Context, base string) project {
 	t.Helper()
-	createConsumerGovernanceProject(t, ctx, base, governanceWorkspace, ga10Project, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces", object{"id": governanceWorkspace, "name": governanceWorkspace}, 201, nil)
+	return governanceProject(t, ctx, base, governanceSlug)
 }
 
-func createConsumerGovernanceProject(t *testing.T, ctx context.Context, base, workspaceID, projectID string, policy object) {
+func governanceProject(t *testing.T, ctx context.Context, base, slug string) project {
 	t.Helper()
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces", object{"id": workspaceID, "name": workspaceID}, 201, nil)
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces/"+workspaceID+"/projects",
-		object{"id": projectID, "name": projectID, "limits": policy, "policy": policy}, 201, nil)
+	var result struct{ ID string }
+	ga10API(t, ctx, base, http.MethodPost, governanceRoot+"/projects", object{"slug": slug, "name": slug}, 201, &result)
+	if result.ID == "" {
+		t.Fatal("missing project ID")
+	}
+	return project{workspace: governanceWorkspace, id: result.ID, admin: api{base: base, client: http.DefaultClient}}
 }
 
 func setupGovernanceKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
 	t.Helper()
-	ga8Project(t, ctx, base)
-	var issued consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", governanceKeyBody("fixture-key"), 201, &issued)
+	p := ga8Project(t, ctx, base)
+	issued := p.admin.issueKey(t, "fixture-key", p)
+	if len(issued.Key.Grants) != 1 || issued.Key.Grants[0].ProjectID != p.id || !issued.Key.Grants[0].Enabled {
+		t.Fatal("unexpected project grant")
+	}
 	return issued
 }
 
-func governanceKeyBody(name string) object {
-	return object{"name": name, "environment": "non_prod", "owner_actor_id": "fixture-owner", "owning_team": "reporting"}
+func governanceRevision(t *testing.T, base string) int64 {
+	t.Helper()
+	return api{client: http.DefaultClient, base: base}.revision(t, governanceWorkspace)
 }
 
 type ga8Event struct {
@@ -63,7 +71,7 @@ func TestGA8KeyRequestDelivery(t *testing.T) {
 	reviewer := governanceTestGateway(t, cfg, "", "ga8-reviewer")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ga8Project(t, ctx, requester)
+	p := ga8Project(t, ctx, requester)
 	raw, err := os.ReadFile(ga8RequestExample)
 	if err != nil || !json.Valid(raw) {
 		t.Fatal("read example request")
@@ -115,11 +123,30 @@ func TestGA8KeyRequestDelivery(t *testing.T) {
 		t.Fatal("subscription did not provide a verification key")
 	}
 	signingKey.Store(&key)
-	var request struct{ ID string }
-	ga10API(t, ctx, requester, http.MethodPost, ga8RequestPath, json.RawMessage(raw), 201, &request)
-	ga10API(t, ctx, reviewer, http.MethodPost, ga8RequestPath+"/"+request.ID+"/approve", nil, 200, nil)
+	var body object
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	entries, ok := body["grants"].([]any)
+	if !ok || len(entries) != 2 {
+		t.Fatal("expected two grants in production request")
+	}
+	other := governanceProject(t, ctx, requester, "reports-secondary")
+	entries[0].(object)["projectId"] = p.id
+	entries[1].(object)["projectId"] = other.id
+	body["expiresAt"] = time.Now().UTC().Add(7 * 24 * time.Hour)
+	body["revision"] = governanceRevision(t, requester)
+	var request struct {
+		ID       string
+		Revision int64
+	}
+	ga10API(t, ctx, requester, http.MethodPost, ga8RequestPath, body, 201, &request)
+	path := ga8RequestPath + "/" + request.ID
+	ga10API(t, ctx, reviewer, http.MethodPost, path+"/approve", object{"revision": request.Revision}, 200, &request)
 	var issued consumerEventKey
-	ga10API(t, ctx, requester, http.MethodPost, ga8RequestPath+"/"+request.ID+"/issue", nil, 201, &issued)
+	ga10API(t, ctx, requester, http.MethodPost, path+"/issue", object{"revision": request.Revision}, 201, &issued)
+	expect(t, "approved project grants", len(issued.Key.Grants), 2)
+	ga10API(t, ctx, requester, http.MethodPost, path+"/issue", object{"revision": issued.Key.Revision}, 409, nil)
 	if issued.Token == "" || issued.Key.ID == "" {
 		t.Fatal("approved example request did not issue a Key")
 	}
@@ -129,13 +156,13 @@ func TestGA8KeyRequestDelivery(t *testing.T) {
 		case body := <-received:
 			var event ga8Event
 			var envelope map[string]json.RawMessage
-			if json.Unmarshal(body, &event) != nil || json.Unmarshal(body, &envelope) != nil || len(envelope) != 8 ||
+			if json.Unmarshal(body, &event) != nil || json.Unmarshal(body, &envelope) != nil || len(envelope) != 7 ||
 				bytes.Contains(body, []byte(issued.Token)) || bytes.Contains(body, key) {
 				t.Fatal("invalid or sensitive event envelope")
 			}
 			example, found := frozen[event.Type]
 			if !found || !slices.Contains(types, event.Type) || event.ID == "" || event.OccurredAt.IsZero() ||
-				event.Version != example.Version || event.ProjectID != ga10Project || event.WorkspaceID != governanceWorkspace ||
+				event.Version != example.Version || event.ProjectID != "" || event.WorkspaceID != governanceWorkspace ||
 				!reflect.DeepEqual(event.Subject, map[string]string{"kind": example.Subject["kind"], "id": request.ID}) ||
 				!reflect.DeepEqual(event.Data, map[string]string{"status": example.Data["status"], "request_id": request.ID}) {
 				t.Fatal("signed event did not match the frozen request envelope")
@@ -160,8 +187,8 @@ func TestGA8KeyRequestBrowser(t *testing.T) {
 	reviewer := governanceTestGateway(t, cfg, adminDir, "ga8-reviewer")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	ga8Project(t, ctx, requester)
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-requests-browser.py", requester, reviewer, ga10Project, ga8RequestExample)
+	p := ga8Project(t, ctx, requester)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-requests-browser.py", requester, reviewer, p.id, ga8RequestExample)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("GA8 browser failed: %s", output)
 	}

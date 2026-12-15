@@ -15,8 +15,6 @@ import (
 	"github.com/whippet/corgi/internal/gateway"
 )
 
-const ga13KeysPath = governanceProjectPath + "/keys"
-
 func ga13Database(t *testing.T, cfg gateway.Config) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
@@ -27,20 +25,13 @@ func ga13Database(t *testing.T, cfg gateway.Config) *sql.DB {
 	return db
 }
 
-func ga13Project(t *testing.T, ctx context.Context, base string) {
+func ga13Key(t *testing.T, p project, name string, expires ...time.Time) workspaceKey {
 	t.Helper()
-	ga8Project(t, ctx, base)
-}
-
-func ga13Key(t *testing.T, ctx context.Context, base, name string, expires ...time.Time) gateway.ProjectKey {
-	t.Helper()
-	var issued struct{ Key gateway.ProjectKey }
-	body := governanceKeyBody(name)
+	body := p.admin.keyBody(t, name, p)
 	if len(expires) != 0 {
-		body["expires_at"] = expires[0].UTC()
+		body["expiresAt"] = expires[0].UTC()
 	}
-	ga10API(t, ctx, base, http.MethodPost, ga13KeysPath, body, 201, &issued)
-	return issued.Key
+	return readJSON[consumerEventKey](t, p.admin.want(t, 201, "POST", governanceKeys, body)).Key
 }
 
 type ga13Event struct {
@@ -56,12 +47,12 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 	db := ga13Database(t, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	ga13Project(t, ctx, base)
-	key := ga13Key(t, ctx, base, "閒置與即將到期的 Key", time.Now().Add(24*24*time.Hour))
+	p := ga8Project(t, ctx, base)
+	key := ga13Key(t, p, "閒置與即將到期的 Key", time.Now().Add(24*24*time.Hour))
 	var createdAt time.Time
 	// The issuance API owns Key creation time. Age the issued fixture for the idle scheduler.
-	if err := db.QueryRowContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-INTERVAL '1104 hours'
-		WHERE id=$1 RETURNING created_at`, key.ID).Scan(&createdAt); err != nil {
+	if err := db.QueryRowContext(ctx, `UPDATE gateway_key_lineages SET created_at=clock_timestamp()-INTERVAL '1104 hours'
+		WHERE lineage_id=$1 RETURNING created_at`, key.LineageID).Scan(&createdAt); err != nil {
 		t.Fatal("prepare due Key lifecycle fixture")
 	}
 
@@ -91,7 +82,9 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 	}))
 	t.Cleanup(receiver.Close)
 	subscription["url"] = receiver.URL
-	delete(subscription, "project_id")
+	if _, scoped := subscription["project_id"]; scoped {
+		t.Fatal("lifecycle subscription must cover the workspace")
+	}
 	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/event-subscriptions/ga13-receiver", subscription, 200, nil)
 
 	command := exec.CommandContext(ctx, "go", "run", "../cmd/consumer-key-idle-report")
@@ -100,11 +93,18 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 	}
 	command.Env = append(os.Environ(), "GATEWAY_DATABASE_URL="+cfg.DatabaseURL)
 	result, err := command.Output()
-	var plan []gateway.KeyLifecycleAction
-	if err != nil || json.Unmarshal(result, &plan) != nil || !slices.Equal(plan, []gateway.KeyLifecycleAction{
-		{WorkspaceID: governanceWorkspace, ProjectID: ga10Project, KeyID: key.ID, Action: "key.idle"},
-		{WorkspaceID: governanceWorkspace, ProjectID: ga10Project, KeyID: key.ID, Action: "key.expiring", DaysBeforeExpiry: 30},
-		{WorkspaceID: governanceWorkspace, ProjectID: ga10Project, KeyID: key.ID, Action: "key.suspended"},
+	type lifecycleAction struct {
+		WorkspaceID      string `json:"workspace_id"`
+		LineageID        string `json:"lineage_id"`
+		KeyID            string `json:"key_id"`
+		Action           string `json:"action"`
+		DaysBeforeExpiry int    `json:"days_before_expiry"`
+	}
+	var plan []lifecycleAction
+	if err != nil || json.Unmarshal(result, &plan) != nil || !slices.Equal(plan, []lifecycleAction{
+		{WorkspaceID: governanceWorkspace, LineageID: key.LineageID, KeyID: key.ID, Action: "key.idle"},
+		{WorkspaceID: governanceWorkspace, LineageID: key.LineageID, KeyID: key.ID, Action: "key.expiring", DaysBeforeExpiry: 30},
+		{WorkspaceID: governanceWorkspace, LineageID: key.LineageID, KeyID: key.ID, Action: "key.suspended"},
 	}) {
 		t.Fatal("dry-run did not return the due Key actions")
 	}
@@ -131,7 +131,7 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 		case got := <-events:
 			example, ok := want[got.Type]
 			if !ok || got.ID == "" || got.OccurredAt.IsZero() || got.Version != example.Version ||
-				got.ProjectID != key.ProjectID || got.WorkspaceID != key.WorkspaceID ||
+				got.ProjectID != "" || got.WorkspaceID != key.WorkspaceID ||
 				got.Subject.Kind != example.Subject.Kind || got.Subject.ID != key.ID || got.Subject.LineageID != key.LineageID || len(got.Data) != len(example.Data) {
 				t.Fatal("unexpected Key lifecycle event envelope")
 			}
@@ -155,14 +155,14 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 		}
 	}
 	for _, instance := range []string{primary, peer} {
-		var state struct{ Keys []gateway.ProjectKey }
-		ga10API(t, ctx, instance, http.MethodGet, ga13KeysPath, nil, 200, &state)
-		if len(state.Keys) != 1 || state.Keys[0].Status != "suspended" {
+		var state struct{ Items []workspaceKey }
+		ga10API(t, ctx, instance, http.MethodGet, governanceKeys, nil, 200, &state)
+		if len(state.Items) != 1 || state.Items[0].Status != "suspended" {
 			t.Fatal("both Gateway instances should read the idle suspension")
 		}
 	}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_event_outbox WHERE project_id=$1
-		AND event_type IN ('key.idle', 'key.expiring', 'key.suspended')`, ga10Project).Scan(&count); err != nil || count != len(plan) {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_event_outbox WHERE workspace_id=$1
+		AND event_type IN ('key.idle', 'key.expiring', 'key.suspended')`, governanceWorkspace).Scan(&count); err != nil || count != len(plan) {
 		t.Fatal("multiple Gateway instances produced an unexpected number of Key lifecycle events")
 	}
 }
@@ -183,7 +183,7 @@ func TestGA13KeyLifecycleBrowser(t *testing.T) {
 	db := ga13Database(t, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	ga13Project(t, ctx, base)
+	p := ga8Project(t, ctx, base)
 	const settingsPath = "/v1/admin/governance-settings"
 	var settings gateway.GovernanceSettings
 	ga10API(t, ctx, base, http.MethodGet, settingsPath, nil, 200, &settings)
@@ -192,13 +192,13 @@ func TestGA13KeyLifecycleBrowser(t *testing.T) {
 	// Keep the default expiry outside the 30-day browser filter.
 	settings.NonProdMaxDays = 60
 	ga10API(t, ctx, base, http.MethodPut, settingsPath, map[string]gateway.GovernanceSettings{"expected": expected, "settings": settings}, 200, nil)
-	idle := ga13Key(t, ctx, base, "閒置報表資料查詢整合")
-	expiring := ga13Key(t, ctx, base, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
-	active := ga13Key(t, ctx, base, "近期有使用的通知服務")
-	if _, err := db.ExecContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-INTERVAL '144 hours' WHERE id=$1`, idle.ID); err != nil {
+	idle := ga13Key(t, p, "閒置報表資料查詢整合")
+	expiring := ga13Key(t, p, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
+	active := ga13Key(t, p, "近期有使用的通知服務")
+	if _, err := db.ExecContext(ctx, `UPDATE gateway_key_lineages SET created_at=clock_timestamp()-INTERVAL '144 hours' WHERE lineage_id=$1`, idle.LineageID); err != nil {
 		t.Fatal("prepare idle browser fixture")
 	}
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-idle-browser.py", base, ga10Project, idle.ID, expiring.ID, active.ID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-idle-browser.py", base, p.id, idle.LineageID, expiring.LineageID, active.LineageID)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA13 lifecycle filters failed: %s", output)

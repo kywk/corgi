@@ -14,7 +14,7 @@ fi
 scenario=${1:-all}
 case "$scenario" in
   A2|A4) pattern="^Test${scenario}$" ;;
-  workbench) pattern='^TestWorkbench$' ;;
+  workbench) pattern='^TestWorkbench(Availability)?$' ;;
   manager-pools) pattern='^TestManagerPools$' ;;
   governance) pattern='^TestGA' ;;
   all) pattern='.' ;;

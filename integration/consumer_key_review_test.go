@@ -20,18 +20,18 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 	setup := governanceTestGateway(t, cfg, "", "ga12-setup")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	due := setupGovernanceKey(t, ctx, setup).Key.ID
-	var issued struct{ Key struct{ ID string } }
-	ga10API(t, ctx, setup, http.MethodPost, governanceProjectPath+"/keys",
-		governanceKeyBody("ga12-overdue"), 201, &issued)
-	overdue := issued.Key.ID
+	first := setupGovernanceKey(t, ctx, setup)
+	p := project{id: first.Key.Grants[0].ProjectID, workspace: governanceWorkspace}
+	admin := api{base: setup, client: http.DefaultClient}
+	due := first.Key.LineageID
+	overdue := admin.issueKey(t, "ga12-overdue", p).Key.LineageID
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal("open review fixture database")
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.ExecContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-CASE
-		WHEN id=$1 THEN interval '170 days' ELSE interval '195 days' END WHERE id IN ($1,$2)`, due, overdue); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE gateway_key_lineages SET created_at=clock_timestamp()-CASE
+		WHEN lineage_id=$1 THEN interval '170 days' ELSE interval '195 days' END WHERE lineage_id IN ($1,$2)`, due, overdue); err != nil {
 		t.Fatal("set issuance times for due and overdue fixtures")
 	}
 
@@ -61,7 +61,7 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 	for len(expected) > 0 {
 		select {
 		case event := <-events:
-			if event.ID == "" || event.Version != 1 || event.ProjectID != ga10Project ||
+			if event.ID == "" || event.Version != 1 || event.ProjectID != "" ||
 				event.WorkspaceID != governanceWorkspace || event.Subject.Kind != "key_review" ||
 				event.Subject.LineageID != expected[event.Type] || event.Subject.ID == "" || event.Data["review_id"] != event.Subject.ID {
 				t.Fatal("review notification differs from the v1 envelope")

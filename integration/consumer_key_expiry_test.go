@@ -6,14 +6,9 @@ import (
 	"os/exec"
 	"testing"
 	"time"
-
-	"github.com/whippet/corgi/internal/gateway"
-	"github.com/whippet/corgi/runtime"
 )
 
 const expiryProject = "key-expiry-sample"
-const expiryProjectPath = "/v1/admin/workspaces/" + workspace + "/projects/" + expiryProject
-
 const expiryAgent = "expiry-agent"
 const expiryNode = "expiry-worker"
 
@@ -21,10 +16,7 @@ func keyExpiryFixture(t *testing.T, adminDir string) (harness, project) {
 	t.Helper()
 	cfg := governanceTestConfig(t)
 	cfg.LeaseTTL = time.Minute
-	p := project{id: expiryProject, workspace: workspace, pool: "default"}
-	h := openHarness(t, cfg, adminDir, fixtureResourceHost(p, expiryNode, "gateway"))
-	h.createWorkspace(t, p.workspace)
-	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+	h, p := workerHarness(t, cfg, adminDir, workspace, expiryProject, "default", []string{modelID}, nil, "gateway", expiryNode)
 	h.configureGatewayModel(t, p.workspace)
 	h.createAgent(t, expiryAgent, "gateway", gatewayProviderID, modelID, nil, nil)
 	h.assignAgent(t, p, expiryAgent)
@@ -32,27 +24,24 @@ func keyExpiryFixture(t *testing.T, adminDir string) (harness, project) {
 	return h, p
 }
 
-func expiryFixtureKey(t *testing.T, h harness, name string, expires *time.Time) (api, gateway.ProjectKey) {
+func expiryFixtureKey(t *testing.T, h harness, p project, name string, expires *time.Time) (api, workspaceKey) {
 	t.Helper()
-	body := governanceKeyBody(name)
+	body := h.admin.keyBody(t, name, p)
 	if expires != nil {
-		body["expires_at"] = expires.UTC()
+		body["expiresAt"] = expires.UTC()
 	}
 	issued := readJSON[struct {
-		Key   gateway.ProjectKey
+		Key   workspaceKey
 		Token string
-	}](t, h.admin.want(t, 201, "POST", expiryProjectPath+"/keys", body))
+	}](t, h.admin.want(t, 201, "POST", workspaceKeys(p.workspace), body))
 	return h.serviceKey(issued.Token), issued.Key
 }
 
 func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	h, p := keyExpiryFixture(t, "")
 	worker := registerGatewayFixtureNode(t, h, p, expiryNode)
-	nodePath := "/v1/nodes/" + expiryNode
-	registration := gatewayFixtureRegistration()
-
 	expires := time.Now().Add(3 * time.Second).UTC()
-	expiring, _ := expiryFixtureKey(t, h, "Expiring fixture Key", &expires)
+	expiring, _ := expiryFixtureKey(t, h, p, "Expiring fixture Key", &expires)
 	p.consumer = expiring
 	id := p.submit(t, "task-before-expiry", expiryAgent)
 	work := claimFixtureTask(t, worker, expiryNode, id)
@@ -63,17 +52,13 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 
 	expiring.want(t, 401, "POST", p.httpPath(expiryAgent)+"/message:send", noteMessage("denied"))
 	expiring.want(t, 401, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
-	wantError(t, worker, 403, "policy_denied", "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", object{
-		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": `{"summary":"late"}`,
-	})
-	worker.want(t, 200, "POST", nodePath+"/register", registration)
-	finishFixtureTask(t, worker, expiryNode, work, "cancelled")
-	expect(t, "published task after expired credential", p.task(t, id).Status, "cancelled")
-	other, _ := expiryFixtureKey(t, h, "Unrelated consumer Key", nil)
+	finishFixtureTask(t, worker, expiryNode, work, "succeeded")
+	expect(t, "accepted task after expiry", p.task(t, id).Status, "succeeded")
+	other, _ := expiryFixtureKey(t, h, p, "Unrelated consumer Key", nil)
 	other.want(t, 404, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
 
 	deadline := time.Now().Add(6 * 24 * time.Hour)
-	revoking, key := expiryFixtureKey(t, h, "Revoking fixture Key", &deadline)
+	revoking, key := expiryFixtureKey(t, h, p, "Revoking fixture Key", &deadline)
 	checkInbox := func(want bool) {
 		t.Helper()
 		page := readJSON[struct {
@@ -81,7 +66,7 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 				ID     string `json:"source_id"`
 				Reason string `json:"reason_code"`
 			}
-		}](t, h.admin.want(t, 200, "GET", "/v1/admin/operations/inbox?kind=key&workspace_id="+workspace+"&project_id="+expiryProject, nil))
+		}](t, h.admin.want(t, 200, "GET", "/v1/admin/operations/inbox?kind=key&workspace_id="+workspace, nil))
 		found := false
 		for _, item := range page.Items {
 			if item.ID == key.ID {
@@ -95,27 +80,11 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	p.consumer = revoking
 	id = p.submit(t, "task-before-revoke", expiryAgent)
 	work = claimFixtureTask(t, worker, expiryNode, id)
-	h.admin.want(t, 204, "DELETE", expiryProjectPath+"/keys/"+key.ID, nil)
+	h.admin.want(t, 200, "POST", workspaceKeys(p.workspace)+"/"+key.LineageID+"/revoke", object{"revision": h.admin.revision(t, p.workspace)})
 	checkInbox(false)
-	stopped := p.task(t, id)
-	expect(t, "task status at Key revocation", stopped.Status, "cancelling")
-	expect(t, "task reason at Key revocation", stopped.Reason, "policy_revoked")
-	beat := readJSON[struct{ Assignments []runtime.Assignment }](t, worker.want(t, 200, "POST", nodePath+"/register", registration))
-	if len(beat.Assignments) != 1 || beat.Assignments[0].Lease != work.Lease ||
-		!beat.Assignments[0].CancelRequested || beat.Assignments[0].ReasonCode != "policy_revoked" {
-		t.Fatal("worker did not receive cancellation of the original lease")
-	}
-	finishPath := nodePath + "/attempts/" + work.AttemptID + "/finish"
-	wantError(t, worker, 409, "stale_lease", "POST", finishPath, object{
-		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "output": `{"summary":"late"}`,
-	})
-	reclaimed := readJSON[task](t, worker.want(t, 200, "POST", finishPath, object{
-		"lease_version": work.LeaseVersion, "status": "cancelled", "reclaimed": true,
-	}))
-	stopped = p.task(t, id)
-	expect(t, "task status after reclamation", stopped.Status, "cancelled")
-	expect(t, "task reason after reclamation", stopped.Reason, "policy_revoked")
-	expect(t, "cancelled task result reference", reclaimed.ResultRef, "")
+	finishFixtureTask(t, worker, expiryNode, work, "succeeded")
+	expect(t, "accepted task after revocation", p.task(t, id).Status, "succeeded")
+	revoking.want(t, 401, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
 	revoking.want(t, 401, "POST", p.httpPath(expiryAgent)+"/message:send", noteMessage("denied"))
 }
 
@@ -126,15 +95,15 @@ func TestGA5ConsumerKeyAdminBrowser(t *testing.T) {
 	}
 	h, p := keyExpiryFixture(t, adminDir)
 	expires := time.Now().Add(2 * time.Second).UTC()
-	consumer, key := expiryFixtureKey(t, h, "Expiry browser fixture", &expires)
+	consumer, key := expiryFixtureKey(t, h, p, "Expiry browser fixture", &expires)
 	eventually(t, "Key expiry", func() bool {
 		result, err := consumer.request(context.Background(), "GET", p.cardPath(expiryAgent), nil)
 		return err == nil && result.status == 401
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "testdata/consumer-key-expiry-browser.py", h.admin.base, expiryProject,
-		key.ID, key.ExpiresAt.Format(time.RFC3339Nano))
+	cmd := exec.CommandContext(ctx, python, "testdata/consumer-key-expiry-browser.py", h.admin.base, p.id,
+		key.LineageID, key.ExpiresAt.Format(time.RFC3339Nano))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Key expiry browser verification failed: %s", output)

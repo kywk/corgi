@@ -69,16 +69,16 @@ func TestGA7ConsumerKeySuspensionEvents(t *testing.T) {
 		"enabled": true,
 	}, 200, nil)
 
-	path := governanceProjectPath + "/keys/" + key.ID
-	ga10API(t, ctx, base, http.MethodPost, path+"/suspend", object{"reason": "Suspend fixture Key"}, 200, nil)
-	ga10API(t, ctx, peer, http.MethodPost, path+"/suspend", object{"reason": "Duplicate fixture request"}, 409, nil)
-	ga10API(t, ctx, peer, http.MethodPost, path+"/resume", object{"reason": "Resume fixture Key"}, 200, nil)
+	path := governanceKeys + "/" + key.LineageID
+	ga10API(t, ctx, base, http.MethodPost, path+"/suspend", object{"revision": key.Revision, "reason": "Suspend fixture Key"}, 200, nil)
+	ga10API(t, ctx, peer, http.MethodPost, path+"/suspend", object{"revision": key.Revision, "reason": "Duplicate fixture request"}, 409, nil)
+	ga10API(t, ctx, peer, http.MethodPost, path+"/resume", object{"revision": governanceRevision(t, peer), "reason": "Resume fixture Key"}, 200, nil)
 	for len(want) != 0 {
 		select {
 		case got := <-events:
 			example, ok := want[got.Type]
 			if !ok || got.ID == "" || got.OccurredAt.IsZero() || got.Version != example.Version ||
-				got.ProjectID != ga10Project || got.WorkspaceID != governanceWorkspace ||
+				got.ProjectID != "" || got.WorkspaceID != governanceWorkspace ||
 				got.Subject.Kind != example.Subject.Kind || got.Subject.ID != key.ID || got.Subject.LineageID != key.LineageID {
 				t.Fatal("unexpected Key transition event envelope")
 			}
@@ -110,7 +110,7 @@ func TestGA7ConsumerKeySuspensionBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	key := setupGovernanceKey(t, ctx, base).Key
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-suspend-browser.py", base, ga10Project, key.ID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-suspend-browser.py", base, key.Grants[0].ProjectID, key.LineageID)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA7 browser failed: %s", output)

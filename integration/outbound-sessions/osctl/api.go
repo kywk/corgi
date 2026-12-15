@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -57,7 +58,7 @@ func (a api) do(ctx context.Context, method, path string, in any) (int, []byte, 
 	if a.reviewer {
 		r.Header.Set("X-Integration-Actor", "fixture-reviewer")
 	}
-	if strings.HasPrefix(path, "/agents/") {
+	if strings.HasPrefix(path, "/v1/projects/") {
 		r.Header.Set("A2A-Version", "1.0")
 		r.Header.Set("Content-Type", "application/a2a+json")
 		r.Header.Set("Accept", "application/a2a+json")
@@ -106,9 +107,9 @@ type fixture struct {
 }
 
 func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixture, error) {
-	f := &fixture{admin: admin, project: "os12-" + run, workspace: "os12-ws-" + run, pool: "os12-pool-" + run, agent: "os12-agent-" + run}
+	f := &fixture{admin: admin, workspace: "os12-ws-" + run, pool: "os12-pool-" + run, agent: "os12-agent-" + run}
 	workspace := "/v1/admin/workspaces/" + f.workspace
-	project := workspace + "/projects/" + f.project
+
 	provider := "os12-provider-" + run
 	policy := object{
 		"capabilities": []string{capability}, "resource_pools": []string{f.pool},
@@ -127,19 +128,42 @@ func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixtu
 		}
 		return nil
 	}
+	var ids map[string]string
+	if raw := os.Getenv("OS_PROJECT_IDS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+			return nil, err
+		}
+	}
+	f.project = ids[f.workspace]
+	if f.project == "" {
+		if err := send(admin, "POST", "/v1/admin/workspaces", object{"id": f.workspace, "name": f.workspace}, 201, nil); err != nil {
+			return nil, err
+		}
+		var created struct{ ID string }
+		slug := "os12-" + run
+		if err := send(admin, "POST", workspace+"/projects", object{"slug": slug, "name": slug, "limits": policy, "policy": policy}, 201, &created); err != nil {
+			return nil, err
+		}
+		f.project = created.ID
+	}
+	if !strings.HasPrefix(f.project, "prj_") {
+		return nil, fmt.Errorf("缺少正式 Project ID")
+	}
+	project := workspace + "/projects/" + f.project
 	listing := project + "/publication"
 	status, _, err := admin.do(ctx, "GET", listing, nil)
 	if err != nil {
 		return nil, err
 	}
-	if status != 200 {
+	if status != 200 && status != 404 {
+		return nil, fmt.Errorf("讀取發布清冊失敗：HTTP %d", status)
+	}
+	if status == 404 {
 		steps := []struct {
 			method, path string
 			body         any
 			want         int
 		}{
-			{"POST", "/v1/admin/workspaces", object{"id": f.workspace, "name": f.workspace}, 201},
-			{"POST", workspace + "/projects", object{"id": f.project, "name": f.project, "limits": policy, "policy": policy}, 201},
 			{"PUT", "/v1/admin/resource-pools/" + f.pool, object{"capacity": poolCap}, 200},
 			{"PUT", "/v1/admin/providers/" + provider, object{"kind": "openai_compatible", "name": provider,
 				"endpoint": admin.base + "/fixture-provider/v1", "enabled": true, "expected_version": 0, "credential": "integration-model-credential"}, 200},
@@ -196,18 +220,18 @@ func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixtu
 			}
 		}
 	}
-	var key struct {
-		Token string
-		Key   struct {
-			Lineage string `json:"lineage_id"`
-		}
-	}
-	if err := send(admin, "POST", project+"/keys", object{"name": "os12", "environment": "non_prod",
-		"owner_actor_id": "fixture-author", "owning_team": "qa"}, 201, &key); err != nil {
+	keys := workspace + "/api-keys"
+	var list struct{ Revision int64 }
+	if err := send(admin, "GET", keys, nil, 200, &list); err != nil {
 		return nil, err
 	}
-	if err := send(admin, "PUT", project+"/consumers/"+key.Key.Lineage, object{"enabled": true, "actions": []string{"discover", "invoke", "read", "cancel"}, "targets": []string{f.agent}}, 200, nil); err != nil {
+	var key struct{ Token string }
+	if err := send(admin, "POST", keys, object{"name": "os12", "environment": "non_prod", "owner": "fixture-author", "owningTeam": "qa", "revision": list.Revision,
+		"grants": []object{{"projectId": f.project, "enabled": true, "actions": []string{"discover", "invoke", "read", "cancel"}, "targets": []string{f.agent}}}}, 201, &key); err != nil {
 		return nil, err
+	}
+	if key.Token == "" {
+		return nil, fmt.Errorf("核發回應缺少 token")
 	}
 	f.consumer = api{base: admin.base, token: key.Token, hc: admin.hc}
 	return f, nil
@@ -241,7 +265,7 @@ func (f *fixture) issueNode(ctx context.Context, id string) (string, error) {
 
 func (f *fixture) submit(ctx context.Context, consumer api) (string, error) {
 	key := fmt.Sprintf("os12-%d-%d", time.Now().UnixNano(), f.seq.Add(1))
-	status, body, err := consumer.do(ctx, "POST", "/agents/"+f.agent+"/http/message:send", object{
+	status, body, err := consumer.do(ctx, "POST", "/v1/projects/"+f.project+"/agents/"+f.agent+"/http/message:send", object{
 		"message": object{"messageId": key, "role": "ROLE_USER", "parts": []object{{"data": object{"case": key}}}}, "configuration": object{"returnImmediately": true},
 	})
 	if err != nil {
@@ -260,7 +284,7 @@ func (f *fixture) submit(ctx context.Context, consumer api) (string, error) {
 }
 
 func (f *fixture) cancel(ctx context.Context, consumer api, id string) error {
-	status, body, err := consumer.do(ctx, "POST", "/agents/"+f.agent+"/http/tasks/"+id+":cancel", object{})
+	status, body, err := consumer.do(ctx, "POST", "/v1/projects/"+f.project+"/agents/"+f.agent+"/http/tasks/"+id+":cancel", object{})
 	if err != nil {
 		return err
 	}

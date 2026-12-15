@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,13 @@ func TestMissingCandidateSessionEndpointFails(t *testing.T) {
 				t.Fatalf("session endpoint status %d: %v", status, err)
 			}
 		})
+	}
+}
+
+func TestWorkspaceCredentialScan(t *testing.T) {
+	for _, env := range []string{"live", "test"} {
+		if !regexp.MustCompile(tokenPattern).MatchString("corgi_" + env + "_" + strings.Repeat("x", 43) + "_123456") {
+			t.Errorf("missing %s credential pattern", env)
+		}
 	}
 }

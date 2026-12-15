@@ -16,8 +16,8 @@ func TestGA6ConsumerKeyAdminBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga6-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	ga8Project(t, ctx, base)
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-metadata-browser.py", base, ga10Project,
+	p := ga8Project(t, ctx, base)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-metadata-browser.py", base, p.id,
 		"../examples/embedded/key-issue.json")
 	output, err := command.CombinedOutput()
 	if err != nil {

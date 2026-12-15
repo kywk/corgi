@@ -16,19 +16,16 @@ func TestGA14CostLineage(t *testing.T) {
 	cfg := governanceTestConfig(t)
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
 	const agent, nodeID = "cost-agent", "cost-worker"
-	p := project{id: ga10Project, workspace: governanceWorkspace, pool: "default"}
-	h := openHarness(t, cfg, adminDir, fixtureResourceHost(p, nodeID, "gateway"))
+	h, p := workerHarness(t, cfg, adminDir, governanceWorkspace, governanceSlug, "default", []string{modelID}, nil, "gateway", nodeID)
 	admin, base := h.admin, h.admin.base
-	h.createWorkspace(t, p.workspace)
-	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+
 	h.configureGatewayModel(t, p.workspace)
 	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
 	h.assignAgent(t, p, agent)
 	h.publish(t, p, agent)
-	keys := projectPath(p.workspace, p.id) + "/keys"
-	first := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys, governanceKeyBody("fixture-key")))
-	second := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys, governanceKeyBody("other-lineage")))
-	rotated := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys+"/"+first.Key.ID+"/rotate", nil))
+	first := admin.issueKey(t, "fixture-key", p)
+	second := admin.issueKey(t, "other-lineage", p)
+	rotated := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", governanceKeys+"/"+first.Key.LineageID+"/rotate", object{"revision": admin.revision(t, p.workspace)}))
 	expect(t, "rotated Key lineage", rotated.Key.LineageID, first.Key.LineageID)
 	node := registerGatewayFixtureNode(t, h, p, nodeID)
 	expected := make(map[string]consumerEventKey)
@@ -51,7 +48,7 @@ func TestGA14CostLineage(t *testing.T) {
 			Fees    string  `json:"successful_task_fees_minor"`
 		}
 	}
-	scope := "workspace_id=" + governanceWorkspace + "&project_id=" + ga10Project + "&currency=TWD"
+	scope := "workspace_id=" + governanceWorkspace + "&project_id=" + p.id + "&currency=TWD"
 	projectCosts := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope, nil))
 	if len(projectCosts.Totals) != 1 || projectCosts.Totals[0].Fees != "375" {
 		t.Fatal("Project costs must include charges from all three consumer Keys")
@@ -96,7 +93,7 @@ func TestGA14CostLineage(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-costs-browser.py",
-			base, ga10Project, first.Key.LineageID, second.Key.LineageID)
+			base, p.id, first.Key.LineageID, second.Key.LineageID)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("GA14 browser failed at %s", strings.TrimSpace(string(output)))
