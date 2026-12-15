@@ -48,6 +48,7 @@ func TestRudyActionExamples(t *testing.T) {
 func TestRudyActionClosedInputs(t *testing.T) {
 	for _, raw := range []string{
 		`{"action":"key.issue"}`,
+		`{"action":"project.create","workspace_id":"demo","project_id":"alpha","name":"Alpha"}`,
 		`{"action":"project.create","url":"https://example.invalid"}`,
 		`{"action":"project.create","policy":{}}`,
 		`{"action":"budget.update","name":"other"}`,
@@ -102,29 +103,38 @@ func TestPostgresRudyActions(t *testing.T) {
 	}
 	preview := func(body any) string {
 		p := unpack[rudyActionPreview](t, call(201, "POST", actionPath, body))
-		if p.Status != "preview" || p.ID == "" || p.Target == "" || p.ExpiresAt.IsZero() {
+		if p.Status != "preview" || p.ID == "" || p.Target == "" || p.ProjectID != "" || p.ExpiresAt.IsZero() {
 			t.Fatalf("preview: %+v", p)
 		}
 		return actionPath + "/" + p.ID
 	}
 	confirm := func(key string) map[string]any { return map[string]any{"confirmed": true, "request_id": key} }
-	verify := func(path, key string, version int64) {
+	verify := func(path, key string, version int64) string {
 		t.Helper()
-		for _, res := range []wireResponse{call(200, "POST", path+"/apply", confirm(key)), call(200, "POST", path+"/apply", confirm(key)), call(200, "GET", path, nil)} {
+		var projectID string
+		for i, res := range []wireResponse{call(200, "POST", path+"/apply", confirm(key)), call(200, "POST", path+"/apply", confirm(key)), call(200, "GET", path, nil)} {
 			p := unpack[rudyActionPreview](t, res)
 			if p.Status != "applied" || p.ResultVersion != version || p.AuditRef != p.ID {
 				t.Fatalf("receipt: %+v", p)
+			}
+			if i == 0 {
+				projectID = p.ProjectID
+			}
+			if p.ProjectID != projectID {
+				t.Fatal("receipt project ID changed")
 			}
 			var n int
 			if err := app.db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE request_id=$1 AND action='rudy.action.apply' AND outcome='ok'`, p.ID).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("audit %d %v", n, err)
 			}
 		}
+		return projectID
 	}
 	call(201, "POST", "/admin/workspaces", map[string]string{"id": "demo", "name": "Demo"})
-	create := map[string]string{"action": "project.create", "workspace_id": "demo", "project_id": fixtureQA, "name": "QA"}
+	create := map[string]string{"action": "project.create", "workspace_id": "demo", "slug": "qa-team", "name": "QA"}
 	rudyWant(f, 403, "POST", actionPath, "bootstrap", "", create)
 	rudyWant(f, 404, "POST", actionPath, "rudy-project", "", create)
+	call(400, "POST", actionPath, map[string]string{"action": "project.create", "workspace_id": "demo", "slug": "bad--slug", "name": "QA"})
 	path := preview(create)
 	second := preview(create)
 	rudyWant(f, 404, "GET", path, "rudy-peer", "", nil)
@@ -133,18 +143,31 @@ func TestPostgresRudyActions(t *testing.T) {
 	call(400, "POST", path+"/apply", map[string]any{"confirmed": true, "request_id": "change", "project_id": fixtureOther})
 	const collection = "/admin/workspaces/demo/projects"
 	call(404, "GET", collection+"/"+fixtureQA, nil)
-	verify(path, "create", 1)
-	projects := unpack[struct {
-		Projects []Project `json:"projects"`
-	}](t, call(200, "GET", collection, nil)).Projects
-	if len(projects) != 1 || projects[0].Name != "QA" || !strings.HasPrefix(projects[0].ID, "prj_") {
+	list := func() []Project {
+		return unpack[struct {
+			Projects []Project `json:"projects"`
+		}](t, call(200, "GET", collection, nil)).Projects
+	}
+	if len(list()) != 0 {
+		t.Fatal("preview created a project")
+	}
+	issued := verify(path, "create", 1)
+	projects := list()
+	if len(projects) != 1 || projects[0].Name != "QA" || projects[0].ID != issued ||
+		projects[0].Slug == nil || *projects[0].Slug != "qa-team" || !strings.HasPrefix(projects[0].ID, "prj_") {
 		t.Fatalf("expected one issued QA project, got %+v", projects)
 	}
 	id := projects[0].ID
 	project := collection + "/" + id
 	call(200, "GET", project, nil)
+	call(409, "POST", actionPath, create)
 	call(409, "POST", second+"/apply", confirm("other"))
 	call(409, "POST", path+"/apply", confirm("new-key"))
+
+	withoutSlug := preview(map[string]string{"action": "project.create", "workspace_id": "demo", "name": "No slug"})
+	if next := verify(withoutSlug, "no-slug", 1); next == id || !strings.HasPrefix(next, "prj_") {
+		t.Fatal("expected another issued ID")
+	}
 
 	budget := map[string]any{"period": "month", "mode": "shadow", "warning_micros": "10", "limit_micros": "20", "expected_version": 0}
 	input := map[string]any{"action": "budget.update", "workspace_id": "demo", "project_id": id, "currency": "TWD"}

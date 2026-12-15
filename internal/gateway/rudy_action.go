@@ -25,6 +25,7 @@ type rudyActionPreview struct {
 	Impact           string          `json:"impact"`
 	ApprovalRequired bool            `json:"approval_required"`
 	ExpiresAt        time.Time       `json:"expires_at"`
+	ProjectID        string          `json:"project_id,omitempty"`
 	ResultVersion    int64           `json:"result_version,omitempty"`
 	AuditRef         string          `json:"audit_ref,omitempty"`
 }
@@ -32,14 +33,15 @@ type rudyActionPreview struct {
 type rudyActionScope struct {
 	Action    string `json:"action"`
 	Workspace string `json:"workspace_id"`
-	Project   string `json:"project_id"`
 }
 type rudyProjectCreate struct {
 	rudyActionScope
-	Name string `json:"name"`
+	Slug *string `json:"slug,omitempty"`
+	Name string  `json:"name"`
 }
 type rudyBudgetUpdate struct {
 	rudyActionScope
+	Project  string `json:"project_id"`
 	Currency string `json:"currency"`
 	budgetWrite
 }
@@ -83,10 +85,10 @@ func (op *operation) authorizeRudyAction(input any) error {
 	switch a := input.(type) {
 	case *rudyProjectCreate:
 		op.event.ReasonCode = a.Action
-		if !validID(a.Workspace) || !validID(a.Project) {
+		if !validID(a.Workspace) {
 			return invalid("Invalid project scope")
 		}
-		op.event.WorkspaceID, op.event.ProjectID = a.Workspace, a.Project
+		op.event.WorkspaceID = a.Workspace
 		return op.authorizeScope(workbenchProjectWrite, a.Workspace, "")
 	case *rudyBudgetUpdate:
 		op.event.ReasonCode = a.Action
@@ -122,22 +124,27 @@ func (a rudyChatReorder) permutation(current []rudyChatRoute) bool {
 func (op *operation) runRudyAction(input any, p *rudyActionPreview, apply bool) error {
 	switch a := input.(type) {
 	case *rudyProjectCreate:
-		project := Project{WorkspaceID: a.Workspace, ID: a.Project, Name: a.Name, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
+		project := Project{WorkspaceID: a.Workspace, Slug: a.Slug, Name: a.Name, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
 		if err := op.validateNewProject(&project); err != nil {
 			return err
 		}
-		p.Target, p.Impact = a.Workspace+"/"+a.Project, "建立空專案，後續設定須另行授權"
+		p.Target, p.Impact = a.Workspace, "建立空專案，後續設定須另行授權"
+		if a.Slug != nil {
+			p.Target += "/" + *a.Slug
+		}
 		if apply {
-			_, err := op.insertProject(project)
-			p.ResultVersion = project.PolicyVersion
-			return err
-		}
-		var exists bool
-		if err := op.row(`SELECT EXISTS(SELECT 1 FROM gateway_projects WHERE workspace_id=$1 AND id=$2)`, a.Workspace, a.Project).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			return errState
+			created, err := op.insertProject(project)
+			if err != nil {
+				return err
+			}
+			result := created.body.(Project)
+			p.ProjectID, p.ResultVersion = result.ID, result.PolicyVersion
+		} else if a.Slug != nil {
+			if _, err := op.resolveProjectRef(a.Workspace, *a.Slug); err == nil {
+				return errState
+			} else if err != errNotFound {
+				return err
+			}
 		}
 	case *rudyBudgetUpdate:
 		if err := a.validate(a.Currency); err != nil {
@@ -224,18 +231,22 @@ func previewRudyAction(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	data, err := json.Marshal(p)
-	if err != nil {
-		return reply{}, err
-	}
 	actor := op.actor.Actor.ID
-	sealed, err := op.gateway.sealCredential(actionSealScope, actor+"/"+p.ID, string(data))
+	sealed, err := op.sealRudyPreview(p)
 	if err != nil {
 		return reply{}, err
 	}
 	_, err = op.exec(`INSERT INTO gateway_rudy_action_previews(id,actor_id,sealed_preview,input_digest,expires_at) VALUES ($1,$2,$3,$4,$5)`, p.ID, actor, sealed, jsonHash(input), p.ExpiresAt)
 	op.event.RequestID, op.event.ResourceID = p.ID, p.Target
 	return respond(http.StatusCreated, p), err
+}
+
+func (op *operation) sealRudyPreview(p rudyActionPreview) ([]byte, error) {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	return op.gateway.sealCredential(actionSealScope, op.actor.Actor.ID+"/"+p.ID, string(data))
 }
 
 func (op *operation) readRudyAction(apply bool) (reply, error) {
@@ -313,8 +324,15 @@ func (op *operation) readRudyAction(apply bool) (reply, error) {
 		if err := op.runRudyAction(input, &p, true); err != nil {
 			return reply{}, err
 		}
-		err = op.row(`UPDATE gateway_rudy_action_previews SET request_id=$2,result_version=$3,applied_at=$4
-			WHERE id=$1 AND request_id IS NULL AND expires_at>$4 RETURNING result_version`, id, confirmation.RequestID, p.ResultVersion, op.now).Scan(&p.ResultVersion)
+		// Persist the issued ID in the sealed receipt without changing the confirmed input.
+		if p.ProjectID != "" {
+			sealed, err = op.sealRudyPreview(p)
+			if err != nil {
+				return reply{}, err
+			}
+		}
+		err = op.row(`UPDATE gateway_rudy_action_previews SET request_id=$2,result_version=$3,applied_at=$4,sealed_preview=$5
+			WHERE id=$1 AND request_id IS NULL AND expires_at>$4 RETURNING result_version`, id, confirmation.RequestID, p.ResultVersion, op.now, sealed).Scan(&p.ResultVersion)
 		if errors.Is(err, sql.ErrNoRows) {
 			return reply{}, errConflict
 		}

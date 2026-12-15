@@ -15,14 +15,14 @@ Content-Type: application/json
 
 ## 從側欄建立空專案與預算
 
-使用具名管理台 session 和 Origin，依序將下列兩份 JSON 分別送到 `POST /v1/admin/rudy/actions/previews`。先確認專案建立成功，再預覽 TWD 每月預算。
+使用具名管理台 session 和 Origin，依序將下列兩份 JSON 分別送到 `POST /v1/admin/rudy/actions/previews`。建立專案的 slug 選填，不接受 project_id。確認套用後，以收據頂層的 project_id 取代第二份範例的 prj_ 開頭識別碼，再預覽 TWD 每月預算。
 
 ```json
-{"action":"project.create","workspace_id":"sample-workspace","project_id":"support","name":"客服"}
+{"action":"project.create","workspace_id":"sample-workspace","slug":"support","name":"客服"}
 ```
 
 ```json
-{"action":"budget.update","workspace_id":"sample-workspace","project_id":"support","currency":"TWD","expected_version":0,"period":"month","mode":"hard","warning_micros":"8000000","limit_micros":"10000000"}
+{"action":"budget.update","workspace_id":"sample-workspace","project_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","currency":"TWD","expected_version":0,"period":"month","mode":"hard","warning_micros":"8000000","limit_micros":"10000000"}
 ```
 
 每次先核對回傳的 target、before、after 和 expires_at，再送 `POST /v1/admin/rudy/actions/previews/{id}/apply`，本文為 `{"confirmed":true,"request_id":"sample-create-1"}`，第二次改用 `sample-budget-1`。回應遺失先 GET 同一預覽，重送沿用原鍵。預算已存在時，從成本報表取同一專案與幣別的 version，重新核對後再預覽。

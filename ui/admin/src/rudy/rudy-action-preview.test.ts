@@ -7,7 +7,7 @@ import type { Action, Preview } from './rudy-action-preview-api';
 import type { RudyChatRoute } from './rudy-chat-api';
 
 const scope = { workspace_id: 'demo', project_id: 'alpha' };
-const action: Action = { action: 'project.create', ...scope, name: 'Alpha' };
+const action: Action = { action: 'project.create', workspace_id: 'demo', slug: 'alpha', name: 'Alpha' };
 const preview: Preview = {
   id: 'action-123', status: 'preview', target: 'demo/alpha', before: null, after: action,
   impact: '建立空專案', approval_required: false, expires_at: new Date(Date.now() + 600000).toISOString(),
@@ -70,7 +70,7 @@ test('預算讀取限定同一 Workspace 與 Project', async () => {
 
 test('確認回應遺失先查回，仍待確認時重送沿用同鍵，再查回收據', async () => {
   const calls: [string, unknown][] = [];
-  const receipt = { ...preview, status: 'applied', audit_ref: preview.id, result_version: 1 };
+  const receipt = { ...preview, status: 'applied', project_id: 'prj_019b4a2e-7c12-7000-8000-123456789abc', audit_ref: preview.id, result_version: 1 };
   const api = actionAPI(async <T>(path: string, options?: RequestInit) => {
     calls.push([path, options?.body ? JSON.parse(String(options.body)) : undefined]);
     if (calls.length === 1) throw new TypeError('offline');

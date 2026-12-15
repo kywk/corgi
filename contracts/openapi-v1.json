@@ -47723,7 +47723,6 @@
             "required": [
               "action",
               "workspace_id",
-              "project_id",
               "name"
             ],
             "properties": {
@@ -47733,8 +47732,8 @@
               "workspace_id": {
                 "$ref": "#/components/schemas/Identifier"
               },
-              "project_id": {
-                "$ref": "#/components/schemas/Identifier"
+              "slug": {
+                "$ref": "#/components/schemas/ProjectSlug"
               },
               "name": {
                 "type": "string"
@@ -47874,6 +47873,10 @@
           },
           "expires_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "project_id": {
+            "description": "僅 project.create 套用成功的收據回傳系統核發的專案 ID。",
+            "$ref": "#/components/schemas/CanonicalProjectId"
           },
           "result_version": {
             "type": "integer",
