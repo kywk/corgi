@@ -3,10 +3,12 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
-	"time"
 
 	corgi "github.com/whippet/corgi/sdks/go"
 )
@@ -113,8 +115,7 @@ func TestAdminSessionCookie_LoginLDAPAndTokenAndOriginAndLogout(t *testing.T) {
 	}
 }
 
-func TestAdminConsumers_Keys_AndKeyRequests(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
+func TestAdminOAuthConsumers(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer admin-bearer" {
@@ -142,72 +143,6 @@ func TestAdminConsumers_Keys_AndKeyRequests(t *testing.T) {
 				Enabled:    req.Enabled,
 				Actions:    req.Actions,
 				Targets:    req.Targets,
-			})
-
-		// Keys
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"keys": []Key{{ID: "key-1", WorkspaceID: "ws-1", ProjectID: "pr-1", Name: "dev", Status: "active", CreatedAt: now}},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys":
-			var req CreateKeyRequest
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req.Environment == "prod" {
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"error":{"code":"approval_required","message":"prod keys require approval"}}`))
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(IssuedKey{
-				Key:   Key{ID: "key-1", WorkspaceID: "ws-1", ProjectID: "pr-1", Name: req.Name, Environment: req.Environment, Status: "active", CreatedAt: now},
-				Token: "corgi_k_once",
-			})
-		case r.Method == http.MethodPatch && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1":
-			var req UpdateKeyRequest
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			rps := 0
-			if req.RateLimitRPS != nil {
-				rps = *req.RateLimitRPS
-			}
-			_ = json.NewEncoder(w).Encode(Key{ID: "key-1", RateLimitRPS: rps, Status: "active", CreatedAt: now})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1/rotate":
-			w.WriteHeader(http.StatusCreated)
-			prev := "key-1"
-			_ = json.NewEncoder(w).Encode(IssuedKey{
-				Key:   Key{ID: "key-2", LineageID: "key-1", SupersedesKeyID: &prev, Status: "active", CreatedAt: now},
-				Token: "corgi_k_rotated",
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1/suspend":
-			reason := "incident"
-			_ = json.NewEncoder(w).Encode(Key{ID: "key-1", Status: "suspended", SuspendedReason: &reason, CreatedAt: now})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1/resume":
-			_ = json.NewEncoder(w).Encode(Key{ID: "key-1", Status: "active", CreatedAt: now})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1/claim":
-			_ = json.NewEncoder(w).Encode(Key{ID: "key-1", OwningTeam: "platform", HandoverState: "none", CreatedAt: now})
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/keys/key-1":
-			w.WriteHeader(http.StatusNoContent)
-
-		// Key Requests
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/key-requests":
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(KeyRequest{ID: "req-1", WorkspaceID: "ws-1", ProjectID: "pr-1", Environment: "prod", Status: "pending"})
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/key-requests":
-			if r.URL.Query().Get("workspace_id") != "ws-1" || r.URL.Query().Get("status") != "pending" {
-				t.Errorf("unexpected ListKeyRequests query: %s", r.URL.RawQuery)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"requests": []KeyRequest{{ID: "req-1", WorkspaceID: "ws-1", ProjectID: "pr-1", Environment: "prod", Status: "pending"}},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/key-requests/req-1/approve":
-			_ = json.NewEncoder(w).Encode(KeyRequest{ID: "req-1", Status: "approved"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/key-requests/req-1/reject":
-			reason := "not needed"
-			_ = json.NewEncoder(w).Encode(KeyRequest{ID: "req-1", Status: "rejected", Reason: &reason})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/workspaces/ws-1/projects/pr-1/key-requests/req-1/issue":
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(IssuedKey{
-				Key:   Key{ID: "key-prod-1", Environment: "prod", Status: "active", CreatedAt: now},
-				Token: "corgi_k_prod_once",
 			})
 
 		default:
@@ -246,67 +181,133 @@ func TestAdminConsumers_Keys_AndKeyRequests(t *testing.T) {
 		t.Fatalf("PutConsumer: %+v err=%v", putConsumer, err)
 	}
 
-	// Keys
-	keys, err := c.ListKeys(ctx, "ws-1", "pr-1")
-	if err != nil || len(keys) != 1 {
-		t.Fatalf("ListKeys: %+v err=%v", keys, err)
+}
+func TestWorkspaceKeyLifecycle(t *testing.T) {
+	const root = "/v1/admin/workspaces/W/"
+	ctx := context.Background()
+	expected := []string{
+		"GET api-keys",
+		"POST api-keys",
+		"GET api-keys/L",
+		"PATCH api-keys/L",
+		"PATCH api-keys/L",
+		"POST api-keys/L/rotate",
+		"POST api-keys/L/suspend",
+		"POST api-keys/L/resume",
+		"POST api-keys/L/revoke",
+		"POST key-requests",
+		"GET key-requests?status=pending",
+		"POST key-requests/R/approve",
+		"POST key-requests/R/reject",
+		"POST api-keys/L/claim",
+		"POST api-keys/L/claim",
+		"GET projects/P/availability",
+		"PUT projects/P/availability",
+		"GET projects/P/publications/x/availability",
+		"PUT projects/P/publications/x/availability",
+		"PATCH api-keys/L",
 	}
-	if _, err := c.CreateKey(ctx, "ws-1", "pr-1", CreateKeyRequest{Name: "p", Environment: "prod", OwnerActorID: "a", OwningTeam: "t"}); err == nil {
-		t.Fatal("expected 403 approval_required for prod key direct creation")
-	} else if apiErr, ok := corgi.IsAPIError(err); !ok || apiErr.Code != "approval_required" {
-		t.Fatalf("expected approval_required APIError, got %v", err)
+	i := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if i >= len(expected) || r.Method+" "+strings.TrimPrefix(r.URL.RequestURI(), root) != expected[i] || !strings.HasPrefix(r.URL.Path, root) {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(400)
+			return
+		}
+		i++
+		var data map[string]any
+		if r.Method != "GET" {
+			json.NewDecoder(r.Body).Decode(&data)
+			if data["revision"] != float64(4) {
+				t.Error(data)
+			}
+		}
+		switch i {
+		case 1, 11:
+			io.WriteString(w, `{"items":[{"id":"item"}],"revision":4}`)
+			return
+		case 2, 10:
+			var grants any
+			json.Unmarshal([]byte(`[{"projectId":"P","enabled":true,"actions":["invoke"],"targets":["x"],"createSubproject":false}]`), &grants)
+			if !reflect.DeepEqual(data["grants"], grants) || data["owner"] != "user" || data["owningTeam"] != "team" {
+				t.Error(data)
+			}
+		case 4:
+			if _, ok := data["grants"]; ok {
+				t.Error("omitted grants replaced")
+			}
+		case 5:
+			if !reflect.DeepEqual(data["grants"], []any{}) {
+				t.Error(data)
+			}
+		case 12:
+			w.WriteHeader(403)
+			io.WriteString(w, `{"error":{"code":"second_reviewer_required"}}`)
+			return
+		case 14:
+			io.WriteString(w, `{"key":{"lineageId":"L"},"token":"once"}`)
+			return
+		case 15, 19:
+			w.WriteHeader(409)
+			return
+		case 17:
+			if data["enabled"] != false {
+				t.Error(data)
+			}
+		case 20:
+			w.WriteHeader(404)
+			return
+		}
+		io.WriteString(w, `{"revision":5,"lineageId":"L"}`)
+	}))
+	defer srv.Close()
+	c, err := NewClient(Config{BaseURL: srv.URL, AllowInsecureHTTP: true, TokenProvider: corgi.StaticTokenProvider("operator")})
+	if err != nil {
+		t.Fatal(err)
 	}
-	issued, err := c.CreateKey(ctx, "ws-1", "pr-1", CreateKeyRequest{Name: "dev", Environment: "non_prod", OwnerActorID: "a", OwningTeam: "t"})
-	if err != nil || issued.Token != "corgi_k_once" {
-		t.Fatalf("CreateKey: %+v err=%v", issued, err)
+	check := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	rps := 25
-	updated, err := c.UpdateKey(ctx, "ws-1", "pr-1", "key-1", UpdateKeyRequest{RateLimitRPS: &rps})
-	if err != nil || updated.RateLimitRPS != 25 {
-		t.Fatalf("UpdateKey: %+v err=%v", updated, err)
+	denied := func(status int, err error) {
+		t.Helper()
+		if e, ok := corgi.IsAPIError(err); !ok || e.StatusCode != status {
+			t.Fatal(err)
+		}
 	}
-	overlap := 14
-	rotated, err := c.RotateKey(ctx, "ws-1", "pr-1", "key-1", RotateKeyRequest{OverlapDays: &overlap})
-	if err != nil || rotated.Token != "corgi_k_rotated" {
-		t.Fatalf("RotateKey: %+v err=%v", rotated, err)
+	page, err := c.ListKeys(ctx, "W", "")
+	if err != nil || page.Revision != 4 || len(page.Items) != 1 {
+		t.Fatal(page, err)
 	}
-	suspended, err := c.SuspendKey(ctx, "ws-1", "pr-1", "key-1", "incident")
-	if err != nil || suspended.Status != "suspended" {
-		t.Fatalf("SuspendKey: %+v err=%v", suspended, err)
+	req := CreateKeyRequest{Name: "example", Owner: "user", OwningTeam: "team", Revision: 4, Grants: []Grant{{ProjectID: "P", Enabled: true, Actions: []string{"invoke"}, Targets: []string{"x"}}}}
+	check(c.CreateKey(ctx, "W", req))
+	check(c.GetKey(ctx, "W", "L"))
+	check(c.UpdateKey(ctx, "W", "L", UpdateKeyRequest{Revision: 4}))
+	check(c.UpdateKey(ctx, "W", "L", UpdateKeyRequest{Revision: 4, Grants: &[]Grant{}}))
+	check(c.RotateKey(ctx, "W", "L", RotateKeyRequest{Revision: 4}))
+	action := ActionRequest{Revision: 4, Reason: "review"}
+	check(c.SuspendKey(ctx, "W", "L", action))
+	check(c.ResumeKey(ctx, "W", "L", action))
+	check(c.RevokeKey(ctx, "W", "L", action))
+	req.Environment = "prod"
+	check(c.CreateKeyRequest(ctx, "W", req))
+	check(c.ListKeyRequests(ctx, "W", ListKeyRequestsQuery{Status: "pending"}))
+	_, err = c.ApproveKeyRequest(ctx, "W", "R", action)
+	denied(403, err)
+	check(c.RejectKeyRequest(ctx, "W", "R", action))
+	key, err := c.ClaimKey(ctx, "W", "L", 4)
+	if err != nil || key.Token != "once" || key.Key.LineageID != "L" {
+		t.Fatal("claim", err)
 	}
-	resumed, err := c.ResumeKey(ctx, "ws-1", "pr-1", "key-1", "resolved")
-	if err != nil || resumed.Status != "active" {
-		t.Fatalf("ResumeKey: %+v err=%v", resumed, err)
-	}
-	claimed, err := c.ClaimKey(ctx, "ws-1", "pr-1", "key-1", ClaimKeyRequest{OwningTeam: "platform"})
-	if err != nil || claimed.OwningTeam != "platform" {
-		t.Fatalf("ClaimKey: %+v err=%v", claimed, err)
-	}
-	if err := c.DeleteKey(ctx, "ws-1", "pr-1", "key-1"); err != nil {
-		t.Fatalf("DeleteKey: %v", err)
-	}
-
-	// Key Requests
-	kr, err := c.CreateKeyRequest(ctx, "ws-1", "pr-1", CreateKeyRequestInput{
-		Name: "prod-web", Environment: "prod", OwnerActorID: "alice", OwningTeam: "web",
-	})
-	if err != nil || kr.Status != "pending" {
-		t.Fatalf("CreateKeyRequest: %+v err=%v", kr, err)
-	}
-	krs, err := c.ListKeyRequests(ctx, ListKeyRequestsQuery{WorkspaceID: "ws-1", Status: "pending"})
-	if err != nil || len(krs) != 1 {
-		t.Fatalf("ListKeyRequests: %+v err=%v", krs, err)
-	}
-	approved, err := c.ApproveKeyRequest(ctx, "ws-1", "pr-1", "req-1", "LGTM")
-	if err != nil || approved.Status != "approved" {
-		t.Fatalf("ApproveKeyRequest: %+v err=%v", approved, err)
-	}
-	rejected, err := c.RejectKeyRequest(ctx, "ws-1", "pr-1", "req-1", "not needed")
-	if err != nil || rejected.Status != "rejected" {
-		t.Fatalf("RejectKeyRequest: %+v err=%v", rejected, err)
-	}
-	prodIssued, err := c.IssueKeyRequest(ctx, "ws-1", "pr-1", "req-1")
-	if err != nil || prodIssued.Token != "corgi_k_prod_once" {
-		t.Fatalf("IssueKeyRequest: %+v err=%v", prodIssued, err)
-	}
+	_, err = c.ClaimKey(ctx, "W", "L", 4)
+	denied(409, err)
+	check(c.GetProjectAvailability(ctx, "W", "P"))
+	check(c.SetProjectAvailability(ctx, "W", "P", false, 4))
+	check(c.GetPublicationAvailability(ctx, "W", "P", "x"))
+	_, err = c.SetPublicationAvailability(ctx, "W", "P", "x", true, 4)
+	denied(409, err)
+	_, err = c.UpdateKey(ctx, "W", "L", UpdateKeyRequest{Revision: 4, Grants: &[]Grant{{ProjectID: "foreign"}}})
+	denied(404, err)
 }

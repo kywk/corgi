@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Client is the Corgi Web backend consumer SDK execution-plane client.
+// Client is a standalone A2A client. Use Connect for Corgi projects.
 type Client struct {
 	baseURL           string
 	tokenProvider     TokenProvider
@@ -28,7 +28,7 @@ type Client struct {
 	userAgent         string
 }
 
-// NewClient creates a new execution-plane Client with secure defaults.
+// NewClient creates a standalone A2A client with secure defaults.
 func NewClient(cfg Config) (*Client, error) {
 	var normalizedBase string
 	if strings.TrimSpace(cfg.BaseURL) != "" {
@@ -68,12 +68,14 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// ListAgents calls GET /v1/agents with optional pagination cursor.
-func (c *Client) ListAgents(ctx context.Context, cursor string, opts ...CallOption) (*AgentListPage, error) {
-	if c.baseURL == "" {
-		return nil, fmt.Errorf("corgi: BaseURL is required for ListAgents")
+// ListAgents lists discoverable targets under the resolved project ID.
+func (p *Project) ListAgents(ctx context.Context, cursor string, opts ...CallOption) (*AgentListPage, error) {
+	if err := p.guard(""); err != nil {
+		return nil, err
 	}
-	endpoint := c.baseURL + "/v1/agents"
+	endpoint := p.base() + "/agents"
+	co := applyCallOptions(opts)
+	co.project = p
 	if cursor != "" {
 		endpoint += "?cursor=" + url.QueryEscape(cursor)
 	}
@@ -81,7 +83,7 @@ func (c *Client) ListAgents(ctx context.Context, cursor string, opts ...CallOpti
 	headers := make(http.Header)
 	headers.Set("Accept", MediaTypeJSON)
 
-	respBody, _, err := c.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, applyCallOptions(opts))
+	respBody, _, err := p.c.client.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, co)
 	if err != nil {
 		return nil, err
 	}
@@ -96,25 +98,7 @@ func (c *Client) ListAgents(ctx context.Context, cursor string, opts ...CallOpti
 	return &page, nil
 }
 
-// Agent returns an AgentClient bound to <BaseURL>/agents/<alias>.
-func (c *Client) Agent(alias string) *AgentClient {
-	cleanAlias := strings.Trim(strings.TrimSpace(alias), "/")
-	var cardURL, httpBaseURL string
-	if c.baseURL != "" && cleanAlias != "" {
-		agentBase := c.baseURL + "/agents/" + url.PathEscape(cleanAlias)
-		cardURL = agentBase + "/.well-known/agent-card.json"
-		httpBaseURL = agentBase + "/http"
-	}
-	return &AgentClient{
-		client:      c,
-		alias:       cleanAlias,
-		cardURL:     cardURL,
-		httpBaseURL: httpBaseURL,
-	}
-}
-
-// FromCardURL creates an AgentClient bound directly to an A2A Agent Card URL,
-// without depending on Corgi's /v1/agents catalog.
+// FromCardURL creates an AgentClient bound directly to an A2A Agent Card URL.
 func (c *Client) FromCardURL(cardURL string) (*AgentClient, error) {
 	u, err := ValidateURL(cardURL, c.allowInsecureHTTP)
 	if err != nil {
@@ -126,8 +110,7 @@ func (c *Client) FromCardURL(cardURL string) (*AgentClient, error) {
 	}, nil
 }
 
-// FromHTTPBaseURL creates an AgentClient bound directly to an A2A HTTP+JSON base URL,
-// without depending on Corgi's /v1/agents catalog or card discovery.
+// FromHTTPBaseURL creates an AgentClient bound directly to an A2A HTTP+JSON base URL.
 func (c *Client) FromHTTPBaseURL(httpBaseURL string) (*AgentClient, error) {
 	u, err := ValidateURL(httpBaseURL, c.allowInsecureHTTP)
 	if err != nil {
@@ -158,6 +141,9 @@ func (c *Client) resolveToken(ctx context.Context, co callOptions) (string, erro
 }
 
 func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body []byte, headers http.Header, co callOptions) (*http.Request, error) {
+	if err := co.guard(); err != nil {
+		return nil, err
+	}
 	token, err := c.resolveToken(ctx, co)
 	if err != nil {
 		return nil, err
@@ -232,6 +218,9 @@ func (c *Client) doBuffered(ctx context.Context, method, rawURL string, body []b
 		}
 
 		apiErr := ParseAPIError(resp, respBody)
+		if rejection := co.rejection(apiErr); rejection != nil {
+			return nil, nil, rejection
+		}
 		lastErr = apiErr
 		if !retryable || !apiErr.Retryable || attempt == maxAttempts-1 {
 			return nil, nil, apiErr
@@ -257,21 +246,23 @@ func (c *Client) doStream(ctx context.Context, method, rawURL string, body []byt
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
-		return nil, ParseAPIError(resp, respBody)
+		apiErr := ParseAPIError(resp, respBody)
+		if rejection := co.rejection(apiErr); rejection != nil {
+			return nil, rejection
+		}
+		return nil, apiErr
 	}
 	return newEventStream(resp.Body), nil
 }
 
 func (c *Client) backoffDelay(attempt int, retryAfter time.Duration) time.Duration {
-	if retryAfter > 0 {
-		return retryAfter
-	}
+
 	mult := math.Pow(c.retryPolicy.Multiplier, float64(attempt))
 	d := time.Duration(float64(c.retryPolicy.InitialBackoff) * mult)
 	if d > c.retryPolicy.MaxBackoff {
 		d = c.retryPolicy.MaxBackoff
 	}
-	return d
+	return max(retryAfter, d)
 }
 
 func isTransientNetError(ctx context.Context, err error) bool {

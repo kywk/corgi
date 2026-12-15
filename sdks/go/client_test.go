@@ -31,6 +31,14 @@ func newTestClient(t *testing.T, baseURL string, token string, retry *RetryPolic
 	return c
 }
 
+func directAgent(t *testing.T, c *Client) *AgentClient {
+	t.Helper()
+	a, err := c.FromHTTPBaseURL(c.baseURL + "/agents/summary/http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
 func TestSecurityDefaults_HTTPSAndUserinfoAndNoRedirect(t *testing.T) {
 	// Default client rejects http://
 	if _, err := NewClient(Config{BaseURL: "http://gateway.example.com"}); err == nil {
@@ -56,7 +64,7 @@ func TestSecurityDefaults_HTTPSAndUserinfoAndNoRedirect(t *testing.T) {
 	defer redirectSrv.Close()
 
 	c := newTestClient(t, redirectSrv.URL, "secret-token", &RetryPolicy{DisableRetries: true})
-	_, err := c.ListAgents(context.Background(), "")
+	_, err := directAgent(t, c).GetTask(context.Background(), "task")
 	if err == nil {
 		t.Fatal("expected error on 302 redirect")
 	}
@@ -71,7 +79,15 @@ func TestSecurityDefaults_HTTPSAndUserinfoAndNoRedirect(t *testing.T) {
 
 func TestListAgents_Pagination(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/agents" {
+		switch r.URL.Path {
+		case "/v1/handshake":
+			io.WriteString(w, `{"workspace":{"id":"W"},"projects":[{"index":0,"id":"P","slug":"demo","permissions":{"access":true,"actions":["discover"]}}]}`)
+			return
+		case "/v1/projects/P/availability":
+			io.WriteString(w, `{"projectId":"P","revision":1,"project":{"enabled":true,"available":true},"targets":[]}`)
+			return
+		}
+		if r.URL.Path != "/v1/projects/P/agents" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-1" {
@@ -84,7 +100,7 @@ func TestListAgents_Pagination(t *testing.T) {
 		w.Header().Set("Content-Type", MediaTypeJSON)
 		if cursor == "" {
 			_ = json.NewEncoder(w).Encode(AgentListPage{
-				Items:      []AgentCatalogItem{{Alias: "summary", CardURL: "https://gw.example/agents/summary/.well-known/agent-card.json"}},
+				Items:      []AgentCatalogItem{{Alias: "summary", CardURL: "https://gw.example/v1/projects/P/agents/summary/.well-known/agent-card.json"}},
 				NextCursor: "page-2",
 			})
 			return
@@ -93,12 +109,22 @@ func TestListAgents_Pagination(t *testing.T) {
 			t.Errorf("unexpected cursor: %q", cursor)
 		}
 		_ = json.NewEncoder(w).Encode(AgentListPage{
-			Items: []AgentCatalogItem{{Alias: "translate", CardURL: "https://gw.example/agents/translate/.well-known/agent-card.json"}},
+			Items: []AgentCatalogItem{{Alias: "translate", CardURL: "https://gw.example/v1/projects/P/agents/translate/.well-known/agent-card.json"}},
 		})
 	}))
 	defer srv.Close()
 
-	c := newTestClient(t, srv.URL, "tok-1", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := Connect(ctx, Options{Endpoint: srv.URL, APIKey: "tok-1", Projects: []string{"demo"}, AllowInsecureHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c := conn.Project("demo")
+	if err = c.WaitUntilReady(ctx); err != nil {
+		t.Fatal(err)
+	}
 	page1, err := c.ListAgents(context.Background(), "")
 	if err != nil {
 		t.Fatalf("ListAgents page 1: %v", err)
@@ -261,7 +287,7 @@ func TestSendMessage_FixedMessageIDRetryAnd429RetryAfter(t *testing.T) {
 		MaxBackoff:     50 * time.Millisecond,
 	})
 
-	task, err := c.Agent("summary").SendMessage(context.Background(), SendMessageRequest{
+	task, err := directAgent(t, c).SendMessage(context.Background(), SendMessageRequest{
 		Message: Message{
 			Parts: []Part{NewDataPart(map[string]any{"text": "hello"})},
 		},
@@ -317,7 +343,7 @@ func TestNoRetryOnNonRetryableErrors(t *testing.T) {
 				MaxRetries:     3,
 				InitialBackoff: time.Millisecond,
 			})
-			_, err := c.Agent("summary").SendMessage(context.Background(), SendMessageRequest{
+			_, err := directAgent(t, c).SendMessage(context.Background(), SendMessageRequest{
 				Message: Message{Parts: []Part{NewDataPart(map[string]any{"text": "x"})}},
 			})
 			if err == nil {
@@ -497,7 +523,7 @@ func TestStreamMessage_AndSubscribeTask_AndNoRetry(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv.URL, "tok", &RetryPolicy{MaxRetries: 3, InitialBackoff: time.Millisecond})
-	agent := c.Agent("summary")
+	agent := directAgent(t, c)
 
 	// Streaming must NOT retry 503
 	if _, err := agent.StreamMessage(context.Background(), SendMessageRequest{
@@ -569,7 +595,7 @@ func TestDownloadArtifact_SameOriginAndSignedQuery(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv.URL, "service-tok", nil)
-	agent := c.Agent("summary")
+	agent := directAgent(t, c)
 
 	// Cross-origin artifact download must be rejected
 	if _, err := agent.DownloadArtifact(context.Background(), "http://other-host.example/artifacts/download?sig=1"); err == nil {
@@ -690,7 +716,7 @@ func TestPerRequestTokenProviderOverride(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv.URL, "default-service-tok", nil)
-	if _, err := c.ListAgents(context.Background(), "", WithTokenProvider(StaticTokenProvider("user-delegated-tok"))); err != nil {
+	if _, err := directAgent(t, c).GetTask(context.Background(), "task", WithTokenProvider(StaticTokenProvider("user-delegated-tok"))); err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
 	if seenAuth != "Bearer user-delegated-tok" {
@@ -725,5 +751,21 @@ func TestParseAPIError_BothLayers(t *testing.T) {
 	var target *APIError
 	if !errors.As(err3, &target) {
 		t.Fatal("APIError should work with errors.As")
+	}
+}
+
+func TestConnectValidation(t *testing.T) {
+	for _, o := range []Options{
+		{Endpoint: "https://gateway.example", APIKey: "K"},
+		{Endpoint: "https://gateway.example", Projects: []string{"demo"}},
+		{Endpoint: "https://gateway.example?query=1", APIKey: "K", Projects: []string{"demo"}},
+		{Endpoint: "https://gateway.example", APIKey: "K", Projects: []string{"demo", "bad--slug"}},
+		{Endpoint: "https://gateway.example", APIKey: "K", Projects: []string{"demo"}, CheckTimeout: -1},
+		{Endpoint: "http://gateway.example", APIKey: "K", Projects: []string{"demo"}, AllowInsecureHTTP: true},
+	} {
+		if c, err := Connect(context.Background(), o); err == nil {
+			c.Close()
+			t.Error("invalid connection accepted")
+		}
 	}
 }

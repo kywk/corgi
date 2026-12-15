@@ -42,7 +42,7 @@ type Config struct {
 }
 
 // Client interacts with Corgi's /v1/admin management routes for sessions,
-// consumer registration, Project Keys, and production Key Requests.
+// consumer registration, Workspace API keys, and production Key Requests.
 type Client struct {
 	baseURL       string
 	tokenProvider corgi.TokenProvider
@@ -186,6 +186,9 @@ func (c *Client) PutConsumer(ctx context.Context, workspaceID, projectID, consum
 	if strings.TrimSpace(consumerID) == "" {
 		return nil, fmt.Errorf("corgi/admin: consumerID is required")
 	}
+	if strings.TrimSpace(req.Issuer) == "" || strings.TrimSpace(req.ClientID) == "" {
+		return nil, fmt.Errorf("corgi/admin: OAuth issuer and client ID required")
+	}
 	if req.Actions == nil {
 		req.Actions = []string{}
 	}
@@ -194,229 +197,6 @@ func (c *Client) PutConsumer(ctx context.Context, workspaceID, projectID, consum
 	}
 	var out Consumer
 	if err := c.doJSON(ctx, http.MethodPut, p+"/consumers/"+url.PathEscape(consumerID), req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ListKeys lists Project Keys under a Project (GET /v1/admin/workspaces/{w}/projects/{p}/keys).
-func (c *Client) ListKeys(ctx context.Context, workspaceID, projectID string) ([]Key, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Keys []Key `json:"keys"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, p+"/keys", nil, &resp, true); err != nil {
-		return nil, err
-	}
-	if resp.Keys == nil {
-		resp.Keys = []Key{}
-	}
-	return resp.Keys, nil
-}
-
-// CreateKey issues a new Project Key (POST /v1/admin/workspaces/{w}/projects/{p}/keys).
-func (c *Client) CreateKey(ctx context.Context, workspaceID, projectID string, req CreateKeyRequest) (*IssuedKey, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	var out IssuedKey
-	if err := c.doJSON(ctx, http.MethodPost, p+"/keys", req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// UpdateKey updates governance metadata or limits on an existing Project Key
-// (PATCH /v1/admin/workspaces/{w}/projects/{p}/keys/{id}).
-func (c *Client) UpdateKey(ctx context.Context, workspaceID, projectID, keyID string, req UpdateKeyRequest) (*Key, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return nil, fmt.Errorf("corgi/admin: keyID is required")
-	}
-	var out Key
-	if err := c.doJSON(ctx, http.MethodPatch, p+"/keys/"+url.PathEscape(keyID), req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// RotateKey rotates a Project Key within the same lineage
-// (POST /v1/admin/workspaces/{w}/projects/{p}/keys/{id}/rotate).
-func (c *Client) RotateKey(ctx context.Context, workspaceID, projectID, keyID string, req RotateKeyRequest) (*IssuedKey, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return nil, fmt.Errorf("corgi/admin: keyID is required")
-	}
-	var out IssuedKey
-	if err := c.doJSON(ctx, http.MethodPost, p+"/keys/"+url.PathEscape(keyID)+"/rotate", req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// SuspendKey suspends an active Project Key (POST /v1/admin/workspaces/{w}/projects/{p}/keys/{id}/suspend).
-func (c *Client) SuspendKey(ctx context.Context, workspaceID, projectID, keyID, reason string) (*Key, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return nil, fmt.Errorf("corgi/admin: keyID is required")
-	}
-	var out Key
-	if err := c.doJSON(ctx, http.MethodPost, p+"/keys/"+url.PathEscape(keyID)+"/suspend", map[string]string{"reason": reason}, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ResumeKey resumes a suspended Project Key (POST /v1/admin/workspaces/{w}/projects/{p}/keys/{id}/resume).
-func (c *Client) ResumeKey(ctx context.Context, workspaceID, projectID, keyID, reason string) (*Key, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return nil, fmt.Errorf("corgi/admin: keyID is required")
-	}
-	var out Key
-	if err := c.doJSON(ctx, http.MethodPost, p+"/keys/"+url.PathEscape(keyID)+"/resume", map[string]string{"reason": reason}, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ClaimKey claims ownership of a pending handover Project Key
-// (POST /v1/admin/workspaces/{w}/projects/{p}/keys/{id}/claim).
-func (c *Client) ClaimKey(ctx context.Context, workspaceID, projectID, keyID string, req ClaimKeyRequest) (*Key, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return nil, fmt.Errorf("corgi/admin: keyID is required")
-	}
-	var out Key
-	if err := c.doJSON(ctx, http.MethodPost, p+"/keys/"+url.PathEscape(keyID)+"/claim", req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// DeleteKey revokes and deletes a Project Key (DELETE /v1/admin/workspaces/{w}/projects/{p}/keys/{id}).
-func (c *Client) DeleteKey(ctx context.Context, workspaceID, projectID, keyID string) error {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(keyID) == "" {
-		return fmt.Errorf("corgi/admin: keyID is required")
-	}
-	return c.doJSON(ctx, http.MethodDelete, p+"/keys/"+url.PathEscape(keyID), nil, nil, true)
-}
-
-// CreateKeyRequest submits a production key issuance approval request
-// (POST /v1/admin/workspaces/{w}/projects/{p}/key-requests).
-func (c *Client) CreateKeyRequest(ctx context.Context, workspaceID, projectID string, req CreateKeyRequestInput) (*KeyRequest, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	var out KeyRequest
-	if err := c.doJSON(ctx, http.MethodPost, p+"/key-requests", req, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ListKeyRequests queries key requests (GET /v1/admin/key-requests).
-func (c *Client) ListKeyRequests(ctx context.Context, query ListKeyRequestsQuery) ([]KeyRequest, error) {
-	params := url.Values{}
-	if query.WorkspaceID != "" {
-		params.Set("workspace_id", query.WorkspaceID)
-	}
-	if query.ProjectID != "" {
-		params.Set("project_id", query.ProjectID)
-	}
-	if query.Status != "" {
-		params.Set("status", query.Status)
-	}
-	path := "/v1/admin/key-requests"
-	if encoded := params.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	var resp struct {
-		Requests []KeyRequest `json:"requests"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, true); err != nil {
-		return nil, err
-	}
-	if resp.Requests == nil {
-		resp.Requests = []KeyRequest{}
-	}
-	return resp.Requests, nil
-}
-
-// ApproveKeyRequest approves a pending key request
-// (POST /v1/admin/workspaces/{w}/projects/{p}/key-requests/{id}/approve).
-func (c *Client) ApproveKeyRequest(ctx context.Context, workspaceID, projectID, requestID, note string) (*KeyRequest, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(requestID) == "" {
-		return nil, fmt.Errorf("corgi/admin: requestID is required")
-	}
-	body := map[string]string{}
-	if note != "" {
-		body["note"] = note
-	}
-	var out KeyRequest
-	if err := c.doJSON(ctx, http.MethodPost, p+"/key-requests/"+url.PathEscape(requestID)+"/approve", body, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// RejectKeyRequest rejects a pending key request
-// (POST /v1/admin/workspaces/{w}/projects/{p}/key-requests/{id}/reject).
-func (c *Client) RejectKeyRequest(ctx context.Context, workspaceID, projectID, requestID, reason string) (*KeyRequest, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(requestID) == "" {
-		return nil, fmt.Errorf("corgi/admin: requestID is required")
-	}
-	var out KeyRequest
-	if err := c.doJSON(ctx, http.MethodPost, p+"/key-requests/"+url.PathEscape(requestID)+"/reject", map[string]string{"reason": reason}, &out, true); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// IssueKeyRequest claims the one-time token for an approved key request (requester only)
-// (POST /v1/admin/workspaces/{w}/projects/{p}/key-requests/{id}/issue).
-func (c *Client) IssueKeyRequest(ctx context.Context, workspaceID, projectID, requestID string) (*IssuedKey, error) {
-	p, err := projectPath(workspaceID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(requestID) == "" {
-		return nil, fmt.Errorf("corgi/admin: requestID is required")
-	}
-	var out IssuedKey
-	if err := c.doJSON(ctx, http.MethodPost, p+"/key-requests/"+url.PathEscape(requestID)+"/issue", map[string]any{}, &out, true); err != nil {
 		return nil, err
 	}
 	return &out, nil

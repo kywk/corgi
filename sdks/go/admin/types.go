@@ -4,8 +4,8 @@ import "time"
 
 // Session represents the authenticated admin actor, role assignments, and visible workspaces.
 type Session struct {
-	Actor       Actor             `json:"actor"`
-	Assignments []RoleAssignment  `json:"assignments"`
+	Actor       Actor              `json:"actor"`
+	Assignments []RoleAssignment   `json:"assignments"`
 	Workspaces  []SessionWorkspace `json:"workspaces,omitempty"`
 }
 
@@ -32,7 +32,7 @@ type SessionWorkspace struct {
 	ProjectIDs []string `json:"project_ids,omitempty"`
 }
 
-// Consumer represents a registered OAuth or Project Key consumer binding under a Project.
+// Consumer represents a registered OAuth consumer binding under a Project.
 type Consumer struct {
 	ConsumerID  string     `json:"consumer_id"`
 	WorkspaceID string     `json:"workspace_id,omitempty"`
@@ -46,7 +46,7 @@ type Consumer struct {
 }
 
 // PutConsumerRequest replaces a consumer's authorization binding.
-// For OAuth consumers, provide Issuer and ClientID. For Project Key consumers, omit both.
+// Issuer and ClientID are required.
 type PutConsumerRequest struct {
 	Issuer   string   `json:"issuer,omitempty"`
 	ClientID string   `json:"client_id,omitempty"`
@@ -55,104 +55,110 @@ type PutConsumerRequest struct {
 	Targets  []string `json:"targets"`
 }
 
-// Key represents a Project Key and its governance metadata.
+type Grant struct {
+	ProjectID        string   `json:"projectId"`
+	Enabled          bool     `json:"enabled"`
+	Actions          []string `json:"actions"`
+	Targets          []string `json:"targets"`
+	CreateSubproject bool     `json:"createSubproject"`
+}
+
 type Key struct {
 	ID              string     `json:"id"`
-	WorkspaceID     string     `json:"workspace_id"`
-	ProjectID       string     `json:"project_id"`
+	WorkspaceID     string     `json:"workspaceId"`
+	LineageID       string     `json:"lineageId"`
+	MaskedKey       string     `json:"maskedKey"`
+	Status          string     `json:"status"`
 	Name            string     `json:"name"`
-	LineageID       string     `json:"lineage_id,omitempty"`
-	SupersedesKeyID *string    `json:"supersedes_key_id,omitempty"`
-	Environment     string     `json:"environment,omitempty"`
-	OwnerActorID    string     `json:"owner_actor_id,omitempty"`
-	OwningTeam      string     `json:"owning_team,omitempty"`
-	Description     *string    `json:"description,omitempty"`
-	Status          string     `json:"status,omitempty"`
-	SuspendedReason *string    `json:"suspended_reason,omitempty"`
-	HandoverState   string     `json:"handover_state,omitempty"`
-	RateLimitRPS    int        `json:"rate_limit_rps,omitempty"`
-	MaxConcurrency  int        `json:"max_concurrency,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
-	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
-	RevokeAfter     *time.Time `json:"revoke_after,omitempty"`
-	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
+	Environment     string     `json:"environment"`
+	Owner           string     `json:"owner"`
+	OwningTeam      string     `json:"owningTeam"`
+	Description     string     `json:"description,omitempty"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	Grants          []Grant    `json:"grants"`
+	Revision        int64      `json:"revision"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	LastUsedAt      *time.Time `json:"lastUsedAt,omitempty"`
+	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
+	RevokeAfter     *time.Time `json:"revokeAfter,omitempty"`
+	SupersedesKeyID *string    `json:"supersedesKeyId,omitempty"`
+	SuspendedReason *string    `json:"suspendedReason,omitempty"`
+	HandoverState   string     `json:"handoverState,omitempty"`
+	RateLimitRPS    int        `json:"rateLimitRps,omitempty"`
+	MaxConcurrency  int        `json:"maxConcurrency,omitempty"`
 }
 
-// IssuedKey is returned when a Project Key is created, rotated, or issued from an approved request.
-// Token is only returned once.
 type IssuedKey struct {
-	Key   Key    `json:"key"`
-	Token string `json:"token"`
+	Key      Key    `json:"key"`
+	Token    string `json:"token"`
+	Revision int64  `json:"revision"`
 }
 
-// CreateKeyRequest is the payload for POST .../keys (typically environment="non_prod").
 type CreateKeyRequest struct {
-	Name           string     `json:"name"`
-	Environment    string     `json:"environment"`
-	OwnerActorID   string     `json:"owner_actor_id"`
-	OwningTeam     string     `json:"owning_team"`
-	Description    string     `json:"description,omitempty"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
-	RateLimitRPS   *int       `json:"rate_limit_rps,omitempty"`
-	MaxConcurrency *int       `json:"max_concurrency,omitempty"`
-}
-
-// UpdateKeyRequest is the partial update payload for PATCH .../keys/{key_id}.
-type UpdateKeyRequest struct {
-	OwnerActorID   *string `json:"owner_actor_id,omitempty"`
-	OwningTeam     *string `json:"owning_team,omitempty"`
-	Description    *string `json:"description,omitempty"`
-	RateLimitRPS   *int    `json:"rate_limit_rps,omitempty"`
-	MaxConcurrency *int    `json:"max_concurrency,omitempty"`
-}
-
-// RotateKeyRequest is the optional payload for POST .../keys/{key_id}/rotate.
-type RotateKeyRequest struct {
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	OverlapDays *int       `json:"overlap_days,omitempty"`
-}
-
-// ClaimKeyRequest is the optional payload for POST .../keys/{key_id}/claim.
-type ClaimKeyRequest struct {
-	OwningTeam string `json:"owning_team,omitempty"`
-}
-
-// KeyRequest represents a production Project Key approval request.
-type KeyRequest struct {
-	ID                string     `json:"id"`
-	WorkspaceID       string     `json:"workspace_id"`
-	ProjectID         string     `json:"project_id"`
 	Name              string     `json:"name"`
 	Environment       string     `json:"environment"`
-	OwnerActorID      string     `json:"owner_actor_id"`
-	OwningTeam        string     `json:"owning_team"`
-	Description       *string    `json:"description,omitempty"`
-	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
-	ReplacesLineageID *string    `json:"replaces_lineage_id,omitempty"`
-	Status            string     `json:"status"`
-	RequestedBy       string     `json:"requested_by,omitempty"`
-	DecidedBy         *string    `json:"decided_by,omitempty"`
-	DecidedAt         *time.Time `json:"decided_at,omitempty"`
-	Reason            *string    `json:"reason,omitempty"`
-	RequestExpiresAt  *time.Time `json:"request_expires_at,omitempty"`
-	KeyID             *string    `json:"key_id,omitempty"`
-}
-
-// CreateKeyRequestInput is the payload for POST .../key-requests.
-type CreateKeyRequestInput struct {
-	Name              string     `json:"name"`
-	Environment       string     `json:"environment"`
-	OwnerActorID      string     `json:"owner_actor_id"`
-	OwningTeam        string     `json:"owning_team"`
+	Owner             string     `json:"owner"`
+	OwningTeam        string     `json:"owningTeam"`
 	Description       string     `json:"description,omitempty"`
-	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
-	ReplacesLineageID string     `json:"replaces_lineage_id,omitempty"`
+	ExpiresAt         *time.Time `json:"expiresAt,omitempty"`
+	Grants            []Grant    `json:"grants"`
+	Revision          int64      `json:"revision"`
+	RateLimitRPS      *int       `json:"rateLimitRps,omitempty"`
+	MaxConcurrency    *int       `json:"maxConcurrency,omitempty"`
+	ReplacesLineageID string     `json:"replacesLineageId,omitempty"`
 }
 
-// ListKeyRequestsQuery filters GET /v1/admin/key-requests.
-type ListKeyRequestsQuery struct {
-	WorkspaceID string
-	ProjectID   string
-	Status      string
+// UpdateKeyRequest preserves grants when nil. A non-nil slice replaces all grants.
+type UpdateKeyRequest struct {
+	Name           *string    `json:"name,omitempty"`
+	Owner          *string    `json:"owner,omitempty"`
+	OwningTeam     *string    `json:"owningTeam,omitempty"`
+	Description    *string    `json:"description,omitempty"`
+	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	Grants         *[]Grant   `json:"grants,omitempty"`
+	Revision       int64      `json:"revision"`
+	RateLimitRPS   *int       `json:"rateLimitRps,omitempty"`
+	MaxConcurrency *int       `json:"maxConcurrency,omitempty"`
 }
+
+type RotateKeyRequest struct {
+	Revision    int64      `json:"revision"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	OverlapDays *int       `json:"overlapDays,omitempty"`
+}
+
+type ActionRequest struct {
+	Revision int64  `json:"revision"`
+	Reason   string `json:"reason,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
+type KeyRequest struct {
+	ID               string     `json:"id"`
+	WorkspaceID      string     `json:"workspaceId"`
+	LineageID        string     `json:"lineageId"`
+	Status           string     `json:"status"`
+	RequestedBy      string     `json:"requestedBy"`
+	DecidedBy        *string    `json:"decidedBy,omitempty"`
+	DecidedAt        *time.Time `json:"decidedAt,omitempty"`
+	Reason           *string    `json:"reason,omitempty"`
+	RequestExpiresAt *time.Time `json:"requestExpiresAt,omitempty"`
+	CreateKeyRequest
+}
+
+type Availability struct {
+	Revision  int64  `json:"revision"`
+	Enabled   bool   `json:"enabled"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	Alias     string `json:"alias,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+}
+
+type Page[T any] struct {
+	Items      []T    `json:"items"`
+	NextCursor string `json:"next_cursor"`
+	Revision   int64  `json:"revision"`
+}
+type ListKeyRequestsQuery struct{ Status, ProjectID, Cursor string }

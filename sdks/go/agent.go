@@ -15,8 +15,9 @@ const a2aTimestampLayout = "2006-01-02T15:04:05.000Z"
 
 // AgentClient interacts with a single A2A 1.0 agent endpoint.
 type AgentClient struct {
-	client *Client
-	alias  string
+	client  *Client
+	project *Project
+	alias   string
 
 	mu          sync.RWMutex
 	cardURL     string
@@ -32,6 +33,12 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 	cardURL := a.cardURL
 	a.mu.RUnlock()
 
+	if a.project != nil {
+		if err := a.guard(true); err != nil {
+			return nil, err
+		}
+		cardURL = a.project.base() + "/agents/" + url.PathEscape(a.alias) + "/.well-known/agent-card.json"
+	}
 	if cardURL == "" {
 		return nil, fmt.Errorf("corgi: cardURL is not configured on AgentClient")
 	}
@@ -40,7 +47,7 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 	headers.Set("Accept", MediaTypeJSON)
 	// Intentionally omit A2A-Version on /.well-known/agent-card.json discovery.
 
-	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, cardURL, nil, headers, true, applyCallOptions(opts))
+	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, cardURL, nil, headers, true, a.existingOptions(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +74,9 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 	}
 
 	resolved := strings.TrimRight(validated.String(), "/")
+	if a.project != nil && resolved != a.HTTPBaseURL() {
+		return nil, fmt.Errorf("corgi: card points outside project target")
+	}
 	a.mu.Lock()
 	a.httpBaseURL = resolved
 	a.cachedCard = &card
@@ -77,12 +87,24 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 
 // HTTPBaseURL returns the currently cached or configured HTTP+JSON base URL.
 func (a *AgentClient) HTTPBaseURL() string {
+	if a.project != nil {
+		if a.project.Status().ProjectID == "" || !validSegment(a.alias) {
+			return ""
+		}
+		return a.project.base() + "/agents/" + url.PathEscape(a.alias) + "/http"
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.httpBaseURL
 }
 
-func (a *AgentClient) resolveHTTPBaseURL(ctx context.Context, opts ...CallOption) (string, error) {
+func (a *AgentClient) resolveHTTPBaseURL(ctx context.Context, existing bool, opts ...CallOption) (string, error) {
+	if a.project != nil {
+		if err := a.guard(existing); err != nil {
+			return "", err
+		}
+		return a.HTTPBaseURL(), nil
+	}
 	a.mu.RLock()
 	base := a.httpBaseURL
 	cardURL := a.cardURL
@@ -120,7 +142,7 @@ func prepareSendRequest(req SendMessageRequest) (SendMessageRequest, error) {
 // SendMessage sends a message to POST <httpBase>/message:send.
 // If Message.MessageID is empty, a UUID v4 is generated once and reused across retries.
 func (a *AgentClient) SendMessage(ctx context.Context, req SendMessageRequest, opts ...CallOption) (*Task, error) {
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, false, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +162,7 @@ func (a *AgentClient) SendMessage(ctx context.Context, req SendMessageRequest, o
 	headers.Set("Accept", MediaTypeA2AJSON)
 
 	// Safe to retry because MessageID is fixed for this call.
-	respBody, _, err := a.client.doBuffered(ctx, http.MethodPost, httpBase+"/message:send", payload, headers, true, applyCallOptions(opts))
+	respBody, _, err := a.client.doBuffered(ctx, http.MethodPost, httpBase+"/message:send", payload, headers, true, a.options(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +182,7 @@ func (a *AgentClient) SendAndWait(ctx context.Context, req SendMessageRequest, o
 		return task, nil
 	}
 
-	co := applyCallOptions(opts)
+	co := a.options(opts)
 	interval := co.pollInterval
 	if interval <= 0 {
 		interval = a.client.pollInterval
@@ -189,7 +211,7 @@ func (a *AgentClient) SendAndWait(ctx context.Context, req SendMessageRequest, o
 // StreamMessage sends a streaming message to POST <httpBase>/message:stream and returns an EventStream.
 // Streaming requests are never automatically retried.
 func (a *AgentClient) StreamMessage(ctx context.Context, req SendMessageRequest, opts ...CallOption) (*EventStream, error) {
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, false, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,15 +230,15 @@ func (a *AgentClient) StreamMessage(ctx context.Context, req SendMessageRequest,
 	headers.Set("Content-Type", MediaTypeA2AJSON)
 	headers.Set("Accept", MediaTypeSSE)
 
-	return a.client.doStream(ctx, http.MethodPost, httpBase+"/message:stream", payload, headers, applyCallOptions(opts))
+	return a.client.doStream(ctx, http.MethodPost, httpBase+"/message:stream", payload, headers, a.options(opts))
 }
 
 // GetTask fetches a task by ID from GET <httpBase>/tasks/{id}.
 func (a *AgentClient) GetTask(ctx context.Context, taskID string, opts ...CallOption) (*Task, error) {
-	if strings.TrimSpace(taskID) == "" {
+	if !validSegment(taskID) {
 		return nil, fmt.Errorf("corgi: taskID is required")
 	}
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, true, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +248,7 @@ func (a *AgentClient) GetTask(ctx context.Context, taskID string, opts ...CallOp
 	headers.Set("Accept", MediaTypeA2AJSON)
 
 	endpoint := httpBase + "/tasks/" + url.PathEscape(taskID)
-	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, applyCallOptions(opts))
+	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, a.existingOptions(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +262,7 @@ func (a *AgentClient) GetTask(ctx context.Context, taskID string, opts ...CallOp
 
 // ListTasks queries tasks from GET <httpBase>/tasks.
 func (a *AgentClient) ListTasks(ctx context.Context, query ListTasksQuery, opts ...CallOption) (*ListTasksResponse, error) {
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, true, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +299,7 @@ func (a *AgentClient) ListTasks(ctx context.Context, query ListTasksQuery, opts 
 	headers.Set("A2A-Version", A2AProtocolVersion)
 	headers.Set("Accept", MediaTypeA2AJSON)
 
-	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, applyCallOptions(opts))
+	respBody, _, err := a.client.doBuffered(ctx, http.MethodGet, endpoint, nil, headers, true, a.existingOptions(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +317,7 @@ func (a *AgentClient) ListTasks(ctx context.Context, query ListTasksQuery, opts 
 // ResumeInput submits follow-up input for a task in TASK_STATE_INPUT_REQUIRED,
 // preserving the existing taskId and contextId while generating a fresh messageId.
 func (a *AgentClient) ResumeInput(ctx context.Context, taskID, contextID string, data map[string]any, opts ...CallOption) (*Task, error) {
-	if strings.TrimSpace(taskID) == "" {
+	if !validSegment(taskID) {
 		return nil, fmt.Errorf("corgi: taskID is required for ResumeInput")
 	}
 	if strings.TrimSpace(contextID) == "" {
@@ -318,10 +340,10 @@ func (a *AgentClient) ResumeInput(ctx context.Context, taskID, contextID string,
 
 // CancelTask requests cancellation of a task via POST <httpBase>/tasks/{id}:cancel with body {}.
 func (a *AgentClient) CancelTask(ctx context.Context, taskID string, opts ...CallOption) (*Task, error) {
-	if strings.TrimSpace(taskID) == "" {
+	if !validSegment(taskID) {
 		return nil, fmt.Errorf("corgi: taskID is required")
 	}
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, true, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +354,7 @@ func (a *AgentClient) CancelTask(ctx context.Context, taskID string, opts ...Cal
 	headers.Set("Accept", MediaTypeA2AJSON)
 
 	endpoint := httpBase + "/tasks/" + url.PathEscape(taskID) + ":cancel"
-	respBody, _, err := a.client.doBuffered(ctx, http.MethodPost, endpoint, []byte("{}"), headers, false, applyCallOptions(opts))
+	respBody, _, err := a.client.doBuffered(ctx, http.MethodPost, endpoint, []byte("{}"), headers, false, a.existingOptions(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -346,10 +368,10 @@ func (a *AgentClient) CancelTask(ctx context.Context, taskID string, opts ...Cal
 
 // SubscribeTask opens an SSE subscription for an existing task via POST <httpBase>/tasks/{id}:subscribe.
 func (a *AgentClient) SubscribeTask(ctx context.Context, taskID string, opts ...CallOption) (*EventStream, error) {
-	if strings.TrimSpace(taskID) == "" {
+	if !validSegment(taskID) {
 		return nil, fmt.Errorf("corgi: taskID is required")
 	}
-	httpBase, err := a.resolveHTTPBaseURL(ctx, opts...)
+	httpBase, err := a.resolveHTTPBaseURL(ctx, true, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +382,7 @@ func (a *AgentClient) SubscribeTask(ctx context.Context, taskID string, opts ...
 	headers.Set("Accept", MediaTypeSSE)
 
 	endpoint := httpBase + "/tasks/" + url.PathEscape(taskID) + ":subscribe"
-	return a.client.doStream(ctx, http.MethodPost, endpoint, []byte("{}"), headers, applyCallOptions(opts))
+	return a.client.doStream(ctx, http.MethodPost, endpoint, []byte("{}"), headers, a.existingOptions(opts))
 }
 
 // DownloadArtifact downloads a protected artifact from downloadURL after verifying
@@ -385,7 +407,16 @@ func (a *AgentClient) DownloadArtifact(ctx context.Context, downloadURL string, 
 		return nil, fmt.Errorf("corgi: artifact download URL rejected: %w", err)
 	}
 
-	data, respHeaders, err := a.client.doBuffered(ctx, http.MethodGet, validated.String(), nil, nil, true, applyCallOptions(opts))
+	if a.project != nil {
+		if err := a.guard(true); err != nil {
+			return nil, err
+		}
+		path := validated.Scheme + "://" + validated.Host + validated.EscapedPath()
+		if path != a.HTTPBaseURL()+"/artifacts/download" && path != a.client.baseURL+"/artifacts/download" {
+			return nil, fmt.Errorf("corgi: unexpected artifact path")
+		}
+	}
+	data, respHeaders, err := a.client.doBuffered(ctx, http.MethodGet, validated.String(), nil, nil, true, a.existingOptions(opts))
 	if err != nil {
 		return nil, err
 	}
