@@ -6,7 +6,7 @@
 
 | 編號 | 正式需求 | 可觀察的驗收結果 |
 | --- | --- | --- |
-| PW-01 範圍 | 每個 Project 屬於一個 Workspace。Project 是消費端的認證與發布邊界。公司 Agent 目錄可將固定版本分配到專案。 | 同一團隊建兩個專案，兩者各自發 Key 與發布清冊。用其中一把 Key 探索、送件、查詢另一專案結果皆無法讀取。 |
+| PW-01 範圍 | 每個 Project 屬於一個 Workspace。Workspace 核發 API Key，Project 是授權與發布邊界。公司 Agent 目錄可將固定版本分配到專案。 | 同一團隊建兩個專案，分別發布同名目標。只獲一個專案授權的 Key 不能探索、送件或讀取另一專案。共用 Key 也不得跨專案讀取同一任務。 |
 | PW-02 上游 | 全域 Provider 支援 OpenAI 相容 API 模型探索、外部 MCP AI Manager 能力宣告。以 Provider ID 與模型 ID 的組合識別模型。Provider 與個別模型各自可停用，Workspace 需取得 Provider 授權。 | 同名模型可分屬兩個 Provider；重複同步可重入，既有停用決定保留。同步失敗有原因與上次成功時間。撤銷 Workspace 授權後的新調度略過該來源，其他團隊照常運作。 |
 | PW-03 Agent 與群組 | 受管模型 Agent 固定一組 Provider／Model，遠端 Agent 固定核准版本。專案可發布多個 Group 與可直呼的 Agent；Group 成員限同專案，具次序或輪流分流策略。停用、恢復、解除引用與發布是不同動作。 | 同 Project 發布兩 Group 加一直接目標。模擬首路失效可查到備援成員；直呼失敗只留下該路徑。冪等重送沿用原工作，並行分流可追溯。 |
 | PW-04 執行資源 | Agent 與 Group 都可引用版本化的共用 Harness／Skill 或持有專屬內容。經 Group 呼叫才套用該 Group 的配置，Agent 配置優先，Skill 依穩定識別碼去重。有效政策及緊急封鎖先於掛載。 | 同一 Agent 直呼與經 Group 呼叫可比較兩份快照，含資源來源、版本及有效配置。撤銷固定版本後，新工作得到明確封鎖原因。 |

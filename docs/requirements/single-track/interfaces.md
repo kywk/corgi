@@ -4,23 +4,23 @@
 
 ## 共通規則
 
-- 範圍識別一律是 `(workspace_id, project_id)`。Project ID 在 Workspace 內唯一，全平台以兩者組合定位。
+- 專案範圍以 `(workspace_id, project_id)` 識別。Project ID 在 Workspace 內唯一，全平台以兩者組合定位。
 - 範圍外讀取與查無資源使用相同錯誤，各協議依契約映射。
 - 管理與產品操作依 [HTTP v1](../../../contracts/http-v1.md)。
-- 回應與事件中的範圍欄位一律是 `workspace_id`、`project_id`，不再出現 `legacy_*` 欄位。
+- Workspace 管理 Key 譜系，專案授權列使用正式 `projectId`。欄位名稱與是否包含專案依個別 API 及事件契約。
 - 契約只描述現行行為，不寫「相容」「升級順序」「舊版」章節。
 
 ## 資料模型
 
-基線 schema 以下列核心表為範圍骨幹；其餘業務表改以這兩個鍵加外鍵。
+下表說明核心資料的歸屬。完整欄位與外鍵見 [Flyway 遷移](../../../db/migrations/)。
 
 | 表 | 主鍵 | 重點欄位 | 取代 |
 | --- | --- | --- | --- |
 | `gateway_workspaces` | `id` | `name`、`status`（`active`／`archived`）、`created_at` | 舊 `gateway_workbench_workspaces` 與舊 `gateway_workspaces`（舊語意） |
-| `gateway_projects` | `(workspace_id, id)` | `name`、`background`、`status`（`active`／`suspended`／`archived`）、`policy`、`policy_version`、`limits`、`rps_limit`、`model_used`、`model_reserved`、`created_at` | 舊 `gateway_projects`、`gateway_workbench_projects` |
-| `gateway_keys` | `id` | `workspace_id`、`project_id`、譜系、期限、中繼資料、狀態欄位；`token_format` 欄位刪除 | 舊 `gateway_keys` 的 `role`、`workspace_ids` 刪除 |
+| `gateway_projects` | `(workspace_id, id)` | `slug`、`name`、`background`、`status`（`active`／`suspended`／`archived`）、`policy`、`policy_version`、`limits`、`rps_limit`、`model_used`、`model_reserved`、`created_at` | 舊 `gateway_projects`、`gateway_workbench_projects` |
+| `gateway_keys` | `id` | 以 `workspace_id,lineage_id` 連結 `gateway_key_lineages`。逐專案授權存於 `gateway_consumers` | [現行資料模型](../project-availability/data-model.md) |
 | `gateway_project_agents` | `(workspace_id, project_id, agent_id)` | 分配的公司 Agent 版本與專案客製 | 舊 `gateway_workspace_agents` |
-| `gateway_tasks` 等任務與帳本表 | 原主鍵 | `workspace_id`、`project_id` 改為指向新 Project 的外鍵；`key_lineage_id` NOT NULL | — |
+| `gateway_tasks` 等任務與帳本表 | 原主鍵 | `workspace_id`、`project_id` 改為指向新 Project 的外鍵；Key 任務綁定譜系，OAuth 任務無 Key 譜系 | — |
 
 整併規則：
 
@@ -34,14 +34,14 @@
 
 | 項目 | 規範 |
 | --- | --- |
-| 位置 | `db/migrations/`。重建完成時只有 `V1__baseline.sql`。 |
+| 位置 | 使用 [db/migrations/](../../../db/migrations/) 的完整遷移集合。 |
 | 設定 | `db/flyway.toml`：`locations = filesystem:db/migrations`、`validateMigrationNaming = true`、`cleanDisabled = true`、`baselineOnMigrate = false`。連線資訊只從環境變數讀取（`FLYWAY_URL`、`FLYWAY_USER`、`FLYWAY_PASSWORD`），不寫入檔案。 |
 | 執行 | `scripts/flyway.sh <command>`：有本機 `flyway` CLI 就用，否則用固定版本的 `flyway/flyway` 容器映像。版本固定在腳本與 compose，升級版本視同依賴升級。 |
 | Gateway | 移除內嵌遷移與 `migrate()`。啟動時讀 `flyway_schema_history` 最新成功版本，與編譯時嵌入的預期版本（`db/migrations` 最大版本號）比對，不一致則拒絕啟動，錯誤訊息指出目前與預期版本。 |
 | 測試 | Go 測試輔助以 `db/migrations` 內容的雜湊命名範本資料庫（`corgi_tpl_<hash>`），以 advisory lock 保證只建一次並由 Flyway 套用；每個測試以 `CREATE DATABASE ... TEMPLATE` 建立獨立資料庫，結束後刪除。`GATEWAY_TEST_DATABASE_URL` 需具 `CREATEDB` 權限。 |
 | Compose | `integration/` 與 `deploy/` 的 compose 新增一次性 `flyway` 服務；Gateway 以 `depends_on: condition: service_completed_successfully` 等待。 |
 | 本地重建 | 只在本地以 `FLYWAY_CLEAN_DISABLED=false scripts/flyway.sh clean` 後再 `migrate`。共用或正式環境永不 `clean`。 |
-| 重建期間 | 整合分支合併回 `develop` 前，`V1__baseline.sql` 可修改。合併後凍結：已合併的版本檔不得修改、刪除或重新編號；任何 schema 變更新增下一號 `V<n>__<描述>.sql`。 |
+| 版本維護 | 可修改或整併已合併版本。同步調整相依 SQL、版本檢查與測試，再以空庫驗證。 |
 
 ## 授權
 
@@ -61,50 +61,34 @@
 
 ## 路由
 
-舊路由一律刪除，不保留轉址或別名。下表是新舊對照；ticket 01 以此產出完整 OpenAPI。
+現行路由依 [OpenAPI](../../../contracts/openapi-v1.json) 與[協定契約](../../../contracts/a2a.md)。下列路徑均相對於公開部署基底，不提供舊路由轉址。
 
 ### 管理端
 
-| 新路由 | 取代 |
+`W` 代表 `/v1/admin/workspaces/{workspace_id}`，`P` 代表 `W/projects/{project_id}`。完整對照見[工作台功能矩陣](../project-workbench/integration.md)。
+
+| 範圍 | 入口與操作 |
 | --- | --- |
-| `/v1/admin/session`、`/v1/admin/actors/...`、`/v1/admin/bootstrap-credentials/...` | 不變 |
-| `/v1/admin/role-assignments/...`、`/v1/admin/effective-permissions`、`/v1/admin/actors/{actor}/role-assignments/{id}/revocation` | `/v1/admin/workbench/role-assignments...`、`/effective-permissions`；`PUT /v1/admin/actors/{id}/grant-revocations` 併入 |
-| `/v1/admin/providers/...`（含 `credentials`、`models`、新增 `models/{model_id}/prices`） | `/v1/admin/workbench/providers/...`；`/v1/admin/projects/{p}/models...` 與 `prices` 刪除 |
-| `GET/POST /v1/admin/workspaces`、`GET/PATCH /v1/admin/workspaces/{ws}`、`PUT .../status` | 新增；取代 backfill 與 Rudy preflight 建立 Workspace 的路徑 |
-| `/v1/admin/workspaces/{ws}/provider-grants/...`、`/models` | `/v1/admin/workbench/workspaces/{ws}/provider-grants...`、`/models` |
-| `GET/POST /v1/admin/workspaces/{ws}/projects`、`GET/PATCH .../projects/{p}`、`PUT .../status`、`PUT .../policy`、`PUT .../cost-budgets/{period}`、`POST .../cost-reconciliations`、`GET/PUT .../release-governance` | `/v1/admin/projects`、`/v1/admin/projects/{p}`、`/status`、`/policy`、`/cost-budgets`、`/cost-reconciliations`、`/release-governance` |
-| `.../projects/{p}/keys/...`（核發、輪替、撤銷、暫停、恢復、領取、成本警示、流量） | `/v1/admin/projects/{p}/keys/...` |
-| `.../projects/{p}/key-requests/...`、`.../projects/{p}/key-reviews/{id}/attest` | `/v1/admin/projects/{p}/key-requests...`、`/key-reviews/...` |
-| `.../projects/{p}/agents/...`（分配、草稿、版本、評估、資源預覽） | `/v1/admin/projects/{p}/workspaces/{w}/agents/...` |
-| `.../projects/{p}/publication/...` | `/v1/admin/workbench/workspaces/{ws}/projects/{p}/publication/...` |
-| `.../projects/{p}/effective-agent-resources/...` | `/v1/admin/projects/{p}/effective-agent-resources...`；`agent-resource-policy-migration/*` 刪除 |
-| `/v1/admin/workspaces/{ws}/rudy/...`、`/v1/admin/rudy/...` | `/v1/admin/workbench/workspaces/{ws}/rudy/...`、`/v1/admin/workbench/rudy/...`；`rudy/workspaces/preflights` 只保留與建立 Workspace 無關的部分，建立改走 Workspace API |
-| `/v1/admin/company-agents/...`、`/v1/admin/agent-resources/...`、`/v1/admin/nodes/...`、`/v1/admin/resource-pools/...` | 不變 |
-| `/v1/admin/tasks/...`、`/v1/admin/workflow-runs/...`、`/v1/admin/costs`、`/v1/admin/audit/...` | 不變；查詢參數以 `workspace_id`、`project_id` 篩選 |
-| `/v1/admin/governance-settings`、`/v1/admin/key-requests`、`/v1/admin/key-reviews`、`/v1/admin/event-subscriptions/...`、`/v1/admin/event-deliveries/...`、`/v1/admin/security/leaked-tokens`、`/v1/admin/actors/{id}/offboard`、`/v1/admin/retention/purge`、`/v1/admin/release-governance` | 不變 |
-| — | 刪除：`PUT /v1/admin/projects/{p}/legacy-visibility`、`PUT /v1/admin/projects/{p}/workspaces/{w}`、`PATCH .../keys/{id}` 的環境補登語意、`/v1/admin/projects/{p}/agent-resource-policy-migration/*` |
+| 平台 | `/v1/admin/session`、`/v1/admin/role-assignments`、`/v1/admin/providers` 等操作依具名管理者的動作與範圍驗權。 |
+| Workspace | `W/projects` 建立專案。回應的正式 ID 供後續管理操作使用。`W/api-keys` 管理譜系與授權。 |
+| 申請、交接與複核 | `W/key-requests/{request_id}/issue` 領取正式 Key。`W/api-keys/{lineage}/claim` 只交接負責人。`/v1/admin/key-reviews` 查詢複核，`W/key-reviews/{review_id}/attest` 確認。 |
+| Project | `P/agents` 管理分配，`P/publication` 管理發布。`P/availability` 與 `P/publications/{alias}/availability` 分別管理專案與目標。成本警示使用 `P/api-keys/{lineage}/cost-alerts/{currency}`。 |
 
 ### 消費端
 
 | 入口 | 驗收重點 |
 | --- | --- |
-| 已知名片或 `GET /v1/agents` | 只探索已授權的發布別名。 |
+| 已知名片或 `GET /v1/projects/{project}/agents` | 只探索已授權的發布別名。 |
 | [A2A 與 MCP](../../../contracts/a2a.md) | 任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。成果從 Task artifacts 或工具回應取得。 |
 | 流程、資源租約與工具授權 | 保留 [HTTP v1](../../../contracts/http-v1.md) 的個別業務操作與權限檢查。 |
 
 ### 節點
 
-| 新路由 | 取代 |
-| --- | --- |
-| `POST /v1/nodes/{id}/sessions`、`DELETE /v1/nodes/{id}/sessions/{sid}` 與 session 內訊息 | 不變 |
-| `/v1/nodes/{id}/attempts/...`、`rudy-sandbox/*` | 不變 |
-| `POST /v1/nodes/{id}/register`、`POST /v1/nodes/{id}/claim` | 不變：session 流程的前置與領件步驟 |
-| — | 刪除 `POST /v1/nodes/{id}/heartbeat`：心跳只走 session 訊息。[節點 session 契約](../../../contracts/node-sessions-v1.md)改為自成一體，不再引用 HTTP 心跳（ticket 10） |
+節點使用 [register、claim 與 attempt 操作](../../../contracts/agent-nodes-v1.md)。心跳只走 [session 訊息](../../../contracts/node-sessions-v1.md)。
 
 ## 事件
 
-- `contracts/consumer-events-v1.md` 的事件主體改帶 `workspace_id`、`project_id`；刪除舊範圍欄位。
-- 事件版本號維持 v1：尚未發布，直接修改，不另開 v2。
+[消費端事件 v1](../../../contracts/consumer-events-v1.md)的 Workspace Key 生命週期、申請及複核事件省略 `project_id`。專案狀態、預算及 Key 成本警示事件帶 `workspace_id` 和 `project_id`。
 
 ## 刪除清單
 

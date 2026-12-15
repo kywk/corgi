@@ -98,7 +98,7 @@ sh ui/scripts/availability_live.sh
 
 ## 2026-12-15 · B0
 
-AT-01（基準 cf24c94，清冊 227620e）通過靜態追查。以 `git grep -lE '/v1/agents|/agents/|Project Key|project_key' -- contracts examples integration sdks ui/admin/src` 篩選引用，另核對 Flyway、Gateway 身分與協定 handler、管理路由及產生網址的位置。結果見[主表](inventory.md)、[資料與管理](storage.md)、[三語與前端](clients.md)。確認全域衝突檢查及缺專案的網址，現行有效目錄 SQL 已有專案條件。
+AT-01（基準 cf24c94，清冊 227620e）通過靜態追查。在當時基準篩選目錄、別名、憑證及各呼叫端引用，另核對 Flyway、Gateway 身分與協定 handler、管理路由及產生網址的位置。結果見[主表](inventory.md)、[資料與管理](storage.md)、[三語與前端](clients.md)。確認全域衝突檢查及缺專案的網址，現行有效目錄 SQL 已有專案條件。
 
 AT-02（f4894ea）先以 `go test -v replay_test.go` 確認缺 cases.json 時 TestAT02 失敗。從根目錄重跑 `bash integration/testdata/availability/verify.sh`。本機移除不符版本的 GOROOT 並指定可寫 GOCACHE。Go 1.27.5、JDK 21.0.9、Jackson 2.18.3、Node.js 22.24.0。Java Read、Node read.mjs 各解析並比對 42 步完整資料，Go TestAT02 合成重播 42 步通過，失敗與略過均為 0。
 

@@ -4,7 +4,7 @@
 
 ## 多專案驗收
 
-建立 Project 時送 Slug，將回應的 `prj_` UUID 用於節點核准清單、授權、管理操作與 A2A 網址。需要節點的案例先在同一個測試庫建立 Project，再以正式 ID 啟動執行端 Gateway。兩個 Project 可以發布相同別名。
+建立 Project 時可選填 Slug，將回應的 `prj_` UUID 用於節點核准清單、授權、管理操作與 A2A 網址。需要節點的案例先在同一個測試庫建立 Project，再以正式 ID 啟動執行端 Gateway。兩個 Project 可以發布相同別名。
 
 管理端先讀 `GET /v1/admin/workspaces/{workspace}/api-keys` 的 `items` 和 `revision`。核發時帶入最新版本與逐專案 `grants`，從回應 `{key,token}` 取得一次性明文。輪替、暫停、恢復與撤銷均以 `key.lineageId` 定位，寫入時附上版本。正式環境透過 Workspace 的 `/key-requests` 申請、覆核後，由原申請人以申請單 ID 呼叫 `/issue`。負責人交接使用譜系的 `/claim`，不發新憑證。Key 生命週期事件以 Workspace 為範圍，成本警示仍區分專案。Key 到期或撤銷會拒絕新請求，已接受的任務可完成。
 
@@ -84,6 +84,66 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 | GA16 流量限制 | `GATEWAY_TEST_RATE_LIMIT_ADMIN_DIR` |
 
 用 `./integration/rudy.sh` 重跑 Rudy 的 API 與管理台驗收。常駐連線、多實例通知、網路中斷、負載與推論供應服務的入口另見[對外常駐連線驗收工具](outbound-sessions/README.md)。
+
+## 消費端治理案例
+
+先設定隔離資料庫和上表的瀏覽器環境，從根目錄執行 `./integration/run.sh governance`。檢查每個案例的 PASS 與 SKIP，包含瀏覽器子案例。
+
+### 消費端 Key 閒置與到期提醒（GA13）
+
+`TestGA13KeyLifecycleSweep` 與 `TestGA13KeyLifecycleBrowser` 驗證閒置處理、到期提醒與清除篩選。測試同時調整憑證和譜系時間。
+
+### 消費端成本歸屬（GA14）
+
+`TestGA14CostLineage` 依專案、譜系與幣別查核輪替前後歸屬。[成本範例](../examples/consumer-costs/README.md)
+
+### 消費端成本警示（GA15）
+
+`TestGA15CostAlerts` 驗證專案內的譜系警示，設定路徑包含正式專案 ID、譜系 ID 與幣別。
+
+## Rudy 正式三旅程
+
+`./integration/rudy.sh all` 執行 RUDY-01、02、03 與 CA-6。下列其他測試使用 `go test -count=1 -v ./internal/gateway -run '^TestPostgresRudy'` 一併驗證。瀏覽器需要管理台建置、Playwright 與[完整環境變數](../docs/requirements/project-availability/verification.md#重跑方式)。
+
+### Rudy-01 模型排錯
+
+`./integration/rudy.sh RUDY-01` 執行 `TestPostgresRudyModelDiagnosis` 及 `TestPostgresRudyBrowser`。
+
+### Rudy 首次接入
+
+`./integration/rudy.sh RUDY-02` 包含 Gateway 首次連線、配額與重送及瀏覽器測試，也涵蓋以下客服與草稿案例。
+
+### Rudy 線上客服與備援
+
+`TestPostgresRudyChat` 與 `TestPostgresRudyChatBrowser` 核對客服設定與對話。[客服契約](../contracts/rudy-chat-v1.md)
+
+### Rudy 草稿頁面引用
+
+`TestPostgresRudyChatDraftContexts` 與 `TestPostgresRudyChatDraftBrowser` 驗證使用中的草稿與對話範圍。
+
+### Rudy-03 首版草稿試跑
+
+`./integration/rudy.sh RUDY-03` 涵蓋 Sandbox 試跑、路由、逾時與瀏覽器操作。
+
+### Rudy 受管上游推論
+
+`TestPostgresRudyChatManagerTransport` 與 `TestPostgresRudySandboxManagerTransport` 覆蓋客服與試跑的 Manager 連線。
+
+### Rudy 外部測試站與工單
+
+`TestPostgresRudySandboxTestSite`、`TestPostgresRudySandboxTestSiteToolPolicy` 與 `TestPostgresRudySandboxTicketBrowser` 分別檢查測試站、工具政策及工單畫面。
+
+### Rudy-04 依證據套用草稿
+
+`TestPostgresRudyApplyWorkspace`、`TestPostgresRudyApplyModelVersions`、`TestPostgresRudyApplyResourceEvidence` 與 `TestPostgresRudyApplyBrowser` 驗證[套用契約](../contracts/rudy-apply-v1.md)。側欄建立空專案另由 `TestPostgresRudyActions` 核對正式 ID 與重送。
+
+### Rudy 工單與發布證據交會
+
+`TestPostgresRudyApplyTicketEvidence` 核對工單與發布證據的關聯。
+
+### Rudy-06 私人歷程與交接
+
+`TestPostgresRudyHistoryHandoff`、`TestPostgresRudyHistoryGatewayAudit`、`TestPostgresRudyHistorySandbox` 及 `TestPostgresRudyChatHistoryBrowser` 驗證歷程、稽核與交接。
 
 ## CA-6 平台驗收案例
 

@@ -1,8 +1,15 @@
 # Corgi 執行架構
 
+## 專案解析與執行授權
+
+1. **身分**　Gateway 依憑證雜湊驗證 Workspace 與 Key 譜系，再用指定 Project 找出該譜系的 consumer、主體及授權。OAuth 另依登錄的服務或委派身分驗證。[資料關聯](../../db/README.md#pa11-多專案資料契約)
+2. **握手**　Corgi SDK 對每個指定專案並行送出一份 `POST /v1/handshake`。解析 ID 或 Slug 後，以正式 ID 輪詢 `GET /v1/projects/{project}/availability`。慢回應與拒絕只影響該專案。預設每 30 秒更新，90 秒未取得有效快照便停止本機送件。[狀態機](../requirements/project-availability/sdk.md)
+3. **管理**　Workspace 管理 Key 譜系與逐專案授權。Project、Agent 與 Group 分別保存開關。管理寫入鎖定工作區並比對 `revision`，衝突回 409。恢復專案不會重設個別目標。
+4. **執行**　SDK 快照只能提前拒絕。每次操作仍由 Gateway 核對範圍與動作，新工作在受理交易內再檢查即時授權及有效狀態。同名別名只在原專案解析。停用不取消已受理工作，查詢、取消與成果下載仍須通過原任務的歸屬檢查。[流程圖](../requirements/project-availability/architecture.md)
+
 ## 發布與執行邊界
 
-Web 後端以 A2A HTTP+JSON 委派工作。獨立 AI Agent 可從發布名片選擇 HTTP+JSON 或 JSON-RPC，也可透過共用 MCP 呼叫工具。Gateway 驗證 Bearer、Workspace、Project、消費端、主體、動作及別名。產品後端若共用服務身分，另負責每位登入者的任務權限。[消費端指南](../guides/consumer-integration.md)
+Web 後端以 A2A HTTP+JSON 委派工作。獨立 AI Agent 可從發布名片選擇 HTTP+JSON 或 JSON-RPC，也可透過專案 MCP 呼叫工具。Gateway 驗證 Bearer、Workspace、Project、消費端、主體、動作及別名。產品後端若共用服務身分，另負責每位登入者的任務權限。[消費端指南](../guides/consumer-integration.md)
 
 公司目錄的 Agent 取得 Workspace 授權後分配至 Project。發布清冊固定成員版本、業務契約與公開別名，經預檢及雙人覆核後生效。每次嘗試記錄實際執行者，派工時重查授權、政策與額度。[上游操作](../guides/agent-publication.md)
 
@@ -26,7 +33,7 @@ Gateway 以 PostgreSQL 保存任務、事件和執行紀錄。發布成果按契
 
 ## Worker 領件與上游工具
 
-消費端 `/mcp` 使用 Project 的消費端授權。擔任 Worker 的外部 Agent 用本機 stdio 呼叫 Worker MCP，轉接器持有節點 token 並代表它處理租約。當任務需要領域操作時，轉接器依任務授權向已綁定的工具服務送出請求。領域工具本身也可由 MCP 伺服器提供。工具連線設定屬於部署配置；任務內容不能自行指定其他服務或取得節點憑證。[Worker MCP 契約](../../contracts/worker-mcp-v1.md) · [領域 MCP 契約](../../contracts/mcp.md)
+消費端 `/v1/projects/{project}/mcp` 使用 Project 的消費端授權。擔任 Worker 的外部 Agent 用本機 stdio 呼叫 Worker MCP，轉接器持有節點 token 並代表它處理租約。當任務需要領域操作時，轉接器依任務授權向已綁定的工具服務送出請求。領域工具本身也可由 MCP 伺服器提供。工具連線設定屬於部署配置；任務內容不能自行指定其他服務或取得節點憑證。[Worker MCP 契約](../../contracts/worker-mcp-v1.md) · [領域 MCP 契約](../../contracts/mcp.md)
 
 ## 外部 Agent 擔任 Manager 的適用範圍
 

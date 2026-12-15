@@ -21,7 +21,7 @@
 
 2. 非正式環境未指定 `expiresAt` 時採治理上限，初值 30 天。201 回傳 `key` 與一次性 `token`。非正式前綴為 `corgi_test_`，正式為 `corgi_live_`。清單及明細只顯示 `maskedKey`。
 3. 正式環境改送 `POST W/key-requests`，指定 `environment:prod`、用途說明及授權。另一位具 `key.approve` 的管理者讀 `GET W/key-requests?status=pending`，確認後 `POST W/key-requests/{request_id}/approve`。原申請人 `POST W/key-requests/{request_id}/issue` 領取一次。各次 POST 帶最新 `revision`，重複領取回 409。
-4. 用 `GET W/api-keys/{lineage}` 讀回完整授權。`PATCH W/api-keys/{lineage}` 省略 `grants` 會保留原值，提供時整份取代。撤回 A 時保留 B 的列，確認 A 查詢遭拒而 B 仍可執行獲准動作。禁止重複專案或跨 Workspace。正式環境擴權需重新申請。409 `revision_conflict` 時重讀並比對，不自動覆寫。
+4. 用 `GET W/api-keys/{lineage}` 讀回完整授權。`PATCH W/api-keys/{lineage}` 省略 `grants` 會保留原值，提供時整份取代。傳 `"grants":[]` 會撤回所有專案授權，`null` 無效。只撤回 A 時保留 B 的列，確認 A 查詢遭拒而 B 仍可執行獲准動作。禁止重複專案或跨 Workspace。正式環境擴權需重新申請。409 `revision_conflict` 時重讀並比對，不自動覆寫。
 5. 整把 Key 暫停及恢復用 `POST W/api-keys/{lineage}/suspend` 或同層 `resume`，帶 `revision` 與 `reason`。`POST W/api-keys/{lineage}/revoke` 帶 `revision`，不可逆且涵蓋重疊中的所有版本。單一專案的費用警示則使用 `W/projects/{project_id}/api-keys/{lineage}/cost-alerts/{currency}`，需 `budget.write`。
 
 ## 輪替 Key

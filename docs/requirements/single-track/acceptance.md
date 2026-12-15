@@ -11,7 +11,7 @@
 | 2026-12-09 | 開發階段不保留向下相容、舊資料保存或轉移；資料庫可全部清空重建。 | 使用者 |
 | 2026-12-09 | 採 Workspace ⊃ Project 為唯一模型，移除 v1 複合範圍與 v1 角色（規格 D1）。 | 使用者 |
 | 2026-12-09 | 路由改為乾淨資源路徑，刪除 `/workbench` 字首（D2）。 | 使用者 |
-| 2026-12-09 | 實際導入 Flyway，只留 `V1__baseline.sql`；未來 schema 變更全部走 Flyway，寫入 AGENTS.md（D3、D4）。 | 使用者 |
+| 2026-12-09 | 當時以 V1 導入 Flyway。現行版本維護依[資料庫說明](../../../db/README.md)，可修改或整併初始結構（D3、D4）。 | 使用者 |
 | 2026-12-09 | 消費端治理 01–17 的功能保留並改掛新範圍，只刪過渡機制（D5）。 | 使用者 |
 | 2026-12-09 | Key 只有消費端用途；價格掛在 Provider 模型；Project 設定不再跨 Workspace 共用（D6–D8）。 | PM 定案，可由使用者推翻 |
 
@@ -106,7 +106,7 @@
 | `http-v1.md` 企業診斷段落的範圍識別敘述（t12 回報） | 契約對齊：Workspace 可單獨查詢，Project 需同時提供 Workspace | 16 |
 | 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試 | 03b |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
-| 工作流建立在 `http-v1.md`／OpenAPI 列必填 `workspace_id`，實作依 Project Key 決定範圍並拒絕該欄位；單任務讀取回應為 `{task, dispatch?}`（t14 回報） | 契約對齊 | 16 |
+| 工作流建立在 `http-v1.md`／OpenAPI 列必填 `workspace_id`，現行實作依 Workspace API Key 與路徑專案決定範圍並拒絕該欄位；單任務讀取回應為 `{task, dispatch?}`（t14 回報） | 契約對齊 | 16 |
 | `docs/guides/rudy-assistant.md` 建立 Workspace 動作列為 `project.write`（t14 回報） | 改為 `workspace.write` | 16 |
 | `agent-nodes-v1.md` 開頭仍寫外部公司 Agent 採空模型 ID；`workbench-dispatch-v1.md` 的 `SubmitTask`→`SubmitWorkbenchTask`、`model_not_sent`→`workbench_model_not_sent`（t06b 回報） | 契約對齊：一律 `provider_id`＋`model_id`，外部路由 `model_requests` 為 0、領件用 `worker_model` | 16 |
 | `integration/` 外部文件引用已刪除或搬移的案例與路徑：根 README、容量基線與產品租戶指南、E4 部署說明、治理及工作台交接、需求紀錄與追蹤文件（t15 回報） | 同步文件與命令 | 16 |
@@ -122,7 +122,7 @@
 rg -n -i 'legacy|backfill|deprecat|scope_mappings|project_admin|platform_admin|/workbench/|legacy_visibility|token_format|x-corgi-planned' \
   --glob '!docs/requirements/single-track/**' --glob '!docs/requirements/consumer-governance/**' .
 ls internal/gateway/migrations 2>/dev/null && echo "內建遷移仍存在"
-ls db/migrations   # 只應有 V1__baseline.sql
+ls db/migrations   # 核對所有版本與 Gateway 預期版本
 ```
 
 | 允許命中 | 原因 |
@@ -134,7 +134,7 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 ### 檢查結果（16，2026-12-10）
 
-- `internal/gateway/migrations` 不存在；`db/migrations` 只有 `V1__baseline.sql`。
+- `internal/gateway/migrations` 不存在；當次基準僅含 V1。現行結構見[完整遷移](../../../db/migrations/)。
 - 上列 `rg` 的命中全部落在允許清單內；活文件（`README.md`、`contracts/`、`deploy/`、`docs/guides/`、`docs/handoff/`、`docs/architecture/`、需求 spec／interfaces）無命中。
 
 ### 已知限制（契約與驗收皆註明）

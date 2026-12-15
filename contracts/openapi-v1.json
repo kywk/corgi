@@ -35035,7 +35035,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
-            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。此譜系的逐專案授權。撤回全部授權後可為空陣列。"
           },
           "maskedKey": {
             "type": "string",
@@ -35209,7 +35209,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
-            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。",
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。核發時至少啟用一個狀態為 active 的專案。",
             "minItems": 1
           },
           "rateLimitRps": {
@@ -46071,7 +46071,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
-            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，提供陣列則整份替換。空陣列撤回全部專案授權，不接受 null。"
           },
           "name": {
             "$ref": "#/components/schemas/Label"
@@ -46173,7 +46173,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
-            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。",
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。申請時至少啟用一個狀態為 active 的專案。",
             "minItems": 1
           },
           "environment": {
@@ -46301,7 +46301,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceGrant"
             },
-            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。本申請單的逐專案授權。"
           }
         }
       },

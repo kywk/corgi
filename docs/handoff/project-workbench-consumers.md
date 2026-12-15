@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Bloodhound、Charlotte、LADDI | [PT 驗收指南](../guides/product-tenant-acceptance.md) | 三者各有自己的 Workspace／Project。逐一核對模型、費率、Worker、Skill 版本、Key 與私有資料授權，並確認其他租戶無法讀取。 |
 | Whippet | [交接與現行指南入口](whippet-corgi.md) | 保留原 task ID、取消與核准語意、報告關聯、回呼權限與冪等處理。 |
-| Recruitment | [宿主接入交接](recruitment-corgi.md) | 分別驗證 Flashlight／Elite 的 Project Key 與業務目標，確認結果仍由原擁有者讀取。 |
+| Recruitment | [宿主接入交接](recruitment-corgi.md) | 分別驗證 Flashlight／Elite 的 Workspace API Key、專案授權 與業務目標，確認結果仍由原擁有者讀取。 |
 
 ## 一次接入的證據
 

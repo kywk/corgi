@@ -2,7 +2,7 @@
 
 **對應需求：** ST-10、ST-12（遷移）
 
-**What to build:** Schema 改由 Flyway 管理，只留一份 `db/migrations/V1__baseline.sql`。基線先以目前 059 後的結構為起點，去除所有資料轉換、`legacy_*` 欄位與舊軌專屬表，並依[介面設計](../interfaces.md)「資料模型」建立新的 Workspace／Project 骨幹。各領域表的最終定稿由後續 ticket 在自己的分區內修改。
+**What to build:** 以 Flyway 建立 Workspace／Project 初始結構，移除資料轉換與舊軌專屬表。V1 是此工作包建立的第一份遷移，現行資料庫使用[全部版本](../../../../db/README.md)。
 
 **Blocked by:** [01](01-contract-freeze.md)
 

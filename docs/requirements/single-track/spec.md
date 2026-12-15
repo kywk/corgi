@@ -11,7 +11,7 @@ Corgi 仍在開發階段，沒有需要保留的外部呼叫端或正式資料�
 | 名詞 | 定義 |
 | --- | --- |
 | Workspace | 團隊。擁有多個 Project，持有 Provider 授權與團隊層級的角色指派。 |
-| Project | Workspace 內的消費端認證、發布、預算與政策邊界。Key、Agent 分配、發布清冊、任務、成本都歸屬於唯一一個 Project。 |
+| Project | Workspace 內的授權、發布、預算與政策邊界。Key 譜系歸 Workspace，授權、Agent 分配、發布清冊、任務與成本依 Project 隔離。 |
 | 範圍（Scope） | `(workspace_id, project_id)`。全平台只有這一種範圍。 |
 | 舊軌 | 本次要刪除的一切：v1「Project 包含 Workspace」複合範圍、`gateway_workbench_scope_mappings`、`platform_admin`／`project_admin`／`operator`／`auditor` 角色、Project 層級 v1 模型登錄、資源政策 legacy 模式、舊節點協定、`/v1/admin/workbench` 與 `/v1/workbench` 過渡字首。 |
 | 基線 schema | Flyway 從 V1 開始依序套用[所有版本](../../../db/README.md)。 |
@@ -39,7 +39,7 @@ Corgi 仍在開發階段，沒有需要保留的外部呼叫端或正式資料�
 | 編號 | 需求 | 可觀察的驗收結果 |
 | --- | --- | --- |
 | ST-01 範圍 | 只存在 Workspace ⊃ Project 一種範圍。Workspace 與 Project 可由管理 API 直接建立、更新、封存。 | 空資料庫經 Flyway 建立後，只用 API 即可建立 Workspace、Project、Key 並成功送件。資料庫不存在 `gateway_workbench_scope_mappings` 或以 `(project_id, workspace_id)` 舊語意為鍵的表。 |
-| ST-02 業務資料歸屬 | Key、Agent 分配、發布清冊、任務、預算、政策、限制、成本、Rudy 資料都以 `(workspace_id, project_id)` 歸屬。 | 同一 Workspace 下兩個 Project 各自發 Key、發布、送件；任一 Project 的 Key 無法探索、送件或讀取另一 Project 的資料，讀取時與查無資源相同。 |
+| ST-02 業務資料歸屬 | Workspace 核發 API Key。專案授權、Agent 分配、發布、任務、政策、成本及專案內 Rudy 資料以 `(workspace_id, project_id)` 隔離。 | 同一 Key 可獨立獲授權使用兩個專案。用另一專案讀取任務視同查無資源。撤回單一授權不影響其餘專案。 |
 | ST-03 管理 API | 管理路由只有一套，依 [介面設計](interfaces.md) 的路由表。 | OpenAPI `paths` 與註冊路由完全一致；不存在 `/v1/admin/workbench`、`/v1/workbench`、`/v1/admin/projects` 字首與 `x-corgi-planned-paths`。 |
 | ST-04 消費端 API | 任務與對話依 Workspace、Project、消費端、已驗證主體及發布別名隔離，每次操作重驗動作權限。 | 同一主體與別名可跨 A2A 綁定查詢與重送。跨範圍查詢與查無任務相同。 |
 | ST-05 授權 | 只保留 superadmin、ai manager、workspace admin、workspace manager、business manager、audit 角色。Key 只有 `consumer` 用途。 | 舊角色名稱出現在任何請求或設定時被拒；跨範圍寫入一律拒絕，契約測試涵蓋每個角色。 |
@@ -47,7 +47,7 @@ Corgi 仍在開發階段，沒有需要保留的外部呼叫端或正式資料�
 | ST-07 Agent 資源 | 所有 Project 固定採政策強制模式，只接受 v2 資源清單。 | 不存在 legacy 模式、模式切換、政策轉移 preview／activate API；節點回報 v1 清單時拒絕註冊。 |
 | ST-08 節點 | 節點只透過 session（WebSocket，網路不允許時長輪詢）連線。 | 不存在舊節點協定與「session 失敗退回舊協定」的程式路徑；WebSocket 被拒時改用長輪詢仍可運作。 |
 | ST-09 消費端治理 | 消費端治理功能（譜系、輪替重疊期、期限、中繼資料、暫停、Project 狀態、申請單、外洩通報、交接、複核、閒置、Key 成本與警示、流量、事件出口、治理設定）全部保留並改掛新範圍。 | 原 CG-01～CG-23 的功能驗收以新範圍重跑通過；過渡機制（下表 ST-12）不存在。 |
-| ST-10 Flyway | Schema 只由 Flyway 管理，只有一份 `V1__baseline.sql`。Gateway 不執行 DDL，啟動時檢查 Flyway 版本與預期一致，否則拒絕啟動。 | `flyway migrate` 於空資料庫成功；`flyway validate` 通過；版本不符時 Gateway 啟動失敗並說明原因。測試與 compose 都以 Flyway 建立 schema。 |
+| ST-10 Flyway | Schema 只由 Flyway 管理，由 `db/migrations/` 的完整版本集合建立。Gateway 不執行 DDL，啟動時檢查 Flyway 版本與預期一致，否則拒絕啟動。 | `flyway migrate` 於空資料庫成功；`flyway validate` 通過；版本不符時 Gateway 啟動失敗並說明原因。測試與 compose 都以 Flyway 建立 schema。 |
 | ST-11 管理台 | 管理台只呼叫單軌 API，Workspace 切換與 Project 頁面涵蓋 Key、治理、發布、成本、任務。 | 管理台原始碼不再呼叫已刪除的路徑；建置、單元測試、390px 與鍵盤檢查通過。 |
 | ST-12 相容層移除 | 下列項目全部刪除：遷移 001–059 與內建遷移器、回填與報表指令、過渡旗標、譜系為空的舊規則、補期限、環境補登、中繼資料寬限期、token v1 格式、舊版基線、退回演練、legacy fixture、相容與升級文件。 | 全 repo 搜尋 `legacy`、`backfill`、`Deprecation`、`scope_mappings`、`project_admin`、`platform_admin`、`/workbench/` 只剩[驗收紀錄](acceptance.md)允許清單內的命中。 |
 | ST-13 文件與規則 | 契約、規格、指南、examples、integration、AGENTS.md 只描述單軌產品，並寫入 Flyway 規範。 | 文件連結檢查通過；AGENTS.md 不再要求保留相容或舊版基線。 |
@@ -58,8 +58,8 @@ Corgi 仍在開發階段，沒有需要保留的外部呼叫端或正式資料�
 | --- | --- | --- |
 | D1 | 採工作台模型（Workspace ⊃ Project）為唯一模型。 | 與 [PW-01](../project-workbench/SPEC.md) 一致；舊複合範圍只是過渡。 |
 | D2 | 管理與業務操作依 HTTP v1，標準送件依發布名片或 MCP 工具。 | 各入口各自驗權。 |
-| D3 | 實際導入 Flyway，只留 `V1__baseline.sql`；之後所有 schema 變更都是新的 Flyway 版本檔。 | 使用者指示；取得校驗碼、版本紀錄與標準清理流程。 |
-| D4 | 重建期間（整合分支合併回 `develop` 前）`V1__baseline.sql` 可修改；合併後凍結，之後只能新增 `V2__...` 以後的檔案。 | 重建期間各 ticket 會調整自己的表，不值得為尚未發布的 schema 產生遷移鏈。 |
+| D3 | 由 Flyway 管理初始結構與版本紀錄。 | 用空庫執行 migrate 和 validate。 |
+| D4 | 開發期間可直接修改或整併已合併的初始版本檔。 | 依[資料庫說明](../../../db/README.md)同步核對相依 SQL、版本檢查和測試，不轉換舊資料。 |
 | D5 | 消費端治理 01–17 的功能全部保留並改掛新範圍；只刪過渡機制。 | 使用者指示。 |
 | D6 | Key 只有消費端用途。移除 `project_admin` Key；自動化管理改用具名 actor 的 LDAP 會話或 bootstrap 憑證。 | 管理授權只有一套。 |
 | D7 | 預算、限制、政策、Project 狀態都在 Project 上；不再有「多個 Workspace 共用的 Project 設定」。 | 舊 Project 的設定在新模型中拆到各 Project。 |

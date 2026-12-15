@@ -7,13 +7,13 @@
 | 入口 | 呼叫者與權限 | 契約來源 |
 | --- | --- | --- |
 | `/v1/admin/…` | 具名管理者，逐次核對動作與範圍 | Corgi 登錄、授權、發布、費率、任務追查與稽核 |
-| `GET /v1/agents` | 已授權消費端，選用的動態目錄 | Corgi 僅回傳可讀的 `items[{alias,card_url}]` 與選用的 `next_cursor`。下一頁用 `cursor`，游標綁定呼叫者與發布版 |
-| `GET /agents/{alias}/.well-known/agent-card.json` | 已授權消費端，可直接指定此網址 | 路徑由 Corgi 配置，內容為標準 Agent Card。用戶端應取得完整 Card URL，不能假設只查網域根目錄就能探索多個目標 |
-| `/agents/{alias}/http` | Web 後端首選的基底，支援一般 HTTP 客戶端 | [A2A HTTP+JSON](https://a2a-protocol.org/latest/specification/) 第 11 節，操作路徑及回應見[下游指南](downstream.md) |
-| `POST /agents/{alias}/a2a` | 同一目標下的委派、互動與查詢 | [A2A 1.0](https://a2a-protocol.org/latest/specification/) 的 JSON-RPC 2.0 綁定，包含 SSE |
-| `/mcp` | 同一服務按消費端身分分隔工具與任務 | [MCP 2026-07-28 Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) |
+| `GET /v1/projects/{project}/agents` | 具 discover 的 Workspace API Key，選用的動態目錄 | Corgi 僅回傳可讀的 `items[{alias,card_url}]` 與選用的 `next_cursor`。下一頁用 `cursor`，游標綁定呼叫者與發布版 |
+| `GET /v1/projects/{project}/agents/{alias}/.well-known/agent-card.json` | 已授權消費端，可直接指定此網址 | 路徑由 Corgi 配置，內容為標準 Agent Card。用戶端應取得完整 Card URL，不能假設只查網域根目錄就能探索多個目標 |
+| `/v1/projects/{project}/agents/{alias}/http` | Web 後端首選的基底，支援一般 HTTP 客戶端 | [A2A HTTP+JSON](https://a2a-protocol.org/latest/specification/) 第 11 節，操作路徑及回應見[下游指南](downstream.md) |
+| `POST /v1/projects/{project}/agents/{alias}/a2a` | 同一目標下的委派、互動與查詢 | [A2A 1.0](https://a2a-protocol.org/latest/specification/) 的 JSON-RPC 2.0 綁定，包含 SSE |
+| `/v1/projects/{project}/mcp` | 同一服務按消費端身分分隔工具與任務 | [MCP 2026-07-28 Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) |
 
-上述路徑由獨立及內嵌 Gateway 共用。公開目錄、別名及 MCP 需設定 `GATEWAY_PUBLIC_BASE_URL` 或 `Config.PublicBaseURL`。A2A 送件目前只接受一個使用者訊息內的單一 data part，續行須同時帶 taskId 與 contextId。下游只需 Card URL 或 MCP URL 與認證設定。上游使用不同的連線設定與憑證，A2A Client 依已核准的 Card 介面送件，MCP Client 依工具綁定呼叫外部服務。模型 API 和節點領件各自維持其用途。
+`{project}` 可用正式 ID 或 Slug。Corgi SDK 依[握手與快照契約](../../../contracts/http-v1.md#消費端)綁定正式 ID。OAuth 只使用已授權的協定入口與成果網址。上述路徑由獨立及內嵌 Gateway 共用。公開目錄、別名及 MCP 需設定 `GATEWAY_PUBLIC_BASE_URL` 或 `Config.PublicBaseURL`。A2A 送件目前只接受一個使用者訊息內的單一 data part，續行須同時帶 taskId 與 contextId。下游只需 Card URL 或 MCP URL 與認證設定。上游使用不同的連線設定與憑證，A2A Client 依已核准的 Card 介面送件，MCP Client 依工具綁定呼叫外部服務。模型 API 和節點領件各自維持其用途。
 
 ## 從登錄到發布
 
@@ -56,9 +56,9 @@
 
 ## 發布與身分約束
 
-[消費端身分](../../../contracts/agent-consumers.md)目前以部署提供的單一 issuer、audience、RS256 JWKS 驗證。啟用 OAuth 才掛載 `/.well-known/oauth-protected-resource/mcp`。推播另須 read 權限及有效的 HTTPS 目的地，若配置 Connector 還須路由就緒。
+[消費端身分](../../../contracts/agent-consumers.md)目前以部署提供的單一 issuer、audience、RS256 JWKS 驗證。啟用 OAuth 才掛載 `/.well-known/oauth-protected-resource/v1/projects/{project}/mcp`。推播另須 read 權限及有效的 HTTPS 目的地，若配置 Connector 還須路由就緒。
 
-- 正規化後的別名全域唯一，禁止跨 Project 重綁。工具名在 Project 內唯一。已核准的業務契約包含版本、輸入與輸出 JSON Schema、能力及副作用聲明。Group 預檢逐一檢查成員版本與相容性，依交集宣告能力。破壞性改變取得新業務契約識別並重新發布，不以隱式轉換維持舊格式。
+- 正規化後的別名在 Project 內唯一，跨專案允許同名，請求不得跨專案解析。工具名在 Project 內唯一。已核准的業務契約包含版本、輸入與輸出 JSON Schema、能力及副作用聲明。Group 預檢逐一檢查成員版本與相容性，依交集宣告能力。破壞性改變取得新業務契約識別並重新發布，不以隱式轉換維持舊格式。
 - Agent Card 的 `supportedInterfaces` 列出該別名的 HTTP+JSON 基底及 JSONRPC URL，協議版本均為 1.0。兩者共用任務、授權及去重範圍。僅揭露已發布的 skills、輸入輸出媒體型別、認證方案與實際能力。Card 不保證含完整業務 Schema，將版本化 Schema 與範例隨接入文件交付。MCP 將同一份核准結構投影為 `inputSchema` 與 `outputSchema`。
 - Bearer API Key 代表服務，輪替後沿用原消費端及核發譜系。企業 IdP 簽發的服務權杖識別機器身分，委派權杖另外綁定可信發行者與使用者主體。依發行者設定驗證簽章、受眾、期限、用戶端與授權範圍，拒絕 ID Token、未綁定或歧義身分。有效權限取憑證、消費端、Project 發布與當前政策交集。
 - 遵循 [MCP 授權與資源探索](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)，受保護資源透過 `WWW-Authenticate` 指示資源中繼資料，使用對應資源的存取權杖。API Key 為另行配置的服務認證選項。禁止把下游權杖透傳給上游。

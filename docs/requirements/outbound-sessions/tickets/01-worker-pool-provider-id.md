@@ -15,7 +15,7 @@
 - 宣告 `model` 的群組必須同時宣告 `provider_id`，缺少時 `register`／心跳回 `400 invalid_request`。不限模型的群組（`model` 省略）不帶 `provider_id`，維持「不限」語意。
 - `provider_id` 必須是節點所屬範圍內，已授權的外部 MCP AI Manager Provider。
 - 開發階段不保留只宣告 `model` 的舊格式，也不做相容或退回。
-- Schema 變更新增 `db/migrations/V2__worker_pool_provider.sql`，不修改已凍結的 V1。`gateway_nodes.worker_pools` 是 jsonb，不需要改欄位；`gateway_attempts` 新增 `worker_provider_id`。
+- Schema 變更新增 `db/migrations/V2__worker_pool_provider.sql`。`gateway_nodes.worker_pools` 是 jsonb，不需要改欄位；`gateway_attempts` 新增 `worker_provider_id`。
 
 ## 驗收條件
 

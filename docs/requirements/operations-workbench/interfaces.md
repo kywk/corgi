@@ -31,7 +31,7 @@ flowchart LR
 | 批次 | 現行介面 | 邊界及新增工作 |
 | --- | --- | --- |
 | B1 | `/session`、`/session/ldap`、`/effective-permissions`、`/governance-settings` | 以 session 導覽，治理寫入驗 `governance.settings.write`。登入來源限制站內可辨識路由 |
-| B2 | `/statistics`、`/tasks`、`/costs`、`/providers`、`/nodes/availability`、`/release-inbox`、`P/keys`、`/rudy/chat/settings` | 各來源分別驗權，不能從統計權推得服務或稽核權。缺少跨分頁一致待辦時新增 I1 |
+| B2 | `/statistics`、`/tasks`、`/costs`、`/providers`、`/nodes/availability`、`/release-inbox`、`/workspaces/{workspace_id}/api-keys`、`/rudy/chat/settings` | 各來源分別驗權，不能從統計權推得服務或稽核權。缺少跨分頁一致待辦時新增 I1 |
 | B3 | `/providers/{provider_id}`、其 `sync`、`models`、`credentials`，`W/provider-grants`、`W/models` | `provider.read`、`provider.settings.write`、`provider.grant.write`、`agent.write` 分開。首次接入可用 `/rudy/gateway` 專用流程。依賴預覽及一般接入草稿見 I2 |
 | B4 | `POST W/projects`、`GET P`、`PUT P/policy`、`P/agents`、`P/publication`、`P/rehearsals` 下的操作 | 核對 `project.write`、`agent.write`、`evaluation.run`、`release.publish` 等。進度與範本續作見 I3 |
 | B5 | `/tasks/{id}/diagnostics`、`W/rudy/model-diagnosis`、`/rudy/chat/turns`、`W/rudy/conversations`、`/rudy/workspaces/preflights` | 對話、證據與操作分離。依 I4 逐一接入領域服務 |
@@ -68,7 +68,7 @@ flowchart LR
 
 範本以版本化宣告定義必要能力、可選資源、限制與測試條件。首版隨前端發布，不能包含憑證、實體部署 ID 或自動擴權指令。對話需可呼叫目標，文件與程式再要求對應已授權技能，自動化需符合當期流程契約。空白只建專案。缺資源列出替代或交接，版本變動須重新比較。
 
-1. 確認建立前穩定產生專案 ID，重送沿用原範圍及 ID。回應遺失先查 P，無法確認歸屬時停止，不能把同名專案當作本次建立結果。
+1. 確認建立時以 `POST W/projects` 送名稱與選填的 Slug。正式 ID 由資料庫產生。回應遺失先重讀該 Workspace 的專案清單，無法確認歸屬時停止，不依名稱猜測或自動重送。Rudy 操作依原預覽查回套用收據。
 2. `GET/PUT P/setup` 只保存範本鍵、範本版本、選擇的資源參照、修訂及最後修改者。以 `project.write` 編輯計畫，依各來源讀權過濾參照。PUT 要求 expected_revision。建立成功但計畫寫入失敗時返回既有專案補選，不重建。其他角色按自己的動作完成領域設定。
 3. 以專案現況、授權、固定版本、限制、試跑收據及發布清冊重算每個步驟。狀態為未完成、受阻、等待、通過、失效、不適用或未知。分母排除不適用，分子僅計通過。看不到資訊時標示部分可見。計畫不能代替實際設定。
 4. 配置完成後依契約選合法測試。路由演練只驗證選路。要求已發布版本的評估在發布前標示等待，須另經核准流程後才可執行。測試成功與下游已能送件分列，後者還需有效發布、身分及政策。
@@ -96,4 +96,4 @@ B7a 保持[固定兩步試點](../../../examples/workflow-pilot/README.md)語意
 
 - 定義含範圍、穩定節點 ID、種類、固定目標版本、輸入輸出映射、邊、逾時及覆核規則。畫布座標與執行順序分離。伺服器檢查唯一入口出口、全可達、無環、入出度、型別相容、資源與成本上界。禁止腳本及任意外部呼叫。
 - 執行固定發布快照，逐步重驗授權與緊急封鎖，先預留再派工。run、節點及嘗試有穩定鍵，重送同一步不重複產生副作用。核准綁定結果版本及截止時間。取消停止後續派工，已送達且結果未知的動作先對帳。工作、收據與稽核可互查。
-- 儲存層新增資料一律走 [Flyway](../../../db/flyway.toml)。B0 不預占版本。每批列出新增表、唯一約束、作用範圍索引、證據保存與清除規則，再由唯一負責人配置下一號。不得在 Gateway 或測試手寫建表。
+- 儲存層新增資料一律走 [Flyway](../../../db/flyway.toml)。B0 不預占版本。每批列出新增表、唯一約束、作用範圍索引、證據保存與清除規則，由負責人維護初始結構並從空庫驗證。不得在 Gateway 或測試手寫建表。

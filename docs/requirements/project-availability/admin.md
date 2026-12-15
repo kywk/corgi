@@ -26,7 +26,7 @@ B1 由 Gateway 提供管理寫入，B2 依相同條件判斷有效狀態，B3 �
 | business manager、audit | 前者依既有權限唯讀且遮罩，後者僅在授權範圍查閱稽核。兩者均不能管理開關 |
 | 消費端 API Key | 無管理權，禁止以消費端憑證呼叫管理路由 |
 
-以 `/v1/admin/workspaces/{workspace}` 為前綴。Key 管理使用 `/api-keys`。專案開關使用 `PUT /projects/{project}/availability`，目標開關使用 `PUT /projects/{project}/publications/{alias}/availability`。送出 `enabled` 與目前 `revision`，管理操作使用正式 Project ID。實際處理遵循[介面設計](interfaces.md)與[交易規則](data-model.md)。
+以 `/v1/admin/workspaces/{workspace}` 為前綴。Key 管理使用 `/api-keys`。只有 `settings.read` 時，清單以臨時列號識別，各專案授權只顯示專案 ID 和啟用狀態。不可從空白動作清單推斷實際權限，也不可用列號交接或輪替。[唯讀欄位](../../../contracts/http-v1.md#管理清單的唯讀欄位)專案開關使用 `PUT /projects/{project}/availability`，目標開關使用 `PUT /projects/{project}/publications/{alias}/availability`。送出 `enabled` 與目前 `revision`，管理操作使用正式 Project ID。實際處理遵循[介面設計](interfaces.md)與[交易規則](data-model.md)。
 
 1. 切換 Workspace 時取消讀取並清除原範圍的暫存與一次性明文，丟棄晚到的舊回應。表單有異動先提示。
 2. 權限不足隱藏寫入入口，Gateway 仍逐次驗證角色、動作與範圍。角色不足回 403，範圍外回 404，不顯示外部專案或 Key 名稱。

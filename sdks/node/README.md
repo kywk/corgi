@@ -127,7 +127,7 @@ try {
 }
 ```
 
-- Key 路徑為 Workspace 下的 `/api-keys`。明細與動作用 lineage，提供 getKey、updateKey、rotateKey、suspendKey、resumeKey、revokeKey。更新省略 grants 則維持原設定，提供時整份替換，拒絕重複 Project。
+- Key 路徑為 Workspace 下的 `/api-keys`。明細與動作用 lineage，提供 getKey、updateKey、rotateKey、suspendKey、resumeKey、revokeKey。更新省略 grants 則維持原設定，提供時整份替換，拒絕重複 Project。`updateKey` 傳 `grants: []` 撤回全部專案授權，`null` 無效。新核發須啟用至少一個 active 專案。
 - 正式環境使用同一 Workspace 的 `/key-requests`。由申請人 createKeyRequest，覆核者 listKeyRequests 後 approveKeyRequest 或 rejectKeyRequest。
 - 正式領取由具 `key.issue` 的原申請人使用核准單 ID 呼叫 `POST /key-requests/{request_id}/issue`，帶最新 Workspace `revision`。例如 `const issued = await requester.issueKeyRequest(workspace, approved.id, { revision });`，將 `issued.token` 直接存入機密儲存服務，勿記錄明文。成功回 201，非申請人回 404，重複領取回 409。回應遺失時先查申請狀態，勿自動重送。
 - 待交接的 Key 由具 `key.issue` 的接手人以自己的身分呼叫 `POST /api-keys/{lineage}/claim`，帶最新 Workspace `revision`。例如 `const key = await successor.claimKey(workspace, lineage, { revision, owningTeam: "ops" });`，核對 `key.owner`。省略 `owningTeam`會保留原團隊。成功回 200，僅回傳更新後的 Key，不含 token。

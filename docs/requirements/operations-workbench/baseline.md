@@ -2,10 +2,10 @@
 
 [T00](tasks.md) · [UX-00](spec.md) · [介面與提案 I1–I5](interfaces.md) · [AC00](acceptance.md) · [原始矩陣](../project-workbench/integration.md)
 
-基準為 `ops/t00` 的 `6b1fedf4ec1e874ee4403666923ca749a1ff2e54`，HTTP v1、OpenAPI 3.1.0、Flyway 最高 V4。盤點前工作樹乾淨，無未提交增量，未判定其他分支合併狀態。B0 不配置遷移號。以下「已有」限原始碼可追溯，測試欄列既有入口與應補情境，**AC00 尚未驗收**。
+本表保留 `6b1fedf` 的入口編號以追溯 AC00，金鑰與工作流路徑已依[現行契約](../../../contracts/http-v1.md)更新。資料庫以 [Flyway](../../../db/README.md) 為準。營運台與角色測資回歸見[整合紀錄](../project-availability/tasks.md#wave-4-回歸與整合)。
 
 - 已提交增量包含 `cad6d7e` 登入響應式畫面，以及 `6b1fedf` 的登入、導覽、概況服務、治理差異與還原、Provider、Project、Rudy 側欄及相關測試。先回歸 01、02、03、10、20、30、40，再決定改動。該版的 Gateway 變更為瀏覽器測試腳本，不能據此推定新增交易能力。
-- 正式入口由 [routes.ts](../../../ui/admin/src/routes.ts)、[workbench-console.tsx](../../../ui/admin/src/workbench-console.tsx) 與 [workbench-access.ts](../../../ui/admin/src/workbench-access.ts) 投影。下表 client 相對於 `ui/admin/src/`，A 為 `api.ts`，B 為 `workbench-api.ts`，E 為 `enterprise/scoped-client.ts`。handler 位於 [internal/gateway](../../../internal/gateway/)，資料表省略 `gateway_`。測試簡名 X 代表同目錄 `X_postgres_test.go`，其他檔名寫全。
+- 正式入口由 [routes.ts](../../../ui/admin/src/routes.ts)、[workbench-console.tsx](../../../ui/admin/src/workbench/workbench-console.tsx) 與 [workbench-access.ts](../../../ui/admin/src/workbench/workbench-access.ts) 投影。下表 client 相對於 `ui/admin/src/`，A 為 `api.ts`，B 為 `workbench-api.ts`，E 為 `enterprise/scoped-client.ts`。handler 位於 [internal/gateway](../../../internal/gateway/)，資料表省略 `gateway_`。測試簡名 X 代表同目錄 `X_postgres_test.go`，其他檔名寫全。
 - API 省略 `/v1/admin`，W＝`/workspaces/{workspace_id}`，P＝`W/projects/{project_id}`，D＝`/providers/{provider_id}`，L＝`P/publication`。平台表示未選團隊，須分清全域動作與依指派過濾的彙總。#projects/p 的 p 取自路徑，另帶 workspace_id，其他範圍化網址帶 workspace_id、project_id。所有物件用完整範圍與 ID，比對模型再帶 provider_id。
 - 角色依 [workbenchRoleActions](../../../internal/gateway/workbench_authorization.go) 簡記。S＝superadmin，I＝ai manager，WA＝workspace admin，M＝workspace manager，BM＝business manager，U＝audit。表列預設角色，S 具表內所有管理動作，仍受範圍、具名、指定核准人與領域條件限制。依 [validAssignment](../../../internal/gateway/admin_authorization.go)，角色只能指派至全域或 W，S 限全域，WA 與 M 限 W，U 可另授 audit.export、key.leak.report。P 可個別撤銷動作。直接與群組指派及撤權以當次 Gateway 決策為準。session 指有有效指派的管理身分。
 - 共通重播規則：401 清除失效會話，缺動作 403，超出指派通常 404，清單只計可見資料。409 先分辨版本、狀態與重送衝突。GET 可依原條件重查，未列冪等保證的寫入逾時先查現況，無法辨識結果就停止。提案均不得顯示可執行。
@@ -27,7 +27,7 @@
 | 12 #costs、#projects/p/costs | WA、BM 讀費用及預算警示 | E.costs GET /costs | listCosts → model_ledger、task_charges、cost_budgets，cost.read | 依幣別、期間、計價版本分列，未知費用不可歸零 | enterprise_costs，跨月及多幣別 | T05/T06 補告警解除及回查，寫入見 43 |
 | 13 #nodes | S 管平台，WA、BM 查 P 容量 | A.nodes、nodes.tsx，GET /nodes、/nodes/availability | listNodes 需 platform.policy.write，listOperationsNodes 需 settings.read → nodes、node_projects、node_sessions | 容量缺 P 拒絕，連線過期重讀 | nodes_pools、nodes_projects，僅 W 查容量 | T02/T06 對齊頁面允許的 agent.write 與實際讀權，節點接單獨立顯示 |
 | 14 #release-inbox | WA、M 看可處理的審查 | E.releaseInbox GET /release-inbox | getReleaseInbox → release_drafts、release_reviews，release.publish，平台項另驗 platform.policy.write | 快照讀取，已決後重查 | release_inbox，撤回及越域計數 | T05/T06 依可處理狀態投影，不能直接採頁面較寬的守衛 |
-| 15 #projects/p/keys | WA 查 P 的 Key | A.keys GET P/keys | listKeys → keys，key.issue | 到期依狀態及治理天數重算，輪替後按新 ID | key_rotation、key_metadata，同名 P 隔離 | T05/T06 只投影提示，不枚舉全平台 P 或回傳秘密 |
+| 15 #api-keys | 依 Workspace 載入後按 P 篩選 | GET /workspaces/{workspace_id}/api-keys | listKeys，key.issue 或 settings.read 遮罩清單 | 到期依狀態及治理天數重算，輪替後按新 ID | key_rotation、key_metadata，同名 P 隔離 | T05/T06 只投影提示，不枚舉全平台 P 或回傳秘密 |
 | 16 #overview 待辦 | 六角色按來源權限分別納入 11–15、20 | I1 提案 GET /operations/inbox，無 client | 無 handler 或統一快照，沿用各來源讀權 | 缺 as_of、綁範圍游標、事件版本去重 | T01/T05 補同鍵跨頁、單源故障、撤權重用游標 | T05 先驗權再計數及排序，T06 區分無權、未知與空清單 |
 
 ## UX-03　供應商與模型
@@ -46,7 +46,7 @@
 | 列／頁面 | 使用者動作與範圍 | 路由與 client | handler、儲存與權限 | 版本、重送與錯誤 | 測試與待驗情境 | 已有、缺口與主責 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 29 #projects 建 W | S 直接建立團隊 | A.createWorkspace POST /workspaces | createWorkspace → workspaces，平台 workspace.write | 手填 ID，回應遺失先查 GET W（getWorkspace，settings.read） | scopes，同名不同 ID | T10 區分建團隊與建專案，Rudy 入口見 42 |
-| 30 #projects → #projects/p | WA 在 W 建 P 並查回 | A.createProject、project，POST W/projects、GET P | createProject 需 W 的 project.write，getProject 需 P 的 settings.read → projects | 建立帶 id、name、limits、policy 等。遺失先查同 W/id，名稱不能證明歸屬 | scopes，重複 ID、另一 W 同名 | 現為手填 Project ID。T09/T10 穩定產生 ID、建立摘要、續作，T12 共用建立邏輯 |
+| 30 #projects → #projects/p | WA 在 W 建 P 並查回 | A.createProject、project，POST W/projects、GET P | createProject 需 W 的 project.write，getProject 需 P 的 settings.read → projects | 建立送 name，選填 slug、limits、policy。以回傳 ID 查詢，名稱不能證明歸屬 | scopes，同 W 重複 Slug、另一 W 同名 | 資料庫產生正式 ID，管理台和 Rudy 使用回傳的 ID 續作 |
 | 31 #projects/p/policy | WA 更新 P 限制 | A.savePolicy PUT P/policy | updatePolicy → projects、policy_versions，project.write，調整上界另核 platform.policy.write | expected_version 對 policy_version，409 重讀比較 | scopes、scope_revocation，過期與超限 | T10 分開說明零、未設及額度，費用另見 43 |
 | 32 #projects/p 計畫 | WA 保存範本，各角色按來源權限接手 | I3 提案 GET、PUT P/setup | 尚無 handler、儲存或 client。擬 project.write 及逐來源讀權 | 缺 expected_revision，計畫失敗保留已建 P | T01/T09 補建立後中斷、部分可見、版本失效 | T09 進度契約，T10 五範本、缺項交接，依 24、31、33、50–52 重算 |
 | 33 #projects/p/rehearsal、發布評估 | WA、M 在隔離 P 選合法測試 | workbench-rehearsal-api.ts GET P/rehearsals/targets、POST/GET P/rehearsals/runs，B.evaluation POST L/agents/{agent_id}/evaluation/quotes、runs | listWorkbenchRehearsalTargets、createWorkbenchRehearsal、listWorkbenchRehearsals、quoteEvaluation、submitEvaluation → rehearsal_runs、evaluation_runs，evaluation.run 及 evaluationScope 白名單 | 演練綁 publication_revision、idempotency_key。未發布不得自動補發布 | workbench_rehearsal、workbench_publications，非隔離 P、舊版本 | T10/T14 分列選路、評估收據、發布及可送件，不能由演練推論已實測 |
@@ -76,7 +76,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 60 #workflows、#workflows/id | WA、BM 按範圍與 task_id 追查 | E.workflows.list、detail GET /workflow-runs、/workflow-runs/{run_id} | listAdminWorkflowRuns、getAdminWorkflowRun → workflow_runs、workflow_steps、tasks，settings.read | cursor、workflow_version、核准狀態及期限 | workflows、workbench_operations，越域 run_id | 已有唯讀清單及詳情。T15 串回工作與收據，僅 workflow.approve 不足以讀清單 |
 | 61 #workflows/id 核准 | 指定具名 S 或 WA，禁止本人核准自己的請求 | POST /workflow-runs/{run_id}/approval，enterprise/workflows.tsx 僅展示狀態，E 無寫入 | approveWorkflowRun → workflow_runs，workflow.approve 且符合 run 範圍及 approver_id | workflow_version、approval_version 須相符，已核准同版重送 200，錯版 409，另驗期限 | workflows，非指定者、逾時、重送 | T15 補核准、拒絕及結果讀回，不能以按鈕可見推定授權 |
-| 62 [試點宿主](../../../examples/workflow-pilot/README.md) | P 消費端身分啟動、查詢、派工及回報 | /v1/workflow-runs POST、GET 下層 {run_id}、POST 下層 {run_id}/steps/{step}/dispatch、{run_id}/reports | startWorkflowRun、getWorkflowRun、dispatchWorkflowStep、reportWorkflowEffect → workflow_runs、workflow_steps、workflow_reports、tasks，consumer 與原使用者 | 啟動與派工 idempotency_key，回報 event_id，比對內容摘要 | workflows，重啟對帳、同鍵異內容 | T15 保持宿主互通，管理台不代宿主派工 |
+| 62 [試點宿主](../../../examples/workflow-pilot/README.md) | P 消費端身分啟動、查詢、派工及回報 | /v1/projects/{project}/workflow-runs POST、GET 下層 {run_id}、POST 下層 {run_id}/steps/{step}/dispatch、{run_id}/reports | startWorkflowRun、getWorkflowRun、dispatchWorkflowStep、reportWorkflowEffect → workflow_runs、workflow_steps、workflow_reports、tasks，consumer 與原使用者 | 啟動與派工 idempotency_key，回報 event_id，比對內容摘要 | workflows，重啟對帳、同鍵異內容 | T15 保持宿主互通，管理台不代宿主派工 |
 | 63 流程設計 | P 草稿、試跑、發布、按版本執行 | I5 提案 P/workflow-definitions，無前端 route 或通用宿主 client | 無通用 handler、定義版本表及核准契約，角色動作待定 | 缺圖驗證、不可變快照、逐步重驗、取消與未知結果對帳 | T16/T17 補循環、撤權、重送及取消 | T16 先定義契約與宿主驗收，T17 再接畫布及清單，不能送至 62 |
 
 ## UX-00／01　其餘導覽與受限入口
@@ -85,7 +85,7 @@
 
 | 列／頁面 | 使用者動作與範圍 | 路由與 client | handler、儲存與權限 | 版本、重送與錯誤 | 測試與待驗情境 | 已有、缺口與主責 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 70 #key-requests、#key-requests/id | WA 查申請及審核 | key-requests-api.ts GET /key-requests、POST P/key-requests/{request_id}/approve | listKeyRequests 需 key.issue 或 key.approve，approveKeyRequest 需 key.approve → key_requests | 依 request_id 重查狀態及期限 | key_requests，異 P、過期 | T02 保留範圍與申請 ID |
+| 70 #key-requests、#key-requests/id | WA 查申請及審核 | key-requests-api.ts GET /workspaces/{workspace_id}/key-requests、POST /workspaces/{workspace_id}/key-requests/{request_id}/approve | listKeyRequests 需 key.issue 或 key.approve，approveKeyRequest 需 key.approve → key_requests | 依 request_id 重查狀態及期限 | key_requests，異 P、過期 | T02 保留範圍與申請 ID |
 | 71 #key-reviews | WA、U 查複核 | key-review-api.ts GET /key-reviews | listKeyReviews → key_reviews、keys，key.review 或 audit.read | 依複核週期及 Key 狀態重查 | key_review，唯讀稽核 | T02 分開讀取與處置 |
 | 72 #key-leak-report | S 或另授權者從平台通報 | A.reportKeyLeak POST /security/leaked-tokens | reportKeyLeak → keys，按實際 P 驗 key.leak.report | 可能撤銷，未知先查狀態，不保留輸入 | key_leaks，無權及重複通報 | T13 不把秘密帶入側欄 |
 | 73 #event-subscriptions、#event-subscriptions/id/deliveries | S 管訂閱與投遞 | A.saveEventSubscription、eventDeliveries，PUT /event-subscriptions/{id}、GET 下層 deliveries | putEventSubscription、listEventDeliveries → event_subscriptions、event_deliveries，event.subscription.write | 修改檢查新舊範圍，投遞失敗不自動重送 | events_test.go，跨範圍修改 | T02 保留平台入口限制 |

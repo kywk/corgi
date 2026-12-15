@@ -7,7 +7,7 @@
 - 整合分支：`feature/single-track`（以 `develop` 為基準）。ticket 分支：`feature/single-track-tNN`，工作樹在 `~/workspace/worktrees/corgi/<分支>`。
 - 每波結束，PM 把 ticket 分支合併到整合分支並做整合檢查：`go build ./...`、`go vet ./...`、已合併範圍的套件測試、管理台建置。
 - 重建期間整合分支允許「尚未輪到的領域測試失敗」，但失敗清單必須記在[驗收紀錄](acceptance.md)並對應到負責 ticket；每波失敗數只能下降。
-- 01–16 完成後合併回 `develop`；之後 `V1__baseline.sql` 凍結，新 schema 變更一律新增 Flyway 版本檔。
+- 01–16 為已完成的重建工作。後續可直接修改或整併 Flyway 初始版本，依[資料庫說明](../../../db/README.md)驗證。
 
 ## 波次
 

@@ -30,11 +30,11 @@ flowchart LR
 ## Web 後端最短路徑
 
 1. 管理者完成 Workspace、Project、消費端與發布設定，交付完整 Card URL、服務認證設定、核准的輸入輸出 Schema 及範例。單一固定目標也可直接配置已核准的 HTTP 基底。無需先查私有目錄。
-2. 產品後端驗證登入、權限與輸入，將業務操作 ID 對應至唯一 messageId。從名片選擇 `protocolBinding=HTTP+JSON` 的 URL，保留部署前綴。在下列範例中基底為 `https://gateway.example.invalid/agents/notes-summary/http`。
+2. 產品後端驗證登入、權限與輸入，將業務操作 ID 對應至唯一 messageId。從名片選擇 `protocolBinding=HTTP+JSON` 的 URL，保留部署前綴。在下列範例中基底為 `https://gateway.example.invalid/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/agents/notes-summary/http`。
 3. 以一般 HTTP 函式庫送出以下內容。這是等待模式，若需立即回傳則加上同層的 `configuration.returnImmediately=true`。
 
 ```http
-POST /agents/notes-summary/http/message:send HTTP/1.1
+POST /v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/agents/notes-summary/http/message:send HTTP/1.1
 Host: gateway.example.invalid
 Authorization: Bearer <access_token>
 A2A-Version: 1.0

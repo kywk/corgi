@@ -6,6 +6,8 @@
 
 ## 1. 誰能呼叫什麼
 
+消費端先依 Workspace API Key 與指定專案解析授權，或使用綁定專案的 OAuth 身分。發布、任務與工具均依專案隔離。SDK 獨立握手與快照流程見[多專案架構](../project-availability/architecture.md)，每次操作的驗權與交易邊界見[執行架構](../../architecture/execution.md)。
+
 ```mermaid
 flowchart TB
     Admin[管理台與管理 API] --> Policy[目錄、授權與發布]

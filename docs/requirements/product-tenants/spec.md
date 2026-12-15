@@ -2,13 +2,13 @@
 
 ## 範圍與契約
 
-正式 AI 工作由各產品後端依[A2A 契約](../../../contracts/a2a.md)派工。Bloodhound 送欄位影響證據解讀、Charlotte 送案件假設分析、LADDI 送 widget 草稿生成。DogStack 提供證據契約與索引。離線合成重播由各產品維護。[消費端授權](../../../contracts/agent-consumers.md)。Project Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。
+正式 AI 工作由各產品後端依[A2A 契約](../../../contracts/a2a.md)派工。Bloodhound 送欄位影響證據解讀、Charlotte 送案件假設分析、LADDI 送 widget 草稿生成。DogStack 提供證據契約與索引。離線合成重播由各產品維護。[消費端授權](../../../contracts/agent-consumers.md)。Workspace API Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。
 
 | 編號 | 需求與驗收 |
 | --- | --- |
 | PT-1 租戶接入 | 部署端記錄三個產品租戶與三個不同 Project 的一對一對應，各有專案內的 Agent 分配、限域憑證、模型與預算政策。現有 API 的資料範圍是 Project／Workspace，沒有 Tenant 物件。平台與資料負責人確認此隔離層級；若租戶需獨立平台管理權或資料庫，部署前決定獨立實例拓撲。即使使用者 ID 相同，其他產品的憑證查詢本產品任務仍與查無任務相同。 |
 | PT-2 共用資源 | Skill 可來自相同版本化來源。部署清單逐產品記載實際 Worker 可解析的不可變 Skill 識別與 Agent／分配版本。可藉獨立產品 Agent 或 Project 的委派自訂獨立切換；用一個產品升版並回復，驗證其他兩者的有效設定。各資料集由資料負責人列出允許的租戶、操作及範圍，領域檢索端每次依有效授權取資料。測試同一 Skill 可讀核准共用樣本、無法取得另一租戶私有樣本。 |
-| PT-3 背景執行 | 宿主先保存登入者、操作修訂、別名及唯一 `messageId`，送出 `SendMessage` 並保存 `task.id`。模擬回應遺失與重啟，以相同主體、別名、訊息識別及輸入重送，只建立一件工作。同識別改內容須拒絕。以 `GetTask` 追蹤，驗證補件、取消與失敗。完成時驗證 `artifacts[].parts[]`，套用前重驗登入者授權與修訂。 |
+| PT-3 背景執行 | 宿主先保存 Workspace、正式 Project ID、登入者、操作修訂、別名及唯一 `messageId`，送出 `SendMessage` 並保存 `task.id`。模擬回應遺失與重啟，以相同專案、主體、別名、訊息識別及輸入重送，只建立一件工作。同識別改內容須拒絕。以 `GetTask` 追蹤，驗證補件、取消與失敗。完成時驗證 `artifacts[].parts[]`，套用前重驗登入者授權與修訂。 |
 | PT-4 上線閘門 | 三個宿主分別以合成資料驗證探索、送件、晚到結果及權限撤銷。缺席或未核准的 CI 身分禁止自動送件。若採 CI 自動派工，Bloodhound 與身分管理者先確認憑證驗證、原使用者映射及撤銷方式，再驗正反例。關閉該產品 AI 入口後，其他產品與宿主的既有確定性流程可繼續使用。 |
 
 上線交付包含私有部署清單、去識別化的逐產品驗收紀錄及可單獨回復的 Agent 分配版本。[實作計畫](../../tracking/implementation.md#三個產品租戶接入) · [分工任務](../../tracking/delegation.md#三個產品租戶接入)

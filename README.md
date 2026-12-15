@@ -32,8 +32,10 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 ## 消費端快速入門
 
 1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Workspace API Key，瀏覽器只連產品後端。
+
+   使用 [Corgi SDK](docs/guides/consumer-integration.md) 時提供 Workspace API Key 與至少一個專案 ID 或 Slug。每個專案獨立握手，解析後使用正式 ID。同名目標不跨專案改送。[執行架構](docs/architecture/execution.md) · [驗收證據](docs/requirements/project-availability/verification.md)
 2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)，或直接使用官方三語 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)，設計邊界見 [ADR-0007](docs/adr/0007-web-consumer-sdks.md)）。
-3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在共用 `/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
+3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在專案的 `/v1/projects/{project}/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
 ## 啟動獨立服務
 
@@ -55,7 +57,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 | `GATEWAY_ADDR` | 監聽地址，預設 `127.0.0.1:8080` |
 | `GATEWAY_ADMIN_ORIGIN` | 管理前台的實際 origin，例如 `http://localhost:5174` |
 
-**提供發布服務須同時配置公開基底及一種成果儲存。** 兩者都省略時不掛載名片、A2A、MCP 與消費端目錄。反向代理需轉送 `/agents/`、`/mcp`、`/.well-known/oauth-protected-resource/mcp`、`/artifacts/` 與 `/v1/`，保留 Authorization，串流停用緩衝。對外網址保留部署前綴，抵達 Gateway 路由時只移除一次。
+**提供發布服務須同時配置公開基底及一種成果儲存。** 兩者都省略時不掛載名片、A2A、MCP 與消費端目錄。反向代理需轉送 `/v1/`（含專案的名片、A2A 與 MCP）、`/.well-known/oauth-protected-resource/v1/projects/{project}/mcp` 與 `/artifacts/download`（保留完整查詢字串），保留 Authorization，串流停用緩衝。對外網址保留部署前綴，抵達 Gateway 路由時只移除一次。
 
 從本目錄執行 `go run ./cmd/gateway`，或以 `go build ./cmd/gateway` 產生執行檔。資料庫可連線時 `GET /healthz` 回 200。設定管理前台的同源 `/v1` 代理指向 Gateway 監聽地址。管理前台使用瀏覽器實際 origin，即使代理轉送了不同的 Host。
 

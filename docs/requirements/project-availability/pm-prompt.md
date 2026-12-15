@@ -1,15 +1,6 @@
 # 可直接交給 Codex 或 Claude Code 的派工指令
 
-## B0 初次派工範本（已完成，勿重跑）
-
-```text
-在 Corgi 儲存庫執行多專案可用性 B0。讀 AGENTS.md 與
-docs/requirements/project-availability/kickoff.md，依同目錄 tasks.md 先做 PA01，再做 PA02。
-以現行 Gateway、Flyway、三套 SDK 及前端核對 inventory.md，補齊介面差異及共用測試資料。
-驗證成功、單一專案延遲、未授權、同名目標停用與恢復，保留每一案例的預期狀態和請求數。
-以 acceptance.md 的 B0 條件回報實測結果、B1 可開工項目、依賴及檔案所有權。
-本批不改正式執行行為，不做預算控制或子專案建立。
-```
+B0～B4 已[放行](verification.md)。接手維護時先核對目前分支、程式、契約與測試。子專案建立仍屬另案。
 
 ## 單一任務接手
 

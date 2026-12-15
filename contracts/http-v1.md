@@ -66,7 +66,7 @@ Workspace API Key 輪替後沿用同一消費端及譜系。任務與對話依�
 {"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"},"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","slug":"notes","name":"Notes","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[{"index":1,"code":"project_inaccessible"}]}
 ```
 
-- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。
+- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。`parentProjectId` 目前為 null，`createSubproject` 保留為 false。現行版本未提供建立子專案的消費端路由。
 - `GET /v1/projects/{project}/availability` 一次讀取一致快照，不分頁、不觸發推論。具 `discover` 時包含可見但停用的發布目標，完整結果中消失的目標立即失效。無 `discover` 時 `targets=[]`，具 `invoke` 者可用 `?alias=summary` 精查已知目標，只更新該目標的有效期。不可藉由查詢列舉未授權的別名或 Group 成員。
 
 ```json
@@ -83,7 +83,7 @@ Workspace API Key 輪替後沿用同一消費端及譜系。任務與對話依�
 {"items":[{"alias":"summary","card_url":"https://gateway.example.invalid/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/agents/summary/.well-known/agent-card.json"}],"next_cursor":"opaque"}
 ```
 
-有下一頁時將 `next_cursor` 原值作為 `cursor` 查詢參數，游標綁定Workspace、Project、呼叫者及發布版。已取得名片 URL 或 專案 MCP URL（`/v1/projects/{project}/mcp`） 可直接呼叫。[A2A 與消費端 MCP](a2a.md) 共用發布契約，送件時重新驗權，透過協議直接交付成果。
+有下一頁時將 `next_cursor` 原值作為 `cursor` 查詢參數，游標綁定 Workspace、Project、呼叫者及發布版。已取得名片 URL 或專案 MCP URL（`/v1/projects/{project}/mcp`）可直接呼叫。[A2A 與消費端 MCP](a2a.md) 共用發布契約，送件時重新驗權，透過協議直接交付成果。
 
 `GET /artifacts/download?project={正式ID}&task=…&artifact=…&part=…&expires=…&sig=…` 使用 Gateway 簽章網址及原主體的 Bearer。六個參數各一次，`project` 參與簽章。保留同源、部署前綴、路徑與完整查詢字串。禁止改成 Slug 或重組網址。過期、驗章失敗或不可見均回 404。
 
@@ -374,7 +374,7 @@ Key 與申請單管理限具名身分，權限須涵蓋 Workspace。從清單或
 
 `POST W/api-keys` 必填 `revision`、`name`、`environment`（`non_prod`）、`owner`、`owningTeam` 及 `grants`。選填 `description`、`expiresAt`、`rateLimitRps`、`maxConcurrency`。流量限制為非負整數，0 表示不設 Key 上限。非正式期限預設及上限為 `non_prod_max_days`（初值 30 天）。直接核發 `prod`、變更環境或 PATCH 擴大正式授權回 403 `approval_required`。
 
-`grants` 每列包含正式 `projectId`、`enabled`、`actions`、`targets`，`createSubproject` 本階段填 false。核發至少啟用一個 active 專案。重複 ID 回 400，跨 Workspace 回 404，不能啟用封存專案。PATCH 省略保留，提供陣列則整份替換，`null` 無效。移除專案會撤回該列權限，其他專案須一併送回。[逐專案授權](agent-consumers.md) · [核發範例](../docs/guides/consumer-key-governance.md)
+`grants` 每列包含正式 `projectId`、`enabled`、`actions`、`targets`，`createSubproject` 本階段填 false。核發至少啟用一個 active 專案。重複 ID 回 400，跨 Workspace 回 404，不能啟用封存專案。PATCH 省略保留，提供陣列則整份替換，`null` 無效。`"grants":[]` 撤回全部專案授權，保留譜系及原有任務歸屬。移除專案會撤回該列權限，其他專案須一併送回。[逐專案授權](agent-consumers.md) · [核發範例](../docs/guides/consumer-key-governance.md)
 
 | 方法與後綴 | Body／參數 | 成功回應 | 權限 |
 | --- | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 [規格](spec.md) · [狀態機](sdk.md) · [管理操作](admin.md) · [交易](data-model.md)
 
-這是 PA01 的設計輸入。B0 以共用樣本固定欄位與錯誤，實作批次同步更新 [HTTP](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、[A2A](../../../contracts/a2a.md) 與[消費端授權](../../../contracts/agent-consumers.md)。B5 路由另案處理。
+B0～B4 的實作已通過[驗收](verification.md)。欄位、錯誤與路由見 [HTTP](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、[A2A](../../../contracts/a2a.md) 與[消費端授權](../../../contracts/agent-consumers.md)。B5 路由另案處理。
 
 ## 消費端
 
@@ -13,11 +13,12 @@
 | POST /v1/handshake | 200 指定專案的身分與授權。只驗證 Key 和專案存取資格，專案暫停時仍可查狀態 |
 | GET /v1/projects | 200 該 Key 有效授權的專案，包含暫停項目。僅供選擇，不自動加入 Client |
 | GET P | 200 單一專案摘要，含 ID、Slug、名稱、母專案 ID |
-| GET P/availability | 200 本專案一致的完整狀態快照，含已授權但停用的目標。單次讀取不觸發推論 |
+| GET P/availability | 200 依授權回傳專案快照，可用 `?alias=` 精查單一目標，含已授權但停用的目標。單次讀取不觸發推論 |
 | GET P/agents | 200 依 discover 與目標權限過濾的可探索清單。不可由空清單推斷停用 |
 | GET P/agents/{alias}/.well-known/agent-card.json | 取得此專案內目標的名片。名片只公布該專案的 A2A 位置 |
 | P/agents/{alias}/ 下的 A2A 操作 | 保留標準協定方法與訊息。送件、任務、串流、續行、取消及成果皆核對實際 scope，不能僅依 alias 反查 |
-| GET、POST P/subprojects（B5） | 只列可存取的子專案。建立需母專案存取權、建立權及 Idempotency-Key，送 name、選填 slug，成功 201，重送取回同一結果 |
+| P/mcp | 專案內的 [MCP 工具與任務](../../../contracts/mcp.md)，工具探索、呼叫及任務操作分開驗權 |
+| GET、POST P/subprojects（B5，未開放） | 只列可存取的子專案。建立需母專案存取權、建立權及 Idempotency-Key，送 name、選填 slug，成功 201，重送取回同一結果 |
 
 一般清單沿用 `items`、`next_cursor`，游標綁 Workspace、Key 譜系及查詢範圍。狀態快照不分頁。未具 discover 時完整快照的 targets 為空，仍可取得專案狀態。具 discover 時僅回傳 Key 對此專案可見的發布目標，未授權的別名及 Group 成員資料不得外洩。具 invoke 但無 discover 時不列舉別名，以 `GET P/availability?alias={alias}` 查已知目標，精確回應只更新該目標。不得以部分結果清空其餘目標。
 
@@ -56,14 +57,14 @@ enabled 為自身管理設定，available 為目前有效判斷。Project 只看
 
 ## 管理端
 
-使用後臺具名身分及現行管理授權。前綴 `/v1/admin/workspaces/{workspace}`。明細與列表回傳目前 revision。下列管理寫入檢查 revision，所有識別參數須在同一 Workspace。管理面的 Project 使用正式 ID。
+使用後臺具名身分及現行管理授權。前綴 `/v1/admin/workspaces/{workspace}`。清單回傳目前 revision。僅具 settings.read 的使用者只能取得[唯讀欄位](../../../contracts/http-v1.md#管理清單的唯讀欄位)，清單列號不能當作譜系 ID。下列管理寫入檢查 revision，所有識別參數須在同一 Workspace。管理面的 Project 使用正式 ID。
 
 | 方法與相對路徑 | 動作 |
 | --- | --- |
 | GET、POST /api-keys | 查清單或非正式環境核發。建立送 name、description、expiresAt、environment、owner、owningTeam、grants、revision。正式環境經 /key-requests 申請、覆核與領取 |
 | POST /key-requests/{request_id}/issue | 原申請人以申請單 ID 和最新 revision 領取一次，201 回傳 `{key,token}`，重複領取回 409 |
 | POST /api-keys/{lineage}/claim | 接手人以譜系 ID 和 revision 接手，選填 owningTeam，200 回傳 Key，不發 token |
-| GET、PATCH /api-keys/{lineage} | 查明細或更新基本資料與 grants。省略 grants 則不變，提供時以整份授權清單在單一交易替換，拒絕重複 Project |
+| GET、PATCH /api-keys/{lineage} | 查明細或更新基本資料與 grants。省略 grants 則不變，提供時以整份授權清單在單一交易替換，空陣列撤回全部專案授權，拒絕 null 或重複 Project |
 | POST /api-keys/{lineage}/{action} | rotate、suspend、resume、revoke。依既有治理政策處理輪替重疊期與不可逆撤銷，稽核只記識別與遮罩 |
 | GET、PUT /projects/{project}/availability | 查詢或切換專案狀態。封存後拒絕重新開啟 |
 | GET、PUT /projects/{project}/publications/{alias}/availability | 查詢或切換別名指向的專案內 Agent 或 Group。回傳受影響的目標及新版本 |
@@ -72,7 +73,7 @@ enabled 為自身管理設定，available 為目前有效判斷。Project 只看
 
 ## 錯誤與隔離
 
-Gateway 前置錯誤沿用 `{"error":{"code":"project_suspended","message":"專案已暫停"}}`。標準協定保留原生錯誤格式，SDK 僅依明確原因及請求範圍更新狀態。
+Gateway 前置錯誤沿用 `{"error":{"code":"project_suspended","message":"專案已暫停"}}`。A2A 的數字錯誤碼表示協定狀態，三語 SDK 依 `error.details` 的第一個有效 `reason` 辨識拒絕原因。一般任務 404 不會使整個專案失效。SDK 僅依明確原因及請求範圍更新狀態。
 
 | 回應 | SDK 行為 |
 | --- | --- |

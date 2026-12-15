@@ -4,6 +4,7 @@
 
 | 版本 | 實體變更 |
 | --- | --- |
+| V1 | 工作區、專案與 Slug、Key 譜系、憑證版本及逐專案申請授權，見 [Flyway 資料契約](../../../db/README.md#pa11-多專案資料契約) |
 | V10 | consumers、oauth_clients、principals、遠端發現及核准、契約與發布版本 |
 | V11～13 | contexts、messages、remote_attempts、任務轉移約束、事件觸發器、訂閱投遞、成果與物件 |
 | V14～16 | push_destinations、mcp_tools、工作流身分 |
@@ -16,12 +17,12 @@
 | 關聯 | 鍵與約束 | 用途 |
 | --- | --- | --- |
 | consumers | 全域主鍵 id，唯一 (S, id)，S 必填且不可改綁 | 每個消費端身分只屬一個 Project。跨專案另行登錄獨立身分。 |
-| oauth_clients、keys | OAuth 以 (issuer, client_id) 唯一對應一個 consumer。Key 保留 token_hash 唯一與 lineage_id，兩者以 (S, consumer_id) 參照 consumers | 驗證發行者、受眾、有效期與授權後才解析消費端。Key 輪替維持同一消費端，仍逐次檢查撤銷、暫停及到期。 |
+| oauth_clients、key_lineages、keys | OAuth 用 issuer、client_id 識別已登錄的 consumer。Key 的 token_hash 唯一，憑證以 (workspace_id, lineage_id) 連到譜系 | 依譜系及指定專案取得獨立 consumer。輪替保留譜系，每次重驗憑證、譜系、授權與目標。 |
 | principals | 唯一 (S, consumer_id, kind, issuer, subject)，唯一 (S, consumer_id, id) | 區分服務本身與委派使用者。服務使用固定的非空識別組合，委派採已驗證的發行者與使用者主體。避免 NULL 破壞唯一性，不儲存存取權杖。 |
 | company_agents、remote_agents、remote_revisions | 共用公司 Agent ID，遠端設定一對一，版本鍵 (agent_id, revision) | 公司目錄以 kind 區分受管與遠端。遠端版本保存 Card 來源、核准後的端點、協議能力、摘要與審核紀錄。認證僅存秘密參照，健康觀測、最近發現版與核准版分離。 |
 | agent_grants、project_agents | 授權鍵 (workspace_id, agent_id)，分配鍵 (S, agent_id) 同時參照授權及 Project | 拆開受管專用的 Provider、模型與執行環境約束，保留受管路徑的完整檢查。遠端不必建立模型。 |
 | contracts、contract_versions | (S, contract_id, version) 唯一，已發布版本不可變 | 保存輸入與輸出結構、語意、能力、副作用、冪等、逾時及保存承諾。引用公司層能力時仍核對 Project 授權。 |
-| publications、publication_revisions | 發布鍵 (S, id)，正規化 alias 全域唯一，版本鍵 (S, publication_id, revision) | 別名與執行者分離。版本參照同範圍契約及單一 Agent 或 Group，兩者互斥。停用保留別名，防止舊網址指向其他對象。 |
+| publications、publication_revisions | 發布鍵 (S, id)，正規化 alias 在 (workspace_id, project_id) 內唯一，版本鍵 (S, publication_id, revision) | 別名與執行者分離。版本參照同範圍契約及單一 Agent 或 Group，兩者互斥。停用保留別名，防止舊網址指向其他對象。 |
 | publication_members | (S, publication_id, revision, agent_id) 唯一，參照發布版本與 project_agents | 從審核通過的發布快照固定候選名單、策略順序與各成員設定版本。遠端成員固定核准版。 |
 
 沿用 release_drafts、release_reviews 與 release_revisions 的審核流程。以同一交易鎖定 Project 發布版本、核對預期版本、授權及全部候選的業務契約，寫入不可變版本、成員與稽核，再切換目前版本指標。直接發布也只允許一位有效成員。新增 (S, 啟用狀態, alias) 目錄索引與 (agent_id, S, publication_id) 反查索引。上游同步僅產生待審差異，已確認不相容時阻擋執行與交付。
@@ -73,4 +74,4 @@
 
 ## Flyway 交付
 
-整合者依合併順序為需要 schema 變更的批次分配下一個版本，新增至 `db/migrations/`，同步更新 Gateway 預期版本。已合併版本保持不動。以 `scripts/flyway.sh` 在空白測試庫執行 migrate、validate，再從 Flyway 範本複製測試庫。驗證版本不符時 Gateway 拒絕啟動、複合外鍵拒絕跨範圍寫入、唯一約束與部分索引符合新狀態。Go 程式及測試不執行 DDL，不做回填、雙寫、舊版重播或降版演練。
+直接在 `db/migrations/` 維護初始結構。可修改或整併已合併版本，並核對相依 SQL 與 Gateway 預期版本。以 `scripts/flyway.sh` 在空白測試庫執行 migrate、validate，再從 Flyway 範本複製測試庫。驗證版本不符時 Gateway 拒絕啟動、複合外鍵拒絕跨範圍寫入、唯一約束與部分索引符合新狀態。Go 程式及測試不執行 DDL，不做回填、雙寫、舊版重播或降版演練。

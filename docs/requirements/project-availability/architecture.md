@@ -4,6 +4,8 @@
 
 ## 1. 控制權與資料流
 
+[Gateway 執行架構](../../architecture/execution.md)說明憑證解析與授權交易。消費端以 `/v1/projects/{project}` 限定目錄、A2A、MCP 與工作流。管理端以 `/v1/admin/workspaces/{workspace_id}` 管理 Key 譜系與逐專案授權。正式核發使用申請單 ID 領取，負責人交接使用譜系 ID。
+
 同一個 Gateway 內分管理、查詢與執行三條路徑。實線為請求或讀寫，虛線為狀態回傳。本階段沿用 PostgreSQL 與現有派工，不引入訊息佇列、常駐連線或新的狀態服務。
 
 ```mermaid

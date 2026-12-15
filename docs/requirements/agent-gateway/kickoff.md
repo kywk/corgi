@@ -5,7 +5,7 @@
 ## 第一次進場
 
 1. 讀根目錄 [AGENTS.md](../../../AGENTS.md)，檢查 `git status -sb` 與所在分支。保留既有工作。若使用 worktree，依專案規則置於 `~/workspace/worktrees/corgi/` 下。根目錄有 .codegraph 才優先使用 CodeGraph。
-2. 依[清冊](inventory.md)比對本次變動處及目前 develop 的最高 Flyway 版本。確認前置工作與檔案擁有者。實際本地部署與驗測先依私人環境入口，任何機密與環境紀錄不得進入共用文件。
+2. 依[清冊](inventory.md)比對本次變動處及目前工作樹 [Flyway 遷移](../../../db/migrations/) 的最高版本。確認前置工作與檔案擁有者。實際本地部署與驗測先依私人環境入口，任何機密與環境紀錄不得進入共用文件。
 3. 對照[各批實作與落差](plan.md)及[可執行入口](../../../integration/agent-gateway/README.md)，依變更選擇最小測試，另列需要隔離資料庫、企業 IdP、S3、代理、隔離網段、Collector 或雙瀏覽器的案例。
 4. 互通測試依[三語操作](../../../integration/agent-gateway/interop/README.md)分開執行參考端及真實發布，核對用戶端與輸入摘要。
 5. 每個變更同批更新正式契約、設定、範例、整合與操作文件。建立 commit 前依根規範載入 smart-commit。未執行案例與未可用環境分開交代。

@@ -2,7 +2,7 @@
 
 **對應需求：** ST-12、ST-13
 
-**What to build:** 文件只描述單軌產品；完成全 repo 殘留檢查與完整驗收，合併回 `develop` 後 `V1__baseline.sql` 凍結。
+**What to build:** 文件只描述單軌產品，完成全庫殘留檢查與完整驗收。Schema 維護依[現行規範](../../../../db/README.md)。
 
 **Blocked by:** 01–15
 

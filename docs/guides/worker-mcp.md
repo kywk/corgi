@@ -29,7 +29,7 @@
    ```json
    {
      "endpoint": "https://notes.example.internal/mcp",
-     "project_key_env": "NOTES_GATEWAY_PROJECT_KEY",
+     "project_key_env": "NOTES_GATEWAY_API_KEY",
      "token_env": "NOTES_MCP_TOKEN",
      "tools": {"notes.read": {"name": "notes.read", "function_name": "read_note", "binding_sha256": "<核准的 64 位小寫十六進位摘要>"}}
    }

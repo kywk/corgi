@@ -6,7 +6,7 @@
 
 - 單軌重建已完成並合併回 `develop`，整合分支與 ticket 分支都已刪除，沒有 push。
 - 平台只剩 Workspace ⊃ Project 一種範圍模型。legacy 模式、舊版基線、升級重播、退回演練與轉移工具都已刪除。
-- Schema 由 Flyway 管理，當時包含 `V1__baseline.sql`、`V2__worker_pool_provider.sql` 與 `V3__platform_acceptance_cases.sql`。已合併的版本檔凍結，新的 schema 變更使用下一號版本檔（見 `AGENTS.md`）。
+- Schema 由 Flyway 管理。工作包驗收當時的版本僅供追溯。現行版本與約束見[資料庫說明](../../db/README.md)，開發期間可修改或整併初始版本並從空庫驗證。
 - 已完成的 ticket：單軌 01–18、03b、06b、10b、10c；對外常駐連線 01–03。狀態以各 ticket 檔案為準。
 - 測試環境已依 `develop` 重建並常駐試行一個外部 Manager：Provider 在線、四個 Agent 發布、OIDC 具名覆核、消費端送件到回寫皆通過。上線時踩到的設定缺漏整理在[部署指南的外部 Manager 上線檢查](../guides/outbound-sessions-deploy.md#外部-manager-上線檢查)；環境實際資料只存於 Git 忽略的 `local/`。
 - 消費端串接說明見[消費端串接指南](../guides/consumer-integration.md)。
@@ -40,4 +40,4 @@ ST-A8 已於 2026-12-10 以 Playwright 1.65.2／Chromium 驗收通過。
 | 直連未送出自動回報 | **已解決**。內建直連 runtime 確認本次推論的路由全數結算為 `not_sent`，且至少一條記錄 `provider_connect_failed` 時，會在 `finish` 自動回報。Group 在 Gateway 核對證據後可換 Agent。 [02 號票](../requirements/outbound-sessions/tickets/02-direct-not-sent-outcome.md) |
 | 外部 Manager 的 Provider 在線 | **已解決**：`external` 路由需要在線的 `mcp_manager` Provider，原本沒有程式維持 outbound Provider session。`worker-mcp serve` 的外部 Manager 設定 `model_provider` 後，以獨立 Provider 憑證維持 session，清冊與容量由綁定群組推導，收到 offer 一律回 `not_sent`。 [03 號票](../requirements/outbound-sessions/tickets/03-manager-provider-session.md) |
 | `TestManagerPools` 失敗 | **已解決**：並非偶發，而是 Go 版本差異。`runtime.Assignment` 自訂 `UnmarshalJSON`，嵌入它的結構在 Go 1.27 下外層欄位不會被填入；測試改為分開解析領件位置欄位。之後 `go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時各環境都會切到同一版本。 |
-| GA12、GA13 測試時間 | 以 SQL 調整 API 核發 Key 的建立時間；Gateway 不提供跨元件時間注入入口。 |
+| GA12、GA13 測試時間 | 以 SQL 同步調整 API 核發憑證與 Key 譜系的建立時間；Gateway 不提供跨元件時間注入入口。 |

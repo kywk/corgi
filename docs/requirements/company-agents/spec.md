@@ -6,7 +6,7 @@
 
 - 平台 CRUD 使用 /v1/admin/company-agents 與 /v1/admin/company-agents/{agent_id}。受管模型 Agent 設定包含 id、name、enabled、capability、provider_id、model_id、model_route、model_requests、tools、harness、skills、pricing。首版支援免費與每個成功任務固定價格；以整數最小貨幣單位記帳並記錄幣別。
 - 平台以 /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id} 管理分配及是否允許專案自訂。預設使用平台 Harness 與 Skill；開放時專案管理者可修改授權的領域指示及選用核准 Skill 子集。消費端無設定權。不得藉由領域指示擴大工具、模型、節點或憑證權限。
-- 已發布的 Agent 或 Group 各有別名。宿主依[消費端授權](../../../contracts/agent-consumers.md)讀名片或選用目錄 `GET /v1/agents`，依[A2A 與 MCP](../../../contracts/a2a.md)傳入業務資料。Gateway 解析授權、路由、工具及預算，消費端不能覆寫執行設定。
+- 已發布的 Agent 或 Group 各有別名。宿主依[消費端授權](../../../contracts/agent-consumers.md)讀名片或選用目錄 `GET /v1/projects/{project}/agents`，依[A2A 與 MCP](../../../contracts/a2a.md)傳入業務資料。Gateway 解析授權、路由、工具及預算，消費端不能覆寫執行設定。
 - 任務保存生效配置、Harness／Skill 及費率快照。Worker 實際取得生效設定；同一任務重試不重複計價。歷史任務可查詢。
 - 平台管理台提供公司 Agent 建立、修改、停用與分配。專案頁顯示已分配項目及可編輯欄位，後端驗權。宿主使用發布別名與業務契約。
 

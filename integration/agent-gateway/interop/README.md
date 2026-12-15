@@ -14,17 +14,17 @@ export GOCACHE="$(mktemp -d /private/tmp/eg17a.XXXXXXXX)" GOPROXY=off
 
 | 必填環境變數 | 獨立服務（相對基底） | 真實 runner 注入值 |
 | --- | --- | --- |
-| `HTTP_URL` | `/http` | 已發布的 HTTP+JSON 完整基底，如 `$BASE/agents/echo/http` |
-| `CARD_URL` | `/.well-known/agent-card.json` | 如 `$BASE/agents/echo/.well-known/agent-card.json` |
-| `MCP_URL` | `/mcp` | 如 `$BASE/mcp` |
+| `HTTP_URL` | `/http` | 已發布的 HTTP+JSON 完整基底，如 `$BASE/v1/projects/$PROJECT_ID/agents/echo/http` |
+| `CARD_URL` | `/.well-known/agent-card.json` | 如 `$BASE/v1/projects/$PROJECT_ID/agents/echo/.well-known/agent-card.json` |
+| `MCP_URL` | `/mcp` | 如 `$BASE/v1/projects/$PROJECT_ID/mcp` |
 | `WEB_TOKEN` | Web 後端 | Web 消費端的 client_credentials |
 | `SERVICE_TOKEN` | Agent 服務 | 另一個已登錄 Agent 消費端的 client_credentials |
 | `DELEGATED_TOKEN` | Agent 委派 | 同一 Agent 的 authorization_code，使用者 sub 不同於 client_id |
 
-設定三個完整 URL 與三個純權杖值（不加 Bearer 前綴），使用相同程式重跑。公開基底可含部署前綴，名片宣告的 JSONRPC 須與名片同源。限用可信 HTTPS 或隔離測試回送位址，不跟隨重新導向。使用私有測試 CA 時，將其加入三種執行環境的信任庫。
+`BASE` 為含部署前綴的 Gateway 公開基底，`PROJECT_ID` 使用實際發布的正式專案 ID。設定三個完整 URL 與三個純權杖值（不加 Bearer 前綴），使用相同程式重跑。公開基底可含部署前綴，名片宣告的 JSONRPC 須與名片同源。限用可信 HTTPS 或隔離測試回送位址，不跟隨重新導向。使用私有測試 CA 時，將其加入三種執行環境的信任庫。
 
 ```sh
-export HTTP_URL="$BASE/agents/echo/http" CARD_URL="$BASE/agents/echo/.well-known/agent-card.json" MCP_URL="$BASE/mcp"
+export HTTP_URL="$BASE/v1/projects/$PROJECT_ID/agents/echo/http" CARD_URL="$BASE/v1/projects/$PROJECT_ID/agents/echo/.well-known/agent-card.json" MCP_URL="$BASE/v1/projects/$PROJECT_ID/mcp"
 ./run.sh clients
 ```
 

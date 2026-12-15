@@ -9,7 +9,7 @@
 1. 工作樹放在 `~/workspace/worktrees/corgi/feature/single-track-tNN`，以整合分支 `feature/single-track` 為基準。
 2. 確認 ticket 的 **Blocked by** 都已合併到整合分支，狀態為 `done`。
 3. 不保留任何相容、轉移、回填或退回程式；遇到只服務舊軌的程式與測試直接刪除。
-4. Schema 只改 `db/migrations/V1__baseline.sql` 中自己的分區（[分工任務](delegation.md)），不新增其他版本檔，也不在 Go 程式內執行 DDL。
+4. 依[資料庫說明](../../../db/README.md)與[分工任務](delegation.md)修改所負責的 Flyway 結構。禁止在 Go 程式或測試執行 DDL。
 5. 準備隔離的 PostgreSQL 16，設定具 `CREATEDB` 權限的 `GATEWAY_TEST_DATABASE_URL`。不得連到任何共用或正式資料庫。
 6. 根目錄有 `.codegraph/` 就用 CodeGraph 查程式，否則用 `rg`。
 
@@ -41,7 +41,7 @@
 先讀：docs/requirements/single-track/tickets/NN-*.md，以及 kickoff.md「各 ticket 先讀」中 NN 那一列。不要預先載入其他需求目錄。
 規則：
 - 不保留任何相容、轉移、回填、退回程式與測試；只服務舊軌的一律刪除。
-- schema 只改 db/migrations/V1__baseline.sql 中本 ticket 的分區；不在 Go 內執行 DDL。
+- schema 只在 db/migrations/ 維護，從空庫驗證 migrate 和 validate。
 - 只寫入 delegation.md 指定的範圍；需要變更共用介面時先回報 PM。
 - 交付前 git merge feature/single-track，執行 go build ./... 與 go vet ./...，再跑本 ticket 範圍的測試。只做必要驗證。
 - 回報寫在工作樹根目錄 pm-report.md：完成項、刪除清單、測試指令與結果、未解問題。不得包含 token、Authorization 標頭、webhook secret 或實際環境資料。

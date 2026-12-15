@@ -96,7 +96,7 @@ try {
 
 管理路徑以 `/v1/admin/workspaces/{workspace}` 為前綴。使用具名後臺身分，與消費端 Key 分離。
 
-- `listKeys`、`getKey`、`updateKey` 管理 `/api-keys`。PATCH 的 grants 傳 null 保留，提供清單則整份替換。每個 projectId 只出現一次，至少啟用一個，createSubproject 固定 false。OAuth 登錄仍用專案下的 `putConsumer`，與 Key 授權分開。
+- `listKeys`、`getKey`、`updateKey` 管理 `/api-keys`。`UpdateKeyRequest` 的 `grants` 傳 Java `null` 會省略欄位，保留授權。提供清單則整份替換。每個 projectId 只出現一次，createSubproject 固定 false。Java 的 `ProjectGrant.validate` 要求至少一列啟用。若要撤回全部專案授權，請以具名管理會話直接 [PATCH](../../contracts/http-v1.md#消費端治理管理路由) 傳目前 `revision` 和 `"grants":[]`。HTTP 本文不可傳 `"grants":null`。OAuth 登錄仍用專案下的 `putConsumer`，與 Key 授權分開。
 - 正式環境以 `createKeyRequest` 申請，`listKeyRequests(ws, status, cursor)` 查同 Workspace 的 `/key-requests`。第二人使用 `approveKeyRequest` 或 `rejectKeyRequest`。輪替、暫停、恢復、撤銷分別用 `rotateKey`、`suspendKey`、`resumeKey`、`revokeKey`。
 - 正式領取由具 `key.issue` 的原申請人使用核准單 ID 呼叫 `POST /key-requests/{request_id}/issue`，帶最新 Workspace `revision`。例如 `IssuedKey issued = requester.issueKeyRequest(ws, approved.id(), revision);`，將 `issued.getToken()` 直接存入機密儲存服務，勿記錄明文。成功回 201，非申請人回 404，重複領取回 409。回應遺失時先查申請狀態，勿自動重送。
 - 待交接的 Key 由具 `key.issue` 的接手人以自己的身分呼叫 `POST /api-keys/{lineage}/claim`，帶最新 Workspace `revision`。例如 `ApiKey key = successor.claimKey(ws, lineageId, revision, "ops");`，核對 `key.owner()`。最後一個參數傳 `null`會保留原團隊。成功回 200，僅回傳更新後的 Key，不含 token。

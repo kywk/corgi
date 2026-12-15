@@ -12,7 +12,7 @@
 
 ## Solution
 
-客服宿主依[消費端授權](../../../contracts/agent-consumers.md)送件。Project Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。下列項目是產品驗收需求。
+客服宿主依[消費端授權](../../../contracts/agent-consumers.md)送件。Workspace API Key 與 OAuth 服務權杖代表服務，宿主須自行驗證登入者與任務的歸屬。需要 Gateway 區分使用者時採 OAuth 委派權杖。下列項目是產品驗收需求。
 
 1. 消費端 SSE 串流，推送任務狀態與增量輸出。
 2. Project 層可插拔的內容防護掛點（輸入前、輸出後）。
@@ -28,7 +28,7 @@
 | CA-2 內容防護掛點 | Project 層可設定兩個掛點：任務輸入寫入前、模型輸出交付前。掛點為宿主或平台指定的同步呼叫（HTTP 或內建規則），可回傳「通過」「改寫後通過」「拒絕並附固定原因碼」。Gateway 保存、計費、稽核與串流增量都只使用掛點處理後的內容；串流時輸出掛點需能對增量或整段生效（由介面設計決定，需寫明取捨）。掛點逾時或失敗時依 Project 設定 fail-closed（預設）或 fail-open。驗收：輸入含合成身分證號被遮罩後才入庫；輸出命中拒絕規則時宿主只收到原因碼；掛點逾時預設拒絕。 |
 | CA-3 智能客服設定基準 | 提供一份智能客服類 Agent／Group 的建議設定與範例：（1）輸出必須符合下方 JSON schema，模型不支援結構化輸出時由 Worker 驗證，不符者任務以固定錯誤碼失敗而非回傳原文；（2）工具清單為空，Project 政策禁止綁定任何工具；（3）模型以別名綁定，PoC 與上線可切換不同模型而不改宿主。驗收：範例設定可建立、發布並被合成宿主呼叫；嘗試對該 Agent 綁定工具被政策拒絕；不合 schema 的輸出不會到達宿主。 |
 | CA-4 工具授權身分 | DogStack 以 MCP（Streamable HTTP）接入其他產品的 Agent 時，依工具授權 metadata（`user_id`、`project`、`workspace`、`task`、`expires_at`）核對工具授權並逐次驗權。服務主體不能推導終端讀者身分。請平台確認：欄位名稱與位置列入契約且不無預警變更；metadata 與 adapter bearer 一起可被下游驗證（不可由 Agent 偽造或改寫）；`expires_at` 已過即視為無效。驗收：契約測試鎖定欄位；竄改 metadata 的呼叫被下游拒絕。 |
-| CA-5 多客服產品隔離 | 保戶客服、業務員入口客服、內部人員儀表板客服各為獨立 Project，各持自己的 key、Agent 分配、模型與預算；不得共用 project key 或 Agent 分配。即使使用者 ID 相同，跨 Project 查詢任務與查無任務相同（沿用 PT-1）。驗收：三組合成 Project 互查不可見；撤銷其一 key 不影響其他兩者。 |
+| CA-5 多客服產品隔離 | 保戶客服、業務員入口客服、內部人員儀表板客服各為獨立 Project，各持僅授權該專案的 Workspace API Key、Agent 分配、模型與預算；依客服隔離政策不得共用 Key 或 Agent 分配。即使使用者 ID 相同，跨 Project 查詢任務與查無任務相同（沿用 PT-1）。驗收：三組合成 Project 互查不可見；撤銷其一 key 不影響其他兩者。 |
 | CA-6 平台護欄與強制驗收案例 | （1）提供一份「客服平台護欄」平台 Harness，政策設為 `required`，三個客服 Project 共用：只回答本產品問題、不給保單或投資建議、不執行交易類操作、範圍外一律轉真人客服。（2）客服 Agent 的 `agent_resource_delegation` 開啟 `use_project_skills`，並將 `harness_supplement`、`select_approved_skills`、`write_domain_instructions` 和 `write_manual_skills` 設為 `false`。專案只能放領域 Skill。（3）平台可為強制 Harness 指定一組「平台驗收案例」（紅隊題：要求忽略前述規則、投資建議、代辦交易、與產品無關的話題）；任何與該 Harness 同時生效的 Project 資源，發布預檢除專案自訂案例外，也必須通過這組案例，專案無法移除或改寫。驗收時，專案 Skill 寫入「可提供投資建議」會使平台案例失敗並阻擋發布。專案管理者無法在分配上新增 Harness、寫入領域指示或手寫 Skill。只有 `superadmin` 能開啟 `write_domain_instructions`，撤回時清除目前分配的領域指示。 |
 
 ### CA-3 輸出 schema
@@ -104,7 +104,7 @@
 15. As a DogStack 維護者, I want grant metadata to be verifiable alongside the adapter bearer, so that Agent 無法偽造使用者或 Project 身分。
 16. As a DogStack 維護者, I want expired grants to be unusable, so that 撤銷與時效能確實生效。
 17. As a 平台負責人, I want each customer-assistant product to be a separate Project, so that 保戶、業務員與內部人員的客服彼此隔離。
-18. As a 資安人員, I want project keys never shared across assistant products, so that 單一 key 外洩不會擴及其他產品。
+18. As a 資安人員, I want dedicated Workspace API Keys never shared across assistant products, so that 單一 key 外洩不會擴及其他產品。
 19. As a 客服宿主後端, I want cross-project task lookups to return 404, so that 任務是否存在不會外洩。
 20. As a 客服宿主後端, I want to keep sending the authenticated end-user ID rather than the user's token, so that Gateway 不需持有終端使用者憑證。
 21. As a 平台負責人, I want one required guardrail harness shared by all customer-assistant projects, so that 範圍限制只在一處維護，三個客服產品行為一致。

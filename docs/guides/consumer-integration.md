@@ -35,7 +35,7 @@
 ```
 
 - **OAuth**　Gateway 設定 `GATEWAY_OAUTH_CONFIG` 的 `issuer`、`audience` 和 `jwks`，使用企業 IdP 核發的 RS256 存取權杖。服務用 `client_credentials`，`sub=client_id`。委派用 `authorization_code`，`sub` 須為不同於 client 的使用者。權杖 `scope` 為空格分隔的動作，取管理授權交集。另以不同 `consumer_id` 和 `client_id` 登錄 AI Agent。金鑰輪替、必要 claims 見[消費端身分契約](../../contracts/agent-consumers.md)。
-- **Workspace API Key**　依[治理操作](consumer-key-governance.md)核發並指定逐專案 `grants`，後端保管一次性 `token`。輪替保留原譜系與各專案的任務歸屬。Key 授權只從 Workspace 管理。
+- **Workspace API Key**　依[治理操作](consumer-key-governance.md)核發並指定逐專案 `grants`，後端保管一次性 `token`。輪替保留原譜系與各專案的任務歸屬。Key 授權只從 Workspace 管理。PATCH 省略 `grants` 保留原值，空陣列撤回全部授權。Go 傳入指向空切片的指標，Node.js 傳 `[]`。Java 的 `UpdateKeyRequest` 要求提供的清單至少啟用一列，全數撤權請依 [Java 管理說明](../../sdks/java/README.md) 使用管理 API。
 - **宿主授權**　每次請求使用 `Authorization: Bearer <憑證>`。Key 和 OAuth 服務權杖代表服務。產品必須持久綁定租戶、登入者、Workspace、正式 Project ID、操作、別名、對話及任務，查詢、下載、補件和取消前重驗歸屬。委派時 Gateway 另依已驗證的發行者與使用者隔離。勿把憑證、完整歷史或下載網址回傳瀏覽器。
 
 ### 管理端領取與交接
