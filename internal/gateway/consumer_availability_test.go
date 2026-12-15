@@ -252,9 +252,12 @@ func TestPA21ProjectCursor(t *testing.T) {
 	other := keyCall(t, g, "alice", "POST", keyPath, strings.Replace(keyIssueBody, `"revision":0`, `"revision":1`, 1), 201)["token"].(string)
 	releaseExec(t, g.db, `WITH extra AS (
  INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
- SELECT 'one','prj_00000000-0000-4000-8000-'||lpad(i::text,12,'0'),'extra '||i,'','{}',1,'{"max_concurrency":5}' FROM generate_series(10,58) i RETURNING id)
- INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets,lineage_id)
- SELECT 'consumer-'||id,'one',id,true,'{invoke}','{x}',$1 FROM extra`, strings.TrimPrefix(path, keyPath+"/"))
+ SELECT 'one','prj_00000000-0000-4000-8000-'||lpad(i::text,12,'0'),'extra '||i,'','{}',1,'{"max_concurrency":5}' FROM generate_series(10,58) i RETURNING id), grants AS (
+ INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+ SELECT 'one',l.access_client_id,e.id,true,'{invoke}','{x}' FROM extra e JOIN gateway_key_lineages l ON l.workspace_id='one' AND l.lineage_id=$1
+ RETURNING project_id AS id,access_client_id)
+ INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets,lineage_id,access_client_id)
+ SELECT 'consumer-'||id,'one',id,true,'{invoke}','{x}',$1,access_client_id FROM grants`, strings.TrimPrefix(path, keyPath+"/"))
 	const list = "/v1/projects"
 	first := pa21Request(t, g, key, list, "", 200)
 	if len(first["items"].([]any)) != 50 {

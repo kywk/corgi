@@ -33,12 +33,18 @@ func seedConsumerKey(t *testing.T, db *sql.DB, scope Scope, lineage string) issu
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = tx.Exec(`INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
- VALUES ($1,$2,'fixture','non_prod','fixture-owner','fixture-team')`, scope.WorkspaceID, lineage); err != nil {
+		if _, err = tx.Exec(`INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ($1,'ac_'||$2,true,'fixture')`, scope.WorkspaceID, lineage); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = tx.Exec(`INSERT INTO gateway_consumers(id,workspace_id,project_id,lineage_id,enabled,actions,targets)
- VALUES ($1,$2,$3,$4,true,'{discover,invoke,read,resume,cancel}','{*}')`, consumer, scope.WorkspaceID, scope.ProjectID, lineage); err != nil {
+		if _, err = tx.Exec(`INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets) VALUES ($1,'ac_'||$2,$3,true,'{discover,invoke,read,resume,cancel}','{*}')`, scope.WorkspaceID, lineage, scope.ProjectID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(`INSERT INTO gateway_key_lineages(access_client_id,workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
+ VALUES ('ac_'||$2,$1,$2,'fixture','non_prod','fixture-owner','fixture-team')`, scope.WorkspaceID, lineage); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(`INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id,enabled,actions,targets)
+ VALUES ('ac_'||$4,$1,$2,$3,$4,true,'{discover,invoke,read,resume,cancel}','{*}')`, consumer, scope.WorkspaceID, scope.ProjectID, lineage); err != nil {
 			t.Fatal(err)
 		}
 	} else {

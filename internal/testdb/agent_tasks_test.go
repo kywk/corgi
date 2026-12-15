@@ -31,7 +31,10 @@ func TestAgentTasksSchema(t *testing.T) {
         INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
             VALUES ('w',`+projectA+`,'P','','{}',1,'{}'),('w',`+projectB+`,'Q','','{}',1,'{}');
         INSERT INTO gateway_policy_versions VALUES ('w',`+projectA+`,1,'{}','{}');
-        INSERT INTO gateway_consumers(id,workspace_id,project_id) VALUES ('c','w',`+projectA+`);
+        INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('w','ac_service',true,'service');
+        INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+        VALUES ('w','ac_service',`+projectA+`,true,'{invoke,resume,read}','{*}');
+        INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id) VALUES ('ac_service','c','w',`+projectA+`);
         INSERT INTO gateway_principals VALUES ('w',`+projectA+`,'c','u','delegated','issuer','user'),
             ('w',`+projectA+`,'c','v','delegated','issuer','other');
         INSERT INTO gateway_contexts VALUES ('w',`+projectA+`,'c','u','ctx'),('w',`+projectA+`,'c','v','other');
@@ -91,6 +94,7 @@ func TestAgentTasksSchema(t *testing.T) {
 	run(fk, attempt)
 	run(check, attempt+remote+`2)`)
 	run(ok, attempt+remote+`1)`)
+	checkRegistrationSchema(t, run)
 	var occupied bool
 	if err := db.QueryRow(`SELECT EXISTS (SELECT FROM gateway_pool_occupancy)`).Scan(&occupied); err != nil || occupied {
 		t.Fatalf("remote attempt occupied a node pool: occupied=%v err=%v", occupied, err)

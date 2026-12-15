@@ -207,3 +207,57 @@ END;
 $$;
 CREATE TRIGGER gateway_remote_member BEFORE INSERT ON gateway_remote_attempts
     FOR EACH ROW EXECUTE FUNCTION gateway_check_remote_member();
+
+-- A task owns its principal and context; a binding never replaces that identity.
+ALTER TABLE gateway_tasks ADD UNIQUE
+    (workspace_id, project_id, consumer_id, principal_id, publication_id, publication_revision, id);
+
+CREATE TABLE gateway_task_binding_pins (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    consumer_id text NOT NULL,
+    principal_id text NOT NULL,
+    publication_id text NOT NULL,
+    publication_revision bigint NOT NULL,
+    task_id text PRIMARY KEY,
+    binding_id text NOT NULL,
+    binding_revision bigint NOT NULL,
+    resolution_source text NOT NULL CHECK (resolution_source IN ('manifest','discover','a2a','oauth','mcp')),
+    manifest_hash gateway_registration_hash,
+    authorization_snapshot gateway_registration_object NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((resolution_source = 'manifest') = (manifest_hash IS NOT NULL)),
+    UNIQUE (workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id),
+    FOREIGN KEY (workspace_id, project_id, consumer_id, principal_id, publication_id, publication_revision, task_id)
+        REFERENCES gateway_tasks(workspace_id, project_id, consumer_id, principal_id, publication_id, publication_revision, id),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, consumer_id)
+        REFERENCES gateway_consumers(workspace_id, project_id, access_client_id, id),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, publication_id, publication_revision)
+        REFERENCES gateway_binding_revisions(workspace_id, project_id, access_client_id, binding_id, revision, publication_id, publication_revision),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, manifest_hash) REFERENCES gateway_client_manifests
+);
+CREATE TRIGGER gateway_freeze_task_binding BEFORE UPDATE ON gateway_task_binding_pins
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- Retries can select different approved members. Keep each attempt's decision.
+CREATE TABLE gateway_task_binding_members (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    binding_id text NOT NULL,
+    binding_revision bigint NOT NULL,
+    task_id text NOT NULL,
+    attempt_id text NOT NULL,
+    agent_id text NOT NULL,
+    authorization_snapshot gateway_registration_object NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (task_id, attempt_id),
+    FOREIGN KEY (task_id, attempt_id) REFERENCES gateway_attempts(task_id, id),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id)
+        REFERENCES gateway_task_binding_pins(workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, agent_id)
+        REFERENCES gateway_binding_members
+);
+CREATE TRIGGER gateway_freeze_task_binding_member BEFORE UPDATE ON gateway_task_binding_members
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();

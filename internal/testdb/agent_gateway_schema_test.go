@@ -34,7 +34,10 @@ func TestAgentGatewaySchema(t *testing.T) {
         INSERT INTO gateway_workspaces(id,name) VALUES ('w','W'),('other','Other');
         INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
             VALUES ('w',` + projectA + `,'P','','{}',1,'{}'),('w',` + projectB + `,'Q','','{}',1,'{}'),('other',` + projectA + `,'P','','{}',1,'{}');
-        INSERT INTO gateway_consumers(id,workspace_id,project_id) VALUES ('c','w',` + projectA + `),('d','w',` + projectA + `);
+        INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('w','ac_service',true,'service');
+        INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+        VALUES ('w','ac_service',` + projectA + `,true,'{invoke,resume,read}','{*}');
+        INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id) VALUES ('ac_service','c','w',` + projectA + `),('ac_service','d','w',` + projectA + `);
         INSERT INTO gateway_oauth_clients VALUES ('issuer','app','w',` + projectA + `,'c',true),('second','app','w',` + projectA + `,'d',true);
         INSERT INTO gateway_principals VALUES ('w',` + projectA + `,'c','s','service','service','c'),
             ('w',` + projectA + `,'c','u','delegated','issuer','user');`)
@@ -45,9 +48,25 @@ func TestAgentGatewaySchema(t *testing.T) {
 	reject(fk, `INSERT INTO gateway_principals VALUES ('w',`+projectB+`,'c','s','service','service','c')`)
 
 	exec(keyFixture)
-	reject(fk, `INSERT INTO gateway_consumers(id,workspace_id,project_id,lineage_id) VALUES ('outside','other',`+projectA+`,'family')`)
+	const submission = `INSERT INTO gateway_registrations(workspace_id,project_id,access_client_id,id,operation_id,consumer_id,lineage_id,key_id)
+        VALUES ('w',` + projectA + `,'ac_keys','reg_retire','op','grant-a','family',`
+	reject(fk, submission+`'unrelated')`)
+	exec(submission + `'next')`)
+	reject(check, `UPDATE gateway_key_lineages SET access_client_id='ac_service' WHERE lineage_id='family'`)
+	reject(check, `UPDATE gateway_consumers SET access_client_id='ac_keys' WHERE id='c'`)
+	reject(fk, `INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id)
+        VALUES ('ac_service','mismatch','w',`+projectB+`,'second')`)
+	exec(`INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id)
+        VALUES ('w','ac_service',` + projectB + `)`)
+	reject(fk, `INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id)
+        VALUES ('ac_service','mismatch','w',`+projectB+`,'second')`)
+	reject(check, `INSERT INTO gateway_registration_namespaces VALUES ('w',`+projectA+`,'system.child')`)
+	exec(`INSERT INTO gateway_registration_namespaces VALUES ('w',` + projectA + `,'erp.team');
+        INSERT INTO gateway_namespace_grants VALUES ('w',` + projectA + `,'erp.team','ac_keys',false,true,false)`)
+	reject(fk, `INSERT INTO gateway_namespace_grants VALUES ('w',`+projectB+`,'erp.team','ac_keys',true,true,true)`)
+	reject(fk, `INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id) VALUES ('ac_keys','outside','other',`+projectA+`,'family')`)
 	reject(fk, `INSERT INTO gateway_oauth_clients VALUES ('issuer','bad','w',`+projectA+`,'grant-a',true)`)
-	reject(unique, `INSERT INTO gateway_consumers(id,workspace_id,project_id,lineage_id) VALUES ('duplicate','w',`+projectA+`,'family')`)
+	reject(unique, `INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id) VALUES ('ac_keys','duplicate','w',`+projectA+`,'family')`)
 	reject(check, `UPDATE gateway_consumers SET lineage_id='second' WHERE id='grant-a'`)
 	reject(check, `UPDATE gateway_keys SET lineage_id='second' WHERE id='first'`)
 	reject(check, `UPDATE gateway_consumers SET enabled=false,create_subproject=true WHERE id='grant-a'`)
@@ -60,8 +79,8 @@ func TestAgentGatewaySchema(t *testing.T) {
 	reject(fk, `INSERT INTO gateway_key_cost_alerts VALUES ('w',`+projectB+`,'second','USD','day','100')`)
 
 	// Issuance checks the final grant set. Later revocation may leave zero grants.
-	reject(check, `INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
-        VALUES ('w','empty','demo','non_prod','owner','team');
+	reject(check, `INSERT INTO gateway_key_lineages(access_client_id,workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
+        VALUES ('ac_keys','w','empty','demo','non_prod','owner','team');
         INSERT INTO gateway_keys(workspace_id,lineage_id,id,token_hash,token_mask,expires_at)
         VALUES ('w','empty','orphan','z','masked',now()+interval '1 day')`)
 	exec(`UPDATE gateway_consumers SET enabled=false WHERE lineage_id='family';
@@ -72,6 +91,8 @@ func TestAgentGatewaySchema(t *testing.T) {
         VALUES ('req','w','demo','owner','team','demo','pending','owner','ldap',now(),now()+interval '1 day');`
 	exec(request + `INSERT INTO gateway_key_request_grants(workspace_id,request_id,project_id,enabled,actions,targets)
         VALUES ('w','req',` + projectA + `,true,'{read}','{summary}'),('w','req',` + projectB + `,true,'{invoke}','{*}')`)
+	reject(fk, `UPDATE gateway_key_requests SET access_client_id='ac_missing'`)
+	exec(`UPDATE gateway_key_requests SET access_client_id='ac_keys'`)
 	reject(fk, `INSERT INTO gateway_key_request_grants VALUES ('other','req',`+projectA+`,true,'{read}','{*}',false)`)
 	reject(check, `UPDATE gateway_key_requests SET status='approved',decided_by='owner',decided_at=now()`)
 	exec(`UPDATE gateway_key_requests SET status='approved',decided_by='reviewer',decided_at=now();
@@ -150,12 +171,16 @@ func TestAgentGatewaySchema(t *testing.T) {
 }
 
 const keyFixture = `
-    INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
-        VALUES ('w','family','demo','non_prod','owner','team'),('w','second','demo','non_prod','owner','team');
-    INSERT INTO gateway_consumers(id,workspace_id,project_id,lineage_id,enabled,actions,targets)
-        VALUES ('grant-a','w',` + projectA + `,'family',true,'{read}','{summary}'),
-               ('grant-b','w',` + projectB + `,'family',true,'{invoke}','{*}'),
-               ('grant-c','w',` + projectA + `,'second',true,'{read}','{*}');
+    INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('w','ac_keys',true,'shared');
+    INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+        VALUES ('w','ac_keys',` + projectA + `,true,'{read,invoke}','{*}'),
+               ('w','ac_keys',` + projectB + `,true,'{invoke}','{*}');
+    INSERT INTO gateway_key_lineages(access_client_id,workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
+        VALUES ('ac_keys','w','family','demo','non_prod','owner','team'),('ac_keys','w','second','demo','non_prod','owner','team');
+    INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,lineage_id,enabled,actions,targets)
+        VALUES ('ac_keys','grant-a','w',` + projectA + `,'family',true,'{read}','{summary}'),
+               ('ac_keys','grant-b','w',` + projectB + `,'family',true,'{invoke}','{*}'),
+               ('ac_keys','grant-c','w',` + projectA + `,'second',true,'{read}','{*}');
     INSERT INTO gateway_keys(workspace_id,expires_at,token_mask,lineage_id,id,token_hash,supersedes_key_id)
         VALUES ('w',now()+interval '1 day','masked','family','first','a',NULL),
                ('w',now()+interval '1 day','masked','family','next','b','first'),

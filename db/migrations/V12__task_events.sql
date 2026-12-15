@@ -77,3 +77,24 @@ $$;
 CREATE TRIGGER gateway_publish_task_event
 AFTER INSERT OR UPDATE OF status,reason_code ON gateway_tasks
 FOR EACH ROW EXECUTE FUNCTION gateway_publish_task_event();
+
+-- Keep cancellation evidence separate from the public status/artifact stream.
+CREATE TABLE gateway_task_binding_revocations (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    binding_id text NOT NULL,
+    binding_revision bigint NOT NULL,
+    task_id text NOT NULL,
+    event_seq bigint NOT NULL,
+    actor_id text NOT NULL CHECK (btrim(actor_id) <> ''),
+    outcome text NOT NULL CHECK (outcome IN ('requested','confirmed','unconfirmed','failed')),
+    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (task_id, event_seq, outcome),
+    FOREIGN KEY (task_id, event_seq) REFERENCES gateway_task_events,
+    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id)
+        REFERENCES gateway_task_binding_pins(workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id)
+);
+CREATE TRIGGER gateway_freeze_task_revocations BEFORE UPDATE ON gateway_task_binding_revocations
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
