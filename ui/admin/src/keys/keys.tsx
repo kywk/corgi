@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, type AdminClient, type AdminRequest, type AdminScope, type AdminSession, type KeyEntry, type KeyEnvironment } from '../api';
 import { DateTime, OneTimeToken, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from '../components';
-import { scopedHref } from '../routes';
+import { projectHref, scopedHref } from '../routes';
 import { expandsGrants, GrantSummary, KeyForm } from './grants';
 import { canReadGovernanceSettings } from '../workbench/workbench-access';
 import { KeyCostAlertDialog } from './key-cost-alerts';
@@ -110,6 +110,14 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
   </div>}>
     <div className="ag-panel-body ag-stack">
       <p className="ag-hint">Workspace · {workspaceId}。專案選單只篩選清單。輪替沿用全部專案授權，舊 Key 在重疊期後撤銷。</p>
+      {canIssue && <details className="key-summary">
+        <summary>管理 Access Client 與核發不同用途的 Key</summary>
+        <p>選擇專案進入接入精靈。直接核發新 Key 會建立獨立身分。</p>
+        <div className="ag-actions">{projects.filter(p => p.status !== 'archived' &&
+          workbenchAction(session, 'settings.read', { workspace_id: workspaceId, project_id: p.id })).map(p =>
+          <a className="button" key={p.id} href={projectHref({ workspace_id: workspaceId, project_id: p.id }, undefined, { setup: '1' })}>
+            {p.name} · {p.slug || p.id}</a>)}</div>
+      </details>}
       <ReadFeedback resource={directory} label="專案" />
       <ReadFeedback resource={resource} label="API Keys" />
       {keys?.length ? <search className="admin-pool-lookup admin-key-filters">
@@ -234,6 +242,7 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}
+            {!masked && key.accessClient && <span className="admin-subline">Access Client <code>{key.accessClient}</code></span>}
             {directory.loading && !directory.data ? <span className="admin-subline">正在載入專案授權…</span> :
               <GrantSummary entry={key} projects={projects} masked={masked} />}
             {!masked && workbenchAction(session, 'audit.read', scope) && <a href={scopedHref('audit', scope, undefined, undefined, { q: key.lineageId })}>稽核紀錄</a>}

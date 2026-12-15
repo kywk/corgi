@@ -1,4 +1,5 @@
 import { CreateProject } from './project-setup-create';
+import { ClientWizard } from './client-wizard';
 import { ProjectSetup } from './project-setup';
 import { ProjectListLink } from './project-list-link';
 import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
@@ -237,6 +238,8 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
       {active === 'designer' ? <Suspense fallback={<p role="status">正在載入流程設計器…</p>}>
         <WorkflowDesigner key={JSON.stringify(scope)} request={client.request} scope={scope} session={session} />
       </Suspense> : null}
+      {active === 'setup' && project && !resource.error && <ClientWizard key={JSON.stringify(scope)}
+        client={client} session={session} project={project} />}
       {active === 'setup' && project && !resource.error ? <ProjectSetup key={`${workspaceId}/${projectId}`}
         client={client} session={session} project={project} resume={route.query.get('resume')}
         reloadProject={resource.reload} reloading={resource.loading} /> : null}

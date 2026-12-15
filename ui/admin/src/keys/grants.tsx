@@ -4,9 +4,10 @@ import type { KeyEntry, KeyIssue, Project, ProjectGrant } from '../api';
 import { AdminForm, field, identifier, TextAreaField, TextField } from '../components';
 import { useUnsavedChanges } from '../unsaved-changes';
 import { millisecondsPerDay, projectKeyStatus } from './key-lifecycle';
+import { execution, registration, validGrant } from './access-clients';
 import './grants.css';
 
-const actions = { discover: '探索', invoke: '呼叫', read: '讀取', resume: '續行', cancel: '取消任務' };
+const actions = { ...execution, ...registration };
 export function matchesProject(p: Project, query: string) {
   return [p.id, p.slug, p.name].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()));
 }
@@ -53,7 +54,7 @@ export function GrantSummary({ entry, projects, masked }: { entry: KeyEntry; pro
 function GrantRow({ project, grant, change }: {
   project: Project; grant?: ProjectGrant; change: (value: ProjectGrant) => void;
 }) {
-  const row = grant ?? { projectId: project.id, enabled: false, actions: Object.keys(actions), targets: ['*'], createSubproject: false };
+  const row = grant ?? { projectId: project.id, enabled: false, actions: Object.keys(execution), targets: ['*'], createSubproject: false };
   const [aliases, setAliases] = useState(row.targets.join(', '));
   return <fieldset className="grant-row" disabled={project.status === 'archived'}>
     <legend>{project.name} · {project.slug || '未設定 Slug'} · <code>{project.id}</code></legend>
@@ -64,7 +65,7 @@ function GrantRow({ project, grant, change }: {
       <div className="ag-actions">{Object.entries(actions).map(([id, label]) =>
         <label key={id} className="admin-check"><input type="checkbox" checked={row.actions.includes(id)}
           onChange={e => change({ ...row, actions: e.target.checked ? [...row.actions, id] : row.actions.filter(a => a !== id) })} />{label}</label>)}</div>
-      <TextField label="發布別名" hint="以逗號分隔。* 代表全部，包含未來發布。" value={aliases}
+      <TextField label="發布別名" hint="以逗號分隔。* 代表全部，包含未來發布。只申請 Agent、Skill 或 Harness 時可留空。" value={aliases}
         onChange={e => {
           setAliases(e.target.value);
           change({ ...row, targets: [...new Set(e.target.value.split(/[\s,，]+/).filter(Boolean))] });
@@ -76,7 +77,8 @@ function localDate(value: string) {
   const date = new Date(value);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
-export function KeyForm({ entry, projects, revision, production, lineage, maxDays = 30, onSave, onCancel, conflict }: {
+export function KeyForm({ bound, entry, projects, revision, production, lineage, maxDays = 30, onSave, onCancel, conflict }: {
+  bound?: { accessClient: string; grant: ProjectGrant };
   entry?: KeyEntry; projects: Project[]; revision: number; production?: boolean; lineage?: string;
   maxDays?: number; onSave: (body: KeyIssue) => Promise<string | void>; onCancel: () => void; conflict?: boolean;
 }) {
@@ -91,10 +93,9 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
   const [rows, setRows] = useState(entry?.grants ?? []);
   const [environment, setEnvironment] = useState(entry?.environment ?? (production ? 'prod' : 'non_prod'));
   const [problem, setProblem] = useState('');
-  const grants = rows.filter(g => g.enabled);
+  const grants = bound ? [bound.grant] : rows.filter(g => g.enabled);
   const changes = grantChanges(entry?.grants ?? [], grants);
-  const invalid = grants.some(g => !g.actions.length || !g.targets.length ||
-    g.targets.some(t => !(t === '*' && g.targets.length === 1) && !/^[a-z0-9][a-z0-9_-]*$/.test(t)));
+  const invalid = grants.some(g => !validGrant(g));
   const prod = environment === 'prod';
   const visible = new Set(projects.filter(p => matchesProject(p, query)));
   const review = prod && entry && expandsGrants(entry.grants, grants);
@@ -113,7 +114,7 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
         return setProblem('請確認期限符合環境政策。');
       }
       const href = await onSave({ name, owner: field(data, 'owner'), owningTeam: field(data, 'owningTeam'), environment,
-        description: description || null, revision,
+        description: description || null, revision, ...(bound && { accessClient: bound.accessClient }),
         expiresAt: expiry === initialExpiry ? entry?.expiresAt ?? undefined : new Date(expiry).toISOString(),
         grants: grants.map(({ projectId, actions, targets }) => ({ projectId, actions, targets, enabled: true, createSubproject: false })) });
       setDirty(false);
@@ -135,6 +136,8 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
         required={!!entry} hint={prod ? '正式環境須由第二位管理者核准後領取。擴權須申請新譜系。' : `上限 ${maxDays} 天。留空套用平台預設。`} />
       {lineage && <p>替換譜系 <code>{lineage}</code></p>}
     </div>
+    {bound ? <p>Access Client · <code>{bound.accessClient}</code> · {bound.grant.actions.join('、')} ·
+      發布目標 {bound.grant.targets.join('、') || '無'}</p> : <>
     <TextField label="搜尋專案名稱、Slug 或 ID" type="search" value={query} onChange={e => setQuery(e.target.value)} />
     {!visible.size && <Button onClick={() => setQuery('')}>找不到專案，清除搜尋</Button>}
     {projects.map(p => <div hidden={!visible.has(p)} key={p.id}>
@@ -143,11 +146,12 @@ export function KeyForm({ entry, projects, revision, production, lineage, maxDay
         setRows([...rows.filter(g => g.projectId !== p.id), row]);
       }} />
     </div>)}
+    </>}
     <div role="status">{Object.entries(changes).map(([label, ids]) => <p key={label}>{label} · {ids.map(id =>
       projects.find(p => p.id === id)?.name ?? id).join('、') || '無'}</p>)}</div>
     {inactive && <p>核發時請至少允許一個啟用中的專案。</p>}
     {review && <p>本次變更擴大正式環境授權，須由第二人核准並領取新譜系。</p>}
-    {invalid && <p role="alert">請為每個專案選取操作並填寫有效的別名或單一 *。</p>}
+    {invalid && <p role="alert">請選取操作。探索或執行需填有效別名或單一 *。</p>}
     {problem && <p role="alert">{problem}</p>}
   </AdminForm>;
 }

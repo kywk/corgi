@@ -170,6 +170,7 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
         <RequestStatus status={item.status} />
         <dl className="admin-key-request-details">
           <div><dt>Workspace</dt><dd><code>{item.workspaceId}</code></dd></div>
+          {item.accessClient && <div><dt>Access Client</dt><dd><code>{item.accessClient}</code></dd></div>}
           <div><dt>Project</dt><dd><code>{item.grants.map(g => g.projectId).join('、')}</code></dd></div>
           {item.grants.map(g => <div key={g.projectId}><dt>{g.projectId}</dt>
             <dd>{g.enabled ? '允許' : '停用'} · {g.actions.join('、')} · {g.targets.join('、')}</dd></div>)}
