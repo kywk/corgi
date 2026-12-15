@@ -134,7 +134,10 @@ func (p *workbenchPublicationSettings) members(target WorkbenchTarget) []string 
 }
 
 func (g *Gateway) workbenchPublicationRoutes() {
-	const readGate Gate = workbenchSettingsRead + " or " + workbenchPublish
+	const target = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/publications/{alias}/availability"
+	g.route("GET "+target, availabilityRead, "", projectAvailability)
+	g.route("PUT "+target, workbenchPublish, "publication.availability.update", projectAvailability)
+	const readGate Gate = availabilityRead
 	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication", readGate, "", getWorkbenchPublication)
 	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/drafts", workbenchPublish, "", listReleaseDrafts)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/drafts", workbenchPublish, "workbench.publication.draft.create", createReleaseDraft)

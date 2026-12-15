@@ -16,6 +16,8 @@ type Policy struct {
 }
 
 type Project struct {
+	Slug                  *string   `json:"slug"`
+	Revision              int64     `json:"revision"`
 	WorkspaceID           string    `json:"workspace_id"`
 	ID                    string    `json:"id"`
 	Name                  string    `json:"name"`
@@ -39,6 +41,8 @@ type Workspace struct {
 func (g *Gateway) projectRoutes() {
 	g.scopeRoutes()
 	const project = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
+	g.route("GET "+project+"/availability", availabilityRead, "", projectAvailability)
+	g.route("PUT "+project+"/availability", workbenchProjectWrite, "project.availability.update", projectAvailability)
 	g.route("PUT "+project+"/status", workbenchProjectWrite, "project.status.update", setProjectStatus)
 	g.route("PUT "+project+"/policy", workbenchProjectWrite, "policy.update", updatePolicy)
 	g.route("GET "+project+"/consumers", workbenchKeyIssue, "", getConsumers)

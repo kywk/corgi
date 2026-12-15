@@ -11,9 +11,8 @@ func (op *operation) checkPublicationBinding(s Scope, b publicationBinding) (boo
 	var ok bool
 	err := op.row(`SELECT NOT EXISTS (
  SELECT FROM gateway_publications p WHERE
- (p.alias=$4 AND (workspace_id,project_id,id)<>($1,$2,$3))
- OR (workspace_id=$1 AND project_id=$2 AND
- ((id=$3 AND alias<>$4) OR (id<>$3 AND tool_name=$5))))
+ workspace_id=$1 AND project_id=$2 AND
+ ((id=$3 AND alias<>$4) OR (id<>$3 AND (alias=$4 OR tool_name=$5))))
  AND NOT EXISTS (SELECT FROM gateway_contract_versions c WHERE
  workspace_id=$1 AND project_id=$2 AND contract_id=$6 AND version=$7
  AND to_jsonb(c)-'workspace_id'-'project_id' <> $8::jsonb)`,
@@ -51,6 +50,10 @@ func (op *operation) checkPublicationMember(s Scope, id string, pin workbenchAge
 
 func (op *operation) publishAliases(v ReleaseRevision, p *workbenchPublicationSettings) error {
 	w, project := v.Target.WorkspaceID, v.Target.ProjectID
+	// A publication change invalidates availability without resetting operational switches.
+	if _, err := op.advanceAvailability(w); err != nil {
+		return err
+	}
 	if _, err := op.exec(`UPDATE gateway_publications SET enabled=false WHERE workspace_id=$1 AND project_id=$2 AND enabled`, w, project); err != nil {
 		return err
 	}
