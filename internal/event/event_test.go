@@ -27,12 +27,12 @@ func TestAT10(t *testing.T) {
 	exec(`
  INSERT INTO gateway_workspaces(id,name) VALUES ('w','W');
  INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
- VALUES ('w','p','P','','{}',1,'{}');
- INSERT INTO gateway_policy_versions(workspace_id,project_id,version,limits,policy) VALUES ('w','p',1,'{}','{}');
+ VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','P','','{}',1,'{}');
+ INSERT INTO gateway_policy_versions(workspace_id,project_id,version,limits,policy) VALUES ('w','prj_029a4321-0000-4000-a000-000000000001',1,'{}','{}');
  INSERT INTO gateway_tasks(id,workspace_id,project_id,user_id,key_lineage_id,capability,tools,model_id,
  model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at)
- VALUES ('t','w','p','u','l','work','{}','',0,'private input','',1,'queued','key','hash',now(),now())`)
-	scope := Scope{WorkspaceID: "w", ProjectID: "p", UserID: "u", ConsumerID: "c", PrincipalID: "actor", TaskID: "t"}
+ VALUES ('t','w','prj_029a4321-0000-4000-a000-000000000001','u','l','work','{}','',0,'private input','',1,'queued','key','hash',now(),now())`)
+	scope := Scope{WorkspaceID: "w", ProjectID: "prj_029a4321-0000-4000-a000-000000000001", UserID: "u", ConsumerID: "c", PrincipalID: "actor", TaskID: "t"}
 	revoked := false
 	authorize := func(_ context.Context, a Action, b Subscription, e Event) error {
 		if b.ConsumerID != "c" || b.PrincipalID != "actor" || (a == Push && revoked) {

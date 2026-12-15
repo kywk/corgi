@@ -80,7 +80,7 @@ func TestArtifactRetention(t *testing.T) {
 func TestArtifactDownloadRequiresBearer(t *testing.T) {
 	g := &Gateway{artifacts: &artifact.Store{}}
 	for method, status := range map[string]int{http.MethodHead: 405, http.MethodGet: 404} {
-		r := httptest.NewRequest(method, "/files?task=t&artifact=a&part=0&expires=1&sig=x", nil)
+		r := httptest.NewRequest(method, "/files?project=demo&task=t&artifact=a&part=0&expires=1&sig=x", nil)
 		w := httptest.NewRecorder()
 		g.downloadArtifact(w, r)
 		if w.Code != status || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "private, no-store" {

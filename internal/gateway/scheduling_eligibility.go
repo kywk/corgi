@@ -20,7 +20,7 @@ type schedulingKeyLimit struct {
 }
 
 const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
-const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.workspace_id=t.workspace_id AND k.project_id=t.project_id`
+const schedulingKeyLimitJoin = ` LEFT JOIN gateway_key_lineages k ON k.workspace_id=t.workspace_id AND k.lineage_id=t.key_lineage_id AND t.key_id IS NOT NULL`
 
 func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
 	var key schedulingKeyLimit

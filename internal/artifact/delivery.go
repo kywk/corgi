@@ -118,7 +118,7 @@ func (s *Store) link(o Owner, a *record, n int) string {
 		end = a.expiry.Time
 	}
 	exp := end.UnixMicro()
-	q := url.Values{"task": {a.ref.Task}, "artifact": {a.ref.Artifact}, "part": {strconv.Itoa(n)},
+	q := url.Values{"project": {o.Project}, "task": {a.ref.Task}, "artifact": {a.ref.Artifact}, "part": {strconv.Itoa(n)},
 		"expires": {strconv.FormatInt(exp, 10)}, "sig": {s.signature(o, a.ref, n, exp)}}
 	return s.cfg.DownloadURL + "?" + q.Encode()
 }
@@ -182,7 +182,7 @@ func (s *Store) parse(o Owner, q url.Values) (Ref, int, time.Time, error) {
 	n, e1 := strconv.Atoi(q.Get("part"))
 	exp, e2 := strconv.ParseInt(q.Get("expires"), 10, 64)
 	end := time.UnixMicro(exp)
-	if r.Artifact == "" || r.Task == "" || e1 != nil || e2 != nil || n < 0 || !s.now().Before(end) || !hmac.Equal([]byte(q.Get("sig")), []byte(s.signature(o, r, n, exp))) {
+	if len(q["project"]) != 1 || q.Get("project") != o.Project || r.Artifact == "" || r.Task == "" || e1 != nil || e2 != nil || n < 0 || !s.now().Before(end) || !hmac.Equal([]byte(q.Get("sig")), []byte(s.signature(o, r, n, exp))) {
 		return Ref{}, 0, time.Time{}, ErrDenied
 	}
 	return r, n, end, nil

@@ -25,7 +25,7 @@ type principal struct {
 	actionRevocations                      []actionRevocation
 	consumerID, principalID, principalKind string
 	consumerActions, consumerTargets       []string
-	keyID                                  string // Gateway-authenticated Project key ID, empty for host identities.
+	keyID                                  string // Gateway-authenticated Workspace key ID, empty for host identities.
 	keyLineageID                           string
 	keyRateLimitRPS                        int64
 	nodeID                                 string
@@ -125,7 +125,12 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 	if gate == gateConsumer && actor.Actor.Kind != "consumer" || gate == gateNode && actor.Actor.Kind != "node" {
 		return principal{}, errForbidden
 	}
-	if gate == gateConsumer && !validID(actor.UserID) {
+	// A Workspace Key has no project principal until the caller selects a project.
+	if gate == gateConsumer && (r.URL.Path == "/v1/handshake" || r.URL.Path == "/v1/projects") {
+		if actor.keyID == "" || actor.keyLineageID == "" || actor.WorkspaceID == "" {
+			return principal{}, errUnauthenticated
+		}
+	} else if gate == gateConsumer && (!validID(actor.UserID) || actor.ProjectID == "") {
 		return principal{}, errUnauthenticated
 	}
 	if gate == gateNode && actor.nodeID != r.PathValue("node_id") {

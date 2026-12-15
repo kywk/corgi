@@ -285,7 +285,9 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) writeSuspendedKeyMetrics(ctx context.Context, out *metricText) {
 	rows, err := g.db.QueryContext(ctx, `SELECT project_id,COALESCE(suspended_reason_code,'unknown'),count(*)
-		FROM gateway_keys WHERE suspended_at IS NOT NULL AND revoked_at IS NULL
+		FROM gateway_keys k JOIN gateway_key_lineages l USING(workspace_id,lineage_id)
+ JOIN gateway_consumers c USING(workspace_id,lineage_id)
+ WHERE c.enabled AND l.suspended_at IS NOT NULL AND k.revoked_at IS NULL AND l.revoked_at IS NULL
 		AND (expires_at IS NULL OR expires_at>statement_timestamp())
 		GROUP BY 1,2 ORDER BY 1,2`)
 	if err != nil {

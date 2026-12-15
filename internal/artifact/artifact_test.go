@@ -14,7 +14,7 @@ import (
 	"github.com/whippet/corgi/internal/testdb"
 )
 
-var owner = Owner{"w", "p", "c", "u"}
+var owner = Owner{"w", "prj_029a4321-0000-4000-a000-000000000001", "c", "u"}
 var answer = Ref{"t", "answer"}
 var parts = []Part{
 	{"text", "text/plain", []byte("摘要")},
@@ -115,6 +115,14 @@ func TestAT12RetentionAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query()
+	if q.Get("project") != owner.Project {
+		t.Fatal("download link missing project")
+	}
+	wrong := u.Query()
+	wrong.Set("project", "another")
+	if _, _, _, err := s.parse(owner, wrong); err == nil {
+		t.Fatal("accepted substituted project")
+	}
 	if _, _, until, err := s.parse(owner, q); err != nil || !until.Equal(*end) {
 		t.Fatal("link must expire with content")
 	}
@@ -155,11 +163,11 @@ func checkDelivery(t *testing.T, backend string) {
 	exec(`
 	     INSERT INTO gateway_workspaces(id,name) VALUES ('w','W');
 	     INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
-	     VALUES ('w','p','P','','{}',1,'{}');
-	     INSERT INTO gateway_policy_versions VALUES ('w','p',1,'{}','{}');
-	     INSERT INTO gateway_consumers(id,workspace_id,project_id) VALUES ('c','w','p');
-	     INSERT INTO gateway_principals VALUES ('w','p','c','u','delegated','issuer','user');
-	     INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id) VALUES ('w','p','c','u','ctx');
+	     VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','P','','{}',1,'{}');
+	     INSERT INTO gateway_policy_versions VALUES ('w','prj_029a4321-0000-4000-a000-000000000001',1,'{}','{}');
+	     INSERT INTO gateway_consumers(id,workspace_id,project_id) VALUES ('c','w','prj_029a4321-0000-4000-a000-000000000001');
+	     INSERT INTO gateway_principals VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','c','u','delegated','issuer','user');
+	     INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id) VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','c','u','ctx');
 	     INSERT INTO gateway_providers(id,kind,name,endpoint,enabled)
 	     VALUES ('provider','openai_compatible','Provider','https://example.invalid',true);
 	     INSERT INTO gateway_provider_models(provider_id,model_id) VALUES ('provider','model');
@@ -168,17 +176,17 @@ func checkDelivery(t *testing.T, backend string) {
 	     VALUES ('m','Managed',true,'summary','free',0,'','provider','model','gateway',1,'{}','local','{}');
 	     INSERT INTO gateway_agent_grants VALUES ('w','m',true,1,'approved');
 	     INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,provider_id,model_id,company_revision,allow_project_customization)
-	     VALUES ('w','p','m','provider','model',1,false);
-	     INSERT INTO gateway_contracts VALUES ('w','p','summary');
-	     INSERT INTO gateway_contract_versions VALUES ('w','p','summary',1,'{}','{}','{}','{}','none','required',60,'{}');
-	     INSERT INTO gateway_publications(workspace_id,project_id,id,alias,tool_name) VALUES ('w','p','pub','summary','summary');
+	     VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','m','provider','model',1,false);
+	     INSERT INTO gateway_contracts VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','summary');
+	     INSERT INTO gateway_contract_versions VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','summary',1,'{}','{}','{}','{}','none','required',60,'{}');
+	     INSERT INTO gateway_publications(workspace_id,project_id,id,alias,tool_name) VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','pub','summary','summary');
 	     INSERT INTO gateway_publication_revisions(workspace_id,project_id,publication_id,revision,
 	     contract_id,contract_version,agent_id,group_id,strategy,member_count)
-	     VALUES ('w','p','pub',1,'summary',1,'m',NULL,'ordered',1);
-	     INSERT INTO gateway_publication_members VALUES ('w','p','pub',1,'m',1,'managed',1,1,NULL);
+	     VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','pub',1,'summary',1,'m',NULL,'ordered',1);
+	     INSERT INTO gateway_publication_members VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','pub',1,'m',1,'managed',1,1,NULL);
 	     INSERT INTO gateway_tasks(id,workspace_id,project_id,consumer_id,principal_id,publication_id,publication_revision,
 	     a2a_context_id,user_id,capability,tools,model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at)
-	     VALUES ('t','w','p','c','u','pub',1,'ctx','u','summary','{}',0,'','',1,'succeeded','msg','hash',now(),now());`)
+	     VALUES ('t','w','prj_029a4321-0000-4000-a000-000000000001','c','u','pub',1,'ctx','u','summary','{}',0,'','',1,'succeeded','msg','hash',now(),now());`)
 	s := fixture(t, db)
 	if backend == "s3" {
 		s.cfg.S3 = testBucket(t)

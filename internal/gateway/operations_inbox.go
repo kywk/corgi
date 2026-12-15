@@ -327,11 +327,11 @@ func (op *operation) inboxReviews(scope Scope, _ statisticsWindow) ([]inboxItem,
 
 func (op *operation) inboxKeys(_ Scope, _ statisticsWindow) ([]inboxItem, error) {
 	args := []any{op.now}
-	allowed := op.scopeFilter(op.gate, &args, "k.workspace_id", "k.project_id")
-	return op.inboxRows(`SELECT k.workspace_id,k.project_id,k.id,concat_ws('/',extract(epoch FROM k.expires_at),m.days),'warning',
+	allowed := op.scopeFilter(op.gate, &args, "k.workspace_id", "c.project_id")
+	return op.inboxRows(`SELECT k.workspace_id,c.project_id,k.id,concat_ws('/',extract(epoch FROM k.expires_at),m.days),'warning',
 		greatest(k.created_at,k.expires_at-m.days*interval '24 hours'),'key_expiring_'||m.days||'d',k.id
-		FROM gateway_keys k CROSS JOIN LATERAL (SELECT CASE WHEN k.expires_at<=$1::timestamptz+interval '24 hours' THEN 1
+		FROM gateway_keys k JOIN gateway_consumers c USING(workspace_id,lineage_id) CROSS JOIN LATERAL (SELECT CASE WHEN k.expires_at<=$1::timestamptz+interval '24 hours' THEN 1
 		WHEN k.expires_at<=$1::timestamptz+interval '168 hours' THEN 7 ELSE 30 END AS days) m
-		WHERE k.revoked_at IS NULL AND k.expires_at>$1 AND k.expires_at<=$1::timestamptz+interval '720 hours'
+		WHERE c.enabled AND k.revoked_at IS NULL AND k.expires_at>$1 AND k.expires_at<=$1::timestamptz+interval '720 hours'
 		AND (k.revoke_after IS NULL OR k.revoke_after>$1) AND `+allowed, args...)
 }

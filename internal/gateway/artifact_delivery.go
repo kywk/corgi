@@ -10,7 +10,7 @@ import (
 	"github.com/whippet/corgi/internal/artifact"
 )
 
-type artifactAccess struct{ token, alias string }
+type artifactAccess struct{ token, alias, project string }
 type artifactAccessKey struct{}
 
 func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, principal, artifact.Owner) error) (artifact.Owner, error) {
@@ -23,7 +23,9 @@ func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, p
 		return artifact.Owner{}, err
 	}
 	defer tx.Rollback()
-	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g}
+	request := (&http.Request{Method: http.MethodGet}).WithContext(ctx)
+	request.SetPathValue("project", access.project)
+	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g, request: request}
 	p, err := op.resolveConsumer(access.token)
 	if err != nil {
 		return artifact.Owner{}, artifact.ErrDenied
@@ -69,7 +71,7 @@ func (g *Gateway) artifactRequest(r *http.Request, alias string) (context.Contex
 	if !ok || len(r.Header.Values("Authorization")) != 1 || g.artifacts == nil {
 		return nil, artifact.Owner{}, artifact.ErrDenied
 	}
-	ctx := context.WithValue(r.Context(), artifactAccessKey{}, artifactAccess{token, alias})
+	ctx := context.WithValue(r.Context(), artifactAccessKey{}, artifactAccess{token, alias, r.PathValue("project")})
 	owner, err := g.artifactIdentity(ctx, nil)
 	return ctx, owner, err
 }
@@ -118,16 +120,17 @@ func (g *Gateway) downloadArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q) != 5 {
+	if err != nil || len(q) != 6 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	for _, key := range []string{"task", "artifact", "part", "expires", "sig"} {
+	for _, key := range []string{"project", "task", "artifact", "part", "expires", "sig"} {
 		if len(q[key]) != 1 || q.Get(key) == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 	}
+	r.SetPathValue("project", q.Get("project"))
 	ctx, owner, err := g.artifactRequest(r, "")
 	out := &artifactWriter{w: w}
 	if err == nil {
