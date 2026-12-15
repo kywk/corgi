@@ -141,8 +141,10 @@ func NewTextPart(text string) Part {
 	return Part{Text: text}
 }
 
-// Task represents an A2A 1.0 task resource.
+// Task exposes native taskId, status and output as ID, Status.State and Output.
+// Independent A2A tasks use the standard task fields.
 type Task struct {
+	Output    any            `json:"output,omitempty"`
 	ID        string         `json:"id"`
 	ContextID string         `json:"contextId,omitempty"`
 	Status    TaskStatus     `json:"status"`

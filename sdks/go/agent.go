@@ -13,7 +13,7 @@ import (
 
 const a2aTimestampLayout = "2006-01-02T15:04:05.000Z"
 
-// AgentClient interacts with a single A2A 1.0 agent endpoint.
+// AgentClient addresses a Corgi requirement or an independent A2A endpoint.
 type AgentClient struct {
 	client  *Client
 	project *Project
@@ -76,6 +76,11 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 		return nil, fmt.Errorf("corgi: invalid HTTP+JSON interface URL in AgentCard: %w", err)
 	}
 
+	if a.project == nil {
+		if err := checkExternalAgent(validated); err != nil {
+			return nil, err
+		}
+	}
 	resolved := strings.TrimRight(validated.String(), "/")
 	if a.project != nil && resolved != a.HTTPBaseURL() {
 		return nil, fmt.Errorf("corgi: card points outside project target")
@@ -142,9 +147,12 @@ func prepareSendRequest(req SendMessageRequest) (SendMessageRequest, error) {
 	return req, nil
 }
 
-// SendMessage sends a message to POST <httpBase>/message:send.
+// SendMessage uses a pinned Corgi binding or the independent A2A message:send endpoint.
 // If Message.MessageID is empty, a UUID v4 is generated once and reused across retries.
 func (a *AgentClient) SendMessage(ctx context.Context, req SendMessageRequest, opts ...CallOption) (*Task, error) {
+	if a.project != nil {
+		return a.nativeSend(ctx, req, opts)
+	}
 	httpBase, err := a.resolveHTTPBaseURL(ctx, false, opts...)
 	if err != nil {
 		return nil, err
@@ -173,10 +181,28 @@ func (a *AgentClient) SendMessage(ctx context.Context, req SendMessageRequest, o
 	return decodeTaskEnvelope(respBody)
 }
 
-// SendAndWait sends a message and polls GetTask with exponential backoff while the task
+// SendAndWait consumes native task events to EOF. For external A2A it polls GetTask while the task
 // remains in TASK_STATE_SUBMITTED or TASK_STATE_WORKING, stopping at INPUT_REQUIRED,
 // AUTH_REQUIRED, or any terminal state (COMPLETED, FAILED, CANCELED, REJECTED).
 func (a *AgentClient) SendAndWait(ctx context.Context, req SendMessageRequest, opts ...CallOption) (*Task, error) {
+	if a.project != nil {
+		stream, err := a.StreamMessage(ctx, req, opts...)
+		if err != nil {
+			return nil, err
+		}
+		defer stream.Close()
+		var last *Task
+		for stream.Next() {
+			last = stream.Event().Task
+		}
+		if stream.Err() != nil {
+			return last, stream.Err()
+		}
+		if last == nil {
+			return nil, invalidTask()
+		}
+		return last, nil
+	}
 	task, err := a.SendMessage(ctx, req, opts...)
 	if err != nil {
 		return nil, err
@@ -211,9 +237,12 @@ func (a *AgentClient) SendAndWait(ctx context.Context, req SendMessageRequest, o
 	return task, nil
 }
 
-// StreamMessage sends a streaming message to POST <httpBase>/message:stream and returns an EventStream.
+// StreamMessage uses native messages:stream or independent A2A message:stream and returns an EventStream.
 // Streaming requests are never automatically retried.
 func (a *AgentClient) StreamMessage(ctx context.Context, req SendMessageRequest, opts ...CallOption) (*EventStream, error) {
+	if a.project != nil {
+		return a.nativeStream(ctx, req, opts)
+	}
 	httpBase, err := a.resolveHTTPBaseURL(ctx, false, opts...)
 	if err != nil {
 		return nil, err

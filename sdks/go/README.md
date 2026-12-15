@@ -1,6 +1,6 @@
 # Corgi Go SDK
 
-支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送。CR2 尚未提供原生固定配給送件、新版[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)或熱換版。
+支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送，以及 CR3 固定配給版本送件。CR4 才提供新版[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)與熱換版。
 
 Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
 
@@ -118,13 +118,35 @@ for _, a := range snapshot.Agents {
 ### 狀態與執行限制
 
 - `Project(ref)` 只查本機，未設定回 nil。單專案可用 `Project("")` 或 `client.Agent(name)`，多專案必須明選。ID 與 Slug 解析為相同專案後共用狀態。`client.Projects().Open(ctx, ref)` 可加入探索專案或重驗被拒絕的專案。
-- `p.Result()` 取得握手和申請結果副本。`p.WaitUntilReady(ctx)` 在本批只等待專案，個別需求仍須檢查 `p.Agent(name).Status()`。等待逾時只取消等待。空專案、未配給、待審與拒絕都不能透過別名送件、串流或補件。Manifest 與 hybrid 需求等待原生固定版本送件支援，不會改用發布別名。
-- 僅當 discover 握手明確回傳有效且可送件的配給和 invoke 權限，才繼續既有發布可用性檢查。預設每 30 秒檢查，快照最長 90 秒，受握手回傳期限限制。無配給時不會從發布目錄推論可用。無 discover 不查目錄、名片或別名。CR2 尚不會在審核完成後自動換版，請重新連線比對。
+- `p.Result()` 取得握手和申請結果副本。`p.WaitUntilReady(ctx)` 在本批只等待專案，個別需求仍須檢查 `p.Agent(name).Status()`。等待逾時只取消等待。空專案、未配給、待審與拒絕都不能透過別名送件、串流或補件。
+- 三種來源都以握手回傳的需求名稱和配給為準。只有已啟用、可送件（`available: true`）、具備有效 `bindingId` 和 `bindingRevision` 的需求才能送出。可排隊時不必等到 `ready: true`。不查發布別名來推論可用性。快照預設最多 90 秒，若 `statusValidUntil` 較早則以它為準。這批沒有定期更新，`RefreshInterval` 暫不生效。快照失效或審核完成後須重新連線。
 - `Status()` 與 `IsAvailable()` 不發 HTTP。`Subscribe` 回傳取消訂閱函式。收到 401 或憑證過期時整條連線失效。呼叫 `Close()` 或取消 Connect 的 ctx 會停止背景請求並釋放等待者。拒絕單次覆寫憑證、重新導向及跨專案下載。預設要求 HTTPS，僅本機測試可開啟 `AllowInsecureHTTP`。
+
+### 原生送件、串流與續行
+
+接續上面的 `p`，以 Manifest 需求名稱選取 Agent。新件需要 `invoke`，續行需要 `resume`。可編譯的[完整範例](native_example_test.go)示範兩種來源。
+
+```go
+agent := p.Agent("invoice-reviewer")
+task, err := agent.SendMessage(ctx, corgi.SendMessageRequest{
+    Message: corgi.Message{Parts: []corgi.Part{corgi.NewTextPart("檢查發票必填欄位")}},
+})
+if err != nil { return err }
+if task.Status.State == "input_required" {
+    task, err = agent.ResumeInput(ctx, task.ID, task.ContextID, map[string]any{"currency": "TWD"})
+    if err != nil { return err }
+}
+fmt.Println(task.ID, task.Status.State, task.Output)
+```
+
+- `SendMessage` 呼叫 `POST /v1/projects/{projectId}/messages:send`。只接受一個文字或 JSON 物件 Part，不接受 A2A configuration、metadata 或附件。SDK 帶入正式專案 ID、需求名稱、配給 ID 與版本，有 Manifest 時附摘要。回應的 `taskId`、`contextId`、`status`、`output` 分別對應 `Task.ID`、`ContextID`、`Status.State`、`Output`。
+- `StreamMessage` 呼叫同專案的 `messages:stream`。每個 SSE data 都從 `stream.Event().Task` 讀取，迴圈結束檢查 `stream.Err()` 並關閉串流。`SendAndWait` 讀到串流結束並回傳最後一個 Task。斷線不自動重送。
+- `ResumeInput` 產生新的 messageId。也可以在兩種送件的 `Message` 同時指定原 `TaskID` 與 `ContextID`。SDK 在同一連線、同一專案記住未完成任務的配給，找不到原任務或版本不符時拒絕續行。跨連線不保留。Gateway 每次重新驗權。
+- 未指定 `MessageID` 時自動產生 UUID。一般送件暫時失敗預設最多重試三次，固定內容、身分與版本，取標頭和正文的較長等待時間。可設 `RetryPolicy: &corgi.RetryPolicy{DisableRetries: true}`。版本衝突或撤銷不換版重送。以 `errors.As` 讀取 `*corgi.SDKError`，HTTP 失敗也可用 `corgi.IsAPIError`。
 
 ## 獨立標準 A2A
 
-使用 `NewClient` 加上完整名片或 HTTP+JSON 網址，不經 Corgi 握手。可用 `StaticTokenProvider` 或 `NewOAuthClientCredentialsProvider`，也可用 `WithToken` 傳入單次委派權杖。此模式不追蹤 Gateway 的可用性。
+使用 `NewClient` 加上完整名片或 HTTP+JSON 網址，不經 Corgi 握手。可用 `StaticTokenProvider` 或 `NewOAuthClientCredentialsProvider`，也可用 `WithToken` 傳入單次委派權杖。此模式不追蹤 Gateway 的可用性。直連及名片中的介面網址不得指向 Corgi 專案的發布別名路由。
 
 ```go
 direct, err := corgi.NewClient(corgi.Config{
@@ -139,7 +161,7 @@ task, err := agent.SendMessage(ctx, req, corgi.WithToken(userAccessToken))
 
 ## 串流、成果與錯誤處理
 
-### SSE 串流與訂閱
+### 外部 A2A 的 SSE 串流與訂閱
 
 ```go
 stream, err := agent.StreamMessage(ctx, corgi.SendMessageRequest{

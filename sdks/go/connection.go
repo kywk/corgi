@@ -22,7 +22,7 @@ type Options struct {
 	HTTPClient           *http.Client
 	AllowInsecureHTTP    bool
 	RetryPolicy          *RetryPolicy
-	RefreshInterval      time.Duration
+	RefreshInterval      time.Duration // Reserved for heartbeat. CR3 only uses the handshake.
 	CheckTimeout         time.Duration
 	SnapshotTTL          time.Duration
 	InitialBackoff       time.Duration
@@ -51,21 +51,21 @@ type Connection struct {
 }
 
 type Project struct {
-	c             *Connection
-	id            string
-	canonical     *Project
-	state         Status
-	discover      bool
-	declaration   declaration
-	result        *ProjectResult
-	problem       *SDKError
-	targets       map[string]Status
-	known         map[string]bool
-	changed, wake chan struct{}
-	cancel        context.CancelFunc
-	expiry        *time.Timer
-	nextExpiry    time.Time
-	epoch         uint64
+	c           *Connection
+	id          string
+	canonical   *Project
+	state       Status
+	discover    bool
+	declaration declaration
+	result      *ProjectResult
+	problem     *SDKError
+	targets     map[string]Status
+	known       map[string]bool
+	changed     chan struct{}
+	cancel      context.CancelFunc
+	expiry      *time.Timer
+	nextExpiry  time.Time
+	tasks       map[string]taskPin
 }
 
 // Connect validates local settings and starts independent background checks.
@@ -138,9 +138,8 @@ func (c *Connection) start(d declaration, p *Project) *Project {
 	p.problem = nil
 	p.result = nil
 	p.discover = false
-	p.wake = make(chan struct{}, 1)
 	p.transition(Status{State: Handshaking, ProjectID: p.id, Revision: p.state.Revision}, map[string]Status{})
-	go p.run(ctx, p.wake)
+	go p.handshake(ctx)
 	return p
 }
 
@@ -224,15 +223,8 @@ func (p *Project) root() *Project {
 	}
 	return p
 }
-func (p *Project) signal() {
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
-}
 func (p *Project) stop(state State, reason string) {
 	p.result = nil
-	p.epoch++
 	p.cancel()
 	p.transition(Status{ProjectID: p.id, State: state, Reason: reason, Revision: p.state.Revision}, map[string]Status{})
 }

@@ -34,6 +34,9 @@ func (co callOptions) guard() error {
 		return errors.New("corgi: cannot override connection credentials")
 	}
 	if co.project != nil {
+		if co.native != nil {
+			return co.native.guard(co.project)
+		}
 		if co.existing {
 			return co.project.guardExisting()
 		}
@@ -66,7 +69,7 @@ func (co callOptions) rejection(api *APIError) error {
 	if co.existing && api.Code == "action_denied" {
 		return nil
 	}
-	if !p.reject(api, co.alias, true) {
+	if !p.reject(api, co.alias) {
 		return nil
 	}
 	if p.state.State != Available {

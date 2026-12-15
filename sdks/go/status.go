@@ -259,7 +259,7 @@ func (p *Project) check(alias string) error {
 	return nil
 }
 
-// Agent binds an agent or group alias locally, including during handshake.
+// Agent selects a requirement by name, including during handshake.
 func (p *Project) Agent(alias string) *AgentClient {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()

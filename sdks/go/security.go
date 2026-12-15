@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"strings"
 )
 
@@ -73,4 +75,14 @@ func NewSecureHTTPClient(base *http.Client) *http.Client {
 
 func disallowRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
+}
+
+// Direct A2A clients must not turn a Gateway publication URL into a send route.
+var gatewayAgentPath = regexp.MustCompile(`/v1/projects/[^/]+/agents/[^/]+(/|$)`)
+
+func checkExternalAgent(u *url.URL) error {
+	if gatewayAgentPath.MatchString(path.Clean(u.Path)) {
+		return configError("invalid_request", "use Connect and select a Corgi requirement")
+	}
+	return nil
 }
