@@ -75,9 +75,12 @@ export interface AdminSession {
   workspaces?: AdminWorkspaceSummary[];
 }
 
-export type ConsumerAction = "discover" | "invoke" | "read" | "resume" | "cancel";
+export type ConsumerAction =
+  | "discover" | "invoke" | "read" | "resume" | "cancel"
+  | "requestAgent" | "registerSkill" | "registerHarness";
 
 export interface ConsumerConfig {
+  accessClient?: string;
   consumer_id: string;
   workspace_id?: string;
   project_id?: string;
@@ -90,6 +93,7 @@ export interface ConsumerConfig {
 }
 
 export interface PutConsumerRequest {
+  accessClient?: string;
   issuer?: string;
   client_id?: string;
   enabled: boolean;
@@ -109,7 +113,20 @@ export interface Grant {
   targets: string[];
   createSubproject: boolean;
 }
+export interface AccessClient {
+  accessClient: string;
+  name: string;
+  enabled: boolean;
+  grants: Grant[];
+}
+export interface AccessClientList extends Revision {
+  items: AccessClient[];
+}
+export type PutAccessClientRequest = Omit<AccessClient, "accessClient"> & Revision;
+export type AccessClientResult = AccessClient & Revision;
+
 export interface CreateKeyRequest extends Revision {
+  accessClient?: string;
   name: string;
   environment: KeyEnvironment;
   owner: string;
@@ -120,7 +137,7 @@ export interface CreateKeyRequest extends Revision {
   rateLimitRps?: number;
   maxConcurrency?: number;
 }
-export type UpdateKeyRequest = Revision & Partial<Omit<CreateKeyRequest, "environment">>;
+export type UpdateKeyRequest = Revision & Partial<Omit<CreateKeyRequest, "environment" | "accessClient">>;
 export interface WorkspaceKey extends CreateKeyRequest {
   id: string;
   workspaceId: string;

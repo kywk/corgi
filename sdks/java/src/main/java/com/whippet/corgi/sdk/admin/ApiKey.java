@@ -7,4 +7,4 @@ public record ApiKey(String id, String workspaceId, String lineageId, long revis
                      String status, String environment, String owner, String owningTeam, String maskedKey,
                      Instant createdAt, Instant expiresAt, Instant lastUsedAt, Instant revokedAt, Instant revokeAfter,
                      String supersedesKeyId, String suspendedReason, String handoverState,
-                     Integer rateLimitRps, Integer maxConcurrency, List<ProjectGrant> grants) {}
+                     Integer rateLimitRps, Integer maxConcurrency, List<ProjectGrant> grants, String accessClient) {}

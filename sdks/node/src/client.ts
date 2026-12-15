@@ -1,3 +1,4 @@
+import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
 import { AgentClient } from "./agent-client.js";
 import { StaticTokenProvider } from "./auth.js";
 import { CorgiApiError, parseApiError } from "./errors.js";
@@ -46,6 +47,7 @@ export interface ProjectSummary {
   parentProjectId: string | null;
 }
 interface Handshake {
+  accessClient?: string;
   workspace: { id: string };
   apiKey: { expiresAt: string | null };
   projects: Array<
@@ -69,6 +71,10 @@ function reference(ref: string) {
 }
 
 export class Corgi {
+  static validate(input: ManifestInput): Manifest {
+    return validate(input);
+  }
+
   static connect(options: ConnectOptions) {
     return new Corgi(options);
   }

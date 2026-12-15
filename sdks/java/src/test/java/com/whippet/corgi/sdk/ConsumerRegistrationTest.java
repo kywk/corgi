@@ -7,11 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -21,67 +18,14 @@ class ConsumerRegistrationTest {
     private static final Path ROOT = Path.of("../../integration/testdata/consumer-registration");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-    private static final Set<String> SETS = Set.of("agents", "resources", "requiredSkills",
-            "optionalSkills", "requiredTools", "requiredCapabilities", "skills", "members");
-    private static final Comparator<String> UTF8_ORDER =
-            (a, b) -> Arrays.compareUnsigned(a.getBytes(UTF_8), b.getBytes(UTF_8));
-
     private static JsonNode load(String file) throws IOException {
         return JSON.readTree(ROOT.resolve(file).toFile());
     }
 
-    private static String hash(String value) throws NoSuchAlgorithmException {
-        return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(UTF_8)));
-    }
-
-    private static String quote(String text) {
-        var out = new StringBuilder("\"");
-        for (char ch : text.toCharArray()) {
-            switch (ch) {
-                case '"', '\\' -> out.append('\\').append(ch);
-                case '\b' -> out.append("\\b");
-                case '\t' -> out.append("\\t");
-                case '\n' -> out.append("\\n");
-                case '\f' -> out.append("\\f");
-                case '\r' -> out.append("\\r");
-                default -> {
-                    if (ch < 32) out.append(String.format("\\u%04x", (int) ch));
-                    else out.append(ch);
-                }
-            }
-        }
-        return out.append('"').toString();
-    }
-
-    private static String canonical(JsonNode node, String field, boolean schema) {
-        schema |= Set.of("inputSchema", "outputSchema", "parameters").contains(field);
-        if (node.isNull() && !schema) throw new IllegalArgumentException("null");
-        if (node.isNumber()) {
-            var n = node.decimalValue().stripTrailingZeros();
-            if (n.scale() > 6 || n.abs().compareTo(BigDecimal.valueOf(9007199254740991L)) > 0)
-                throw new IllegalArgumentException("number");
-            return n.toPlainString();
-        }
-        if (node.isObject()) {
-            var keys = new TreeSet<>(UTF8_ORDER);
-            node.fieldNames().forEachRemaining(keys::add);
-            var fields = new StringJoiner(",", "{", "}");
-            for (String key : keys) fields.add(quote(key) + ":" + canonical(node.get(key), key, schema));
-            return fields.toString();
-        }
-        if (node.isArray()) {
-            var items = new ArrayList<String>();
-            for (var item : node) items.add(canonical(item, "", schema));
-            if (!schema && SETS.contains(field)) items.sort(UTF8_ORDER);
-            return "[" + String.join(",", items) + "]";
-        }
-        return node.isTextual() ? quote(node.textValue()) : node.toString();
-    }
-
-    private static void verify(String id, JsonNode input, JsonNode expected) throws NoSuchAlgorithmException {
-        String actual = canonical(input, "", false);
+    private static void verify(String id, JsonNode input, JsonNode expected) {
+        String actual = CrJson.canonical(input);
         assertEquals(expected.required("canonical").asText(), actual, id);
-        assertEquals(expected.required("hash").asText(), hash(actual), id);
+        assertEquals(expected.required("hash").asText(), CrJson.hash(input), id);
     }
 
     @Test void digests() throws Exception {
@@ -90,7 +34,7 @@ class ConsumerRegistrationTest {
         for (var row : texts) {
             var text = row.required("text").asText();
             assertEquals(row.required("utf8Bytes").asInt(), text.getBytes(UTF_8).length);
-            assertEquals("sha256:" + row.required("sha256").asText(), hash(text));
+            assertEquals(row.required("sha256").asText(), CrJson.textHash(text));
         }
         var cases = load("cases.json");
         assertEquals("cr-json-1", cases.required("normalization").asText());
@@ -101,7 +45,7 @@ class ConsumerRegistrationTest {
     @Test void competingLabels() throws Exception {
         var hashes = new HashMap<String, String>();
         for (var row : load("cases.json").required("vectors"))
-            hashes.put(row.required("id").asText(), hash(canonical(row.required("input"), "", false)));
+            hashes.put(row.required("id").asText(), CrJson.hash(row.required("input")));
         var competition = load("competition.json");
         var labels = new TreeMap<String, Set<String>>();
         var revisions = new HashSet<String>();
@@ -120,29 +64,29 @@ class ConsumerRegistrationTest {
     @Test void manifests() throws Exception {
         var expected = load("cases.json").required("manifests");
         for (var file : List.of("first.json", "export.json", "development.json")) {
-            var m = load(file);
-            var projection = JSON.createObjectNode();
-            projection.set("manifestVersion", m.required("manifestVersion"));
-            projection.set("project", m.required("project"));
-            var agents = projection.putArray("agents");
-            for (var agent : m.required("agents")) {
-                if (!agent.has("required")) ((ObjectNode) agent).put("required", true);
-                agents.add(agent);
-            }
-            var resources = projection.putArray("resources");
-            for (var skill : m.path("skills")) {
-                var behavior = JSON.createObjectNode().set("content", skill.required("content"));
-                resources.addObject().put("kind", "skill")
-                        .put("name", m.required("namespace").asText() + "." + skill.required("name").asText())
-                        .put("contentHash", hash(canonical(behavior, "", false)));
-            }
-            verify(file, projection, expected.required(file));
+            var m = Corgi.validate(new ManifestInput.File(ROOT.resolve(file)));
+            assertEquals(expected.required(file).required("canonical").asText(), m.canonical());
+            assertEquals(expected.required(file).required("hash").asText(), m.manifestHash());
+            assertEquals(m.manifestHash(), Corgi.validate(new ManifestInput.Document((ObjectNode) load(file))).manifestHash());
         }
+        assertEquals(expected.at("/first.json/hash").asText(),
+                Corgi.validate(new ManifestInput.File(ROOT.resolve("first.yaml"))).manifestHash());
         var dev = (ObjectNode) load("export.json");
         assertFalse(dev.has("skills"));
         dev.put("namespace", "erp").putArray("skills").addObject().put("name", "check")
                 .put("content", Files.readString(ROOT.resolve("skills/check.md")));
         assertEquals(dev, load("development.json"));
+        var skill = (ObjectNode) dev.at("/skills/0");
+        skill.remove("content");
+        skill.put("file", "skills/check.md");
+        assertEquals(expected.at("/development.json/hash").asText(),
+                Corgi.validate(new ManifestInput.Document(dev, ROOT)).manifestHash());
+        var single = JSON.createObjectNode().put("manifestVersion", "1.0")
+                .put("project", "accounting").put("namespace", "erp");
+        single.putArray("skills").add(skill);
+        var local = Corgi.validate(new ManifestInput.Document(single, ROOT));
+        assertEquals("sha256:57384448fe44e50737395e3cffa13fa70d15034e121b4cfdc3ab085673b767f7",
+                local.registration(Set.of(local.resources().get(0))).get("manifestHash").textValue());
     }
 
     @Test void sourcesAndScope() throws IOException {
@@ -176,22 +120,21 @@ class ConsumerRegistrationTest {
     }
 
     private static boolean valid(String key, JsonNode value) {
-        return switch (key) {
-            case "version" -> value.asText().matches("\\^?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
-            case "revision" -> value.isIntegralNumber() && value.canConvertToLong()
-                    && value.longValue() > 0 && value.longValue() <= 9007199254740991L;
-            case "contentHash" -> value.asText().matches("sha256:[a-f0-9]{64}");
-            case "file" -> value.asText().matches("skills/[a-z-]+\\.md");
-            case "outputSchema", "content", "number" -> {
-                try {
-                    canonical(value, key, false);
-                    yield true;
-                } catch (IllegalArgumentException ex) {
-                    yield false;
-                }
-            }
-            default -> false;
-        };
+        var doc = JSON.createObjectNode().put("manifestVersion", "1.0").put("project", "demo").put("namespace", "erp");
+        var agent = doc.putArray("agents").addObject().put("name", "reader");
+        switch (key) {
+            case "version", "revision" -> agent.putArray("requiredSkills").addObject().put("name", "erp.read").set(key, value);
+            case "file", "content" -> doc.putArray("skills").addObject().put("name", "read").set(key, value);
+            case "number" -> agent.putObject("inputSchema").set("default", value);
+            case "contentHash" -> { return Manifest.validDigest(value.asText()); }
+            default -> agent.set(key, value);
+        }
+        try {
+            Corgi.validate(new ManifestInput.Document(doc, ROOT));
+            return true;
+        } catch (ManifestException e) {
+            return false;
+        }
     }
 
     @Test void constraints() throws IOException {

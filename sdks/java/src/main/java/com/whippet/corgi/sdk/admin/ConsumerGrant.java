@@ -15,6 +15,7 @@ public final class ConsumerGrant {
     private String issuer;
     @JsonProperty("client_id")
     private String clientId;
+    private String accessClient;
 
     public ConsumerGrant() {}
 
@@ -24,6 +25,7 @@ public final class ConsumerGrant {
         this.targets = builder.targets != null ? List.copyOf(builder.targets) : Collections.emptyList();
         this.issuer = builder.issuer;
         this.clientId = builder.clientId;
+        this.accessClient = builder.accessClient;
     }
 
     public static Builder builder() {
@@ -62,6 +64,14 @@ public final class ConsumerGrant {
         this.issuer = issuer;
     }
 
+    public String getAccessClient() {
+        return accessClient;
+    }
+
+    public void setAccessClient(String accessClient) {
+        this.accessClient = accessClient;
+    }
+
     public String getClientId() {
         return clientId;
     }
@@ -76,6 +86,7 @@ public final class ConsumerGrant {
         private List<String> targets = Collections.emptyList();
         private String issuer;
         private String clientId;
+        private String accessClient;
 
         private Builder() {}
 
@@ -101,6 +112,11 @@ public final class ConsumerGrant {
 
         public Builder clientId(String clientId) {
             this.clientId = clientId;
+            return this;
+        }
+
+        public Builder accessClient(String accessClient) {
+            this.accessClient = accessClient;
             return this;
         }
 

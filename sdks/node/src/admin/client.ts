@@ -9,6 +9,9 @@ import {
 } from "../http.js";
 import type { FetchLike } from "../types.js";
 import type {
+  AccessClientList,
+  AccessClientResult,
+  PutAccessClientRequest,
   AdminRequestOptions,
   AdminSession,
   AvailabilityResult,
@@ -273,6 +276,25 @@ export class CorgiAdminClient {
     });
     return (await response.json()) as T;
   }
+  listAccessClients(workspaceId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<AccessClientList>(workspaceId, "GET", "/access-clients", undefined, opts);
+  }
+
+  putAccessClient(
+    workspaceId: string,
+    accessClient: string,
+    req: PutAccessClientRequest,
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<AccessClientResult>(
+      workspaceId,
+      "PUT",
+      `/access-clients/${segment(accessClient)}`,
+      req,
+      opts,
+    );
+  }
+
   listKeys(workspaceId: string, cursor?: string, opts?: AdminRequestOptions) {
     return this.#workspace<Page<WorkspaceKey | WorkspaceKeySummary>>(
       workspaceId,

@@ -325,3 +325,57 @@ describe("Workspace key governance", () => {
     assert.equal(count, 3);
   });
 });
+
+it("CR11 manages Access Clients and shares identity only on explicit selection", async () => {
+  const accessClient = "ac_reader";
+  const actions = ["requestAgent", "registerSkill", "registerHarness"];
+  const grants = [{ projectId: "P", enabled: true, actions, targets: [], createSubproject: false }];
+  const item = { accessClient, name: "reader", enabled: true, grants };
+  const calls = [];
+  const admin = new CorgiAdminClient({
+    baseUrl: "https://example.invalid/service",
+    tokenProvider: new StaticTokenProvider("test"),
+    fetch: async (url, init) => {
+      const prefix = "https://example.invalid/service/v1/admin/workspaces/W%20A/";
+      assert.ok(url.startsWith(prefix));
+      const path = url.slice(prefix.length);
+      const body = init.body && JSON.parse(init.body);
+      calls.push([init.method, path, body]);
+      if (path === "access-clients") return Response.json({ items: [item], revision: 4 });
+      if (path === "access-clients/ac_reader") {
+        if (body.revision !== 4) return new Response(null, { status: 409 });
+        return Response.json({ ...body, accessClient, revision: 5 });
+      }
+      if (path === "api-keys") return Response.json({ key: { ...body, accessClient: body.accessClient ?? "ac_new" } });
+      if (path === "api-keys/L") return Response.json({ accessClient });
+      return Response.json(body);
+    },
+  });
+  const ws = "W A";
+  assert.deepEqual(await admin.listAccessClients(ws), { items: [item], revision: 4 });
+  const config = { name: "reader", enabled: true, grants, revision: 4 };
+  assert.deepEqual(await admin.putAccessClient(ws, accessClient, config), { ...item, revision: 5 });
+  await assert.rejects(admin.putAccessClient(ws, accessClient, { ...config, revision: -1 }), /revision/);
+  await assert.rejects(admin.putAccessClient(ws, accessClient, { ...config, grants: grants.concat(grants) }), /grants/);
+  const stale = { ...config, revision: 3 };
+  await assert.rejects(admin.putAccessClient(ws, accessClient, stale), { statusCode: 409 });
+  const key = { name: "reader", owner: "demo", owningTeam: "team", environment: "non_prod", revision: 5, grants };
+  assert.equal((await admin.createKey(ws, key)).key.accessClient, "ac_new");
+  const shared = { ...key, revision: 6, accessClient };
+  assert.equal((await admin.createKey(ws, shared)).key.accessClient, accessClient);
+  assert.equal((await admin.getKey(ws, "L")).accessClient, accessClient);
+  const request = { ...shared, revision: 7, environment: "prod" };
+  assert.equal((await admin.createKeyRequest(ws, request)).accessClient, accessClient);
+  const oauth = { accessClient, enabled: true, actions, targets: [], client_id: "reader" };
+  assert.deepEqual(await admin.putConsumer(ws, "P", "reader", oauth), oauth);
+  assert.deepEqual(calls, [
+    ["GET", "access-clients", undefined],
+    ["PUT", "access-clients/ac_reader", config],
+    ["PUT", "access-clients/ac_reader", stale],
+    ["POST", "api-keys", key],
+    ["POST", "api-keys", shared],
+    ["GET", "api-keys/L", undefined],
+    ["POST", "key-requests", request],
+    ["PUT", "projects/P/consumers/reader", oauth],
+  ]);
+});

@@ -168,6 +168,18 @@ public final class CorgiAdminClient {
         return transport.readJson(response.body(), ConsumerView.class);
     }
 
+    public record AccessClient(String accessClient, String name, boolean enabled, List<ProjectGrant> grants) {}
+    public record AccessClients(List<AccessClient> items, long revision) {}
+    public record AccessClientUpdate(String name, boolean enabled, List<ProjectGrant> grants, long revision) {
+        public AccessClientUpdate {
+            grants = List.copyOf(grants);
+            if (grants.stream().map(ProjectGrant::projectId).distinct().count() != grants.size())
+                throw new IllegalArgumentException("Duplicate project");
+        }
+    }
+    public record AccessClientResult(String accessClient, String name, boolean enabled,
+                                     List<ProjectGrant> grants, long revision) {}
+
     public record Keys(List<ApiKey> items, long revision,
                        @com.fasterxml.jackson.annotation.JsonProperty("next_cursor") String nextCursor) {}
     public record Requests(List<KeyRequest> items, long revision,
@@ -191,6 +203,15 @@ public final class CorgiAdminClient {
         if (data == null) throw new IllegalArgumentException("Request body required");
         var response = sendJson(method, path, transport.writeJson(data), opts, true, false);
         return transport.readJson(response.body(), type);
+    }
+
+    public AccessClients listAccessClients(String ws) {
+        return read(workspace(ws) + "/access-clients", AccessClients.class);
+    }
+
+    public AccessClientResult putAccessClient(String ws, String accessClient, AccessClientUpdate update) {
+        String path = workspace(ws) + "/access-clients/" + UrlGuard.encodePathSegment(accessClient);
+        return write("PUT", path, update, AccessClientResult.class, null);
     }
 
     public Keys listKeys(String ws) { return listKeys(ws, null); }

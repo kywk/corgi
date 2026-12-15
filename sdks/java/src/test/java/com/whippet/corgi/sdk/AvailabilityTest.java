@@ -129,6 +129,15 @@ class AvailabilityTest {
         }
     }
 
+    @Test void acceptsRegistrationActionsAndAccessClient() throws Exception {
+        ((ObjectNode) response("helloA")).put("accessClient", "ac_demo");
+        ((com.fasterxml.jackson.databind.node.ArrayNode) response("helloA").at("/projects/0/permissions/actions"))
+                .add("requestAgent").add("registerSkill").add("registerHarness");
+        client = Corgi.connect(options("demo-a"));
+        assertTrue(client.project("demo-a").waitUntilReady(Duration.ofSeconds(3)));
+        assertEquals("task-fast", client.project(a).agent("x").send("fast").getTask().getId());
+    }
+
     @Test void at31ParallelHandshakeAndIsolation() throws Exception {
         client = Corgi.connect(options(b, "demo-a", c, wire.at("/helloD/body/projects/0").asText()));
         ProjectClient slow = client.project(b);

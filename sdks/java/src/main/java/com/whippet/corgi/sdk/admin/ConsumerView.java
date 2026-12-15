@@ -17,6 +17,7 @@ public final class ConsumerView {
     private String issuer;
     @JsonProperty("client_id")
     private String clientId;
+    private String accessClient;
 
     public ConsumerView() {}
 
@@ -58,6 +59,14 @@ public final class ConsumerView {
 
     public void setIssuer(String issuer) {
         this.issuer = issuer;
+    }
+
+    public String getAccessClient() {
+        return accessClient;
+    }
+
+    public void setAccessClient(String accessClient) {
+        this.accessClient = accessClient;
     }
 
     public String getClientId() {

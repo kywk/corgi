@@ -600,3 +600,18 @@ test("AT-33 explicit budget refusal and invalid key are never retryable", () => 
   assert.equal(sdk.isRetryableApiError(503, "invalid_key"), false);
   assert.equal(sdk.isRetryableApiError(429, "rate_limit"), true);
 });
+
+test("CR11 accepts Access Client and registration actions without granting discovery or invoke", async (t) => {
+  const hello = structuredClone(wire.helloA.response);
+  hello.apiKey.expiresAt = null;
+  hello.accessClient = "ac_reader";
+  hello.projects[0].permissions.actions = ["requestAgent", "registerSkill", "registerHarness"];
+  const { client, calls } = setup(t, (_, body) => body ? Response.json(hello) : reply("A1"));
+  const project = client.project();
+  const agent = project.agent("x");
+  await flush();
+  assert.equal(calls[1].path, wire.A1.path);
+  assert.equal(agent.isAvailable(), false);
+  await assert.rejects(agent.send("demo"), sdk.AgentUnavailableError);
+  assert.equal(calls.length, 2);
+});

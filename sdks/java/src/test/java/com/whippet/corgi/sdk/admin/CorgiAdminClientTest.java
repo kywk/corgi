@@ -1,6 +1,7 @@
 package com.whippet.corgi.sdk.admin;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -128,7 +129,7 @@ class CorgiAdminClientTest {
             } else if ("PUT".equals(method) && path.endsWith("/consumers/notes-web")) {
                 seenPutBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 sendJson(exchange, 200, """
-                        {"consumer_id":"notes-web","enabled":true,"actions":["discover","invoke","read"],"targets":["notes-summary"],"issuer":"https://idp.example","client_id":"notes-web"}
+                        {"consumer_id":"notes-web","accessClient":"ac_notes","enabled":true,"actions":["discover","invoke","read"],"targets":["notes-summary"],"issuer":"https://idp.example","client_id":"notes-web"}
                         """);
             }
         });
@@ -157,9 +158,58 @@ class CorgiAdminClientTest {
                         .targets(List.of("notes-summary"))
                         .issuer("https://idp.example")
                         .clientId("notes-web")
+                        .accessClient("ac_notes")
                         .build());
+        assertEquals("ac_notes", updated.getAccessClient());
+        assertTrue(seenPutBody.get().contains("\"accessClient\":\"ac_notes\""));
+        assertFalse(MAPPER.valueToTree(ConsumerGrant.builder().build()).has("accessClient"));
         assertEquals(3, updated.getActions().size());
         assertTrue(seenPutBody.get().contains("\"client_id\":\"notes-web\""));
+    }
+
+    @Test void accessClientRoutesAndExplicitKeySharing() {
+        var actions = List.of("requestAgent", "registerSkill", "registerHarness");
+        var grants = List.of(new ProjectGrant("A", true, actions, List.of(), false));
+        String root = "/v1/admin/workspaces/W";
+        String client = """
+                {"accessClient":"ac_notes","name":"notes","enabled":true,"grants":[{"projectId":"A","enabled":true,
+                "actions":["requestAgent","registerSkill","registerHarness"],"targets":[],"createSubproject":false}]}
+                """;
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var bodies = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();
+        server.createContext(root, ex -> {
+            var path = ex.getRequestURI().getPath().substring(root.length());
+            calls.add(ex.getRequestMethod() + " " + path);
+            bodies.add(MAPPER.readTree(ex.getRequestBody()));
+            String response = switch (path) {
+                case "/access-clients" -> "{\"items\":[" + client + "],\"revision\":7}";
+                case "/access-clients/ac_notes" -> ((ObjectNode) MAPPER.readTree(client)).put("revision", 8).toString();
+                case "/api-keys" -> "{\"key\":{\"accessClient\":\"ac_notes\"}}";
+                default -> "{\"accessClient\":\"ac_notes\"}";
+            };
+            sendJson(ex, 200, response);
+        });
+        var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
+        var page = admin.listAccessClients("W");
+        var entry = page.items().get(0);
+        assertEquals(grants, entry.grants());
+        var update = new CorgiAdminClient.AccessClientUpdate("notes", true, grants, page.revision());
+        var saved = admin.putAccessClient("W", entry.accessClient(), update);
+        assertEquals(8, saved.revision());
+        assertEquals(grants, saved.grants());
+        var body = bodies.get(1);
+        assertEquals(4, body.size());
+        assertEquals("notes", body.get("name").textValue());
+        assertTrue(body.get("enabled").booleanValue());
+        assertEquals(7, body.get("revision").longValue());
+        assertEquals(MAPPER.valueToTree(grants), body.get("grants"));
+        var key = admin.createKey("W", new CreateKeyRequest("demo", null, null, "non_prod", "owner", "team",
+                grants, saved.revision(), null, null, null, saved.accessClient()));
+        assertEquals("ac_notes", bodies.get(2).get("accessClient").textValue());
+        assertEquals("ac_notes", key.getKey().accessClient());
+        assertEquals("ac_notes", admin.getKey("W", "L").accessClient());
+        assertEquals(List.of("GET /access-clients", "PUT /access-clients/ac_notes", "POST /api-keys",
+                "GET /api-keys/L"), calls);
     }
 
     @Test void settingsOnlyListHasNoManagementIdentifier() {
@@ -176,7 +226,7 @@ class CorgiAdminClientTest {
         var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var bodies = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();
         String key = """
-                {"lineageId":"L","maskedKey":"***","revision":8,"grants":[{"projectId":"A","enabled":true,"actions":["invoke"],"targets":["x"]}]}
+                {"accessClient":"ac_notes","lineageId":"L","maskedKey":"***","revision":8,"grants":[{"projectId":"A","enabled":true,"actions":["invoke"],"targets":["x"]}]}
                 """;
         server.createContext("/v1/admin/workspaces/W/", ex -> {
             String path = ex.getRequestURI().toString().substring("/v1/admin/workspaces/W".length());
@@ -186,7 +236,9 @@ class CorgiAdminClientTest {
             String body = switch (path) {
                 case "/key-requests" -> ex.getRequestMethod().equals("GET") ? """
                         {"items":[{"id":"P","keyId":"K","status":"issued"}],"revision":8}
-                        """ : "{}";
+                        """ : """
+                        {"accessClient":"ac_notes","id":"R"}
+                        """;
                 case "/api-keys" -> ex.getRequestMethod().equals("GET")
                         ? "{\"items\":[" + key + "],\"revision\":8}" : issued;
                 case "/key-requests/R/issue", "/api-keys/L/rotate" -> issued;
@@ -204,7 +256,7 @@ class CorgiAdminClientTest {
         var grant = new ProjectGrant("A", true, List.of("invoke"), List.of("x"), false);
         var grants = List.of(grant, new ProjectGrant("B", true, List.of("read"), List.of(), false));
         var create = new CreateKeyRequest("demo", "description", Instant.EPOCH, "non_prod", "actor", "team",
-                grants, 7, null, null, null);
+                grants, 7, null, null, null, null);
         assertEquals(8, admin.listKeys("W").revision());
         assertEquals("once", admin.createKey("W", create).getToken());
         assertEquals(grant, admin.getKey("W", "L").grants().get(0));
@@ -215,13 +267,17 @@ class CorgiAdminClientTest {
         admin.resumeKey("W", "L", 7, "resume");
         admin.revokeKey("W", "L", 7, "retire");
         assertEquals("K", admin.listKeyRequests("W").items().get(0).keyId());
-        admin.createKeyRequest("W", new CreateKeyRequest("prod", "reason", null, "prod", "actor", "team",
-                grants, 7, null, null, null));
+        var requested = admin.createKeyRequest("W", new CreateKeyRequest("prod", "reason", null, "prod", "actor", "team",
+                grants, 7, null, null, null, "ac_notes"));
+        assertEquals("ac_notes", requested.accessClient());
+        assertEquals("ac_notes", bodies.get(10).get("accessClient").textValue());
+        assertFalse(bodies.get(1).has("accessClient"));
         var approval = admin.approveKeyRequest("W", "R", 7, "ok", RequestOptions.withToken("reviewer"));
         admin.rejectKeyRequest("W", "S", 7, "denied");
         var issued = admin.issueKeyRequest("W", approval.id(), approval.revision());
         assertEquals("once", issued.getToken());
         assertEquals("***", issued.getKey().maskedKey());
+        assertEquals("ac_notes", issued.getKey().accessClient());
         assertEquals("next", admin.claimKey("W", issued.getKey().lineageId(), 7, "ops").owner());
         assertEquals("none", admin.claimKey("W", "L", 7, null).handoverState());
         assertEquals(List.of("GET /api-keys", "POST /api-keys", "GET /api-keys/L", "PATCH /api-keys/L",
