@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 // Every query on a client-owned record starts with the same authenticated tuple.
@@ -241,9 +243,16 @@ func (op *operation) saveRegistration(m crObject, plan registrationPlan) (reply,
 			return reply{}, err
 		}
 	}
+	names := make([]string, 0, len(plan.candidates))
+	for _, c := range plan.candidates {
+		names = append(names, c.kind+":"+c.name)
+	}
 	id = "reg_" + rand.Text()
-	_, err = op.exec(`INSERT INTO gateway_registrations(workspace_id,project_id,access_client_id,id,manifest_hash,operation_id,consumer_id,lineage_id,key_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, op.regArgs(id, m["manifestHash"], m["operationId"], a.consumerID, a.keyLineageID, a.keyID)...)
+	_, err = op.exec(`INSERT INTO gateway_registrations(workspace_id,project_id,access_client_id,id,manifest_hash,operation_id,consumer_id,lineage_id,key_id,previous_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT i.registration_id FROM gateway_registration_items i JOIN gateway_registration_candidates c ON
+ (c.workspace_id,c.project_id,c.access_client_id,c.id)=(i.workspace_id,i.project_id,i.access_client_id,i.candidate_id)
+ WHERE i.workspace_id=$1 AND i.project_id=$2 AND i.access_client_id=$3 AND i.status='changes_requested'
+ AND (c.kind||':'||c.full_name)=ANY($10::text[]) ORDER BY i.created_at DESC LIMIT 1))`, op.regArgs(id, m["manifestHash"], m["operationId"], a.consumerID, a.keyLineageID, a.keyID, pq.Array(names))...)
 	if err != nil {
 		return reply{}, err
 	}
@@ -323,6 +332,25 @@ func (op *operation) saveRegistrationItem(reg string, c regCandidate) error {
 		}
 	} else if err != nil {
 		return err
+	}
+	// The requirement hash excludes local resource bodies. The same
+	// requirement with changed pinned content needs a fresh binding review.
+	if c.kind == "agent" && slices.Contains([]string{"approved", "enabled", "disabled", "retired", "revoked"}, state) {
+		var changed bool
+		err = op.row(`SELECT EXISTS(SELECT FROM gateway_registrations a JOIN gateway_client_manifests m USING(workspace_id,project_id,access_client_id,manifest_hash)
+ CROSS JOIN LATERAL jsonb_array_elements(m.manifest_index->'resources') e
+ JOIN gateway_registration_resources r ON (r.workspace_id,r.project_id,r.kind,r.namespace||'.'||r.name)=(a.workspace_id,a.project_id,e->>'kind',e->>'name')
+ JOIN gateway_binding_resources br ON (br.workspace_id,br.project_id,br.access_client_id,br.resource_id)=(a.workspace_id,a.project_id,a.access_client_id,r.id)
+ JOIN gateway_registration_resource_revisions rv ON (rv.workspace_id,rv.project_id,rv.resource_id,rv.revision)=(br.workspace_id,br.project_id,br.resource_id,br.resource_revision)
+ JOIN gateway_binding_revisions b ON (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)=(br.workspace_id,br.project_id,br.access_client_id,br.binding_id,br.binding_revision)
+ JOIN gateway_requirement_revisions v ON (v.workspace_id,v.project_id,v.access_client_id,v.requirement_id,v.revision)=(b.workspace_id,b.project_id,b.access_client_id,b.requirement_id,b.requirement_revision)
+ WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.access_client_id=$3 AND a.id=$4 AND v.candidate_id=$5 AND rv.content_hash<>e->>'contentHash')`, op.regArgs(reg, id)...).Scan(&changed)
+		if err != nil {
+			return err
+		}
+		if changed {
+			state = "pending_review"
+		}
 	}
 	_, err = op.exec(`INSERT INTO gateway_registration_items(workspace_id,project_id,access_client_id,registration_id,id,candidate_id,status)
  VALUES($1,$2,$3,$4,$5,$6,$7)`, op.regArgs(reg, "item_"+rand.Text(), id, state)...)

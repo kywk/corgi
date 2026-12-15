@@ -14,17 +14,22 @@ type regItem struct {
 	revision                    int64
 	declaration                 crObject
 	labelConflict               bool
+	binding                     reviewPin
 }
 
 func (op *operation) registrationItems(id string) ([]regItem, error) {
 	rows, err := op.rows(`SELECT i.id,c.id,c.behavior_hash,c.kind,c.full_name,i.revision,
- CASE WHEN c.status IN ('revoked','retired','rejected') OR i.status='pending_review' THEN c.status ELSE i.status END,c.declaration,
+ CASE WHEN c.kind='agent' THEN i.status WHEN c.status IN ('revoked','retired','rejected') OR i.status='pending_review' THEN c.status ELSE i.status END,c.declaration,
  c.declaration ? 'version' AND EXISTS(SELECT FROM gateway_registration_candidates other
  WHERE other.workspace_id=$1 AND other.project_id=$2 AND other.access_client_id=$3
  AND other.kind=c.kind AND other.full_name=c.full_name AND other.behavior_hash<>c.behavior_hash
- AND other.declaration->>'version'=c.declaration->>'version')
+ AND other.declaration->>'version'=c.declaration->>'version'),
+ coalesce(approval.outcome->>'bindingId',''),coalesce((approval.outcome->>'bindingRevision')::bigint,0)
  FROM gateway_registration_items i JOIN gateway_registration_candidates c
  ON (c.workspace_id,c.project_id,c.access_client_id,c.id)=(i.workspace_id,i.project_id,i.access_client_id,i.candidate_id)
+ LEFT JOIN LATERAL (SELECT d.outcome FROM gateway_registration_decisions d
+ WHERE (d.workspace_id,d.project_id,d.access_client_id,d.registration_id,d.item_id)=(i.workspace_id,i.project_id,i.access_client_id,i.registration_id,i.id)
+ AND d.action='approve' AND d.outcome ? 'bindingId' ORDER BY d.created_at DESC LIMIT 1) approval ON true
  WHERE i.workspace_id=$1 AND i.project_id=$2 AND i.access_client_id=$3 AND i.registration_id=$4 ORDER BY i.created_at,i.id`, op.regArgs(id)...)
 	if err != nil {
 		return nil, err
@@ -32,7 +37,7 @@ func (op *operation) registrationItems(id string) ([]regItem, error) {
 	return collect(rows, func(row scanner) (regItem, error) {
 		var item regItem
 		var b []byte
-		if err := row.Scan(&item.id, &item.candidate, &item.hash, &item.kind, &item.name, &item.revision, &item.status, &b, &item.labelConflict); err != nil {
+		if err := row.Scan(&item.id, &item.candidate, &item.hash, &item.kind, &item.name, &item.revision, &item.status, &b, &item.labelConflict, &item.binding.ID, &item.binding.Revision); err != nil {
 			return item, err
 		}
 		item.declaration, err = regObject(b)

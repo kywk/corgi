@@ -7,6 +7,7 @@ import (
 )
 
 func (g *Gateway) consumerAvailabilityRoutes() {
+	g.registrationAdminRoutes()
 	g.route("POST /v1/handshake", gateConsumer, "", consumerHandshake)
 	const p = "/v1/projects/{project}"
 	g.route("POST "+p+"/registrations", gateConsumer, "registration.submit", consumerRegister)

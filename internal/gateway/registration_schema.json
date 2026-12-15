@@ -622,5 +622,1108 @@
       "bindingRevision",
       "capabilities"
     ]
+  },
+  "Preview": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Selection"
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
+  "Selection": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "expectedRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "candidateId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "candidateRevision": {
+        "$ref": "#/$defs/Revision"
+      }
+    },
+    "required": [
+      "itemId",
+      "expectedRevision"
+    ],
+    "dependentRequired": {
+      "candidateId": [
+        "candidateRevision"
+      ],
+      "candidateRevision": [
+        "candidateId"
+      ]
+    }
+  },
+  "Trial": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "itemId": {
+              "type": "string",
+              "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+            },
+            "expectedRevision": {
+              "$ref": "#/$defs/Revision"
+            },
+            "candidateId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+            },
+            "candidateRevision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "itemId",
+            "expectedRevision",
+            "candidateId",
+            "candidateRevision"
+          ]
+        },
+        "minItems": 1
+      },
+      "policyRevision": {
+        "$ref": "#/$defs/Revision"
+      }
+    },
+    "required": [
+      "operationId",
+      "items",
+      "policyRevision"
+    ]
+  },
+  "Decisions": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Decision"
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "operationId",
+      "items"
+    ]
+  },
+  "Decision": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "expectedRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "candidateId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "candidateRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "review",
+          "request_changes",
+          "reject",
+          "reopen",
+          "approve",
+          "approve_and_enable",
+          "derive",
+          "assign_namespace"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "evidenceId": {
+        "type": "string",
+        "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      },
+      "ownerId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "submitters": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClientId"
+        }
+      }
+    },
+    "required": [
+      "itemId",
+      "expectedRevision",
+      "action",
+      "reason"
+    ],
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "approve_and_enable"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "evidenceId"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "assign_namespace"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "ownerId",
+            "submitters"
+          ]
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "derive"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "candidateId",
+            "candidateRevision"
+          ]
+        }
+      }
+    ],
+    "dependentRequired": {
+      "candidateId": [
+        "candidateRevision"
+      ],
+      "candidateRevision": [
+        "candidateId"
+      ]
+    }
+  },
+  "Action": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "expectedRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "disable",
+          "retire",
+          "revoke"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "evidenceId": {
+        "type": "string",
+        "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      }
+    },
+    "required": [
+      "operationId",
+      "expectedRevision",
+      "action",
+      "reason"
+    ],
+    "if": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "enable"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "then": {
+      "required": [
+        "evidenceId"
+      ]
+    }
+  },
+  "Export": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "bindings": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Pin"
+        },
+        "maxItems": 100,
+        "minItems": 1
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "consumer",
+          "development"
+        ],
+        "default": "consumer"
+      }
+    },
+    "required": [
+      "operationId",
+      "bindings"
+    ]
+  },
+  "Pin": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      }
+    },
+    "required": [
+      "bindingId",
+      "bindingRevision"
+    ]
+  },
+  "ExportResult": {
+    "title": "Corgi Project Manifest 1.0",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "manifestVersion": {
+        "const": "1.0"
+      },
+      "project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/ProjectId"
+          },
+          "slug": {
+            "$ref": "#/$defs/Slug"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "accessClient": {
+        "$ref": "#/$defs/ClientId"
+      },
+      "namespace": {
+        "$ref": "#/$defs/Namespace"
+      },
+      "skills": {
+        "type": "array",
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resource"
+            },
+            {
+              "required": [
+                "content"
+              ]
+            }
+          ]
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Resource"
+            },
+            {
+              "required": [
+                "content"
+              ]
+            }
+          ]
+        },
+        "uniqueItems": true,
+        "maxItems": 50
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Agent"
+            },
+            {
+              "required": [
+                "bindingId",
+                "bindingRevision"
+              ]
+            }
+          ]
+        },
+        "uniqueItems": true,
+        "maxItems": 100,
+        "minItems": 1
+      }
+    },
+    "required": [
+      "manifestVersion",
+      "project",
+      "accessClient",
+      "agents"
+    ],
+    "if": {
+      "anyOf": [
+        {
+          "required": [
+            "skills"
+          ],
+          "properties": {
+            "skills": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "harnesses"
+          ],
+          "properties": {
+            "harnesses": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "then": {
+      "required": [
+        "namespace"
+      ]
+    }
+  },
+  "Namespace": {
+    "type": "string",
+    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*$",
+    "not": {
+      "type": "string",
+      "pattern": "^(?:corgi|platform|system)(?:\\.|$)"
+    }
+  },
+  "Resource": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "$ref": "#/$defs/Name"
+      },
+      "version": {
+        "$ref": "#/$defs/Version"
+      },
+      "file": {
+        "type": "string",
+        "pattern": "^[^/\\\\:\\x00-\\x1f][^\\\\:\\x00-\\x1f]*$",
+        "not": {
+          "type": "string",
+          "pattern": "(?:^|/)\\.\\.(?:/|$)"
+        }
+      },
+      "content": {
+        "$ref": "#/$defs/Content"
+      },
+      "requiredSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 50
+      },
+      "requiredTools": {
+        "$ref": "#/$defs/Identifiers"
+      },
+      "requiredCapabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "parameters": {
+        "$ref": "#/$defs/Contract"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "oneOf": [
+      {
+        "required": [
+          "file"
+        ]
+      },
+      {
+        "required": [
+          "content"
+        ]
+      }
+    ]
+  },
+  "Agent": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "$ref": "#/$defs/Name"
+      },
+      "required": {
+        "type": "boolean",
+        "default": true
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "preferredAgent": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "optionalSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "requiredSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 50
+      },
+      "requiredTools": {
+        "$ref": "#/$defs/Identifiers"
+      },
+      "requiredCapabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "inputSchema": {
+        "$ref": "#/$defs/Contract"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/Contract"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "dependentRequired": {
+      "bindingId": [
+        "bindingRevision"
+      ],
+      "bindingRevision": [
+        "bindingId"
+      ]
+    },
+    "not": {
+      "required": [
+        "bindingId",
+        "preferredAgent"
+      ]
+    }
+  },
+  "State": {
+    "type": "string",
+    "enum": [
+      "submitted",
+      "pending_review",
+      "reviewing",
+      "testing",
+      "changes_requested",
+      "rejected",
+      "approved",
+      "enabled",
+      "disabled",
+      "retired",
+      "revoked"
+    ]
+  },
+  "Queue": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "registrations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Review"
+        }
+      },
+      "nextCursor": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "registrations"
+    ]
+  },
+  "Review": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "registrationId": {
+        "$ref": "#/$defs/RegistrationId"
+      },
+      "accessClient": {
+        "$ref": "#/$defs/ClientId"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ReviewItem"
+        }
+      },
+      "submittedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "registrationId",
+      "accessClient",
+      "items"
+    ]
+  },
+  "RegistrationId": {
+    "type": "string",
+    "pattern": "^reg_[A-Za-z0-9_-]{1,124}$"
+  },
+  "ReviewItem": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "agent",
+          "skill",
+          "harness",
+          "namespace",
+          "retirement"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "revision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "status": {
+        "$ref": "#/$defs/State"
+      },
+      "actionRequired": {
+        "type": "string",
+        "enum": [
+          "none",
+          "admin",
+          "consumer"
+        ]
+      },
+      "dependencies": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+        }
+      },
+      "suggestion": {
+        "type": "string",
+        "minLength": 1
+      },
+      "error": {
+        "$ref": "#/$defs/Problem"
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "assignee": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "content": {
+        "$ref": "#/$defs/Content"
+      },
+      "diff": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "requirement": {
+        "$ref": "#/$defs/Agent"
+      },
+      "contentHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "evidenceId": {
+        "type": "string",
+        "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      }
+    },
+    "required": [
+      "itemId",
+      "kind",
+      "name",
+      "revision",
+      "status"
+    ],
+    "dependentRequired": {
+      "bindingId": [
+        "bindingRevision"
+      ],
+      "bindingRevision": [
+        "bindingId"
+      ]
+    }
+  },
+  "Problem": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "message": {
+        "type": "string",
+        "minLength": 1
+      },
+      "retryable": {
+        "type": "boolean"
+      },
+      "actionRequired": {
+        "type": "string",
+        "enum": [
+          "none",
+          "admin",
+          "consumer"
+        ]
+      },
+      "traceId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "retryAfter": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "index": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "reasons": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "required": [
+      "code",
+      "message",
+      "retryable",
+      "actionRequired",
+      "traceId"
+    ]
+  },
+  "Candidates": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "candidates": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "itemId": {
+              "type": "string",
+              "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+            },
+            "expectedRevision": {
+              "$ref": "#/$defs/Revision"
+            },
+            "candidateId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+            },
+            "candidateRevision": {
+              "$ref": "#/$defs/Revision"
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "itemId",
+            "candidateId",
+            "candidateRevision",
+            "missing",
+            "permissions"
+          ]
+        }
+      },
+      "impact": {
+        "$ref": "#/$defs/Impact"
+      }
+    },
+    "required": [
+      "candidates",
+      "impact"
+    ]
+  },
+  "Impact": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "bindings": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Pin"
+        }
+      },
+      "projects": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ProjectId"
+        }
+      },
+      "clients": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClientId"
+        }
+      },
+      "tasks": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+        }
+      },
+      "targets": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+        }
+      }
+    },
+    "required": [
+      "bindings"
+    ]
+  },
+  "Effect": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "revision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "status": {
+        "$ref": "#/$defs/State"
+      },
+      "impact": {
+        "$ref": "#/$defs/Impact"
+      }
+    },
+    "required": [
+      "revision",
+      "status",
+      "impact"
+    ]
+  },
+  "Evidence": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "trialId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "testing",
+          "passed",
+          "failed"
+        ]
+      },
+      "evidenceId": {
+        "type": "string",
+        "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "trialId",
+      "status"
+    ],
+    "if": {
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "then": {
+      "required": [
+        "evidenceId",
+        "expiresAt"
+      ]
+    }
+  },
+  "Registration": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "registrationId": {
+        "$ref": "#/$defs/RegistrationId"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Item"
+        }
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Problem"
+        }
+      }
+    },
+    "required": [
+      "registrationId",
+      "items"
+    ]
+  },
+  "Item": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "agent",
+          "skill",
+          "harness",
+          "namespace",
+          "retirement"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "revision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "status": {
+        "$ref": "#/$defs/State"
+      },
+      "actionRequired": {
+        "type": "string",
+        "enum": [
+          "none",
+          "admin",
+          "consumer"
+        ]
+      },
+      "dependencies": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+        }
+      },
+      "suggestion": {
+        "type": "string",
+        "minLength": 1
+      },
+      "error": {
+        "$ref": "#/$defs/Problem"
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      }
+    },
+    "required": [
+      "itemId",
+      "kind",
+      "name",
+      "revision",
+      "status",
+      "actionRequired"
+    ],
+    "dependentRequired": {
+      "bindingId": [
+        "bindingRevision"
+      ],
+      "bindingRevision": [
+        "bindingId"
+      ]
+    }
   }
 }

@@ -43,6 +43,7 @@ func reviewRef(raw any) (string, crObject) {
 type reviewClosure struct {
 	op                   *operation
 	local                map[resourceKey]regItem
+	root                 string
 	active               map[resourceKey]bool
 	seen                 map[resourceKey]reviewResource
 	pins                 []reviewResource
@@ -79,6 +80,9 @@ func (c *reviewClosure) resolve(k resourceKey, ref crObject) error {
 	var pin reviewResource
 	var err error
 	if own && ref["revision"] == nil {
+		if slices.Contains([]string{"changes_requested", "rejected", "retired", "revoked"}, local.status) {
+			return block(local.status)
+		}
 		if local.labelConflict && ref["version"] != nil || !regVersionMatch(regString(ref, "version"), regString(local.declaration, "version")) {
 			return block("version_mismatch")
 		}
@@ -93,6 +97,10 @@ func (c *reviewClosure) resolve(k resourceKey, ref crObject) error {
 		return err
 	}
 	switch pin.Status {
+	case "disabled":
+		if pin.Item == "" || pin.Item != c.root {
+			return block("disabled")
+		}
 	case "enabled":
 	case "pending_review", "reviewing", "testing", "approved", "submitted":
 		if pin.Item == "" {
@@ -132,7 +140,7 @@ func (op *operation) proposedResource(item regItem) (reviewResource, error) {
 	r.ID = "res_" + textSHA256(reviewJSON(op.regArgs()[:2])+":"+item.kind+":"+item.name)
 	var state string
 	err = op.row(`SELECT r.id,coalesce(max(v.revision) FILTER(WHERE v.content_hash=$6),max(v.revision)+1,1),
- coalesce(max(v.status::text) FILTER(WHERE v.content_hash=$6),'')
+ coalesce(max(CASE WHEN v.managed_resource_id IS NOT NULL THEN 'explicit_revision_required' ELSE v.status::text END) FILTER(WHERE v.content_hash=$6),'')
  FROM gateway_registration_resources r LEFT JOIN gateway_registration_resource_revisions v
  ON (v.workspace_id,v.project_id,v.resource_id)=(r.workspace_id,r.project_id,r.id)
  WHERE r.workspace_id=$1 AND r.project_id=$2 AND namespace=$3 AND kind=$4 AND name=$5 GROUP BY r.id`,
@@ -156,7 +164,7 @@ func (op *operation) grantedResource(k resourceKey, ref crObject) (reviewResourc
  JOIN gateway_registration_candidates c ON (c.workspace_id,c.project_id,c.access_client_id,c.id)=(v.workspace_id,v.project_id,v.source_client_id,v.candidate_id)
  LEFT JOIN gateway_registration_resource_labels l ON (l.workspace_id,l.project_id,l.resource_id,l.resource_revision)=(v.workspace_id,v.project_id,v.resource_id,v.revision)
  WHERE r.workspace_id=$1 AND r.project_id=$2 AND g.access_client_id=$3 AND g.can_reference AND r.kind=$4 AND r.namespace||'.'||r.name=$5
- AND ($6::bigint IS NULL OR v.revision=$6) AND (v.managed_resource_id IS NULL OR NOT EXISTS(
+ AND ($6::bigint IS NULL OR v.revision=$6) AND (v.managed_resource_id IS NULL OR $6 IS NOT NULL) AND (v.managed_resource_id IS NULL OR NOT EXISTS(
  SELECT FROM gateway_agent_resource_revocations x WHERE (x.resource_id,x.revision)=(v.managed_resource_id,v.managed_revision)))`, op.regArgs(k.kind, k.name, ref["revision"])...)
 	var pin reviewResource
 	if err != nil {

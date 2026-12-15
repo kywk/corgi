@@ -247,6 +247,11 @@ func (op *operation) openAgentResourceDraft(r storedAgentResource, reviewRequire
 		d.State = d.Review.Decision
 	}
 	d.ReviewRequired = d.ReviewRequired || d.Settings.Package != nil
+	if !d.ReviewRequired && r.ProjectID != "" {
+		if err := op.row("SELECT EXISTS(SELECT FROM gateway_registration_decisions WHERE workspace_id=$1 AND project_id=$2 AND action='derive' AND outcome->>'managedResourceId'=$3)", r.workspaceID, r.ProjectID, r.ResourceID).Scan(&d.ReviewRequired); err != nil {
+			return d, err
+		}
+	}
 	if !d.ReviewRequired {
 		var err error
 		d.ReviewRequired, err = op.rudyResourceExpandsTools(r, d.Settings)

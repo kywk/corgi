@@ -18,6 +18,7 @@ type reviewPlan struct {
 	Requirement          string
 	RequirementRevision  int64
 	Members              []string
+	snapshots            map[string]CompanyAgentSnapshot
 	Resources            []reviewResource
 	Contract, Policy     crObject
 	Missing, Tools, Caps []string
@@ -45,7 +46,7 @@ func (op *operation) reviewPlans(item regItem, items []regItem) ([]reviewPlan, e
 	if err != nil {
 		return nil, err
 	}
-	c := reviewClosure{op: op, local: map[resourceKey]regItem{}, seen: map[resourceKey]reviewResource{}, active: map[resourceKey]bool{}, missing: []string{}, tools: []string{}, caps: []string{}}
+	c := reviewClosure{op: op, root: item.id, local: map[resourceKey]regItem{}, seen: map[resourceKey]reviewResource{}, active: map[resourceKey]bool{}, missing: []string{}, tools: []string{}, caps: []string{}}
 	for _, x := range items {
 		c.local[x.resourceKey] = x
 	}
@@ -75,8 +76,19 @@ func (op *operation) reviewPlans(item regItem, items []regItem) ([]reviewPlan, e
 			p.Revision = r.Revision
 		}
 	}
-	p.Contract = crObject{"skills": skills, "harnesses": harnesses, "capabilities": p.Caps}
+	p.Contract = crObject{"skills": skills, "harnesses": harnesses, "capabilities": p.Caps, "requiredTools": p.Tools}
 	p.Policy = crObject{"policyRevision": project.PolicyVersion, "requiredTools": p.Tools, "governance": governance, "resourceHashes": hashes}
+	if item.kind != "namespace" && item.kind != "retirement" {
+		var active bool
+		if err := op.row(`SELECT EXISTS(SELECT FROM gateway_access_client_projects cp JOIN gateway_access_clients a ON (a.workspace_id,a.id)=(cp.workspace_id,cp.access_client_id)
+ JOIN gateway_workspaces w ON w.id=cp.workspace_id
+ WHERE cp.workspace_id=$1 AND cp.project_id=$2 AND cp.access_client_id=$3 AND a.enabled AND cp.enabled AND w.status='active' AND $4=ANY(cp.actions))`, op.regArgs(regAction(item.kind))...).Scan(&active); err != nil {
+			return nil, err
+		}
+		if !active {
+			p.Missing = append(p.Missing, "permission_denied")
+		}
+	}
 	if item.kind != "agent" {
 		return []reviewPlan{p}, nil
 	}
@@ -107,6 +119,9 @@ func (op *operation) reviewPlans(item regItem, items []regItem) ([]reviewPlan, e
 				return nil, err
 			}
 			q.ID = "draft:" + id
+			if len(q.ID) > 128 {
+				q.ID = "draft:" + textSHA256(id)
+			}
 			q.Missing = append(slices.Clone(c.missing), "publication")
 			if q.rank >= 3 {
 				q.Missing = append(q.Missing, "assignment")
@@ -251,6 +266,7 @@ func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, 
 		return e
 	}
 	grants := crObject{}
+	p.snapshots = map[string]CompanyAgentSnapshot{}
 	for _, id := range p.Members {
 		pin := settings.Agents[id]
 		if pin.Contract == nil {
@@ -285,7 +301,10 @@ func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, 
 			}
 			return err
 		}
+		p.snapshots[id] = cfg.Snapshot
 		p.Policy["snapshot:"+id] = crHash(reviewJSON(cfg.Snapshot))
+		p.Policy["provider:"+id] = cfg.Snapshot.ProviderID
+		p.Policy["model:"+id] = cfg.Snapshot.ModelID
 		for _, tool := range p.Tools {
 			if !slices.Contains(cfg.Snapshot.Tools, tool) {
 				p.Missing = append(p.Missing, "tool:"+id+":"+tool)
@@ -324,6 +343,7 @@ func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, 
 		}
 	}
 	p.Policy["grants"] = grants
+	p.Policy["capability"] = pub.contract.capability()
 	p.Policy["order"] = strings.Join(p.Members, ",")
 	return nil
 }
