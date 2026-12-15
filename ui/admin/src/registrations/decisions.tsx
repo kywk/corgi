@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Field } from '@agent-gateway/ui';
 import { ReadFeedback, useAdminRead } from '../components';
-import { candidatePin, dependencies, selection, states } from './reviews';
-import type { Candidate, Item, Review } from './reviews';
+import { candidatePin, dependencies, selection, states, trialBody } from './reviews';
+import type { Candidate, Item, Review, TrialChoice } from './reviews';
 import type { Trial, Workflow } from './workflow';
 
 export function Reason({ flow, id }: { flow: Workflow; id: string }) {
@@ -14,21 +14,33 @@ function manage(item: Item) {
   return item.kind === 'agent' || item.kind === 'retirement' ? 'binding.manage' : 'resource.manage';
 }
 
-export function readiness(item: Item, items: Item[], enable: boolean, flow: Workflow) {
-  if (item.status !== 'testing' || item.kind === 'namespace') return states[item.status];
-  if ((enable || item.kind === 'retirement') && !flow.can(manage(item))) return '缺少管理權限';
-  const run = flow.runs[item.itemId]?.trial;
-  if (!item.evidenceId || (run && (run.status === 'testing' ||
-    (run.evidenceId === item.evidenceId && Date.parse(run.expiresAt ?? '') <= Date.now())))) return '需重新試跑';
-  for (const id of dependencies(item, items)) {
-    const dep = items.find(i => i.itemId === id);
-    if (dep && dep.status !== 'enabled' && (enable || dep.status !== 'approved')) return '相依阻擋 · ' + dep.name;
+export function readiness(item: Item, items: Item[], enable: boolean, flow: Workflow,
+  batch: Item[] = [], resolved = new Map<string, string>()) {
+  const cached = resolved.get(item.itemId);
+  if (cached !== undefined) return cached;
+  resolved.set(item.itemId, '相依阻擋 · 循環參照');
+  const result = checkReady();
+  resolved.set(item.itemId, result);
+  return result;
+
+  function checkReady(): string {
+    if (item.status !== 'testing' || item.kind === 'namespace') return states[item.status];
+    if ((enable || item.kind === 'retirement') && !flow.can(manage(item))) return '缺少管理權限';
+    const run = flow.runs[item.itemId]?.trial;
+    if (!item.evidenceId || (run && (run.status === 'testing' ||
+      (run.evidenceId === item.evidenceId && Date.parse(run.expiresAt ?? '') <= Date.now())))) return '需重新試跑';
+    for (const id of dependencies(item, items)) {
+      const dep = items.find(i => i.itemId === id);
+      if (!dep || dep.status === 'enabled' || (!enable && dep.status === 'approved')) continue;
+      if (!batch.includes(dep) || readiness(dep, items, enable, flow, batch, resolved))
+        return '相依阻擋 · ' + dep.name;
+    }
+    return '';
   }
-  return '';
 }
 
-type Props = { item: Item; flow: Workflow; review: Review; candidate?: Candidate };
-export function Decisions({ item, flow, review, candidate }: Props) {
+type Props = { item: Item; flow: Workflow; review: Review; candidate?: Candidate; policyRevision?: number };
+export function Decisions({ item, flow, review, candidate, policyRevision }: Props) {
   const [owner, setOwner] = useState('');
   const [clients, setClients] = useState('');
   const [confirmed, confirm] = useState(false);
@@ -49,7 +61,7 @@ export function Decisions({ item, flow, review, candidate }: Props) {
   const activation = readiness(item, review.items, true, flow);
   return <>
     {kind !== 'namespace' && flow.can('registration.test') &&
-      (reviewing || status === 'approved' || status === 'disabled') && <TrialPanel item={item} flow={flow} candidate={candidate} />}
+      (reviewing || status === 'approved' || status === 'disabled') && <TrialPanel item={item} flow={flow} candidate={candidate} policyRevision={policyRevision} />}
     {flow.can('registration.decide') && (start || reviewing || status === 'rejected') && <section className="ag-stack">
       <h3>審核決策</h3>
       <Reason flow={flow} id={itemId} />
@@ -91,14 +103,38 @@ export function Decisions({ item, flow, review, candidate }: Props) {
   </>;
 }
 
-function TrialPanel({ item, flow, candidate }: Omit<Props, 'review'>) {
-  const { request, root, path, runs, remember, refresh } = flow;
+function executeTrial(flow: Workflow, choices: TrialChoice[]) {
+  const body = trialBody(choices);
+  if (!body) return;
+  return flow.send<Trial>(flow.path + '/test', body, trial => {
+    for (const { item, candidate, policyRevision } of choices) {
+      flow.remember(item.itemId, { trial, candidate: candidate.candidateId + ' r' + candidate.candidateRevision, policy: policyRevision });
+    }
+    return { messages: [choices.map(c => c.item.name).join('、') + ' · ' +
+      (trial.status === 'passed' ? '試跑通過' : trial.status === 'testing' ? '試跑中' : '試跑失敗')] };
+  });
+}
+
+export function BatchTrial({ flow }: { flow: Workflow }) {
+  const { planned, plan } = flow;
+  if (!planned.length) return null;
+  const body = trialBody(planned);
+  return <section>
+    <h3>批次試跑（{planned.length}）</h3>
+    {planned.map(({ item, candidate, policyRevision }) =>
+      <p key={item.itemId}>{item.name} r{item.revision} · {candidate.candidateId} r{candidate.candidateRevision} · 政策 v{policyRevision}
+        <Button onClick={() => plan(planned.filter(c => c.item !== item))}>移除 {item.name}</Button></p>)}
+    {!body && <p>政策版號不一致，請移除舊版並重新預覽。</p>}
+    <Button disabled={!body} onClick={() => executeTrial(flow, planned)}>執行批次隔離試跑</Button>
+  </section>;
+}
+
+function TrialPanel({ item, flow, candidate, policyRevision }: Omit<Props, 'review'>) {
+  const { request, path, runs, remember, refresh } = flow;
   const last = runs[item.itemId];
   const run = last?.trial.status === 'testing' || last?.trial.evidenceId === item.evidenceId ? last : undefined;
   const trialId = run?.trial.trialId;
   const polling = run?.trial.status === 'testing';
-  const policy = useAdminRead(useCallback((signal: AbortSignal) =>
-    request<{ policy_version: number }>(root, { signal }), [request, root]), undefined, !!candidate);
   const progress = useAdminRead(useCallback((signal: AbortSignal) =>
     request<Trial>(path + '/trials/' + encodeURIComponent(trialId!), { signal }), [request, path, trialId]), 2500, polling);
   useEffect(() => {
@@ -108,7 +144,8 @@ function TrialPanel({ item, flow, candidate }: Omit<Props, 'review'>) {
       refresh();
     }
   }, [run, trialId, progress.data, item.itemId, remember, refresh]);
-  const version = policy.data?.policy_version;
+  const choice = candidate && policyRevision !== undefined ? { item, candidate, policyRevision } : undefined;
+  const disabled = !choice || !trialBody([choice]) || polling;
   return <section>
     <h3>隔離試跑</h3>
     <p>使用替身工具檢查組合。Gateway 未提供個別案例、輸入、期望與實際輸出。</p>
@@ -116,14 +153,15 @@ function TrialPanel({ item, flow, candidate }: Omit<Props, 'review'>) {
       <p>{polling ? '試跑中' : run.trial.status === 'failed' ? '試跑失敗，請檢查配置後重跑或要求修改。' :
         '通過 · 有效至 ' + new Date(run.trial.expiresAt!).toLocaleString('zh-TW')}</p></div>}
     {progress.failure != null && <ReadFeedback resource={progress} label="試跑結果" />}
-    {candidate ? <ReadFeedback resource={policy} label="專案政策版本" /> : <p>請先預覽並選取候選。</p>}
-    {version && <p>目前政策 v{version}</p>}
-    <Button variant="primary" disabled={!version || !candidate || !!candidate.missing.length || polling}
-      onClick={() => candidate && version && flow.send<Trial>(path + '/test',
-        { policyRevision: version, items: [{ ...selection(item), ...candidatePin(candidate) }] }, trial => {
-          remember(item.itemId, { trial, candidate: candidate.candidateId + ' r' + candidate.candidateRevision, policy: version });
-          return { messages: [item.name + ' · ' + (trial.status === 'passed' ? '試跑通過' : trial.status === 'testing' ? '試跑中' : '試跑失敗')] };
-        })}>執行隔離試跑</Button>
+    {!candidate ? <p>請先預覽並選取候選。</p> :
+      !Number.isSafeInteger(policyRevision) || !policyRevision || policyRevision < 1 ?
+        <p>預覽未回傳有效政策版號，請重新載入。</p> : <p>預覽政策 v{policyRevision}</p>}
+    <div className="review-actions">
+      <Button disabled={disabled} onClick={() => choice && flow.plan([
+        ...flow.planned.filter(c => c.item.itemId !== item.itemId), choice,
+      ])}>加入批次試跑</Button>
+      <Button variant="primary" disabled={disabled} onClick={() => choice && executeTrial(flow, [choice])}>執行隔離試跑</Button>
+    </div>
   </section>;
 }
 
@@ -131,8 +169,10 @@ export function Batch({ review, flow }: { review: Review; flow: Workflow }) {
   const [enable, setEnable] = useState(false);
   const { checked, check } = flow;
   const selected = review.items.filter(i => checked.includes(i.itemId));
-  const eligible = selected.filter(i => !readiness(i, review.items, enable, flow));
-  const count = selected.filter(i => readiness(i, review.items, enable, flow).startsWith('相依')).length;
+  const resolved = new Map<string, string>();
+  const reasonFor = (i: Item) => readiness(i, review.items, enable, flow, selected, resolved);
+  const eligible = selected.filter(i => !reasonFor(i));
+  const count = selected.filter(i => reasonFor(i).startsWith('相依')).length;
   const reason = flow.notes.batch?.trim();
   return <details>
     <summary>批次決策（已選 {selected.length}）</summary>
@@ -141,7 +181,7 @@ export function Batch({ review, flow }: { review: Review; flow: Workflow }) {
     {review.items.filter(i => i.kind !== 'namespace' && i.kind !== 'retirement').map(i =>
       <label className="admin-check" key={i.itemId}><input type="checkbox" checked={checked.includes(i.itemId)}
         onChange={e => check(e.target.checked ? [...checked, i.itemId] : checked.filter(id => id !== i.itemId))} />
-        {i.name} r{i.revision} · {readiness(i, review.items, enable, flow) || i.evidenceId}</label>)}
+        {i.name} r{i.revision} · {reasonFor(i) || i.evidenceId}</label>)}
     <p>可執行 {eligible.length} · 跳過 {selected.length - eligible.length}（相依阻擋 {count}）。逐項重驗證據及覆核資格。</p>
     <Reason flow={flow} id="batch" />
     <Button disabled={!reason || !eligible.length} onClick={() => flow.decide(eligible.map(i => ({

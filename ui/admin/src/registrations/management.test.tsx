@@ -8,7 +8,7 @@ import type { Workflow } from './workflow';
 const agent: Item = { itemId: 'item_a', name: 'reader', kind: 'agent', revision: 9, status: 'enabled',
   bindingId: 'binding_reader', bindingRevision: 2 };
 const skill: Item = { itemId: 'item_s', name: 'demo.read', kind: 'skill', revision: 4, status: 'disabled', suggestion: 'res_read' };
-const preview: Preview = { candidates: [{ itemId: 'item_s', candidateId: 'res_read', candidateRevision: 3, missing: [], permissions: [] }],
+const preview: Preview = { policyRevision: 6, candidates: [{ itemId: 'item_s', candidateId: 'res_read', candidateRevision: 3, missing: [], permissions: [] }],
   impact: { bindings: [] } };
 const flow = { can: () => true, scope: { workspace_id: 'demo', project_id: 'test' }, entries: [], notes: {}, runs: {} } as unknown as Workflow;
 

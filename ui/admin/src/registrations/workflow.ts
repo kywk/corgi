@@ -3,7 +3,7 @@ import { AdminError, describeAdminError, json } from '../api';
 import type { AdminRequest, AdminSession } from '../api';
 import { workbenchAction } from '../workbench/workbench-auth';
 import { reviewPath, states } from './reviews';
-import type { Impact, Item, Scope } from './reviews';
+import type { Impact, Item, Scope, TrialChoice } from './reviews';
 
 export type Trial = { trialId: string; status: string; expiresAt?: string; evidenceId?: string };
 export type Run = { trial: Trial; candidate: string; policy: number };
@@ -27,6 +27,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   const can = (action: string) => session.actor.kind === 'human' && workbenchAction(session, action, scope);
   const [entries, record] = useState<(Result & { actor: string; operationId: string; at: string })[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [planned, plan] = useState<TrialChoice[]>([]);
   const [checked, check] = useState<string[]>([]);
   const [messages, report] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -37,6 +38,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   const retry = useRef<{ key: string; operationId: string } | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   function refresh() {
+    plan([]);
     check([]);
     reset(n => n + 1);
     reload();
@@ -58,6 +60,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
       record(previous => [{ ...result, operationId, actor: session.actor.id, at: new Date().toLocaleString('zh-TW') }, ...previous]);
       report(result.conflict ? [conflictText, ...result.messages] : result.messages);
       if (note && !result.failed?.length) setNotes(prev => ({ ...prev, [note]: '' }));
+      plan([]);
       check(result.conflict ? [] : result.failed ?? []);
       reset(n => n + 1);
       reload();
@@ -80,5 +83,5 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   }
   return { request, scope, path, root, can, send, decide, busy: busy || loading, refresh, epoch, messages, entries,
     notes, edit: (key: string, text: string) => setNotes(prev => ({ ...prev, [key]: text })),
-    checked, check, runs, remember: (key: string, run: Run) => setRuns(prev => ({ ...prev, [key]: run })) };
+    planned, plan, checked, check, runs, remember: (key: string, run: Run) => setRuns(prev => ({ ...prev, [key]: run })) };
 }

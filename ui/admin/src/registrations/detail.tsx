@@ -4,7 +4,7 @@ import { AdminError } from '../api';
 import type { AdminRequest } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
 import { allowedActions, History, ImpactSummary, Management } from './management';
-import { Batch, Decisions } from './decisions';
+import { Batch, BatchTrial, Decisions } from './decisions';
 import type { Workflow } from './workflow';
 import type { Candidate, Preview } from './reviews';
 import { dependencies, selection, blockers, kinds, needsMe, reference, states } from './reviews';
@@ -45,6 +45,7 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
     {flow && <History flow={flow} review={review} />}
     <div className="review-columns">
       <Panel title="需求與相依資源">
+        {flow?.can('registration.test') && <fieldset disabled={flow.busy}><BatchTrial flow={flow} /></fieldset>}
         {flow?.can('registration.decide') && <fieldset disabled={flow.busy}><Batch flow={flow} review={review} /></fieldset>}
         <div className="review-index">{items.map(item => <Button key={item.itemId}
           aria-pressed={selected === item} onClick={() => open(item)}>
@@ -136,7 +137,7 @@ function Controls({ request, path, item, onAccessLost, flow, review }: {
     {flow && impact && <details><summary>影響範圍</summary><ImpactSummary flow={flow} impact={impact} /></details>}
     {flow && <Management flow={flow} preview={read.data} item={item} client={review.accessClient} />}
     </>)}
-    {flow && status !== 409 && <Decisions key={JSON.stringify(candidate)} item={item} flow={flow} review={review} candidate={candidate} />}
+    {flow && status !== 409 && <Decisions key={JSON.stringify(candidate)} item={item} flow={flow} review={review} candidate={candidate} policyRevision={read.data?.policyRevision} />}
   </div>;
 }
 

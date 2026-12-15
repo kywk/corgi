@@ -119,8 +119,22 @@ export function selection(item: Item) {
 
 export type Candidate = { itemId: string; candidateId: string; candidateRevision: number; missing: string[]; permissions: string[] };
 export type Impact = { bindings: Pin[]; projects?: string[]; tasks?: string[]; clients?: string[]; targets?: string[] };
-export type Preview = { candidates: Candidate[]; impact: Impact };
+export type Preview = { policyRevision: number; candidates: Candidate[]; impact: Impact };
 
 export function candidatePin(c: Candidate) {
   return { candidateId: c.candidateId, candidateRevision: c.candidateRevision };
+}
+
+export type TrialChoice = { item: Item; candidate: Candidate; policyRevision: number };
+
+export function trialBody(choices: TrialChoice[]) {
+  const version = choices[0]?.policyRevision;
+  if (!Number.isSafeInteger(version) || version < 1 ||
+    new Set(choices.map(c => c.item.itemId)).size !== choices.length ||
+    choices.some(c => c.policyRevision !== version || c.item.itemId !== c.candidate.itemId ||
+      c.candidate.missing.length || !['reviewing', 'testing', 'approved', 'disabled'].includes(c.item.status))) return;
+  return {
+    policyRevision: version,
+    items: choices.map(c => ({ ...selection(c.item), ...candidatePin(c.candidate) })),
+  };
 }

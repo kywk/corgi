@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Batch, Decisions, readiness } from './decisions';
-import { dependencies, selection } from './reviews';
+import { dependencies, selection, trialBody } from './reviews';
 import type { Item, Review } from './reviews';
 import { outcomes } from './workflow';
 import type { Workflow } from './workflow';
@@ -41,4 +41,31 @@ test('批次跳過無證據項目，首審不誤報啟用，部分失敗只保�
   assert.deepEqual(result.failed, ['item_s']);
   assert.match(result.messages[0], /另一位/);
   assert.equal(result.conflict, false);
+});
+
+test('試跑只使用預覽頂層政策版，缺版、非正整數、混版或缺件均不得送出', () => {
+  const candidate = { itemId: agent.itemId, candidateId: 'group:team', candidateRevision: 5, missing: [], permissions: [] };
+  const choice = { item: agent, candidate, policyRevision: 12 };
+  const next = { item: skill, candidate: { ...candidate, itemId: skill.itemId, candidateId: 'res_read' }, policyRevision: 12 };
+  assert.deepEqual(trialBody([choice, next]), { policyRevision: 12, items: [
+    { itemId: agent.itemId, expectedRevision: 7, candidateId: 'group:team', candidateRevision: 5 },
+    { itemId: skill.itemId, expectedRevision: 4, candidateId: 'res_read', candidateRevision: 5 },
+  ] });
+  for (const policyRevision of [0, -1, 1.2, NaN]) assert.equal(trialBody([{ ...choice, policyRevision }]), undefined);
+  assert.equal(trialBody([choice, { ...next, policyRevision: 13 }]), undefined);
+  assert.equal(trialBody([{ ...choice, candidate: { ...candidate, missing: ['grant'] } }]), undefined);
+  const render = (policyRevision?: number) => renderToStaticMarkup(<Decisions flow={flow} review={review}
+    item={agent} candidate={candidate} policyRevision={policyRevision} />);
+  assert.match(render(), /預覽未回傳有效政策版號/);
+  assert.match(render(12), /預覽政策 v12/);
+});
+
+test('批次僅可納入已勾選且有證據的上游，同批可依相依順序啟用', () => {
+  const resource: Item = { ...skill, status: 'testing', evidenceId: 'ev_skill' };
+  const items = [agent, resource, { ...ns, status: 'enabled' as const }];
+  assert.match(readiness(agent, items, true, flow, [agent]), /相依阻擋/);
+  assert.equal(readiness(agent, items, true, flow, [agent, resource]), '');
+  const expired = { ...flow, runs: { item_s: { candidate: 'res_read', policy: 1,
+    trial: { trialId: 'trial_1', status: 'passed', expiresAt: '2000-01-01T00:00:00Z', evidenceId: 'ev_skill' } } } };
+  assert.match(readiness(agent, items, true, expired, [agent, resource]), /相依阻擋/);
 });
