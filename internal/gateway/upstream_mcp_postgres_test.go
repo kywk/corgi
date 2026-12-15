@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func TestPostgresAT17MCPBinding(t *testing.T) {
@@ -13,7 +15,9 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	snapshot.Tools = []string{tool}
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, node)
 	f.config.LeaseTTL = 30 * time.Second
-	f = pw06Start(f, consumerFixturePublication{scope: {snapshot}})
+	admin := releaseTestAdmin(map[string][]RoleAssignment{policyTestAuthor: superadmin, policyTestReviewer: superadmin})
+	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
+	f = f.withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, fixtureQA, fixtureSibling)
@@ -21,9 +25,13 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID})
 	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, db, scope, testAgent)
+	publishResourceTestAgents(t, f, scope, 0, testAgent)
 	token := f.node(node, "managed", "alpha")
-	key := f.key("alpha", fixtureQA).Token
-	taskID := f.seedTask(key, snapshot, "at17")
+	issued := f.key("alpha", fixtureQA)
+	approvedBinding(t, f.app, testdb.BindingTarget{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID,
+		LineageID: issued.Key.LineageID, Alias: testAgent, RequiredTools: []string{tool}})
+	key := issued.Token
+	taskID := f.invoke(key, invocationMessage{Alias: testAgent, MessageID: "at17", Action: "send", Input: []byte(`{"text":"synthetic-task"}`)}, nil)
 	a := f.claimLoaded(node, token, "at17")
 	grant := unpack[ToolGrant](t, f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/tool-grants", token, "", map[string]any{
 		"lease_version": a.LeaseVersion, "call_id": "read", "tool_id": tool, "arguments": map[string]any{},

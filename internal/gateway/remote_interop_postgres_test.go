@@ -18,6 +18,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 // AUTH_REQUIRED can only be continued by a delegated principal.
@@ -152,6 +153,7 @@ func TestPostgresRemoteInteropAT15(t *testing.T) {
 		fmt.Fprint(w, call.response)
 	})
 	publishRemoteInterop(t, f, up)
+	approvedBinding(t, g, testdb.BindingTarget{WorkspaceID: "team", ProjectID: fixtureWork, ConsumerID: "app", Alias: "work"})
 	ctx := a2aclient.AttachServiceParams(t.Context(), a2aclient.ServiceParams{"Authorization": {"Bearer " + token}})
 	endpoint := a2a.NewAgentInterface(f.base+"/v1/projects/"+fixtureWork+"/agents/work/http", a2a.TransportProtocolHTTPJSON)
 	client, err := a2aclient.NewFromEndpoints(ctx, []*a2a.AgentInterface{endpoint}, a2aclient.WithRESTTransport(http.DefaultClient))
