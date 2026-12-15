@@ -11,6 +11,8 @@ import static com.whippet.corgi.sdk.Availability.State.*;
 
 /** Owns one immutable credential. State transitions use this monitor, never held over HTTP or callbacks. */
 public final class CorgiClient implements AutoCloseable {
+    final RegistrationProtocol protocol = new RegistrationProtocol(this);
+    final int attempts;
     final String endpoint;
     final StaticTokenProvider token;
     final HttpTransport transport;
@@ -23,7 +25,7 @@ public final class CorgiClient implements AutoCloseable {
     private final Set<Subscription> listeners = new LinkedHashSet<>();
     private final Map<String, ProjectClient> refs = new HashMap<>();
     private final Projects projects = new Projects();
-    private String workspace;
+    private String workspace, accessClient;
     private Instant expiresAt;
     private boolean invalid;
     private volatile boolean closed;
@@ -36,7 +38,8 @@ public final class CorgiClient implements AutoCloseable {
         };
     }
 
-    CorgiClient(Corgi.Options options) {
+    CorgiClient(Corgi.Options options, boolean start) {
+        attempts = options.attempts;
         URI uri = UrlGuard.parseAndValidate(options.endpoint, options.insecure);
         if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getPort() > 65535)
             throw new IllegalArgumentException("Invalid endpoint");
@@ -53,8 +56,8 @@ public final class CorgiClient implements AutoCloseable {
         initial = options.initial;
         maximum = options.maximum;
         scheduler.setRemoveOnCancelPolicy(true);
-        synchronized (this) {
-            new LinkedHashSet<>(options.projects).forEach(projects::open);
+        if (start) synchronized (this) {
+            options.projects.forEach(projects::open);
         }
     }
 
@@ -64,10 +67,14 @@ public final class CorgiClient implements AutoCloseable {
         private Projects() {}
 
         public ProjectClient open(String ref) {
-            Corgi.validateRef(ref);
+            return open(new Corgi.Project(ref));
+        }
+
+        private ProjectClient open(Corgi.Project spec) {
+            String ref = spec.ref();
             synchronized (CorgiClient.this) {
                 checkKey();
-                ProjectClient p = refs.computeIfAbsent(ref, key -> new ProjectClient(CorgiClient.this, key));
+                ProjectClient p = refs.computeIfAbsent(ref, key -> new ProjectClient(CorgiClient.this, spec));
                 scheduler.setCorePoolSize(distinct().size());
                 if (p.state == INITIALIZING || p.state == UNAUTHORIZED) p.start();
                 return p;
@@ -113,15 +120,33 @@ public final class CorgiClient implements AutoCloseable {
         }
     }
 
-    // The first successful handshake pins the workspace. Never redirect an existing slug binding.
-    boolean bind(ProjectClient p, String ws, Instant expires, ProjectInfo info) {
-        if (ws == null || ws.isBlank() || (workspace != null && !workspace.equals(ws)))
-            throw new IllegalArgumentException("Unexpected workspace");
+    synchronized void pin(PlanResult.Handshake plan) {
+        String ws = plan.workspace().id();
+        if (workspace != null && !workspace.equals(ws))
+            throw new CorgiApiException(403, "project_inaccessible", "Unexpected workspace", null, false, null);
+        if (accessClient != null && !accessClient.equals(plan.project().accessClient()))
+            throw new CorgiApiException(403, "access_client_mismatch", "Unexpected client", null, false, null);
         workspace = ws;
+        accessClient = plan.project().accessClient();
+        Instant expires = plan.apiKey().expiresAt();
         if (expires != null && (expiresAt == null || expires.isBefore(expiresAt))) expiresAt = expires;
+        checkControlKey();
+    }
+
+    synchronized void checkControlKey() {
         expireKey();
-        if (invalid) return false;
+        if (closed || invalid) throw new CorgiApiException(401, "key_expired", "Expired key", null, false, null);
+    }
+
+    boolean bind(ProjectClient p, PlanResult.Handshake plan) {
+        pin(plan);
+        var info = plan.project();
         ProjectClient existing = refs.get(info.id());
+        if (existing != null && existing != p && !p.canMerge(existing)) {
+            existing.stop(UNAUTHORIZED, "version_conflict");
+            p.stop(UNAUTHORIZED, "version_conflict");
+            return false;
+        }
         if (existing != null && existing != p && existing.id != null) {
             p.mergeInto(existing);
             refs.replaceAll((key, value) -> value == p ? existing : value);

@@ -1,6 +1,6 @@
 # Corgi Java SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已提供離線 Manifest 驗證。現行連線仍使用原握手與心跳，尚未切換固定配給版本。
+已接上 [Manifest 1.0 與註冊協定](../../docs/requirements/consumer-registration/interfaces.md)。需要支援物件陣列握手的 Gateway。CR2 可比對、申請及查看進度。固定配給版送件尚未接上，Corgi 模式會在本機阻擋新任務、續行與串流，獨立 A2A 直連仍可使用。
 
 Java 17 以上，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。使用 JDK HttpClient 和 Jackson。Corgi 多專案模式、標準 A2A 1.0 直連、管理面各有獨立入口。
 
@@ -33,55 +33,73 @@ var registration = local.registration(Set.of(local.resources().get(0))); // 假�
 - 驗證失敗拋出 `ManifestException`（CorgiApiException，ConfigurationError、invalid_manifest，不重試）。身分、Project ID 與 Slug 一致性、版本解析、配給與授權留給 Gateway 判定。
 - 執行 `mvn -f sdks/java/pom.xml -Dtest=ConsumerRegistrationTest,ManifestTest test` 驗證共用向量與檔案邊界。
 
-## 用 Workspace API Key 連線
+## 用 Workspace API Key 比對與申請
 
-宿主服務啟動時建立一個長期使用的 Client，結束服務時關閉。以下範例在可拋出 `InterruptedException` 的方法內執行。
+以下範例在可拋出 `InterruptedException` 的方法內執行。先依環境調整 Manifest 的 Project，將端點和 Key 從外部注入。
 
 ```java
 import com.whippet.corgi.sdk.*;
-import java.time.Duration;
+import java.nio.file.Path;
 import java.util.List;
 
-var options = new Corgi.Options("https://gateway.example.invalid",
-        System.getenv("CORGI_API_KEY"), List.of("hr-service", "finance"));
-try (CorgiClient client = Corgi.connect(options);
-     var subscription = client.subscribe(change ->
-             System.out.println(change.type() + " " + change.projectId() + " " + change.after().state()))) {
-    ProjectClient hr = client.project("hr-service");
-    AgentClient hiring = hr.agent("recruitment");
-    if (hiring.waitUntilReady(Duration.ofSeconds(3))) {
-        try {
-            SendMessageResponse result = hiring.send("請摘要職缺");
-        } catch (ProjectUnavailableException | AgentUnavailableException local) {
-            // 快照可能在等待完成後失效。這次嘗試在本機擋下。
-        } catch (CorgiApiException remote) {
-            // 依 getStatusCode()、getCode() 處理 Gateway 拒絕或傳輸失敗。
-        }
-    }
-    ProjectClient extra = client.projects().open("operations");
+String endpoint = System.getenv("CORGI_ENDPOINT");
+String key = System.getenv("CORGI_API_KEY");
+var input = new ManifestInput.File(Path.of("corgi.yaml"));
+var options = new Corgi.Options(endpoint, key, input);
+PlanResult plan = Corgi.plan(options);
+for (var handshake : plan.projects()) {
+    var project = handshake.project();
+    for (var agent : project.agents())
+        System.out.println(agent.name() + " " + agent.reason());
+}
+
+// 確認要申請後才執行
+RegistrationResult result = Corgi.register(options);
+for (var application : result.registrations()) {
+    System.out.println(application.registrationId());
+    for (var item : application.items())
+        System.out.println(item.name() + " " + item.status() + " " + item.actionRequired());
 }
 ```
 
-- `connect` 驗證端點、非空 Key、至少一個合法 Slug 或 `prj_<UUID>`，立即回傳。預設要求 HTTPS，僅在本機測試時設定 `allowInsecureHttp(true)`。每個專案各送一次單項 `POST /v1/handshake`，成功後以正式 ID 讀取 `GET /v1/projects/{id}/availability`。HTTP 200 中的項目錯誤仍代表拒絕。
-- `project(ref)` 只查本機。ID 和 Slug 解析到同一專案時共用狀態。只有一個專案時可用 `client.project()` 或 `client.agent(alias)`。多專案須明選，沒有自動改送。Agent 和 Group 都用 `project.agent(alias)`。
-- `client.projects().list(cursor)` 分頁查詢有權存取的專案，不自動加入。握手通過後，`project.info()` 取得摘要，`project.listAgents()` 和 `project.listAgents(page.getNextCursor())` 列出可探索目標。沒有 discover 但有 invoke 時，背景以 `?alias=` 個別確認已知目標，不用空清單推斷停用。
-- `status()`、`isAvailable()` 不發 HTTP。`waitUntilReady(Duration)` 逾時或終止回傳 false，只結束這次等待。專案 AVAILABLE 仍須另查目標。狀態的 enabled 是自身開關，available() 是當下可用性。Group 的合格成員判斷由 Gateway 提供。
-- `subscribe` 收到 `project.statusChanged`、`agent.statusChanged`，先專案再別名。事件提供 projectId、alias、before、after、reason、revision、observedAt。取消時呼叫訂閱的 `close()`。Client 關閉會停止檢查、釋放等待者並捨棄排隊中的通知。
-- 單一專案失權後可用 `projects().open(ref)` 重驗。共用 Key 過期或收到 401 時，關閉 Client 並用新憑證重新連線。Corgi 模式禁止用 RequestOptions 覆寫身分。請勿記錄 Key、原始回應或訊息內容。
+- `plan` 僅執行單項 `POST /v1/handshake`，每個 Project 一次，沒有背景排程。握手要求 `agent_bindings`，選用 `incremental_sync`。結果依輸入排列，保留 workspace、apiKey、協商能力、正式 ID、可空的 slug、accessClient、permissions、逐項狀態、missing 與 errors。未回傳的宣告保留為 unassigned。
+- `register` 要求每個 Project 都有非空宣告且允許申請。它會先重新比對，再以正式 ID 呼叫 `POST /v1/projects/{id}/registrations`。每次都附原 Project、完整需求與資源索引，只有 missing 中種類、名稱、摘要都吻合的項目才附正文和行為。201 新建及 200 沿用都回傳申請結果。請一併檢查 `items()` 和 `errors()`，待審或遭拒的項目不可執行。
+- `Options` 建立時會驗證並保存 Manifest。檔案異動後請重新建立設定。請勿記錄正文、完整封包或憑證。
 
-### 排程與重試
+## 背景連線與來源
 
-| Options 設定 | 預設值 | 行為 |
-| --- | --- | --- |
-| interval | 30 秒 | 每專案獨立更新，`project.refresh()` 可要求背景檢查 |
-| timeout | 5 秒 | 每次握手或快照的完整請求期限 |
-| ttl | 90 秒 | 以單調時鐘計算，過期阻擋新工作，更新成功才恢復 |
-| backoff(start, cap) | 5 秒、60 秒 | 暫時失敗依 5、10、20、40、60 秒退避，採用較長的 Retry-After |
-| retryPolicy | 最多 4 次嘗試 | 僅一般 GET 和具固定 messageId 的送件，初次後至多重試 3 次 |
+```java
+var declared = new Corgi.Project(input, Corgi.Source.MANIFEST, Corgi.Registration.VERIFY_ONLY);
+var multi = new Corgi.Options(endpoint, key, declared, new Corgi.Project("operations"));
+try (CorgiClient client = Corgi.connect(multi);
+     var events = client.subscribe(change ->
+             System.out.println(change.projectId() + " " + change.after().state()))) {
+    var project = client.project(declared.ref());
+    // 宿主服務持有 client 直到關閉。以下本機查詢可能早於首次握手完成。
+    project.plan().ifPresent(h -> System.out.println(h.project().accessClient()));
+    project.registration().ifPresent(r -> System.out.println(r.registrationId()));
+    project.lastError().ifPresent(e -> System.out.println(e.getCode()));
+    var status = project.agent("invoice-reader").status();
+}
+```
 
-時間參數使用正值 `Duration`。背景檢查不疊加傳輸重試。429、502、503、504 或暫時網路失敗才重試安全操作，固定正式 ID 與 messageId。400、401、403、404、409、預算拒絕、串流與管理寫入不自動重送。恢復檢查不會補送遭拒業務。
+| 設定 | 行為 |
+| --- | --- |
+| `new Corgi.Options(endpoint, key, List.of("operations"))` | 預設 DISCOVER，需 discover，僅取得獲授權的配給 |
+| `new Corgi.Options(endpoint, key, input)` | 預設 MANIFEST、AUTO，無 discover 只比對宣告，禁止列舉或別名探查 |
+| `new Corgi.Project(input, Corgi.Source.HYBRID, Corgi.Registration.AUTO)` | 需 discover，合併宣告與探索結果，同名異版報 version_conflict |
+| `Corgi.Registration.VERIFY_ONLY` | 僅比對，不自動申請，明確 register 在網路請求前拋出 ConfigurationError |
 
-`sendMessage(SendMessageRequest.ofData(...))`、`sendAndWait`、`streamMessage`、`resumeInput` 受兩層狀態限制。暫停時原任務仍可依權限使用 `getTask`、`listTasks`、`subscribeTask`、`cancelTask` 和 `downloadArtifact`。名片須指向同一專案和別名的 HTTP 介面。串流使用 try-with-resources 關閉。
+`connect` 完成本機驗證即回傳，各專案獨立背景握手。AUTO 依缺件或可申請的未配給需求補送，已受理後不在每次更新重送。以 `project.plan()` 查看最近比對，以 `project.registration()` 查看自動申請回覆。空專案可連線成功。Project 可用、已核准、別名存在都不代表 SDK 能送件。CR2 的 Agent `isAvailable()` 一律為 false，`waitUntilReady` 不會把待審需求當成成功。
+
+單專案可省略選取，多專案用 `client.project(ref)`。相同探索專案的 ID 和 Slug 共用狀態。可用 `client.projects().open(ref)` 加入探索專案或重驗遭拒的專案。401 或 Key 過期會清除全部專案快照，需換 Key 重新連線。預設要求 HTTPS，僅測試時使用 `allowInsecureHttp(true)`。
+
+### 重試、取消與錯誤
+
+- `timeout` 預設每次請求 5 秒。握手和申請各最多嘗試 3 次，`maxAttempts(1)` 關閉重試。暫時傳輸錯誤及可重試的 429、502–504 使用相同身分與內容，退避預設 5、10 秒，與 Retry-After 及錯誤內的 retryAfter 秒數取最大值。可用 `backoff(start, cap)` 調整。一般讀取另用 `retryPolicy`。
+- `CorgiApiException` 提供 `getCategory()`、`getCode()`、`getMessage()`、`getReasons()`、`getActionRequired()`、`getTraceId()`、`isRetryable()`、`getRetryAfter()`（Duration）。可用 `getProblem()` 讀取原始結構化問題。
+- 中斷 plan、register 或等待的執行緒會拋出 InterruptedException。取消等待不會關閉 Client。關閉 Client 會取消背景請求、重試與訂閱，已建立的申請仍由 Gateway 保存。
+- CR2 暫以握手更新狀態，`interval` 預設 30 秒、`ttl` 預設 90 秒，`project.refresh()` 可要求更新。新版 availability 心跳、完整等待與換版見 [CR4 計畫](../../docs/requirements/consumer-registration/plan.md)。
 
 ## 獨立標準 A2A 1.0
 
@@ -144,7 +162,7 @@ var shared = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "ow
         List.of(grant), saved.revision(), null, null, null, saved.accessClient());
 ```
 
-`ProjectGrant.actions` 與 OAuth 動作清單可包含 `requestAgent`、`registerSkill`、`registerHarness`。依需求分別授予申請 Agent、註冊 Skill 或註冊 Harness 權限。現行連線可接受握手回傳的`projects[].accessClient` 與新增動作，仍依原有 discover、invoke 權限執行。
+`ProjectGrant.actions` 與 OAuth 動作清單可包含 `requestAgent`、`registerSkill`、`registerHarness`。依需求分別授予申請 Agent、註冊 Skill 或註冊 Harness 權限。握手依 `projects[].accessClient` 核對身分，並檢查各專案的動作交集。
 
 管理路徑以 `/v1/admin/workspaces/{workspace}` 為前綴。使用具名後臺身分，與消費端 Key 分離。
 
@@ -156,6 +174,6 @@ var shared = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "ow
 
 ## 驗證
 
-從儲存庫根目錄執行 `mvn -f sdks/java/pom.xml test`。JUnit 使用 loopback HTTP 伺服器和 [B0 樣本](../../integration/testdata/availability/cases.json) 驗證 AT-31、32、33、35，以及管理契約與標準 A2A。實際 Gateway 授權與跨語言整合另由 B4 驗收。
+從儲存庫根目錄執行 `mvn -f sdks/java/pom.xml test`。JUnit 使用 loopback HTTP 伺服器和 [B0 樣本](../../integration/testdata/availability/cases.json) 驗證物件握手、逐項申請、重試取消、管理契約與標準 A2A。實際 Gateway 授權與跨語言去重另行驗收。
 
 Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。

@@ -93,7 +93,8 @@ public final class HttpTransport {
         var pending = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
             var response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-            if (response.statusCode() == 200) return response;
+            if (response.statusCode() == 200 ||
+                    (response.statusCode() == 201 && uri.getPath().endsWith("/registrations"))) return response;
             throw CorgiApiException.fromHttpResponse(response.statusCode(),
                     new String(response.body(), StandardCharsets.UTF_8), parseRetryAfter(response), objectMapper);
         } catch (InterruptedException e) {

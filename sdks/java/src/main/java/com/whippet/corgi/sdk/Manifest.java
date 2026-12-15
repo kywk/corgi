@@ -43,6 +43,13 @@ public final class Manifest {
         manifestHash = CrJson.hash(index);
     }
 
+    boolean empty() { return definitions.isEmpty() && index.get("agents").isEmpty(); }
+
+    String ref() {
+        var project = index.get("project");
+        return project.isObject() ? project.get("id").textValue() : project.textValue();
+    }
+
     public String normalization() { return "cr-json-1"; }
     public String manifestHash() { return manifestHash; }
     public String canonical() { return CrJson.canonical(index); }
