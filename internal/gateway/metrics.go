@@ -162,13 +162,18 @@ func (g *Gateway) EnableOTLP(endpoint string) (func(), error) {
 
 func metricRoute(path, pattern string, status int) string {
 	// Protocol SDKs can replace Pattern with their own nested resource paths.
+	if tail, ok := strings.CutPrefix(path, "/v1/projects/"); ok {
+		_, rest, _ := strings.Cut(tail, "/")
+		switch {
+		case strings.HasPrefix(rest, "agents/"):
+			return "/v1/projects/{project}/agents/{alias}/"
+		case rest == "mcp":
+			return "/v1/projects/{project}/mcp"
+		case rest == "agents":
+			return "/v1/projects/{project}/agents"
+		}
+	}
 	switch {
-	case strings.HasPrefix(path, "/agents/"):
-		return "/agents/{alias}/"
-	case path == "/mcp":
-		return "/mcp"
-	case path == "/v1/agents":
-		return "/v1/agents"
 	case pattern == "" || pattern == "/" || status/100 == 3:
 		return "other"
 	default:

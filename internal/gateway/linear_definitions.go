@@ -18,8 +18,8 @@ func (g *Gateway) linearRoutes() {
 	g.isolatedEvaluationRoute("POST "+d+"/trial", workbenchEvaluate, "linear.trial", linearDefinitions)
 	g.route("POST "+d+"/approve", workbenchWorkflowApprove, "linear.approve", linearDefinitions)
 	g.route("POST "+d+"/publish", workbenchPublish, "linear.publish", linearDefinitions)
-	const r = "/v1/linear-runs/{run_id}"
-	g.route("POST /v1/linear-runs", gateConsumer, "linear.start", linearHost)
+	const r = "/v1/projects/{project}/linear-runs/{run_id}"
+	g.route("POST /v1/projects/{project}/linear-runs", gateConsumer, "linear.start", linearHost)
 	g.route("GET "+r, gateConsumer, "", linearHost)
 	g.route("POST "+r+"/dispatch", gateConsumer, "linear.dispatch", linearHost)
 	g.route("POST "+r+"/reports", gateConsumer, "linear.report", linearHost)

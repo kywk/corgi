@@ -14,12 +14,12 @@ import (
 var errWorkflowExpired = &apiError{http.StatusConflict, "workflow_expired", "Workflow deadline has passed"}
 
 func (g *Gateway) workflowRoutes() {
-	g.route("POST /v1/workflow-runs", gateConsumer, "workflow.start", startWorkflowRun)
-	g.route("GET /v1/workflow-runs/{run_id}", gateConsumer, "", getWorkflowRun)
-	g.route("POST /v1/workflow-runs/{run_id}/steps/{step}/dispatch", gateConsumer, "workflow.dispatch", dispatchWorkflowStep)
-	g.route("POST /v1/workflow-runs/{run_id}/cancel", gateConsumer, "workflow.cancel", cancelWorkflowRun)
-	g.route("POST /v1/workflow-runs/{run_id}/steps/1/resume", gateConsumer, "workflow.resume", resumeWorkflowSummary)
-	g.route("POST /v1/workflow-runs/{run_id}/reports", gateConsumer, "workflow.report", reportWorkflowEffect)
+	g.route("POST /v1/projects/{project}/workflow-runs", gateConsumer, "workflow.start", startWorkflowRun)
+	g.route("GET /v1/projects/{project}/workflow-runs/{run_id}", gateConsumer, "", getWorkflowRun)
+	g.route("POST /v1/projects/{project}/workflow-runs/{run_id}/steps/{step}/dispatch", gateConsumer, "workflow.dispatch", dispatchWorkflowStep)
+	g.route("POST /v1/projects/{project}/workflow-runs/{run_id}/cancel", gateConsumer, "workflow.cancel", cancelWorkflowRun)
+	g.route("POST /v1/projects/{project}/workflow-runs/{run_id}/steps/1/resume", gateConsumer, "workflow.resume", resumeWorkflowSummary)
+	g.route("POST /v1/projects/{project}/workflow-runs/{run_id}/reports", gateConsumer, "workflow.report", reportWorkflowEffect)
 	g.route("GET /v1/admin/workflow-runs", workbenchSettingsRead, "", listAdminWorkflowRuns)
 	g.route("GET /v1/admin/workflow-runs/{run_id}", workbenchSettingsRead, "", getAdminWorkflowRun)
 	g.route("POST /v1/admin/workflow-runs/{run_id}/approval", workbenchWorkflowApprove, "workflow.approve", approveWorkflowRun)

@@ -127,7 +127,7 @@ func (s CompanyAgentSnapshot) managedModelID() string {
 func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/admin/tasks", workbenchSettingsRead, "", listTasks)
 	g.route("GET /v1/admin/tasks/{id}", workbenchSettingsRead, "", getAdminTask)
-	g.route("POST /v1/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
+	g.route("POST /v1/projects/{project}/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
 }
 
 func (op *operation) consumerProject() (Project, error) {

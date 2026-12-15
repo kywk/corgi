@@ -6,7 +6,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/whippet/corgi/internal/protocol/a2a"
@@ -19,12 +21,12 @@ func (g *Gateway) protocolRoutes() {
 	if g.publicBase == "" {
 		return
 	}
-	g.route("GET /v1/agents", gateConsumer, "", publishedAgents)
-	g.mux.HandleFunc("/agents/{alias}/", g.protocolRequest)
-	g.mux.HandleFunc("/mcp", g.protocolRequest)
+	g.route("GET /v1/projects/{project}/agents", gateConsumer, "", publishedAgents)
+	g.mux.HandleFunc("/v1/projects/{project}/agents/{alias}/", g.protocolRequest)
+	g.mux.HandleFunc("/v1/projects/{project}/mcp", g.protocolRequest)
 	if g.oauth != nil {
-		g.mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, r *http.Request) {
-			writeReply(w, respond(200, map[string]any{"resource": g.publicBase + "/mcp", "authorization_servers": []string{g.oauth.issuer}, "bearer_methods_supported": []string{"header"}}))
+		g.mux.HandleFunc("GET /.well-known/oauth-protected-resource/v1/projects/{project}/mcp", func(w http.ResponseWriter, r *http.Request) {
+			writeReply(w, respond(200, map[string]any{"resource": g.publicBase + "/v1/projects/" + url.PathEscape(r.PathValue("project")) + "/mcp", "authorization_servers": []string{g.oauth.issuer}, "bearer_methods_supported": []string{"header"}}))
 		})
 	}
 }
@@ -81,7 +83,13 @@ func publishedAgents(op *operation) (reply, error) {
 
 func (g *Gateway) protocolRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	_, err := g.execute(r, gateConsumer, "", func(*operation) (reply, error) { return reply{}, nil })
+	ref := r.PathValue("project")
+	isMCP := r.PathValue("alias") == ""
+	var projectID string
+	_, err := g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
+		projectID = op.actor.ProjectID
+		return reply{}, nil
+	})
 	if err != nil {
 		var fault *apiError
 		if !errors.As(err, &fault) {
@@ -89,8 +97,8 @@ func (g *Gateway) protocolRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		if fault.status == 401 {
 			challenge := "Bearer"
-			if r.URL.Path == "/mcp" && g.oauth != nil {
-				challenge += ` resource_metadata="` + g.publicBase + `/.well-known/oauth-protected-resource/mcp"`
+			if isMCP && g.oauth != nil {
+				challenge += ` resource_metadata="` + g.publicBase + `/.well-known/oauth-protected-resource/v1/projects/` + url.PathEscape(ref) + `/mcp"`
 			}
 			w.Header().Set("WWW-Authenticate", challenge)
 		}
@@ -101,10 +109,12 @@ func (g *Gateway) protocolRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, fault)
 		return
 	}
-	r = r.WithContext(context.WithValue(r.Context(), protocolInternal{}, true))
+	// Pin the resolved ID across every transaction in the same protocol request.
+	r = r.Clone(context.WithValue(r.Context(), protocolInternal{}, true))
+	r.SetPathValue("project", projectID)
 	s := &protocolService{g: g, r: r}
 	var h http.Handler
-	if r.URL.Path == "/mcp" {
+	if isMCP {
 		h = mcp.Handler(s)
 	} else {
 		alias := r.PathValue("alias")
@@ -112,7 +122,10 @@ func (g *Gateway) protocolRequest(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		h = a2a.Handler(s, g.publicBase, alias)
+		// The generic A2A adapter receives a local path and advertises the canonical base.
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/v1/projects/"+ref)
+		r.URL.RawPath = ""
+		h = a2a.Handler(s, g.publicBase+"/v1/projects/"+projectID, alias)
 	}
 	out := &protocolResponse{ResponseWriter: w}
 	h.ServeHTTP(out, r)
