@@ -17,7 +17,13 @@
 !contracts/
 !contracts/fixtures/
 !contracts/fixtures/**
+!docs/
+!docs/requirements/
+!docs/requirements/customer-assistant-consumer/
+!docs/requirements/customer-assistant-consumer/spec.md
 !examples/
+!examples/customer-assistant/
+!examples/customer-assistant/**
 !examples/consumer-costs/
 !examples/consumer-costs/**
 !examples/embedded/

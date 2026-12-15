@@ -39,17 +39,15 @@ type ga15Event struct {
 }
 
 func TestGA15CostAlerts(t *testing.T) {
-	const projectID, nodeID = ga10Project, "alert-worker"
+	const nodeID = "alert-worker"
 	const subscription = "/v1/admin/event-subscriptions/cost-alerts"
-	const projectPath = governanceProjectPath
+
 	cfg := governanceTestConfig(t)
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
-	p := project{id: projectID, workspace: governanceWorkspace, pool: "default"}
-	h := openHarness(t, cfg, adminDir, fixtureResourceHost(p, nodeID, "gateway"))
+	h, p := workerHarness(t, cfg, adminDir, governanceWorkspace, governanceSlug, "default", []string{modelID}, nil, "gateway", nodeID)
 	admin, base := h.admin, h.admin.base
 	peer := api{base: governanceTestGateway(t, cfg, "", "ga15-budget-admin"), client: &http.Client{Timeout: 10 * time.Second}}
-	h.createWorkspace(t, p.workspace)
-	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+
 	var upstreamCalls atomic.Int64
 	h.registerGatewayProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 		input := int64(2)
@@ -72,19 +70,16 @@ func TestGA15CostAlerts(t *testing.T) {
 	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(1))
 	h.assignAgent(t, p, agent)
 	h.publish(t, p, agent)
-	issued := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", projectPath+"/keys", governanceKeyBody("fixture-key")))
+	issued := admin.issueKey(t, "fixture-key", p)
 	node := registerGatewayFixtureNode(t, h, p, nodeID)
-
-	type key struct {
-		ID, Name  string
-		LineageID string `json:"lineage_id"`
-	}
-	keys := readJSON[struct{ Keys []key }](t, admin.want(t, 200, "GET", projectPath+"/keys", nil)).Keys
-	if len(keys) != 1 || keys[0].LineageID != keys[0].ID {
-		t.Fatal("expected one initial Key and its lineage")
+	keys := readJSON[struct{ Items []workspaceKey }](t, admin.want(t, 200, "GET", governanceKeys, nil)).Items
+	if len(keys) != 1 || keys[0].LineageID != issued.Key.LineageID || keys[0].ID != issued.Key.ID {
+		t.Fatal("unexpected workspace lineage")
 	}
 	first := keys[0]
-	keyPath := projectPath + "/keys/" + first.ID
+	projectID := p.id
+	root := projectPath(p.workspace, p.id)
+	keyPath := root + "/api-keys/" + first.LineageID
 	var settings ga15Alert
 	readGA15Fixture(t, "../examples/consumer-costs/key-cost-alert.json", &settings)
 	if actual := readJSON[ga15Alert](t, admin.want(t, 200, "PUT", keyPath+"/cost-alerts/TWD", settings)); actual != settings {
@@ -119,7 +114,7 @@ func TestGA15CostAlerts(t *testing.T) {
 		"event_types": []string{"budget.warning", "budget.exhausted", "key.cost_warning"},
 	}))
 	signingKey.Store(configured.Secret)
-	admin.want(t, 200, "PUT", projectPath+"/cost-budgets/TWD", object{
+	admin.want(t, 200, "PUT", root+"/cost-budgets/TWD", object{
 		"expected_version": 0,
 		"period":           "day", "mode": "hard", "warning_micros": "1200", "limit_micros": "1500",
 	})
@@ -147,19 +142,16 @@ func TestGA15CostAlerts(t *testing.T) {
 		t.Fatal("exact equality must leave the Key warning pending until there is a strict crossing")
 	}
 
-	rotated := readJSON[struct {
-		Key   key
-		Token string
-	}](t, peer.want(t, 201, "POST", keyPath+"/rotate", object{"overlap_days": 1}))
+	rotated := readJSON[consumerEventKey](t, peer.want(t, 201, "POST", governanceKeys+"/"+first.LineageID+"/rotate", object{"overlapDays": 1, "revision": peer.revision(t, p.workspace)}))
 	expect(t, "rotated lineage", rotated.Key.LineageID, first.LineageID)
 	after := run("after-rotation", rotated.Token)
 	expect(t, "one upstream call per task", upstreamCalls.Load(), int64(2))
 	const otherWorkspace = "other-reports"
 	h.createWorkspace(t, otherWorkspace)
-	h.createProject(t, otherWorkspace, projectID, p.pool, []string{modelID}, nil)
+	other := h.createProject(t, otherWorkspace, governanceSlug, p.pool, []string{modelID}, nil)
 	reconciliation := object{"attempt_id": after, "request_id": "sample-call", "route_attempt": 1,
 		"route_key": "primary", "status": "succeeded"}
-	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+projectID+"/cost-reconciliations", reconciliation)
+	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+other.id+"/cost-reconciliations", reconciliation)
 	consumer := h.serviceKey(issued.Token)
 	consumer.want(t, 200, "GET", p.cardPath(agent), nil)
 
@@ -222,7 +214,7 @@ func TestGA15CostAlerts(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-cost-alerts-browser.py",
-			base, projectID, first.ID, first.Name, settings.Period, settings.WarningMicros)
+			base, projectID, first.LineageID, first.Name, settings.Period, settings.WarningMicros)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("GA15 browser failed: %s", strings.TrimSpace(string(output)))
 		}

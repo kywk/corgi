@@ -6,12 +6,9 @@ import (
 
 func TestWorkbench(t *testing.T) {
 	const nodeID = "workbench-worker"
-	scope := project{id: "workbench-primary", workspace: workspace}
-	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "gateway"))
-	h.createWorkspace(t, workspace)
+	h, primary := workerHarness(t, governanceTestConfig(t), "", workspace, "workbench-primary", "default", []string{modelID}, nil, "gateway", nodeID)
 	h.createWorkspace(t, otherWorkspace)
 	const agent = "workbench-agent"
-	primary := h.createProject(t, workspace, "workbench-primary", "default", []string{modelID}, nil)
 	other := h.createProject(t, workspace, "workbench-other", "default", []string{modelID}, nil)
 	foreign := h.createProject(t, otherWorkspace, "workbench-foreign", "default", []string{modelID}, nil)
 	h.configureGatewayModel(t, workspace)
@@ -21,10 +18,10 @@ func TestWorkbench(t *testing.T) {
 	wantError(t, h.admin, 403, "policy_denied", "PUT", projectPath(foreign.workspace, foreign.id)+"/agents/"+agent, assignment)
 	h.assignAgent(t, primary, agent)
 	revision := h.publish(t, primary, agent)
-	primaryKeys := projectPath(primary.workspace, primary.id) + "/keys"
-	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", primaryKeys, governanceKeyBody("workbench-key")))
+	primaryKeys := workspaceKeys(primary.workspace)
+	key := h.admin.issueKey(t, "workbench-key", primary)
 	primary.consumer = h.serviceKey(key.Token)
-	other.consumer = h.projectKey(t, other)
+	other.consumer = h.serviceFor(t, other)
 	primary.requireAgentTarget(t, revision, agent)
 	other.consumer.want(t, 404, "GET", primary.cardPath(agent), nil)
 	base := primary.httpPath(agent)
@@ -33,7 +30,7 @@ func TestWorkbench(t *testing.T) {
 
 	id := primary.submit(t, "workbench-submit", agent)
 	other.consumer.want(t, 404, "GET", base+"/tasks/"+id, nil)
-	rpc := readJSON[struct{ Result struct{ Task a2aTask } }](t, primary.consumer.want(t, 200, "POST", "/agents/"+primary.alias(agent)+"/a2a", object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": noteMessage("workbench-submit")}))
+	rpc := readJSON[struct{ Result struct{ Task a2aTask } }](t, primary.consumer.want(t, 200, "POST", primary.agentPath(agent)+"/a2a", object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": noteMessage("workbench-submit")}))
 	expect(t, "same message across A2A bindings", rpc.Result.Task.ID, id)
 	node := registerGatewayFixtureNode(t, h, primary, nodeID)
 	assignmentResult := claimFixtureTask(t, node, nodeID, id)
@@ -53,9 +50,9 @@ func TestWorkbench(t *testing.T) {
 	expect(t, "task's Agent", completed.AgentID, agent)
 	assertTaskCharge(t, h.admin, id, 1, priceMinor, priceCurrency)
 
-	unrelated := h.projectKey(t, primary)
+	unrelated := h.serviceFor(t, primary)
 	unrelated.want(t, 404, "GET", base+"/tasks/"+id, nil)
-	rotated := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", primaryKeys+"/"+key.Key.ID+"/rotate", nil))
+	rotated := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", primaryKeys+"/"+key.Key.LineageID+"/rotate", object{"revision": h.admin.revision(t, workspace)}))
 	expect(t, "rotation preserves lineage", rotated.Key.LineageID, key.Key.LineageID)
 	primary.consumer.token = rotated.Token
 	expect(t, "resubmission keeps the original task", primary.submit(t, "workbench-submit", agent), id)

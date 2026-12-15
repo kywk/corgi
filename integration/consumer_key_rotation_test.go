@@ -20,7 +20,7 @@ func TestGA3KeyRotationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var example struct {
-		OverlapDays int `json:"overlap_days"`
+		OverlapDays int `json:"overlapDays"`
 	}
 	if json.Unmarshal(raw, &example) != nil || example.OverlapDays < 1 || example.OverlapDays > 90 {
 		t.Fatal("invalid embedded Key rotation example")
@@ -28,8 +28,8 @@ func TestGA3KeyRotationBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga3-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := setupGovernanceKey(t, ctx, base).Key.ID
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-rotation-browser.py", base, ga10Project, key,
+	key := setupGovernanceKey(t, ctx, base).Key
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-rotation-browser.py", base, key.Grants[0].ProjectID, key.LineageID,
 		strconv.Itoa(example.OverlapDays))
 	output, err := command.CombinedOutput()
 	if err != nil {

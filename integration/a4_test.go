@@ -28,13 +28,10 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 	id := "a4-" + name
 	agentID := id + "-external"
 	nodeID := id + "-worker"
-	scope := project{id: id, workspace: workspace}
-	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "external"))
-	h.createWorkspace(t, workspace)
-	h.createWorkspace(t, otherWorkspace)
 	models := []string{externalModelID, modelID}
 	allowedTools := []string{readTool, deleteTool}
-	p := h.createProject(t, workspace, id, id+"-pool", models, allowedTools)
+	h, p := workerHarness(t, governanceTestConfig(t), "", workspace, id, id+"-pool", models, allowedTools, "external", nodeID)
+	h.createWorkspace(t, otherWorkspace)
 	other := h.createProject(t, otherWorkspace, id+"-outside", p.pool, models, allowedTools)
 	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.pool, object{"capacity": 1})
 	providerID := id + "-manager"
@@ -45,7 +42,7 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 	h.assignAgent(t, other, agentID)
 	revision := h.publish(t, p, agentID)
 	otherRevision := h.publish(t, other, agentID)
-	p.consumer, other.consumer = h.projectKey(t, p), h.projectKey(t, other)
+	p.consumer, other.consumer = h.serviceFor(t, p), h.serviceFor(t, other)
 	p.requireAgentTarget(t, revision, agentID)
 	other.requireAgentTarget(t, otherRevision, agentID)
 	domain := newDomain(t, p.id, p.consumer, disconnectTool)

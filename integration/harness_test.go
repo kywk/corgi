@@ -62,10 +62,10 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 	if a.token != "" {
 		r.Header.Set("Authorization", "Bearer "+a.token)
 	}
-	if strings.HasPrefix(path, "/agents/") && strings.HasSuffix(path, "/a2a") {
+	if strings.HasPrefix(path, "/v1/projects/") && strings.HasSuffix(path, "/a2a") {
 		r.Header.Set("A2A-Version", "1.0")
 	}
-	if strings.HasPrefix(path, "/agents/") && strings.Contains(path, "/http/") {
+	if strings.HasPrefix(path, "/v1/projects/") && strings.Contains(path, "/http/") {
 		r.Header.Set("A2A-Version", "1.0")
 		r.Header.Set("Accept", "application/a2a+json")
 		if input != nil {
@@ -146,15 +146,6 @@ func publicServer(t *testing.T, cfg *gateway.Config) *httptest.Server {
 
 func (h harness) serviceKey(token string) api {
 	return api{base: h.public.URL, client: h.public.Client(), token: token}
-}
-
-func newHarness(t *testing.T, cfg *gateway.Config, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
-	t.Helper()
-	if cfg == nil {
-		c := governanceTestConfig(t)
-		cfg = &c
-	}
-	return openHarness(t, *cfg, "", hosts...)
 }
 
 func openHarness(t *testing.T, cfg gateway.Config, adminDir string, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
@@ -374,13 +365,42 @@ func fixturePolicy(pool string, models, tools []string) object {
 	return policy
 }
 
-func (h harness) createProject(t *testing.T, ws, id, pool string, models, tools []string) project {
+func (h harness) createProject(t *testing.T, ws, slug, pool string, models, tools []string) project {
 	t.Helper()
-	policy := fixturePolicy(pool, models, tools)
-	h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+ws+"/projects", object{
-		"id": id, "name": id, "limits": policy, "policy": policy,
-	})
-	return project{id: id, workspace: ws, pool: pool, admin: h.admin}
+	return h.createWithPolicy(t, ws, slug, pool, fixturePolicy(pool, models, tools))
+}
+
+func (h harness) createWithPolicy(t *testing.T, ws, slug, pool string, policy object) project {
+	t.Helper()
+	created := readJSON[struct{ ID, Slug string }](t, h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+ws+"/projects", object{
+		"slug": slug, "name": slug, "limits": policy, "policy": policy,
+	}))
+	if !strings.HasPrefix(created.ID, "prj_") || created.Slug != slug {
+		t.Fatal("missing generated project ID or slug")
+	}
+	return project{id: created.ID, workspace: ws, pool: pool, admin: h.admin}
+}
+
+// Host approvals are immutable at Gateway startup. Resolve the scope before
+// opening the Gateway that will accept worker registrations.
+func workerHarness(t *testing.T, cfg gateway.Config, dir, ws, slug, pool string, models, tools []string, route string, nodes ...string) (harness, project) {
+	t.Helper()
+	setup := bootstrapHarness(t, cfg, ws)
+	p := setup.createProject(t, ws, slug, pool, models, tools)
+	var hosts []gateway.AgentResourcePolicyHostApproval
+	for _, node := range nodes {
+		hosts = append(hosts, fixtureResourceHost(p, node, route))
+	}
+	h := openHarness(t, cfg, dir, hosts...)
+	p.admin = h.admin
+	return h, p
+}
+
+func bootstrapHarness(t *testing.T, cfg gateway.Config, ws string) harness {
+	t.Helper()
+	h := harness{admin: api{base: governanceTestGateway(t, cfg, "", "fixture-author"), client: http.DefaultClient}}
+	h.createWorkspace(t, ws)
+	return h
 }
 
 const (
@@ -540,14 +560,49 @@ func (h harness) externalProvider(t *testing.T, ws, provider string, models ...s
 	h.grantProvider(t, ws, provider)
 }
 
-func (h harness) projectKey(t *testing.T, p project) api {
+func workspaceKeys(ws string) string { return "/v1/admin/workspaces/" + ws + "/api-keys" }
+
+func (a api) revision(t *testing.T, ws string) int64 {
 	t.Helper()
-	token := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST",
-		projectPath(p.workspace, p.id)+"/keys", governanceKeyBody("integration-fixture"))).Token
-	if token == "" {
-		t.Fatal("Gateway gave no Project Key")
+	list := readJSON[struct {
+		Revision *int64
+		Items    []json.RawMessage
+	}](t, a.want(t, 200, "GET", workspaceKeys(ws), nil))
+	if list.Revision == nil || list.Items == nil {
+		t.Fatal("missing workspace key list or revision")
 	}
-	return h.serviceKey(token)
+	return *list.Revision
+}
+
+func grants(ids ...string) []object {
+	out := make([]object, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, object{"projectId": id, "enabled": true, "actions": []string{"discover", "invoke", "read", "resume", "cancel"}, "targets": []string{"*"}})
+	}
+	return out
+}
+
+func (a api) keyBody(t *testing.T, name string, p project, others ...project) object {
+	t.Helper()
+	ids := []string{p.id}
+	for _, other := range others {
+		ids = append(ids, other.id)
+	}
+	return object{"name": name, "environment": "non_prod", "owner": "fixture-owner", "owningTeam": "reporting", "grants": grants(ids...), "revision": a.revision(t, p.workspace)}
+}
+
+func (a api) issueKey(t *testing.T, name string, p project, others ...project) consumerEventKey {
+	t.Helper()
+	key := readJSON[consumerEventKey](t, a.want(t, 201, "POST", workspaceKeys(p.workspace), a.keyBody(t, name, p, others...)))
+	if key.Token == "" || key.Key.LineageID == "" || key.Key.ID == "" {
+		t.Fatal("missing workspace key, lineage or token")
+	}
+	return key
+}
+
+func (h harness) serviceFor(t *testing.T, p project) api {
+	t.Helper()
+	return h.serviceKey(h.admin.issueKey(t, "integration-fixture", p).Token)
 }
 
 func (h harness) issueNode(t *testing.T, id, pool, mode, route string, projects ...project) string {
@@ -590,15 +645,19 @@ type task struct {
 }
 
 func (p project) alias(target string) string {
-	return strings.ToLower(p.workspace + "-" + p.id + "-" + target)
+	return strings.ToLower(target)
+}
+
+func (p project) agentPath(target string) string {
+	return "/v1/projects/" + p.id + "/agents/" + p.alias(target)
 }
 
 func (p project) cardPath(target string) string {
-	return "/agents/" + p.alias(target) + "/.well-known/agent-card.json"
+	return p.agentPath(target) + "/.well-known/agent-card.json"
 }
 
 func (p project) httpPath(target string) string {
-	return "/agents/" + p.alias(target) + "/http"
+	return p.agentPath(target) + "/http"
 }
 
 func (p project) requireAgentTarget(t *testing.T, revision int64, target string) {

@@ -18,9 +18,9 @@ const ga11Example = "../examples/embedded/key-handover.json"
 const ga11Recipient = "handover-recipient"
 
 type ga11ExampleRequest struct {
-	OwnerActorID string `json:"owner_actor_id"`
+	OwnerActorID string `json:"owner"`
 	Offboard     map[string]string
-	Claim        map[string]string
+	Claim        object
 }
 
 type ga11Receipt struct {
@@ -29,7 +29,7 @@ type ga11Receipt struct {
 	HandoverKeys       int `json:"handover_keys"`
 }
 
-func ga11OwnedKey(t *testing.T, ctx context.Context, base string) (gateway.ProjectKey, ga11ExampleRequest) {
+func ga11OwnedKey(t *testing.T, ctx context.Context, base string) (workspaceKey, ga11ExampleRequest) {
 	t.Helper()
 	var example ga11ExampleRequest
 	raw, err := os.ReadFile(ga11Example)
@@ -37,12 +37,12 @@ func ga11OwnedKey(t *testing.T, ctx context.Context, base string) (gateway.Proje
 		t.Fatal("load GA11 example requests")
 	}
 	// The first Key gives the UI a row that the pending filter must hide.
-	setupGovernanceKey(t, ctx, base)
-	var issued struct{ Key gateway.ProjectKey }
-	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", object{
-		"name": "跨團隊報表與營運資料彙整", "environment": "non_prod",
-		"owner_actor_id": example.OwnerActorID, "owning_team": "reporting", "description": "GA11 sample reports",
-	}, 201, &issued)
+	first := setupGovernanceKey(t, ctx, base)
+	p := project{id: first.Key.Grants[0].ProjectID, workspace: governanceWorkspace}
+	admin := api{client: http.DefaultClient, base: base}
+	body := admin.keyBody(t, "跨團隊報表與營運資料彙整", p)
+	body["owner"], body["description"] = example.OwnerActorID, "GA11 sample reports"
+	issued := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", governanceKeys, body))
 	return issued.Key, example
 }
 
@@ -88,13 +88,14 @@ func TestGA11ConsumerKeyHandoverEvent(t *testing.T) {
 	offboard := "/v1/admin/actors/" + example.OwnerActorID + "/offboard"
 	var original, replay ga11Receipt
 	ga10API(t, ctx, base, http.MethodPost, offboard, example.Offboard, 200, &original)
-	var claimed gateway.ProjectKey
-	claim := governanceProjectPath + "/keys/" + key.ID + "/claim"
+	example.Claim["revision"] = governanceRevision(t, peer)
+	var claimed workspaceKey
+	claim := governanceKeys + "/" + key.LineageID + "/claim"
 	ga10API(t, ctx, peer, http.MethodPost, claim, example.Claim, 200, &claimed)
 	ga10API(t, ctx, peer, http.MethodPost, offboard, example.Offboard, 200, &replay)
 	if original != (ga11Receipt{HandoverKeys: 1}) || replay != original ||
 		claimed.OwnerActorID != ga11Recipient ||
-		claimed.OwningTeam != example.Claim["owning_team"] || claimed.HandoverState != "none" {
+		claimed.OwningTeam != example.Claim["owningTeam"] || claimed.HandoverState != "none" {
 		t.Fatal("the shared database did not preserve the original receipt and claimed owner")
 	}
 
@@ -104,7 +105,7 @@ func TestGA11ConsumerKeyHandoverEvent(t *testing.T) {
 	case event := <-events:
 		due, err := time.Parse(time.RFC3339Nano, event.Data["due_at"])
 		if event.Type != want.Type || event.Version != want.Version || event.ID == "" ||
-			event.OccurredAt.IsZero() || event.ProjectID != want.ProjectID ||
+			event.OccurredAt.IsZero() || event.ProjectID != "" ||
 			event.WorkspaceID != key.WorkspaceID || event.Subject.Kind != want.Subject.Kind ||
 			event.Subject.ID != key.ID || event.Subject.LineageID != key.LineageID ||
 			len(event.Data) != len(want.Data) || event.Data["previous_owner_actor_id"] != example.OwnerActorID ||
@@ -132,7 +133,7 @@ func TestGA11ConsumerKeyHandoverBrowser(t *testing.T) {
 	key, example := ga11OwnedKey(t, ctx, base)
 	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/actors/"+example.OwnerActorID+"/offboard", example.Offboard, 200, nil)
 	command := exec.CommandContext(ctx, python, "testdata/consumer-key-handover-browser.py",
-		base, key.ProjectID, key.ID, key.Name, ga11Recipient, ga11Example)
+		base, key.Grants[0].ProjectID, key.LineageID, key.Name, ga11Recipient, ga11Example)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA11 browser failed: %s", output)

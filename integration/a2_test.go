@@ -24,20 +24,16 @@ func TestA2(t *testing.T) {
 	binary := fixtureBinary(t, "CORGI_INTEGRATION_NODE")
 	const nodeID, replacementID, pool, agentID = "a2-worker", "a2-replacement", "a2-pool", "a2-notes"
 	const unavailableAgent, unavailableModel, groupID = "a2-unavailable", "a2-unavailable-model", "a2-chain"
-	scope := project{id: "a2-primary", workspace: workspace}
-	h := newHarness(t, nil,
-		fixtureResourceHost(scope, nodeID, "node_direct"), fixtureResourceHost(scope, replacementID, "node_direct"))
+	h, primary := workerHarness(t, governanceTestConfig(t), "", workspace, "a2-primary", pool, []string{modelID, unavailableModel}, nil, "node_direct", nodeID, replacementID)
 	provider := startProvider(t, "127.0.0.1:0")
 	api{client: http.DefaultClient, base: provider.url}.want(t, 204, "GET", "/healthz", nil)
 
-	h.createWorkspace(t, workspace)
-	primary := h.createProject(t, workspace, "a2-primary", pool, []string{modelID, unavailableModel}, nil)
 	other := h.createProject(t, workspace, "a2-other", pool, []string{modelID}, nil)
 	h.configureDirectModel(t, workspace)
 	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
 	h.assignAgent(t, primary, agentID)
 	revision := h.publish(t, primary, agentID)
-	primary.consumer = h.projectKey(t, primary)
+	primary.consumer = h.serviceFor(t, primary)
 	primary.requireAgentTarget(t, revision, agentID)
 	primaryDomain := newDomain(t, primary.id, api{}, false)
 	otherDomain := newDomain(t, other.id, api{}, false)

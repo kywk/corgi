@@ -1,6 +1,16 @@
 # Gateway 跨元件驗收
 
-驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整 API 已核發的測試 Key 時間，讓週期複核及閒置通知能當場驗證。
+驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
+
+## 多專案驗收
+
+建立 Project 時送 Slug，將回應的 `prj_` UUID 用於節點核准清單、授權、管理操作與 A2A 網址。需要節點的案例先在同一個測試庫建立 Project，再以正式 ID 啟動執行端 Gateway。兩個 Project 可以發布相同別名。
+
+管理端先讀 `GET /v1/admin/workspaces/{workspace}/api-keys` 的 `items` 和 `revision`。核發時帶入最新版本與逐專案 `grants`，從回應 `{key,token}` 取得一次性明文。輪替、暫停、恢復與撤銷均以 `key.lineageId` 定位，寫入時附上版本。正式環境透過 Workspace 的 `/key-requests` 申請、覆核與領取。Key 生命週期事件以 Workspace 為範圍，成本警示仍區分專案。Key 到期或撤銷會拒絕新請求，已接受的任務可完成。
+
+`./integration/run.sh workbench` 也會執行 `TestWorkbenchAvailability`。同一把 Key 分別以 Slug 與 ID 握手，驗證未授權與跨 Workspace 拒絕。管理端切換 A 的 Agent 兩輪，檢查舊網址送件遭拒、暫停及恢復後的狀態、同專案其他 Agent 與 B 同名目標的實際領件。另驗 Group 獨立開關、成員全停、單一授權移除、整把 Key 撤銷及封存後的隔離。此入口直接使用 HTTP，三語 SDK 的背景同步與本機阻擋需另驗。
+
+僅驗證測試端送出的 HTTP 格式及客服輸出 schema，可執行 `env -u GOROOT go test -count=1 -v ./integration -run '^(TestAvailabilityFixture|TestCustomerAssistantBaselineSchema)$'`，無須資料庫。
 
 ## 本機執行
 
@@ -14,9 +24,9 @@ go test -count=1 -p 1 ./integration/...
 | `run.sh` 參數 | 驗收內容 |
 | --- | --- |
 | `workbench` | 建 Workspace 和 Project、授權 Provider、分配 Agent、雙人覆核發布、發 Key。核對發布別名、Agent Card、輸入契約、領件、完成、成本及稽核。驗證其他 Project 無法探索與送件、不同 Key 譜系無法讀取、輪替後仍可查回原任務。 |
-| `A2` | 以服務 Key 讀取 `/agents/{alias}/.well-known/agent-card.json`，經 A2A HTTP+JSON 的 `message:send` 送件。真實 `cmd/node` 驗證 Project 就緒隔離、Provider 中斷、帳務收據和節點替換。直連 Provider 連線建立失敗時，驗證 Group 自動換 Agent，固定 Agent 任務以 `failed` 結束。 |
-| `A4` | 以發布別名透過 A2A HTTP+JSON 送件。真實 `worker-mcp` 透過 stdio 驗證領件、Agent 資源、工具授權、結果提交、回應遺失、費率快照、取消、租約到期和未回收席位。 |
-| `manager-pools` | 以發布別名透過 A2A HTTP+JSON 送件，驗證固定 Provider／Model 只交給兩個 Worker pool 中對應模型的名額。 |
+| `A2` | 以服務 Key 讀取 `/v1/projects/{project}/agents/{alias}/.well-known/agent-card.json`，經 A2A HTTP+JSON 的 `message:send` 送件。真實 `cmd/node` 驗證 Project 就緒隔離、Provider 中斷、帳務收據和節點替換。直連 Provider 連線建立失敗時，驗證 Group 自動換 Agent，固定 Agent 任務以 `failed` 結束。 |
+| `A4` | 以正式 Project ID 和專案內發布別名透過 A2A HTTP+JSON 送件。真實 `worker-mcp` 透過 stdio 驗證領件、Agent 資源、工具授權、結果提交、回應遺失、費率快照、取消、租約到期和未回收席位。 |
+| `manager-pools` | 以正式 Project ID 和專案內發布別名透過 A2A HTTP+JSON 送件，驗證固定 Provider／Model 只交給兩個 Worker pool 中對應模型的名額。 |
 | `governance` | Key 核發審核、到期、維運待辦的七天提醒與撤銷後移除、撤銷、暫停／恢復、外洩、交接、定期複核、閒置通知、事件投遞／重送、費用譜系、成本警示及雙實例讀取 Agent Card 的流量限制。 |
 | `all` | 執行上述案例。沒有管理台和瀏覽器設定時，Go 會列出略過的瀏覽器案例。 |
 
@@ -66,7 +76,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 | GA7 Project 狀態（`TestGA7ProjectStatusBrowser`） | `GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR` |
 | GA8 正式環境 Key 申請、覆核與領取（`TestGA8KeyRequestBrowser`） | `GATEWAY_TEST_KEY_REQUEST_ADMIN_DIR` |
 | GA9 外洩通報 | `GATEWAY_TEST_LEAK_ADMIN_DIR` |
-| GA10 Project 事件訂閱、投遞與重送（`TestGA10EventOutletBrowser`） | `GATEWAY_TEST_EVENT_ADMIN_DIR` |
+| GA10 Workspace 事件訂閱、投遞與重送（`TestGA10EventOutletBrowser`） | `GATEWAY_TEST_EVENT_ADMIN_DIR` |
 | GA11 交接 | `GATEWAY_TEST_KEY_HANDOVER_ADMIN_DIR` |
 | GA12 複核 | `GATEWAY_TEST_KEY_REVIEW_ADMIN_DIR` |
 | GA13 閒置、即將到期與清除篩選（`TestGA13KeyLifecycleBrowser`） | `GATEWAY_TEST_KEY_LIFECYCLE_ADMIN_DIR` |

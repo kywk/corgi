@@ -46,17 +46,14 @@ func TestManagerPools(t *testing.T) {
 		t.Fatal("fixture is missing the same-model scenario")
 	}
 	const nodeID, agent = "notes-team", "pool-notes"
-	scope := project{id: "notes-project", workspace: "notes-ws"}
 	cfg := governanceTestConfig(t)
-	h := newHarness(t, &cfg, fixtureResourceHost(scope, nodeID, "external"))
+	ref := fixture.CompanyAgent
+	h, p := workerHarness(t, cfg, "", "notes-ws", "notes-project", "default", []string{ref.Model}, nil, "external", nodeID)
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	ref := fixture.CompanyAgent
-	h.createWorkspace(t, scope.workspace)
-	p := h.createProject(t, scope.workspace, scope.id, "default", []string{ref.Model}, nil)
 	var provider *runtime.ProviderSession
 	var providerCapacity int
 	for _, pool := range pools {
@@ -123,9 +120,10 @@ func TestManagerPools(t *testing.T) {
 	h.createAgent(t, agent, "external", ref.Provider, ref.Model, nil, nil)
 	h.assignAgent(t, p, agent)
 	revision := h.publish(t, p, agent)
-	p.consumer = h.projectKey(t, p)
+	p.consumer = h.serviceFor(t, p)
 	p.requireAgentTarget(t, revision, agent)
 
+	fixture.AdminNode.Request["projects"] = []object{{"workspace_id": p.workspace, "project_id": p.id}}
 	node := h.admin
 	node.actor = ""
 	node.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/nodes", fixture.AdminNode.Request)).Token

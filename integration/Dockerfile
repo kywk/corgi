@@ -9,6 +9,8 @@ COPY cmd/consumer-key-idle-report/ cmd/consumer-key-idle-report/
 COPY cmd/node/ cmd/node/
 COPY cmd/worker-mcp/ cmd/worker-mcp/
 COPY contracts/fixtures/ contracts/fixtures/
+COPY docs/requirements/customer-assistant-consumer/spec.md docs/requirements/customer-assistant-consumer/spec.md
+COPY examples/customer-assistant/ examples/customer-assistant/
 COPY examples/consumer-costs/ examples/consumer-costs/
 COPY examples/embedded/ examples/embedded/
 COPY examples/event-receiver/ examples/event-receiver/
@@ -21,4 +23,5 @@ FROM debian:bookworm-slim
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=build /src/integration/testdata/ /fixtures/integration/testdata/
 COPY --from=build /src/contracts/fixtures/ /fixtures/contracts/fixtures/
+COPY --from=build /src/docs/ /fixtures/docs/
 COPY --from=build /src/examples/ /fixtures/examples/
