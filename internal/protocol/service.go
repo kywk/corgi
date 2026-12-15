@@ -21,12 +21,14 @@ var (
 )
 
 type Publication struct {
+	Resolution                                        string `json:"-"`
 	Alias, ToolName, Capability, Version              string
 	Input, Output                                     json.RawMessage
 	Streaming, Cancel, MultiTurn, InputRequired, Push bool
 	Timeout                                           time.Duration
 }
 type Message struct {
+	Resolution                          string `json:"-"`
 	Alias, MessageID, ContextID, TaskID string
 	Input                               json.RawMessage
 }

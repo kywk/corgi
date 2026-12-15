@@ -5,7 +5,7 @@ import "context"
 // Target distinguishes a known alias or MCP tool from catalog discovery.
 // Task operations refer to the original publication revision.
 type Target struct {
-	Alias, Tool, Action, TaskID string
+	Alias, Tool, Action, TaskID, MessageID string
 }
 
 type TargetService interface {

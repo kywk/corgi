@@ -50,6 +50,8 @@ func (s *protocolService) run(ctx context.Context, action string, fn func(*opera
 			return protocol.ErrAuth
 		case 404:
 			return protocol.ErrMissing
+		case 409:
+			return protocol.ErrState
 		case 400:
 			return protocol.ErrInvalid
 		case 403:
@@ -113,7 +115,11 @@ func (s *protocolService) Resolve(ctx context.Context, q protocol.Target) (out p
 		var e error
 		switch q.Action {
 		case "invoke", "resume":
-			pub, e = op.invocationTarget(alias, q.Action)
+			prior, _, err := op.priorInvocation(q.MessageID)
+			if err != nil {
+				return err
+			}
+			pub, e = op.resolveInvocation(invocationMessage{Alias: alias, TaskID: q.TaskID}, q.Action, prior)
 		case "read", "cancel":
 			pub, e = op.acceptedPublication(alias, q.TaskID, q.Action)
 		default:
@@ -123,6 +129,9 @@ func (s *protocolService) Resolve(ctx context.Context, q protocol.Target) (out p
 			return e
 		}
 		out, e = op.protocolPublication(pub.EffectivePublication)
+		if pub.pin.ID != "" {
+			out.Resolution = pub.pinToken()
+		}
 		return e
 	})
 	return
@@ -156,36 +165,47 @@ func (s *protocolService) Send(ctx context.Context, m protocol.Message) (t proto
 		audit = "task.resume"
 	}
 	err = s.run(ctx, audit, func(op *operation) error {
-		action, permission := "send", "invoke"
-		if m.TaskID != "" {
-			prev, e := op.protocolTask(m.Alias, m.TaskID, "resume")
-			if e != nil {
-				return e
-			}
-			m.Alias = prev.Alias
-			permission = "resume"
-			// Look up the original action on replay, including after completion.
-			e = op.row("SELECT action FROM gateway_messages WHERE task_id=$1 AND message_id=$2", m.TaskID, m.MessageID).Scan(&action)
-			if e == sql.ErrNoRows {
-				action = "input"
-				if prev.Status == "waiting_auth" {
-					if op.actor.principalKind != "delegated" {
-						return errForbidden
-					}
-					action = "auth"
-				}
-			} else if e != nil {
-				return e
-			}
+		source := "a2a"
+		if op.actor.keyID == "" {
+			source = "oauth"
+		} else if s.r.PathValue("alias") == "" {
+			source = "mcp"
 		}
-		id, e := op.invokePublished(invocationMessage{Alias: m.Alias, MessageID: m.MessageID, ContextID: m.ContextID, TaskID: m.TaskID, Action: action, Input: m.Input})
-		if e != nil {
-			return e
-		}
-		t, e = op.protocolTask(m.Alias, id, permission)
-		return e
+		t, err = op.sendInvocation(invocationMessage{Alias: m.Alias, MessageID: m.MessageID, ContextID: m.ContextID, TaskID: m.TaskID, Input: m.Input, Source: source, expectedBinding: m.Resolution})
+		return err
 	})
 	return
+}
+func (op *operation) sendInvocation(m invocationMessage) (protocol.Task, error) {
+	var t protocol.Task
+	action, permission := "send", "invoke"
+	if m.TaskID != "" {
+		prev, e := op.protocolTask(m.Alias, m.TaskID, "resume")
+		if e != nil {
+			return t, e
+		}
+		m.Alias = prev.Alias
+		permission = "resume"
+		// Look up the original action on replay, including after completion.
+		e = op.row("SELECT action FROM gateway_messages WHERE task_id=$1 AND message_id=$2", m.TaskID, m.MessageID).Scan(&action)
+		if e == sql.ErrNoRows {
+			action = "input"
+			if prev.Status == "waiting_auth" {
+				if op.actor.principalKind != "delegated" {
+					return t, errForbidden
+				}
+				action = "auth"
+			}
+		} else if e != nil {
+			return t, e
+		}
+	}
+	m.Action = action
+	id, e := op.invokePublished(m)
+	if e != nil {
+		return t, e
+	}
+	return op.protocolTask(m.Alias, id, permission)
 }
 func (s *protocolService) Get(ctx context.Context, alias, id string, results bool) (t protocol.Task, err error) {
 	err = s.run(ctx, "", func(op *operation) error { var e error; t, e = op.protocolTask(alias, id, "read"); return e })

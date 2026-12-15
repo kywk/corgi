@@ -15,12 +15,17 @@ import (
 type invocationMessage struct {
 	Alias, MessageID, ContextID, TaskID, Action string
 	Input                                       json.RawMessage
+	Name, ManifestHash, Source                  string
+	Binding                                     reviewPin
+	expectedBinding                             string
 }
 
 type invocationPublication struct {
 	EffectivePublication
-	scope Scope
-	id    string
+	scope   Scope
+	id      string
+	pin     reviewPin
+	members []string
 }
 
 func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
@@ -40,7 +45,7 @@ func (op *operation) invocationTarget(alias, action string) (invocationPublicati
 		return invocationPublication{}, errNotFound
 	}
 	e := entries[0]
-	return invocationPublication{e, s, publicationBinding{Target: e.Target}.id()}, nil
+	return invocationPublication{EffectivePublication: e, scope: s, id: publicationBinding{Target: e.Target}.id()}, nil
 }
 
 func (op *operation) invokePublished(m invocationMessage) (string, error) {
@@ -58,10 +63,7 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 	default:
 		return "", invalid("Invalid message action")
 	}
-	pub, err := op.invocationTarget(m.Alias, permission)
-	if err != nil {
-		return "", err
-	}
+	var err error
 	if !validID(m.MessageID) || m.ContextID != "" && !validID(m.ContextID) || !json.Valid(m.Input) {
 		return "", invalid("Invalid message")
 	}
@@ -77,33 +79,45 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 	if err = p.checkCreation(); err != nil {
 		return "", err
 	}
-	if !slices.Contains(p.Policy.Capabilities, pub.Contract.capability()) {
-		return "", errPolicy
-	}
 	op.event.WorkspaceID, op.event.ProjectID, op.event.UserID = p.WorkspaceID, p.ID, a.principalID
-	key, _ := json.Marshal([]string{a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID})
+	key, _ := json.Marshal([]string{a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, m.MessageID})
 	// Serialize even a missing row. Read the winner in a fresh READ COMMITTED statement.
 	if _, err = op.exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", string(key)); err != nil {
 		return "", err
 	}
+	id, prior, err := op.priorInvocation(m.MessageID)
+	if err != nil {
+		return "", err
+	}
+	pub, err := op.resolveInvocation(m, permission, id)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(p.Policy.Capabilities, pub.Contract.capability()) {
+		return "", errPolicy
+	}
+	if m.expectedBinding != "" && m.expectedBinding != pub.pinToken() {
+		return "", errBindingRevision
+	}
+	m.Alias, m.Binding = pub.Alias, pub.pin
 	hash := jsonHash(m)
-	var id string
-	var prior []byte
-	err = op.row(`SELECT task_id,request_hash FROM gateway_messages WHERE workspace_id=$1 AND project_id=$2
- AND consumer_id=$3 AND principal_id=$4 AND publication_id=$5 AND message_id=$6`,
-		a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID).Scan(&id, &prior)
-	if err == nil {
+	if id != "" {
 		if !bytes.Equal(hash, prior) {
 			return "", errConflict
+		}
+		var selected string
+		var admitted time.Time
+		if err = op.row("SELECT agent_id,created_at FROM gateway_tasks WHERE id=$1", id).Scan(&selected, &admitted); err != nil {
+			return "", err
+		}
+		if _, err = op.invocationMember(p, pub, selected, pub.Revision, admitted, true); err != nil {
+			return "", err
 		}
 		if err = op.checkTaskResourcePolicyByID(id); err != nil {
 			return "", err
 		}
 		op.event.TaskID = id
 		return id, nil
-	}
-	if err != sql.ErrNoRows {
-		return "", err
 	}
 	if m.Action == "send" {
 		id, err = op.startInvocation(p, pub, m)
@@ -123,6 +137,18 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 	}
 	op.event.TaskID = id
 	return id, nil
+}
+
+func (op *operation) priorInvocation(message string) (string, []byte, error) {
+	a := op.actor
+	var id string
+	var hash []byte
+	err := op.row(`SELECT task_id,request_hash FROM gateway_messages WHERE workspace_id=$1 AND project_id=$2
+ AND consumer_id=$3 AND principal_id=$4 AND message_id=$5`, protocolArgs(a, message)...).Scan(&id, &hash)
+	if err == sql.ErrNoRows {
+		return "", nil, nil
+	}
+	return id, hash, err
 }
 
 func (op *operation) startInvocation(p Project, pub invocationPublication, m invocationMessage) (string, error) {
@@ -147,13 +173,22 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 		_, err = op.exec(`INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id)
  VALUES($1,$2,$3,$4,$5)`, p.WorkspaceID, p.ID, a.consumerID, a.principalID, m.ContextID)
 	} else {
-		err = op.row(`SELECT context_id FROM gateway_contexts WHERE workspace_id=$1 AND project_id=$2
- AND consumer_id=$3 AND principal_id=$4 AND context_id=$5`, p.WorkspaceID, p.ID, a.consumerID, a.principalID, m.ContextID).Scan(&m.ContextID)
+		var compatible bool
+		err = op.row(`SELECT EXISTS(SELECT FROM gateway_tasks t JOIN gateway_task_binding_pins b ON b.task_id=t.id
+ JOIN gateway_publication_revisions r ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=
+ (b.workspace_id,b.project_id,b.publication_id,b.publication_revision)
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.consumer_id=$3 AND t.principal_id=$4 AND t.a2a_context_id=$5
+ AND b.binding_id=$6 AND r.contract_id=$7 AND r.contract_version=$8)
+ FROM gateway_contexts WHERE workspace_id=$1 AND project_id=$2 AND consumer_id=$3 AND principal_id=$4 AND context_id=$5`,
+			p.WorkspaceID, p.ID, a.consumerID, a.principalID, m.ContextID, pub.pin.ID, pub.Contract.ID, pub.Contract.Version).Scan(&compatible)
+		if err == nil && !compatible {
+			return "", errBindingRevision
+		}
 	}
 	if err != nil {
 		return "", missing(err)
 	}
-	member, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{})
+	member, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{}, false)
 	if err != nil {
 		return "", err
 	}
@@ -176,6 +211,15 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
  VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$4,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'queued',$20,$20)`,
 		id, p.WorkspaceID, p.ID, a.principalID, a.keyID, a.keyLineageID, a.consumerID, pub.id, pub.Revision, m.ContextID, snapshot.AgentID, raw,
 		snapshot.Capability, pq.Array(snapshot.Tools), model, snapshot.ModelRequests, []byte(m.Input), p.Background, p.PolicyVersion, op.now)
+	if err != nil {
+		return "", err
+	}
+	source := m.Source
+	if source == "" {
+		source = "a2a"
+	}
+	_, err = op.exec(`INSERT INTO gateway_task_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,manifest_hash,authorization_snapshot)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13)`, op.regArgs(a.consumerID, a.principalID, pub.id, pub.Revision, id, pub.pin.ID, pub.pin.Revision, source, m.ManifestHash, reviewJSON(crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}))...)
 	if err != nil {
 		return "", err
 	}
@@ -208,26 +252,20 @@ type invocationSelection struct {
 }
 
 // Continuations check current membership but keep the original revision and never rotate.
-func (op *operation) invocationMember(p Project, pub invocationPublication, selected string, revision int64, admitted time.Time) (invocationSelection, error) {
+func (op *operation) invocationMember(p Project, pub invocationPublication, selected string, revision int64, admitted time.Time, replay bool) (invocationSelection, error) {
 	var empty invocationSelection
 	_, settings, err := op.workbenchPublishedSettings(pub.scope, pub.Revision)
 	if err != nil {
 		return empty, err
 	}
-	members := settings.members(pub.Target)
+	members := slices.DeleteFunc(slices.Clone(settings.members(pub.Target)), func(id string) bool { return !slices.Contains(pub.members, id) })
 	if selected != "" {
 		if !slices.Contains(members, selected) {
 			return empty, errNotFound
 		}
 		members = []string{selected}
 		if revision != pub.Revision {
-			_, settings, err = op.workbenchPublishedSettings(pub.scope, revision)
-			if err != nil {
-				return empty, err
-			}
-			if !slices.Contains(settings.members(pub.Target), selected) {
-				return empty, errNotFound
-			}
+			return empty, errBindingRevision
 		}
 	} else if pub.Target.Type == "group" {
 		members, err = op.workbenchCandidateOrder(pub.scope, revision, workbenchTargetRoute{WorkbenchTaskTarget: pub.Target, Strategy: settings.Groups[pub.Target.ID].Strategy, Agents: members})
@@ -244,7 +282,7 @@ func (op *operation) invocationMember(p Project, pub invocationPublication, sele
 			return empty, err
 		}
 		var grant int64
-		if enabled {
+		if enabled && pin.Contract != nil {
 			grant, err = op.checkPublicationMember(pub.scope, id, pin)
 		}
 		if err != nil {
@@ -253,16 +291,22 @@ func (op *operation) invocationMember(p Project, pub invocationPublication, sele
 		if grant == 0 {
 			err = errNotFound
 		} else if pin.RemoteRevision != 0 {
-			selection.remote = true
 			selection.Snapshot = CompanyAgentSnapshot{AgentID: id, AssignmentRevision: pin.AssignmentRevision, Capability: pin.Contract.capability(), PolicyVersion: p.PolicyVersion, Tools: []string{}}
-			return selection, nil
+			err = op.applyBindingSnapshot(pub.scope, op.actor.accessClientID, pub.pin, &selection.Snapshot)
+			if err == nil {
+				selection.remote = true
+				return selection, nil
+			}
 		} else {
 			candidate := workbenchCandidate{index: i}
 			candidate.WorkbenchAttemptConfiguration, err = op.workbenchConfiguration(p, pub.scope, settings, revision, pub.Target, id, admitted)
 			if err == nil {
+				err = op.applyBindingSnapshot(pub.scope, op.actor.accessClientID, pub.pin, &candidate.Snapshot)
+			}
+			if err == nil {
 				candidate.Model, err = (workbenchDispatchOwners{}).binding(op, pub.scope, candidate.Snapshot)
 			}
-			if err == nil && !budgetFits(p, candidate.Snapshot.ModelRequests) {
+			if err == nil && !replay && !budgetFits(p, candidate.Snapshot.ModelRequests) {
 				err = errBudget
 			}
 			if err == nil {
@@ -329,7 +373,7 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	if !slices.Contains(p.Policy.Capabilities, t.Capability) {
 		return errPolicy
 	}
-	member, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt)
+	member, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt, false)
 	if err != nil {
 		return err
 	}

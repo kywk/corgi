@@ -111,7 +111,7 @@ func (a adapter) call(ctx context.Context, req *sdk.CallToolRequest, p protocol.
 	if !validInput(p.Input, input) {
 		return toolError("Invalid tool arguments"), nil
 	}
-	t, err := a.Send(ctx, protocol.Message{Alias: p.Alias, MessageID: rand.Text(), Input: input})
+	t, err := a.Send(ctx, protocol.Message{Resolution: p.Resolution, Alias: p.Alias, MessageID: rand.Text(), Input: input})
 	if err != nil {
 		return nil, rpcError(err)
 	}
