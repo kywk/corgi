@@ -156,3 +156,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 ## 消費端註冊與配給
 
 [CR01 共用向量](testdata/consumer-registration/README.md) 可離線執行。使用上方的隔離 PostgreSQL 測試設定執行 `go test -count=1 -v ./integration -run '^TestRegistrationAccessClient$'`。此案例以 Flyway 範本啟動 Gateway，讀取 [Access Client 範例](../examples/embedded/access-client.json)，核對不同權限的兩把 Key、拒絕擴權、輪替與收窄上限。不需常駐節點。未設定 GATEWAY_TEST_DATABASE_URL 時會略過，不能列為通過。
+
+在 sdks/node 執行 npm ci 後，從根目錄執行 `bash integration/sdk_registration/run.sh`。工具以三語 SDK 比對首次宣告的 YAML、JSON 和兩種匯出，核對握手索引與完整補送結果。只讀合成樣本，暫存輸出含正文，結束自動刪除。
+
+執行 `go test -count=1 -v ./integration -run '^TestRegistrationConcurrentFirstContact$'` 驗證空專案並行申請、禁止偽造摘要、無探索權與跨 Client 拒絕。需隔離測試資料庫。

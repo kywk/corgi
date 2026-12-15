@@ -60,12 +60,22 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 
 ### 握手與可用性
 
-`POST /v1/handshake` 接受 `{"projects":["notes","other"]}`。SDK 各專案並行各送一項。空陣列或格式錯誤回 400，無效 Key 回 401。有效 Key 即使個別項目遭拒也回 200，依從零開始的 `index` 對應輸入。只回傳要求的範圍。
+`POST /v1/handshake` 以物件清單協商每個 Project。舊字串陣列回 400。SDK 每次送一個 Project，HTTP 可批次查詢。無效 Key 回 401。個別拒絕仍回 200，依 index 對應，先檢查 errors 再採用成功結果。以下為使用 discover 的請求與回應。
 
 ```json
-{"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"},"projects":[{"index":0,"accessClient":"ac_reports","id":"prj_019b4a2e-7c12-7000-8000-123456789abc","slug":"notes","name":"Notes","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[{"index":1,"code":"project_inaccessible"}]}
+{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[{"ref":"accounting","manifestVersion":"1.0","source":"discover"}]}
 ```
 
+```json
+{"protocolVersion":"1.0","supported":["agent_bindings","incremental_sync"],"negotiated":["agent_bindings","incremental_sync"],"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_erp","available":true,"revision":1,"agents":[],"missing":[],"slug":"accounting","name":"Accounting","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[],"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"}}
+```
+
+單純握手不建立申請。以 `manifest` 查宣告，或 `hybrid` 合併探索。申請端憑證可以在空 Project 提交需求。完整欄位、版本條件、錯誤與[補送範例](../docs/requirements/consumer-registration/interfaces.md#缺件補送範例)依註冊契約。握手和補送封包各上限 4 MiB，Manifest 展開後仍限 2 MiB。
+
+- `POST /v1/projects/{project}/registrations` 輸入完整索引與缺件正文。新建 201、同份重送 200。申請不授權執行。
+- `GET /v1/projects/{project}/registrations/{registrationId}` 由同一 Access Client 按申請動作讀取。不可見與不存在均回 404。
+- `GET /v1/projects/{project}/bindings` 需 discover，只列授權範圍內的配給。
+- `POST /v1/projects/{project}/retirements` 只提交退役申請，需 requestAgent，按 operationId 去重。
 - `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。`parentProjectId` 目前為 null，`createSubproject` 保留為 false。現行版本未提供建立子專案的消費端路由。
 - `GET /v1/projects/{project}/availability` 一次讀取一致快照，不分頁、不觸發推論。具 `discover` 時包含可見但停用的發布目標，完整結果中消失的目標立即失效。無 `discover` 時 `targets=[]`，具 `invoke` 者可用 `?alias=summary` 精查已知目標，只更新該目標的有效期。不可藉由查詢列舉未授權的別名或 Group 成員。
 

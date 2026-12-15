@@ -24,20 +24,7 @@ B0～B4 的實作已通過[驗收](verification.md)。欄位、錯誤與路由�
 
 ### 握手與初始狀態
 
-SDK 對每一項各送一次 `POST /v1/handshake`，例如 `{"projects":["hr-service"]}`。保留已確認的陣列格式。HTTP 呼叫者可一次查多項，成功與失敗分別放在 projects 和 errors，依輸入索引對應，回應不含未請求專案。空陣列或格式錯誤回 400，全域憑證無效回 401。有效 Key 遇到個別拒絕仍回 200，SDK 必須檢查對應項目，不能把 HTTP 成功視為授權成功。
-
-```json
-{
-  "workspace": {"id":"ws_demo","name":"Demo"},
-  "apiKey": {"name":"Service","expiresAt":"2027-12-31T23:59:59Z"},
-  "projects": [{
-    "index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc",
-    "slug":"hr-service","name":"HR","parentProjectId":null,
-    "permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}
-  }],
-  "errors":[]
-}
-```
+握手已由[消費端註冊契約](../consumer-registration/interfaces.md)取代。SDK 每個 Project 各送一次物件格式請求，按 index 檢查成功與失敗。實際封包見 [HTTP v1](../../../contracts/http-v1.md#握手與可用性)。
 
 例如第二項不可見時，僅附 `{"index":1,"code":"project_inaccessible"}`，不區分不存在與無權限。B5 前 parentProjectId 為 null，createSubproject 為 false。握手後立即獨立讀取該專案快照。
 

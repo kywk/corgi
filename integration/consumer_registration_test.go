@@ -1,7 +1,10 @@
 package integration
 
 import (
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -57,4 +60,173 @@ func TestRegistrationAccessClient(t *testing.T) {
 	h.admin.want(t, 200, "PUT", path, input)
 	h.serviceKey(ci.Token).want(t, 200, "GET", projectPath, nil)
 	h.serviceKey(rotated.Token).want(t, 403, "GET", projectPath, nil)
+}
+
+// Use the canonical CR01 index and the original bodies independently, so
+// Gateway and fixture author cannot accidentally share the same digest code.
+func registrationFixture(t *testing.T) (object, object) {
+	t.Helper()
+	const dir = "testdata/consumer-registration/"
+	var data struct {
+		Manifests map[string]struct{ Canonical, Hash string }
+	}
+	load := func(name string, v any) {
+		b, err := os.ReadFile(dir + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(b, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load("cases.json", &data)
+	first := data.Manifests["first.json"]
+	var doc struct {
+		Namespace string
+		Skills    []struct{ Name, Content string }
+	}
+	load("first.json", &doc)
+	var index object
+	if err := json.Unmarshal([]byte(first.Canonical), &index); err != nil {
+		t.Fatal(err)
+	}
+	index["manifestHash"] = first.Hash
+	for _, v := range index["agents"].([]any) {
+		a := v.(object)
+		encoded, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a["requirementHash"] = fmt.Sprintf("sha256:%x", sha256.Sum256(encoded))
+	}
+	projected, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project object
+	if err = json.Unmarshal(projected, &project); err != nil {
+		t.Fatal(err)
+	}
+	project["source"] = "manifest"
+	project["ref"] = project["project"]
+	delete(project, "project")
+	for _, v := range index["resources"].([]any) {
+		r := v.(object)
+		for _, s := range doc.Skills {
+			if doc.Namespace+"."+s.Name == r["name"] {
+				r["content"] = s.Content
+			}
+		}
+	}
+	return object{"protocolVersion": "1.0", "capabilities": object{"required": []string{"agent_bindings"}, "optional": []string{"incremental_sync"}}, "projects": []object{project}}, index
+}
+
+func TestRegistrationConcurrentFirstContact(t *testing.T) {
+	cfg := governanceTestConfig(t)
+	h := openHarness(t, cfg, "")
+	const ws = "onboarding"
+	h.createWorkspace(t, ws)
+	p := h.createProject(t, ws, "accounting", "pool", []string{"model"}, nil)
+	issue := func(name string) api {
+		key := h.admin.keyBody(t, name, p)
+		key["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill"}, "targets": []string{}}}
+		issued := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(ws), key))
+		return h.serviceKey(issued.Token)
+	}
+	a, other := issue("ci"), issue("unrelated")
+	hello, body := registrationFixture(t)
+	const handshake = "/v1/handshake"
+	path := "/v1/projects/" + p.id + "/registrations"
+	a.want(t, 400, "POST", handshake, object{"projects": []string{p.id}})
+	result := readJSON[struct {
+		Projects []struct {
+			ID              string
+			Missing, Agents []object
+		}
+	}](t, a.want(t, 200, "POST", handshake, hello))
+	if len(result.Projects) != 1 || result.Projects[0].ID != p.id || len(result.Projects[0].Missing) != 5 || len(result.Projects[0].Agents) != 3 {
+		t.Fatalf("incomplete plan: %v", result)
+	}
+	db, err := sql.Open("postgres", cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	count := func(want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM gateway_registrations WHERE workspace_id=$1", ws).Scan(&n); err != nil || n != want {
+			t.Fatalf("registrations: %d, want %d: %v", n, want, err)
+		}
+	}
+	count(0)
+	tampered := body["resources"].([]any)[0].(object)
+	original := tampered["content"]
+	tampered["content"] = original.(string) + "\n"
+	a.want(t, 400, "POST", path, body)
+	tampered["content"] = original
+	count(0)
+	const workers = 20
+	type outcome struct {
+		r   response
+		err error
+	}
+	ch := make(chan outcome, workers)
+	start := make(chan struct{})
+	for range workers {
+		go func() {
+			<-start
+			r, err := a.request(t.Context(), "POST", handshake, hello)
+			if err == nil && r.status == 200 {
+				r, err = a.request(t.Context(), "POST", path, body)
+			}
+			ch <- outcome{r, err}
+		}()
+	}
+	close(start)
+	created := 0
+	id := ""
+	for range workers {
+		out := <-ch
+		if out.err != nil || out.r.status != 201 && out.r.status != 200 {
+			t.Errorf("registration HTTP %d: %v", out.r.status, out.err)
+			continue
+		}
+		if out.r.status == 201 {
+			created++
+		}
+		var receipt struct {
+			RegistrationID string
+			Items          []struct{ Kind, Name, Status string }
+		}
+		if err := json.Unmarshal(out.r.body, &receipt); err != nil || receipt.RegistrationID == "" {
+			t.Errorf("missing receipt: %v", err)
+			continue
+		}
+		if id == "" {
+			id = receipt.RegistrationID
+		}
+		if id != receipt.RegistrationID || len(receipt.Items) != 9 {
+			t.Errorf("expected one receipt with 3 agents, 5 skills and a namespace, got %v", receipt)
+		}
+		for _, item := range receipt.Items {
+			if item.Status != "pending_review" {
+				t.Errorf("unexpected automatic decision: %v", item)
+			}
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d, want 1", created)
+	}
+	count(1)
+	a.want(t, 200, "GET", path+"/"+id, nil)
+	other.want(t, 404, "GET", path+"/"+id, nil)
+	a.want(t, 403, "GET", "/v1/projects/"+p.id+"/bindings", nil)
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_registration_candidates WHERE workspace_id=$1`, ws).Scan(&n); err != nil || n != 9 {
+		t.Fatalf("candidate quota: %d, want 9: %v", n, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_registration_namespaces WHERE workspace_id=$1`, ws).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unexpected namespace grant: %d: %v", n, err)
+	}
 }

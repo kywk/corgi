@@ -32,7 +32,7 @@ SDK 每次一個 Project。ref 原樣帶入 project，回應 index 從 0 起，�
 ```
 
 ```json
-{"protocolVersion":"1.0","supported":["agent_bindings","incremental_sync"],"negotiated":["agent_bindings","incremental_sync"],"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_erp","available":true,"revision":1,"agents":[],"missing":[]}],"errors":[]}
+{"protocolVersion":"1.0","supported":["agent_bindings","incremental_sync"],"negotiated":["agent_bindings","incremental_sync"],"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_erp","available":true,"revision":1,"agents":[],"missing":[],"slug":"accounting","name":"Accounting","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[],"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"}}
 ```
 
 1. discover 取可探索配給。manifest 只查宣告。hybrid 合併，與 discover 均需探索權，同名不同配給回 binding_conflict，不覆蓋。manifest 與 hybrid須送 manifestHash、resources 完整索引和 agents 完整需求，每項另附 requirementHash。握手不收正文，missing 只列有權補送的資源。未配給但可申請的需求回 unassigned。plan、verify-only 不補送。

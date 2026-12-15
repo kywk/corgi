@@ -108,7 +108,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			limit := requestBodyLimit(r)
 			body, err := io.ReadAll(http.MaxBytesReader(limitWriter, original, limit))
 			if err != nil {
-				writeError(w, invalid("Could not read JSON body or body exceeds "+strconv.FormatInt(limit>>20, 10)+" MiB"))
+				fault := invalid("Could not read JSON body or body exceeds " + strconv.FormatInt(limit>>20, 10) + " MiB")
+				var tooLarge *http.MaxBytesError
+				if registrationHTTP(r) && errors.As(err, &tooLarge) {
+					fault = &apiError{413, "payload_too_large", "Registration envelope exceeds 4 MiB"}
+				}
+				writeRequestError(w, r, fault)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
@@ -137,7 +142,7 @@ func (g *Gateway) routes() {
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.remoteAgentRoutes()
- g.upstreamMCPRoutes()
+	g.upstreamMCPRoutes()
 	if g.artifacts != nil {
 		g.mux.HandleFunc("/artifacts/download", g.downloadArtifact)
 	}
@@ -200,7 +205,7 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 				writeReply(w, respond(fault.status, map[string]*agentResourceError{"error": resourceProblem}))
 				return
 			}
-			writeError(w, fault)
+			writeRequestError(w, r, fault)
 			return
 		}
 		writeReply(w, out)
@@ -344,6 +349,52 @@ func writeError(w http.ResponseWriter, err *apiError) {
 	writeReply(w, respond(err.status, map[string]*apiError{"error": err}))
 }
 
+// Registration operations carry the same actionable problem shape even
+// when authentication or buffering fails before the handler runs.
+func registrationHTTP(r *http.Request) bool {
+	if r.URL.Path == "/v1/handshake" {
+		return r.Method == http.MethodPost
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/projects/")
+	if !ok {
+		return false
+	}
+	project, op, ok := strings.Cut(rest, "/")
+	if !ok || project == "" {
+		return false
+	}
+	if r.Method == http.MethodPost {
+		return op == "registrations" || op == "retirements" || op == "availability/query"
+	}
+	return r.Method == http.MethodGet && (op == "bindings" || strings.HasPrefix(op, "registrations/"))
+}
+
+func writeRequestError(w http.ResponseWriter, r *http.Request, fault *apiError) {
+	if !registrationHTTP(r) {
+		writeError(w, fault)
+		return
+	}
+	if fault.status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	trace, err := randomID("trace_")
+	if err != nil {
+		trace = "trace_unavailable"
+	}
+	retry := fault.status == 429 || fault.status >= 502 && fault.status <= 504
+	action := "consumer"
+	if retry {
+		action = "none"
+	} else if fault.status == 403 || fault.status == 404 {
+		action = "admin"
+	}
+	problem := map[string]any{"code": fault.Code, "message": fault.Message, "retryable": retry, "actionRequired": action, "traceId": trace}
+	if seconds, err := strconv.Atoi(w.Header().Get("Retry-After")); err == nil && seconds >= 0 {
+		problem["retryAfter"] = seconds
+	}
+	writeReply(w, respond(fault.status, map[string]any{"error": problem}))
+}
+
 const requestLimit = 1 << 20
 
 // providerResultLimit matches the 2 MiB inbound model response limit so outbound
@@ -351,6 +402,9 @@ const requestLimit = 1 << 20
 const providerResultLimit = 2 << 20
 
 func requestBodyLimit(r *http.Request) int64 {
+	if registrationHTTP(r) && r.Method == http.MethodPost && !strings.HasSuffix(r.URL.Path, "/retirements") {
+		return 4 << 20
+	}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/model-providers/") && strings.HasSuffix(r.URL.Path, "/result") {
 		return providerResultLimit
 	}

@@ -22544,7 +22544,6 @@
     "/v1/handshake": {
       "post": {
         "operationId": "handshake",
-        "summary": "驗證指定專案的存取資格",
         "security": [
           {
             "WorkspaceBearer": []
@@ -22552,36 +22551,148 @@
         ],
         "responses": {
           "200": {
-            "description": "驗證指定專案的存取資格",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              }
-            },
+            "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HandshakeResponse"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
             }
           },
           "400": {
-            "$ref": "#/components/responses/InvalidRequest"
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
           },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "413": {
+            "description": "超出大小或數量上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
           },
           "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
           }
         },
+        "x-permission": "project access + source",
         "requestBody": {
           "required": true,
           "content": {
@@ -22591,8 +22702,711 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/projects/{project}/registrations": {
+      "post": {
+        "operationId": "register",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRegistration"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "201": {
+            "description": "建立申請",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRegistration"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "413": {
+            "description": "超出大小或數量上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
         },
-        "description": "SDK 逐專案送出單項陣列。HTTP 可批次查詢，依從零起算的 index 配對。個別拒絕仍回 200，只回 index 和 project_inaccessible。暫停專案仍可握手。空陣列回 400，整把 Key 無效回 401。"
+        "x-permission": "requestAgent | registerSkill | registerHarness",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationRegister"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/registrations/{registrationId}": {
+      "get": {
+        "operationId": "getRegistration",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRegistration"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "own item action",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          },
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationRegistrationId"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/bindings": {
+      "get": {
+        "operationId": "listBindings",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationBindings"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "discover",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/retirements": {
+      "post": {
+        "operationId": "requestRetirement",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRegistration"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "201": {
+            "description": "建立申請",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRegistration"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "413": {
+            "description": "超出大小或數量上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "requestAgent",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationRetirement"
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects": {
@@ -48478,44 +49292,141 @@
           }
         }
       },
-      "HandshakeRequest": {
+      "HandshakeResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "projects"
-        ],
         "properties": {
+          "protocolVersion": {
+            "const": "1.0"
+          },
+          "supported": {
+            "$ref": "#/components/schemas/RegistrationIdentifiers"
+          },
+          "negotiated": {
+            "$ref": "#/components/schemas/RegistrationIdentifiers"
+          },
           "projects": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ProjectSelector"
-            },
-            "minItems": 1
+              "$ref": "#/components/schemas/HandshakeProject"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationProblem"
+            }
+          },
+          "workspace": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "apiKey": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "expiresAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
           }
-        }
+        },
+        "required": [
+          "protocolVersion",
+          "supported",
+          "negotiated",
+          "projects",
+          "errors",
+          "workspace",
+          "apiKey"
+        ]
+      },
+      "RegistrationIdentifiers": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+        },
+        "uniqueItems": true
       },
       "HandshakeProject": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "index",
-          "id",
-          "slug",
-          "name",
-          "parentProjectId",
-          "permissions",
-          "accessClient"
-        ],
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RegistrationProjectId"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/RegistrationClientId"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationAgentStatus"
+            }
+          },
+          "serverMinInterval": {
+            "type": "integer",
+            "minimum": 0
+          },
           "index": {
             "type": "integer",
             "minimum": 0
           },
-          "id": {
-            "$ref": "#/components/schemas/CanonicalProjectId"
+          "missing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationResourceIndex"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationProblem"
+            }
           },
           "slug": {
-            "$ref": "#/components/schemas/ProjectSlug"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegistrationSlug"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string",
@@ -48556,84 +49467,1031 @@
                 }
               }
             }
-          },
-          "accessClient": {
-            "$ref": "#/components/schemas/AccessClientId"
           }
-        }
+        },
+        "required": [
+          "id",
+          "accessClient",
+          "available",
+          "revision",
+          "agents",
+          "index",
+          "missing",
+          "slug",
+          "name",
+          "parentProjectId",
+          "permissions"
+        ]
       },
-      "HandshakeResponse": {
+      "RegistrationProjectId": {
+        "type": "string",
+        "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "RegistrationClientId": {
+        "type": "string",
+        "pattern": "^ac_[A-Za-z0-9_-]{1,125}$"
+      },
+      "RegistrationRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "RegistrationAgentStatus": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "workspace",
-          "apiKey",
-          "projects",
-          "errors"
-        ],
         "properties": {
-          "workspace": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "name"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1
+          "name": {
+            "$ref": "#/components/schemas/RegistrationName"
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline",
+              "unknown"
+            ]
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "error": {
+            "$ref": "#/components/schemas/RegistrationProblem"
+          },
+          "registration": {
+            "$ref": "#/components/schemas/RegistrationState"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastOnlineAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "onlineValidUntil": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "statusValidUntil": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "allowQueue": {
+            "type": "boolean"
+          },
+          "activeRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "desiredRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "pendingApproval": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "online",
+          "available",
+          "ready",
+          "observedAt",
+          "onlineValidUntil",
+          "statusValidUntil"
+        ],
+        "dependentRequired": {
+          "bindingId": [
+            "bindingRevision"
+          ],
+          "bindingRevision": [
+            "bindingId"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "online": {
+                  "type": "string",
+                  "enum": [
+                    "unknown",
+                    "offline"
+                  ]
+                },
+                "available": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "allowQueue"
+              ],
+              "properties": {
+                "allowQueue": {
+                  "const": true
+                }
               }
             }
           },
-          "apiKey": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "name",
-              "expiresAt"
-            ],
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1
+          {
+            "if": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
               },
-              "expiresAt": {
-                "$ref": "#/components/schemas/NullableTimestamp"
+              "required": [
+                "enabled"
+              ]
+            },
+            "then": {
+              "required": [
+                "bindingId",
+                "bindingRevision"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "available": {
+                  "const": false
+                }
+              },
+              "required": [
+                "available"
+              ]
+            },
+            "then": {
+              "required": [
+                "error"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "ready": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "online": {
+                  "const": "online"
+                },
+                "available": {
+                  "const": true
+                }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "available": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "RegistrationName": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "RegistrationBindingId": {
+        "type": "string",
+        "pattern": "^bind_[A-Za-z0-9_-]{1,123}$"
+      },
+      "RegistrationProblem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "actionRequired": {
+            "type": "string",
+            "enum": [
+              "none",
+              "admin",
+              "consumer"
+            ]
+          },
+          "traceId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+          },
+          "retryAfter": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable",
+          "actionRequired",
+          "traceId"
+        ]
+      },
+      "RegistrationState": {
+        "type": "string",
+        "enum": [
+          "submitted",
+          "pending_review",
+          "reviewing",
+          "testing",
+          "changes_requested",
+          "rejected",
+          "approved",
+          "enabled",
+          "disabled",
+          "retired",
+          "revoked"
+        ]
+      },
+      "RegistrationResourceIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "harness"
+            ]
+          },
+          "name": {
+            "$ref": "#/components/schemas/RegistrationResourceName"
+          },
+          "contentHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "contentHash"
+        ]
+      },
+      "RegistrationResourceName": {
+        "type": "string",
+        "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*\\.)+[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "RegistrationDigest": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      },
+      "RegistrationSlug": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "minLength": 3,
+        "maxLength": 63
+      },
+      "RegistrationFailure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/RegistrationProblem"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "HandshakeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "protocolVersion": {
+            "const": "1.0"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "$ref": "#/components/schemas/RegistrationIdentifiers"
+              },
+              "optional": {
+                "$ref": "#/components/schemas/RegistrationIdentifiers"
+              }
+            },
+            "required": [
+              "required",
+              "optional"
+            ]
           },
           "projects": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/HandshakeProject"
+              "$ref": "#/components/schemas/RegistrationProjectRequest"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "protocolVersion",
+          "capabilities",
+          "projects"
+        ]
+      },
+      "RegistrationProjectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/RegistrationProject"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "discover",
+              "manifest",
+              "hybrid"
+            ]
+          },
+          "manifestVersion": {
+            "const": "1.0"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/RegistrationClientId"
+          },
+          "manifestHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationDemand"
+            },
+            "maxItems": 100
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationResourceIndex"
+            },
+            "maxItems": 250,
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "skill"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 200
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "harness"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 50
+              }
+            ]
+          }
+        },
+        "required": [
+          "ref",
+          "source",
+          "manifestVersion"
+        ],
+        "if": {
+          "properties": {
+            "source": {
+              "const": "discover"
+            }
+          }
+        },
+        "then": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "manifestHash"
+                ]
+              },
+              {
+                "required": [
+                  "agents"
+                ]
+              },
+              {
+                "required": [
+                  "resources"
+                ]
+              }
+            ]
+          }
+        },
+        "else": {
+          "required": [
+            "manifestHash",
+            "agents",
+            "resources"
+          ]
+        }
+      },
+      "RegistrationProject": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RegistrationProjectId"
+          },
+          {
+            "$ref": "#/components/schemas/RegistrationSlug"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/RegistrationProjectId"
+              },
+              "slug": {
+                "$ref": "#/components/schemas/RegistrationSlug"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        ]
+      },
+      "RegistrationDemand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/RegistrationName"
+          },
+          "required": {
+            "type": "boolean",
+            "default": true
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "preferredAgent": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "optionalSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            },
+            "uniqueItems": true,
+            "maxItems": 200
+          },
+          "requiredSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            },
+            "uniqueItems": true,
+            "maxItems": 200
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            },
+            "uniqueItems": true,
+            "maxItems": 50
+          },
+          "requiredTools": {
+            "$ref": "#/components/schemas/RegistrationIdentifiers"
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "inputSchema": {
+            "$ref": "#/components/schemas/RegistrationContract"
+          },
+          "outputSchema": {
+            "$ref": "#/components/schemas/RegistrationContract"
+          },
+          "requirementHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          }
+        },
+        "required": [
+          "name",
+          "requirementHash"
+        ],
+        "dependentRequired": {
+          "bindingId": [
+            "bindingRevision"
+          ],
+          "bindingRevision": [
+            "bindingId"
+          ]
+        },
+        "not": {
+          "required": [
+            "bindingId",
+            "preferredAgent"
+          ]
+        }
+      },
+      "RegistrationReference": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RegistrationResourceName"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/components/schemas/RegistrationResourceName"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^\\^?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+              },
+              "revision": {
+                "$ref": "#/components/schemas/RegistrationRevision"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "not": {
+              "required": [
+                "version",
+                "revision"
+              ]
+            }
+          }
+        ]
+      },
+      "RegistrationContract": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/RegistrationJsonValue"
+        },
+        "$comment": "Validate as JSON Schema 2020-12 offline. Only local fragment references."
+      },
+      "RegistrationJsonValue": {
+        "anyOf": [
+          {
+            "type": [
+              "null",
+              "boolean",
+              "string"
+            ]
+          },
+          {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "multipleOf": 1e-06
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationJsonValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RegistrationJsonValue"
+            }
+          }
+        ]
+      },
+      "RegistrationRegistration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registrationId": {
+            "$ref": "#/components/schemas/RegistrationRegistrationId"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationItem"
             }
           },
           "errors": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "index",
-                "code"
-              ],
-              "properties": {
-                "index": {
-                  "type": "integer",
-                  "minimum": 0
+              "$ref": "#/components/schemas/RegistrationProblem"
+            }
+          }
+        },
+        "required": [
+          "registrationId",
+          "items"
+        ]
+      },
+      "RegistrationRegistrationId": {
+        "type": "string",
+        "pattern": "^reg_[A-Za-z0-9_-]{1,124}$"
+      },
+      "RegistrationItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "skill",
+              "harness",
+              "namespace",
+              "retirement"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RegistrationState"
+          },
+          "actionRequired": {
+            "type": "string",
+            "enum": [
+              "none",
+              "admin",
+              "consumer"
+            ]
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+            }
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "error": {
+            "$ref": "#/components/schemas/RegistrationProblem"
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          }
+        },
+        "required": [
+          "itemId",
+          "kind",
+          "name",
+          "revision",
+          "status",
+          "actionRequired"
+        ],
+        "dependentRequired": {
+          "bindingId": [
+            "bindingRevision"
+          ],
+          "bindingRevision": [
+            "bindingId"
+          ]
+        }
+      },
+      "RegistrationRegister": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/RegistrationProject"
+          },
+          "manifestVersion": {
+            "const": "1.0"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/RegistrationClientId"
+          },
+          "manifestHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationDemand"
+            },
+            "maxItems": 100
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationSubmission"
+            },
+            "maxItems": 250,
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "skill"
+                    }
+                  }
                 },
-                "code": {
-                  "const": "project_inaccessible"
-                }
+                "minContains": 0,
+                "maxContains": 200
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "harness"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 50
+              }
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "manifestVersion",
+          "manifestHash",
+          "agents",
+          "resources"
+        ],
+        "anyOf": [
+          {
+            "properties": {
+              "agents": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "resources": {
+                "minItems": 1
               }
             }
           }
+        ]
+      },
+      "RegistrationSubmission": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "harness"
+            ]
+          },
+          "name": {
+            "$ref": "#/components/schemas/RegistrationResourceName"
+          },
+          "contentHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RegistrationVersion"
+          },
+          "content": {
+            "$ref": "#/components/schemas/RegistrationContent"
+          },
+          "requiredSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            },
+            "uniqueItems": true,
+            "maxItems": 200
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            },
+            "uniqueItems": true,
+            "maxItems": 50
+          },
+          "requiredTools": {
+            "$ref": "#/components/schemas/RegistrationIdentifiers"
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/RegistrationContract"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "contentHash"
+        ],
+        "dependentRequired": {
+          "requiredSkills": [
+            "content"
+          ],
+          "harnesses": [
+            "content"
+          ],
+          "requiredTools": [
+            "content"
+          ],
+          "requiredCapabilities": [
+            "content"
+          ],
+          "parameters": [
+            "content"
+          ]
         }
+      },
+      "RegistrationVersion": {
+        "type": "string",
+        "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+      },
+      "RegistrationContent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32768,
+        "description": "最多 32768 UTF-8 bytes，另驗位元組數。"
+      },
+      "RegistrationBindings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationBinding"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "bindings"
+        ]
+      },
+      "RegistrationBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/RegistrationName"
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "inputSchema": {
+            "$ref": "#/components/schemas/RegistrationContract"
+          },
+          "outputSchema": {
+            "$ref": "#/components/schemas/RegistrationContract"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            }
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReference"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "bindingId",
+          "bindingRevision",
+          "capabilities"
+        ]
+      },
+      "RegistrationRetirement": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "operationId",
+          "bindingId",
+          "bindingRevision",
+          "reason"
+        ]
       },
       "TargetAvailability": {
         "type": "object",

@@ -1,6 +1,6 @@
 # 消費端串接指南
 
-本頁說明現行介面。規劃中的 Manifest、配給與心跳另見[消費端設定與使用指南（目標版本）](consumer-registration.md)。
+本頁說明現行介面。Manifest 與申請操作和待交付的配給、心跳另見[消費端設定與使用指南（目標版本）](consumer-registration.md)。
 
 先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、專案內別名、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。
 
@@ -24,7 +24,7 @@
 | [Java](../../sdks/java/README.md) | `Corgi.connect(options)` | `client.project("notes")`、`p.agent("notes-summary")` | `client.projects().open("reports")` |
 | [Node.js](../../sdks/node/README.md) | `Corgi.connect({ endpoint, apiKey, projects: ["notes"] })` | `client.project("notes")`、`p.agent("notes-summary")` | `client.projects.open("reports")` |
 
-1. 連線立即回傳。每個專案背景各送一次 `POST /v1/handshake`，例如 `{"projects":["notes"]}`。HTTP 200 仍要按 `index` 檢查 `projects` 與 `errors`。只有通過的專案才以回傳的正式 ID 查 `GET /v1/projects/{project}/availability`。`GET /v1/projects` 只列可選專案。多專案一定要明選，其他專案慢或拒絕時，已就緒的專案仍能服務。
+1. 連線立即回傳。每個專案背景各送一次 `POST /v1/handshake`，例如 `{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[{"ref":"notes","manifestVersion":"1.0","source":"discover"}]}`。HTTP 200 仍要按 `index` 檢查 `projects` 與 `errors`。只有通過的專案才以回傳的正式 ID 查 `GET /v1/projects/{project}/availability`。`GET /v1/projects` 只列可選專案。多專案一定要明選，其他專案慢或拒絕時，已就緒的專案仍能服務。
 2. 用 `waitUntilReady` 等目標，逾時只結束本次等待。`status()`、`isAvailable()` 只讀本機（Go 方法首字母大寫）。Project 和目標都為 `AVAILABLE` 才送新工作。Group 與 Agent 使用同一入口。無 `discover` 但有 `invoke` 時，SDK 以 `?alias=notes-summary` 精查已知別名，不延長其他目標的有效期。
 3. 預設正常每 30 秒檢查，單次逾時 5 秒，異常從 5 秒指數退避到 60 秒。快照達 90 秒即失效，停止新送件。監聽 `project.statusChanged`、`agent.statusChanged`，依專案 ID 和別名處理降級。恢復後只送新請求，不補送遭拒工作。
 4. 一般 GET 與固定 `messageId` 的送件遇暫時網路錯誤、429 或 502–504，初次後最多重試 3 次。固定原專案、別名與訊息，遵守 `Retry-After`。串流、取消與管理寫入不自動重送。停用時既有任務的讀取、訂閱、取消及下載仍由 Gateway 驗權。

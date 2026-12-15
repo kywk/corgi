@@ -1055,29 +1055,184 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/components/schemas/ProjectId"},
-          "accessClient": {"$ref": "#/components/schemas/ClientId"},
-          "available": {"type": "boolean"},
-          "revision": {"$ref": "#/components/schemas/Revision"},
-          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/AgentStatus"}},
-          "serverMinInterval": {"type": "integer", "minimum": 0},
-          "index": {"type": "integer", "minimum": 0},
-          "missing": {"type": "array", "items": {"$ref": "#/components/schemas/ResourceIndex"}},
-          "errors": {"type": "array", "items": {"$ref": "#/components/schemas/Problem"}}
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/ClientId"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentStatus"
+            }
+          },
+          "serverMinInterval": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceIndex"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          },
+          "slug": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Slug"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentProjectId": {
+            "type": "null"
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "access",
+              "createSubproject",
+              "actions"
+            ],
+            "properties": {
+              "access": {
+                "const": true
+              },
+              "createSubproject": {
+                "const": false
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "discover",
+                    "invoke",
+                    "read",
+                    "resume",
+                    "cancel",
+                    "requestAgent",
+                    "registerSkill",
+                    "registerHarness"
+                  ]
+                }
+              }
+            }
+          }
         },
-        "required": ["id", "accessClient", "available", "revision", "agents", "index", "missing"]
+        "required": [
+          "id",
+          "accessClient",
+          "available",
+          "revision",
+          "agents",
+          "index",
+          "missing",
+          "slug",
+          "name",
+          "parentProjectId",
+          "permissions"
+        ]
       },
       "HandshakeResult": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "protocolVersion": {"const": "1.0"},
-          "supported": {"$ref": "#/components/schemas/Identifiers"},
-          "negotiated": {"$ref": "#/components/schemas/Identifiers"},
-          "projects": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectResult"}},
-          "errors": {"type": "array", "items": {"$ref": "#/components/schemas/Problem"}}
+          "protocolVersion": {
+            "const": "1.0"
+          },
+          "supported": {
+            "$ref": "#/components/schemas/Identifiers"
+          },
+          "negotiated": {
+            "$ref": "#/components/schemas/Identifiers"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectResult"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          },
+          "workspace": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "apiKey": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "expiresAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          }
         },
-        "required": ["protocolVersion", "supported", "negotiated", "projects", "errors"]
+        "required": [
+          "protocolVersion",
+          "supported",
+          "negotiated",
+          "projects",
+          "errors",
+          "workspace",
+          "apiKey"
+        ]
       },
       "Item": {
         "type": "object",
