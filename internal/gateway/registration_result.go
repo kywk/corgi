@@ -10,14 +10,14 @@ import (
 
 type regItem struct {
 	resourceKey
-	id, status    string
-	revision      int64
-	declaration   crObject
-	labelConflict bool
+	id, status, candidate, hash string
+	revision                    int64
+	declaration                 crObject
+	labelConflict               bool
 }
 
 func (op *operation) registrationItems(id string) ([]regItem, error) {
-	rows, err := op.rows(`SELECT i.id,c.kind,c.full_name,i.revision,
+	rows, err := op.rows(`SELECT i.id,c.id,c.behavior_hash,c.kind,c.full_name,i.revision,
  CASE WHEN c.status IN ('revoked','retired','rejected') OR i.status='pending_review' THEN c.status ELSE i.status END,c.declaration,
  c.declaration ? 'version' AND EXISTS(SELECT FROM gateway_registration_candidates other
  WHERE other.workspace_id=$1 AND other.project_id=$2 AND other.access_client_id=$3
@@ -32,7 +32,7 @@ func (op *operation) registrationItems(id string) ([]regItem, error) {
 	return collect(rows, func(row scanner) (regItem, error) {
 		var item regItem
 		var b []byte
-		if err := row.Scan(&item.id, &item.kind, &item.name, &item.revision, &item.status, &b, &item.labelConflict); err != nil {
+		if err := row.Scan(&item.id, &item.candidate, &item.hash, &item.kind, &item.name, &item.revision, &item.status, &b, &item.labelConflict); err != nil {
 			return item, err
 		}
 		item.declaration, err = regObject(b)

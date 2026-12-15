@@ -1,16 +1,19 @@
 package gateway
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func invocationProject(t *testing.T, f fixture, slug string) Scope {
@@ -39,6 +42,89 @@ func invocationFixture(t *testing.T) (fixture, *Gateway, Scope, Scope) {
 	g := &Gateway{db: f.releaseDB(), mux: http.NewServeMux(), keyRateLimits: newKeyRateLimiter(), publicBase: "https://example.invalid"}
 	g.protocolRoutes()
 	return f, g, a, b
+}
+
+// approvedBinding is opt-in. Key issuance and registration fixtures never call it.
+func approvedBinding(t *testing.T, g *Gateway, target testdb.BindingTarget) testdb.BindingPin {
+	t.Helper()
+	target.ManagedSnapshot = func(tx *sql.Tx, pub string, revision int64, id string) (any, error) {
+		op := operation{ctx: t.Context(), tx: tx, gateway: g}
+		scope := Scope{WorkspaceID: target.WorkspaceID, ProjectID: target.ProjectID}
+		p, err := op.project(scope.WorkspaceID, scope.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		_, settings, err := op.workbenchPublishedSettings(scope, revision)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range settings.Aliases {
+			if b.id() == pub && b.Alias == target.Alias {
+				cfg, err := op.workbenchConfiguration(p, scope, settings, revision, b.Target, id, time.Time{})
+				if err != nil {
+					return nil, err
+				}
+				if !subset(target.RequiredTools, cfg.Snapshot.Tools) {
+					return nil, errPolicy
+				}
+				if cfg.Snapshot.Resources != nil {
+					for _, entry := range cfg.Snapshot.Resources.Entries {
+						if !subset(entry.RequiredTools, target.RequiredTools) {
+							return nil, errPolicy
+						}
+					}
+				}
+				return cfg.Snapshot, nil
+			}
+		}
+		return nil, errNotFound
+	}
+	return testdb.ApproveBinding(t, g.db, target)
+}
+
+func TestApprovedBindingFixture(t *testing.T) {
+	f, g, a, b := invocationFixture(t)
+	key := invocationKey(t, f, a, b)
+	pin := approvedBinding(t, f.app, testdb.BindingTarget{
+		WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID, LineageID: key.Key.LineageID, Alias: "mixed",
+	})
+	var count int
+	if err := g.db.QueryRow("SELECT count(*) FROM gateway_binding_revisions").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected only the requested binding, got %d: %v", count, err)
+	}
+	var agents, digest string
+	var raw []byte
+	err := g.db.QueryRow(`
+ SELECT string_agg(m.agent_id,',' ORDER BY m.position),r.candidate_hash,r.policy_snapshot
+ FROM gateway_binding_members m
+ JOIN gateway_binding_evidence e USING (workspace_id,project_id,access_client_id,binding_id,binding_revision)
+ JOIN gateway_binding_decisions d ON d.evidence_id=e.id AND d.binding_id=e.binding_id AND d.binding_revision=e.binding_revision
+ JOIN gateway_binding_revisions r ON r.binding_id=m.binding_id AND r.revision=m.binding_revision
+ JOIN gateway_requirement_revisions v ON (v.workspace_id,v.project_id,v.access_client_id,v.requirement_id,v.revision)=
+     (r.workspace_id,r.project_id,r.access_client_id,r.requirement_id,r.requirement_revision)
+ JOIN gateway_projects p ON p.workspace_id=m.workspace_id AND p.id=m.project_id
+ WHERE m.project_id=$1 AND m.access_client_id=$2 AND m.binding_id=$3 AND m.binding_revision=$4
+ AND v.requirement_hash=$5 AND r.is_default AND r.status='enabled' AND r.publication_id='group:local' AND r.publication_revision=1
+ AND e.passed AND e.policy_snapshot=r.policy_snapshot AND d.action='approve_and_enable'
+ AND (r.policy_snapshot->>'policyRevision')::bigint=p.policy_version
+ AND r.contract_snapshot @> '{"capabilities":["work"],"inputSchema":{"required":["text"]},"outputSchema":{"required":["result"]}}'
+ AND r.policy_snapshot @> '{"order":"remote,local","grants":{"remote":1,"local":1}}'
+ AND r.policy_snapshot ? 'snapshot:local'
+ AND m.permission_ceiling='{"capabilities":["work"],"tools":[],"skills":[],"harnesses":[]}'::jsonb GROUP BY r.candidate_hash,r.policy_snapshot`,
+		a.ProjectID, key.Key.AccessClient, pin.ID, pin.Revision,
+		crHash(`{"name":"mixed","required":true,"requiredCapabilities":["work"],"requiredTools":[]}`)).Scan(&agents, &digest, &raw)
+	if err != nil || agents != "remote,local" {
+		t.Fatalf("approved publication members %q: %v", agents, err)
+	}
+	policy, err := regObject(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := regDigest(crObject{"requirementRevision": json.Number("1"), "target": crObject{"id": "group:local", "revision": json.Number("1")},
+		"skills": []any{}, "harnesses": []any{}, "members": []any{"remote", "local"}, "requiredTools": []any{}, "overrides": crObject{}, "policy": policy})
+	if digest != want {
+		t.Fatalf("candidate hash %s, want %s", digest, want)
+	}
 }
 
 func pa22Service(g *Gateway, key issuedKey, s Scope) *protocolService {
