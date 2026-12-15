@@ -47,6 +47,7 @@ type projectMenu struct {
 	Name        string  `json:"name"`
 }
 
+const projectListAction = workbenchProjectWrite + " or " + workbenchSettingsRead
 const workspaceCreateAction = "workspace.create"
 
 func (g *Gateway) scopeRoutes() {
@@ -57,7 +58,7 @@ func (g *Gateway) scopeRoutes() {
 	g.route("GET "+w, gateSession, "", getWorkspace)
 	g.route("PATCH "+w, gateSession, "workspace.update", updateWorkspace)
 	g.route("PUT "+w+"/status", gateSession, "workspace.status.update", setWorkspaceStatus)
-	g.route("GET "+w+"/projects", workbenchProjectWrite, "", listProjects)
+	g.route("GET "+w+"/projects", projectListAction, "", listProjects)
 	g.route("POST "+w+"/projects", workbenchProjectWrite, "project.create", createProject)
 	g.route("GET "+p, gateSession, "", getProject)
 	g.route("GET "+p+"/setup", workbenchSettingsRead, "", getProjectSetup)
@@ -289,18 +290,27 @@ func listProjects(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	args := []any{workspaceID}
-	filter := op.scopeFilter(workbenchSettingsRead, &args, "workspace_id", "id")
+	filter := op.scopeFilter(projectListAction, &args, "workspace_id", "id")
 	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + filter + ` ORDER BY id`
-	if op.menuView() {
-		rows, err := op.rows(`SELECT id,workspace_id,name,slug`+from, args...)
+	menu := op.menuView()
+	if menu || len(op.assignmentsFor([]string{workbenchProjectWrite}, Scope{WorkspaceID: workspaceID})) == 0 {
+		type projectSummary struct {
+			projectMenu
+			Status string `json:"status,omitempty"`
+		}
+		rows, err := op.rows(`SELECT id,workspace_id,name,slug,status`+from, args...)
 		if err != nil {
 			return reply{}, err
 		}
-		items, err := collect(rows, func(row scanner) (projectMenu, error) {
-			var p projectMenu
-			return p, row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Slug)
+		items, err := collect(rows, func(row scanner) (projectSummary, error) {
+			var p projectSummary
+			err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Slug, &p.Status)
+			if menu {
+				p.Status = ""
+			}
+			return p, err
 		})
-		return respond(http.StatusOK, map[string][]projectMenu{"projects": items}), err
+		return respond(http.StatusOK, map[string][]projectSummary{"projects": items}), err
 	}
 	rows, err := op.rows(`SELECT `+projectFields+from, args...)
 	if err != nil {
