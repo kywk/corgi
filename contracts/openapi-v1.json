@@ -48503,7 +48503,8 @@
           "slug",
           "name",
           "parentProjectId",
-          "permissions"
+          "permissions",
+          "accessClient"
         ],
         "properties": {
           "index": {
@@ -48555,6 +48556,9 @@
                 }
               }
             }
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },
@@ -48565,8 +48569,7 @@
           "workspace",
           "apiKey",
           "projects",
-          "errors",
-          "accessClient"
+          "errors"
         ],
         "properties": {
           "workspace": {
@@ -48629,9 +48632,6 @@
                 }
               }
             }
-          },
-          "accessClient": {
-            "$ref": "#/components/schemas/AccessClientId"
           }
         }
       },

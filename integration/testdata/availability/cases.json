@@ -83,7 +83,6 @@
           "id": "W",
           "name": "Demo"
         },
-        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -91,6 +90,7 @@
         "projects": [
           {
             "index": 0,
+            "accessClient": "ac_demo",
             "id": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
             "slug": "demo-a",
             "name": "A",
@@ -122,7 +122,6 @@
           "id": "W",
           "name": "Demo"
         },
-        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -130,6 +129,7 @@
         "projects": [
           {
             "index": 0,
+            "accessClient": "ac_demo",
             "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
             "slug": "demo-b",
             "name": "B",
@@ -161,7 +161,6 @@
           "id": "W",
           "name": "Demo"
         },
-        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"
@@ -189,7 +188,6 @@
           "id": "W",
           "name": "Demo"
         },
-        "accessClient": "ac_demo",
         "apiKey": {
           "name": "K",
           "expiresAt": "2027-12-31T23:59:59Z"

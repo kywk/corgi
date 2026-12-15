@@ -144,7 +144,7 @@ var shared = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "ow
         List.of(grant), saved.revision(), null, null, null, saved.accessClient());
 ```
 
-`ProjectGrant.actions` 與 OAuth 動作清單可包含 `requestAgent`、`registerSkill`、`registerHarness`。依需求分別授予申請 Agent、註冊 Skill 或註冊 Harness 權限。現行連線可接受握手回傳的頂層 `accessClient` 與新增動作，仍依原有 discover、invoke 權限執行。
+`ProjectGrant.actions` 與 OAuth 動作清單可包含 `requestAgent`、`registerSkill`、`registerHarness`。依需求分別授予申請 Agent、註冊 Skill 或註冊 Harness 權限。現行連線可接受握手回傳的`projects[].accessClient` 與新增動作，仍依原有 discover、invoke 權限執行。
 
 管理路徑以 `/v1/admin/workspaces/{workspace}` 為前綴。使用具名後臺身分，與消費端 Key 分離。
 

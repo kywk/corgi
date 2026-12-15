@@ -12,7 +12,7 @@
 
 ## 配置共用身分
 
-同一服務的 CI 與執行程序共用 Access Client 時，請管理者先按[核發範例](../../examples/embedded/README.md#治理驗收資料)建立 Project 權限上限，再分別核發不同用途的 Key。握手回應的 accessClient 來自憑證。輪替保留身分與譜系，獨立核發的另一把 Key 無法讀取原譜系任務。新增權限要先調整 Client 上限，再設定個別 Key。若收到 409，重讀清單的 revision 並確認差異。403 時核對動作與目標，404 時核對 Workspace、Project 與身分的可見範圍。不要刪去 accessClient 重試，以免建立另一個身分。
+同一服務的 CI 與執行程序共用 Access Client 時，請管理者先按[核發範例](../../examples/embedded/README.md#治理驗收資料)建立 Project 權限上限，再分別核發不同用途的 Key。握手回應的 projects[].accessClient 來自憑證，拒絕項目不提供身分。Java 管理模組的 CreateKeyRequest、ApiKey、KeyRequest 建構子最後一個參數為 accessClient，傳 null 可省略。以 replacesLineageId 提出替換申請會沿用原身分。輪替保留身分與譜系，獨立核發的另一把 Key 無法讀取原譜系任務。新增權限要先調整 Client 上限，再設定個別 Key。若收到 409，重讀清單的 revision 並確認差異。403 時核對動作與目標，404 時核對 Workspace、Project 與身分的可見範圍。不要刪去 accessClient 重試，以免建立另一個身分。
 
 ## 三語 SDK 連線
 

@@ -604,7 +604,7 @@ test("AT-33 explicit budget refusal and invalid key are never retryable", () => 
 test("CR11 accepts Access Client and registration actions without granting discovery or invoke", async (t) => {
   const hello = structuredClone(wire.helloA.response);
   hello.apiKey.expiresAt = null;
-  hello.accessClient = "ac_reader";
+  hello.projects[0].accessClient = "ac_reader";
   hello.projects[0].permissions.actions = ["requestAgent", "registerSkill", "registerHarness"];
   const { client, calls } = setup(t, (_, body) => body ? Response.json(hello) : reply("A1"));
   const project = client.project();

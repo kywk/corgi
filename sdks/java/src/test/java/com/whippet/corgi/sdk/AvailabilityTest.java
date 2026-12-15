@@ -130,7 +130,7 @@ class AvailabilityTest {
     }
 
     @Test void acceptsRegistrationActionsAndAccessClient() throws Exception {
-        ((ObjectNode) response("helloA")).put("accessClient", "ac_demo");
+        ((ObjectNode) response("helloA").at("/projects/0")).put("accessClient", "ac_demo");
         ((com.fasterxml.jackson.databind.node.ArrayNode) response("helloA").at("/projects/0/permissions/actions"))
                 .add("requestAgent").add("registerSkill").add("registerHarness");
         client = Corgi.connect(options("demo-a"));

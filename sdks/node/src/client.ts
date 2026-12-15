@@ -47,11 +47,10 @@ export interface ProjectSummary {
   parentProjectId: string | null;
 }
 interface Handshake {
-  accessClient?: string;
   workspace: { id: string };
   apiKey: { expiresAt: string | null };
   projects: Array<
-    ProjectSummary & { index: number; permissions: { access: boolean; actions: string[] } }
+    ProjectSummary & { index: number; accessClient: string; permissions: { access: boolean; actions: string[] } }
   >;
   errors: Array<{ index: number; code: string }>;
 }
