@@ -24,9 +24,12 @@ func keyExpiryFixture(t *testing.T, adminDir string) (harness, project) {
 	return h, p
 }
 
-func expiryFixtureKey(t *testing.T, h harness, p project, name string, expires *time.Time) (api, workspaceKey) {
+func expiryFixtureKey(t *testing.T, h harness, p project, name string, expires *time.Time, client string) (api, workspaceKey) {
 	t.Helper()
 	body := h.admin.keyBody(t, name, p)
+	if client != "" {
+		body["accessClient"] = client
+	}
 	if expires != nil {
 		body["expiresAt"] = expires.UTC()
 	}
@@ -39,9 +42,12 @@ func expiryFixtureKey(t *testing.T, h harness, p project, name string, expires *
 
 func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	h, p := keyExpiryFixture(t, "")
+	ci := h.applicant(t, "setup", p)
+	p.consumer = h.serviceKey(ci.Token)
+	h.assignDefault(t, p, expiryAgent)
 	worker := registerGatewayFixtureNode(t, h, p, expiryNode)
 	expires := time.Now().Add(3 * time.Second).UTC()
-	expiring, _ := expiryFixtureKey(t, h, p, "Expiring fixture Key", &expires)
+	expiring, _ := expiryFixtureKey(t, h, p, "Expiring fixture Key", &expires, ci.Key.AccessClient)
 	p.consumer = expiring
 	id := p.submit(t, "task-before-expiry", expiryAgent)
 	work := claimFixtureTask(t, worker, expiryNode, id)
@@ -54,11 +60,11 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	expiring.want(t, 401, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
 	finishFixtureTask(t, worker, expiryNode, work, "succeeded")
 	expect(t, "accepted task after expiry", p.task(t, id).Status, "succeeded")
-	other, _ := expiryFixtureKey(t, h, p, "Unrelated consumer Key", nil)
+	other, _ := expiryFixtureKey(t, h, p, "Unrelated consumer Key", nil, "")
 	other.want(t, 404, "GET", p.httpPath(expiryAgent)+"/tasks/"+id, nil)
 
 	deadline := time.Now().Add(6 * 24 * time.Hour)
-	revoking, key := expiryFixtureKey(t, h, p, "Revoking fixture Key", &deadline)
+	revoking, key := expiryFixtureKey(t, h, p, "Revoking fixture Key", &deadline, ci.Key.AccessClient)
 	checkInbox := func(want bool) {
 		t.Helper()
 		page := readJSON[struct {
@@ -95,7 +101,7 @@ func TestGA5ConsumerKeyAdminBrowser(t *testing.T) {
 	}
 	h, p := keyExpiryFixture(t, adminDir)
 	expires := time.Now().Add(2 * time.Second).UTC()
-	consumer, key := expiryFixtureKey(t, h, p, "Expiry browser fixture", &expires)
+	consumer, key := expiryFixtureKey(t, h, p, "Expiry browser fixture", &expires, "")
 	eventually(t, "Key expiry", func() bool {
 		result, err := consumer.request(context.Background(), "GET", p.cardPath(expiryAgent), nil)
 		return err == nil && result.status == 401

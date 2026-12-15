@@ -724,6 +724,11 @@ func (p project) task(t *testing.T, id string) task {
 func (p project) waitForTask(t *testing.T, id, status string) task {
 	t.Helper()
 	var last task
+	defer func() {
+		if t.Failed() {
+			t.Logf("last task state %s, reason %s", last.Status, last.Reason)
+		}
+	}()
 	eventually(t, id+" to be "+status, func() bool {
 		last = p.task(t, id)
 		return last.Status == status

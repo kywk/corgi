@@ -25,64 +25,58 @@ type reviewRequest struct {
 func (g *Gateway) registrationAdminRoutes() {
 	const root = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
 	const reg = "/registrations/{registrationId}"
-	for _, r := range []struct {
-		pattern, gate, body string
-		run                 func(*reviewRequest) (crObject, error)
-	}{
-		{"/registrations", "registration.read", "", (*reviewRequest).queue},
-		{reg, "registration.read", "", (*reviewRequest).detail},
-		{reg + "/preview", "registration.preview", "Preview", (*reviewRequest).preview},
-		{reg + "/test", "registration.test", "Trial", (*reviewRequest).trial},
-		{reg + "/trials/{trialId}", "registration.test", "", (*reviewRequest).trialStatus},
-		{reg + "/decisions", "registration.decide", "Decisions", (*reviewRequest).decisions},
-		{"/bindings/{bindingId}/actions", "binding.manage", "BindingAction", (*reviewRequest).action},
-		{"/resources/{resourceId}/actions", "resource.manage", "Action", (*reviewRequest).action},
-		{"/access-clients/{accessClient}/export", "binding.export", "Export", (*reviewRequest).export},
-	} {
-		method, action := "GET ", ""
-		if r.body != "" {
-			method = "POST "
-			if r.body != "Preview" {
-				action = r.gate
-			}
+	g.mux.HandleFunc("GET "+root+"/registrations", g.reviewHandler("registration.read", "", (*reviewRequest).queue))
+	g.mux.HandleFunc("GET "+root+reg, g.reviewHandler("registration.read", "", (*reviewRequest).detail))
+	g.mux.HandleFunc("POST "+root+reg+"/preview", g.reviewHandler("registration.preview", "Preview", (*reviewRequest).preview))
+	g.mux.HandleFunc("POST "+root+reg+"/test", g.reviewHandler("registration.test", "Trial", (*reviewRequest).trial))
+	g.mux.HandleFunc("GET "+root+reg+"/trials/{trialId}", g.reviewHandler("registration.test", "", (*reviewRequest).trialStatus))
+	g.mux.HandleFunc("POST "+root+reg+"/decisions", g.reviewHandler("registration.decide", "Decisions", (*reviewRequest).decisions))
+	g.mux.HandleFunc("POST "+root+"/bindings/{bindingId}/actions", g.reviewHandler("binding.manage", "BindingAction", (*reviewRequest).action))
+	g.mux.HandleFunc("POST "+root+"/resources/{resourceId}/actions", g.reviewHandler("resource.manage", "Action", (*reviewRequest).action))
+	g.mux.HandleFunc("POST "+root+"/access-clients/{accessClient}/export", g.reviewHandler("binding.export", "Export", (*reviewRequest).export))
+}
+
+func (g *Gateway) reviewHandler(gate, body string, run func(*reviewRequest) (crObject, error)) http.HandlerFunc {
+	action := ""
+	if body != "" && body != "Preview" {
+		action = gate
+	}
+	return routeHandler(func(req *http.Request) (reply, error) {
+		if req.Header.Get("Authorization") != "" {
+			return reply{}, errUnauthenticated
 		}
-		g.mux.HandleFunc(method+root+r.pattern, routeHandler(func(req *http.Request) (reply, error) {
-			if req.Header.Get("Authorization") != "" {
-				return reply{}, errUnauthenticated
+		return g.execute(req, Gate(gate), action, func(op *operation) (reply, error) {
+			if !op.namedReleaseActor() || len(op.actor.sessionHash) == 0 || op.actor.credentialID != "" {
+				return reply{}, errRegistrationDenied
 			}
-			return g.execute(req, Gate(r.gate), action, func(op *operation) (reply, error) {
-				if !op.namedReleaseActor() || len(op.actor.sessionHash) == 0 || op.actor.credentialID != "" {
-					return reply{}, errRegistrationDenied
+			p, err := op.pathProject(gate)
+			if err != nil {
+				return reply{}, err
+			}
+			op.actor.WorkspaceID = p.WorkspaceID
+			op.actor.ProjectID = p.ID
+			q := reviewRequest{operation: op, project: p, scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, reg: op.request.PathValue("registrationId")}
+			if q.reg != "" {
+				if err := q.load(); err != nil {
+					return reply{}, err
 				}
-				p, err := op.pathProject(r.gate)
+			}
+			if body != "" {
+				q.input, err = registrationInput(op.request, body)
 				if err != nil {
 					return reply{}, err
 				}
-				op.actor.WorkspaceID = p.WorkspaceID
-				op.actor.ProjectID = p.ID
-				q := reviewRequest{operation: op, project: p, scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, reg: op.request.PathValue("registrationId")}
-				if q.reg != "" {
-					if err := q.load(); err != nil {
-						return reply{}, err
-					}
-				}
-				if r.body != "" {
-					q.input, err = registrationInput(op.request, r.body)
-					if err != nil {
-						return reply{}, err
-					}
-					q.operationID = regString(q.input, "operationId")
-				} else if r.pattern != "/registrations" && op.request.URL.RawQuery != "" {
-					return reply{}, invalid("Unexpected query")
-				}
-				if action != "" {
-					return q.mutate(action, r.run)
-				}
-				result, err := r.run(&q)
-				return respond(200, result), err
-			})
-		}))
-	}
+				q.operationID = regString(q.input, "operationId")
+			} else if q.reg != "" && op.request.URL.RawQuery != "" {
+				return reply{}, invalid("Unexpected query")
+			}
+			if action != "" {
+				return q.mutate(action, run)
+			}
+			result, err := run(&q)
+			return respond(200, result), err
+		})
+	})
 }
 
 func (q *reviewRequest) load() error {

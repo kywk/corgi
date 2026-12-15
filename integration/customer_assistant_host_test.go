@@ -123,6 +123,8 @@ func (l *customerResponseLoss) RoundTrip(r *http.Request) (*http.Response, error
 func TestCustomerAssistantAT28(t *testing.T) {
 	const support, report, nodeID = "support", "report", "product-worker"
 	cfg := governanceTestConfig(t)
+	// This manually driven worker does not send background heartbeats.
+	cfg.HeartbeatInterval, cfg.LeaseTTL = time.Minute, 3*time.Minute
 	tokens := customerTokens(t, &cfg)
 	h, p := workerHarness(t, cfg, "", workspace, "product", "default", []string{modelID}, nil, "gateway", nodeID)
 	h.configureGatewayModel(t, workspace)
