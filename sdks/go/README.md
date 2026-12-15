@@ -1,5 +1,7 @@
 # Corgi Go SDK
 
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+
 Go 1.23 以上，僅使用標準函式庫。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
 
 ## 連線與送件

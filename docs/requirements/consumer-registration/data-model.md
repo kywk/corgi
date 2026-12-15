@@ -1,6 +1,6 @@
 # 資料模型與 Flyway
 
-此頁為邏輯模型。CR0 盤點現有表與投影後凍結實體名稱。用正式 ID 關聯，Slug 只供解析。唯有 Flyway 寫入結構。
+此頁為邏輯模型。CR00 實體對照見末節。用正式 ID 關聯，Slug 只供解析。唯有 Flyway 寫入結構。
 
 ```mermaid
 erDiagram
@@ -44,3 +44,20 @@ erDiagram
 ## 初始結構調整
 
 盤點 db/migrations 的 V1、V6、V10、V11、V12、V15 及其他相關引用，尤其 V10 的 gateway_consumers、譜系唯一性及 OAuth。直接更新或整併初始化，清除衝突索引、舊版檢查、舊 fixture 與 SQL。同步檢查預期 Flyway 版本、db/flyway.toml、部署資產。從隔離空庫以 scripts/flyway.sh migrate、validate 建置範本，整合測試複製範本。禁止 Go DDL、回填與升級重播。
+
+## CR00 實體對照與限流
+
+以 V1–V18 為盤點基準。以下名稱供 CR1 建置，尚未套用。表名均有 `gateway_` 前綴。
+
+| 用途 | 表與約束 |
+| --- | --- |
+| 持久身分 | access_clients、access_client_projects 定義身分與 Project 權限上限。V1 key_lineages 固定歸屬，V10 consumers 保留每一譜系的 Project 限制及主體隔離。oauth_clients 經同範圍的 consumer 明確連結持久身分。不得用 Client ID 替換 principals 的 consumer_id |
+| 名稱與資源 | registration_namespaces、namespace_grants、registration_resources、registration_resource_revisions。重用 V1 agent_resource_blobs 與受管版本，禁止從 blob 相同推論授權 |
+| 申請 | client_manifests、registrations、registration_items、registration_candidates。索引包含範圍與摘要。申請項目指向可重用候選，已拒或已撤銷的候選不因另一份清單重開 |
+| 配給 | agent_requirements、requirement_revisions、agent_bindings、binding_revisions、binding_resources、binding_members、binding_evidence、binding_decisions。固定 V10 publication_revisions 與成員上限，按資源版本反查。V6 project_setup 只作精靈設定 |
+| 執行 | task_binding_pins 關聯 V1 tasks 與 V11 contexts、messages 的原始主體和配給，V12 task_events 記錄中止，V15 mcp_tools 同樣須經過配給解析 |
+| 觀測 | client_instances 使用 expires_at 清理索引及範圍內 last_seen 排序。詳見[期限](heartbeat.md) |
+
+預設每 Workspace × Access Client × Project 在滑動 60 秒內最多接受 60 份新申請，可調整。鎖定 client_project 授權列，在交易內先按完整範圍及內容查重，再以資料庫時鐘統計 (now − 60s, now] 已建立的申請。第 61 份回 429，Retry-After 為最早一筆離窗剩餘秒數向上取整，至少一秒。相同申請重送不增加次數。不同清單共用項目時只對新增待審候選計算 Q70 額度。跨 Client 共用資源的五版上限另按資源鎖定，順序固定。一般 HTTP 防濫用限制仍適用。
+
+[db/embed.go](../../../db/embed.go) 以最高檔號檢查版本，以所有 SQL 內容決定範本識別。調整既有版本檔時核對部署資產和 [testdb](../../../internal/testdb/testdb.go) 建出的新範本，禁止沿用同版號舊庫。

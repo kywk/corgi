@@ -1,5 +1,7 @@
 # Corgi Java SDK
 
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+
 Java 17 以上，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。使用 JDK HttpClient 和 Jackson。Corgi 多專案模式、標準 A2A 1.0 直連、管理面各有獨立入口。
 
 ## 用 Workspace API Key 連線

@@ -1,5 +1,7 @@
 # Corgi Node.js SDK
 
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+
 適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm install --no-package-lock` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
 
 ## 連線與送件

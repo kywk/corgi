@@ -45,7 +45,9 @@ const client = Corgi.connect({
 });
 try {
   const agent = client.project("accounting").agent("invoice-reviewer");
-  await agent.waitUntilAvailable({timeout: 30000});
+  if (!await agent.waitUntilAvailable({timeout: 30000})) {
+    return agent.status();
+  }
   const result = await agent.send({invoice: "範例發票"});
   return result;
 } finally {
@@ -66,6 +68,8 @@ corgi manifest register
 corgi manifest status
 corgi agent wait invoice-reviewer --timeout 60s
 ```
+
+以 --json 取得[自動化輸出與結束碼](../requirements/consumer-registration/sdk.md#cli-契約)。register 回 0 可代表申請已受理，部署前請另以 agent wait 檢查。wait 預設等待可送件，需立即執行時加 --ready。
 
 應用程式可以明確呼叫 reloadManifest()。預設持續使用有效舊版，顯示 desired 與 active 的差異，核准並啟用後切換。新程序若只要求新版，待審期間不可用。先驗新版再退役舊版。
 
