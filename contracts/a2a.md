@@ -1,19 +1,21 @@
 # 發布別名與 A2A 1.0
 
-每個已發布的 Agent 或 Group 有自己的別名。管理者交付完整名片 URL、核准的業務輸入輸出 Schema、範例及認證方式。已知 URL 可直接查名片。需要動態探索時才使用 [分頁目錄](http-v1.md#消費端)。
+Agent 與 Group 的發布別名在 Project 內唯一。Corgi 使用正式 Project ID 產生名片、介面及任務網址，保留公開部署前綴。管理者交付完整名片 URL、核准的業務輸入輸出 Schema、範例及認證方式。已知 URL 可直接查名片。持 Workspace API Key 需要動態探索時可使用 [分頁目錄](http-v1.md#消費端)。
 
 | 路徑 | 用途 |
 | --- | --- |
-| `GET /agents/{alias}/.well-known/agent-card.json` | 取得 Agent Card，從 `supportedInterfaces` 選擇版本 1.0 的綁定，保留部署前綴 |
-| `/agents/{alias}/http` | HTTP+JSON 基底，以下操作路徑均相對於此基底 |
-| `POST /agents/{alias}/a2a` | JSON-RPC 2.0，使用 `Content-Type: application/json` |
+| `GET /v1/projects/{project}/agents/{alias}/.well-known/agent-card.json` | 取得 Agent Card，從 `supportedInterfaces` 選擇版本 1.0 的綁定，保留部署前綴 |
+| `/v1/projects/{project}/agents/{alias}/http` | HTTP+JSON 基底，以下操作路徑均相對於此基底 |
+| `POST /v1/projects/{project}/agents/{alias}/a2a` | JSON-RPC 2.0，使用 `Content-Type: application/json` |
 
-名片和操作使用 `Authorization: Bearer <access_token>`。服務 Key、OAuth 服務及委派權杖的授權見[消費端身分](agent-consumers.md)。每次驗證 Workspace、Project、消費端、主體、動作及發布別名。查無與不可見的任務回相同錯誤。共用服務憑證時，產品後端須另行驗證登入者與對話、任務的歸屬。
+名片和操作使用 `Authorization: Bearer <access_token>`。Workspace API Key、OAuth 服務及委派權杖的授權見[消費端身分](agent-consumers.md)。每次驗證 Workspace、Project、消費端、主體、動作及發布別名。查無與不可見的任務回相同錯誤。共用服務憑證時，產品後端須另行驗證登入者與對話、任務的歸屬。
+
+Corgi SDK 以 Workspace API Key 分專案握手。獨立 A2A Client 可以 OAuth 直連，依該服務名片宣告操作，不需要 Corgi 握手。對 Corgi 的 OAuth 綁定仍限原專案。管理者使用具名管理會話設定綁定與開關。
 
 ## 送件與查詢
 
 ```http
-POST /agents/summary/http/message:send HTTP/1.1
+POST /v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/agents/summary/http/message:send HTTP/1.1
 Host: gateway.example.invalid
 Authorization: Bearer <access_token>
 A2A-Version: 1.0
@@ -37,12 +39,18 @@ Accept: application/a2a+json
 | 串流與訂閱 | 依名片能力使用 `POST /message:stream` 或 `POST /tasks/{id}:subscribe`。斷線先查狀態，未終止才重新訂閱。 |
 | `CancelTask` | `POST /tasks/{id}:cancel`。取消受理後追蹤至終態，斷線不會自動取消。 |
 
-同一消費端、主體與發布別名跨綁定共用任務及去重紀錄。回應遺失時沿用原 `messageId`、動作、對話、任務及業務輸入。重送先驗權，改變等待方式不另建任務。JSON-RPC 的 `id` 只配對回應，同一訊息識別碼改內容回 `-32602`，不可見任務回 `-32001`。
+同一 Workspace、Project、消費端、主體與發布別名跨綁定共用任務及去重紀錄。回應遺失時沿用原 `messageId`、動作、對話、任務及業務輸入。重送先驗權，改變等待方式不另建任務。JSON-RPC 的 `id` 只配對回應，同一訊息識別碼改內容回 `-32602`，不可見任務回 `-32001`。
+
+### 任務歸屬與下載
+
+所有相對路徑沿用原專案、別名與綁定。串流、訂閱、推播、續行、取消及成果都要核對原任務歸屬。關閉 Project 或目標後拒絕新工作和補件，既有任務仍可依權限讀取或取消。撤權後不得以原網址取件。
+
+Corgi 大檔使用 `GET /artifacts/download?project={正式ID}&task=…&artifact=…&part=…&expires=…&sig=…`。原主體須附 Bearer，驗證同源、同部署前綴及唯一的 `project`，保留全部簽章參數原樣下載。[下載契約](http-v1.md#探索與成果)
 
 ## 消費端 MCP
 
 對 MCP 2026-07-28 的 `tools/call`，未知工具回 HTTP 400 與 JSON-RPC 錯誤碼 `-32602`。用戶端應讀取錯誤本文，避免將參數錯誤當成暫時性斷線重試。可用[三語用戶端](../integration/agent-gateway/interop/README.md)核對。
 
-工具宿主連至共用的 `/mcp`（Streamable HTTP）。以 `tools/list` 取得當前 Project 可用的工具及核准的 `inputSchema`、`outputSchema`。以 `tools/call` 傳入工具名與業務參數，呼叫時重驗權限。直接讀取 `content` 或 `structuredContent`，檢查工具錯誤。只有協商支援 Tasks 擴充才使用非同步任務。消費端憑證不得轉送上游，也不能取代 Worker 憑證。
+工具宿主連至專案的 `/v1/projects/{project}/mcp`（[Streamable HTTP](mcp.md#消費端工具入口)）。以 `tools/list` 取得當前 Project 可用的工具及核准的 `inputSchema`、`outputSchema`。以 `tools/call` 傳入工具名與業務參數，呼叫時重驗權限。直接讀取 `content` 或 `structuredContent`，檢查工具錯誤。只有協商支援 Tasks 擴充才使用非同步任務。消費端憑證不得轉送上游，也不能取代 Worker 憑證。
 
 [協議範例與推播授權](../docs/requirements/agent-gateway/interfaces.md) · [調度與費用](workbench-dispatch-v1.md) · [A2A 1.0 規格](https://a2a-protocol.org/v1.0.0/specification/)

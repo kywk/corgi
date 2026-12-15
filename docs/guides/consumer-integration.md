@@ -1,10 +1,31 @@
 # 消費端串接指南
 
-先取得[發布資訊](agent-publication.md)，包含完整 Agent Card URL、HTTP+JSON 基底、MCP URL、別名、工具名、輸入輸出 Schema、範例及保存期限。已知網址可直接使用。瀏覽器只連產品後端，AI Agent 使用另一個已登錄的消費端。兩者皆無需安裝 Corgi SDK 或提供內部 Agent、模型及 Project ID；若 Web 後端希望省去重複實作 A2A 1.0 探索、冪等重試、SSE 串流、大檔下載、OAuth 續期與消費端註冊流程，亦可使用官方提供的三語 SDK（[Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md)、[Node.js](../../sdks/node/README.md)，設計取捨見 [ADR-0007](../adr/0007-web-consumer-sdks.md)）。
+先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、專案內別名、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。
+
+| 用途 | 身分與入口 |
+| --- | --- |
+| Corgi SDK | Workspace API Key、Gateway 位址、專案清單。各專案獨立握手，不能用 OAuth 或單次權杖覆寫 |
+| 獨立標準 A2A | 完整名片或 HTTP+JSON URL，使用服務或委派權杖。無 Corgi 握手及背景狀態管理。呼叫 Corgi 時 URL 仍須含專案 |
+| 管理 SDK 或後臺 | 具名管理會話與對應動作、範圍。另行引入 admin 模組，消費端憑證無管理權限 |
+
+## 三語 SDK 連線
+
+在服務啟動時建立長期共用的 Client，結束時關閉。以下 `client` 為連線結果，`p` 為選定的專案。完整初始化、錯誤與清理範例見各語言 README。
+
+| SDK | 建立連線 | 本機選擇與目標 | 動態加入或重新驗權 |
+| --- | --- | --- | --- |
+| [Go](../../sdks/go/README.md) | `corgi.Connect(ctx, options)` | `client.Project("notes")`、`p.Agent("notes-summary")` | `client.Projects().Open(ctx, "reports")` |
+| [Java](../../sdks/java/README.md) | `Corgi.connect(options)` | `client.project("notes")`、`p.agent("notes-summary")` | `client.projects().open("reports")` |
+| [Node.js](../../sdks/node/README.md) | `Corgi.connect({ endpoint, apiKey, projects: ["notes"] })` | `client.project("notes")`、`p.agent("notes-summary")` | `client.projects.open("reports")` |
+
+1. 連線立即回傳。每個專案背景各送一次 `POST /v1/handshake`，例如 `{"projects":["notes"]}`。HTTP 200 仍要按 `index` 檢查 `projects` 與 `errors`。只有通過的專案才以回傳的正式 ID 查 `GET /v1/projects/{project}/availability`。`GET /v1/projects` 只列可選專案。多專案一定要明選，其他專案慢或拒絕時，已就緒的專案仍能服務。
+2. 用 `waitUntilReady` 等目標，逾時只結束本次等待。`status()`、`isAvailable()` 只讀本機（Go 方法首字母大寫）。Project 和目標都為 `AVAILABLE` 才送新工作。Group 與 Agent 使用同一入口。無 `discover` 但有 `invoke` 時，SDK 以 `?alias=notes-summary` 精查已知別名，不延長其他目標的有效期。
+3. 預設正常每 30 秒檢查，單次逾時 5 秒，異常從 5 秒指數退避到 60 秒。快照達 90 秒即失效，停止新送件。監聽 `project.statusChanged`、`agent.statusChanged`，依專案 ID 和別名處理降級。恢復後只送新請求，不補送遭拒工作。
+4. 一般 GET 與固定 `messageId` 的送件遇暫時網路錯誤、429 或 502–504，初次後最多重試 3 次。固定原專案、別名與訊息，遵守 `Retry-After`。串流、取消與管理寫入不自動重送。停用時既有任務的讀取、訂閱、取消及下載仍由 Gateway 驗權。
 
 ## 授權與身分
 
-以 `P=/v1/admin/workspaces/notes/projects/notes-project` 為例。具 `key.issue` 的管理者用 `GET P/consumers` 查詢綁定，`PUT P/consumers/{consumer_id}` 完整取代一筆設定。`targets` 填發布別名。`discover` 用於探索、`invoke` 送件、`read` 查詢、`resume` 續行、`cancel` 取消，按需授予。下例為 OAuth 服務 `notes-web` 的完整操作權限。
+以 `P=/v1/admin/workspaces/notes/projects/{正式ID}` 為例。具 `key.issue` 的管理者用 `GET P/consumers` 查詢獨立 OAuth 綁定，`PUT P/consumers/{consumer_id}` 完整取代一筆設定。`targets` 填發布別名。`discover` 用於探索、`invoke` 送件、`read` 查詢、`resume` 續行、`cancel` 取消，按需授予。下例為 OAuth 服務 `notes-web` 的完整操作權限。
 
 ```json
 {
@@ -14,8 +35,8 @@
 ```
 
 - **OAuth**　Gateway 設定 `GATEWAY_OAUTH_CONFIG` 的 `issuer`、`audience` 和 `jwks`，使用企業 IdP 核發的 RS256 存取權杖。服務用 `client_credentials`，`sub=client_id`。委派用 `authorization_code`，`sub` 須為不同於 client 的使用者。權杖 `scope` 為空格分隔的動作，取管理授權交集。另以不同 `consumer_id` 和 `client_id` 登錄 AI Agent。金鑰輪替、必要 claims 見[消費端身分契約](../../contracts/agent-consumers.md)。
-- **Project Key**　非正式環境用 `POST P/keys` 送[核發範例](../../examples/embedded/key-issue.json)。正式環境用 `POST P/key-requests`，由另一位具 `key.approve` 者 `POST P/key-requests/{request_id}/approve`，申請人再 `POST P/key-requests/{request_id}/issue`。立即保管一次性 `token`。初始授權含所有動作與該 Project 全部別名，交付前用 `lineage_id` 當 `consumer_id`，移除上例的 `issuer` 和 `client_id` 後 PUT 限縮。輪替沿用譜系。[Key 治理操作](consumer-key-governance.md)
-- **宿主授權**　每次請求使用 `Authorization: Bearer <憑證>`。Key 和 OAuth 服務權杖代表服務。產品必須持久綁定租戶、登入者、操作、別名、對話及任務，查詢、下載、補件和取消前重驗歸屬。委派時 Gateway 另依已驗證的發行者與使用者隔離。勿把憑證、完整歷史或下載網址回傳瀏覽器。
+- **Workspace API Key**　依[治理操作](consumer-key-governance.md)核發並指定逐專案 `grants`，後端保管一次性 `token`。輪替保留原譜系與各專案的任務歸屬。Key 授權只從 Workspace 管理。
+- **宿主授權**　每次請求使用 `Authorization: Bearer <憑證>`。Key 和 OAuth 服務權杖代表服務。產品必須持久綁定租戶、登入者、Workspace、正式 Project ID、操作、別名、對話及任務，查詢、下載、補件和取消前重驗歸屬。委派時 Gateway 另依已驗證的發行者與使用者隔離。勿把憑證、完整歷史或下載網址回傳瀏覽器。
 
 ## Web 後端用 HTTP+JSON
 
@@ -24,7 +45,7 @@
 ```bash
 set -euo pipefail
 : "${ACCESS_TOKEN:?請先注入消費端憑證}"
-CARD_URL='https://gateway.example.invalid/corgi/agents/notes-summary/.well-known/agent-card.json'
+CARD_URL='https://gateway.example.invalid/corgi/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/agents/notes-summary/.well-known/agent-card.json'
 agent_request() {
   curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" -H 'A2A-Version: 1.0' "$@"
 }
@@ -41,13 +62,13 @@ task=$(agent_json "$http_base/tasks/$task_id")
 jq '{id,contextId,state:.status.state}' <<<"$task"
 ```
 
-已配置可信 HTTP 基底時可直接指定 `http_base`，省去讀名片步驟。需要分頁探索時才用 `GET /v1/agents`，讀 `items[].card_url`，將 `next_cursor` 編碼為下一頁的 `cursor`。[目錄契約](../../contracts/http-v1.md#消費端)
+已配置可信 HTTP 基底時可直接指定 `http_base`，省去讀名片步驟。OAuth 直接使用交付的名片。持 Workspace API Key 需要分頁探索時可用 `GET /v1/projects/{project}/agents`，讀 `items[].card_url`，將 `next_cursor` 編碼為下一頁的 `cursor`。[目錄契約](../../contracts/http-v1.md#消費端)
 
 - **立即回傳或等待**　送件讀 `task.id`，查詢直接回 Task。省略 `configuration` 會等待中斷、終態或等待逾時。HTTP 成功後都要判斷 `status.state`。`TASK_STATE_SUBMITTED` 或 `TASK_STATE_WORKING` 時退避重查。已知任務 ID 就查詢原任務。
-- **斷線及去重**　先保存每次業務操作的 `messageId` 及本文。送件回應遺失時用同一主體、別名及原本文重送。新操作換新 ID。不可用同一 ID 修改業務內容，也別因結果未知就另送新工作。
+- **斷線及去重**　先保存每次業務操作的 `messageId` 及本文。送件回應遺失時用同一專案、主體、別名及原本文重送。新操作換新 ID。不可用同一 ID 修改業務內容，也別因結果未知就另送新工作。
 - **補件與授權**　`TASK_STATE_INPUT_REQUIRED` 時沿用原任務和對話，使用新訊息 ID 與單一 `data` Part。下例處理上次查詢的 `task`，仍在執行時先重新查詢並更新變數。補件分支僅供支援補件且接受 `text` 的發布。`TASK_STATE_AUTH_REQUIRED` 時先循外部授權流程完成授權，以同一主體續行，勿把權杖放入訊息。終態不能重開，多輪追問僅保留 `contextId`。
 - **串流與取消**　確認名片支援串流才用 `POST /message:stream`，接受 `text/event-stream`。斷線先查最新狀態，尚未終止才 `POST /tasks/{id}:subscribe`。需要取消時執行 `agent_json --data '{}' "$http_base/tasks/$task_id:cancel"`，繼續追到終態。等待逾時與斷線都不會自行取消。
-- **終態與成果**　`TASK_STATE_FAILED`、`TASK_STATE_REJECTED`、`TASK_STATE_CANCELED` 皆停止輪詢。`TASK_STATE_COMPLETED` 後核對 `artifacts[].parts[]`、數量及 Schema。只取核准的 `data`、文字或檔案。大檔用相同授權在期限內向可信 Gateway 下載，保留簽章查詢字串。依保存政策及時處理結果，清除後不可假定能重讀。
+- **終態與成果**　`TASK_STATE_FAILED`、`TASK_STATE_REJECTED`、`TASK_STATE_CANCELED` 皆停止輪詢。`TASK_STATE_COMPLETED` 後核對 `artifacts[].parts[]`、數量及 Schema。只取核准的 `data`、文字或檔案。大檔使用原 Bearer，在期限內向同源、同部署前綴的 `/artifacts/download?project={正式ID}&task=…&artifact=…&part=…&expires=…&sig=…` 下載。確認只有一個 `project` 且符合原正式 ID，保留完整簽章網址，不重組、不轉址。依保存政策及時處理結果，清除後不可假定能重讀。
 
 ```bash
 case $(jq -er '.status.state' <<<"$task") in
@@ -72,7 +93,7 @@ esac
 
 先查 `error` 再讀 `result.status.state`。RPC `id` 只配對回應。不可見任務回 `-32001`，同一訊息改內容回 `-32602`。支援推播時在受理後才登錄核准的回呼目的地。[A2A 契約](../../contracts/a2a.md)
 
-**使用工具**　將支援 `2026-07-28` 的 MCP SDK 設為 Streamable HTTP，連 `https://gateway.example.invalid/corgi/mcp`，每次附上消費端 Bearer。OAuth 部署可從 `WWW-Authenticate` 的 `resource_metadata` 找到授權伺服器。由 SDK 處理協議版本與能力協商，依序執行下列操作。
+**使用工具**　將支援 `2026-07-28` 的 MCP SDK 設為 Streamable HTTP，連 `https://gateway.example.invalid/corgi/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/mcp`，每次附上消費端 Bearer。OAuth 部署可從 `WWW-Authenticate` 的 `resource_metadata` 找到授權伺服器。由 SDK 處理協議版本與能力協商，依序執行下列操作。
 
 1. `tools/list` 核對工具名、`inputSchema` 與 `outputSchema`。未協商 Tasks 時不會列出需補件的工具。
 2. `tools/call` 傳入 `{"name":"notes_summary","arguments":{"text":"週五完成報告"}}`。同步回應先檢查協議錯誤及 `isError`，再驗證 `structuredContent` 或 `content`。呼叫時會重新驗權，回應遺失勿盲目重送，新的工具呼叫可能建立另一件工作。
@@ -81,7 +102,7 @@ esac
 以下用 Bash 驗證同步模式，`AGENT_TOKEN` 由 AI Agent 的機密設定注入。先執行清單請求，再確認工具名稱與輸入後才執行最後一行。回應可能是 JSON 或 SSE。
 
 ```bash
-MCP_URL='https://gateway.example.invalid/corgi/mcp'
+MCP_URL='https://gateway.example.invalid/corgi/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/mcp'
 mcp_request() {
   local method=$1 params=$2
   shift 2
@@ -104,10 +125,12 @@ mcp_request tools/call '{"name":"notes_summary","arguments":{"text":"週五完�
 | 現象 | 處理方式 |
 | --- | --- |
 | 400 或無效參數 | 核對版本、訊息 ID、業務 Schema、任務狀態與對話關聯。 |
-| 401 | 檢查權杖效期、發行者、受眾、Key 暫停或撤銷。驗證身分後才重試。 |
-| 403、404 或空清單 | 核對動作交集、主體、發布別名、Project、上游授權及啟用狀態。不要嘗試猜測其他任務 ID。 |
+| 401 | OAuth 檢查效期、發行者與受眾。Corgi 共用 Key 失效會停用整個 Client，關閉後以有效 Key 重新連線。 |
+| 握手項目或 404 `project_inaccessible` | 該專案 `UNAUTHORIZED`，檢查 Slug、Workspace 和授權後重新加入。 |
+| 403 `project_suspended` 或 `target_disabled` | 立即停止該專案或該目標的新工作，等待新快照。勿轉送同名別名。 |
+| 403 `action_denied`、404 `target_inaccessible` 或空目錄 | 核對動作及目標授權。一般任務 404 或預算拒絕不代表停用。 |
 | 429 | 依 `Retry-After` 等待。網路中斷或 5xx 依上方去重規則處理。 |
 
-撤權測試先保存名片 URL、工具名與測試任務 ID。用另一個消費端及不同委派使用者嘗試讀取、補件、取消，確認無法跨主體存取。再將原消費端完整設定的 `enabled` 改為 `false` 後 PUT，確認舊權杖不能探索或呼叫。另驗 Key 撤銷及[來源撤權](agent-publication.md#變更與撤權演練)，核對沒有未授權的新派工。
+撤權測試先保存名片 URL、工具名與測試任務 ID。用另一個消費端及不同委派使用者嘗試讀取、補件、取消，確認無法跨主體存取。再將 OAuth 綁定完整設定的 `enabled` 改為 `false` 後 PUT，確認舊權杖不能探索或呼叫。另以同一 Key 在兩個專案呼叫同名目標，確認不能跨專案取件。先撤一列授權，驗證另一專案可用，再驗 Key 撤銷及[來源撤權](agent-publication.md#變更與撤權演練)，核對沒有未授權的新派工。
 
 可執行範例見 [Python 教室後端](../../examples/stem-demo/README.md)、[Go 內嵌宿主](../../examples/embedded/README.md)、[客服護欄](../../examples/customer-assistant/README.md)、[Key 限流](../../examples/consumer-rate-limit/README.md)與[成本](../../examples/consumer-costs/README.md)。

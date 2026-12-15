@@ -2,7 +2,7 @@
 
 以摘要服務為例。先依 [Gateway 啟動設定](../../README.md#啟動獨立服務)準備公開 HTTPS 基底與成果儲存。用兩個不同的具名管理帳號登入，透過 `GET /v1/admin/session` 核對動作及範圍。管理請求使用各自的管理會話和 JSON，勿共用 bootstrap 憑證覆核。[管理登入](../../contracts/http-v1.md#管理登入與設定) · [OpenAPI](../../contracts/openapi-v1.json)
 
-下文以 `A=/v1/admin`、`W=A/workspaces/notes`、`P=W/projects/notes-project` 表示路徑。先用 `POST A/workspaces`、`POST W/projects` 建立範圍，在 Project 上限和政策開放 `summary` 能力及所需容量。以下範例假設全新 Project。既有 Project 更新時務必保留完整清冊。
+下文以 `A=/v1/admin`、`W=A/workspaces/notes`、`P=W/projects/{正式ID}` 表示路徑。先用 `POST A/workspaces`、`POST W/projects` 建立範圍。建立專案可送 `{"name":"Notes","slug":"notes"}`，以回應的 `id` 填入管理路徑。請在 Project 上限和政策開放 `summary` 能力及所需容量。以下範例假設全新 Project。既有 Project 更新時務必保留完整清冊。
 
 ## 先定義業務契約
 
@@ -86,9 +86,15 @@ jq --slurpfile c contract.json '
   }}' assignment.json
 ```
 
-2. 若發布 Group，在 `agents` 固定每位成員及其契約，`groups` 可填 `{"team":{"strategy":"ordered","agent_ids":["summary-managed","summary-remote"]}}`。僅發布此 Group 時 `direct_agent_ids` 為空陣列，別名項的 `target` 改為 `{"type":"group","id":"team"}`。混合 Group 不掛載 Group 資源。契約內容須一致，互動能力取交集。每個直呼及 Group 各有一筆別名，別名全域唯一，工具名在 Project 內唯一。漏列別名會影響現有服務。
+2. 若發布 Group，在 `agents` 固定每位成員及其契約，`groups` 可填 `{"team":{"strategy":"ordered","agent_ids":["summary-managed","summary-remote"]}}`。僅發布此 Group 時 `direct_agent_ids` 為空陣列，別名項的 `target` 改為 `{"type":"group","id":"team"}`。混合 Group 不掛載 Group 資源。契約內容須一致，互動能力取交集。每個直呼及 Group 各有一筆別名，別名及工具名各自在 Project 內唯一，其他專案可使用同名別名。漏列別名會影響現有服務。
 3. 兩位管理者都需該 Project 的 `release.publish`。記下 201 回應的 `draft_id` 與 `draft_version`。對 `P/publication/drafts/{draft_id}` 依序 POST `/preflight`、`/approve`、`/publish`，每次送 `{"expected_draft_version":1}` 並換成當版數值。先檢查 `target_checks`，由提案人及編輯者以外的具名管理者核准。依賴改變或 409 時重新核對版本、更新草稿、預檢與覆核。
-4. 讀回 `GET P/publication` 的 `publications[]`。將 `card_path`、`http_path`、`jsonrpc_path` 各接在公開基底與一個斜線後方，保留部署前綴。交付完整網址、共用 MCP URL、工具名、契約、合成樣本與[消費端授權方式](consumer-integration.md)。別名消失時先查發布內容、成員啟用、健康及有效授權。
+4. 讀回 `GET P/publication` 的 `publications[]`。將 `card_path`、`http_path`、`jsonrpc_path` 各接在公開基底與一個斜線後方，保留部署前綴。確認名片位於 `/v1/projects/{正式ID}/agents/{alias}/.well-known/agent-card.json`，兩個介面也在同一專案和別名下。交付完整網址、專案 MCP URL（`/v1/projects/{正式ID}/mcp`）、工具名、契約、合成樣本與[消費端授權方式](consumer-integration.md)。別名消失時先查發布內容、成員啟用、健康及有效授權。
+
+## 切換 Project、Agent 與 Group
+
+1. 以具名管理身分（`settings.read` 或 `release.publish`）讀取 `GET P/availability` 或 `GET P/publications/{alias}/availability`。核對 `projectId`、`enabled`、`affectedAliases`，後者另核對 `kind`、`targetId`。停用 Agent 前確認哪些 Group 會少一名可用成員。
+2. 在相同路徑 PUT `{"enabled":false,"revision":42}`，替換成剛讀取的版本。專案需 `project.write`，Agent 或 Group 需 `release.publish`。409 時重讀並再次確認。恢復使用最新版本及 `enabled:true`。封存才使用 `PUT P/status` 與 `{"status":"archived","reason":"結束服務"}`，此操作不可逆。
+3. 用消費端憑證讀 `GET /v1/projects/{project}/availability`，分別核對開關與實際可用性。先關閉 A 的摘要 Agent，再停用及恢復 A，該 Agent 應保持停用。B 的同名 Agent 全程可呼叫。獨立關閉 Group 不變更成員開關，恢復後仍需合格成員。
 
 ## 變更與撤權演練
 
