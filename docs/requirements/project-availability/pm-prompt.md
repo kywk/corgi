@@ -1,6 +1,6 @@
 # 可直接交給 Codex 或 Claude Code 的派工指令
 
-## 整合者首次開工
+## B0 初次派工範本（已完成，勿重跑）
 
 ```text
 在 Corgi 儲存庫執行多專案可用性 B0。讀 AGENTS.md 與

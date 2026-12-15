@@ -1,6 +1,6 @@
 # 多專案 API Key、SDK 連線與獨立啟停
 
-六輪確認的需求（Q1–Q54）與開工設計，尚未實作。現行單專案 Key 行為見[消費端治理規格](../consumer-governance/spec.md)。決策依據見 [ADR-0008](../../adr/0008-corgi-sdk-project-handshake.md)、[ADR-0009](../../adr/0009-workspace-api-key-grants.md) 與 [ADR-0010](../../adr/0010-subproject-fork.md)。
+本頁記錄六輪確認的需求（Q1–Q54）。B0–B4 已整合，驗證範圍見[實測紀錄](verification.md)，金鑰生命週期見[消費端治理規格](../consumer-governance/spec.md)。決策依據見 [ADR-0008](../../adr/0008-corgi-sdk-project-handshake.md)、[ADR-0009](../../adr/0009-workspace-api-key-grants.md) 與 [ADR-0010](../../adr/0010-subproject-fork.md)。
 
 依[專案規範](../../../AGENTS.md)直接替換 API、三語 SDK 及 Flyway 初始結構，不維護舊介面或遷移舊資料。獨立標準 A2A 用戶端是持續支援的功能。
 
@@ -17,7 +17,7 @@
 
 ### 首版放行條件（Q51–Q54）
 
-B0–B4 交付 Workspace API Key、專案識別、管理端開關、Gateway 驗權、三語 SDK 與跨端驗收。B5 獨立交付 Fork，不阻塞首版。下列為目標行為。路徑、狀態原因碼與並行控制細節屬開工設計，B0 先以共用測試資料固定。
+B0–B4 交付 Workspace API Key、專案識別、管理端開關、Gateway 驗權、三語 SDK 與跨端驗收。B5 獨立交付 Fork，不阻塞首版。公開路徑、原因碼與並行控制見[HTTP v1](../../../contracts/http-v1.md)。
 
 - 管理者在後臺設定 Project、Agent 與 Agent Group 的開關。業務服務只能讀取狀態與執行獲准操作，不能變更開關。
 - 即使所有發布目標停用，Project 仍保留自身的啟用與可用狀態。呼叫前須另檢查目標。Group 對消費端使用與 Agent 相同的狀態介面。

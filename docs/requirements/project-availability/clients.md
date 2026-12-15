@@ -1,6 +1,6 @@
 # PA01 · AT-01 呼叫端清冊附表
 
-[inventory.md](inventory.md) 為主表。下表依[介面設計](interfaces.md)與[後臺權限](admin.md)列出待改項目。P 為 `/v1/projects/{正式 ID}`，W 為 `/v1/admin/workspaces/{workspace}`。
+[inventory.md](inventory.md) 為主表。下表依[介面設計](interfaces.md)與[後臺權限](admin.md)記錄 B0 當時的差異。現行串接見[消費端指南](../../guides/consumer-integration.md)。P 為 `/v1/projects/{正式 ID}`，W 為 `/v1/admin/workspaces/{workspace}`。
 
 ## 三語 SDK
 

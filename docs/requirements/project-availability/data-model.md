@@ -1,6 +1,6 @@
 # 授權、啟停與交易設計
 
-本頁描述[目標規格](spec.md)的資料約束。欄位與表名供 B0 凍結契約、B1 編寫初始結構時使用。現行 [V1](../../../db/migrations/V1__baseline.sql) 將 Key 掛在 Project，[V10](../../../db/migrations/V10__agent_gateway.sql) 又將 Key 與單一消費端綁定，發布別名全域唯一。三者須一起調整。
+[V1](../../../db/migrations/V1__baseline.sql) 建立 Workspace 譜系和憑證版本，[V10](../../../db/migrations/V10__agent_gateway.sql) 建立逐專案授權與發布關聯。以空庫執行 Flyway，詳見[驗證紀錄](verification.md)。
 
 ## B1 持久化邊界
 

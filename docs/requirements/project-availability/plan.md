@@ -1,6 +1,6 @@
 # 多專案可用性分批計畫
 
-**B0 已通過清冊與樣本驗證，下一步為 PA11。** B0–B4 交付可由後臺控制、由 Gateway 強制執行、三語 SDK 獨立偵測的 Project、Agent 與 Agent Group 啟停。B5 延後處理子專案，不阻擋 B4。預算控制與帳務彙總不排入這六批。
+**B0–B4 已整合，逐項結果見[驗證紀錄](verification.md)。** B0–B4 交付可由後臺控制、由 Gateway 強制執行、三語 SDK 獨立偵測的 Project、Agent 與 Agent Group 啟停。B5 延後處理子專案，不阻擋 B4。預算控制與帳務彙總不排入這六批。
 
 [目標規格](spec.md) · [任務表](tasks.md) · [驗收矩陣](acceptance.md) · [驗證方式](verification.md)
 

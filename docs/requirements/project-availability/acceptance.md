@@ -1,6 +1,6 @@
 # 多專案啟停與 SDK 驗收矩陣
 
-依[規格](spec.md)與[介面](interfaces.md)驗收。下列編號限本工作包使用。每批重跑受影響的前置案例，B4 統整 B0～B4。B5 另行放行。執行入口與結果見[驗證紀錄](verification.md)。
+依[規格](spec.md)與[介面](interfaces.md)驗收。下列編號限本工作包使用。每批重跑受影響的前置案例，B4 統整 B0～B4。B5 另行放行。執行入口與結果見[驗證紀錄](verification.md)與[逐項證據](verification.md#逐項證據)。
 
 ## 共用測試資料
 

@@ -4,7 +4,7 @@
 
 ## 使用情境
 
-以下為 Node.js 目標用法。三語 API 在 B0 核對命名，行為與事件順序共用測試資料。
+以下為 Node.js 用法。三語共用測試資料，實際串接見[消費端指南](../../guides/consumer-integration.md)。
 
 ```typescript
 const client = Corgi.connect({

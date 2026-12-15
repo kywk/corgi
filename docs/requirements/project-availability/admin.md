@@ -1,6 +1,6 @@
 # 後臺操作與權限
 
-B1 由 Gateway 提供管理寫入，B2 依相同條件判斷有效狀態，B3 在 [React 工作台](../../../ui/admin/src/main.tsx) 串接。沿用[產品角色](../../../ui/admin/PRODUCT.md)與[工作台設計](../../../ui/admin/DESIGN.md)。現行 [ProjectKeys](../../../ui/admin/src/keys/keys.tsx) 依單一 Project 讀取 Key，改由 Workspace 載入清單，選擇 Project 只能篩選結果。
+B1 由 Gateway 提供管理寫入，B2 依相同條件判斷有效狀態，B3 在 [React 工作台](../../../ui/admin/src/main.tsx) 串接。沿用[產品角色](../../../ui/admin/PRODUCT.md)與[工作台設計](../../../ui/admin/DESIGN.md)。[WorkspaceKeys](../../../ui/admin/src/keys/keys.tsx) 由 Workspace 載入清單，選擇 Project 只篩選結果。唯讀欄位由 [Gateway](../../../contracts/http-v1.md#管理清單的唯讀欄位) 限制。
 
 ## 入口與動作
 

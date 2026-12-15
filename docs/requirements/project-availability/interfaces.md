@@ -2,7 +2,7 @@
 
 [規格](spec.md) · [狀態機](sdk.md) · [管理操作](admin.md) · [交易](data-model.md)
 
-這是 PA01 的設計輸入。B0 以共用樣本固定欄位與錯誤，實作批次同步更新 [HTTP](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、[A2A](../../../contracts/a2a.md) 與[消費端授權](../../../contracts/agent-consumers.md)。以下新增路由尚未上線。
+這是 PA01 的設計輸入。B0 以共用樣本固定欄位與錯誤，實作批次同步更新 [HTTP](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、[A2A](../../../contracts/a2a.md) 與[消費端授權](../../../contracts/agent-consumers.md)。B5 路由另案處理。
 
 ## 消費端
 
@@ -61,6 +61,8 @@ enabled 為自身管理設定，available 為目前有效判斷。Project 只看
 | 方法與相對路徑 | 動作 |
 | --- | --- |
 | GET、POST /api-keys | 查清單或非正式環境核發。建立送 name、description、expiresAt、environment、owner、owningTeam、grants、revision。正式環境經 /key-requests 申請、覆核與領取 |
+| POST /key-requests/{request_id}/issue | 原申請人以申請單 ID 和最新 revision 領取一次，201 回傳 `{key,token}`，重複領取回 409 |
+| POST /api-keys/{lineage}/claim | 接手人以譜系 ID 和 revision 接手，選填 owningTeam，200 回傳 Key，不發 token |
 | GET、PATCH /api-keys/{lineage} | 查明細或更新基本資料與 grants。省略 grants 則不變，提供時以整份授權清單在單一交易替換，拒絕重複 Project |
 | POST /api-keys/{lineage}/{action} | rotate、suspend、resume、revoke。依既有治理政策處理輪替重疊期與不可逆撤銷，稽核只記識別與遮罩 |
 | GET、PUT /projects/{project}/availability | 查詢或切換專案狀態。封存後拒絕重新開啟 |

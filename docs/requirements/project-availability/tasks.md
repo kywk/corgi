@@ -1,6 +1,6 @@
 # 分工、寫入範圍與交接
 
-依[分批計畫](plan.md)排程。PA01、PA02 已通過 B0，見[實測紀錄](verification.md)。PA11 可開工，PA12、PA13 等待 PA11。下表的 Go 檔名相對於 `internal/gateway/`。每位主責同時負責對應測試。實作前依[清冊](inventory.md)核對位置。
+依[分批計畫](plan.md)排程。PA01～PA42 已整合，見[實測紀錄](verification.md)。PA51 另案處理。下表的 Go 檔名相對於 `internal/gateway/`。每位主責同時負責對應測試。實作前依[清冊](inventory.md)核對位置。
 
 | 任務 | 主責與寫入範圍 | 前置任務 | 交付與退出條件 |
 | --- | --- | --- | --- |
@@ -23,7 +23,17 @@
 
 **共享檔案**由 PA01 整合者自 B0 起統一維護 `contracts/`、`docs/guides/consumer-integration.md`、`protocol_routes.go`、`http.go` 與 `gateway.go`。各主責交付 handler、契約差異與測試給整合者。PA12 與 PA13 可並行，PA21 與 PA22 共用同一份授權判定，PA31–PA34 按目錄平行。若需要共寫同一檔案，先由整合者分配唯一寫入者。
 
-## B0 → B1 寫入交接
+## Wave 4 回歸與整合
+
+| 工作 | 驗收範圍 | 提交 |
+| --- | --- | --- |
+| PA43、PA44 | 營運台與角色測資、撤權後複核清單與任務追蹤 | `af6ca43`、`f62a081` |
+| PA45、PA46 | 成果下載專案綁定、Rudy 建立專案衝突與正式 ID 回執 | `83c84a7`、`1d77878` |
+| PA47～PA50 | A4 工具授權、GA3～16 金鑰治理與專案狀態瀏覽器回歸 | `3d7f4bf`、`616fb67`、`5db1391`、`26e79de` |
+| PA34 | 唯讀遮罩、選單欄位與雙瀏覽器驗證 | `5629017`、`122d61b`、`fd30fb1` |
+| PA41 | 三語核發與交接、A2A 原因碼、跨專案結果、真實 Gateway 驗證 | `66307c0`、`6b741d3`、`bac3d1c`、`1df0924`、`4bfef99` |
+
+## B0 → B1 寫入交接（歷史分工）
 
 1. PA11 先改 db/、internal/testdb/，交付空庫 migrate、validate、版本與範本證據，以及譜系、逐專案授權、複合外鍵、開關與修訂鎖的 SQL 契約。Gateway 版本接線交整合者。
 2. PA12、PA13 等 PA11 交付後並行。PA12 獨寫 consumer_identity*.go、key_*.go 及其測試，承接現行 projects.go 內 Key 邏輯至 key_*.go。由 PA13 唯一修改 projects.go，配合移除已接手的定義與舊路由。PA13 另負責 scopes.go、project_status.go、publication_store.go、workbench_publications.go 與對應測試。封存只撤單一授權，避免影響共用譜系。
