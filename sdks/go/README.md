@@ -145,6 +145,23 @@ if apiErr, ok := corgi.IsAPIError(err); ok {
 
 僅有 `settings.read` 時，Key 清單回傳[遮罩摘要](../../contracts/http-v1.md#管理清單的唯讀欄位)。若 `key.LineageID == ""`，僅顯示名稱、狀態與可見專案。不可將列 ID 當成譜系或用空的動作與目標覆寫授權。
 
+用 `ListAccessClients(ctx, workspaceID)` 讀取 Workspace 身分與整體 revision。更新時沿用 Key 的 Grant 結構，明列完整授權，衝突時重新讀取並核對變更。以下以既有身分為例。
+
+```go
+page, err := adminClient.ListAccessClients(ctx, workspaceID)
+if err != nil { return err }
+for _, item := range page.Items {
+    if item.AccessClient == selectedID {
+        _, err = adminClient.PutAccessClient(ctx, workspaceID, selectedID, admin.PutAccessClientRequest{
+            Name: item.Name, Enabled: true, Grants: item.Grants, Revision: page.Revision,
+        })
+        return err
+    }
+}
+```
+
+新建 Key、申請及 OAuth 消費端時，省略 `AccessClient` 會建立獨立身分。只有明確指定相同 ID 才共用身分，例如在下方核發前設定 `req.AccessClient = selectedID`。從 `issued.Key.AccessClient`、Key 詳情、申請或 Consumer 回應核對歸屬。授權取身分與憑證的交集，新增動作為 `requestAgent`、`registerSkill` 和 `registerHarness`。
+
 管理面操作請獨立匯入 `github.com/whippet/corgi/sdks/go/admin`，支援 Bearer Token 或 Session Cookie（自動保存與附帶 `gateway_admin_session`）：
 
 ```go
