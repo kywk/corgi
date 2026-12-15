@@ -33,7 +33,7 @@ func TestOperationsInboxAuthorization(t *testing.T) {
 	op.actor.Assignments = d.grants(t)["pw01-admin"]
 	op.actor.actionRevocations = []actionRevocation{{Action: workbenchKeyIssue, Scope: d.Review.Scope}}
 	for _, r := range inboxReaders {
-		if op.inboxAllowed(r, Scope{WorkspaceID: "ws-b", ProjectID: "p"}) || r.kind == "key" && op.inboxAllowed(r, d.Review.Scope) {
+		if op.inboxAllowed(r, Scope{WorkspaceID: "ws-b", ProjectID: fixtureP}) || r.kind == "key" && op.inboxAllowed(r, d.Review.Scope) {
 			t.Fatal(r.kind)
 		}
 	}
