@@ -25,11 +25,11 @@ Graph 格式依範例。nodes 最多 64 個，可選填數字 x、y，順序只�
 
 ## 宿主
 
-R = `/v1/linear-runs/{run_id}`，以 Bearer 傳送 Project Key 或 OAuth 存取權杖。Gateway 解析 Workspace、Project、消費端及主體，四者須與啟動時一致。每次操作檢查所有 target 節點的目標 ID，啟動、派工與對帳需 invoke，查詢需 read，取消需 cancel。均回 200 Run。宿主輪詢 GET R，依 status 推進，禁止盲目重建。
+R = `/v1/projects/{project}/linear-runs/{run_id}`，以 Bearer 傳送 Workspace API Key 或 OAuth 存取權杖。Gateway 解析 Workspace、Project、消費端及主體，四者須與啟動時一致。每次操作檢查所有 target 節點的目標 ID，啟動、派工與對帳需 invoke，查詢需 read，取消需 cancel。均回 200 Run。宿主輪詢 GET R，依 status 推進，禁止盲目重建。
 
 | 路徑 | POST body |
 |---|---|
-| /v1/linear-runs | `{"definition_id":"handoff","version":1,"input":{"doc":"demo"},"idempotency_key":"start-1"}` |
+| /v1/projects/{project}/linear-runs | `{"definition_id":"handoff","version":1,"input":{"doc":"demo"},"idempotency_key":"start-1"}` |
 | R/dispatch | `{"node_id":"summary"}`，run_id + node_id 唯一，只派當前 target |
 | R/cancel | `{}`，停止後續派工 |
 | R/reports | `{"task_id":"task-1","attempt_id":"attempt-1","outcome":"unknown"}`，可再以 applied 或 not_applied 結案 |

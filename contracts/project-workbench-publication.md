@@ -63,12 +63,12 @@ Project 發布版本獨立保存。發布清冊、公司版本與分配版本各
 }
 ```
 
-- `alias` 全域唯一，使用 1 至 128 個小寫英數字、底線或連字號，首字限英數字。發布識別按 `agent:{id}`、`group:{id}` 區分，同名目標互不覆蓋。移除或停用後仍保留別名。工具名在 Project 內唯一，可用英數字、句點、底線與連字號，長度 1 至 128。
+- `alias` 在 Project 內唯一，使用 1 至 128 個小寫英數字、底線或連字號，首字限英數字。發布識別按 `agent:{id}`、`group:{id}` 區分，同名目標互不覆蓋。移除或停用後仍保留別名。工具名在 Project 內唯一，可用英數字、句點、底線與連字號，長度 1 至 128。
 - 受管成員固定 `company_revision` 與 `assignment_revision`，沿用模型、政策與資源檢查。受管成員的業務承諾由具名覆核確認，`semantics.capability` 須符合公司能力及固定快照。遠端成員改用 `remote_revision` 與 `assignment_revision`，不得掛載本機資源，混合 Group 也不得設定 Group 掛載。兩類皆須有生效的 Workspace 授權及同 Project 的分配。
 - 遠端登錄核准端須在 `gateway_remote_approvals.review.contract` 保存完整成員契約。預檢比對目前核准版、分配版、契約、逾時上限與不相容標記。串流另須由該版 `gateway_remote_revisions.capabilities.streaming` 證實。缺少核准契約即封鎖。
 - 同 Project 的契約 ID 與版本固定唯一內容。輸入與輸出採根型別為 object 的 JSON Schema。成員與發布承諾的 ID、版本、結構、語意、副作用、冪等、逾時與保存設定須相同。四項互動能力均須明列布林值，目標只能承諾所有成員都支援的功能。保存模式為 `metadata_only`、`timed` 或 `persistent`，限時模式另填正整數 `seconds`。
 - 預檢的 `publication_binding_conflict` 表示別名、工具名或契約版本衝突。`publication_member_unavailable` 表示成員授權、版本或上游核准條件不符。`contract_incompatible` 表示目標超出成員契約。`remote_resource_mount` 表示遠端路徑有 Group 掛載。發布會重驗依賴，在同一交易寫入契約、發布版及依序排列的成員，再切換生效版。
-- `GET P` 有生效目標時另回 `publications[]`，按別名排序，含 `target`、`alias`、`tool_name`、`revision`、`contract` 與相對公開基底的 `card_path`、`http_path`、`jsonrpc_path`。例如 `agents/notes-chain/.well-known/agent-card.json`。保留部署前綴。此為管理目錄，限啟用且至少一位成員仍有授權並可用的目標。消費端入口另驗身分、動作與目標。
+- `GET P` 有生效目標時另回 `publications[]`，按別名排序，含 `target`、`alias`、`tool_name`、`revision`、`contract` 與相對公開基底的 `card_path`、`http_path`、`jsonrpc_path`。例如 `v1/projects/{project_id}/agents/notes-chain/.well-known/agent-card.json`。保留部署前綴。此為管理目錄，限啟用且至少一位成員仍有授權並可用的目標。消費端入口另驗身分、動作與目標。
 - 未填別名的受管清冊仍能發布，會停用前一版的所有正式別名。現有通用調度只列受管成員，純遠端目標使用正式目錄。別名路徑的協議處理器另行接線。
 
 ## 掛載、優先序與封鎖

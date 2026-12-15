@@ -87,20 +87,29 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 		}
 		projects[key] = true
 	})
-	keyScopes := make(map[string]scope)
-	check("ProjectKey", fixture.Keys, func(raw json.RawMessage) {
+	keyScopes := make(map[string]map[scope]bool)
+	check("WorkspaceKey", fixture.Keys, func(raw json.RawMessage) {
 		var v struct {
-			ID          string
-			WorkspaceID string `json:"workspace_id"`
-			ProjectID   string `json:"project_id"`
+			ID, WorkspaceID string
+			Grants          []struct {
+				ProjectID string
+				Enabled   bool
+			}
 		}
-		_ = json.Unmarshal(raw, &v)
-		keyScopes[v.ID] = scope{v.WorkspaceID, v.ProjectID}
-		if !projects[keyScopes[v.ID]] {
-			t.Errorf("key %s belongs to an unknown project", v.ID)
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
 		}
+		grants := map[scope]bool{}
+		for _, grant := range v.Grants {
+			target := scope{v.WorkspaceID, grant.ProjectID}
+			if _, seen := grants[target]; seen || !projects[target] {
+				t.Fatalf("duplicate or out-of-scope grant for %s: %v", v.ID, target)
+			}
+			grants[target] = grant.Enabled
+		}
+		keyScopes[v.ID] = grants
 	})
-	aliases := map[string]string{}
+	aliases := map[string]map[string]bool{}
 	for project, raw := range fixture.Directory {
 		var page struct {
 			Items []struct {
@@ -111,11 +120,12 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 		if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) == 0 {
 			t.Fatalf("invalid fixture directory for %s", project)
 		}
+		aliases[project] = map[string]bool{}
 		for _, item := range page.Items {
-			if item.Alias == "" || aliases[item.Alias] != "" || item.CardURL != "https://gateway.example.invalid/agents/"+item.Alias+"/.well-known/agent-card.json" {
+			if item.Alias == "" || aliases[project][item.Alias] || item.CardURL != "https://gateway.example.invalid/v1/projects/"+project+"/agents/"+item.Alias+"/.well-known/agent-card.json" {
 				t.Fatalf("invalid or duplicate published alias %q", item.Alias)
 			}
-			aliases[item.Alias] = project
+			aliases[project][item.Alias] = true
 		}
 		if !slices.ContainsFunc(fixture.Projects, func(p json.RawMessage) bool {
 			var v struct{ ID string }
@@ -126,18 +136,39 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 		}
 	}
 
-	callers := map[string]scope{}
+	callers := map[string]map[scope]bool{}
 	for name, principal := range fixture.Principals {
 		if principal.Kind == "key" {
 			keyScope, ok := keyScopes[principal.KeyID]
 			if !ok {
-				t.Fatalf("%s has no project key", name)
+				t.Fatalf("%s has no workspace key", name)
 			}
 			callers[name] = keyScope
 		}
 	}
-	checkA2ASteps(t, fixture.A2A, callers, aliases)
-	if step := fixture.Steps["list-agents"]; step.Method != "GET" || step.Path != "/v1/agents" || step.Expect.Status != 200 || step.As != "key-notes" || string(step.Expect.Body) != `"directory/pr-notes"` {
+	var owner scope
+	for _, raw := range fixture.Projects {
+		var p struct {
+			ID, Slug    string
+			WorkspaceID string `json:"workspace_id"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Slug == "pr-notes" {
+			owner = scope{p.WorkspaceID, p.ID}
+		}
+	}
+	if len(callers["key-notes"]) != 2 {
+		t.Fatal("missing multi-project key")
+	}
+	for target, enabled := range callers["key-notes"] {
+		if !enabled || !aliases[target.Project]["summary"] {
+			t.Fatal("missing same-name publication")
+		}
+	}
+	checkA2ASteps(t, fixture.A2A, owner, callers, aliases[owner.Project])
+	if step := fixture.Steps["list-agents"]; step.Method != "GET" || step.Path != "/v1/projects/"+owner.Project+"/agents" || step.Expect.Status != 200 || step.As != "key-notes" || string(step.Expect.Body) != strconv.Quote("directory/"+owner.Project) {
 		t.Fatal("invalid directory request")
 	}
 
@@ -199,29 +230,31 @@ func TestSingleTrackScopeFixture(t *testing.T) {
 	}
 }
 
-func checkA2ASteps(t *testing.T, steps map[string]singleTrackStep, callers map[string]singleTrackScope, aliases map[string]string) {
+func checkA2ASteps(t *testing.T, steps map[string]singleTrackStep, owner singleTrackScope, callers map[string]map[singleTrackScope]bool, aliases map[string]bool) {
 	t.Helper()
-	owner := callers["key-notes"]
+
 	for id, status := range map[string]int{
 		"submit-direct": 200, "replay-submit": 200, "submit-group": 200, "reject-scope-fields": 400,
 		"submit-unpublished-target": 404, "read-own-task": 200, "read-sibling-project-task": 404, "read-other-workspace-task": 404,
 	} {
 		step := steps[id]
 		caller, ok := callers[step.As]
-		if !ok || step.Expect.Status != status || (status == 404 && caller == owner) || (status != 404 && caller != owner) {
+		if !ok || step.Expect.Status != status || caller[owner] != (status != 404) {
 			t.Fatalf("%s: wrong consumer scope or status", id)
 		}
-		if id == "read-sibling-project-task" && caller.Workspace != owner.Workspace || id == "read-other-workspace-task" && caller.Workspace == owner.Workspace {
-			t.Errorf("%s: wrong workspace boundary", id)
+		for target := range caller {
+			if id == "read-sibling-project-task" && target.Workspace != owner.Workspace || id == "read-other-workspace-task" && target.Workspace == owner.Workspace {
+				t.Errorf("%s: wrong workspace boundary", id)
+			}
 		}
 		alias := "summary"
 		if id == "submit-group" {
 			alias = "chain"
 		}
-		if aliases[alias] != owner.Project {
+		if !aliases[alias] {
 			t.Errorf("%s: wrong publication owner", id)
 		}
-		base := "/agents/" + alias + "/http"
+		base := "/v1/projects/" + owner.Project + "/agents/" + alias + "/http"
 		if strings.HasPrefix(id, "read-") {
 			if step.Method != "GET" || step.Path != base+"/tasks/task-notes-1" || len(step.Body) != 0 {
 				t.Errorf("%s: invalid GetTask", id)

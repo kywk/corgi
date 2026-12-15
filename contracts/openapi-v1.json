@@ -80,11 +80,336 @@
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/trial": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "trialLinearDefinition", "summary": "隔離試跑單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "evaluation.run", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "隔離試跑單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/approve": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "approveLinearDefinition", "summary": "覆核單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "workflow.approve", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "覆核單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/workflow-definitions/{definition_id}/publish": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "definition_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "publishLinearDefinition", "summary": "發布單線流程", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "release.publish", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"revision": {"type": "integer", "minimum": 1}}, "required": ["revision"]}}}}, "responses": {"200": {"description": "發布單線流程", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearDefinition"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs": {"post": {"operationId": "startLinearRun", "summary": "依固定版本啟動單線執行", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"definition_id": {"$ref": "#/components/schemas/Identifier"}, "version": {"type": "integer", "minimum": 1}, "input": {}, "idempotency_key": {"$ref": "#/components/schemas/Identifier"}}, "required": ["definition_id", "version", "input", "idempotency_key"]}}}}, "responses": {"200": {"description": "依固定版本啟動單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "get": {"operationId": "getLinearRun", "summary": "讀取單線執行", "security": [{"ProjectBearer": []}], "responses": {"200": {"description": "讀取單線執行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/dispatch": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "dispatchLinearRun", "summary": "派送目前節點", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"node_id": {"$ref": "#/components/schemas/Identifier"}}, "required": ["node_id"]}}}}, "responses": {"200": {"description": "派送目前節點", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/cancel": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "cancelLinearRun", "summary": "停止後續派工", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {}}}}}, "responses": {"200": {"description": "停止後續派工", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
-    "/v1/linear-runs/{run_id}/reports": {"parameters": [{"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "reportLinearRun", "summary": "對帳已領取工作", "security": [{"ProjectBearer": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"task_id": {"$ref": "#/components/schemas/Identifier"}, "attempt_id": {"$ref": "#/components/schemas/Identifier"}, "outcome": {"type": "string", "enum": ["unknown", "applied", "not_applied"]}}, "required": ["task_id", "attempt_id", "outcome"]}}}}, "responses": {"200": {"description": "對帳已領取工作", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/v1/projects/{project}/linear-runs": {
+      "post": {
+        "operationId": "startLinearRun",
+        "summary": "依固定版本啟動單線執行",
+        "security": [
+          {
+            "ConsumerBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "definition_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "input": {},
+                  "idempotency_key": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                },
+                "required": [
+                  "definition_id",
+                  "version",
+                  "input",
+                  "idempotency_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "依固定版本啟動單線執行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "依 HTTP v1 與 I5 錯誤碼處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ]
+    },
+    "/v1/projects/{project}/linear-runs/{run_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getLinearRun",
+        "summary": "讀取單線執行",
+        "security": [
+          {
+            "ConsumerBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取單線執行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "依 HTTP v1 與 I5 錯誤碼處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/linear-runs/{run_id}/dispatch": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "dispatchLinearRun",
+        "summary": "派送目前節點",
+        "security": [
+          {
+            "ConsumerBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "node_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                },
+                "required": [
+                  "node_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "派送目前節點",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "依 HTTP v1 與 I5 錯誤碼處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/linear-runs/{run_id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "cancelLinearRun",
+        "summary": "停止後續派工",
+        "security": [
+          {
+            "ConsumerBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "停止後續派工",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "依 HTTP v1 與 I5 錯誤碼處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/linear-runs/{run_id}/reports": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reportLinearRun",
+        "summary": "對帳已領取工作",
+        "security": [
+          {
+            "ConsumerBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "task_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "attempt_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "unknown",
+                      "applied",
+                      "not_applied"
+                    ]
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "attempt_id",
+                  "outcome"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "對帳已領取工作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "依 HTTP v1 與 I5 錯誤碼處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/linear-runs/{run_id}/approval": {"parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}], "post": {"operationId": "approveLinearRun", "summary": "核准指定工作結果", "security": [{"AdminSessionCookie": []}], "x-corgi-action": "workflow.approve", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"node_id": {"$ref": "#/components/schemas/Identifier"}, "task_id": {"$ref": "#/components/schemas/Identifier"}, "approval_version": {"type": "integer", "minimum": 1}}, "required": ["node_id", "task_id", "approval_version"]}}}}, "responses": {"200": {"description": "核准指定工作結果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LinearRun"}}}}, "default": {"description": "依 HTTP v1 與 I5 錯誤碼處理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/v1/admin/actors/{actor_id}/offboard": {
       "parameters": [
@@ -5422,8 +5747,11 @@
         }
       }
     },
-    "/v1/admin/key-requests": {
+    "/v1/admin/workspaces/{workspace_id}/key-requests": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
         {
           "$ref": "#/components/parameters/AdminOrigin"
         }
@@ -5432,26 +5760,17 @@
         "tags": [
           "消費端治理"
         ],
-        "operationId": "listProjectKeyRequests",
+        "operationId": "listWorkspaceKeyRequests",
         "summary": "列出授權範圍內的申請單",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "09",
         "x-corgi-action": "key.issue or key.approve",
         "security": [
           {
-            "BootstrapBearer": []
-          },
-          {
             "AdminSessionCookie": []
           }
         ],
         "parameters": [
-          {
-            "$ref": "#/components/parameters/ProjectFilter"
-          },
-          {
-            "$ref": "#/components/parameters/AdminWorkspaceFilter"
-          },
           {
             "name": "status",
             "in": "query",
@@ -5502,6 +5821,69 @@
             "$ref": "#/components/responses/InternalError"
           }
         }
+      },
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "submitWorkspaceKeyRequest",
+        "summary": "建立正式環境 Key 申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceCreateKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "建立正式環境 Key 申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
+          }
+        }
       }
     },
     "/v1/admin/key-reviews": {
@@ -5528,9 +5910,6 @@
           }
         ],
         "parameters": [
-          {
-            "$ref": "#/components/parameters/ProjectFilter"
-          },
           {
             "$ref": "#/components/parameters/AdminWorkspaceFilter"
           },
@@ -8400,8 +8779,8 @@
         "tags": [
           "消費端治理"
         ],
-        "operationId": "reportLeakedProjectKey",
-        "summary": "通報可能外洩的 Project Key",
+        "operationId": "reportLeakedWorkspaceKey",
+        "summary": "通報可能外洩的 Workspace API Key",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "10",
         "x-corgi-action": "key.leak.report",
@@ -8425,7 +8804,7 @@
         },
         "responses": {
           "200": {
-            "description": "通報可能外洩的 Project Key",
+            "description": "通報可能外洩的 Workspace API Key",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -9687,7 +10066,7 @@
         ],
         "responses": {
           "200": {
-            "description": "使用授權範圍過濾 Project。選單與唯讀角色只取得名稱及 ID。",
+            "description": "依授權過濾 Project，選單與唯讀角色取得 Workspace ID、Project ID、名稱及 Slug。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -9727,7 +10106,7 @@
         ],
         "summary": "建立 Project",
         "operationId": "createProject",
-        "description": "只允許 superadmin 與涵蓋該 Workspace 的 workspace admin 建立。初始 policy_version 為 1，啟用政策須在平台上限內。Project ID 重複時回 invalid_state。",
+        "description": "只允許 superadmin 與涵蓋該 Workspace 的 workspace admin 建立。初始 policy_version 為 1，啟用政策須在平台上限內。系統產生正式 ID，Workspace 內 Slug 重複時回 invalid_state。",
         "security": [
           {}
         ],
@@ -9884,6 +10263,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
           }
         }
       }
@@ -14484,92 +14866,13 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests": {
+    "/v1/admin/workspaces/{workspace_id}/key-requests/{request_id}/approve": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
         },
         {
           "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "submitProjectKeyRequest",
-        "summary": "建立正式環境 Key 申請單",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "key.issue",
-        "security": [
-          {
-            "BootstrapBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceCreateKeyRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "建立正式環境 Key 申請單",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceKeyRequest"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/approve": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/WorkspaceId"
-        },
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
         },
         {
           "$ref": "#/components/parameters/ConsumerKeyRequestID"
@@ -14579,21 +14882,18 @@
         "tags": [
           "消費端治理"
         ],
-        "operationId": "approveProjectKeyRequest",
+        "operationId": "approveWorkspaceKeyRequest",
         "summary": "核准申請單",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "09",
         "x-corgi-action": "key.approve",
         "security": [
           {
-            "BootstrapBearer": []
-          },
-          {
             "AdminSessionCookie": []
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -14634,7 +14934,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -14642,16 +14942,13 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/issue": {
+    "/v1/admin/workspaces/{workspace_id}/key-requests/{request_id}/issue": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
         },
         {
           "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
         },
         {
           "$ref": "#/components/parameters/ConsumerKeyRequestID"
@@ -14661,15 +14958,12 @@
         "tags": [
           "消費端治理"
         ],
-        "operationId": "issueApprovedProjectKey",
+        "operationId": "issueApprovedWorkspaceKey",
         "summary": "由申請人領取核准的 Key",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "09",
         "x-corgi-action": "requester",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -14688,7 +14982,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssuedProjectKey"
+                  "$ref": "#/components/schemas/IssuedWorkspaceKey"
                 }
               }
             }
@@ -14703,24 +14997,31 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyRevisionRequest"
+              }
+            }
+          }
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/reject": {
+    "/v1/admin/workspaces/{workspace_id}/key-requests/{request_id}/reject": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
         },
         {
           "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
         },
         {
           "$ref": "#/components/parameters/ConsumerKeyRequestID"
@@ -14730,15 +15031,12 @@
         "tags": [
           "消費端治理"
         ],
-        "operationId": "rejectProjectKeyRequest",
+        "operationId": "rejectWorkspaceKeyRequest",
         "summary": "駁回申請單",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "09",
         "x-corgi-action": "key.approve",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -14748,7 +15046,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
+                "$ref": "#/components/schemas/KeyReasonRequest"
               }
             }
           }
@@ -14785,7 +15083,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -14793,16 +15091,13 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-reviews/{review_id}/attest": {
+    "/v1/admin/workspaces/{workspace_id}/key-reviews/{review_id}/attest": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
         },
         {
           "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
         },
         {
           "$ref": "#/components/parameters/ConsumerKeyReviewID"
@@ -14818,9 +15113,6 @@
         "x-corgi-ticket": "12",
         "x-corgi-action": "key.review",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -14867,7 +15159,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -14934,7 +15226,8 @@
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
           }
-        }
+        },
+        "description": "只管理獨立消費端。Workspace API Key 的專案授權由 api-keys 的 grants 管理。"
       }
     },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/consumers/{consumer_id}": {
@@ -14992,7 +15285,8 @@
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
           }
-        }
+        },
+        "description": "只管理獨立消費端。Workspace API Key 的專案授權由 api-keys 的 grants 管理。"
       },
       "put": {
         "tags": [
@@ -15039,7 +15333,8 @@
               }
             }
           }
-        }
+        },
+        "description": "只管理獨立消費端。Workspace API Key 的專案授權由 api-keys 的 grants 管理。"
       }
     },
     "/v1/admin/company-agents/{agent_id}/sync": {
@@ -15435,26 +15730,25 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
         },
         {
           "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
         }
       ],
       "get": {
         "tags": [
           "Project 管理"
         ],
-        "summary": "列出 Project key",
-        "operationId": "listProjectKeys",
+        "summary": "列出 Workspace API Key",
+        "operationId": "listWorkspaceKeys",
         "security": [
-          {}
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "responses": {
           "200": {
@@ -15470,7 +15764,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKeys"
+                  "$ref": "#/components/schemas/WorkspaceKeys"
                 }
               }
             }
@@ -15487,23 +15781,26 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "x-corgi-action": "key.issue"
       },
       "post": {
         "tags": [
           "Project 管理"
         ],
-        "summary": "核發 Project key",
-        "operationId": "issueProjectKey",
+        "summary": "核發 Workspace API Key",
+        "operationId": "issueWorkspaceKey",
         "security": [
-          {}
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IssueProjectKeyRequest"
+                "$ref": "#/components/schemas/IssueWorkspaceKeyRequest"
               }
             }
           }
@@ -15522,7 +15819,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssuedProjectKey"
+                  "$ref": "#/components/schemas/IssuedWorkspaceKey"
                 }
               }
             }
@@ -15534,7 +15831,7 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
-            "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。正式環境 Key 需由申請單核發。",
+            "description": "角色、管理請求的 Origin 或 Workspace 授權不允許此操作。正式環境 Key 需由申請單核發。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -15606,11 +15903,15 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           }
-        }
+        },
+        "x-corgi-action": "key.issue"
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -15619,61 +15920,19 @@
           "$ref": "#/components/parameters/AdminOrigin"
         },
         {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         }
       ],
-      "delete": {
-        "tags": [
-          "Project 管理"
-        ],
-        "summary": "撤銷 Project key",
-        "operationId": "revokeProjectKey",
-        "description": "",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "204": {
-            "description": "金鑰已撤銷。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      },
       "patch": {
         "tags": [
           "消費端治理"
         ],
-        "operationId": "updateGovernedProjectKey",
-        "summary": "修改 Key 中繼資料及已啟用的限額",
+        "operationId": "updateGovernedWorkspaceKey",
+        "summary": "更新 Workspace API Key 基本資料、使用限制或完整專案授權",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "05",
         "x-corgi-action": "key.issue",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -15702,7 +15961,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKey"
+                  "$ref": "#/components/schemas/WorkspaceKey"
                 }
               }
             }
@@ -15720,15 +15979,57 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
         }
+      },
+      "get": {
+        "operationId": "getWorkspaceKey",
+        "summary": "查詢譜系目前的遮罩與專案授權",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢譜系目前的遮罩與專案授權",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-corgi-action": "key.issue"
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/claim": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}/claim": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -15737,31 +16038,25 @@
           "$ref": "#/components/parameters/AdminOrigin"
         },
         {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         }
       ],
       "post": {
         "tags": [
           "消費端治理"
         ],
-        "operationId": "claimProjectKeyOwnership",
+        "operationId": "claimWorkspaceKeyOwnership",
         "summary": "接手待交接的 Key",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "11",
         "x-corgi-action": "key.issue",
         "security": [
           {
-            "BootstrapBearer": []
-          },
-          {
             "AdminSessionCookie": []
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -15784,7 +16079,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKey"
+                  "$ref": "#/components/schemas/WorkspaceKey"
                 }
               }
             }
@@ -15802,7 +16097,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -15810,7 +16105,7 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}": {
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/api-keys/{lineage}/cost-alerts/{currency}": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -15822,7 +16117,7 @@
           "$ref": "#/components/parameters/ProjectId"
         },
         {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         },
         {
           "$ref": "#/components/parameters/ConsumerCostCurrency"
@@ -15935,7 +16230,7 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/resume": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}/resume": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -15944,25 +16239,19 @@
           "$ref": "#/components/parameters/AdminOrigin"
         },
         {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         }
       ],
       "post": {
         "tags": [
           "消費端治理"
         ],
-        "operationId": "resumeProjectKey",
+        "operationId": "resumeWorkspaceKey",
         "summary": "恢復 Key",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "06",
         "x-corgi-action": "key.suspend",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -15972,7 +16261,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
+                "$ref": "#/components/schemas/KeyReasonRequest"
               }
             }
           }
@@ -15991,7 +16280,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKey"
+                  "$ref": "#/components/schemas/WorkspaceKey"
                 }
               }
             }
@@ -16009,7 +16298,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -16017,7 +16306,7 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}/rotate": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -16026,24 +16315,23 @@
           "$ref": "#/components/parameters/AdminOrigin"
         },
         {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         }
       ],
       "post": {
         "tags": [
           "Project 管理"
         ],
-        "summary": "輪替 Project key",
-        "operationId": "rotateProjectKey",
-        "description": "沿用金鑰中繼資料的授權範圍並發出新金鑰。舊金鑰在到期或撤銷前可並行使用。管理角色金鑰限superadmin輪替。",
+        "summary": "輪替 Workspace API Key",
+        "operationId": "rotateWorkspaceKey",
+        "description": "核發同譜系的新憑證。重疊期共享專案授權，完整 token 僅在核發時回傳一次。",
         "security": [
-          {}
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -16066,7 +16354,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssuedProjectKey"
+                  "$ref": "#/components/schemas/IssuedWorkspaceKey"
                 }
               }
             }
@@ -16084,15 +16372,16 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "x-corgi-action": "key.issue"
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/suspend": {
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}/suspend": {
       "parameters": [
         {
           "$ref": "#/components/parameters/WorkspaceId"
@@ -16101,25 +16390,19 @@
           "$ref": "#/components/parameters/AdminOrigin"
         },
         {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
+          "$ref": "#/components/parameters/Lineage"
         }
       ],
       "post": {
         "tags": [
           "消費端治理"
         ],
-        "operationId": "suspendProjectKey",
+        "operationId": "suspendWorkspaceKey",
         "summary": "暫停 Key",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "06",
         "x-corgi-action": "key.suspend",
         "security": [
-          {
-            "BootstrapBearer": []
-          },
           {
             "AdminSessionCookie": []
           }
@@ -16129,7 +16412,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
+                "$ref": "#/components/schemas/KeyReasonRequest"
               }
             }
           }
@@ -16148,7 +16431,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKey"
+                  "$ref": "#/components/schemas/WorkspaceKey"
                 }
               }
             }
@@ -16166,7 +16449,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -18092,7 +18375,7 @@
           "消費端治理"
         ],
         "operationId": "putConsumerProjectStatus",
-        "summary": "變更 Project 狀態",
+        "summary": "封存 Project，暫停與恢復使用 availability",
         "x-corgi-contract": "consumer-governance-v1",
         "x-corgi-ticket": "07",
         "x-corgi-action": "project.write",
@@ -18116,7 +18399,7 @@
         },
         "responses": {
           "200": {
-            "description": "變更 Project 狀態",
+            "description": "封存 Project，暫停與恢復使用 availability",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -19037,7 +19320,7 @@
         "summary": "封存或恢復 Workspace",
         "operationId": "putWorkspaceStatus",
         "x-corgi-action": "workspace.write",
-        "description": "封存 Workspace 會同時封存其下所有 Project，所有 Key 以 project_archived 撤銷。封存後唯讀。",
+        "description": "封存 Workspace 前須先封存所有 Project。封存專案只停用該專案授權，其他專案共用的 Key 仍可使用。",
         "security": [
           {
             "BootstrapBearer": []
@@ -20977,7 +21260,7 @@
         }
       }
     },
-    "/v1/resources/leases": {
+    "/v1/projects/{project}/resources/leases": {
       "post": {
         "tags": [
           "外部資源租約"
@@ -20987,7 +21270,7 @@
         "description": "依 Workspace、節點、Project 和資源池授權及可用席位核配。以相同 Project、使用者、Workspace、node_id 及冪等鍵重送，回傳原租約的目前狀態。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21029,7 +21312,7 @@
             "$ref": "#/components/responses/GovernanceProjectSuspended"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/ReserveResourceConflict"
@@ -21041,10 +21324,18 @@
             "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
-      }
-    },
-    "/v1/resources/leases/{id}": {
+      },
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ]
+    },
+    "/v1/projects/{project}/resources/leases/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/LeaseId"
         }
@@ -21057,7 +21348,7 @@
         "operationId": "getResourceLease",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "responses": {
@@ -21086,7 +21377,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -21097,8 +21388,11 @@
         }
       }
     },
-    "/v1/resources/leases/{id}/release": {
+    "/v1/projects/{project}/resources/leases/{id}/release": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/LeaseId"
         }
@@ -21112,7 +21406,7 @@
         "description": "宿主確認領域程序已回收後，可釋放版本相符的 active 或 cancelling 租約。已釋放租約可用同版本重送。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21154,7 +21448,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/StaleLease"
@@ -21168,8 +21462,11 @@
         }
       }
     },
-    "/v1/resources/leases/{id}/renew": {
+    "/v1/projects/{project}/resources/leases/{id}/renew": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/LeaseId"
         }
@@ -21183,7 +21480,7 @@
         "description": "只有版本相符的 active 租約可續租。續租延長到期時間並沿用 lease_version。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21225,7 +21522,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/StaleLease"
@@ -21239,8 +21536,11 @@
         }
       }
     },
-    "/v1/tool-grants/{id}/consume": {
+    "/v1/projects/{project}/tool-grants/{id}/consume": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/GrantId"
         }
@@ -21254,7 +21554,7 @@
         "description": "領域後端以原 Project、Workspace 範圍與使用者身分送出相同參數，核對工具及領域權限後執行。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21296,7 +21596,7 @@
             "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrConsumeGrantConflict"
@@ -21310,7 +21610,7 @@
         }
       }
     },
-    "/v1/agents": {
+    "/v1/projects/{project}/agents": {
       "get": {
         "summary": "列出目前主體可探索的目標",
         "operationId": "listPublishedAgents",
@@ -21326,7 +21626,7 @@
         ],
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "responses": {
@@ -21369,6 +21669,11 @@
                   ]
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
             }
           },
           "401": {
@@ -21376,12 +21681,27 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
           }
-        }
-      }
-    },
-    "/v1/workflow-runs/{run_id}/cancel": {
+        },
+        "description": "依專案、discover 與目標授權過濾。名片網址含正式 Project ID。空目錄不代表停用。"
+      },
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ]
+    },
+    "/v1/projects/{project}/workflow-runs/{run_id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/WorkflowRunId"
         }
@@ -21391,7 +21711,7 @@
         "summary": "取消流程",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21408,12 +21728,18 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/WorkflowRunView"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
           }
         }
       }
     },
-    "/v1/workflow-runs/{run_id}/steps/1/resume": {
+    "/v1/projects/{project}/workflow-runs/{run_id}/steps/1/resume": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/WorkflowRunId"
         }
@@ -21423,7 +21749,7 @@
         "summary": "補交流程摘要輸入",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21450,11 +21776,14 @@
         "responses": {
           "202": {
             "$ref": "#/components/responses/WorkflowRunView"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
           }
         }
       }
     },
-    "/v1/workflow-runs": {
+    "/v1/projects/{project}/workflow-runs": {
       "post": {
         "tags": [
           "消費端"
@@ -21464,7 +21793,7 @@
         "description": "原使用者提交宿主流程版本及三個已獲配 Agent 的授權參照。Gateway 固定兩個直接子任務，並保存限域授權。正式宿主待簽認。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21494,7 +21823,7 @@
             "$ref": "#/components/responses/GovernanceProjectSuspended"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrWorkflowConflict"
@@ -21506,10 +21835,18 @@
             "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
-      }
-    },
-    "/v1/workflow-runs/{run_id}": {
+      },
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ]
+    },
+    "/v1/projects/{project}/workflow-runs/{run_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/WorkflowRunId"
         }
@@ -21522,7 +21859,7 @@
         "operationId": "getWorkflowRun",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "responses": {
@@ -21539,7 +21876,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -21550,8 +21887,11 @@
         }
       }
     },
-    "/v1/workflow-runs/{run_id}/reports": {
+    "/v1/projects/{project}/workflow-runs/{run_id}/reports": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/WorkflowRunId"
         }
@@ -21565,7 +21905,7 @@
         "description": "原使用者的宿主身分以持久事件 ID 回報。必須符合已核發的第二步 task 與 attempt。可於取消或重啟後回報並更新對帳狀態。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21592,7 +21932,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/WorkflowConflict"
@@ -21606,8 +21946,11 @@
         }
       }
     },
-    "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
+    "/v1/projects/{project}/workflow-runs/{run_id}/steps/{step}/dispatch": {
       "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        },
         {
           "$ref": "#/components/parameters/WorkflowRunId"
         },
@@ -21633,7 +21976,7 @@
         "description": "摘要步驟須提供 input。草稿步驟使用核准摘要的參照且請求須省略 input。重送不會重複派工。超過期限或 E2 版本改變時，不接受新派工。",
         "security": [
           {
-            "ProjectBearer": []
+            "ConsumerBearer": []
           }
         ],
         "requestBody": {
@@ -21660,7 +22003,7 @@
             "$ref": "#/components/responses/GovernanceProjectSuspended"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "$ref": "#/components/responses/ConsumerResourceNotFound"
           },
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrWorkflowConflict"
@@ -21924,14 +22267,593 @@
           }
         }
       }
+    },
+    "/v1/handshake": {
+      "post": {
+        "operationId": "handshake",
+        "summary": "驗證指定專案的存取資格",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "驗證指定專案的存取資格",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandshakeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandshakeRequest"
+              }
+            }
+          }
+        },
+        "description": "SDK 逐專案送出單項陣列。HTTP 可批次查詢，依從零起算的 index 配對。個別拒絕仍回 200，只回 index 和 project_inaccessible。暫停專案仍可握手。空陣列回 400，整把 Key 無效回 401。"
+      }
+    },
+    "/v1/projects": {
+      "get": {
+        "operationId": "listConsumerProjects",
+        "summary": "列出此 Key 授權的專案，包含暫停項目",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出此 Key 授權的專案，包含暫停項目",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerProjectPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
+          }
+        },
+        "description": "游標綁定 Workspace、譜系和查詢範圍。清單只供選擇，不自動加入 SDK。",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ],
+      "get": {
+        "operationId": "getConsumerProject",
+        "summary": "取得獲授權專案摘要",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取得獲授權專案摘要",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerProjectSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProjectInaccessible"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/availability": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConsumerProject"
+        }
+      ],
+      "get": {
+        "operationId": "getProjectAvailability",
+        "summary": "取得單一專案的可用性快照",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取得單一專案的可用性快照",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilitySnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "缺少查詢動作權限。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "action_denied",
+                                "forbidden"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
+          },
+          "404": {
+            "description": "專案或目標不存在或不可見。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "project_inaccessible",
+                                "target_inaccessible"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "alias",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+            },
+            "description": "精確查詢已知別名，僅更新該目標。只有 invoke 而無 discover 時使用。"
+          }
+        ],
+        "description": "一致且不分頁，不執行推論。包含授權內的停用目標，不揭露群組成員。無 discover 且未指定 alias 時 targets 為空。enabled 為自身開關，available 為有效狀態。專案暫停仍可查詢。"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/availability": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "operationId": "getAdminProjectAvailability",
+        "summary": "查詢專案開關",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢專案開關",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProjectAvailability"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-corgi-action": "settings.read or release.publish"
+      },
+      "put": {
+        "operationId": "setAdminProjectAvailability",
+        "summary": "設定專案開關",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "設定專案開關",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProjectAvailability"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AvailabilityConflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAvailabilityRequest"
+              }
+            }
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/publications/{alias}/availability": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "name": "alias",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAdminPublicationAvailability",
+        "summary": "查詢發布目標開關",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢發布目標開關",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPublicationAvailability"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-corgi-action": "settings.read or release.publish"
+      },
+      "put": {
+        "operationId": "setAdminPublicationAvailability",
+        "summary": "設定發布目標開關",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "設定發布目標開關",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPublicationAvailability"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AvailabilityConflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAvailabilityRequest"
+              }
+            }
+          }
+        },
+        "x-corgi-action": "release.publish"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/api-keys/{lineage}/revoke": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/Lineage"
+        }
+      ],
+      "post": {
+        "operationId": "revokeWorkspaceKey",
+        "summary": "永久撤銷整個譜系",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "永久撤銷整個譜系",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/WorkspaceKeyConflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeKeyRequest"
+              }
+            }
+          }
+        },
+        "x-corgi-action": "key.issue"
+      }
     }
   },
   "components": {
     "securitySchemes": {
-      "ProjectBearer": {
+      "ConsumerBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "專案 Key 或 OAuth 存取權杖，授權依消費端及主體判斷。"
+        "description": "Workspace API Key 或 OAuth 存取權杖。逐次核對路徑專案、消費端及主體。"
       },
       "ModelProviderBearer": {
         "type": "http",
@@ -21953,6 +22875,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "部署時設定的 bootstrap 憑證（GATEWAY_BOOTSTRAP_TOKEN 及 bootstrap_tokens），僅供建立第一位 superadmin 與自動化。"
+      },
+      "WorkspaceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Workspace API Key。Workspace 由 Key 決定。"
       }
     },
     "parameters": {
@@ -22164,7 +23091,7 @@
         "required": true,
         "description": "Workspace 內的 Project ID。",
         "schema": {
-          "$ref": "#/components/schemas/Identifier"
+          "$ref": "#/components/schemas/CanonicalProjectId"
         }
       },
       "WorkspaceId": {
@@ -22223,15 +23150,6 @@
         "in": "path",
         "required": true,
         "description": "公司 Agent 的固定 ID。",
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      },
-      "KeyId": {
-        "name": "key_id",
-        "in": "path",
-        "required": true,
-        "description": "Project key ID。",
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
@@ -22518,6 +23436,24 @@
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
+      },
+      "ConsumerProject": {
+        "name": "project",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/ProjectSelector"
+        },
+        "description": "Key 所屬 Workspace 內的正式 ID 或 Slug。SDK 解析後使用正式 ID。"
+      },
+      "Lineage": {
+        "name": "lineage",
+        "in": "path",
+        "required": true,
+        "description": "Workspace API Key 譜系 ID，輪替後不變。",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
       }
     },
     "headers": {
@@ -22565,6 +23501,158 @@
       }
     },
     "responses": {
+      "ConsumerResourceNotFound": {
+        "description": "資源不存在或專案不可見。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "not_found"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "project_inaccessible"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ProjectInaccessible": {
+        "description": "專案不存在或不可見。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "project_inaccessible"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AvailabilityConflict": {
+        "description": "封存或版本衝突，重新讀取後再決定是否寫入。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "version_conflict",
+                            "invalid_state"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "WorkspaceKeyConflict": {
+        "description": "Workspace 修訂已變更或目前狀態不允許寫入。請重讀，勿自動覆寫。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "revision_conflict",
+                            "invalid_state"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
       "AgentResourceError400": {
         "description": "欄位、格式或查詢參數無效。",
         "headers": {
@@ -29501,7 +30589,12 @@
           "rate_limited",
           "credential_suspended",
           "approval_required",
-          "self_approval_forbidden"
+          "self_approval_forbidden",
+          "revision_conflict",
+          "project_inaccessible",
+          "target_inaccessible",
+          "target_disabled",
+          "action_denied"
         ]
       },
       "Error": {
@@ -33054,17 +34147,21 @@
         "required": [
           "id",
           "workspace_id",
-          "name"
+          "name",
+          "slug"
         ],
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/Identifier"
+            "$ref": "#/components/schemas/CanonicalProjectId"
           },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
           "workspace_id": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
           }
         }
       },
@@ -33571,14 +34668,16 @@
           "status",
           "status_reason",
           "status_changed_at",
-          "created_at"
+          "created_at",
+          "slug",
+          "revision"
         ],
         "properties": {
           "workspace_id": {
             "$ref": "#/components/schemas/Identifier"
           },
           "id": {
-            "$ref": "#/components/schemas/Identifier"
+            "$ref": "#/components/schemas/CanonicalProjectId"
           },
           "name": {
             "$ref": "#/components/schemas/Label"
@@ -33626,6 +34725,13 @@
           },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -33633,13 +34739,9 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "id",
           "name"
         ],
         "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -33673,6 +34775,9 @@
                 "type": "null"
               }
             ]
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
           }
         }
       },
@@ -33701,6 +34806,9 @@
                 "type": "null"
               }
             ]
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
           }
         }
       },
@@ -33781,60 +34889,59 @@
           }
         }
       },
-      "ProjectKey": {
+      "WorkspaceKey": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "workspace_id",
+          "workspaceId",
           "id",
-          "project_id",
           "name",
-          "created_at",
-          "expires_at",
-          "revoked_at",
-          "last_used_at",
-          "lineage_id",
-          "supersedes_key_id",
-          "revoke_after",
+          "createdAt",
+          "expiresAt",
+          "revokedAt",
+          "lastUsedAt",
+          "lineageId",
+          "supersedesKeyId",
+          "revokeAfter",
           "environment",
-          "owner_actor_id",
-          "owning_team",
+          "owner",
+          "owningTeam",
           "description",
           "status",
-          "suspended_reason",
-          "handover_state",
-          "rate_limit_rps",
-          "max_concurrency"
+          "suspendedReason",
+          "handoverState",
+          "rateLimitRps",
+          "maxConcurrency",
+          "revision",
+          "grants",
+          "maskedKey"
         ],
         "properties": {
-          "workspace_id": {
+          "workspaceId": {
             "$ref": "#/components/schemas/Identifier"
           },
           "id": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "project_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
-          "created_at": {
+          "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
           },
-          "expires_at": {
+          "expiresAt": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
-          "revoked_at": {
+          "revokedAt": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
-          "last_used_at": {
+          "lastUsedAt": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
-          "lineage_id": {
+          "lineageId": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "supersedes_key_id": {
+          "supersedesKeyId": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Identifier"
@@ -33844,7 +34951,7 @@
               }
             ]
           },
-          "revoke_after": {
+          "revokeAfter": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
           "environment": {
@@ -33854,10 +34961,10 @@
               "non_prod"
             ]
           },
-          "owner_actor_id": {
+          "owner": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "owning_team": {
+          "owningTeam": {
             "$ref": "#/components/schemas/Identifier"
           },
           "description": {
@@ -33879,7 +34986,7 @@
               "revoked"
             ]
           },
-          "suspended_reason": {
+          "suspendedReason": {
             "anyOf": [
               {
                 "type": "string",
@@ -33890,7 +34997,7 @@
               }
             ]
           },
-          "handover_state": {
+          "handoverState": {
             "type": "string",
             "enum": [
               "none",
@@ -33898,68 +35005,118 @@
               "suspended_pending"
             ]
           },
-          "rate_limit_rps": {
+          "rateLimitRps": {
             "$ref": "#/components/schemas/NonNegativeInteger",
             "default": 0,
             "description": "0 表示未設定 Key 每秒請求數上限。"
           },
-          "max_concurrency": {
+          "maxConcurrency": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定譜系並行上限。"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            },
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
+          },
+          "maskedKey": {
+            "type": "string",
+            "pattern": "^corgi_(?:live|test)_…[0-9A-Za-z]{6}$"
+          }
+        }
+      },
+      "WorkspaceKeys": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "revision"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceKey"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "IssueWorkspaceKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "environment",
+          "owner",
+          "owningTeam",
+          "revision",
+          "grants"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "non_prod"
+            ]
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "owningTeam": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            },
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。",
+            "minItems": 1
+          },
+          "rateLimitRps": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定 Key 每秒請求數上限。"
+          },
+          "maxConcurrency": {
             "$ref": "#/components/schemas/NonNegativeInteger",
             "default": 0,
             "description": "0 表示未設定譜系並行上限。"
           }
         }
       },
-      "ProjectKeys": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "keys"
-        ],
-        "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProjectKey"
-            }
-          }
-        }
-      },
-      "IssueProjectKeyRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "environment",
-          "owner_actor_id",
-          "owning_team"
-        ],
-        "properties": {
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "expires_at": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "environment": {
-            "type": "string",
-            "enum": [
-              "prod",
-              "non_prod"
-            ]
-          },
-          "owner_actor_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "owning_team": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "description": {
-            "$ref": "#/components/schemas/Label"
-          }
-        }
-      },
-      "IssuedProjectKey": {
+      "IssuedWorkspaceKey": {
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -33968,10 +35125,10 @@
         ],
         "properties": {
           "key": {
-            "$ref": "#/components/schemas/ProjectKey"
+            "$ref": "#/components/schemas/WorkspaceKey"
           },
           "token": {
-            "$ref": "#/components/schemas/ProjectKeyFormat"
+            "$ref": "#/components/schemas/WorkspaceKeyFormat"
           }
         }
       },
@@ -44746,40 +45903,77 @@
       "GovernanceRotateKeyRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": [],
+        "required": [
+          "revision"
+        ],
         "properties": {
-          "expires_at": {
+          "expiresAt": {
             "$ref": "#/components/schemas/NullableTimestamp",
             "description": "指定未來時間。省略或 null 時由核發起算 365 天。"
           },
-          "overlap_days": {
+          "overlapDays": {
             "$ref": "#/components/schemas/PositiveInteger",
             "description": "預設 14 天、上限 90 天，取自治理設定。"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
       "GovernanceUpdateKeyRequest": {
         "type": "object",
         "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
         "properties": {
-          "owner_actor_id": {
+          "owner": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "owning_team": {
+          "owningTeam": {
             "$ref": "#/components/schemas/Identifier"
           },
           "description": {
-            "$ref": "#/components/schemas/Label"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "rate_limit_rps": {
+          "rateLimitRps": {
             "$ref": "#/components/schemas/NonNegativeInteger",
             "default": 0,
             "description": "0 表示未設定 Key 每秒請求數上限。"
           },
-          "max_concurrency": {
+          "maxConcurrency": {
             "$ref": "#/components/schemas/NonNegativeInteger",
             "default": 0,
             "description": "0 表示未設定譜系並行上限。"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            },
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "non_prod"
+            ]
           }
         }
       },
@@ -44819,9 +46013,16 @@
       "GovernanceClaimKeyRequest": {
         "type": "object",
         "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
         "properties": {
-          "owning_team": {
+          "owningTeam": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -44830,28 +46031,48 @@
         "additionalProperties": false,
         "required": [
           "name",
-          "owner_actor_id",
-          "owning_team",
-          "description"
+          "owner",
+          "owningTeam",
+          "description",
+          "revision",
+          "grants"
         ],
         "properties": {
           "name": {
             "$ref": "#/components/schemas/Label"
           },
-          "owner_actor_id": {
+          "owner": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "owning_team": {
+          "owningTeam": {
             "$ref": "#/components/schemas/Identifier"
           },
           "description": {
             "$ref": "#/components/schemas/Label"
           },
-          "expires_at": {
-            "$ref": "#/components/schemas/Timestamp"
+          "expiresAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
           },
-          "replaces_lineage_id": {
+          "replacesLineageId": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            },
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。",
+            "minItems": 1
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "prod"
+            ]
           }
         }
       },
@@ -44859,29 +46080,27 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "workspace_id",
+          "workspaceId",
           "id",
-          "project_id",
           "name",
           "environment",
-          "owner_actor_id",
-          "owning_team",
+          "owner",
+          "owningTeam",
           "description",
-          "expires_at",
-          "replaces_lineage_id",
+          "expiresAt",
+          "replacesLineageId",
           "status",
-          "requested_by",
-          "decided_by",
-          "decided_at",
+          "requestedBy",
+          "decidedBy",
+          "decidedAt",
           "reason",
-          "request_expires_at",
-          "key_id"
+          "requestExpiresAt",
+          "keyId",
+          "revision",
+          "grants"
         ],
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "project_id": {
             "$ref": "#/components/schemas/Identifier"
           },
           "name": {
@@ -44890,19 +46109,19 @@
           "environment": {
             "const": "prod"
           },
-          "owner_actor_id": {
+          "owner": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "owning_team": {
+          "owningTeam": {
             "$ref": "#/components/schemas/Identifier"
           },
           "description": {
             "$ref": "#/components/schemas/Label"
           },
-          "expires_at": {
+          "expiresAt": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
-          "replaces_lineage_id": {
+          "replacesLineageId": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Identifier"
@@ -44922,10 +46141,10 @@
               "issued"
             ]
           },
-          "requested_by": {
+          "requestedBy": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "decided_by": {
+          "decidedBy": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Identifier"
@@ -44935,7 +46154,7 @@
               }
             ]
           },
-          "decided_at": {
+          "decidedAt": {
             "$ref": "#/components/schemas/NullableTimestamp"
           },
           "reason": {
@@ -44949,10 +46168,10 @@
               }
             ]
           },
-          "request_expires_at": {
+          "requestExpiresAt": {
             "$ref": "#/components/schemas/Timestamp"
           },
-          "key_id": {
+          "keyId": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Identifier"
@@ -44962,8 +46181,19 @@
               }
             ]
           },
-          "workspace_id": {
+          "workspaceId": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGrant"
+            },
+            "description": "每個正式 Project ID 限一筆，必須在同一 Workspace。PATCH 省略時不變，傳入時整份替換。"
           }
         }
       },
@@ -44971,24 +46201,36 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "requests"
+          "items",
+          "revision"
         ],
         "properties": {
-          "requests": {
+          "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/GovernanceKeyRequest"
             }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
       "GovernanceApproveKeyRequest": {
         "type": "object",
         "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
         "properties": {
           "note": {
             "type": "string",
             "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -44997,7 +46239,8 @@
         "additionalProperties": false,
         "required": [
           "outcome",
-          "note"
+          "note",
+          "revision"
         ],
         "properties": {
           "outcome": {
@@ -45010,6 +46253,10 @@
           "note": {
             "type": "string",
             "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -45019,7 +46266,6 @@
         "required": [
           "id",
           "workspace_id",
-          "project_id",
           "lineage_id",
           "due_at",
           "status",
@@ -45033,9 +46279,6 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "workspace_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "project_id": {
             "$ref": "#/components/schemas/Identifier"
           },
           "lineage_id": {
@@ -45146,18 +46389,20 @@
             "additionalProperties": false,
             "required": [
               "matched",
-              "key_id",
-              "project_id"
+              "keyId",
+              "lineageId"
             ],
             "properties": {
               "matched": {
                 "const": true
               },
-              "key_id": {
-                "$ref": "#/components/schemas/Identifier"
+              "keyId": {
+                "type": "string",
+                "minLength": 1
               },
-              "project_id": {
-                "$ref": "#/components/schemas/Identifier"
+              "lineageId": {
+                "type": "string",
+                "minLength": 1
               }
             }
           }
@@ -45300,7 +46545,6 @@
           "type",
           "version",
           "occurred_at",
-          "project_id",
           "workspace_id",
           "subject",
           "data"
@@ -45381,7 +46625,10 @@
                   }
                 }
               }
-            }
+            },
+            "required": [
+              "project_id"
+            ]
           },
           {
             "properties": {
@@ -45415,7 +46662,10 @@
                   }
                 }
               }
-            }
+            },
+            "required": [
+              "project_id"
+            ]
           },
           {
             "properties": {
@@ -45437,6 +46687,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45463,6 +46718,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45487,6 +46747,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45509,6 +46774,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45532,6 +46802,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45558,6 +46833,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45589,6 +46869,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45615,6 +46900,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45642,6 +46932,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "project_id"
+              ]
             }
           },
           {
@@ -45674,7 +46969,10 @@
                   }
                 }
               }
-            }
+            },
+            "required": [
+              "project_id"
+            ]
           }
         ]
       },
@@ -46229,12 +47527,7 @@
         ],
         "properties": {
           "status": {
-            "type": "string",
-            "enum": [
-              "active",
-              "suspended",
-              "archived"
-            ]
+            "const": "archived"
           },
           "reason": {
             "type": "string",
@@ -46318,11 +47611,11 @@
           }
         }
       },
-      "ProjectKeyFormat": {
+      "WorkspaceKeyFormat": {
         "type": "string",
         "minLength": 61,
         "maxLength": 61,
-        "pattern": "^gw_project_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$",
+        "pattern": "^corgi_(?:live|test)_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$",
         "description": "以 CRC-32/IEEE 驗證 base64url 本體，使用固定 6 字元的 base62 檢查碼。見 HTTP v1 的檢查碼附錄。"
       },
       "NodeProjectScope": {
@@ -46588,6 +47881,519 @@
           },
           "audit_ref": {
             "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "ProjectSlug": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "minLength": 3,
+        "maxLength": 63,
+        "description": "Workspace 內唯一，PATCH 省略時保留，傳 null 清除。"
+      },
+      "CanonicalProjectId": {
+        "type": "string",
+        "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "description": "由 Gateway 產生且不可變更。"
+      },
+      "ProjectSelector": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          {
+            "type": "string",
+            "$ref": "#/components/schemas/ProjectSlug"
+          }
+        ]
+      },
+      "ConsumerProjectSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "parentProjectId"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentProjectId": {
+            "type": "null"
+          }
+        }
+      },
+      "ConsumerProjectPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumerProjectSummary"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "HandshakeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSelector"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "HandshakeProject": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "id",
+          "slug",
+          "name",
+          "parentProjectId",
+          "permissions"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProjectSlug"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentProjectId": {
+            "type": "null"
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "access",
+              "createSubproject",
+              "actions"
+            ],
+            "properties": {
+              "access": {
+                "const": true
+              },
+              "createSubproject": {
+                "const": false
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "discover",
+                    "invoke",
+                    "read",
+                    "resume",
+                    "cancel"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "HandshakeResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace",
+          "apiKey",
+          "projects",
+          "errors"
+        ],
+        "properties": {
+          "workspace": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "apiKey": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "expiresAt"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expiresAt": {
+                "$ref": "#/components/schemas/NullableTimestamp"
+              }
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandshakeProject"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "code"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "code": {
+                  "const": "project_inaccessible"
+                }
+              }
+            }
+          }
+        }
+      },
+      "TargetAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "alias",
+          "enabled",
+          "available",
+          "reason"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "group"
+            ]
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "enum": [
+              null,
+              "project_suspended",
+              "action_denied",
+              "target_disabled",
+              "unpublished",
+              "no_eligible_member"
+            ]
+          }
+        }
+      },
+      "AvailabilitySnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projectId",
+          "revision",
+          "project",
+          "targets"
+        ],
+        "properties": {
+          "projectId": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "project": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "enabled",
+              "available",
+              "reason"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "enum": [
+                  null,
+                  "project_suspended"
+                ]
+              }
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetAvailability"
+            }
+          }
+        }
+      },
+      "SetAvailabilityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "revision"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminProjectAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "affectedAliases",
+          "projectId",
+          "status",
+          "enabled",
+          "revision"
+        ],
+        "properties": {
+          "affectedAliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+            }
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminPublicationAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "affectedAliases",
+          "projectId",
+          "status",
+          "enabled",
+          "revision",
+          "kind",
+          "alias",
+          "targetId"
+        ],
+        "properties": {
+          "affectedAliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+            }
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "group"
+            ]
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "WorkspaceGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "projectId",
+          "enabled",
+          "actions",
+          "targets",
+          "createSubproject"
+        ],
+        "properties": {
+          "projectId": {
+            "$ref": "#/components/schemas/CanonicalProjectId"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "discover",
+                "invoke",
+                "read",
+                "resume",
+                "cancel"
+              ]
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "限專案內別名，或僅含 *。啟用時 actions 與 targets 不得為空。"
+          },
+          "createSubproject": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "KeyRevisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "KeyReasonRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "reason"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RevokeKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
