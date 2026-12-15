@@ -103,3 +103,17 @@ test('收藏依帳號與有效範圍重算，撤權後移除舊內容', () => {
   assert.match(revoked, /找不到或無權存取/);
   assert.doesNotMatch(revoked, /稽核紀錄|project_id=two/);
 });
+
+test('註冊審核中心依具名指派顯示，跨專案深連結不載入申請', () => {
+  const manager: AdminSession = {
+    ...session,
+    assignments: [...session.assignments, { id: 'reviewer', scope: { workspace_id: 'a', project_id: 'one' },
+      role: 'workspace manager', revision: 1, actions: ['registration.read'] }],
+  };
+  const hash = '#registrations/reg_case?workspace_id=a&project_id=one';
+  assert.match(renderAt(hash, false, manager), /正在載入申請詳情/);
+  for (const html of [renderAt(hash), renderAt('#registrations/reg_case?workspace_id=b&project_id=two', false, manager)]) {
+    assert.match(html, /目前無法存取/);
+    assert.doesNotMatch(html, /註冊審核中心|正在載入申請詳情/);
+  }
+});
