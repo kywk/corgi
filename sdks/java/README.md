@@ -115,7 +115,7 @@ try {
     String project = System.getenv("PROJECT_ID");
     var grant = new ProjectGrant(project, true, List.of("discover", "invoke"), List.of("summary"), false);
     var request = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "owner", "team",
-            List.of(grant), admin.listKeys(ws).revision(), null, null, null);
+            List.of(grant), admin.listKeys(ws).revision(), null, null, null, null);
     IssuedKey issued = admin.createKey(ws, request);
     // 將 issued.getToken() 交給機密儲存服務，僅提供一次。
     var current = admin.publicationAvailability(ws, project, "summary");
@@ -124,6 +124,27 @@ try {
     admin.logout();
 }
 ```
+
+### Access Client 與共用身分
+
+新建 Key、申請 Key 或登錄 OAuth consumer 時，省略 `accessClient` 會建立獨立身分。只有明確指定相同 ID 才共用註冊與配給。Key 與 Access Client 的授權取交集。任務與成本仍依憑證譜系及主體隔離。
+
+`CreateKeyRequest`、`ApiKey`、`KeyRequest` 建構子最後新增 `String accessClient`。傳 `null` 會省略這個欄位。核發後用 `issued.getKey().accessClient()` 查詢，申請與 Key 詳情都可讀取 `accessClient()`。OAuth 使用 `ConsumerGrant.builder().accessClient(id)` 明選，從 `ConsumerView.getAccessClient()` 讀回，與身分提供者的 `client_id` 分開。
+
+以下範例在已登入的管理會話中，讀取 Workspace 的 `GET /access-clients`，再用 `PUT /access-clients/{accessClient}` 完整更新指定身分。送出前請確認整份 grants，遇 409 先重讀。
+
+```java
+var clients = admin.listAccessClients(ws);
+String id = System.getenv("ACCESS_CLIENT_ID");
+var current = clients.items().stream().filter(c -> c.accessClient().equals(id))
+        .findFirst().orElseThrow();
+var saved = admin.putAccessClient(ws, id, new CorgiAdminClient.AccessClientUpdate(
+        "摘要服務", current.enabled(), current.grants(), clients.revision()));
+var shared = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "owner", "team",
+        List.of(grant), saved.revision(), null, null, null, saved.accessClient());
+```
+
+`ProjectGrant.actions` 與 OAuth 動作清單可包含 `requestAgent`、`registerSkill`、`registerHarness`。依需求分別授予申請 Agent、註冊 Skill 或註冊 Harness 權限。現行連線可接受握手回傳的頂層 `accessClient` 與新增動作，仍依原有 discover、invoke 權限執行。
 
 管理路徑以 `/v1/admin/workspaces/{workspace}` 為前綴。使用具名後臺身分，與消費端 Key 分離。
 
