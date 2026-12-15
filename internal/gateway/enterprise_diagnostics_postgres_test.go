@@ -648,7 +648,7 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 			Agents:         map[string]workbenchAgentPin{testAgent: {CompanyRevision: 1, AssignmentRevision: published.Revision, Contract: &contract}}, Aliases: []publicationBinding{{WorkbenchTarget{"agent", testAgent}, testAgent, testAgent, contract}},
 		})))
 	pw07Publish(t, f, publication, publicationPath, author, reviewer)
-	taskID := f.invoke(token, resourceTaskInput("published-config", testAgent), nil)
+	taskID := f.invoke(token, f.approveResourceMessage(token, resourceTaskInput("published-config", testAgent)), nil)
 
 	restore := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", target+"/revisions/1/restore", author, createReleaseRequest{
 		BaseRevision: &published.Revision, ChangeReasonCode: "restore_previous_configuration",
