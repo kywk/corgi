@@ -69,7 +69,7 @@ func TestCR11Availability(t *testing.T) {
 		t.Fatal("implicit Client reused")
 	}
 	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET actions='{invoke}',targets='{x}' WHERE access_client_id=$1 AND project_id=$2`, a.accessClientID, projectA)
-	v := pa21Request(t, g, key, "/v1/handshake", `{"projects":["alpha"]}`, 200)
+	v := pa21Request(t, g, key, "/v1/handshake", crHelloRefs("alpha"), 200)
 	proj := v["projects"].([]any)[0].(map[string]any)
 	if proj["accessClient"] != a.accessClientID || fmt.Sprint(proj["permissions"].(map[string]any)["actions"]) != "[invoke]" {
 		t.Fatal("excess handshake permissions")
@@ -79,7 +79,7 @@ func TestCR11Availability(t *testing.T) {
 	pa21Request(t, g, key, pa21Alpha+"?alias=y", "", 404)
 	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET targets='{}' WHERE access_client_id=$1 AND project_id=$2`, a.accessClientID, projectA)
 	resolvePA12(t, g, key, "alpha", "/", errForbidden)
-	if len(pa21Request(t, g, key, "/v1/handshake", `{"projects":["alpha"]}`, 200)["projects"].([]any)) != 0 {
+	if len(pa21Request(t, g, key, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 0 {
 		t.Fatal("empty intersection visible")
 	}
 }
@@ -96,7 +96,7 @@ func TestCR11RegistrationNamespace(t *testing.T) {
 	if !a.hasConsumerAction("requestAgent") || a.allows("invoke", "x") || len(a.consumerTargets) != 0 {
 		t.Fatal("registration grant")
 	}
-	if len(pa21Request(t, g, token, "/v1/handshake", `{"projects":["alpha"]}`, 200)["projects"].([]any)) != 1 {
+	if len(pa21Request(t, g, token, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 1 {
 		t.Fatal("empty project rejected")
 	}
 	pa21Request(t, g, token, pa21Alpha+"?alias=x", "", 404)

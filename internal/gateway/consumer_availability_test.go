@@ -35,12 +35,14 @@ func TestPA21Handshake(t *testing.T) {
 	g := keyFixture(t)
 	g.protocolRoutes()
 	_, key := issuePA12(t, g)
+	releaseExec(t, g.db, `UPDATE gateway_consumers SET actions='{invoke}' WHERE project_id=$1`, projectB)
+	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET actions='{invoke}' WHERE project_id=$1`, projectB)
 	const path = "/v1/handshake"
-	for _, body := range []string{`{"projects":[]}`, `{"projects":[null]}`, `{"projects":["bad name"]}`, `{"projects":["alpha"],"workspace":"two"}`} {
+	for _, body := range []string{`{"projects":["alpha"]}`, `{"projects":[]}`, `{"projects":[null]}`, `{"projects":["bad name"]}`, `{"projects":["alpha"],"workspace":"two"}`} {
 		pa21Request(t, g, key, path, body, 400)
 	}
 	pa21Request(t, g, "invalid", path, `{"projects":["alpha"]}`, 401)
-	v := pa21Request(t, g, key, path, `{"projects":["alpha","missing","`+projectB+`","`+projectD+`"]}`, 200)
+	v := pa21Request(t, g, key, path, crHelloRefs("alpha", "missing", projectB, projectD), 200)
 	projects, failures := v["projects"].([]any), v["errors"].([]any)
 	if len(projects) != 2 || len(failures) != 2 || v["workspace"].(map[string]any)["id"] != "one" || v["apiKey"].(map[string]any)["name"] != "demo" {
 		t.Fatal("wrong handshake scope")
@@ -50,8 +52,8 @@ func TestPA21Handshake(t *testing.T) {
 		e := failures[i].(map[string]any)
 		permissions := p["permissions"].(map[string]any)
 		if p["id"] != id || p["index"] != float64(i*2) || permissions["access"] != true ||
-			permissions["createSubproject"] != false || fmt.Sprint(permissions["actions"]) != []string{"[invoke]", "[read]"}[i] ||
-			len(e) != 2 || e["index"] != float64(i*2+1) || e["code"] != "project_inaccessible" {
+			permissions["createSubproject"] != false || fmt.Sprint(permissions["actions"]) != []string{"[invoke]", "[invoke]"}[i] ||
+			e["traceId"] == nil || e["index"] != float64(i*2+1) || e["code"] != "project_inaccessible" {
 			t.Fatal("wrong grant or error")
 		}
 	}
@@ -180,7 +182,7 @@ func TestPA21ProjectSwitch(t *testing.T) {
 	pa21Check(t, g, key, true, map[string]any{"x": "target_disabled", "y": nil, "g": nil})
 	pa21Switch(t, g, key, "", false)
 	pa21Check(t, g, key, false, map[string]any{"x": "project_suspended", "y": "project_suspended", "g": "project_suspended"})
-	if len(pa21Request(t, g, key, "/v1/handshake", `{"projects":["alpha"]}`, 200)["projects"].([]any)) != 1 {
+	if len(pa21Request(t, g, key, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 1 {
 		t.Fatal("suspended handshake")
 	}
 	pa21Switch(t, g, key, "", true)
