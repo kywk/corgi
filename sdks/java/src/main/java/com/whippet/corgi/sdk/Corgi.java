@@ -7,6 +7,10 @@ import java.util.function.LongSupplier;
 public final class Corgi {
     private Corgi() {}
 
+    public static Manifest validate(ManifestInput input) {
+        return ManifestValidator.validate(input);
+    }
+
     public static CorgiClient connect(Options options) {
         return new CorgiClient(options);
     }

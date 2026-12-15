@@ -1,8 +1,37 @@
 # Corgi Java SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已提供離線 Manifest 驗證。現行連線仍使用原握手與心跳，尚未切換固定配給版本。
 
 Java 17 以上，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。使用 JDK HttpClient 和 Jackson。Corgi 多專案模式、標準 A2A 1.0 直連、管理面各有獨立入口。
+
+## 離線驗證 Project Manifest 1.0
+
+從儲存庫根目錄執行以下範例。三種來源都不需要端點或憑證。
+
+```java
+import com.whippet.corgi.sdk.*;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import java.nio.file.Path;
+import java.util.Set;
+
+var root = Path.of("integration/testdata/consumer-registration");
+var yaml = Corgi.validate(new ManifestInput.File(root.resolve("first.yaml")));
+var json = Corgi.validate(new ManifestInput.File(root.resolve("first.json")));
+if (!yaml.manifestHash().equals(json.manifestHash())) throw new AssertionError();
+
+var doc = JsonNodeFactory.instance.objectNode().put("manifestVersion", "1.0")
+        .put("project", "accounting").put("namespace", "erp");
+doc.putArray("skills").addObject().put("name", "check").put("file", "skills/check.md");
+var local = Corgi.validate(new ManifestInput.Document(doc, root));
+var projectRequest = local.handshakeProject("manifest");
+var registration = local.registration(Set.of(local.resources().get(0))); // 假設握手指明缺這一筆
+```
+
+- `.yaml`、`.yml` 使用 SnakeYAML Engine 2，其餘副檔名用嚴格 JSON。程式宣告用 Jackson ObjectNode，小數請直接用 BigDecimal。Agent 的 required 預設 true。驗證使用隨 SDK 打包的[結構契約](../../contracts/consumer-manifest.schema.json)與 Draft 2020-12，Schema 僅可參照文件內片段。
+- 原檔、展開及正規化各限 2 MiB，正文 32 KiB，最多 100 個 Agent、200 個 Skill、50 個 Harness。file 以清單目錄為根，程式宣告有 file 時必須指定根目錄。只讀根目錄內的 UTF-8 一般檔案，保留換行。macOS 用 JNA 呼叫系統開檔，其餘平台需支援 SecureDirectoryStream，無安全開檔能力時拒絕。
+- `document()` 回傳展開後的副本。`canonical()` 回傳 cr-json-1 清單摘要的輸入。`handshakeProject("manifest")` 或 `"hybrid"` 只附需求和索引，`registration(missing)` 只對符合種類、名稱、摘要的缺件附正文。兩者都只建立資料，不發送請求。請勿記錄正文或補送資料。
+- 驗證失敗拋出 `ManifestException`（CorgiApiException，ConfigurationError、invalid_manifest，不重試）。身分、Project ID 與 Slug 一致性、版本解析、配給與授權留給 Gateway 判定。
+- 執行 `mvn -f sdks/java/pom.xml -Dtest=ConsumerRegistrationTest,ManifestTest test` 驗證共用向量與檔案邊界。
 
 ## 用 Workspace API Key 連線
 
