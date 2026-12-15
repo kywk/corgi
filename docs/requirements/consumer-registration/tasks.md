@@ -1,6 +1,6 @@
 # 分工、寫入範圍與交接
 
-[批次](plan.md) · [開工](kickoff.md)。下表以角色指定責任，尚未指派人員。GW 代表 internal/gateway/。同一批的共用檔由整合者收斂，避免多人改同一份 OpenAPI、路由註冊、版本檢查或前台外框。
+[批次](plan.md) · [開工](kickoff.md)。CR00、CR01、CR02 已完成，證據見[交接](../../handoff/consumer-registration.md)。GW 代表 internal/gateway/。同一批的共用檔由整合者收斂，避免多人改同一份 OpenAPI、路由註冊、版本檢查或前台外框。
 
 | 任務 | 主責與寫入範圍 | 前置 | 交付與退出條件 |
 | --- | --- | --- | --- |

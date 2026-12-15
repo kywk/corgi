@@ -1,0 +1,1470 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Corgi 消費端註冊目標契約（尚未上線）",
+    "version": "1.0.0",
+    "description": "CR00。權限交集、逐項判定與狀態機見 docs/requirements/consumer-registration/interfaces.md。"
+  },
+  "paths": {
+    "/v1/handshake": {
+      "post": {
+        "operationId": "handshake",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HandshakeResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "project access + source",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Handshake"}}}}
+      }
+    },
+    "/v1/projects/{projectId}/registrations": {
+      "post": {
+        "operationId": "register",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "201": {
+            "description": "建立申請",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "requestAgent | registerSkill | registerHarness",
+        "parameters": [{"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Register"}}}}
+      }
+    },
+    "/v1/projects/{projectId}/registrations/{registrationId}": {
+      "get": {
+        "operationId": "getRegistration",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "own item action",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/bindings": {
+      "get": {
+        "operationId": "listBindings",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Bindings"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "discover",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "cursor", "in": "query", "required": false, "schema": {"type": "string", "minLength": 1}},
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/availability": {
+      "get": {
+        "operationId": "getAvailability",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}},
+            "headers": {
+              "Date": {"required": true, "schema": {"type": "string", "minLength": 1}},
+              "Cache-Control": {"required": true, "schema": {"const": "private, no-cache"}},
+              "ETag": {"required": true, "schema": {"type": "string", "minLength": 1}}
+            }
+          },
+          "304": {
+            "description": "證據仍有效且未改變",
+            "headers": {
+              "Date": {"required": true, "schema": {"type": "string", "minLength": 1}},
+              "Cache-Control": {"required": true, "schema": {"const": "private, no-cache"}},
+              "ETag": {"required": true, "schema": {"type": "string", "minLength": 1}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "discover",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "manifestHash", "in": "query", "required": false, "schema": {"$ref": "#/components/schemas/Digest"}},
+          {"$ref": "#/components/parameters/Corgi-Instance-Id"},
+          {"$ref": "#/components/parameters/Corgi-App-Name"},
+          {"$ref": "#/components/parameters/Corgi-App-Version"},
+          {"$ref": "#/components/parameters/Corgi-Sdk-Language"},
+          {"$ref": "#/components/parameters/Corgi-Sdk-Version"},
+          {"$ref": "#/components/parameters/Corgi-Manifest-Hash"},
+          {"name": "If-None-Match", "in": "header", "required": false, "schema": {"type": "string", "minLength": 1}}
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/availability/query": {
+      "post": {
+        "operationId": "queryAvailability",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}},
+            "headers": {
+              "Date": {"required": true, "schema": {"type": "string", "minLength": 1}},
+              "Cache-Control": {"required": true, "schema": {"const": "private, no-cache"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "invoke | requestAgent | discover",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"$ref": "#/components/parameters/Corgi-Instance-Id"},
+          {"$ref": "#/components/parameters/Corgi-App-Name"},
+          {"$ref": "#/components/parameters/Corgi-App-Version"},
+          {"$ref": "#/components/parameters/Corgi-Sdk-Language"},
+          {"$ref": "#/components/parameters/Corgi-Sdk-Version"},
+          {"$ref": "#/components/parameters/Corgi-Manifest-Hash"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Query"}}}}
+      }
+    },
+    "/v1/projects/{projectId}/retirements": {
+      "post": {
+        "operationId": "requestRetirement",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "201": {
+            "description": "建立申請",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "requestAgent",
+        "parameters": [{"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Retirement"}}}}
+      }
+    },
+    "/v1/projects/{projectId}/messages:send": {
+      "post": {
+        "operationId": "sendMessage",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Task"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "invoke | resume",
+        "parameters": [{"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}
+      }
+    },
+    "/v1/projects/{projectId}/messages:stream": {
+      "post": {
+        "operationId": "streamMessage",
+        "security": [{"WorkspaceBearer": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"text/event-stream": {"schema": {"type": "string", "description": "每個 data 事件為 Task JSON"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "invoke | resume",
+        "parameters": [{"name": "projectId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations": {
+      "get": {
+        "operationId": "listReviews",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Queue"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.read",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "cursor", "in": "query", "required": false, "schema": {"type": "string", "minLength": 1}},
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}
+          },
+          {"name": "status", "in": "query", "required": false, "schema": {"$ref": "#/components/schemas/State"}},
+          {
+            "name": "accessClient",
+            "in": "query",
+            "required": false,
+            "schema": {"$ref": "#/components/schemas/ClientId"}
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["agent", "skill", "harness", "namespace", "retirement"]}
+          }
+        ]
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations/{registrationId}": {
+      "get": {
+        "operationId": "readReview",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Review"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.read",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          }
+        ]
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations/{registrationId}/preview": {
+      "post": {
+        "operationId": "previewReview",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Candidates"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.preview",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preview"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations/{registrationId}/test": {
+      "post": {
+        "operationId": "testReview",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "202": {
+            "description": "已接受試跑",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Evidence"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.test",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Trial"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations/{registrationId}/trials/{trialId}": {
+      "get": {
+        "operationId": "getTrial",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Evidence"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.test",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          },
+          {
+            "name": "trialId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ]
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/registrations/{registrationId}/decisions": {
+      "post": {
+        "operationId": "decideReview",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registration"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "registration.decide",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "registrationId",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/RegistrationId"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Decisions"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/bindings/{bindingId}/actions": {
+      "post": {
+        "operationId": "changeBinding",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Effect"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "binding.manage",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "bindingId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/BindingId"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Action"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/resources/{resourceId}/actions": {
+      "post": {
+        "operationId": "changeResource",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"description": "成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Effect"}}}},
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "resource.manage",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {
+            "name": "resourceId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Action"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/access-clients/{accessClient}/export": {
+      "post": {
+        "operationId": "exportManifest",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExportResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "413": {"$ref": "#/components/responses/413"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "binding.export",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "accessClient", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ClientId"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Export"}}}}
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/access-clients/{accessClient}/instances": {
+      "get": {
+        "operationId": "listInstances",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Instances"}}}
+          },
+          "400": {"$ref": "#/components/responses/400"},
+          "401": {"$ref": "#/components/responses/401"},
+          "403": {"$ref": "#/components/responses/403"},
+          "404": {"$ref": "#/components/responses/404"},
+          "409": {"$ref": "#/components/responses/409"},
+          "429": {"$ref": "#/components/responses/429"},
+          "5XX": {"$ref": "#/components/responses/5XX"}
+        },
+        "x-permission": "instance.read",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          },
+          {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
+          {"name": "accessClient", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ClientId"}},
+          {"name": "cursor", "in": "query", "required": false, "schema": {"type": "string", "minLength": 1}},
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "WorkspaceBearer": {"type": "http", "scheme": "bearer", "description": "Workspace API Key"},
+      "AdminSessionCookie": {"type": "apiKey", "in": "cookie", "name": "gateway_admin_session"}
+    },
+    "parameters": {
+      "Corgi-Instance-Id": {
+        "name": "Corgi-Instance-Id",
+        "in": "header",
+        "required": false,
+        "schema": {"type": "string", "format": "uuid"}
+      },
+      "Corgi-App-Name": {
+        "name": "Corgi-App-Name",
+        "in": "header",
+        "required": false,
+        "schema": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"}
+      },
+      "Corgi-App-Version": {
+        "name": "Corgi-App-Version",
+        "in": "header",
+        "required": false,
+        "schema": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"}
+      },
+      "Corgi-Sdk-Language": {
+        "name": "Corgi-Sdk-Language",
+        "in": "header",
+        "required": false,
+        "schema": {"type": "string", "enum": ["go", "java", "node"]}
+      },
+      "Corgi-Sdk-Version": {
+        "name": "Corgi-Sdk-Version",
+        "in": "header",
+        "required": false,
+        "schema": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"}
+      },
+      "Corgi-Manifest-Hash": {
+        "name": "Corgi-Manifest-Hash",
+        "in": "header",
+        "required": false,
+        "schema": {"$ref": "#/components/schemas/Digest"}
+      }
+    },
+    "responses": {
+      "400": {
+        "description": "格式或必要能力不符",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "401": {
+        "description": "憑證失效",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "403": {
+        "description": "動作拒絕或身分不符",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "404": {
+        "description": "查無或不可見",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "409": {
+        "description": "版本、狀態或冪等衝突",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "413": {
+        "description": "超出大小或數量上限",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      },
+      "429": {
+        "description": "限流或額度不足",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}},
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}}
+      },
+      "5XX": {
+        "description": "服務端錯誤",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+      }
+    },
+    "schemas": {
+      "ProjectId": {"type": "string", "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+      "Slug": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "minLength": 3, "maxLength": 63},
+      "Project": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/ProjectId"},
+          {"$ref": "#/components/schemas/Slug"},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"id": {"$ref": "#/components/schemas/ProjectId"}, "slug": {"$ref": "#/components/schemas/Slug"}},
+            "required": ["id"]
+          }
+        ]
+      },
+      "ClientId": {"type": "string", "pattern": "^ac_[A-Za-z0-9_-]{1,125}$"},
+      "BindingId": {"type": "string", "pattern": "^bind_[A-Za-z0-9_-]{1,123}$"},
+      "Name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+      "Namespace": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*$",
+        "not": {"type": "string", "pattern": "^(?:corgi|platform|system)(?:\\.|$)"}
+      },
+      "ResourceName": {"type": "string", "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*\\.)+[a-z0-9]+(?:-[a-z0-9]+)*$"},
+      "Version": {"type": "string", "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"},
+      "Revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+      "Reference": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/ResourceName"},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/components/schemas/ResourceName"},
+              "version": {"type": "string", "pattern": "^\\^?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"},
+              "revision": {"$ref": "#/components/schemas/Revision"}
+            },
+            "required": ["name"],
+            "not": {"required": ["version", "revision"]}
+          }
+        ]
+      },
+      "Identifiers": {
+        "type": "array",
+        "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+        "uniqueItems": true
+      },
+      "JsonValue": {
+        "anyOf": [
+          {"type": ["null", "boolean", "string"]},
+          {"type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991, "multipleOf": 1e-06},
+          {"type": "array", "items": {"$ref": "#/components/schemas/JsonValue"}},
+          {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/JsonValue"}}
+        ]
+      },
+      "Contract": {
+        "type": "object",
+        "additionalProperties": {"$ref": "#/components/schemas/JsonValue"},
+        "$comment": "Validate as JSON Schema 2020-12 offline. Only local fragment references."
+      },
+      "Content": {"type": "string", "minLength": 1, "maxLength": 32768, "description": "最多 32768 UTF-8 bytes，另驗位元組數。"},
+      "Resource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "version": {"$ref": "#/components/schemas/Version"},
+          "file": {
+            "type": "string",
+            "pattern": "^[^/\\\\:\\x00-\\x1f][^\\\\:\\x00-\\x1f]*$",
+            "not": {"type": "string", "pattern": "(?:^|/)\\.\\.(?:/|$)"}
+          },
+          "content": {"$ref": "#/components/schemas/Content"},
+          "requiredSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "harnesses": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 50},
+          "requiredTools": {"$ref": "#/components/schemas/Identifiers"},
+          "requiredCapabilities": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "parameters": {"$ref": "#/components/schemas/Contract"}
+        },
+        "required": ["name"],
+        "oneOf": [{"required": ["file"]}, {"required": ["content"]}]
+      },
+      "Agent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "required": {"type": "boolean", "default": true},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "preferredAgent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+          "optionalSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "requiredSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "harnesses": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 50},
+          "requiredTools": {"$ref": "#/components/schemas/Identifiers"},
+          "requiredCapabilities": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "inputSchema": {"$ref": "#/components/schemas/Contract"},
+          "outputSchema": {"$ref": "#/components/schemas/Contract"}
+        },
+        "required": ["name"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]},
+        "not": {"required": ["bindingId", "preferredAgent"]}
+      },
+      "Digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+      "RegistrationId": {"type": "string", "pattern": "^reg_[A-Za-z0-9_-]{1,124}$"},
+      "State": {
+        "type": "string",
+        "enum": [
+          "submitted",
+          "pending_review",
+          "reviewing",
+          "testing",
+          "changes_requested",
+          "rejected",
+          "approved",
+          "enabled",
+          "disabled",
+          "retired",
+          "revoked"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "message": {"type": "string", "minLength": 1},
+          "retryable": {"type": "boolean"},
+          "actionRequired": {"type": "string", "enum": ["none", "admin", "consumer"]},
+          "traceId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "retryAfter": {"type": "integer", "minimum": 0},
+          "index": {"type": "integer", "minimum": 0},
+          "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        },
+        "required": ["code", "message", "retryable", "actionRequired", "traceId"]
+      },
+      "Failure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"error": {"$ref": "#/components/schemas/Problem"}},
+        "required": ["error"]
+      },
+      "Pin": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"}
+        },
+        "required": ["bindingId", "bindingRevision"]
+      },
+      "ResourceIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["skill", "harness"]},
+          "name": {"$ref": "#/components/schemas/ResourceName"},
+          "contentHash": {"$ref": "#/components/schemas/Digest"}
+        },
+        "required": ["kind", "name", "contentHash"]
+      },
+      "Submission": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["skill", "harness"]},
+          "name": {"$ref": "#/components/schemas/ResourceName"},
+          "contentHash": {"$ref": "#/components/schemas/Digest"},
+          "version": {"$ref": "#/components/schemas/Version"},
+          "content": {"$ref": "#/components/schemas/Content"},
+          "requiredSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "harnesses": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 50},
+          "requiredTools": {"$ref": "#/components/schemas/Identifiers"},
+          "requiredCapabilities": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "parameters": {"$ref": "#/components/schemas/Contract"}
+        },
+        "required": ["kind", "name", "contentHash"],
+        "dependentRequired": {
+          "requiredSkills": ["content"],
+          "harnesses": ["content"],
+          "requiredTools": ["content"],
+          "requiredCapabilities": ["content"],
+          "parameters": ["content"]
+        }
+      },
+      "Demand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "required": {"type": "boolean", "default": true},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "preferredAgent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+          "optionalSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "requiredSkills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 200},
+          "harnesses": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}, "uniqueItems": true, "maxItems": 50},
+          "requiredTools": {"$ref": "#/components/schemas/Identifiers"},
+          "requiredCapabilities": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "inputSchema": {"$ref": "#/components/schemas/Contract"},
+          "outputSchema": {"$ref": "#/components/schemas/Contract"},
+          "requirementHash": {"$ref": "#/components/schemas/Digest"}
+        },
+        "required": ["name", "requirementHash"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]},
+        "not": {"required": ["bindingId", "preferredAgent"]}
+      },
+      "Selector": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "requirementHash": {"$ref": "#/components/schemas/Digest"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"}
+        },
+        "required": ["name", "requirementHash"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]}
+      },
+      "Query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manifestHash": {"$ref": "#/components/schemas/Digest"},
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/Selector"}, "maxItems": 100, "minItems": 1},
+          "includeDiscovered": {"type": "boolean", "default": false}
+        },
+        "required": ["manifestHash", "agents"]
+      },
+      "ProjectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {"$ref": "#/components/schemas/Project"},
+          "source": {"type": "string", "enum": ["discover", "manifest", "hybrid"]},
+          "manifestVersion": {"const": "1.0"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "manifestHash": {"$ref": "#/components/schemas/Digest"},
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/Demand"}, "maxItems": 100},
+          "resources": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ResourceIndex"},
+            "maxItems": 250,
+            "allOf": [
+              {"contains": {"properties": {"kind": {"const": "skill"}}}, "minContains": 0, "maxContains": 200},
+              {"contains": {"properties": {"kind": {"const": "harness"}}}, "minContains": 0, "maxContains": 50}
+            ]
+          }
+        },
+        "required": ["ref", "source", "manifestVersion"],
+        "if": {"properties": {"source": {"const": "discover"}}},
+        "then": {"not": {"anyOf": [{"required": ["manifestHash"]}, {"required": ["agents"]}, {"required": ["resources"]}]}},
+        "else": {"required": ["manifestHash", "agents", "resources"]}
+      },
+      "Handshake": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "protocolVersion": {"const": "1.0"},
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "required": {"$ref": "#/components/schemas/Identifiers"},
+              "optional": {"$ref": "#/components/schemas/Identifiers"}
+            },
+            "required": ["required", "optional"]
+          },
+          "projects": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectRequest"}, "minItems": 1}
+        },
+        "required": ["protocolVersion", "capabilities", "projects"]
+      },
+      "Register": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project": {"$ref": "#/components/schemas/Project"},
+          "manifestVersion": {"const": "1.0"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "manifestHash": {"$ref": "#/components/schemas/Digest"},
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/Demand"}, "maxItems": 100},
+          "resources": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Submission"},
+            "maxItems": 250,
+            "allOf": [
+              {"contains": {"properties": {"kind": {"const": "skill"}}}, "minContains": 0, "maxContains": 200},
+              {"contains": {"properties": {"kind": {"const": "harness"}}}, "minContains": 0, "maxContains": 50}
+            ]
+          }
+        },
+        "required": ["project", "manifestVersion", "manifestHash", "agents", "resources"],
+        "anyOf": [{"properties": {"agents": {"minItems": 1}}}, {"properties": {"resources": {"minItems": 1}}}]
+      },
+      "AgentStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "enabled": {"type": "boolean"},
+          "online": {"type": "string", "enum": ["online", "offline", "unknown"]},
+          "available": {"type": "boolean"},
+          "ready": {"type": "boolean"},
+          "reason": {"type": "string", "minLength": 1},
+          "error": {"$ref": "#/components/schemas/Problem"},
+          "registration": {"$ref": "#/components/schemas/State"},
+          "observedAt": {"type": "string", "format": "date-time"},
+          "lastOnlineAt": {"type": "string", "format": "date-time"},
+          "onlineValidUntil": {"type": "string", "format": "date-time"},
+          "statusValidUntil": {"type": "string", "format": "date-time"},
+          "allowQueue": {"type": "boolean"},
+          "activeRevision": {"$ref": "#/components/schemas/Revision"},
+          "desiredRevision": {"$ref": "#/components/schemas/Revision"},
+          "pendingApproval": {"type": "boolean"},
+          "capabilities": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        },
+        "required": ["name", "enabled", "online", "available", "ready", "observedAt", "onlineValidUntil", "statusValidUntil"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]},
+        "allOf": [
+          {
+            "if": {"properties": {"online": {"type": "string", "enum": ["unknown", "offline"]}, "available": {"const": true}}},
+            "then": {"required": ["allowQueue"], "properties": {"allowQueue": {"const": true}}}
+          },
+          {
+            "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+            "then": {"required": ["bindingId", "bindingRevision"]}
+          },
+          {
+            "if": {"properties": {"available": {"const": false}}, "required": ["available"]},
+            "then": {"required": ["error"]}
+          },
+          {
+            "if": {"properties": {"ready": {"const": true}}},
+            "then": {"properties": {"online": {"const": "online"}, "available": {"const": true}}}
+          },
+          {"if": {"properties": {"available": {"const": true}}}, "then": {"properties": {"enabled": {"const": true}}}}
+        ]
+      },
+      "Snapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ProjectId"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "available": {"type": "boolean"},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/AgentStatus"}},
+          "serverMinInterval": {"type": "integer", "minimum": 0}
+        },
+        "required": ["id", "accessClient", "available", "revision", "agents"]
+      },
+      "ProjectResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ProjectId"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "available": {"type": "boolean"},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/AgentStatus"}},
+          "serverMinInterval": {"type": "integer", "minimum": 0},
+          "index": {"type": "integer", "minimum": 0},
+          "missing": {"type": "array", "items": {"$ref": "#/components/schemas/ResourceIndex"}},
+          "errors": {"type": "array", "items": {"$ref": "#/components/schemas/Problem"}}
+        },
+        "required": ["id", "accessClient", "available", "revision", "agents", "index", "missing"]
+      },
+      "HandshakeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "protocolVersion": {"const": "1.0"},
+          "supported": {"$ref": "#/components/schemas/Identifiers"},
+          "negotiated": {"$ref": "#/components/schemas/Identifiers"},
+          "projects": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectResult"}},
+          "errors": {"type": "array", "items": {"$ref": "#/components/schemas/Problem"}}
+        },
+        "required": ["protocolVersion", "supported", "negotiated", "projects", "errors"]
+      },
+      "Item": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "kind": {"type": "string", "enum": ["agent", "skill", "harness", "namespace", "retirement"]},
+          "name": {"type": "string", "minLength": 1},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "status": {"$ref": "#/components/schemas/State"},
+          "actionRequired": {"type": "string", "enum": ["none", "admin", "consumer"]},
+          "dependencies": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}},
+          "suggestion": {"type": "string", "minLength": 1},
+          "error": {"$ref": "#/components/schemas/Problem"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"}
+        },
+        "required": ["itemId", "kind", "name", "revision", "status", "actionRequired"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]}
+      },
+      "Registration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registrationId": {"$ref": "#/components/schemas/RegistrationId"},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}},
+          "errors": {"type": "array", "items": {"$ref": "#/components/schemas/Problem"}}
+        },
+        "required": ["registrationId", "items"]
+      },
+      "Binding": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "capabilities": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "inputSchema": {"$ref": "#/components/schemas/Contract"},
+          "outputSchema": {"$ref": "#/components/schemas/Contract"},
+          "skills": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}},
+          "harnesses": {"type": "array", "items": {"$ref": "#/components/schemas/Reference"}}
+        },
+        "required": ["name", "bindingId", "bindingRevision", "capabilities"]
+      },
+      "Bindings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {"type": "array", "items": {"$ref": "#/components/schemas/Binding"}},
+          "nextCursor": {"type": "string", "minLength": 1}
+        },
+        "required": ["bindings"]
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Name"},
+          "messageId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "input": {"type": ["object", "string"]},
+          "contextId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "manifestHash": {"$ref": "#/components/schemas/Digest"}
+        },
+        "required": ["name", "messageId", "bindingId", "bindingRevision", "input"],
+        "dependentRequired": {"taskId": ["contextId"]}
+      },
+      "Task": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "contextId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "status": {"type": "string", "minLength": 1},
+          "output": {"type": ["object", "string"]}
+        },
+        "required": ["taskId", "contextId", "status"]
+      },
+      "Retirement": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "reason": {"type": "string", "minLength": 1}
+        },
+        "required": ["operationId", "bindingId", "bindingRevision", "reason"]
+      },
+      "Review": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registrationId": {"$ref": "#/components/schemas/RegistrationId"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/ReviewItem"}},
+          "submittedAt": {"type": "string", "format": "date-time"}
+        },
+        "required": ["registrationId", "accessClient", "items"]
+      },
+      "ReviewItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "kind": {"type": "string", "enum": ["agent", "skill", "harness", "namespace", "retirement"]},
+          "name": {"type": "string", "minLength": 1},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "status": {"$ref": "#/components/schemas/State"},
+          "actionRequired": {"type": "string", "enum": ["none", "admin", "consumer"]},
+          "dependencies": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}},
+          "suggestion": {"type": "string", "minLength": 1},
+          "error": {"$ref": "#/components/schemas/Problem"},
+          "bindingId": {"$ref": "#/components/schemas/BindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/Revision"},
+          "assignee": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "content": {"$ref": "#/components/schemas/Content"},
+          "diff": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "requirement": {"$ref": "#/components/schemas/Agent"},
+          "contentHash": {"$ref": "#/components/schemas/Digest"},
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"}
+        },
+        "required": ["itemId", "kind", "name", "revision", "status"],
+        "dependentRequired": {"bindingId": ["bindingRevision"], "bindingRevision": ["bindingId"]}
+      },
+      "Queue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registrations": {"type": "array", "items": {"$ref": "#/components/schemas/Review"}},
+          "nextCursor": {"type": "string", "minLength": 1}
+        },
+        "required": ["registrations"]
+      },
+      "Selection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "expectedRevision": {"$ref": "#/components/schemas/Revision"},
+          "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "candidateRevision": {"$ref": "#/components/schemas/Revision"}
+        },
+        "required": ["itemId", "expectedRevision"],
+        "dependentRequired": {"candidateId": ["candidateRevision"], "candidateRevision": ["candidateId"]}
+      },
+      "Preview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Selection"}, "minItems": 1}},
+        "required": ["items"]
+      },
+      "Impact": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {"type": "array", "items": {"$ref": "#/components/schemas/Pin"}},
+          "projects": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectId"}},
+          "clients": {"type": "array", "items": {"$ref": "#/components/schemas/ClientId"}},
+          "tasks": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}},
+          "targets": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}}
+        },
+        "required": ["bindings"]
+      },
+      "Candidates": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+                "expectedRevision": {"$ref": "#/components/schemas/Revision"},
+                "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+                "candidateRevision": {"$ref": "#/components/schemas/Revision"},
+                "missing": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                "permissions": {"type": "array", "items": {"type": "string", "minLength": 1}}
+              },
+              "required": ["itemId", "candidateId", "candidateRevision", "missing", "permissions"]
+            }
+          },
+          "impact": {"$ref": "#/components/schemas/Impact"}
+        },
+        "required": ["candidates", "impact"]
+      },
+      "Trial": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+                "expectedRevision": {"$ref": "#/components/schemas/Revision"},
+                "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+                "candidateRevision": {"$ref": "#/components/schemas/Revision"}
+              },
+              "required": ["itemId", "expectedRevision", "candidateId", "candidateRevision"]
+            },
+            "minItems": 1
+          },
+          "policyRevision": {"$ref": "#/components/schemas/Revision"}
+        },
+        "required": ["operationId", "items", "policyRevision"]
+      },
+      "Evidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trialId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "status": {"type": "string", "enum": ["testing", "passed", "failed"]},
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"},
+          "expiresAt": {"type": "string", "format": "date-time"}
+        },
+        "required": ["trialId", "status"],
+        "if": {"properties": {"status": {"type": "string", "enum": ["passed"]}}, "required": ["status"]},
+        "then": {"required": ["evidenceId", "expiresAt"]}
+      },
+      "Decision": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
+          "expectedRevision": {"$ref": "#/components/schemas/Revision"},
+          "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "candidateRevision": {"$ref": "#/components/schemas/Revision"},
+          "action": {
+            "type": "string",
+            "enum": [
+              "review",
+              "request_changes",
+              "reject",
+              "reopen",
+              "approve",
+              "approve_and_enable",
+              "derive",
+              "assign_namespace"
+            ]
+          },
+          "reason": {"type": "string", "minLength": 1},
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"},
+          "ownerId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "submitters": {"type": "array", "items": {"$ref": "#/components/schemas/ClientId"}}
+        },
+        "required": ["itemId", "expectedRevision", "action", "reason"],
+        "allOf": [
+          {
+            "if": {
+              "properties": {"action": {"type": "string", "enum": ["approve", "approve_and_enable"]}},
+              "required": ["action"]
+            },
+            "then": {"required": ["evidenceId"]}
+          },
+          {
+            "if": {"properties": {"action": {"type": "string", "enum": ["assign_namespace"]}}, "required": ["action"]},
+            "then": {"required": ["ownerId", "submitters"]}
+          },
+          {
+            "if": {"properties": {"action": {"type": "string", "enum": ["derive"]}}, "required": ["action"]},
+            "then": {"required": ["candidateId", "candidateRevision"]}
+          }
+        ],
+        "dependentRequired": {"candidateId": ["candidateRevision"], "candidateRevision": ["candidateId"]}
+      },
+      "Decisions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/Decision"}, "minItems": 1}
+        },
+        "required": ["operationId", "items"]
+      },
+      "Action": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "expectedRevision": {"$ref": "#/components/schemas/Revision"},
+          "action": {"type": "string", "enum": ["enable", "disable", "retire", "revoke"]},
+          "reason": {"type": "string", "minLength": 1},
+          "evidenceId": {"type": "string", "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"}
+        },
+        "required": ["operationId", "expectedRevision", "action", "reason"],
+        "if": {"properties": {"action": {"type": "string", "enum": ["enable"]}}, "required": ["action"]},
+        "then": {"required": ["evidenceId"]}
+      },
+      "Effect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "status": {"$ref": "#/components/schemas/State"},
+          "impact": {"$ref": "#/components/schemas/Impact"}
+        },
+        "required": ["revision", "status", "impact"]
+      },
+      "Export": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "bindings": {"type": "array", "items": {"$ref": "#/components/schemas/Pin"}, "maxItems": 100, "minItems": 1},
+          "mode": {"type": "string", "enum": ["consumer", "development"], "default": "consumer"}
+        },
+        "required": ["operationId", "bindings"]
+      },
+      "ExportResult": {
+        "title": "Corgi Project Manifest 1.0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manifestVersion": {"const": "1.0"},
+          "project": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"id": {"$ref": "#/components/schemas/ProjectId"}, "slug": {"$ref": "#/components/schemas/Slug"}},
+            "required": ["id"]
+          },
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "namespace": {"$ref": "#/components/schemas/Namespace"},
+          "skills": {
+            "type": "array",
+            "items": {"allOf": [{"$ref": "#/components/schemas/Resource"}, {"required": ["content"]}]},
+            "uniqueItems": true,
+            "maxItems": 200
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {"allOf": [{"$ref": "#/components/schemas/Resource"}, {"required": ["content"]}]},
+            "uniqueItems": true,
+            "maxItems": 50
+          },
+          "agents": {
+            "type": "array",
+            "items": {"allOf": [{"$ref": "#/components/schemas/Agent"}, {"required": ["bindingId", "bindingRevision"]}]},
+            "uniqueItems": true,
+            "maxItems": 100,
+            "minItems": 1
+          }
+        },
+        "required": ["manifestVersion", "project", "accessClient", "agents"],
+        "if": {
+          "anyOf": [
+            {"required": ["skills"], "properties": {"skills": {"minItems": 1}}},
+            {"required": ["harnesses"], "properties": {"harnesses": {"minItems": 1}}}
+          ]
+        },
+        "then": {"required": ["namespace"]}
+      },
+      "Instances": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "onlineCount": {"type": "integer", "minimum": 0},
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "instanceId": {"type": "string", "format": "uuid"},
+                "lastSeen": {"type": "string", "format": "date-time"},
+                "expiresAt": {"type": "string", "format": "date-time"},
+                "appName": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"},
+                "appVersion": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"},
+                "sdkLanguage": {"type": "string", "enum": ["go", "java", "node"]},
+                "sdkVersion": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"},
+                "manifestHash": {"$ref": "#/components/schemas/Digest"}
+              },
+              "required": ["instanceId", "lastSeen", "expiresAt"]
+            }
+          },
+          "nextCursor": {"type": "string", "minLength": 1}
+        },
+        "required": ["instances", "onlineCount"]
+      }
+    }
+  }
+}

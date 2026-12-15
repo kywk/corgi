@@ -2,7 +2,7 @@
 
 [最新交接與驗證狀態](../../handoff/consumer-registration.md) · [下一位 Agent 接手提示](pm-prompt.md)
 
-**進度**　Q1–Q74 已確認。設計文件已備妥，下一批為 CR0。尚未交付新 API、SDK、後臺或 schema。使用中的介面仍查 [HTTP v1](../../../contracts/http-v1.md) 與 [OpenAPI](../../../contracts/openapi-v1.json)。
+**進度**　Q1–Q74 已確認。CR0 已放行，下一批為 CR1。尚未交付新 API、SDK、後臺或 schema。使用中的介面仍查 [HTTP v1](../../../contracts/http-v1.md) 與 [OpenAPI](../../../contracts/openapi-v1.json)。
 
 ## 閱讀順序
 
@@ -11,9 +11,9 @@
 3. 後端看[資料模型](data-model.md)與[治理](governance.md)。工作台看[操作設計](admin-ux.md)及既有產品、設計與原型。
 4. 執行 git status -sb，確認共享檔案及負責人。已有 .codegraph/ 才使用 CodeGraph。實際本地操作依私人環境入口。
 
-## CR0 第一批
+## CR0 已完成的開工檢查
 
-先執行 CR00、CR01、CR02。盤點既有路由、資料表、授權測試、版本檢查、SDK 與發布資產。將下列工程細節落到共用 fixture，逐項關閉後才進 CR1。
+CR00、CR01、CR02 的結果見交接紀錄。盤點既有路由、資料表、授權測試、版本檢查、SDK 與發布資產。將下列工程細節落到共用 fixture，逐項關閉後才進 CR1。
 
 - 統一 wire 欄位、正式 ID、版本條件、正規化數值及錯誤。凍結最大 Manifest、未知欄位與同名版本競爭測試。
 - 驗證未保存需求的快照查詢、無 discover、ETag、健康證據期限和低頻心跳抖動。確定執行個體觀測保留設定與註冊限流預設。

@@ -11,6 +11,7 @@ textarea{display:block;width:100%;margin:4px 0 10px;padding:8px;border:1px solid
 @media(max-width:670px){aside{position:static;max-height:none}.bar .prototype-label{display:none}}
 </style>
 <link rel="stylesheet" href="project-shell.css">
+<link rel="stylesheet" href="project-registration.css">
 <div class="frame"><aside class="sidebar"><div class="rail-head"><button class="brand-home" type="button" onclick="go(home());window.scrollTo(0,0)" aria-label="Corgi 首頁"><img src="corgi-mark.svg" width="34" height="34" alt="">Corgi</button><button id="navToggle" type="button" aria-controls="side" aria-expanded="false">導覽選單</button></div><nav id="side" aria-label="功能導覽"></nav></aside><header><nav id="locationTrail" aria-label="目前位置"></nav><div class="bar"><small class="prototype-label">本機示範</small><details id="contextMenu"><summary id="contextLabel"></summary><div class="menuBody"><strong>工作環境</strong><label>Workspace<select id="workspace" onchange="selectW(this.value)"></select></label><label id="projectScope">Project<select id="activeProject" onchange="selectP(this.value)"></select></label><label>模擬角色<select id="roleSelect" onchange="changeRole(this.value)"></select></label><small>示範身分 · LDAP 尚未連線</small><button id="accessShortcut" type="button" onclick="go('identity')">身分與存取權</button><button type="button" onclick="ProjectLogin.logout()">登出</button></div></details></div></header><main id="main"></main></div><dialog id="dialog" aria-labelledby="dt"><form id="form"><div class="line"><h2 id="dt"></h2><button type="button" onclick="dialog.close()">關閉</button></div><div id="fields"></div><p role="alert" id="error"></p><div class="tools"><button id="submit" class="primary">儲存</button></div></form></dialog>
 <script>
 const labels={ws:'Workspace',project:'Project',provider:'LLM Provider',harness:'Harness',skill:'Skill',agent:'Agent',group:'Agent Group'};
@@ -27,7 +28,7 @@ function persist(message){if(message)logChange(message,'配置',page==='provider
 navToggle.onclick=()=>navToggle.setAttribute('aria-expanded',String(navToggle.getAttribute('aria-expanded')!=='true'));
 function go(k){if(!allowed(k))return;navToggle.setAttribute('aria-expanded','false');contextMenu.open=false;page=k;filter='all';msg='';render()}
 function selectW(id){if(!accessWorkspaces(role).includes(id))return;w=id;p=items('project')[0]?.id||'';go(home())}
-function selectP(id){p=id;go(home())}
+function selectP(id){p=id;go(page==='registration'?page:home())}
 const btn=(k,t)=>'<button class="'+(page===k?'on':'')+'" onclick="go(\''+k+'\')">'+icon(k)+t+'</button>';
 const options=(arr,id)=>arr.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===id?'selected':'')+'>'+esc(x.name)+'</option>').join('');
 const status=(ok,yes,no)=>'<span class="tag '+(ok?'':'warn')+'">'+(ok?yes:no)+'</span>';
@@ -73,8 +74,9 @@ const roles={
 let role='superadmin',range=7,jobStatus='全部',auditType='全部';
 const operations=['overview','stats','jobs','agent','group','harness','skill','project','ws'];
 const config=['provider','grant','identity'];
-const projectViews=['limits','overview','route','jobs','stats','flows','nodes','keys','eval','governance','group','agent','project'];
+const projectViews=['registration','limits','overview','route','jobs','stats','flows','nodes','keys','eval','governance','group','agent','project'];
 const extraPages = {
+ registration:['註冊審核中心','audit',() => Registration.view()],
  limits:['專案執行政策','project',() => ProjectLimits.view()],
  route:['調度演練', 'group', () => opsRoute()],
  flows:['工作流程', 'jobs', () => opsFlows()],
@@ -85,6 +87,7 @@ const extraPages = {
 };
 const scoped=()=>role.startsWith('workspace ');
 function allowed(k){
+ if(k==='registration')return role!=='ai manager';
  if(role==='superadmin')return true;
  if(k in extraPages){
    if (role==='business manager') return !['flows','eval'].includes(k);
@@ -99,7 +102,7 @@ function canEdit(k){
  if(role==='superadmin')return true;
  if(k in extraPages){
    if(k==='keys'||k==='nodes'||k==='limits')return role==='workspace admin';
-   return scoped()&&['route','eval','governance'].includes(k);
+   return scoped()&&['route','eval','governance','registration'].includes(k);
  }
  if(role==='ai manager')return k==='grant';
  if(role==='workspace admin')return ['project','group','agent','harness','skill','stats','ws'].includes(k);
@@ -202,11 +205,12 @@ function grantsView(){return '<h1>Provider 授權</h1><p class="muted">Workspace
 function grantForm(id){if(!canEdit('grant'))return;let v=get('provider',id);openForm('分配 '+v.name,checks('授權 Workspace','grant',db.ws,v.grants)+'<small>撤銷後，該 Workspace 綁定此 Provider 的 Agent 無法再接工作。</small>','儲存授權',f=>{let next=f.getAll('grant');for(const ws of db.ws)if(next.includes(ws.id)!==v.grants.includes(ws.id))logChange((next.includes(ws.id)?'授予 ':'撤銷 ')+v.name,'授權',ws.id,'',ws.name);v.grants=next;saveState();msg='已更新 Provider 授權';render()})}
 function identityView(){return '<h1>身分與角色</h1><p class="muted">LDAP 群組映射預覽 · 尚未連線</p><section class="panel">'+Object.entries(roles).map(([key,value])=>'<div class="line"><div><strong>'+esc(key)+'</strong><p>'+esc(value)+'</p></div><code>CN=corgi-'+esc(key.replaceAll(' ','-'))+'</code></div>').join('')+'</section>'}
 function render(){
+ Registration.sync();
  if(!allowed(page))page=home();
  contextLabel.textContent=name('ws',w);contextLabel.title=(accessPreviewName()||role);workspace.innerHTML=options(db.ws.filter(x=>accessWorkspaces(role).includes(x.id)),w);roleSelect.innerHTML=options(strings(Object.keys(roles)),role);
  accessShortcut.hidden=!allowed('identity');
  function nav(title,keys){const visible=keys.filter(allowed);return visible.length?'<small>'+title+'</small>'+visible.map(k=>btn(k,labels[k])).join(''):''}
- side.innerHTML=nav('專案營運',['route','jobs','flows','stats'])+nav('配置與發布',['group','agent','harness','skill','eval','governance'])+nav('基礎設施',['project','limits','keys','nodes','ws','provider'])+nav('權限與追查',['grant','identity','audit']);
+ side.innerHTML=nav('專案管理',['registration'])+nav('專案營運',['route','jobs','flows','stats'])+nav('配置與發布',['group','agent','harness','skill','eval','governance'])+nav('基礎設施',['project','limits','keys','nodes','ws','provider'])+nav('權限與追查',['grant','identity','audit']);
  let body=extraPages[page]?extraPages[page][2]():page==='overview'?overview():page==='stats'?stats():page==='jobs'?jobsView():page==='audit'?auditView():page==='grant'?grantsView():page==='identity'?identityView():registry();
  if(page==='overview'&&pr())body=body.replace('<div class="hero">','<div class="line subsection"><h2>近 7 天用量</h2>'+action('查看費用明細',"go(\'stats\')")+'</div>'+metrics(jobsForProject(7))+'<div class="hero">');
  if(page==='overview' && pr() && allowed('jobs')){
@@ -223,7 +227,7 @@ function render(){
  const path=[name('ws',w),...(inProject?[pr().name]:[]),labels[page]];
  locationTrail.innerHTML=path.map((part,i)=>i===path.length-1?'<strong aria-current="page">'+esc(part)+'</strong>':'<span>'+esc(part)+'</span>').join('');
  side.querySelector('.on')?.setAttribute('aria-current','page');
- main.innerHTML=body+'<p class="notice" role="status">'+esc(msg)+'</p>';
+ main.innerHTML=body+Registration.shortcut()+'<p class="notice" role="status">'+esc(msg)+'</p>';
 }
 for (const [key,[label,iconKey]] of Object.entries(extraPages)) {
   labels[key]=label;
@@ -237,4 +241,5 @@ initData();
 <script src="project-operations.js"></script>
 <script src="project-governance.js"></script>
 <script src="project-access.js"></script>
+<script src="project-registration.js"></script>
 <script>render()</script></html>

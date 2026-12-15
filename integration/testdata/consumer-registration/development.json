@@ -1,0 +1,42 @@
+{
+  "manifestVersion": "1.0",
+  "project": {
+    "id": "prj_019b4a2e-7c12-7000-8000-123456789abc",
+    "slug": "accounting"
+  },
+  "accessClient": "ac_erp",
+  "agents": [
+    {
+      "name": "invoice-reviewer",
+      "bindingId": "bind_review",
+      "bindingRevision": 7,
+      "requiredSkills": [
+        "erp.check",
+        "erp.total",
+        "erp.tax"
+      ],
+      "requiredCapabilities": [
+        "invoice-review"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "invoice"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "result"
+        ]
+      }
+    }
+  ],
+  "namespace": "erp",
+  "skills": [
+    {
+      "name": "check",
+      "content": "檢查必填欄位。"
+    }
+  ]
+}
