@@ -33,7 +33,7 @@ func pa21Request(t *testing.T, g *Gateway, key, path, body string, want int) map
 
 func TestPA21Handshake(t *testing.T) {
 	g := keyFixture(t)
-	g.consumerAvailabilityRoutes()
+	g.protocolRoutes()
 	_, key := issuePA12(t, g)
 	const path = "/v1/handshake"
 	for _, body := range []string{`{"projects":[]}`, `{"projects":[null]}`, `{"projects":["bad name"]}`, `{"projects":["alpha"],"workspace":"two"}`} {
@@ -68,8 +68,7 @@ func pa21Fixture(t *testing.T) (*Gateway, string, string) {
 	t.Helper()
 	g := keyFixture(t)
 	g.publicBase = "https://gateway.example.invalid/prefix"
-	g.route("GET /v1/projects/{project}/agents", gateConsumer, "", publishedAgents)
-	g.consumerAvailabilityRoutes()
+	g.protocolRoutes()
 	const admin = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
 	for _, suffix := range []string{"/availability", "/publications/{alias}/availability"} {
 		g.route("PUT "+admin+suffix, workbenchPublish, "publication.availability.update", projectAvailability)
@@ -240,7 +239,7 @@ func TestPA21Admission(t *testing.T) {
 
 func TestPA21ProjectCursor(t *testing.T) {
 	g := keyFixture(t)
-	g.consumerAvailabilityRoutes()
+	g.protocolRoutes()
 	block, err := aes.NewCipher(make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)

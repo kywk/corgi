@@ -18,6 +18,7 @@ import (
 type protocolInternal struct{}
 
 func (g *Gateway) protocolRoutes() {
+	g.consumerAvailabilityRoutes()
 	if g.publicBase == "" {
 		return
 	}

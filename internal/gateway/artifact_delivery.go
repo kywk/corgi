@@ -23,7 +23,7 @@ func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, p
 		return artifact.Owner{}, err
 	}
 	defer tx.Rollback()
-	request := (&http.Request{Method: http.MethodGet}).WithContext(ctx)
+	request := (&http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/artifacts/download"}}).WithContext(ctx)
 	request.SetPathValue("project", access.project)
 	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g, request: request}
 	p, err := op.resolveConsumer(access.token)
