@@ -19,6 +19,7 @@ import { WorkflowPage } from '../enterprise/workflows';
 import { EventDeliveriesPage, EventSubscriptionsPage } from '../event-subscriptions';
 import { GovernanceSettingsPage } from '../governance-settings';
 import { KeyLeakReportPage } from '../keys/key-leak-report';
+import { WorkspaceKeys } from '../keys/keys';
 import { KeyRequestsPage } from '../keys/key-requests';
 import { KeyReviewsPage } from '../keys/key-reviews';
 import { NodesPage, ProjectNodeAvailability } from '../nodes';
@@ -215,6 +216,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
 
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
+    case 'api-keys': return <WorkspaceKeys key={JSON.stringify(scope)} client={client} scope={scope} session={session} />;
     case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
     case 'key-reviews': return <KeyReviewsPage request={request} session={session} scope={scope} onAccessLost={onAccessLost} />;
     case 'governance-settings': return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;

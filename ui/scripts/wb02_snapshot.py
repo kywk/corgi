@@ -14,7 +14,7 @@ from enterprise_ea8 import (
     CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, publish_target, save_draft, sign_in, textbox,
 )
 from enterprise_ldap_fixture import local_gateway
-from gateway_fixture import delegate
+from gateway_fixture import delegate, issue_key
 from workbench_acceptance import capture, heading
 
 
@@ -178,12 +178,9 @@ def change_price(platform, reviewer, base, agent, evidence):
 
 
 def submit(page, base, project, workspace, agent):
-    key = call(page.context, base, "POST", f"/admin/workspaces/{workspace}/projects/{project}/keys", {
-        "name": "WB-02 synthetic client", "environment": "non_prod", "owner_actor_id": "fixture-owner",
-        "owning_team": "fixture", "description": "驗證配置快照",
-    }, status=201)
+    key = issue_key(partial(call, page.context, base), workspace, project, "WB-02 synthetic client", f"{workspace}-{agent}")
     return delegate(page.context.browser, base, f"{workspace}-{agent}", key, f"wb02-{workspace}",
-                    "WB-02 SYNTHETIC TASK INPUT", partial(call, page.context, base))
+                    "WB-02 SYNTHETIC TASK INPUT")
 
 
 def compare_from_workbench(page, task, width, evidence):
@@ -211,9 +208,6 @@ def compare_from_workbench(page, task, width, evidence):
 
 def run(browser, base, project, evidence):
     other, agent = f"{project}-other", f"{project}-archive-notes-with-review-and-permission-setting"
-    scope_query = f"project_id={project}&workspace_id=qa"
-    href = f"#projects/{project}/agents?workspace_id=qa&agent_id={agent}"
-    assignment_path = f"/admin/workspaces/qa/projects/{project}/agents/{agent}"
     contexts = []
     errors = []
 
@@ -229,7 +223,10 @@ def run(browser, base, project, evidence):
     try:
         platform, reviewer, scoped = page(1440), page(1440), page(390)
         sign_in(platform, base, "platform", "#projects?all=1")
-        create_projects(platform, base, project, other, managed_route="gateway")
+        project, demo, other = create_projects(platform, base, project, other, managed_route="gateway")
+        scope_query = f"project_id={project}&workspace_id=qa"
+        href = f"#projects/{project}/agents?workspace_id=qa&agent_id={agent}"
+        assignment_path = f"/admin/workspaces/qa/projects/{project}/agents/{agent}"
         original_company = first_company_draft(platform, reviewer, base, agent, evidence)
 
         assignment_settings = {
@@ -240,7 +237,7 @@ def run(browser, base, project, evidence):
             },
             "customization": {"skills": None, "domain_instructions": ""},
         }
-        for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
+        for current, workspace in ((project, "qa"), (demo, "demo"), (other, "records")):
             target = f"/admin/workspaces/{workspace}/projects/{current}/agents/{agent}"
             publish_settings(platform, reviewer, base, target, assignment_settings)
         actor = sign_in(scoped, base, "project", href)
@@ -256,10 +253,10 @@ def run(browser, base, project, evidence):
         expect(source_cell(scoped, "Skill", "目前生效")).to_have_text(SKILLS[0])
         expect(source_cell(scoped, "領域指示", "目前生效")).to_have_text(DOMAIN)
         # 發布時固定分配版本，待 QA 完成 Skill 子集設定再發布。
-        for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
+        for current, workspace in ((project, "qa"), (demo, "demo"), (other, "records")):
             publish_target(platform, reviewer, base, workspace, current, agent)
         task = submit(platform, base, project, "qa", agent)
-        same_project_task = submit(platform, base, project, "demo", agent)
+        same_project_task = submit(platform, base, demo, "demo", agent)
         other_task = submit(platform, base, other, "records", agent)
         current_assignment = close_delegation(platform, reviewer, base, assignment_path, href)
         current_company = change_price(platform, reviewer, base, agent, evidence)

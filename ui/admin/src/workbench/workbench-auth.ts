@@ -66,3 +66,19 @@ export function sessionKey(session: AdminSession) {
     session.workspaces.map(workspace => [workspace.id, workspace.project_ids]),
   ]);
 }
+
+// Check role, permission and scope on the same assignment.
+export function managementAction(session: AdminSession, action: string, scope: AdminScope) {
+  return session.actor.kind === 'human' && session.assignments.some(a =>
+    coversScope(a, scope) && (a.actions.includes('*') || a.actions.includes(action)) &&
+    (a.role === 'superadmin' || a.role === 'workspace admin' ||
+      (a.role === 'workspace manager' && action === 'release.publish')));
+}
+
+export function canReadKeys(session: AdminSession, scope: AdminScope) {
+  const workspace = { workspace_id: scope.workspace_id };
+  return Boolean(scope.workspace_id && session.actor.kind === 'human' && (
+    ['key.issue', 'key.suspend', 'key.approve', 'key.review'].some(action => managementAction(session, action, workspace)) ||
+    session.assignments.some(a => a.role === 'business manager' && coversScope(a, workspace) && a.actions.includes('settings.read'))
+  ));
+}

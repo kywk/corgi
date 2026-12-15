@@ -1,6 +1,6 @@
 import { json } from '../api';
 import type { AdminRequest, AdminScope, AdminSession } from '../api';
-import { anyWorkbenchAction, workbenchAction } from '../workbench/workbench-auth';
+import { managementAction, anyWorkbenchAction, workbenchAction } from '../workbench/workbench-auth';
 
 export const reviewStatuses = { due: '到期', overdue: '逾期', done: '已完成' } as const;
 export type ReviewStatus = keyof typeof reviewStatuses;
@@ -9,7 +9,7 @@ export type ReviewOutcome = 'keep' | 'revoke';
 export interface KeyReview {
   id: string;
   workspace_id?: string;
-  project_id: string;
+  revision?: number;
   lineage_id: string;
   due_at: string;
   status: ReviewStatus;
@@ -22,17 +22,16 @@ export interface KeyReview {
 export async function readKeyReviews(request: AdminRequest, scope: AdminScope, status: ReviewStatus, signal: AbortSignal) {
   const query = new URLSearchParams({ status });
   if (scope.workspace_id) query.set('workspace_id', scope.workspace_id);
-  if (scope.workspace_id && scope.project_id) query.set('project_id', scope.project_id);
   return (await request<{ reviews: KeyReview[] }>(`/key-reviews?${query}`, { signal })).reviews;
 }
 
-export function attestKeyReview(request: AdminRequest, review: KeyReview & { workspace_id: string }, outcome: ReviewOutcome, note: string) {
-  const path = `/workspaces/${encodeURIComponent(review.workspace_id)}/projects/${encodeURIComponent(review.project_id)}/key-reviews/${encodeURIComponent(review.id)}/attest`;
-  return request<KeyReview>(path, json('POST', { outcome, note }));
+export function attestKeyReview(request: AdminRequest, review: KeyReview & { workspace_id: string; revision: number }, outcome: ReviewOutcome, note: string) {
+  const path = `/workspaces/${encodeURIComponent(review.workspace_id)}/key-reviews/${encodeURIComponent(review.id)}/attest`;
+  return request<KeyReview>(path, json('POST', { outcome, note, revision: review.revision }));
 }
 
 function canReadScopeReviews(session: AdminSession, scope: AdminScope) {
-  return workbenchAction(session, 'key.review', scope) || workbenchAction(session, 'audit.read', scope);
+  return managementAction(session, 'key.review', { workspace_id: scope.workspace_id }) || workbenchAction(session, 'audit.read', { workspace_id: scope.workspace_id });
 }
 
 export function canOpenKeyReviews(session: AdminSession, scope: AdminScope = {}) {
@@ -52,5 +51,5 @@ export function keyReviewScopes(session: AdminSession, scope: AdminScope = {}): 
 }
 
 export function canAttestKeyReview(session: AdminSession, scope: AdminScope) {
-  return Boolean(scope.workspace_id && workbenchAction(session, 'key.review', scope));
+  return Boolean(scope.workspace_id && managementAction(session, 'key.review', { workspace_id: scope.workspace_id }));
 }

@@ -68,7 +68,7 @@ test('統計權不能開啟任務診斷，撤權或跨 Workspace 同名專案沒
 test('依來源授權導覽到專案預算、Key、草稿或平台服務', () => {
   const actor = session('cost.read', 'key.issue', 'release.publish', 'provider.read');
   const href = (patch: Partial<InboxItem>) => itemHref(actor, { ...event, ...patch }, period, '#overview');
-  assert.equal(href({ kind: 'key' }), '#projects/p/keys?workspace_id=w');
+  assert.equal(href({ kind: 'key' }), '#api-keys?workspace_id=w&project_id=p');
   assert.match(href({ kind: 'budget', source_id: 'USD' })!, /^#costs\?workspace_id=w&project_id=p&currency=USD&view=budgets&/);
   assert.match(href({ kind: 'review', object_key: 'agent/job' })!, /^#projects\/p\/agents\?workspace_id=w&agent_id=agent&draft_id=job&/);
   assert.equal(href({ kind: 'provider', scope: {} }), undefined);

@@ -18,7 +18,7 @@ export function ResourceReadFeedback<T>({ read, label }: { read: ResourceRead<T>
 
 export function ResourceActor({ actor }: { actor: AdminActor }) {
   return <><code>{actor.id}</code>{actor.kind === 'human' ? null
-    : <span className="ag-hint"> · {actor.kind === 'consumer' ? 'Project Key' : '系統憑證'}</span>}</>;
+    : <span className="ag-hint"> · {actor.kind === 'consumer' ? 'Workspace API Key' : '系統憑證'}</span>}</>;
 }
 
 export function ReviewRecord({ review }: { review: ResourceReview }) {

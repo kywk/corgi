@@ -51,3 +51,50 @@ test('同名直呼與停用混合群組分別綁定，儲存時保留契約範�
   await api.save({ ...scope, agent_id: '' }, { base_revision: 5, change_reason_code: 'edit', settings: draft },
     undefined, new AbortController().signal);
 });
+
+import { adminResources } from '../api';
+
+test('AT-34 project and alias toggles bind the revision and formal ID', async () => {
+  const seen: unknown[] = [];
+  const api = adminResources(async (path, init) => {
+    seen.push([path, init?.method, JSON.parse(String(init?.body))]);
+    return Response.json({}).json();
+  });
+  await api.setAvailability('W', 'prj_a', false, 7);
+  await api.setAvailability('W', 'prj_b', true, 8, 'x');
+  assert.deepEqual(seen, [
+    ['/workspaces/W/projects/prj_a/availability', 'PUT', { enabled: false, revision: 7 }],
+    ['/workspaces/W/projects/prj_b/publications/x/availability', 'PUT', { enabled: true, revision: 8 }],
+  ]);
+});
+
+import { publicationPaths } from './publication-directory';
+import { stateLabel } from '../projects/project-status';
+
+test('AT-34 same alias has independent A2A and MCP URLs and distinct blocking reasons', () => {
+  assert.deepEqual(publicationPaths('prj_a', 'x'), [
+    ['Agent Card URL', 'v1/projects/prj_a/agents/x/.well-known/agent-card.json'],
+    ['HTTP 基底', 'v1/projects/prj_a/agents/x/http'],
+    ['JSON-RPC URL', 'v1/projects/prj_a/agents/x/a2a'],
+    ['MCP URL', 'v1/projects/prj_a/mcp'],
+  ]);
+  assert.ok(publicationPaths('prj_b', 'x').every(([, path]) => path.startsWith('v1/projects/prj_b/')));
+  assert.match(stateLabel({ enabled: true, available: false, reason: 'unpublished' }), /尚未發布/);
+  assert.match(stateLabel({ enabled: true, available: false, reason: 'no_eligible_member' }), /沒有合格成員/);
+});
+
+test('AT-34 management reads alias dependencies without combining different revisions', async () => {
+  let version = 9;
+  const api = adminResources(async path => {
+    const alias = path.split('/publications/')[1]?.split('/')[0];
+    return Response.json({
+      projectId: 'p', enabled: true, status: 'active', revision: alias ? version : 9,
+      affectedAliases: ['x', 'g'], alias, kind: alias === 'g' ? 'group' : 'agent',
+    }).json();
+  });
+  const signal = new AbortController().signal;
+  const snapshot = await api.availability('W', 'p', signal);
+  assert.deepEqual(snapshot.targets[0].affectedGroups, ['g']);
+  version++;
+  await assert.rejects(api.availability('W', 'p', signal), { status: 409 });
+});

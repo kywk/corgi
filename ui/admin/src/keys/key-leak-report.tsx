@@ -25,9 +25,9 @@ export function KeyLeakReportPage({ client }: { client: Pick<AdminClient, 'repor
   const denied = failure instanceof AdminError && (failure.status === 403 || failure.status === 404);
   return <div className="key-leak-report">
     <PageHeader title="外洩通報" />
-    <Panel title="通報 Project Key">
+    <Panel title="通報 Workspace API Key">
       <form method="post" autoComplete="off" className="ag-stack" onSubmit={report}>
-        <Field label="疑似外洩的 Project Key" hint="命中後會立即撤銷該 Key 並取消相關工作。" required>
+        <Field label="疑似外洩的 Workspace API Key" hint="命中後會立即撤銷該 Key 並取消相關工作。" required>
           {control => <input {...control} type="password" name="token" autoComplete="off"
             autoCapitalize="none" autoCorrect="off" spellCheck={false} />}
         </Field>
@@ -42,10 +42,10 @@ export function KeyLeakReportPage({ client }: { client: Pick<AdminClient, 'repor
           {result?.matched ? <>
             <p className="admin-success">已撤銷 Key，並已啟動相關工作的取消流程。</p>
             <dl className="key-leak-identifiers">
-              <dt>Project ID</dt><dd><code>{result.project_id}</code></dd>
-              <dt>Key ID</dt><dd><code>{result.key_id}</code></dd>
+              <dt>譜系 ID</dt><dd><code>{result.lineageId}</code></dd>
+              <dt>Key ID</dt><dd><code>{result.keyId}</code></dd>
             </dl>
-          </> : result ? <p>查無相符的 Project Key。請確認貼上的憑證是否完整。</p> : null}
+          </> : result ? <p>查無相符的 Workspace API Key。請確認貼上的憑證是否完整。</p> : null}
         </div>
       </form>
     </Panel>

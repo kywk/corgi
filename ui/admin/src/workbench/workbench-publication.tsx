@@ -107,7 +107,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
         {current?.settings ? <>
           <p>發布版本 <a href={revisionHref(current.revision)}>v{current.revision}</a>
             {current.published_at ? <> · <DateTime value={current.published_at} /></> : null}</p>
-          {!versionLoading && <PublicationDirectory key={current.revision} settings={current.settings} publications={current.publications} />}
+          {!versionLoading && <PublicationDirectory projectId={scope.project_id} key={current.revision} settings={current.settings} publications={current.publications} />}
           <PublicationTargets settings={current.settings} />
           {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} scope={scope} revision={current} canEvaluate={canEvaluate} /> : null}
         </> : <EmptyState title={current ? '目前版本未提供發布設定' : '尚無已發布版本'} heading="h3" />}
@@ -319,7 +319,7 @@ function PublicationRevision({ api, target, revision, currentRevision, current, 
     <ReadFeedback resource={result} label="發布版本" />
     {value && !result.error ? <>
       <p>發布者 <code>{value.published_by}</code>{value.published_at ? <> · <DateTime value={value.published_at} /></> : null}</p>
-      {current?.revision === revision && current.settings && <PublicationDirectory settings={current.settings} publications={current.publications} />}
+      {current?.revision === revision && current.settings && <PublicationDirectory projectId={target.project_id!} settings={current.settings} publications={current.publications} />}
       {value.settings ? <PublicationTargets settings={value.settings} /> : null}
       {value.preflight ? <Preflight preview={value.preflight} /> : null}
       {value.review ? <p>覆核者 <code>{value.review.actor_id}</code> · <DateTime value={value.review.at} /></p> : null}

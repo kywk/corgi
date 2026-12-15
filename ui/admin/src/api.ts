@@ -16,7 +16,22 @@ export interface Policy {
 
 export type ProjectStatus = 'active' | 'suspended' | 'archived';
 
+export interface AvailabilityState {
+  enabled: boolean;
+  available?: boolean;
+  reason?: string | null;
+}
+export interface AvailabilitySnapshot {
+  projectId: string;
+  revision: number;
+  status: ProjectStatus;
+  project: AvailabilityState;
+  targets: (AvailabilityState & { kind: 'agent' | 'group'; alias: string; affectedGroups: string[] })[];
+}
+
 export interface Project {
+  slug?: string | null;
+  revision?: number;
   workspace_id: string;
   id: string;
   name: string;
@@ -42,30 +57,54 @@ export interface Workspace {
 }
 
 export interface KeyEntry {
-  workspace_id: string;
+  workspaceId: string;
+  maskedKey?: string;
   id: string;
-  lineage_id?: string;
-  supersedes_key_id?: string | null;
-  revoke_after?: string | null;
-  project_id: string;
+  lineageId: string;
+  revision: number;
+  grants: ProjectGrant[];
+  supersedesKeyId?: string | null;
+  revokeAfter?: string | null;
   name: string;
-  created_at: string;
-  expires_at: string | null;
-  revoked_at: string | null;
-  last_used_at: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
   environment?: KeyEnvironment | null;
-  owner_actor_id?: string | null;
-  owning_team?: string | null;
+  owner?: string | null;
+  owningTeam?: string | null;
   description?: string | null;
   status?: 'active' | 'suspended' | 'expired' | 'revoked';
-  suspended_reason?: string | null;
-  handover_state?: 'none' | 'pending' | 'suspended_pending';
-  rate_limit_rps?: number;
-  max_concurrency?: number;
+  suspendedReason?: string | null;
+  handoverState?: 'none' | 'pending' | 'suspended_pending';
+  rateLimitRps?: number;
+  maxConcurrency?: number;
 }
 export type KeyEnvironment = 'prod' | 'non_prod';
-export type KeyMetadataEdit = { owner_actor_id: string; owning_team: string; description: string };
-export type KeyIssue = Pick<KeyEntry, 'name'> & KeyMetadataEdit & { environment: KeyEnvironment };
+export interface ProjectGrant {
+  projectId: string;
+  enabled: boolean;
+  actions: string[];
+  targets: string[];
+  createSubproject: boolean;
+  reason?: string | null;
+}
+export interface KeyIssue {
+  name: string;
+  owner: string;
+  owningTeam: string;
+  description: string | null;
+  expiresAt?: string;
+  environment: KeyEnvironment;
+  grants: ProjectGrant[];
+  revision: number;
+}
+export interface KeyList {
+  revision: number;
+  items: KeyEntry[];
+  next_cursor?: string;
+  nonProdMaxDays?: number;
+}
 
 export interface AdminScope {
   workspace_id?: string;
@@ -303,6 +342,7 @@ export function describeAdminError(error: unknown): string {
 
 const pathPart = encodeURIComponent;
 const workspacePath = (id: string) => `/workspaces/${pathPart(id)}`;
+export const keyPath = (key: KeyEntry) => `${workspacePath(key.workspaceId)}/api-keys/${pathPart(key.lineageId)}`;
 const projectPath = (workspace: string, project: string) => `${workspacePath(workspace)}/projects/${pathPart(project)}`;
 const assignmentPath = (workspace: string, project: string, agent: string) => `${projectPath(workspace, project)}/agents/${pathPart(agent)}`;
 const companyAgentPath = (id: string) => `/company-agents/${pathPart(id)}`;
@@ -327,7 +367,7 @@ export async function readAgentConfig<T>(response: Response): Promise<T> {
 
 export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
-export type KeyLeakResult = { matched: false } | { matched: true; key_id: string; project_id: string };
+export type KeyLeakResult = { matched: false } | { matched: true; keyId: string; lineageId: string };
 
 export interface EventSubscriptionSettings {
   url: string;
@@ -413,6 +453,36 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
   };
 }
 
+interface ManagementAvailability extends AvailabilityState {
+  projectId: string;
+  status: ProjectStatus;
+  revision: number;
+  affectedAliases: string[];
+}
+
+// Admin reads expose one switch per URL. Never combine revisions or use a consumer credential.
+async function readAvailability(request: AdminRequest, workspace: string, project: string, signal: AbortSignal): Promise<AvailabilitySnapshot> {
+  const path = projectPath(workspace, project);
+  const head = await request<ManagementAvailability>(path + '/availability', { signal });
+  if (head.projectId !== project) throw new AdminError(404);
+  const targets: AvailabilitySnapshot['targets'] = [];
+  const aliases = [...new Set(head.affectedAliases)];
+  for (let start = 0; start < aliases.length; start += 6) {
+    const batch = await Promise.all(aliases.slice(start, start + 6).map(async alias => {
+      const row = await request<ManagementAvailability & { kind: 'agent' | 'group'; alias: string }>(
+        path + '/publications/' + pathPart(alias) + '/availability', { signal });
+      if (row.projectId !== project || row.alias !== alias) throw new AdminError(404);
+      if (row.revision !== head.revision) throw new AdminError(409);
+      const reason = !head.enabled ? 'project_suspended' : !row.enabled ? 'target_disabled' : row.reason;
+      return { ...row, reason, available: reason ? false : row.available,
+        affectedGroups: row.affectedAliases.filter(name => name !== alias) };
+    }));
+    targets.push(...batch);
+  }
+  return { projectId: project, revision: head.revision, status: head.status, targets,
+    project: { enabled: head.enabled, available: head.enabled, reason: head.enabled ? null : 'project_suspended' } };
+}
+
 export function adminResources(request: AdminRequest) {
   return {
     reportKeyLeak: (token: string, source: string) =>
@@ -436,11 +506,16 @@ export function adminResources(request: AdminRequest) {
     projects: async (workspace: string, signal: AbortSignal) =>
       (await request<{ projects: Project[] }>(`${workspacePath(workspace)}/projects`, { signal })).projects,
     project: (workspace: string, id: string, signal: AbortSignal) => request<Project>(projectPath(workspace, id), { signal }),
-    createProject: (workspace: string, body: Pick<Project, 'id' | 'name' | 'background'>) =>
+    createProject: (workspace: string, body: Pick<Project, 'slug' | 'name' | 'background'>) =>
       request<Project>(`${workspacePath(workspace)}/projects`, json('POST', body)),
-    updateProject: (workspace: string, id: string, body: Pick<Project, 'name' | 'background'>) =>
+    updateProject: (workspace: string, id: string, body: Pick<Project, 'name' | 'background' | 'slug'>) =>
       request<Project>(projectPath(workspace, id), json('PATCH', body)),
-    setProjectStatus: (workspace: string, id: string, status: ProjectStatus, reason: string) =>
+    availability: (workspace: string, project: string, signal: AbortSignal) =>
+      readAvailability(request, workspace, project, signal),
+    setAvailability: (workspace: string, project: string, enabled: boolean, revision: number, alias?: string) =>
+      request<{ revision: number }>(`${projectPath(workspace, project)}${alias ? '/publications/' + pathPart(alias) : ''}/availability`,
+        json('PUT', { enabled, revision })),
+    setProjectStatus: (workspace: string, id: string, status: 'archived', reason: string) =>
       request<Project>(`${projectPath(workspace, id)}/status`, json('PUT', { status, reason })),
     companyAgents: async (signal: AbortSignal) =>
       (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal }, readAgentConfig)).agents,
@@ -460,17 +535,31 @@ export function adminResources(request: AdminRequest) {
       request<void>(assignmentPath(workspace, project, agent), { method: 'DELETE' }),
     savePolicy: (workspace: string, project: string, body: { expected_version: number; policy: Policy; limits?: Project['limits'] }) =>
       request<Project>(`${projectPath(workspace, project)}/policy`, json('PUT', body)),
-    keys: async (workspace: string, project: string, signal: AbortSignal) =>
-      (await request<{ keys: KeyEntry[] }>(`${projectPath(workspace, project)}/keys`, { signal })).keys,
-    issueKey: (workspace: string, project: string, body: KeyIssue) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(workspace, project)}/keys`, json('POST', body)),
-    updateKeyMetadata: (workspace: string, project: string, key: string, body: Partial<KeyMetadataEdit> & Pick<KeyEntry, 'rate_limit_rps' | 'max_concurrency'>) =>
-      request<KeyEntry>(`${projectPath(workspace, project)}/keys/${pathPart(key)}`, json('PATCH', body)),
-    rotateKey: (workspace: string, project: string, key: string, overlapDays?: number) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(workspace, project)}/keys/${pathPart(key)}/rotate`,
-        overlapDays === undefined ? { method: 'POST' } : json('POST', { overlap_days: overlapDays })),
-    revokeKey: (workspace: string, project: string, key: string) =>
-      request<void>(`${projectPath(workspace, project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
+    keys: async (workspace: string, signal: AbortSignal) => {
+      const base = `${workspacePath(workspace)}/api-keys`;
+      const list = await request<KeyList>(base, { signal });
+      let cursor = list.next_cursor;
+      const seen = new Set<string>();
+      while (cursor) {
+        if (seen.has(cursor)) throw new AdminError(409);
+        seen.add(cursor);
+        const page = await request<KeyList>(base + '?' + new URLSearchParams({ cursor }), { signal });
+        if (page.revision !== list.revision) throw new AdminError(409);
+        list.items.push(...page.items);
+        cursor = page.next_cursor;
+      }
+      if (list.items.some(key => key.workspaceId !== workspace)) throw new AdminError(404);
+      return { ...list, items: list.items.map(key => ({ ...key, revision: list.revision })) };
+    },
+    issueKey: (workspace: string, body: KeyIssue) =>
+      request<{ key: KeyEntry; token: string }>(`${workspacePath(workspace)}/api-keys`, json('POST', body)),
+    updateKey: (key: KeyEntry, body: Partial<KeyIssue> & Pick<KeyEntry, 'rateLimitRps' | 'maxConcurrency'>) =>
+      request<KeyEntry>(keyPath(key), json('PATCH', { ...body, revision: key.revision })),
+    rotateKey: (key: KeyEntry, overlapDays?: number) =>
+      request<{ key: KeyEntry; token: string }>(keyPath(key) + '/rotate',
+        json('POST', { revision: key.revision, overlapDays: overlapDays })),
+    revokeKey: (key: KeyEntry, reason: string) =>
+      request<void>(keyPath(key) + '/revoke', json('POST', { revision: key.revision, reason })),
     governanceSettings: (signal: AbortSignal) => request<GovernanceSettings>('/governance-settings', { signal }),
     saveGovernanceSettings: (body: { expected: GovernanceSettings; settings: GovernanceSettings }) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
     nodes: async (signal: AbortSignal) => (await request<{ nodes: GatewayNode[] }>('/nodes', { signal })).nodes,

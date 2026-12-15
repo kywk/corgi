@@ -79,12 +79,13 @@ def publish_seed(author, reviewer, base, target, settings):
 
 
 def seed(browser, base, sql):
+    global PROJECT, OTHER, DEMO
     with browser.new_context(viewport=VIEWPORT) as author, browser.new_context(viewport=VIEWPORT) as reviewer:
         platform = author.new_page()
         sign_in(platform, base, "platform", "#projects?all=1")
         review_page = reviewer.new_page()
         sign_in(review_page, base, "reviewer", "#scope")
-        create_projects(platform, base, PROJECT, OTHER)
+        PROJECT, DEMO, OTHER = create_projects(platform, base, PROJECT, OTHER)
         call(author, base, "PUT", "/admin/release-governance", {"enabled": False})
         for index in range(1, 19):
             call(author, base, "POST", "/admin/company-agents", {
@@ -121,7 +122,7 @@ def seed(browser, base, sql):
         INSERT INTO gateway_tasks
             (id, project_id, workspace_id, agent_id, status, created_at, updated_at, user_id, capability, tools,
              model_id, model_requests, input, background, policy_version, idempotency_key, request_hash, agent_snapshot)
-        SELECT id, project_id, 'qa', 'visual-review', status, created_at, created_at, 'visual-fixture-user',
+        SELECT id, project_id, CASE WHEN project_id = 'visual-notes' THEN 'qa' ELSE 'records' END, 'visual-review', status, created_at, created_at, 'visual-fixture-user',
             'notes.summarize', '{}', '', 0, 'null', '', 1, id, ''::bytea,
             '{"agent_id":"visual-review","agent_revision":1,"assignment_revision":1,"model_route":"node_direct"}'::jsonb
         FROM visual_tasks;
@@ -139,7 +140,7 @@ def seed(browser, base, sql):
             CASE WHEN project_id = 'visual-notes' THEN created_at + interval '2 seconds' END, 'node_direct'
         FROM visual_tasks WHERE status <> 'queued';
         UPDATE gateway_tasks SET attempt_id = id || '-attempt' WHERE status <> 'queued';
-    """)
+    """.replace("visual-notes", PROJECT).replace("visual-records", OTHER))
 
 
 def heading(page, name):
@@ -362,8 +363,8 @@ def publish_journey(page, base, directory):
     pause(page)
     verify_release_record(page, base, AGENT_API, 2, reviewer)
 
-    assignment_path = f"/admin/workspaces/demo/projects/{PROJECT}/agents/{AGENT}"
-    page.goto(base + f"#projects/{PROJECT}/agents?workspace_id=demo")
+    assignment_path = f"/admin/workspaces/demo/projects/{DEMO}/agents/{AGENT}"
+    page.goto(base + f"#projects/{DEMO}/agents?workspace_id=demo")
     expect(page.get_by_label("目前 Workspace")).to_have_value("demo")
     press(button(page, "分配公司 Agent"))
     textbox(page, "公司 Agent ID").fill(AGENT)
@@ -384,7 +385,7 @@ def publish_journey(page, base, directory):
     stored = call(page.context, base, "GET", assignment_path)
     assert stored["revision"] == 1 and stored["agent"]["revision"] == 2
     assert stored["allow_project_customization"] and stored["customization"]["skills"] is None
-    page.goto(base + f"#projects/{PROJECT}/agents?workspace_id=demo&agent_id={AGENT}")
+    page.goto(base + f"#projects/{DEMO}/agents?workspace_id=demo&agent_id={AGENT}")
     expect(heading(page, "生效分配")).to_be_visible()
     expect(page.get_by_role("region", name="Skill", exact=True)).to_contain_text("沿用平台 Skill")
     pause(page)
@@ -427,7 +428,7 @@ def overview_states(browser, base):
         missing_wait()
         page.unroute(endpoint)
 
-        empty = f"#overview?project_id={PROJECT}&workspace_id=demo"
+        empty = f"#overview?project_id={DEMO}&workspace_id=demo"
         page.goto(base + empty)
         expect(heading(page, "此範圍與期間沒有可列出的 Agent 任務")).to_be_visible()
         expect(kpi.locator(".overview-kpi-value")).to_have_text("尚無樣本")

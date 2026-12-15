@@ -9,7 +9,7 @@ import type { EvaluationDetail } from '../enterprise/evaluation-api';
 
 const scope = { workspace_id: 'team', project_id: 'app' };
 const path = '/workspaces/team/projects/app';
-const body = { id: 'app', name: '專案', background: '' };
+const body = { slug: 'app', name: '專案', background: '' };
 const { signal } = new AbortController();
 const model = { provider_id: 'source', model_id: 'model' };
 const agent = { agent_id: 'writer', revision: 2 };
@@ -18,7 +18,7 @@ const assignment: WorkspaceAgentAssignment = { ...scope, ...agent, ...model,
   agent: { id: 'writer', name: 'Writer', ...model, harness: '', skills: [],
     pricing: { kind: 'free', amount_minor: '0', currency: '' }, revision: 1, enabled: true, capability: 'write', model_route: 'gateway', model_requests: '2', tools: [] },
 };
-const project = { ...body, workspace_id: 'team', status: 'active', policy_version: 3,
+const project = { id: 'app', ...body, workspace_id: 'team', status: 'active', policy_version: 3,
   policy: { model_ids: ['model'], capabilities: ['write'], max_concurrency: 1, model_request_budget: 5 },
   model_requests_used: 2, model_requests_reserved: 1,
 } as Project;
@@ -38,8 +38,8 @@ test('五範本、建立與完整替換只使用指定範圍及契約欄位，�
     calls.push([url, init?.method, JSON.parse(String(init?.body))]);
     return JSON.parse(JSON.stringify(project));
   });
-  assert.equal(await createWithPlan(client, 'team', body, 'blank', signal), 'created');
-  assert.equal(await createWithPlan(client, 'team', body, 'document', signal), 'created');
+  assert.deepEqual(await createWithPlan(client, 'team', body, 'blank', signal), { id: 'app', state: 'created' });
+  assert.deepEqual(await createWithPlan(client, 'team', body, 'document', signal), { id: 'app', state: 'created' });
   await setupAPI(client, scope).save(4, planOf(snapshot.setup));
   assert.deepEqual(calls, [
     ['/workspaces/team/projects', 'POST', body], ['/workspaces/team/projects', 'POST', body],
@@ -48,7 +48,7 @@ test('五範本、建立與完整替換只使用指定範圍及契約欄位，�
   ]);
 });
 
-test('建立回應遺失僅查同團隊與 ID，不認領同名專案或寫入計畫', async () => {
+test('建立回應遺失停止送件，不認領同名專案或寫入計畫', async () => {
   for (const status of [200, 403, 404]) {
     const calls: string[] = [];
     const client = adminResources(async (url, init) => {
@@ -57,8 +57,8 @@ test('建立回應遺失僅查同團隊與 ID，不認領同名專案或寫入�
       if (status !== 200) throw new AdminError(status);
       return JSON.parse(JSON.stringify(project));
     });
-    assert.equal(await createWithPlan(client, 'team', body, 'code', signal), status === 404 ? 'retry' : 'uncertain');
-    assert.deepEqual(calls, ['/workspaces/team/projects', path]);
+    assert.deepEqual(await createWithPlan(client, 'team', body, 'code', signal), 'uncertain');
+    assert.deepEqual(calls, ['/workspaces/team/projects']);
   }
 });
 
@@ -76,7 +76,7 @@ test('建立成功後計畫衝突只在原專案續作，來源不足不推定�
     ] }));
     throw new AdminError(403);
   });
-  assert.equal(await createWithPlan(client, 'team', body, 'chat', signal), 'resume');
+  assert.deepEqual(await createWithPlan(client, 'team', body, 'chat', signal), { id: 'app', state: 'resume' });
   const restricted = await readSetup(client, scope, signal, false, false);
   assert.equal(restricted.assignments, undefined);
   assert.equal(calls.some(call => call.endsWith('/models') || call.endsWith('/agents')), false);
@@ -157,4 +157,12 @@ test('Group 路徑上的 Skill 必須以計畫指定版本生效，缺少時不�
       company_revision: 1, assignment_revision: 2, agent_resources: { entries: [{ ref: { ...ref, revision: 2 } }] } }));
   });
   assert.equal((await evidence(client, scope, project, current, selected, signal)).ready, false);
+});
+
+import { slugField } from './project-setup-api';
+
+test('AT-34 Slug format and length match the project contract', () => {
+  const slug = new RegExp('^' + slugField.pattern + '$', 'v');
+  for (const value of ['ab', 'a--b', '-abc', 'abc-', 'aBc', 'a_b', 'a'.repeat(64)]) assert.ok(!slug.test(value));
+  for (const value of ['a-b', 'abc', 'a'.repeat(63)]) assert.ok(slug.test(value));
 });

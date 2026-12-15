@@ -172,7 +172,7 @@ def create_assignment(author, reviewer, base, project, agent, actors, directory)
 
 
 def seed_second_assignment(author, reviewer, base, project, agent):
-    target = assignment_path(project, agent)
+    target = f"/admin/workspaces/records/projects/{project}/agents/{agent}"
     created = call(author.context, base, "POST", target + "/drafts", {
         "base_revision": 0,
         "change_reason_code": "wb_second_workspace",
@@ -394,7 +394,7 @@ def run(browser, base, project, directory):
 
         agent, other = f"{project}-agent", f"{project}-other"
         actors = {"author": sign_in(author, base, "platform", "#projects?all=1")}
-        create_projects(author, base, project, other)
+        project, _, other = create_projects(author, base, project, other)
         actors["reviewer"] = sign_in(reviewer, base, "reviewer", "#company-agents")
         assert actors["author"] != actors["reviewer"]
         catalog = f"/admin/company-agents/{agent}"
@@ -411,17 +411,17 @@ def run(browser, base, project, directory):
         verify_conflict(author, reviewer, base, catalog)
         disable_path, impact = disable_draft(author, base, catalog)
         disable_url = author.url
-        scopes = [{"project_id": scope, "workspace_id": "qa"} for scope in (project, other)]
+        scopes = [{"project_id": project, "workspace_id": "qa"}, {"project_id": other, "workspace_id": "records"}]
         assert not impact["blocked"] and impact["affected_workspaces"] == scopes
         for scope, check in zip(scopes, impact["workspace_checks"], strict=True):
-            stored = read(author, base, assignment_path(scope["project_id"], agent))
+            stored = read(author, base, f"/admin/workspaces/{scope['workspace_id']}/projects/{scope['project_id']}/agents/{agent}")
             assert stored["agent"]["enabled"] and (stored["agent"]["revision"], stored["revision"]) == (1, 1)
             assert {key: check[key] for key in scope} == scope
             assert (check["before"]["reason_code"], check["after"]["reason_code"]) == ("ready", "agent_disabled")
         rows = impact_rows(author)
         expect(rows).to_have_count(2)
         for index, scope in enumerate(scopes):
-            expect(rows.nth(index)).to_contain_text(f"{scope['project_id']}/qa")
+            expect(rows.nth(index)).to_contain_text(f"{scope['project_id']}/{scope['workspace_id']}")
             expect(rows.nth(index)).to_contain_text("目前 就緒 · 停用後 Agent 已停用")
         capture(lifecycle(author), directory, "04-disable-impact")
         verify_incomplete_impact(author, base, catalog, disable_path)

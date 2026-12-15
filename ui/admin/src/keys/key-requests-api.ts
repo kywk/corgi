@@ -1,69 +1,74 @@
-import { json } from '../api';
-import type { AdminRequest, AdminScope, AdminSession, KeyEntry } from '../api';
-import { adminHref, scopeQuery } from '../routes';
-import { anyWorkbenchAction, workbenchAction } from '../workbench/workbench-auth';
+import { AdminError, json } from '../api';
+import type { AdminRequest, AdminScope, AdminSession, KeyEntry, KeyIssue } from '../api';
+import { adminHref } from '../routes';
+import { managementAction } from '../workbench/workbench-auth';
 
 export const keyRequestStatuses = {
   pending: '待審核', approved: '待領取', rejected: '已駁回', expired: '已失效', issued: '已領取',
 } as const;
 export type KeyRequestStatus = keyof typeof keyRequestStatuses;
+type KeyRequestInput = Omit<KeyIssue, 'environment'> & { replacesLineageId?: string };
 
-export interface KeyRequestInput {
-  name: string;
-  owner_actor_id: string;
-  owning_team: string;
-  description: string;
-  expires_at?: string;
-  replaces_lineage_id?: string;
-}
-
-export interface KeyRequest extends Omit<KeyRequestInput, 'expires_at' | 'replaces_lineage_id'> {
+export interface KeyRequest extends Omit<KeyRequestInput, 'expiresAt' | 'replacesLineageId'> {
   id: string;
-  workspace_id: string;
-  project_id: string;
+  workspaceId: string;
   environment: 'prod';
-  expires_at: string | null;
-  replaces_lineage_id: string | null;
+  expiresAt: string | null;
+  replacesLineageId: string | null;
   status: KeyRequestStatus;
-  requested_by: string;
-  decided_by: string | null;
-  decided_at: string | null;
+  requestedBy: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
   reason: string | null;
-  request_expires_at: string;
-  key_id: string | null;
+  requestExpiresAt: string;
+  keyId: string | null;
 }
 
 export const keyRequestsHref = (scope: AdminScope, id?: string, lineage?: string, focus?: string) =>
-  adminHref('key-requests', { id, query: { ...scopeQuery(scope), replaces_lineage_id: lineage, focus } });
+  adminHref('key-requests', { id, query: { workspace_id: scope.workspace_id, replacesLineageId: lineage, focus } });
 
-const requestsPath = (workspace: string, project: string) =>
-  `/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/key-requests`;
-const requestPath = (item: Pick<KeyRequest, 'workspace_id' | 'project_id' | 'id'>) =>
-  `${requestsPath(item.workspace_id, item.project_id)}/${encodeURIComponent(item.id)}`;
+const requestsPath = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}/key-requests`;
 
 export async function readKeyRequests(request: AdminRequest, scope: AdminScope, status: string, signal: AbortSignal) {
+  if (!scope.workspace_id) throw new AdminError(404);
   const query = new URLSearchParams();
-  if (scope.workspace_id) query.set('workspace_id', scope.workspace_id);
-  if (scope.workspace_id && scope.project_id) query.set('project_id', scope.project_id);
   if (status) query.set('status', status);
-  return (await request<{ requests: KeyRequest[] }>(`/key-requests${query.size ? `?${query}` : ''}`, { signal })).requests;
+  const rows: KeyRequest[] = [];
+  let revision: number | undefined;
+  const seen = new Set<string>();
+  do {
+    const path = requestsPath(scope.workspace_id) + (query.size ? '?' + query : '');
+    if (seen.has(path)) throw new AdminError(409);
+    seen.add(path);
+    const page = await request<{ items: KeyRequest[]; revision: number; next_cursor?: string }>(path, { signal });
+    if (revision !== undefined && revision !== page.revision) throw new AdminError(409);
+    revision = page.revision;
+    if (page.items.some(row => row.workspaceId !== scope.workspace_id)) throw new AdminError(404);
+    rows.push(...page.items.map(item => ({ ...item, revision: page.revision })));
+    if (!page.next_cursor) return rows;
+    query.set('cursor', page.next_cursor);
+  } while (!signal.aborted);
+  throw signal.reason;
 }
 
-export const submitKeyRequest = (request: AdminRequest, scope: Required<AdminScope>, body: KeyRequestInput) =>
-  request<KeyRequest>(requestsPath(scope.workspace_id, scope.project_id), json('POST', body));
+export const submitKeyRequest = (request: AdminRequest, scope: { workspace_id: string }, body: KeyRequestInput) =>
+  request<KeyRequest>(requestsPath(scope.workspace_id), json('POST', { ...body, environment: 'prod' }));
 
 export const decideKeyRequest = (request: AdminRequest, item: KeyRequest, decision: 'approve' | 'reject', reason: string) =>
-  request<KeyRequest>(`${requestPath(item)}/${decision}`, json('POST', decision === 'approve' ? { note: reason || undefined } : { reason }));
+  request<KeyRequest>(`${requestsPath(item.workspaceId)}/${encodeURIComponent(item.id)}/${decision}`,
+    json('POST', { revision: item.revision, [decision === 'approve' ? 'note' : 'reason']: reason || undefined }));
 
-export const claimKeyRequest = (request: AdminRequest, item: KeyRequest) =>
-  request<{ key: KeyEntry; token: string }>(`${requestPath(item)}/issue`, { method: 'POST' });
+export function issueRequestedKey(request: AdminRequest, item: KeyRequest) {
+  return request<{ key: KeyEntry; token: string }>(
+    `${requestsPath(item.workspaceId)}/${encodeURIComponent(item.id)}/issue`,
+    json('POST', { revision: item.revision }));
+}
 
 export function canOpenKeyRequests(session: AdminSession, scope: AdminScope = {}) {
-  return scope.workspace_id
-    ? workbenchAction(session, 'key.issue', scope) || workbenchAction(session, 'key.approve', scope)
-    : anyWorkbenchAction(session, 'key.issue', 'key.approve');
+  const scopes = scope.workspace_id ? [scope] : session.workspaces.map(w => ({ workspace_id: w.id }));
+  return scopes.some(target => canActOnKeyRequest(session, 'key.issue', target) || canActOnKeyRequest(session, 'key.approve', target));
 }
 
 export function canActOnKeyRequest(session: AdminSession, action: 'key.issue' | 'key.approve', scope: AdminScope) {
-  return workbenchAction(session, action, scope);
+  return Boolean(session.actor.id && scope.workspace_id) && managementAction(session, action, { workspace_id: scope.workspace_id });
 }

@@ -4,7 +4,7 @@ import type { AdminScope } from './api';
 const adminPages = [
   'overview', 'rudy', 'projects', 'tasks', 'workflows', 'costs',
   'company-agents', 'agent-resources', 'release-inbox',
-  'providers', 'nodes', 'key-requests', 'key-reviews',
+  'providers', 'nodes', 'api-keys', 'key-requests', 'key-reviews',
   'access', 'governance-settings', 'audit', 'event-subscriptions', 'key-leak-report', 'scope',
 ] as const;
 
@@ -63,7 +63,7 @@ export function agentTaskHistoryHref(agentId: string, scope: AdminScope = {}) {
 }
 
 const validId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const projectDetails = new Set(['', 'designer', 'keys', 'agents', 'agent-resources', 'policy', 'costs', 'tasks', 'rehearsal', 'evaluation']);
+const projectDetails = new Set(['', 'designer', 'agents', 'agent-resources', 'policy', 'costs', 'tasks', 'rehearsal', 'evaluation']);
 
 export function useRoute(): AdminRoute {
   const [hash, setHash] = useState(() => window.location.hash.slice(1));
@@ -101,7 +101,7 @@ export function parseRoute(hash: string): AdminRoute {
     ((page === 'workflows' || page === 'key-requests' || page === 'rudy') && Boolean(detail)) ||
     ((page === 'overview' || page === 'costs' || page === 'release-inbox' || page === 'nodes' || page === 'access' ||
       page === 'governance-settings' || page === 'key-reviews' || page === 'key-leak-report' || page === 'agent-resources' ||
-      page === 'scope') && Boolean(encodedId || detail));
+      page === 'api-keys' || page === 'scope') && Boolean(encodedId || detail));
 
   return {
     page: knownPage ?? 'scope',

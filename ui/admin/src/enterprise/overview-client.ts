@@ -72,6 +72,6 @@ export function itemHref(session: AdminSession, item: InboxItem, period: Overvie
       }
       break;
     case 'key':
-      if (workspace_id && project_id && allowed('key.issue')) return projectHref({ workspace_id, project_id }, 'keys');
+      if (workspace_id && allowed('key.issue')) return scopedHref('api-keys', { workspace_id, project_id });
   }
 }
