@@ -17,7 +17,7 @@ class ClassroomSubmission(unittest.TestCase):
     def setUp(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "project.key").write_text("example-key")
-            env = {"STEM_STATE_DIR": folder, "STEM_A2A_URL": "https://gateway.example.invalid/site/agents/tutor/http/"}
+            env = {"STEM_STATE_DIR": folder, "STEM_A2A_URL": "https://gateway.example.invalid/site/v1/projects/stem-demo/agents/tutor/http/"}
             with patch.dict(os.environ, env, clear=True):
                 server = runpy.run_path(str(Path(__file__).parent / "site" / "server.py"))
         self.app = object.__new__(server["Classroom"])
@@ -51,7 +51,7 @@ class ClassroomSubmission(unittest.TestCase):
         self.assertEqual((code, result["status"]), (200, "input_required"))
         path = "/" + result["lesson"]
         method, url, body, headers = self.conn.request.call_args.args
-        self.assertEqual((method, url), ("POST", "/site/agents/tutor/http/message:send"))
+        self.assertEqual((method, url), ("POST", "/site/v1/projects/stem-demo/agents/tutor/http/message:send"))
         self.assertEqual(headers, {"Authorization": "Bearer example-key", "A2A-Version": "1.0",
                                    "Content-Type": "application/a2a+json", "Accept": "application/a2a+json"})
         sent = json.loads(body)
@@ -70,7 +70,7 @@ class ClassroomSubmission(unittest.TestCase):
         self.assertNotEqual(first, followup["messageId"])
         self.assertEqual((followup["taskId"], followup["contextId"]), ("t", "c"))
         self.assertEqual(self.call(path + "/cancel", self.task, {}), (200, {"status": "working"}))
-        self.assertEqual(self.conn.request.call_args.args[:2], ("POST", "/site/agents/tutor/http/tasks/t:cancel"))
+        self.assertEqual(self.conn.request.call_args.args[:2], ("POST", "/site/v1/projects/stem-demo/agents/tutor/http/tasks/t:cancel"))
         self.task["status"]["state"] = "TASK_STATE_CANCELED"
         self.assertEqual(self.call(path, self.task), (200, {"status": "canceled"}))
 
@@ -102,9 +102,9 @@ class ClassroomSubmission(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(out, {"lesson": out["lesson"], "status": "completed", "answer": "2"})
         first, second = self.conn.request.call_args_list
-        self.assertEqual(first.args[1], "/site/agents/tutor/http/message:stream")
+        self.assertEqual(first.args[1], "/site/v1/projects/stem-demo/agents/tutor/http/message:stream")
         self.assertEqual(first.args[3]["Accept"], "text/event-stream")
-        self.assertEqual(second.args[:2], ("GET", "/site/agents/tutor/http/tasks/t"))
+        self.assertEqual(second.args[:2], ("GET", "/site/v1/projects/stem-demo/agents/tutor/http/tasks/t"))
 
 
 class OpenCodeManifest(unittest.TestCase):
@@ -114,7 +114,7 @@ class OpenCodeManifest(unittest.TestCase):
 
         return {
             "attempt_id": "attempt-example", "task_id": "task-example",
-            "workspace_id": "classroom", "project_id": "stem-demo", "agent_id": "tutor", "input": {"question": "1 + 1"},
+            "workspace_id": "classroom", "project_id": "prj_00000000-0000-4000-8000-000000000001", "agent_id": "tutor", "input": {"question": "1 + 1"},
             "agent_resources": {
                 "manifest_version": 2, "manifest_sha256": "a" * 64, "policy_snapshot_digest": "b" * 64,
                 "instruction_layers": [
@@ -139,7 +139,7 @@ class OpenCodeManifest(unittest.TestCase):
             return "synthetic answer"
 
         argv = ["host.py", "example/worker", "--manager-model", "example/planner",
-                "--workspace-id", "classroom", "--project-id", "stem-demo", "--agent-id", "tutor"]
+                "--workspace-id", "classroom", "--project-id", task["project_id"], "--agent-id", "tutor"]
         with (patch.object(sys, "argv", argv), patch.object(host, "Bridge", return_value=Mock(tool=tool)),
               patch.object(host, "infer", side_effect=infer), patch.object(host, "record")):
             host.main()

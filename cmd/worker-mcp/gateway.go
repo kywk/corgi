@@ -215,7 +215,7 @@ func (g gatewayClient) grant(ctx context.Context, lease runtime.Lease, callID, t
 
 func (g gatewayClient) consume(ctx context.Context, key string, grant runtime.ToolGrant, arguments json.RawMessage, digest string) (runtime.ToolGrant, fault) {
 	var consumed runtime.ToolGrant
-	status, body, received := postJSON(ctx, g.client, g.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
+	status, body, received := postJSON(ctx, g.client, g.baseURL+"/projects/"+url.PathEscape(grant.ProjectID)+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
 		key, struct {
 			Arguments json.RawMessage `json:"arguments"`
 			Digest    string          `json:"binding_sha256"`

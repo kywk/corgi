@@ -34,7 +34,7 @@
   "projects": [
     {
       "workspace_id": "notes",
-      "project_id": "notes-project",
+      "project_id": "prj_00000000-0000-4000-8000-000000000001",
       "result_url": "https://notes.example.invalid/results",
       "tool_urls": {"notes.read": "https://notes.example.invalid/tools/read"},
       "token_env": "NOTES_CALLBACK_TOKEN"

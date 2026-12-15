@@ -23,7 +23,9 @@ BASE_URL = os.environ["STEM_A2A_URL"].rstrip("/")
 URL = urlsplit(BASE_URL)
 MODE = os.environ.get("STEM_MODE", "immediate")
 if (URL.scheme not in ("http", "https") or not URL.hostname or URL.username is not None
-        or URL.query or URL.fragment or not URL.path or MODE not in ("wait", "immediate", "stream") or not KEY):
+        or URL.query or URL.fragment
+        or not re.search(r"/v1/projects/[a-z0-9][a-z0-9_-]{2,62}/agents/[a-z0-9][a-z0-9_-]*/http$", URL.path)
+        or MODE not in ("wait", "immediate", "stream") or not KEY):
     raise ValueError("Check STEM_A2A_URL, STEM_MODE and project.key")
 TLS = ssl.create_default_context(cafile=os.environ.get("GATEWAY_CA_FILE"))
 PORT = int(os.environ.get("PORT", "8787"))

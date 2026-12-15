@@ -4,9 +4,9 @@
 
 ## 宿主流程
 
-宿主保留 `document-handoff` 第 7 版定義。宿主 提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。Project Key 屬於 Workspace `alpha` 的 Project `qa`，父任務與兩個子任務都在此 Project 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
+宿主保留 `document-handoff` 第 7 版定義。宿主提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。Workspace `alpha` 的 API Key 已授權 Slug 為 `reports-qa` 的專案（下文以 `{project}` 代表其 ID 或 Slug），父任務與兩個子任務都在此 Project 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
 
-1. 宿主以 Bearer 傳送 Project Key 或 OAuth 存取權杖。所有操作限同一 Workspace、Project、消費端與主體，並檢查父、摘要、草稿三個 Agent ID 的權限。啟動、派工與對帳需要 invoke，查詢需要 read，補件需要 resume，取消需要 cancel。呼叫 `POST /v1/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
+1. 宿主以 Bearer 傳送 Workspace API Key 或 OAuth 存取權杖。所有操作限同一 Workspace、Project、消費端與主體，並檢查父、摘要、草稿三個 Agent ID 的權限。啟動、派工與對帳需要 invoke，查詢需要 read，補件需要 resume，取消需要 cancel。呼叫 `POST /v1/projects/{project}/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
 
    ```sh
    python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))'
@@ -26,31 +26,31 @@
    }
    ```
 
-2. 宿主呼叫 `POST /v1/workflow-runs/{run_id}/steps/1/dispatch`，以固定鍵記錄這次派工。若摘要為 `waiting_input`，向 `POST /v1/workflow-runs/{run_id}/steps/1/resume` 傳送 `{"idempotency_key":"supplement-1","input":"補充內容"}`，成功回 202 WorkflowRun。重試沿用同一鍵與內容，父任務及草稿不開放補件。
+2. 宿主呼叫 `POST /v1/projects/{project}/workflow-runs/{run_id}/steps/1/dispatch`，以固定鍵記錄這次派工。若摘要為 `waiting_input`，向 `POST /v1/projects/{project}/workflow-runs/{run_id}/steps/1/resume` 傳送 `{"idempotency_key":"supplement-1","input":"補充內容"}`，成功回 202 WorkflowRun。重試沿用同一鍵與內容，父任務及草稿不開放補件。
 
    ```json
    {"workflow_version":7,"idempotency_key":"summary-1","input":{"doc":"合成交接文件"}}
    ```
 
-3. 主管用具名管理身分與 `workflow.approve` grant 核准。宿主以 `GET /v1/workflow-runs/{run_id}` 等候 `waiting_approval`，將 `approval.version` 帶入 `POST /v1/admin/workflow-runs/{run_id}/approval`。以下版本假設摘要在第一次領件時完成。
+3. 主管用具名管理身分與 `workflow.approve` grant 核准。宿主以 `GET /v1/projects/{project}/workflow-runs/{run_id}` 等候 `waiting_approval`，將 `approval.version` 帶入 `POST /v1/admin/workflow-runs/{run_id}/approval`。以下版本假設摘要在第一次領件時完成。
 
    ```json
    {"workflow_version":7,"approval_version":1}
    ```
 
-4. 宿主使用原使用者身分呼叫 `POST /v1/workflow-runs/{run_id}/steps/2/dispatch`。Gateway 以核准摘要的 task ID 和結果參照組成草稿輸入。
+4. 宿主使用原使用者身分呼叫 `POST /v1/projects/{project}/workflow-runs/{run_id}/steps/2/dispatch`。Gateway 以核准摘要的 task ID 和結果參照組成草稿輸入。
 
    ```json
    {"workflow_version":7,"idempotency_key":"draft-1"}
    ```
 
-5. 草稿由宿主保存。若草稿已領件後發生斷線或取消，宿主依領域紀錄對帳。`POST /v1/workflow-runs/{run_id}/reports` 使用原使用者身分以及第二步實際的 task／attempt ID。確認寫入時傳 `applied`，能確認未寫入且已阻止後續寫入時傳 `not_applied`，證據不足時傳 `unknown`。回報鍵由宿主持久保存，重試沿用同一鍵。
+5. 草稿由宿主保存。若草稿已領件後發生斷線或取消，宿主依領域紀錄對帳。`POST /v1/projects/{project}/workflow-runs/{run_id}/reports` 使用原使用者身分以及第二步實際的 task／attempt ID。確認寫入時傳 `applied`，能確認未寫入且已阻止後續寫入時傳 `not_applied`，證據不足時傳 `unknown`。回報鍵由宿主持久保存，重試沿用同一鍵。
 
    ```json
    {"workflow_version":7,"event_id":"draft-verified-1","task_id":"task-fixture","attempt_id":"attempt-fixture","outcome":"applied"}
    ```
 
-宿主以 `GET /v1/workflow-runs/{run_id}` 查詢父子狀態。步驟成功或等待補件時，可從 `steps` 取得通過存取檢查的 `result_ref`。取消整個流程時，向 `POST /v1/workflow-runs/{run_id}/cancel` 傳送 `{}`，成功回 200 WorkflowRun。已領件的草稿仍須對帳。
+宿主以 `GET /v1/projects/{project}/workflow-runs/{run_id}` 查詢父子狀態。步驟成功或等待補件時，可從 `steps` 取得通過存取檢查的 `result_ref`。取消整個流程時，向 `POST /v1/projects/{project}/workflow-runs/{run_id}/cancel` 傳送 `{}`，成功回 200 WorkflowRun。已領件的草稿仍須對帳。
 
 ## 本機驗證
 

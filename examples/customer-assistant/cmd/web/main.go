@@ -15,7 +15,7 @@ func main() {
 		Directory: env("PRODUCT_STATE"), Tenant: env("PRODUCT_TENANT"),
 		SupportURL: env("SUPPORT_URL"), ReportURL: env("REPORT_URL"),
 		Passwords:  map[string]string{"alice": env("ALICE_PASSWORD"), "bob": env("BOB_PASSWORD")},
-		ServiceKey: env("PROJECT_KEY"),
+		ServiceKey: env("GATEWAY_API_KEY"),
 	}
 	if env("ALICE_TOKEN") != "" || env("BOB_TOKEN") != "" {
 		cfg.Delegated = map[string]string{"alice": env("ALICE_TOKEN"), "bob": env("BOB_TOKEN")}

@@ -49,7 +49,7 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 		defer r.Body.Close()
 		w := httptest.NewRecorder()
 		body, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(body, payload) || r.Method != http.MethodPost || r.URL.Path != "/prefix/agents/summary/http/message:send" {
+		if err != nil || !bytes.Equal(body, payload) || r.Method != http.MethodPost || r.URL.Path != "/prefix/v1/projects/reports/agents/summary/http/message:send" {
 			t.Fatal("unexpected A2A request")
 		}
 		if r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("Accept") != "application/a2a+json" || r.Header.Get("Authorization") != "Bearer example-key" {
@@ -68,7 +68,7 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 	})}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+5)*time.Second)
 	defer cancel()
-	response, err := Submit(ctx, client, "https://gateway.example.invalid/prefix/agents/summary/http/", "example-key", "monthly-example", "monthly")
+	response, err := Submit(ctx, client, "https://gateway.example.invalid/prefix/v1/projects/reports/agents/summary/http/", "example-key", "monthly-example", "monthly")
 	if err != nil {
 		t.Fatal("submit task with backoff")
 	}

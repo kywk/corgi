@@ -14,7 +14,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestLostResponseAndDelivery(t *testing.T) {
-	const base = "https://gateway.example/prefix/agents/"
+	const base = "https://gateway.example/prefix/v1/projects/reports/agents/"
 	const answer = `{"scope":"in","reply_text":"請開啟文件匣","links":[{"feature_id":"policy-documents"}],"cards":[],"handoff":"none"}`
 	result := answer
 	var first string
@@ -88,5 +88,17 @@ func TestLostResponseAndDelivery(t *testing.T) {
 	request("", "", 410)
 	if sends != 2 {
 		t.Fatal("reconnect or expiry resubmitted the job")
+	}
+}
+
+func TestProjectRequired(t *testing.T) {
+	cfg := Config{Tenant: "demo", Directory: t.TempDir(), Passwords: map[string]string{"alice": "demo"}, ServiceKey: "sample",
+		SupportURL: "https://gateway.example/agents/support/http", ReportURL: "https://gateway.example/v1/projects/reports/agents/report/http"}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("accepted unscoped target")
+	}
+	cfg.SupportURL = "https://gateway.example/v1/projects/other/agents/support/http"
+	if _, err := New(cfg); err == nil {
+		t.Fatal("accepted a different project for the second target")
 	}
 }

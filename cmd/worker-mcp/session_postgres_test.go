@@ -27,14 +27,15 @@ import (
 
 // A real worker-mcp process against a real Gateway and PostgreSQL.
 type liveGateway struct {
-	t       *testing.T
-	url     string
-	binary  string
-	results string
-	db      *sql.DB
-	admin   string
-	keyID   string
-	lineage string
+	t         *testing.T
+	url       string
+	binary    string
+	results   string
+	db        *sql.DB
+	admin     string
+	projectID string
+	keyID     string
+	lineage   string
 
 	mu     sync.Mutex
 	seen   map[string]int // "METHOD last-path-segment"
@@ -43,10 +44,10 @@ type liveGateway struct {
 
 const (
 	liveWorkspace = "qa"
-	liveProject   = "notes"
-	liveProvider  = "fixture-manager"
-	liveClaude    = "m-claude"
-	liveCodex     = "m-codex"
+
+	liveProvider = "fixture-manager"
+	liveClaude   = "m-claude"
+	liveCodex    = "m-codex"
 )
 
 func newLiveGateway(t *testing.T) *liveGateway {
@@ -64,17 +65,20 @@ func newLiveGatewayWithProviderSession(t *testing.T, seedProviderSession bool) *
 	t.Cleanup(func() { db.Close() })
 
 	g := &liveGateway{t: t, db: db, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
+	config := gateway.Config{
+		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
+	}
+	// Deployment approvals require the generated project ID before Gateway starts.
+	g.seedProject(config)
 	var hosts []gateway.AgentResourcePolicyHostApproval
 	for _, node := range []string{"mgr", "mgr-kill", "mgr-cancel", "mgr-restart", "ws-node", "poll-node", "twin-node"} {
 		hosts = append(hosts, gateway.AgentResourcePolicyHostApproval{
-			NodeID: node, WorkspaceID: liveWorkspace, ProjectID: liveProject, ModelRoute: "external",
+			NodeID: node, WorkspaceID: liveWorkspace, ProjectID: g.projectID, ModelRoute: "external",
 			RuntimeCapabilities: []string{agentresources.LayeredLoad},
 		})
 	}
-	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
-		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
-		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
-	}, gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts})
+	app, err := gateway.OpenWithAdmin(context.Background(), config, gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,16 +112,6 @@ func newLiveGatewayWithProviderSession(t *testing.T, seedProviderSession bool) *
 		t.Fatalf("build worker-mcp: %s", out)
 	}
 
-	policy := map[string]any{"capabilities": []string{"notes.summarize"},
-		"resource_pools": []string{"local"}, "model_ids": []string{liveClaude, liveCodex}, "max_concurrency": 10, "model_request_budget": 20}
-	g.api(201, "POST", "/v1/admin/workspaces", g.admin, map[string]any{"id": liveWorkspace, "name": liveWorkspace})
-	g.api(201, "POST", "/v1/admin/workspaces/"+liveWorkspace+"/projects", g.admin, map[string]any{
-		"id": liveProject, "name": liveProject, "limits": policy, "policy": policy,
-	})
-	key := g.api(201, "POST", "/v1/admin/workspaces/"+liveWorkspace+"/projects/"+liveProject+"/keys", g.admin, map[string]any{
-		"name": "fixture", "environment": "non_prod", "owner_actor_id": "fixture-owner", "owning_team": "fixture-team",
-	})["key"].(map[string]any)
-	g.keyID, g.lineage = key["id"].(string), key["lineage_id"].(string)
 	provider := "/v1/admin/providers/" + liveProvider
 	g.api(200, "PUT", provider, g.admin, map[string]any{
 		"kind": "mcp_manager", "name": liveProvider, "connection_mode": "outbound", "enabled": true, "expected_version": 0,
@@ -131,6 +125,47 @@ func newLiveGatewayWithProviderSession(t *testing.T, seedProviderSession bool) *
 	}
 	g.api(200, "PUT", "/v1/admin/workspaces/"+liveWorkspace+"/provider-grants/"+liveProvider, g.admin, map[string]bool{"enabled": true})
 	return g
+}
+
+func (g *liveGateway) seedProject(config gateway.Config) {
+	g.t.Helper()
+	app, err := gateway.OpenWithAdmin(g.t.Context(), config, gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
+		return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: "operator"}, Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}}}, nil
+	}})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer app.Close()
+	create := func(path string, body map[string]any) map[string]any {
+		g.t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(g.t.Context(), http.MethodPost, path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, req)
+		var result map[string]any
+		if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			g.t.Fatalf("POST %s: unexpected response (HTTP %d)", path, w.Code)
+		}
+		return result
+	}
+	policy := map[string]any{"capabilities": []string{"notes.summarize"},
+		"resource_pools": []string{"local"}, "model_ids": []string{liveClaude, liveCodex}, "max_concurrency": 10, "model_request_budget": 20}
+	create("/v1/admin/workspaces", map[string]any{"id": liveWorkspace, "name": liveWorkspace})
+	w := "/v1/admin/workspaces/" + liveWorkspace
+	project := create(w+"/projects", map[string]any{"slug": "notes", "name": "notes", "limits": policy, "policy": policy})
+	g.projectID = project["id"].(string)
+	key := create(w+"/api-keys", map[string]any{
+		"name": "fixture", "environment": "non_prod", "owner": "fixture-owner", "owningTeam": "fixture-team", "revision": project["revision"],
+		"grants": []map[string]any{{"projectId": g.projectID, "enabled": true, "actions": []string{"invoke", "read"}, "targets": []string{"notes"}}},
+	})["key"].(map[string]any)
+	if key["maskedKey"] == "" || key["maskedKey"] == nil || key["expiresAt"] == nil || key["revision"] == nil {
+		g.t.Fatal("missing key metadata")
+	}
+	g.keyID, g.lineage = key["id"].(string), key["lineageId"].(string)
 }
 
 func (g *liveGateway) api(want int, method, path, token string, body any) map[string]any {
@@ -177,7 +212,7 @@ func (g *liveGateway) submitTo(agent, key, model string) string {
 	}
 	pinned.ManifestSHA256 = pinned.Hash()
 	policy := agentresources.PolicySnapshot{
-		PolicyFormatVersion: agentresources.PolicyVersion, WorkspaceID: liveWorkspace, ProjectID: liveProject,
+		PolicyFormatVersion: agentresources.PolicyVersion, WorkspaceID: liveWorkspace, ProjectID: g.projectID,
 		AgentID: agent, Capability: "notes.summarize", Decisions: []agentresources.PolicyDecision{},
 		Resolution: agentresources.PolicyResolution{
 			ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
@@ -229,7 +264,7 @@ func (g *liveGateway) submitTo(agent, key, model string) string {
 	)
 	SELECT pg_notify('corgi_session', json_build_object('k', 'node', 'i', n.node_id, 'r', 'work')::text)
 	FROM task JOIN gateway_node_projects n USING (workspace_id, project_id)`,
-		id, liveWorkspace, liveProject, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw),
+		id, liveWorkspace, g.projectID, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw),
 		liveProvider, model, g.keyID, g.lineage)
 	if err != nil {
 		g.t.Fatal(err)
@@ -267,10 +302,10 @@ func (g *liveGateway) node(id string) (token string, cfg map[string]any) {
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "worker",
 		"mode": "self_managed", "model_route": "external", "capacity": 1, "pool_id": "local",
-		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject}}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": g.projectID}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "worker", "model_route": "external",
 		"capacity": 1, "capabilities": []string{"notes.summarize"},
-		"projects":     []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}},
+		"projects":     []map[string]any{{"workspace_id": liveWorkspace, "project_id": g.projectID, "result_url": g.results}},
 		"worker_pools": []map[string]any{hostPool("default", liveClaude, "", 1, "", g.t.TempDir(), 0, 0)}}
 }
 

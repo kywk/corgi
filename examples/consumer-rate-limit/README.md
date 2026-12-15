@@ -1,6 +1,6 @@
 # 宿主遇到消費端流量限制
 
-月報後端使用 Go 標準函式庫，從已核准的名片取得完整 HTTP+JSON URL，保留反向代理前綴。服務 Bearer 只放在後端。宿主驗證登入與報表權限後，替每次業務操作產生並保存唯一的 messageId，同一操作重試沿用原值。
+月報後端使用 Go 標準函式庫，從已核准的名片取得完整 HTTP+JSON URL，保留反向代理前綴和 Project ID 或 Slug。下例使用 Slug `reports`，重試不可切換到另一個專案的同名別名。服務 Bearer 只放在後端。宿主驗證登入與報表權限後，替每次業務操作產生並保存唯一的 messageId，同一操作重試沿用原值。
 
 ~~~go
 client := &http.Client{
@@ -9,7 +9,7 @@ client := &http.Client{
 }
 ctx, cancel := context.WithTimeout(ctx, time.Minute)
 defer cancel()
-resp, err := ratelimit.Submit(ctx, client, "https://gateway.example.invalid/corgi/agents/summary/http", token, messageID, "monthly")
+resp, err := ratelimit.Submit(ctx, client, "https://gateway.example.invalid/corgi/v1/projects/reports/agents/summary/http", token, messageID, "monthly")
 if err != nil {
     return err
 }

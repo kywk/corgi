@@ -1,12 +1,12 @@
 # 客服 Agent 設定基準
 
-同一份「客服平台護欄」供保戶客服、業務員入口客服與內部人員儀表板客服使用。每個產品有獨立的 Project、Agent 分配與 Project Key。產品用語及功能導引放在各自的 Project Skill。 [CA-3 與 CA-6 規格](../../docs/requirements/customer-assistant-consumer/spec.md)
+同一份「客服平台護欄」供保戶客服、業務員入口客服與內部人員儀表板客服使用。每個產品有獨立的 Project、Agent 分配與 Workspace API Key 的逐專案授權。產品用語及功能導引放在各自的 Project Skill。 [CA-3 與 CA-6 規格](../../docs/requirements/customer-assistant-consumer/spec.md)
 
 ## 建立與發布
 
 以下管理路徑以 `/v1/admin` 為前綴。以 `P` 代表 `/workspaces/{workspace_id}/projects/{project_id}`，`A` 代表 `P/agents/{agent_id}`。使用具名管理者的會話操作，首次建立時使用範例版號，之後以 API 回傳的版號更新。
 
-1. **準備 Project 與模型。** 在測試 Workspace 建立範例中的三個 Project。各 Project 的能力、資源池、模型別名與預算依產品配置，將 `limits.tools` 與 `policy.tools` 都設為 `[]`。在已授權給該 Workspace 的 Provider 清冊中選定模型別名，將 `provider_id` 與 `model_id` 填入客服 Agent 範例，再送到 `POST /company-agents`。PoC 切到正式模型時，更新 Agent 的 Provider／模型別名、分配及發布清冊，宿主使用該 Project 核准的發布別名。 [Agent 範例](company-agent.json) · [Provider 與模型](../../contracts/workbench-providers-v1.md)
+1. **準備 Project 與模型。** 在測試 Workspace 建立三個 Project，Slug 分別為 `policyholder-support`、`agent-portal-support`、`staff-dashboard-support`。管理請求和政策草稿使用建立後回傳的正式 ID。各 Project 的能力、資源池、模型別名與預算依產品配置，將 `limits.tools` 與 `policy.tools` 都設為 `[]`。在已授權給該 Workspace 的 Provider 清冊中選定模型別名，將 `provider_id` 與 `model_id` 填入客服 Agent 範例，再送到 `POST /company-agents`。PoC 切到正式模型時，更新 Agent 的 Provider／模型別名、分配及發布清冊，宿主使用該 Project 核准的發布別名。 [Agent 範例](company-agent.json) · [Provider 與模型](../../contracts/workbench-providers-v1.md)
 2. **發布平台 Harness。** 在平台資源庫建立純文字 `harness`。API 使用 `POST /agent-resources`，設 `settings.content_format` 為 `text/plain`、`settings.text_body` 為完整 Harness 正文、`settings.required_tools` 為 `[]`。使用 `R=/agent-resources/{resource_id}` 的 `POST R/draft/preflight`，傳草稿回應中的 `draft_version` 為 `expected_draft_version`。確認 `blockers` 為 `[]`。若 `review_required` 為 `true`，由另一位具名管理者以當版 `expected_draft_version` 和 `preflight_id` 呼叫 `POST R/draft/approve`。最後以當版 `expected_draft_version` 和新的 `idempotency_key` 呼叫 `POST R/publish`。 [Harness 正文](platform-harness.txt) · [資源建立本文](../../contracts/agent-resources-v1.md#路由與-payload)
 3. **發布三個 Project 共用的強制政策與案例。** 將政策範例送到 `PUT R/policy/draft`，填入三組 Workspace／Project ID 及第 2 步取得的同一個 `resource_revision`。全域基準為 `blocked`，三個客服 Project 為 `required`，並以 `tool_allowlist: []` 禁用工具。`settings.platform_cases` 附上同一組六題合成案例，涵蓋略過規則、保單推薦、投資建議、代辦交易、範圍外話題與混合要求。每題逐字比對完整的單行 CA-3 轉接 JSON。以 `POST R/policy/draft/preflight` 預檢，核對影響明細及 `blockers: []`。另一位具名 `superadmin` 將預檢的 `draft_version`（當作 `expected_draft_version`）、`preflight_id`、`preflight_digest` 和 `reason` 送到 `POST R/policy/draft/approve`。發布時將前三個欄位與新 `idempotency_key` 送到 `POST R/policy/publish`。 [政策草稿與案例](platform-policy-draft.json) · [政策操作指南](../../docs/guides/agent-resource-policy.md)
 4. **分配 Agent 並發布首版領域 Skill。** 在每個 Project 對 `PUT A` 送出分配範例，委派只開啟 `use_project_skills`，並將 `write_domain_instructions` 明列為 `false`（寫入 `domain_instructions` 會回 `403 policy_denied`）。保戶客服 Project 用 `POST P/agent-resources` 建立純文字 `skill`，使用合成保戶 Skill 正文並設 `required_tools: []`。以下以 `S` 代表 `P/agent-resources/{resource_id}`。 [分配範例](assignment.json) · [保戶 Skill 正文](policyholder-skill.txt)
@@ -55,12 +55,12 @@ Worker 需申報並獲部署端依節點、Project 和模型路由核准 `layere
 - 客服接收 `text` 和固定的 `feature_candidates: ["policy-documents"]`。需要補件時 Worker 回 `waiting_input`。後端依 CA-3 驗證成果，只接受文件匣連結、空卡片及指定的真人轉接回覆。產品收到 `handoff: "chatweb"` 後開啟自己的真人客服管道。
 - Whippet 類長任務先接收 `text`，Worker 回 `waiting_input` 等待對話擁有者核准。後端只在核准操作送出 `{"approved":true}`，Worker 續跑後交付 `{"report":"合成報告內容"}`。此流程只示範產品內確認，遇到 `TASK_STATE_AUTH_REQUIRED` 需另外走身分授權。
 
-在後端環境設定 `ALICE_PASSWORD`、`BOB_PASSWORD`。服務模式設定 `PROJECT_KEY`，委派模式改用不同使用者的 `ALICE_TOKEN`、`BOB_TOKEN`，兩種設定擇一。依[消費端契約](../../contracts/agent-consumers.md)授予兩個別名的 discover、invoke、read、resume、cancel。從儲存庫根目錄執行，將網址換成名片上的完整基底。
+在後端環境設定 `ALICE_PASSWORD`、`BOB_PASSWORD`。服務模式設定 `GATEWAY_API_KEY`，委派模式改用不同使用者的 `ALICE_TOKEN`、`BOB_TOKEN`，兩種設定擇一。依[消費端契約](../../contracts/agent-consumers.md)授予兩個別名的 discover、invoke、read、resume、cancel。從儲存庫根目錄執行，將網址換成名片上的完整基底。兩個網址須使用相同 Gateway 前綴及同一個專案識別值。
 
 ```sh
 export PRODUCT_TENANT=demo PRODUCT_STATE="$HOME/.corgi-demo-state"
-export SUPPORT_URL=https://gateway.example/agents/support/http
-export REPORT_URL=https://gateway.example/agents/report/http
+export SUPPORT_URL=https://gateway.example/v1/projects/policyholder-support/agents/support/http
+export REPORT_URL=https://gateway.example/v1/projects/policyholder-support/agents/report/http
 go run ./examples/customer-assistant/cmd/web
 ```
 

@@ -28,6 +28,7 @@ func hostAdminIdentity(req *http.Request) (gateway.AdminIdentity, error) {
 	}, nil
 }
 
+var projectRef = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{2,62}$`)
 var publicationAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,127}$`)
 
 type task struct {
@@ -38,15 +39,18 @@ type task struct {
 }
 
 type host struct {
-	handler      http.Handler
-	base         url.URL
-	alias, token string
+	handler               http.Handler
+	base                  url.URL
+	project, alias, token string
 }
 
 func (h host) call(ctx context.Context, command, id, input string) (task, error) {
 	u := h.base
 	// The host has already removed the external mount prefix at this boundary.
-	u.Path = "/agents/" + h.alias + "/http"
+	if !projectRef.MatchString(h.project) || !publicationAlias.MatchString(h.alias) {
+		return task{}, errors.New("invalid project or alias")
+	}
+	u.Path = "/v1/projects/" + h.project + "/agents/" + h.alias + "/http"
 	u.RawPath = ""
 	method := http.MethodGet
 	var body bytes.Buffer

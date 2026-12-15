@@ -6,7 +6,7 @@
     "project_overrides": [
       {
         "workspace_id": "sample-support",
-        "project_id": "policyholder-support",
+        "project_id": "prj_00000000-0000-4000-8000-000000000001",
         "rule": {
           "state": "required",
           "resource_revision": 1,
@@ -17,7 +17,7 @@
       },
       {
         "workspace_id": "sample-support",
-        "project_id": "agent-portal-support",
+        "project_id": "prj_00000000-0000-4000-8000-000000000002",
         "rule": {
           "state": "required",
           "resource_revision": 1,
@@ -28,7 +28,7 @@
       },
       {
         "workspace_id": "sample-support",
-        "project_id": "staff-dashboard-support",
+        "project_id": "prj_00000000-0000-4000-8000-000000000003",
         "rule": {
           "state": "required",
           "resource_revision": 1,

@@ -52,7 +52,7 @@ func TestPublishedTask(t *testing.T) {
 			t.Error("missing consumer credentials or protocol headers")
 		}
 		switch r.Method + " " + r.URL.Path {
-		case "POST /agents/notes/http/message:send":
+		case "POST /v1/projects/reports/agents/notes/http/message:send":
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatal(err)
@@ -62,13 +62,13 @@ func TestPublishedTask(t *testing.T) {
 				t.Errorf("unexpected message %s", data)
 			}
 			fmt.Fprintf(w, `{"task":%s}`, wire)
-		case "GET /agents/notes/http/tasks/task-1":
+		case "GET /v1/projects/reports/agents/notes/http/tasks/task-1":
 			fmt.Fprint(w, wire)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 	})
-	h := host{handler: handler, base: base, alias: "notes", token: "sample"}
+	h := host{handler: handler, base: base, project: "reports", alias: "notes", token: "sample"}
 	sent, err := h.call(t.Context(), "run", "msg-1", "hello")
 	if err != nil || sent.ID != "task-1" {
 		t.Fatalf("send: %+v %v", sent, err)
@@ -76,5 +76,19 @@ func TestPublishedTask(t *testing.T) {
 	got, err := h.call(t.Context(), "status", sent.ID, "")
 	if err != nil || got.Status.State != "TASK_STATE_COMPLETED" {
 		t.Fatalf("status: %+v %v", got, err)
+	}
+}
+
+func TestSameAliasAcrossProjects(t *testing.T) {
+	for _, project := range []string{"reports", "prj_019b4a2e-7c12-7000-8000-123456789abc"} {
+		h := host{project: project, alias: "notes", base: url.URL{Scheme: "https", Host: "gateway.example"}, handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/projects/"+project+"/agents/notes/http/tasks/task-1" {
+				t.Fatal(r.URL.Path)
+			}
+			w.WriteHeader(http.StatusForbidden)
+		})}
+		if _, err := h.call(t.Context(), "status", "task-1", ""); err == nil || err.Error() != "A2A HTTP 403" {
+			t.Fatal(err)
+		}
 	}
 }

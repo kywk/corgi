@@ -46,16 +46,17 @@ func run(ctx context.Context, command, id, input string) error {
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" {
 		return errors.New("GATEWAY_PUBLIC_BASE_URL must be an HTTPS URL")
 	}
-	alias, token := os.Getenv("GATEWAY_AGENT_ALIAS"), os.Getenv("GATEWAY_PROJECT_KEY")
-	if !publicationAlias.MatchString(alias) || token == "" {
-		return errors.New("configure GATEWAY_AGENT_ALIAS and GATEWAY_PROJECT_KEY")
+	project := os.Getenv("GATEWAY_PROJECT")
+	alias, token := os.Getenv("GATEWAY_AGENT_ALIAS"), os.Getenv("GATEWAY_API_KEY")
+	if !projectRef.MatchString(project) || !publicationAlias.MatchString(alias) || token == "" {
+		return errors.New("configure GATEWAY_PROJECT, GATEWAY_AGENT_ALIAS and GATEWAY_API_KEY")
 	}
 	app, err := gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: hostAdminIdentity})
 	if err != nil {
 		return err
 	}
 	defer app.Close()
-	h := host{handler: app.Handler(), base: *base, alias: alias, token: token}
+	h := host{handler: app.Handler(), base: *base, project: project, alias: alias, token: token}
 	result, err := h.call(ctx, command, id, input)
 	if err != nil {
 		return err
