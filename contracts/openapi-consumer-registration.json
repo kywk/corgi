@@ -513,7 +513,7 @@
           {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}},
           {"name": "bindingId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/BindingId"}}
         ],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Action"}}}}
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BindingAction"}}}}
       }
     },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/resources/{resourceId}/actions": {
@@ -1515,6 +1515,62 @@
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/Decision"}, "minItems": 1}
         },
         "required": ["operationId", "items"]
+      },
+      "BindingAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "enable",
+              "disable",
+              "retire",
+              "revoke",
+              "set_default",
+              "clear_default"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceId": {
+            "type": "string",
+            "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedRevision",
+          "action",
+          "reason"
+        ],
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "enable"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "evidenceId"
+          ]
+        }
       },
       "Action": {
         "type": "object",

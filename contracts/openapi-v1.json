@@ -24203,7 +24203,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegistrationAction"
+                "$ref": "#/components/schemas/RegistrationBindingAction"
               }
             }
           }
@@ -52599,6 +52599,62 @@
           "status",
           "impact"
         ]
+      },
+      "RegistrationBindingAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "enable",
+              "disable",
+              "retire",
+              "revoke",
+              "set_default",
+              "clear_default"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceId": {
+            "type": "string",
+            "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedRevision",
+          "action",
+          "reason"
+        ],
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "enable"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "evidenceId"
+          ]
+        }
       },
       "RegistrationAction": {
         "type": "object",

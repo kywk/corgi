@@ -95,7 +95,7 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 {"name":"invoice-reader","bindingId":"bind_reader","bindingRevision":7,"messageId":"invoice-42","input":{"invoice":"42"}}
 ```
 
-新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
+新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。以配給 actions 的 `set_default` 明確指定預設版，改派前用 `clear_default` 清除原預設。啟用本身不改派。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
 
 ### 探索與成果
 

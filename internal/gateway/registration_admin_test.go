@@ -392,4 +392,15 @@ func TestCR31ConcurrentVersions(t *testing.T) {
 	if err := f.g.db.QueryRow("SELECT count(*) FROM gateway_binding_revisions WHERE binding_id=$1 AND status='enabled'", first).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
+	change := func(action, op string, rev, status int) {
+		f.call("reviewer", crAdmin+"/bindings/"+first+"/actions", crObject{"operationId": op, "expectedRevision": rev, "action": action, "reason": "route standard calls"}, status)
+	}
+	change("set_default", "first", 1, 200)
+	change("set_default", "first", 1, 200)
+	change("set_default", "conflict", 2, 409)
+	change("clear_default", "clear", 1, 200)
+	change("set_default", "next", 2, 200)
+	if err := f.g.db.QueryRow("SELECT revision FROM gateway_binding_revisions WHERE binding_id=$1 AND is_default", first).Scan(&count); err != nil || count != 2 {
+		t.Fatal(count, err)
+	}
 }

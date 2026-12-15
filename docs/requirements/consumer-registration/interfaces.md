@@ -65,7 +65,7 @@ Workspace admin 或 superadmin 須有有效範圍與對應動作。Workspace man
 | POST A/registrations/{registrationId}/test | registration.test | 指定候選版、政策版及項目版，隔離試跑回 202 trialId。未授權工具 403 |
 | GET A/registrations/{registrationId}/trials/{trialId} | registration.test | 試跑狀態、通過時的 evidenceId 與期限，跨單 404 |
 | POST A/registrations/{registrationId}/decisions | registration.decide | 按項目版本、動作、理由、證據判定，200 逐項結果。自審 403、證據失效 409 |
-| POST A/bindings/{bindingId}/actions | binding.manage | 指定版啟停、退役或撤銷，回狀態與影響。非法轉移 409 |
+| POST A/bindings/{bindingId}/actions | binding.manage | 指定版啟停、退役或撤銷，回狀態與影響。set_default、clear_default 僅限已啟用配給，改指定前須先清除原預設。非法轉移 409 |
 | POST A/resources/{resourceId}/actions | resource.manage | 指定資源版與動作，反查配給及任務，越界 404、非法轉移 409 |
 | POST A/access-clients/{accessClient}/export | binding.export | 逐組固定配給，預設 consumer。development 另驗每項 resource.export，缺權 403。回匯出 Manifest 並稽核 |
 | GET A/access-clients/{accessClient}/instances | instance.read | 有效個體、版本、最近時間與在線數，依本 Project 裁切，越界 404 |

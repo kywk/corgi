@@ -71,6 +71,12 @@ func (q *reviewRequest) action() (crObject, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !resource && (action == "set_default" || action == "clear_default") {
+		if state != "enabled" {
+			return nil, errReviewConflict
+		}
+		return q.defaultBinding(pin, action)
+	}
 	allowed := map[string][]string{"enable": {"approved", "disabled"}, "disable": {"enabled"}, "retire": {"enabled", "disabled"}, "revoke": {"enabled", "disabled", "retired"}}
 	if !slices.Contains(allowed[action], state) {
 		return nil, errReviewConflict

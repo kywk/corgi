@@ -35,7 +35,7 @@ func (g *Gateway) registrationAdminRoutes() {
 		{reg + "/test", "registration.test", "Trial", (*reviewRequest).trial},
 		{reg + "/trials/{trialId}", "registration.test", "", (*reviewRequest).trialStatus},
 		{reg + "/decisions", "registration.decide", "Decisions", (*reviewRequest).decisions},
-		{"/bindings/{bindingId}/actions", "binding.manage", "Action", (*reviewRequest).action},
+		{"/bindings/{bindingId}/actions", "binding.manage", "BindingAction", (*reviewRequest).action},
 		{"/resources/{resourceId}/actions", "resource.manage", "Action", (*reviewRequest).action},
 		{"/access-clients/{accessClient}/export", "binding.export", "Export", (*reviewRequest).export},
 	} {

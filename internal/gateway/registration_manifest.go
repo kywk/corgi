@@ -236,7 +236,7 @@ var registrationSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema,
 		return nil, err
 	}
 	out := map[string]*jsonschema.Schema{}
-	for _, name := range []string{"Handshake", "Register", "Retirement", "Binding", "Preview", "Trial", "Decisions", "Action", "Export", "ExportResult", "State", "Queue", "Review", "Candidates", "Effect", "Evidence", "Registration"} {
+	for _, name := range []string{"Handshake", "Register", "Retirement", "Binding", "Preview", "Trial", "Decisions", "BindingAction", "Action", "Export", "ExportResult", "State", "Queue", "Review", "Candidates", "Effect", "Evidence", "Registration"} {
 		s, err := compileOffline(crObject{"$defs": defs, "$ref": "#/$defs/" + name})
 		if err != nil {
 			return nil, err
