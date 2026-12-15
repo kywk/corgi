@@ -80,9 +80,6 @@ func (op *operation) runBinding(kind, run, action string, t runTarget) (runBindi
 		return pin, err
 	}
 	if !a.allows(action, alias) {
-		if run != "" {
-			return pin, errNotFound
-		}
 		return pin, errForbidden
 	}
 	if len(pin.members) == 0 {
