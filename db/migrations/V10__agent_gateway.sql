@@ -802,7 +802,6 @@ CREATE TABLE gateway_binding_evidence (
     result gateway_registration_object NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz CHECK (expires_at > created_at),
-    UNIQUE (workspace_id, project_id, id),
     PRIMARY KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, id),
     FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, candidate_hash)
         REFERENCES gateway_binding_revisions(workspace_id, project_id, access_client_id, binding_id, revision, candidate_hash)
@@ -949,3 +948,45 @@ CREATE TRIGGER gateway_binding_resource_set BEFORE INSERT ON gateway_binding_res
     FOR EACH ROW EXECUTE FUNCTION gateway_check_binding_composition();
 CREATE TRIGGER gateway_binding_member_set BEFORE INSERT ON gateway_binding_members
     FOR EACH ROW EXECUTE FUNCTION gateway_check_binding_composition();
+
+-- Approval precedes a binding. A single isolated trial may cover several
+-- items, each pinned to its own composition and optimistic review version.
+CREATE TABLE gateway_registration_trials (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    registration_id text NOT NULL,
+    id text NOT NULL,
+    evidence_id text,
+    actor_id text NOT NULL,
+    snapshots gateway_registration_object NOT NULL,
+    case_versions gateway_registration_object NOT NULL,
+    result gateway_registration_object NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (workspace_id,project_id,access_client_id,registration_id,id),
+    UNIQUE (workspace_id,project_id,evidence_id),
+    FOREIGN KEY (workspace_id,project_id,access_client_id,registration_id) REFERENCES gateway_registrations
+);
+CREATE TRIGGER gateway_freeze_registration_trials BEFORE UPDATE OR DELETE
+    ON gateway_registration_trials FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TABLE gateway_registration_operations (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    actor_id text NOT NULL,
+    action text NOT NULL,
+    operation_id text NOT NULL,
+    request_hash gateway_registration_hash NOT NULL,
+    response gateway_registration_object NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (workspace_id,project_id,actor_id,action,operation_id),
+    FOREIGN KEY (workspace_id,project_id) REFERENCES gateway_projects
+);
+CREATE TRIGGER gateway_freeze_registration_operations BEFORE UPDATE OR DELETE
+    ON gateway_registration_operations FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE UNIQUE INDEX gateway_registration_derivative ON gateway_registration_decisions
+    (workspace_id,project_id,(outcome->>'managedResourceId')) WHERE action='derive';
+CREATE INDEX gateway_registration_managed_pin ON gateway_registration_resource_revisions
+    (managed_resource_id,managed_revision) WHERE managed_resource_id IS NOT NULL;

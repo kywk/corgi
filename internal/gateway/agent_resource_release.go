@@ -462,6 +462,9 @@ func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedA
 		d.ChangeReasonCode, nullableReleaseJSON(review), nullableReleaseJSON(evidenceJSON)); err != nil {
 		return reply{}, err
 	}
+	if err := op.publishReviewDerivative(r, d, revision); err != nil {
+		return reply{}, err
+	}
 	if d.Settings.Package != nil {
 		if err := op.publishAgentResourceAttachments(r.ResourceID, revision); err != nil {
 			return reply{}, err

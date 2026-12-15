@@ -47,6 +47,9 @@ func revokeAgentResourceVersion(op *operation, projectID string) (reply, error) 
 			VALUES ($1,$2,$3)`, resource.ResourceID, revision, record); err != nil {
 			return reply{}, err
 		}
+		if _, err := op.exec("UPDATE gateway_registration_resource_revisions SET status='revoked' WHERE managed_resource_id=$1 AND managed_revision=$2", resource.ResourceID, revision); err != nil {
+			return reply{}, err
+		}
 		// Run the normal task stop/lease recovery transaction immediately: a
 		// committed revocation can never race with a subsequent claim.
 		if err := op.expire(); err != nil {
