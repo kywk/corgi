@@ -91,6 +91,10 @@ func (f fixture) resumeSeed(id, answer string) {
 
 func (f fixture) invoke(token string, m invocationMessage, want *apiError) string {
 	f.t.Helper()
+	// Single-send node fixtures need one approval. Continuations resolve the original task pin.
+	if want == nil && m.Action == "send" && m.Binding == (reviewPin{}) && m.Name == "" {
+		m = f.approveResourceMessage(token, m)
+	}
 	var id string
 	err := f.app.evaluationTx(f.t.Context(), func(op *operation) error {
 		a, err := fixtureConsumer(op, token)

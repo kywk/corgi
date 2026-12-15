@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func linearFixture(t *testing.T) linearSave {
@@ -114,18 +116,23 @@ func TestPostgresLinearWorkflow(t *testing.T) {
 	const worker = "linear-worker"
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, worker)
 	f.config.LeaseTTL = time.Minute
-	admin := releaseTestAdmin(map[string][]RoleAssignment{"editor": {{Role: workbenchSuperadmin}}, "manager": {{Role: workbenchSuperadmin}}})
+	admin := releaseTestAdmin(map[string][]RoleAssignment{"editor": superadmin, "manager": superadmin, policyTestAuthor: superadmin, policyTestReviewer: superadmin})
 	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
 	admin.EvaluationScopes = []Scope{scope}
 	f, app := startConsumerLineageFixture(f, admin, nil)
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
 	snapshot.Pricing = AgentPricing{Kind: "fixed", Currency: "TWD", AmountMinor: 10}
-	app.workbenchDispatch = consumerFixturePublication{scope: {snapshot}}
+
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, fixtureQA, fixtureOther)
-	f.seedGovernanceAgent(app.db, "alpha")
-	key := f.key("alpha", fixtureQA).Token
+	seedConsumerModel(t, app.db, scope.WorkspaceID, ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID})
+	f.addConsumerAgent(snapshot)
+	seedConsumerAgent(t, app.db, scope, testAgent)
+	publishResourceTestAgents(t, f, scope, 0, testAgent)
+	owner := f.key("alpha", fixtureQA)
+	approvedBinding(t, app, testdb.BindingTarget{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, LineageID: owner.Key.LineageID, Alias: testAgent})
+	key := owner.Token
 	other := f.key("alpha", fixtureOther).Token
 	token := f.node(worker, "managed", "alpha")
 	project := releaseProjectPath(scope)

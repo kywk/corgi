@@ -74,7 +74,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		t.Fatalf("required and Project resources did not resolve separately: %+v", layers)
 	}
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agentID)
-	in := resourceTaskInput("managed-policy-task", agentID)
+	in := f.approveResourceMessage(consumer, resourceTaskInput("managed-policy-task", agentID))
 	taskID := f.invoke(consumer, in, nil)
 	readSnapshot := func() CompanyAgentSnapshot {
 		t.Helper()

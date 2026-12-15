@@ -60,6 +60,7 @@ func TestPostgresPush(t *testing.T) {
 	f, g, a, _ := invocationFixture(t)
 	db := g.db
 	key := invocationKey(t, f, a)
+	approveInvocation(t, g, key, a, "direct")
 	ctx := t.Context()
 	consumer := resolvePA12(t, g, key.Token, a.ProjectID, "/", nil)
 	task, err := pa22Service(g, key, a).Send(ctx, protocol.Message{Alias: "direct", MessageID: "push", Input: []byte(`{"text":"hi"}`)})

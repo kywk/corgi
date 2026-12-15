@@ -94,11 +94,18 @@ func remoteFixture(t *testing.T) (*Gateway, func(string), func(time.Duration)) {
  INSERT INTO gateway_publication_members VALUES ('w','`+projectA+`','pub',1,'r1',1,'remote',1,NULL,1),('w','`+projectA+`','pub',1,'r2',2,'remote',1,NULL,1);
  UPDATE gateway_publications SET enabled=true,current_revision=1;
 `)
+	var pin testdb.BindingPin
 	enqueue := func(id string) {
 		t.Helper()
+		if pin.ID == "" {
+			pin = testdb.ApproveBinding(t, db, testdb.BindingTarget{WorkspaceID: "w", ProjectID: projectA, ConsumerID: "c", Alias: "work"})
+		}
 		releaseExec(t, db, ` INSERT INTO gateway_tasks(workspace_id,project_id,user_id,capability,tools,model_requests,input,background,policy_version,status,created_at,updated_at,
  id,consumer_id,principal_id,publication_id,publication_revision,a2a_context_id,agent_id,agent_snapshot)
  VALUES ('w','`+projectA+`','u','work','{}',0,'original','',1,'queued',now(),now(),$1,'c','u','pub',1,'ctx','r1','{"agent_id":"r1"}')`, id)
+		releaseExec(t, db, `INSERT INTO gateway_task_binding_pins
+ (workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,authorization_snapshot)
+ VALUES ('w','`+projectA+`','ac_service','c','u','pub',1,$1,$2,$3,'a2a','{}')`, id, pin.ID, pin.Revision)
 		releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','`+projectA+`','c','u','pub',$1,$1,1,'send','hash')`, id)
 	}
 	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)

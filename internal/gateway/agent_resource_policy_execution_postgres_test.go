@@ -89,8 +89,9 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		}
 		return unpack[struct{ Assignment corgiruntime.Assignment }](t, out).Assignment
 	}
-	id := f.invoke(consumer, resourceTaskInput("verified-task", testAgent), nil)
-	other := f.invoke(otherConsumer, resourceTaskInput("other-project", "other-"+testAgent), nil)
+	msg := f.approveResourceMessage(consumer, resourceTaskInput("verified-task", testAgent))
+	id := f.invoke(consumer, msg, nil)
+	other := f.invoke(otherConsumer, f.approveResourceMessage(otherConsumer, resourceTaskInput("other-project", "other-"+testAgent)), nil)
 	claim(204, "unapproved-runner", unapproved, id, "unapproved-denied")
 	a := claim(200, approvedNode, approved, id, "protected-accepted")
 	if !a.OutputRequired || a.PolicyResources == nil || !a.PolicyResources.VerifyText() || a.PolicyResources.ResultMode != agentresources.GatewayVerified ||
@@ -164,14 +165,22 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		t.Fatalf("diagnostics lost the resource policy digests or evidence: %+v", trace)
 	}
 
-	running := f.invoke(consumer, resourceTaskInput("running-during-disable", testAgent), nil)
+	msg.MessageID = "running-during-disable"
+	running := f.invoke(consumer, msg, nil)
 	b := claim(200, approvedNode, approved, running, "cancel-me")
-	queued := f.invoke(consumer, resourceTaskInput("queued-during-disable", testAgent), nil)
+	msg.MessageID = "queued-during-disable"
+	queued := f.invoke(consumer, msg, nil)
 	// Grant both projects to the original lineage. A valid token for B must
 	// still be unable to deliver A's verified result.
+	grants := []keyGrant{
+		invocationGrant(Scope{WorkspaceID: "qa", ProjectID: project}),
+		invocationGrant(Scope{WorkspaceID: "qa", ProjectID: fixtureProjectB}),
+	}
+	f.want(200, "PUT", "/admin/workspaces/qa/access-clients/"+issued.Key.AccessClient, f.workspaceAdmin("qa"), "", map[string]any{
+		"revision": f.workspaceRevision("qa"), "name": issued.Key.Name, "enabled": true, "grants": grants,
+	})
 	f.want(200, "PATCH", fixtureKeyPath(issued.Key), f.workspaceAdmin("qa"), "", map[string]any{
-		"revision": f.workspaceRevision("qa"),
-		"grants":   []keyGrant{invocationGrant(Scope{WorkspaceID: "qa", ProjectID: project}), invocationGrant(Scope{WorkspaceID: "qa", ProjectID: fixtureProjectB})},
+		"revision": f.workspaceRevision("qa"), "grants": grants,
 	})
 	readResult(consumer, fixtureProjectB, artifact.ErrDenied)
 	readResult(consumer, project, nil)

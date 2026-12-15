@@ -101,7 +101,7 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	}
 
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agentID)
-	submitted := resourceTaskInput("resource-snapshot-one", a.ID)
+	submitted := f.approveResourceMessage(consumer, resourceTaskInput("resource-snapshot-one", a.ID))
 	id := f.invoke(consumer, submitted, nil)
 	settings := agentResourceTestSettings("Summarize in four fields.")
 	settings.RequiredTools = []string{}

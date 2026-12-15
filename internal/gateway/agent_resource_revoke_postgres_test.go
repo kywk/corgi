@@ -33,10 +33,10 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	}
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"agent_resources": selection})
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agent)
+	body := f.approveResourceMessage(consumer, resourceTaskInput("archive-still-bound", agent))
 	archive := map[string]string{"change_reason_code": "retired", "idempotency_key": "archive-revoke-fixture"}
 	f.want(200, "POST", path+"/archive", testAdmin, "", archive)
 	// Archiving blocks new bindings but the current binding remains usable.
-	body := resourceTaskInput("archive-still-bound", agent)
 	first := f.invoke(consumer, body, nil)
 	body.MessageID = "archive-queued"
 	second := f.invoke(consumer, body, nil)
