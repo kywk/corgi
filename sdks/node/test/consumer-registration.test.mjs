@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { Corgi, ManifestError } from '@whippet/corgi-sdk';
+import { serialize as canonical, sha256 as sha, digest } from '../dist/esm/manifest/json.js';
+import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -8,33 +10,10 @@ const read = file => readFileSync(new URL(file, root), 'utf8');
 const load = file => JSON.parse(read(file));
 const cases = load('cases.json');
 const checks = load('checks.json');
-const sha = text => createHash('sha256').update(text).digest('hex');
-const utf8 = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
-const sets = new Set(['agents', 'resources', 'requiredSkills', 'optionalSkills', 'requiredTools', 'requiredCapabilities', 'skills', 'members']);
-
-function canonical(value, key = '', schema = false) {
-  schema ||= key === 'inputSchema' || key === 'outputSchema' || key === 'parameters';
-  if (value === null && !schema) throw new RangeError('null');
-  if (typeof value === 'number' &&
-      (Math.abs(value) > Number.MAX_SAFE_INTEGER || Number(value.toFixed(6)) !== value)) {
-    throw new RangeError('number');
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(v => canonical(v, '', schema));
-    if (!schema && sets.has(key)) items.sort(utf8);
-    return '[' + items.join(',') + ']';
-  }
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).sort(utf8).map(k =>
-      JSON.stringify(k) + ':' + canonical(value[k], k, schema)).join(',') + '}';
-  }
-  return JSON.stringify(value);
-}
-
 function verify(input, expected, id) {
   const actual = canonical(input);
   assert.equal(actual, expected.canonical, id);
-  assert.equal('sha256:' + sha(actual), expected.hash, id);
+  assert.equal(digest(input), expected.hash, id);
 }
 
 test('CR01 text, resource and binding', () => {
@@ -51,14 +30,20 @@ test('CR01 text, resource and binding', () => {
 
 test('CR01 manifest projection and local content', () => {
   for (const file of ['first.json', 'export.json', 'development.json']) {
-    const m = load(file);
-    const agents = m.agents.map(a => ({required: true, ...a}));
-    const resources = (m.skills ?? []).map(({name, content}) => ({
-      name: m.namespace + '.' + name, kind: 'skill', contentHash: 'sha256:' + sha(canonical({content}))
-    }));
-    if (file === 'export.json') assert.equal(resources.length, 0);
-    verify({manifestVersion: m.manifestVersion, project: m.project, agents, resources}, cases.manifests[file], file);
+    const expected = cases.manifests[file];
+    for (const input of [fileURLToPath(new URL(file, root)), load(file)]) {
+      const m = Corgi.validate(input);
+      assert.equal(m.canonical, expected.canonical);
+      assert.equal(m.manifestHash, expected.hash);
+      if (file === 'export.json')
+        assert.equal(m.agents[0].requirementHash, cases.vectors.find(v => v.id === 'requirement').hash);
+    }
   }
+  assert.equal(Corgi.validate(fileURLToPath(new URL('first.yaml', root))).canonical,
+    cases.manifests['first.json'].canonical);
+  const local = { ...load('export.json'), namespace: 'erp', skills: [{name:'check',file:'skills/check.md'}] };
+  assert.equal(Corgi.validate({manifest: local, resourceRoot: fileURLToPath(root)}).manifestHash,
+    cases.manifests['development.json'].hash);
   assert.deepEqual(load('development.json'), {...load('export.json'), namespace: 'erp',
     skills: [{name: 'check', content: read('skills/check.md')}]});
 });
@@ -87,15 +72,22 @@ test('CR01 source selection and export scope', () => {
 });
 
 function valid(field, value) {
-  switch (field) {
-    case 'version': return /^\^?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(value);
-    case 'revision': return Number.isSafeInteger(value) && value > 0;
-    case 'contentHash': return /^sha256:[a-f0-9]{64}$/.test(value);
-    case 'file': return /^skills\/[a-z-]+\.md$/.test(value);
-    case 'content': case 'number': case 'outputSchema':
-      try { canonical({[field]: value}); return true; }
-      catch (e) { if (e instanceof RangeError) return false; throw e; }
-    default: return false;
+  const doc = {manifestVersion:'1.0', project:'demo', namespace:'erp'};
+  const agent = {name:'demo'};
+  doc.agents = [agent];
+  if (field === 'revision' || field === 'version')
+    agent.requiredSkills = [{name:'erp.check', [field]:value}];
+  else if (field === 'number') agent.inputSchema = {default:value};
+  else if (field === 'content' || field === 'file') doc.skills = [{name:'check',[field]:value}];
+  else if (field !== 'contentHash') agent[field] = value;
+  try {
+    if (field === 'contentHash')
+      Corgi.validate(load('development.json')).register([{kind:'skill',name:'erp.check',contentHash:value}]);
+    else Corgi.validate({manifest:doc, resourceRoot:fileURLToPath(root)});
+    return true;
+  } catch (e) {
+    if (e instanceof ManifestError) return false;
+    throw e;
   }
 }
 
@@ -112,7 +104,9 @@ test('CR01 competing labels use behavior hashes', () => {
   for (const item of c.submissions) {
     const input = cases.vectors.find(v => v.id === item.vector).input;
     if (!labels.has(item.version)) labels.set(item.version, new Set());
-    labels.get(item.version).add(sha(canonical(input)));
+    const manifest = Corgi.validate({manifestVersion:'1.0', project:'demo', namespace:'erp',
+      skills:[{name:'check', version:item.version, ...input}]});
+    labels.get(item.version).add(manifest.resources[0].contentHash);
   }
   assert.equal(new Set([...labels.values()].flatMap(set => [...set])).size, c.uniqueRevisions);
   assert.deepEqual([...labels.keys()].filter(k => labels.get(k).size > 1).sort(), c.ambiguousVersions);

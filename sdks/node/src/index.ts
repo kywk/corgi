@@ -52,3 +52,5 @@ export {
   type DownloadedArtifact,
 } from "./types.js";
 export * from "./client.js";
+export type { Manifest, ManifestDocument, ManifestInput, ResourceIndex } from "./manifest/index.js";
+export { ManifestError } from "./manifest/json.js";

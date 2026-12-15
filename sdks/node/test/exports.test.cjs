@@ -32,3 +32,10 @@ describe("CJS dual-package exports", () => {
     assert.equal(admin.sessionCookie, undefined);
   });
 });
+
+it("validates a manifest from the CJS entry without connecting", () => {
+  const m = sdk.Corgi.validate({ manifestVersion: "1.0", project: "demo" });
+  assert.equal(m.normalization, "cr-json-1");
+  assert.equal(JSON.parse(m.handshake()).ref, "demo");
+  assert.throws(() => m.register([]), sdk.ManifestError);
+});

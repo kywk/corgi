@@ -1,8 +1,38 @@
 # Corgi Node.js SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已提供離線 Manifest 驗證。連線仍使用現行握手，尚未切換到固定配給版本與 10 秒心跳。
 
-適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm install --no-package-lock` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
+適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm ci` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
+
+## 離線驗證 Manifest 1.0
+
+`Corgi.validate(input: ManifestInput): Manifest` 同步讀取本機檔案或 `ManifestDocument`，不需 Key、端點或連線。執行 `npm run build` 後可跑 [範例](examples/validate.mjs) 和共用向量。
+
+```sh
+node examples/validate.mjs ../../integration/testdata/consumer-registration/first.yaml
+node examples/validate.mjs
+node --test test/consumer-registration.test.mjs test/manifest.test.mjs test/exports.test.cjs
+```
+
+```js
+import { Corgi } from "@whippet/corgi-sdk";
+
+const local = Corgi.validate({
+  manifest: {
+    manifestVersion: "1.0", project: "accounting", namespace: "erp",
+    skills: [{ name: "check", file: "check.md" }],
+    agents: [{ name: "review", requiredSkills: ["erp.check"] }],
+  },
+  resourceRoot: "./skills",
+});
+const projectRequest = local.handshake(); // 單一 ProjectRequest 的 JSON 字串
+const registration = local.register(local.resources); // 假設握手回覆全部缺件
+```
+
+- 可直接傳入路徑、`{ path, resourceRoot }` 或不含 file 的物件。JSON 檔使用 `.json`，其餘以 YAML 1.2 單文件解析。檔案模式的 file 相對於 Manifest 目錄，預設限制在該目錄內。程式化 file 必須指定 resourceRoot。只讓可信任的使用者寫入資源目錄。
+- [Manifest 規則](../../docs/requirements/consumer-registration/manifest.md)限制 100 個 Agent、200 個 Skill、50 個 Harness，單篇正文 32 KiB，原檔、展開後與正規化完整內容各 2 MiB。Agent 預設 required。版本條件及外部參照保留給 Gateway 解析與驗權。只放文字需求，勿夾帶程式、機密或私人端點，離線檢查無法辨識所有自由文字中的敏感資料。
+- 回傳 cr-json-1 的 canonical、manifestHash、agents 各項 requirementHash 和 resources 各項 contentHash。handshake 預設 manifest，亦可選 hybrid。register 只接受符合索引的 missing 陣列，只為缺件附上正文與行為。兩者只產生 JSON，請勿記錄補送內容。若數字可能超過 JS 有效精度，請直接提供檔案並保留回傳字串，避免自行 JSON.parse 後再序列化。
+- 失敗同步拋出 `ManifestError`，繼承 `CorgiApiError`，category 為 ConfigurationError，retryable 為 false。檢查 code 和 message，修正設定後重新驗證。
 
 ## 連線與送件
 

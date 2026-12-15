@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,4 +42,13 @@ if (checkOnly) {
     resolve(rootDir, "dist/cjs/package.json"),
     JSON.stringify({ type: "commonjs" }, null, 2) + "\n",
   );
+}
+
+// Ship the frozen contract in both packages without a runtime repository dependency.
+if (!checkOnly) {
+  const schema = JSON.parse(readFileSync(resolve(rootDir, "../../contracts/consumer-manifest.schema.json"), "utf8"));
+  for (const format of ["esm", "cjs"]) {
+    writeFileSync(resolve(rootDir, "dist", format, "manifest/schema.cjs"),
+      "module.exports = " + JSON.stringify(schema) + ";\n");
+  }
 }
