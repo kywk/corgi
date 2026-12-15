@@ -14,17 +14,35 @@ type keyCostAlert struct {
 }
 
 func (g *Gateway) keyCostAlertRoutes() {
-	const alert = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}"
+	const alert = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/api-keys/{lineage}/cost-alerts/{currency}"
 	g.route("PUT "+alert, workbenchBudgetWrite, "key.cost_alert.put", putKeyCostAlert)
 	g.route("DELETE "+alert, workbenchBudgetWrite, "key.cost_alert.delete", deleteKeyCostAlert)
 }
 
 func (op *operation) costAlertKey() (ProjectKey, error) {
-	_, key, err := op.manageKey(workbenchBudgetWrite)
+	if !op.namedReleaseActor() {
+		return ProjectKey{}, errForbidden
+	}
+	p, err := op.pathProject(workbenchBudgetWrite)
 	if err != nil {
 		return ProjectKey{}, err
 	}
-	op.event.ResourceID = key.ID
+	key, err := op.lineage(p.WorkspaceID, op.request.PathValue("lineage"))
+	if err != nil {
+		return ProjectKey{}, err
+	}
+	if p.Status == "archived" || key.RevokedAt != nil {
+		return ProjectKey{}, errState
+	}
+	var enabled bool
+	if err := op.row("SELECT enabled FROM gateway_consumers WHERE workspace_id=$1 AND project_id=$2 AND lineage_id=$3", p.WorkspaceID, p.ID, key.LineageID).Scan(&enabled); err != nil {
+		return ProjectKey{}, missing(err)
+	}
+	if !enabled {
+		return ProjectKey{}, errNotFound
+	}
+	key.ProjectID = p.ID
+	op.event.ResourceID = key.LineageID
 	return key, nil
 }
 

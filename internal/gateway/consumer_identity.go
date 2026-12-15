@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/identity"
@@ -49,34 +50,65 @@ func (p principal) allows(action, alias string) bool {
 		consumerAlias.MatchString(alias) && (slices.Contains(p.consumerTargets, "*") || slices.Contains(p.consumerTargets, alias))
 }
 
-// resolveConsumer uses only the bearer credential. No request-supplied identity
-// or scope participates in the lookup. Call once per operation, within its tx.
+var errProjectInaccessible = &apiError{404, "project_inaccessible", "Project inaccessible"}
+
 func (op *operation) resolveConsumer(token string) (principal, error) {
+	if op.request == nil || op.request.URL == nil {
+		return principal{}, errUnauthenticated
+	}
 	var p principal
 	var claims identity.Principal
+	project := op.request.PathValue("project")
+	path := op.request.URL.Path
 	if validProjectKeyV2(token) {
 		var suspended bool
-		err := op.row(`SELECT matched.id,matched.lineage_id,c.workspace_id,c.project_id,
-    matched.suspended_at IS NOT NULL,`+effectiveKeyRateLimit+`,c.actions,c.targets
-    FROM gateway_keys matched JOIN gateway_consumers c ON
-    (matched.workspace_id,matched.project_id,matched.consumer_id)=(c.workspace_id,c.project_id,c.id)
-    WHERE matched.token_hash=$1 AND matched.lineage_id=c.id AND c.enabled
-    AND matched.revoked_at IS NULL AND matched.expires_at>$2
-    AND (matched.revoke_after IS NULL OR matched.revoke_after>$2)
-    FOR UPDATE OF matched FOR SHARE OF c`, tokenHash(token), op.now).
-			Scan(&p.keyID, &p.keyLineageID, &p.WorkspaceID, &p.ProjectID, &suspended, &p.keyRateLimitRPS,
-				pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
+		err := op.row(`SELECT k.id,k.lineage_id,k.workspace_id,l.suspended_at IS NOT NULL,
+ CASE WHEN l.rate_limit_rps>0 THEN LEAST(l.rate_limit_rps,
+ (SELECT min(NULLIF(p.rps_limit,0)) FROM gateway_consumers c
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+ WHERE c.workspace_id=l.workspace_id AND c.lineage_id=l.lineage_id AND c.enabled)) ELSE 0 END
+ FROM gateway_keys k JOIN gateway_key_lineages l USING(workspace_id,lineage_id)
+ JOIN gateway_workspaces w ON w.id=k.workspace_id
+ WHERE k.token_hash=$1 AND (l.environment='prod')=$3 AND w.status='active'
+ AND l.revoked_at IS NULL AND k.revoked_at IS NULL AND k.expires_at>$2
+ AND (k.revoke_after IS NULL OR k.revoke_after>$2)
+ FOR SHARE OF w,l FOR UPDATE OF k`, tokenHash(token), op.now, strings.HasPrefix(token, projectLivePrefix)).
+			Scan(&p.keyID, &p.keyLineageID, &p.WorkspaceID, &suspended, &p.keyRateLimitRPS)
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
 		if suspended {
 			return principal{}, errCredentialSuspended
 		}
-		p.consumerID, p.credentialID = p.keyLineageID, p.keyID
-		if _, err := op.exec(`UPDATE gateway_keys SET last_used_at=$2 WHERE id=$1`, p.keyID, op.now); err != nil {
+		p.credentialID = p.keyID
+		p.Actor = Actor{Kind: "consumer", ID: p.keyLineageID, Role: "consumer"}
+		if project == "" && path != "/v1/handshake" && path != "/v1/projects" {
+			return principal{}, errProjectInaccessible
+		}
+		if _, err = op.exec(`UPDATE gateway_keys SET last_used_at=GREATEST(last_used_at,$2) WHERE id=$1`, p.keyID, op.now); err != nil {
+			return principal{}, err
+		}
+		if project == "" {
+			return p, nil
+		}
+		err = op.row(`SELECT c.id,c.project_id,c.actions,c.targets
+ FROM gateway_consumers c JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+ WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND (p.id=$3 OR p.slug=$3)
+ AND c.enabled AND p.status<>'archived' FOR SHARE`, p.WorkspaceID, p.keyLineageID, project).Scan(&p.consumerID, &p.ProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
+		if err == sql.ErrNoRows {
+			return principal{}, errProjectInaccessible
+		}
+		if err != nil {
 			return principal{}, err
 		}
 	} else {
+		prefix := "/v1/projects/" + project
+		// The protocol adapter pins the canonical project ID, then strips
+		// the project prefix for A2A or retains the original slug for MCP.
+		internal := op.ctx.Value(protocolInternal{}) != nil && (strings.HasPrefix(path, "/agents/") || strings.HasPrefix(path, "/v1/projects/") && strings.HasSuffix(path, "/mcp"))
+		if project == "" || !(internal || path == "/artifacts/download" || path == prefix+"/mcp" || strings.HasPrefix(path, prefix+"/agents/")) {
+			return principal{}, errUnauthenticated
+		}
 		oauth := op.gateway.oauth
 		if oauth == nil {
 			return principal{}, errUnauthenticated
@@ -89,8 +121,11 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 		err = op.row(`SELECT c.id,c.workspace_id,c.project_id,c.actions,c.targets
     FROM gateway_oauth_clients o JOIN gateway_consumers c ON
     (o.workspace_id,o.project_id,o.consumer_id)=(c.workspace_id,c.project_id,c.id)
-    WHERE o.issuer=$1 AND o.client_id=$2 AND o.enabled AND c.enabled FOR SHARE`,
-			claims.Issuer, claims.ClientID).Scan(&p.consumerID, &p.WorkspaceID, &p.ProjectID,
+    JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+ JOIN gateway_workspaces w ON w.id=p.workspace_id
+ WHERE o.issuer=$1 AND o.client_id=$2 AND o.enabled AND c.enabled AND c.lineage_id IS NULL
+ AND (p.id=$3 OR p.slug=$3) AND p.status<>'archived' AND w.status='active' FOR SHARE`,
+			claims.Issuer, claims.ClientID, project).Scan(&p.consumerID, &p.WorkspaceID, &p.ProjectID,
 			pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err != nil {
 			return principal{}, authFailure(err)

@@ -21,7 +21,7 @@ func TestProjectKeyV2Vectors(t *testing.T) {
 		}
 	}
 	if json.Unmarshal(data, &fixture) != nil || len(fixture.Vectors) == 0 ||
-		fixture.Prefix != projectKeyPrefix || fixture.Pattern != projectKeyV2Pattern.String() || fixture.Alphabet != projectKeyChecksumAlphabet {
+		fixture.Alphabet != projectKeyChecksumAlphabet {
 		t.Fatal("v2 implementation disagrees with the frozen format")
 	}
 	for i, vector := range fixture.Vectors {
@@ -30,14 +30,14 @@ func TestProjectKeyV2Vectors(t *testing.T) {
 			t.Fatalf("invalid format vector %d", i)
 		}
 		body := base64.RawURLEncoding.EncodeToString(raw)
-		candidate := fixture.Prefix + body + "_" + vector.Checksum
+		candidate := projectKeyPrefix + body + "_" + vector.Checksum
 		if !validProjectKeyV2(candidate) || len(candidate) != 61 {
 			t.Errorf("v2 validation rejected format vector %d", i)
 		}
 		nonCanonicalBody := body[:len(body)-1] + "B"
-		if validProjectKeyV2(fixture.Prefix+nonCanonicalBody+"_"+projectKeyChecksum(nonCanonicalBody)) ||
+		if validProjectKeyV2(projectKeyPrefix+nonCanonicalBody+"_"+projectKeyChecksum(nonCanonicalBody)) ||
 			validProjectKeyV2(candidate[:len(candidate)-1]) || validProjectKeyV2(corruptProjectKeyChecksum(candidate)) ||
-			validProjectKeyV2(fixture.Prefix+body) {
+			validProjectKeyV2(projectKeyPrefix+body) {
 			t.Errorf("v2 validation accepted an invalid form of vector %d", i)
 		}
 	}

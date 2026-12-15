@@ -25,10 +25,13 @@ type actorOffboarding struct {
 
 func (g *Gateway) keyHandoverRoutes() {
 	g.route("POST /v1/admin/actors/{actor_id}/offboard", workbenchAssign, "auth.offboard", offboardActor)
-	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/claim", workbenchKeyIssue, "key.claim", claimProjectKey)
+	g.route("POST "+workspaceKey+"/claim", workbenchKeyIssue, "key.claim", claimProjectKey)
 }
 
 func offboardActor(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
 	if err := op.authorizeScope(workbenchAssign, "", ""); err != nil {
 		return reply{}, err
 	}
@@ -57,7 +60,7 @@ func offboardActor(op *operation) (reply, error) {
 	var known bool
 	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_actors WHERE id=$1)
 		OR EXISTS (SELECT 1 FROM gateway_bootstrap_credentials WHERE actor_id=$1)
-		OR EXISTS (SELECT 1 FROM gateway_keys WHERE owner_actor_id=$1)`, actorID).Scan(&known); err != nil {
+		OR EXISTS (SELECT 1 FROM gateway_key_lineages WHERE owner_actor_id=$1)`, actorID).Scan(&known); err != nil {
 		return reply{}, err
 	}
 	if !known {
@@ -117,9 +120,7 @@ func (op *operation) markKeyHandovers(actorID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	rows, err := op.rows(`UPDATE gateway_keys SET handover_state='pending',handover_due_at=$2
-		WHERE owner_actor_id=$1 AND handover_state='none' AND revoked_at IS NULL
-		AND expires_at>$3 RETURNING `+keyFields, actorID, due, op.now)
+	rows, err := op.rows(keySelect+` AND l.owner_actor_id=$1 AND l.handover_state='none' AND l.revoked_at IS NULL AND k.expires_at>$2 ORDER BY l.workspace_id,l.lineage_id`, actorID, op.now)
 	if err != nil {
 		return 0, err
 	}
@@ -128,6 +129,12 @@ func (op *operation) markKeyHandovers(actorID string) (int, error) {
 		return 0, err
 	}
 	for _, key := range keys {
+		if err := op.bumpKeyRevision(key.WorkspaceID); err != nil {
+			return 0, err
+		}
+		if _, err := op.exec("UPDATE gateway_key_lineages SET handover_state='pending',handover_due_at=$3 WHERE workspace_id=$1 AND lineage_id=$2", key.WorkspaceID, key.LineageID, due); err != nil {
+			return 0, err
+		}
 		if err := op.emit(key.governanceEvent("key.handover_pending", map[string]string{
 			"previous_owner_actor_id": actorID,
 			"due_at":                  due.Format(time.RFC3339Nano),
@@ -139,34 +146,31 @@ func (op *operation) markKeyHandovers(actorID string) (int, error) {
 }
 
 func claimProjectKey(op *operation) (reply, error) {
-	_, key, err := op.manageKey(workbenchKeyIssue)
+	var body struct {
+		Revision   *int64          `json:"revision"`
+		OwningTeam json.RawMessage `json:"owningTeam"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	key, err := op.manageKey(workbenchKeyIssue, body.Revision)
 	if err != nil {
 		return reply{}, err
 	}
-	var body struct {
-		OwningTeam json.RawMessage `json:"owning_team"`
-	}
-	if err := decode(op.request, &body, true); err != nil {
-		return reply{}, err
+	if key.HandoverState == "none" || key.OwnerActorID == op.actor.Actor.ID || key.RevokedAt != nil || !key.ExpiresAt.After(op.now) {
+		return reply{}, errState
 	}
 	metadata, err := (keyMetadataInput{OwningTeam: body.OwningTeam}).metadata()
 	if err != nil {
 		return reply{}, err
 	}
-	updated, err := op.scanKey(op.row(`UPDATE gateway_keys SET owner_actor_id=$4,owning_team=COALESCE(NULLIF($5,''),owning_team),
-		handover_state='none',handover_due_at=NULL,handover_suspended_at=NULL
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND handover_state IN ('pending','suspended_pending')
-		AND revoked_at IS NULL AND expires_at>$6 RETURNING `+keyFields,
-		key.WorkspaceID, key.ProjectID, key.ID, op.actor.Actor.ID, metadata.OwningTeam, op.now))
-	if err == errNotFound {
-		return reply{}, errKeySuspensionState
-	}
+	_, err = op.exec(`UPDATE gateway_key_lineages SET owner_actor_id=$3,owning_team=COALESCE(NULLIF($4,''),owning_team),handover_state='none',handover_due_at=NULL,handover_suspended_at=NULL WHERE workspace_id=$1 AND lineage_id=$2`, key.WorkspaceID, key.LineageID, op.actor.Actor.ID, metadata.OwningTeam)
 	if err != nil {
 		return reply{}, err
 	}
-	op.event.CredentialID, op.event.TargetActorID = key.ID, op.actor.Actor.ID
+	op.event.TargetActorID = op.actor.Actor.ID
 	op.event.ReasonCode = "handover_claimed"
-	return respond(http.StatusOK, updated), nil
+	return op.keyResult(key)
 }
 
 func (g *Gateway) startKeyHandoverSweep(ctx context.Context) {
@@ -192,9 +196,9 @@ func (g *Gateway) sweepKeyHandovers(ctx context.Context) error {
 	// An empty handover queue needs no scheduling lock.
 	var pending bool
 	err := g.db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM gateway_keys WHERE revoked_at IS NULL AND handover_state='pending'
+		SELECT 1 FROM gateway_key_lineages WHERE revoked_at IS NULL AND handover_state='pending'
 	) OR EXISTS (
-		SELECT 1 FROM gateway_keys WHERE revoked_at IS NULL AND handover_state='suspended_pending'
+		SELECT 1 FROM gateway_key_lineages WHERE revoked_at IS NULL AND handover_state='suspended_pending'
 	)`).Scan(&pending)
 	if err != nil || !pending {
 		return err
@@ -219,10 +223,10 @@ func (op *operation) advanceKeyHandovers() error {
 	// A cutoff earlier than year 1 cannot match a handover. Bound the
 	// subtraction so very large configured day counts do not overflow.
 	cutoff := op.now.AddDate(0, 0, -min(settings.HandoverRevokeDays, op.now.Year()*366))
-	rows, err := op.rows(`SELECT `+keyFields+` FROM gateway_keys WHERE revoked_at IS NULL AND (
+	rows, err := op.rows(keySelect+` AND l.revoked_at IS NULL AND (
 		(handover_state='pending' AND handover_due_at<=$1 AND expires_at>$1) OR
 		(handover_state='suspended_pending' AND handover_suspended_at<=$2)
-	) ORDER BY id`, op.now, cutoff)
+	) ORDER BY l.workspace_id,l.lineage_id`, op.now, cutoff)
 	if err != nil {
 		return err
 	}
@@ -230,7 +234,7 @@ func (op *operation) advanceKeyHandovers() error {
 	if err != nil {
 		return err
 	}
-	var revoked bool
+
 	for _, key := range keys {
 		if key.HandoverState == keyHandoverPending {
 			if err := op.suspendOverdueHandover(key); err != nil {
@@ -243,33 +247,36 @@ func (op *operation) advanceKeyHandovers() error {
 			return err
 		}
 		if changed {
-			if _, err := op.exec(`UPDATE gateway_keys SET handover_state='none',handover_due_at=NULL,
-				handover_suspended_at=NULL WHERE id=$1`, key.ID); err != nil {
+			if _, err := op.exec(`UPDATE gateway_key_lineages SET handover_state='none',handover_due_at=NULL,
+				handover_suspended_at=NULL WHERE lineage_id=$1 AND workspace_id=$2`, key.LineageID, key.WorkspaceID); err != nil {
 				return err
 			}
 			if err := op.auditHandoverKey(key, "key.revoke", keyHandoverAbandoned); err != nil {
 				return err
 			}
-			revoked = true
+
 		}
 	}
-	if revoked {
-		return op.expire()
-	}
+
 	return nil
 }
 
 func (op *operation) suspendOverdueHandover(key ProjectKey) error {
 	if key.suspendedAt == nil {
-		_, changed, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyHandoverOverdue, "")
+		_, changed, err := op.suspendProjectKey(key.WorkspaceID, key.LineageID, key.ID, keyHandoverOverdue, "")
 		if err != nil || !changed {
+			return err
+		}
+	}
+	if key.suspendedAt != nil {
+		if err := op.bumpKeyRevision(key.WorkspaceID); err != nil {
 			return err
 		}
 	}
 	// Keep any existing suspension and start the full handover grace period
 	// when the sweep records the overdue state.
-	if _, err := op.exec(`UPDATE gateway_keys SET handover_state='suspended_pending',handover_suspended_at=$2
-		WHERE id=$1`, key.ID, op.now); err != nil {
+	if _, err := op.exec(`UPDATE gateway_key_lineages SET handover_state='suspended_pending',handover_suspended_at=$3
+		WHERE lineage_id=$1 AND workspace_id=$2`, key.LineageID, key.WorkspaceID, op.now); err != nil {
 		return err
 	}
 	return op.auditHandoverKey(key, workbenchKeySuspend, keyHandoverOverdue)
@@ -277,6 +284,6 @@ func (op *operation) suspendOverdueHandover(key ProjectKey) error {
 
 func (op *operation) auditHandoverKey(key ProjectKey, action, reason string) error {
 	return op.audit(AuditEvent{At: op.now, Action: action, Outcome: "ok", ReasonCode: reason,
-		WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID, CredentialID: key.ID,
+		WorkspaceID: key.WorkspaceID, CredentialID: key.ID,
 		Actor: &Actor{Kind: "system", ID: "gateway"}})
 }

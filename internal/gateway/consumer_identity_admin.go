@@ -25,7 +25,7 @@ const consumerSelect = `SELECT c.id,c.enabled AND COALESCE(o.enabled,true),c.act
  COALESCE(o.issuer,''),COALESCE(o.client_id,'')
  FROM gateway_consumers c LEFT JOIN gateway_oauth_clients o ON
  (c.workspace_id,c.project_id,c.id)=(o.workspace_id,o.project_id,o.consumer_id)
- WHERE c.workspace_id=$1 AND c.project_id=$2`
+ WHERE c.lineage_id IS NULL AND c.workspace_id=$1 AND c.project_id=$2`
 
 func scanConsumer(row scanner) (consumerView, error) {
 	var c consumerView
@@ -75,6 +75,9 @@ func (g *consumerGrant) validate() error {
 }
 
 func putConsumer(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
 	p, err := op.pathProject(workbenchKeyIssue)
 	if err != nil {
 		return reply{}, err
@@ -135,6 +138,6 @@ func putConsumer(op *operation) (reply, error) {
 		}
 	}
 	_, err = op.exec(`UPDATE gateway_consumers SET enabled=$4,actions=$5,targets=$6
- WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, p.WorkspaceID, p.ID, id, grant.Enabled, pq.Array(grant.Actions), pq.Array(grant.Targets))
+ WHERE lineage_id IS NULL AND workspace_id=$1 AND project_id=$2 AND id=$3`, p.WorkspaceID, p.ID, id, grant.Enabled, pq.Array(grant.Actions), pq.Array(grant.Targets))
 	return respond(200, consumerView{id, grant}), err
 }

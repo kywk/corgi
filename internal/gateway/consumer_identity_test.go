@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -8,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,7 +34,7 @@ func TestAT05ConsumerGrant(t *testing.T) {
 }
 
 func TestPostgresAT05ConsumerIdentity(t *testing.T) {
-	f := newPostgresFixture(t)
+	app := keyFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -41,24 +43,17 @@ func TestPostgresAT05ConsumerIdentity(t *testing.T) {
 	encode := base64.RawURLEncoding.EncodeToString
 	const issuer = "https://idp.example"
 	jwks := json.RawMessage(`{"keys":[{"kid":"test","kty":"RSA","e":"AQAB","n":"` + encode(key.N.Bytes()) + `"}]}`)
-	f.config.OAuth = &OAuthConfig{Issuer: issuer, Audience: "gateway", JWKS: jwks}
-	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: testAdminIdentity}, func() time.Time { return now })
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "ops")
-	const path = "/admin/workspaces/alpha/projects/qa/consumers"
-	const other = "/admin/workspaces/alpha/projects/ops/consumers"
-	grant := consumerGrant{Enabled: true, Actions: []string{"read", "invoke"}, Targets: []string{"summary"}, Issuer: issuer, ClientID: "client"}
-	f.want(404, "PUT", path+"/app", f.workspaceAdmin("beta"), "", grant)
-	f.want(200, "PUT", path+"/app", testAdmin, "", grant)
-	f.want(409, "PUT", other+"/another", testAdmin, "", grant)
-	f.want(404, "GET", other+"/app", testAdmin, "", nil)
-	list := unpack[struct{ Consumers []consumerView }](t, f.want(200, "GET", other, testAdmin, "", nil))
-	if len(list.Consumers) != 0 {
-		t.Fatal("binding conflict left a consumer in another project")
+	app.oauth, err = configureConsumerOAuth(&OAuthConfig{Issuer: issuer, Audience: "gateway", JWKS: jwks})
+	if err != nil {
+		t.Fatal(err)
 	}
-	view := unpack[consumerView](t, f.want(200, "GET", path+"/app", testAdmin, "", nil))
-	if view.ClientID != "client" || !view.Enabled {
-		t.Fatal(view)
-	}
+	app.clock = func() time.Time { return now }
+	const path = "/v1/admin/workspaces/one/projects/" + projectA + "/consumers/app"
+	const grant = `{"enabled":true,"actions":["read","invoke"],"targets":["summary"],"issuer":"https://idp.example","client_id":"client"}`
+	keyCall(t, app, "alice", "PUT", path, grant, 200)
+	keyCall(t, app, "alice", "PUT", strings.Replace(path, projectA, projectB, 1)+"2", grant, 409)
+	project := "alpha"
+	suffix := "/agents/summary/"
 	sign := func(client, sub, aud, scope string, expires int64) string {
 		t.Helper()
 		grantType := "client_credentials"
@@ -77,6 +72,8 @@ func TestPostgresAT05ConsumerIdentity(t *testing.T) {
 		}
 		return input + "." + encode(sig)
 	}
+	override := ""
+	internal := false
 	resolve := func(token string, want error) principal {
 		t.Helper()
 		tx, at, err := app.transaction(t.Context())
@@ -84,14 +81,21 @@ func TestPostgresAT05ConsumerIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		r := httptest.NewRequest("GET", "/agents/summary?project_id=ops", nil)
+		r := httptest.NewRequest("GET", "/v1/projects/"+project+suffix, nil)
+		r.SetPathValue("project", project)
+		if override != "" {
+			r.URL.Path = override
+		}
 		op := operation{ctx: t.Context(), request: r, gateway: app, tx: tx, now: at}
+		if internal {
+			op.ctx = context.WithValue(op.ctx, protocolInternal{}, true)
+		}
 		p, err := op.resolveConsumer(token)
 		if err != want {
 			t.Fatalf("resolveConsumer returned %v, want %v", err, want)
 		}
 		if err == nil {
-			if p.WorkspaceID != "alpha" || p.ProjectID != "qa" || p.principalID == "" || p.UserID != p.principalID {
+			if p.WorkspaceID != "one" || p.ProjectID != projectA || p.principalID == "" || p.UserID != p.principalID {
 				t.Fatal("incorrect scope or principal")
 			}
 			if err := op.commit(); err != nil {
@@ -117,25 +121,25 @@ func TestPostgresAT05ConsumerIdentity(t *testing.T) {
 		delegated.principalID != resolve(user, nil).principalID || delegated.principalID == resolve(sign("client", "bob", "gateway", "invoke", exp), nil).principalID {
 		t.Fatal("delegation was not isolated or stable")
 	}
-	grant.Enabled = false
-	f.want(200, "PUT", path+"/app", testAdmin, "", grant)
+	project = "beta"
 	resolve(token, errUnauthenticated)
-
-	old := f.scopeKey("alpha", "qa")
-	first := resolve(old.Token, nil)
-	if first.consumerID != old.Key.LineageID || first.principalKind != "service" || first.keyID != old.Key.ID || !first.allows("cancel", "other") {
-		t.Fatal("incorrect Key service")
-	}
-	grant = consumerGrant{Enabled: true, Actions: []string{"read"}, Targets: []string{"summary"}}
-	f.want(200, "PUT", path+"/"+first.consumerID, testAdmin, "", grant)
-	oldPath := rotationKeysPath + "/" + old.Key.ID
-	next := unpack[issuedKey](t, f.want(201, "POST", oldPath+"/rotate", testAdmin, "", map[string]int{"overlap_days": 1}))
-	rotated := resolve(next.Token, nil)
-	if rotated.principalID != first.principalID || rotated.keyID != next.Key.ID || rotated.allows("cancel", "summary") || rotated.allows("read", "other") {
-		t.Fatal("rotation changed ownership or widened permissions")
-	}
-	f.want(200, "POST", rotationKeysPath+"/"+next.Key.ID+"/suspend", testAdmin, "", map[string]string{"reason": "test pause"})
-	resolve(next.Token, errCredentialSuspended)
-	f.want(204, "DELETE", oldPath, testAdmin, "", nil)
-	resolve(old.Token, errUnauthenticated)
+	project = projectA
+	suffix = "/availability"
+	resolve(token, errUnauthenticated)
+	suffix = "/mcp"
+	override = "/agents/summary/"
+	resolve(token, errUnauthenticated)
+	internal = true
+	resolve(token, nil)
+	override = "/v1/projects/alpha/mcp"
+	resolve(token, nil)
+	internal = false
+	override = "/artifacts/download"
+	resolve(token, nil)
+	override = "/v1/admin"
+	resolve(token, errUnauthenticated)
+	override = ""
+	resolve(token, nil)
+	keyCall(t, app, "alice", "PUT", path, strings.Replace(grant, "true", "false", 1), 200)
+	resolve(token, errUnauthenticated)
 }

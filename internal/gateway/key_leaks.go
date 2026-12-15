@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-var keyLeakSourceCredential = regexp.MustCompile(`(?:` + projectKeyPrefix + `|gw_node_)[A-Za-z0-9_-]{43,}`)
+var keyLeakSourceCredential = regexp.MustCompile(`(?:` + projectKeyPrefix + `|` + projectLivePrefix + `|gw_node_)[A-Za-z0-9_-]{43,}`)
 
 type keyLeakResult struct {
 	Matched   bool   `json:"matched"`
-	KeyID     string `json:"key_id,omitempty"`
-	ProjectID string `json:"project_id,omitempty"`
+	KeyID     string `json:"keyId,omitempty"`
+	LineageID string `json:"lineageId,omitempty"`
 }
 
 func (g *Gateway) keyLeakRoutes() {
@@ -22,6 +22,9 @@ func (g *Gateway) keyLeakRoutes() {
 }
 
 func reportKeyLeak(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
 	var body struct {
 		Token  string `json:"token"`
 		Source string `json:"source"`
@@ -49,7 +52,7 @@ func reportKeyLeak(op *operation) (reply, error) {
 
 	var key ProjectKey
 	if validProjectKeyV2(body.Token) {
-		key, err = scanKey(op.row(`SELECT `+keyFields+` FROM gateway_keys WHERE token_hash=$1 FOR UPDATE`, hash))
+		err = missing(op.row(`SELECT id,workspace_id,lineage_id,revoked_at FROM gateway_keys WHERE token_hash=$1`, hash).Scan(&key.ID, &key.WorkspaceID, &key.LineageID, &key.RevokedAt))
 		if err != nil && !errors.Is(err, errNotFound) {
 			return reply{}, err
 		}
@@ -62,21 +65,27 @@ func reportKeyLeak(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if key.RevokedAt == nil {
-		if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$3 WHERE workspace_id=$1 AND project_id=$2 AND id=$4`,
-			key.WorkspaceID, key.ProjectID, op.now, key.ID); err != nil {
+		if _, err := op.revokeProjectKey(key, "leaked"); err != nil {
 			return reply{}, err
 		}
 		if err := op.emit(key.governanceEvent("key.leaked", map[string]string{"source": source})); err != nil {
 			return reply{}, err
 		}
-		if err := op.expire(); err != nil {
-			return reply{}, err
-		}
 	}
-	op.event.WorkspaceID, op.event.ProjectID, op.event.CredentialID, op.event.ReasonCode = key.WorkspaceID, key.ProjectID, key.ID, "leaked"
-	return respond(http.StatusOK, keyLeakResult{Matched: true, KeyID: key.ID, ProjectID: key.ProjectID}), nil
+	op.event.WorkspaceID, op.event.ResourceID, op.event.CredentialID, op.event.ReasonCode = key.WorkspaceID, key.LineageID, key.ID, "leaked"
+	return respond(http.StatusOK, keyLeakResult{Matched: true, KeyID: key.ID, LineageID: key.LineageID}), nil
 }
 
 func (op *operation) authorizeKeyLeak(key ProjectKey) error {
-	return op.authorize(PermissionKeyLeakReport, Scope{WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID})
+	if err := op.authorize(PermissionKeyLeakReport, Scope{WorkspaceID: key.WorkspaceID}); err != nil {
+		return err
+	}
+	head, err := op.lineage(key.WorkspaceID, key.LineageID)
+	if err != nil {
+		return err
+	}
+	if !op.coversGrants(PermissionKeyLeakReport, key.WorkspaceID, head.Grants) {
+		return errNotFound
+	}
+	return nil
 }
