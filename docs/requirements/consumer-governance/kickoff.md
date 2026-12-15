@@ -6,7 +6,7 @@
 
 1. 以 `develop` 為基準，工作樹放在 `~/workspace/worktrees/corgi/<分支>`。整合分支為 `feature/consumer-governance`，ticket 分支為 `feature/consumer-governance-tNN`，例如 `feature/consumer-governance-t02`（git 不允許整合分支與 `feature/consumer-governance/tNN` 並存）。
 2. 確認 ticket 的 **Blocked by** 都已合併到整合分支，狀態為 `done`。
-3. 若需變更 schema，依[Flyway 規範](../../../db/README.md)核對最高版本並協調下一號。
+3. 若需變更 schema，依[Flyway 規範](../../../db/README.md)直接更新初始結構，並從空庫驗證。
 4. 根目錄有 `.codegraph/` 就用 CodeGraph 查程式，否則用 `rg`。
 5. 準備隔離的 PostgreSQL，設定 `GATEWAY_TEST_DATABASE_URL`。不得連到任何共用或正式資料庫。
 

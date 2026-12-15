@@ -1,8 +1,10 @@
 # Corgi 開發導覽
 
-使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台，唯一範圍模型是 Workspace ⊃ Project。專案在開發階段：不保留向下相容、舊資料保存或轉移，資料庫可清空重建；只服務舊行為的程式、測試與文件直接刪除。
+使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台，唯一範圍模型是 Workspace ⊃ Project。整個專案仍在開發、測試與規格釐清階段。API、三語 SDK 與資料庫結構皆可直接調整，不保留向下相容層，不保存或轉移舊資料。只服務舊行為的程式、測試與文件直接刪除。
 
-## 範例維護
+## SDK、範例與整合測試維護
+
+任何修改（含錯誤修正）只要涉及 API 或改變消費端可觀察到的行為，即使 OpenAPI 定義未變，也要檢查 Go、Java、Node.js 三套 SDK 的影響範圍。在同一變更中同步更新受影響的 SDK 實作、測試、README、使用範例與[消費端串接指南](docs/guides/consumer-integration.md)，並說明呼叫方式、預設值或錯誤處理有何改變。若影響 SDK 行為，執行三套 SDK 的對應測試。
 
 變更 API、授權範圍、節點連線、執行限制或部署預設時，在同一變更中更新受影響的 `examples/` 程式、設定與操作說明，並執行對應範例或契約測試。保留有明確整合用途的範例；移除用途已消失的範例及其引用。
 
@@ -12,7 +14,7 @@
 
 Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/flyway.sh` 執行（設定見 `db/flyway.toml`）。
 
-- 任何 schema 變更都新增下一號 `V<n>__<描述>.sql`；已合併到 `develop` 的版本檔不得修改、刪除或重新編號。
+- 直接更新 Flyway 初始結構，可修改或整併已合併的版本檔，無須為舊結構另建升級遷移。同步核對相依 SQL、版本檢查、測試與文件，從空庫執行 `migrate` 和 `validate`。舊工作包的版本凍結與追加編號規則不再適用。
 - Gateway 與其他 Go 程式不執行 DDL，也不內嵌遷移；Gateway 只檢查 Flyway 版本與預期一致。
 - 不寫資料轉換或回填遷移；需要重建時清空資料庫後重跑 `migrate`。`flyway clean` 只能在本地或測試資料庫執行。
 - 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。
@@ -25,6 +27,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 | 開始的工作 | 先讀 |
 | --- | --- |
+| 多專案 API Key、Project Slug、SDK 握手、Project／Agent／Group 獨立啟停或子專案 | [目標規格](docs/requirements/project-availability/spec.md)、[開工說明](docs/requirements/project-availability/kickoff.md)、[分工](docs/requirements/project-availability/tasks.md)。本功能依此設計取代舊工作包的單專案 Key 與全域發布別名假設。 |
 | 企業級 Agent Gateway 重構、上游登錄、Web 後端與 AI Agent 串接 | [目標規格](docs/requirements/agent-gateway/spec.md)、[開工說明](docs/requirements/agent-gateway/kickoff.md)、[分批任務](docs/requirements/agent-gateway/tasks.md)。以該規格決定重構方向，現行介面依實作與契約判定。 |
 | 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |

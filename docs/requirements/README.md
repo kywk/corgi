@@ -4,6 +4,7 @@
 
 | 要確認的事項 | 需求與驗收 | 現行契約 |
 | --- | --- | --- |
+| 多專案授權、SDK 握手與獨立啟停 | [目標規格](project-availability/spec.md) · [分批計畫](project-availability/plan.md) · [開工](project-availability/kickoff.md) | 目標設計，尚未實作 |
 | 發布、探索、送件、補件與成果 | [公司 Agent](company-agents/spec.md)、[產品租戶](product-tenants/spec.md)、[客服](customer-assistant-consumer/spec.md) | [消費端授權](../../contracts/agent-consumers.md)、[A2A 與 MCP](../../contracts/a2a.md)、[調度](../../contracts/workbench-dispatch-v1.md) |
 | 角色、管理查詢、流程及營運 | [專案工作台](project-workbench/SPEC.md)、[營運工作台](operations-workbench/spec.md)、[Rudy](rudy-assistant/spec.md)、[保留矩陣](enterprise-agent-gateway/retention.md) | [HTTP v1](../../contracts/http-v1.md)、[OpenAPI](../../contracts/openapi-v1.json) |
 | 核發、輪替、成本與通知 | [Key 治理](consumer-governance/spec.md)、[案例](consumer-governance/acceptance.md) | [治理管理路由](../../contracts/http-v1.md#消費端治理管理路由)、[事件](../../contracts/consumer-events-v1.md) |

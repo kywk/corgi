@@ -17,7 +17,7 @@ scripts/flyway.sh validate
 
 ## Agent Gateway 的 Flyway 版本
 
-[嵌入清單](embed.go)涵蓋全部遷移。V10 接續 V1～V9，空庫由 Flyway 依序套用。已合併的版本檔維持不變，後續變更新增下一號版本。下表按資料責任列出核對重點，執行時以 SQL 約束為準。
+[嵌入清單](embed.go)涵蓋全部遷移。V10 接續 V1～V9，空庫由 Flyway 依序套用。開發期間直接更新 Flyway 初始結構，可修改或整併已合併的版本檔。以空庫執行 `migrate` 和 `validate` 驗證，不保留舊資料或撰寫升級腳本。下表按資料責任列出核對重點，執行時以 SQL 約束為準。
 
 | 版本 | 資料與約束 |
 | --- | --- |
