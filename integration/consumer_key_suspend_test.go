@@ -110,7 +110,7 @@ func TestGA7ConsumerKeySuspensionBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	key := setupGovernanceKey(t, ctx, base).Key
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-suspend-browser.py", base, key.Grants[0].ProjectID, key.LineageID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-suspend-browser.py", base, key.WorkspaceID, key.Grants[0].ProjectID, key.ID, key.LineageID)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA7 browser failed: %s", output)

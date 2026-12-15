@@ -8,20 +8,7 @@ from traceback import extract_tb
 
 from playwright.sync_api import expect, sync_playwright
 
-
-def tab_to(page, target):
-    target.wait_for(state="visible")
-    for _ in range(90):
-        if target.evaluate("node => node === document.activeElement"):
-            assert target.evaluate("node => node.matches(':focus-visible')")
-            return
-        page.keyboard.press("Tab")
-    raise RuntimeError("keyboard focus did not reach the expected control")
-
-
-def type_value(page, target, value):
-    tab_to(page, target)
-    page.keyboard.insert_text(value)
+from consumer_key_form import configure_grants, tab_to, type_value
 
 
 def assert_mobile(page, target):
@@ -29,26 +16,30 @@ def assert_mobile(page, target):
     assert target.bounding_box()["height"] >= 44
 
 
+def by_project(grants):
+    return sorted(grants, key=lambda grant: grant["projectId"])
+
+
 def post_to(path):
     return lambda response: response.request.method == "POST" and response.url.endswith(path)
 
 
-requester_base, reviewer_base, project, example_path = sys.argv[1:]
+requester_base, reviewer_base, project, other, revision, example_path = sys.argv[1:]
 example = json.loads(Path(example_path).read_text())
-requests_path = f"/v1/admin/workspaces/reports/projects/{project}/key-requests"
-step = "require a Project scope for the applicant form"
+requests_path = f"/v1/admin/workspaces/reports/key-requests"
+step = "require a Workspace scope for the applicant form"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
-            requester = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-            requester.goto(f"{requester_base}/#key-requests/new?workspace_id=reports")
-            expect(requester.get_by_text("請從具核發權限的 Project（含 Workspace）開啟申請。", exact=True)).to_be_visible()
+            requester = browser.new_page(timezone_id="UTC", viewport={"width": 390, "height": 844}, has_touch=True)
+            requester.goto(f"{requester_base}/#key-requests/new?workspace_id=unknown")
+            expect(requester.get_by_text("目前無法存取這個頁面", exact=True)).to_be_visible()
             form = requester.get_by_role("form", name="申請資料", exact=True)
             expect(form).to_have_count(0)
 
-            step = "open the applicant form from the Project API Keys"
-            requester.goto(f"{requester_base}/#projects/{project}/keys?workspace_id=reports")
+            step = "open the applicant form from the Workspace API Keys"
+            requester.goto(f"{requester_base}/#api-keys?workspace_id=reports")
             requester.wait_for_load_state("networkidle")
             keys = requester.get_by_role("region", name="API Keys", exact=True)
             tab_to(requester, keys.get_by_role("link", name="申請正式環境 Key", exact=True))
@@ -58,24 +49,28 @@ try:
             assert_mobile(requester, submit)
 
             step = "validate and submit the production Key request"
-            for name, label in (("name", "名稱"), ("owner_actor_id", "負責人 ID"),
-                                ("owning_team", "所屬團隊"), ("description", "用途說明")):
+            for name, label in (("name", "名稱"), ("owner", "負責人 ID"),
+                                ("owningTeam", "所屬團隊"), ("description", "用途說明")):
                 target = form.get_by_role("textbox", name=label, exact=True)
                 type_value(requester, target, example[name])
+            expect(submit).to_be_disabled()
+            example["revision"] = int(revision)
+            configure_grants(requester, form, example, (project, other))
             tab_to(requester, submit)
             with requester.expect_response(post_to(requests_path)) as saved:
                 requester.keyboard.press("Enter")
             assert saved.value.status == 201 and saved.value.request.post_data_json == example
             pending = saved.value.json()
             assert pending["status"] == "pending" and "token" not in pending
-            assert pending["workspace_id"] == "reports" and pending["project_id"] == project
+            assert pending["workspaceId"] == "reports"
+            assert by_project(pending["grants"]) == by_project(example["grants"])
             expect(requester.get_by_role("heading", name="申請內容", exact=True)).to_be_focused()
             expect(requester.get_by_role("button", name="核准申請", exact=True)).to_have_count(0)
             expect(requester.get_by_role("button", name="駁回申請", exact=True)).to_have_count(0)
 
             step = "open the reviewer queue and filter pending requests"
             reviewer = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-            reviewer.goto(f"{reviewer_base}/#projects/{project}/keys?workspace_id=reports")
+            reviewer.goto(f"{reviewer_base}/#api-keys?workspace_id=reports")
             reviewer.wait_for_load_state("networkidle")
             tab_to(reviewer, reviewer.get_by_role("button", name="導覽", exact=True))
             reviewer.keyboard.press("Enter")
@@ -117,7 +112,13 @@ try:
             with requester.expect_response(post_to(item_path + "/issue")) as issued:
                 requester.keyboard.press("Enter")
             assert issued.value.status == 201 and issued.value.headers.get("cache-control") == "no-store"
-            private_value = issued.value.json()["token"]
+            delivery = issued.value.json()
+            private_value = delivery["token"]
+            assert private_value.startswith("corgi_live_")
+            assert by_project(delivery["key"]["grants"]) == by_project(pending["grants"])
+            replay = requester.request.post(requester_base + item_path + "/issue",
+                                            data={"revision": delivery["key"]["revision"]})
+            assert replay.status == 409 and private_value not in replay.text()
             credential = requester.locator(".admin-token-value")
             expect(requester.get_by_role("heading", name="已領取正式環境 Key", exact=True)).to_be_focused()
             assert credential.count() == 1 and credential.text_content() == private_value
@@ -139,7 +140,7 @@ try:
         finally:
             browser.close()
 except Exception as error:
-    line = extract_tb(error.__traceback__)[0].lineno
+    line = [f.lineno for f in extract_tb(error.__traceback__) if "consumer" in f.filename]
     print(f"FAIL {step} ({type(error).__name__}, line {line})", file=sys.stderr)
     sys.exit(1)
 
