@@ -30,6 +30,7 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
     });
   }
   if (!selected) return <EmptyState title="這份申請沒有可見的項目" text="請向 Workspace 管理者確認項目權限。" />;
+  const canReadBody = !flow || flow.can('resource.export');
   const agents = items.filter(i => i.kind === 'agent');
   const reasons = blockers(review);
   const dependents = items.filter(item => dependencies(item, items).includes(selected.itemId));
@@ -76,12 +77,16 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
           <section>
             <h3>配給與權限</h3>
             {selected.bindingId && <p>配給 {selected.bindingId} · r{selected.bindingRevision}</p>}
+            {selected.isDefault !== undefined && <p>標準協定預設配給 · {selected.isDefault ? '此版本' :
+              selected.defaultBinding ? selected.defaultBinding.bindingId + ' r' + selected.defaultBinding.bindingRevision + '（其他版本）' : '尚未指定'}</p>}
             {selected.suggestion && <p>建議 · {selected.suggestion}</p>}
-            {selected.evidenceId && <p>試跑證據 <code>{selected.evidenceId}</code></p>}
-            {selected.requirement ? <Requirement data={selected.requirement} /> :
+            {flow?.can('registration.test') && selected.evidenceId && <p>試跑證據 <code>{selected.evidenceId}</code></p>}
+            {selected.requirement ? <Requirement data={canReadBody ? selected.requirement : { ...selected.requirement, inputSchema: undefined, outputSchema: undefined }} /> :
               selected.kind === 'agent' && <p>未提供需求與工具清單。</p>}
           </section>
-          <VersionText item={selected} />
+          <VersionText item={canReadBody ? selected : { ...selected, content: undefined, previousContent: undefined }} />
+          {flow?.can('registration.test') && selected.kind !== 'namespace' &&
+            <TrialResults review={review} item={selected} />}
           <fieldset disabled={flow?.busy} key={flow?.epoch}>
             <Controls item={selected} review={review} path={path} request={preview} flow={flow} onAccessLost={onAccessLost} />
           </fieldset>
@@ -89,6 +94,24 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
       </Panel>
     </div>
   </>;
+}
+
+function TrialResults({ review, item }: { review: Review; item: Item }) {
+  const trials = review.trials?.flatMap(t => t.results.filter(r => r.itemId === item.itemId).map(result => ({ ...t, result })));
+  return <section>
+    <h3>試跑結果</h3>
+    {!trials?.length ? <p>尚無可見的試跑紀錄。</p> : <>
+      <p>隔離環境使用替身工具。僅顯示已保存的驗證結果，輸入與輸出不公開。</p>
+      {trials.map(({ trialId, actorId, createdAt, status, expiresAt, evidenceId, result: r }) =>
+        <details key={trialId} open={trialId === trials[0].trialId}>
+          <summary>{new Date(createdAt).toLocaleString('zh-TW')} · {r.passed ? '單項通過' : '單項失敗'} · {r.candidateId} r{r.candidateRevision}</summary>
+          <p>{actorId} · {trialId} · 試跑時項目 r{r.itemRevision} · 政策 v{r.policyRevision}</p>
+          <p>已驗證 {r.verifiedCases} 筆案例紀錄{r.missingSuites > 0 && '，缺少 ' + r.missingSuites + ' 組必要案例證據'}</p>
+          {status === 'failed' && <p>整批未通過，未核發證據。請檢查配置後重跑或要求修改。</p>}
+          {expiresAt && <p>{evidenceId} · {Date.parse(expiresAt) <= Date.now() ? '已過期' : '期限'} · {new Date(expiresAt).toLocaleString('zh-TW')}</p>}
+        </details>)}
+    </>}
+  </section>;
 }
 
 function Requirement({ data }: { data: NonNullable<Item['requirement']> }) {
@@ -150,7 +173,12 @@ export function VersionText({ item }: { item: Item }) {
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = top.current;
   }, [spaces, full]);
-  const text = full ? item.content : item.diff?.join('\n');
+  const changes = item.diff?.map(line => line === 'version_mismatch' ? '相同版本標籤對應不同內容' :
+    line.startsWith('added ') ? '無較早的啟用版 · ' + line.slice(6) : line);
+  if (changes && item.previousContent && item.content) {
+    changes.push(...changedLines(item.previousContent, item.content));
+  }
+  const text = full ? item.content : changes?.join('\n');
   const summary = [item.name + ' r' + item.revision, states[item.status], item.contentHash,
     item.bindingId && item.bindingId + ' r' + item.bindingRevision, item.suggestion].filter(Boolean).join(' · ');
   return <section>
@@ -181,4 +209,18 @@ export function VersionText({ item }: { item: Item }) {
     {!item.diff && <p>未提供版本差異。</p>}
     {item.diff?.length === 0 && <p>沒有差異項目。</p>}
   </section>;
+}
+
+// Trim only the shared prefix and suffix so large rewrites stay linear.
+function changedLines(before: string, after: string) {
+  const a = before.split('\n'), b = after.split('\n');
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  while (a.length > start && b.length > start && a.at(-1) === b.at(-1)) {
+    a.pop();
+    b.pop();
+  }
+  if (a.length === start && b.length === start) return ['正文相同'];
+  return ['第 ' + (start + 1) + ' 行起（− 較早啟用版 ／ + 申請版）',
+    ...a.slice(start).map(line => '− ' + line), ...b.slice(start).map(line => '+ ' + line)];
 }

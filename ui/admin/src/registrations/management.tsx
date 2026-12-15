@@ -25,8 +25,14 @@ export function allowedActions(item: Item): Action[] {
   if (item.kind === 'namespace' || item.kind === 'retirement') return [];
   switch (item.status) {
     case 'approved': return ['enable'];
-    case 'enabled': return item.kind === 'agent' ?
-      ['disable', 'retire', 'revoke', 'set_default', 'clear_default'] : ['disable', 'retire', 'revoke'];
+    case 'enabled': {
+      const options: Action[] = ['disable', 'retire', 'revoke'];
+      if (item.kind === 'agent') {
+        if (item.isDefault) options.push('clear_default');
+        else if (item.isDefault === false && !item.defaultBinding) options.push('set_default');
+      }
+      return options;
+    }
     case 'disabled': return ['enable', 'retire', 'revoke'];
     case 'retired': return ['revoke'];
     default: return [];
@@ -81,7 +87,7 @@ export function Management({ item, preview, flow, client }: Props) {
   const reason = flow.notes[item.itemId]?.trim();
   const evidenceId = item.evidenceId;
   const expired = flow.runs[item.itemId]?.trial;
-  const invalid = action === 'enable' && (!evidenceId ||
+  const invalid = action === 'enable' && (!evidenceId || (item.evidenceExpiresAt && Date.parse(item.evidenceExpiresAt) <= Date.now()) ||
     (expired?.evidenceId === evidenceId && Date.parse(expired.expiresAt ?? '') <= Date.now()));
   function submit(action: Action) {
     void flow.send<{ revision: number; status: Item['status']; impact: Impact }>(
@@ -93,10 +99,10 @@ export function Management({ item, preview, flow, client }: Props) {
   }
   return <section className="ag-stack">
     <h3>管理{collection === 'bindings' ? '配給' : '資源'} · {id} r{revision}</h3>
-    {options.includes('set_default') && <p>Gateway 未列出目前預設配給。指定或清除時會重新核對此版本。</p>}
+
     <div className="review-actions">{options.map(a =>
       <Button key={a} aria-pressed={a === action} onClick={() => { choose(a); typeName(''); }}>{actions[a]}</Button>)}</div>
-    {action && <div className="ag-stack">
+    {action && options.includes(action) && <div className="ag-stack">
       <strong>{client} ／ {item.name} · {id} r{revision}</strong>
       <p>{effects[action]}</p>
       <h4>可見影響範圍（預覽可能涵蓋其他版本）</h4>
@@ -113,11 +119,29 @@ export function Management({ item, preview, flow, client }: Props) {
 }
 
 export function History({ flow, review }: { flow: Workflow; review: Review }) {
+  const labels: Record<string, string> = { ...actions, review: '開始審核', approve: '核准', derive: '建立衍生草稿',
+    reopen: '重開', reject: '拒絕', request_changes: '要求修改', assign_namespace: '指派 Namespace' };
+  const names = new Map(review.items.map(i => [i.itemId, i.name]));
+  const canTest = flow.can('registration.test');
+  const events = (review.history ?? []).map(e => ({
+    at: e.createdAt, actor: e.actorId,
+    text: [names.get(e.itemId), labels[e.action], { item: '項目', resource: '資源', binding: '配給' }[e.target] + ' r' + e.revision,
+      canTest && e.evidenceId].filter(Boolean).join(' · '),
+  }));
+  if (canTest) for (const t of review.trials ?? []) events.push({
+    at: t.createdAt, actor: t.actorId, text: '隔離試跑 · ' + t.trialId + ' · ' +
+      t.results.map(r => names.get(r.itemId) + (r.passed ? ' 通過' : ' 失敗')).join('、'),
+  });
+  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return <details>
     <summary>操作歷程 · {review.registrationId}</summary>
+    {review.submittedAt && <p>{new Date(review.submittedAt).toLocaleString('zh-TW')} · 提交申請</p>}
+    <ol>{events.map((event, index) => <li key={index}>
+      <time dateTime={event.at}>{new Date(event.at).toLocaleString('zh-TW')}</time> · {event.actor} · {event.text}
+    </li>)}</ol>
     <p>目前版本與最近處理人</p>
     {review.items.map(i => <p key={i.itemId}>{i.name} r{i.revision} · {states[i.status]} · {i.assignee || '未提供'}
-      {i.bindingId && ' · ' + i.bindingId + ' r' + i.bindingRevision} {i.evidenceId}</p>)}
+      {i.bindingId && ' · ' + i.bindingId + ' r' + i.bindingRevision} {canTest && i.evidenceId}</p>)}
     <h4>本次開啟申請後的操作</h4>
     {!flow.entries.length && <p>尚無操作。</p>}
     {flow.entries.map(entry => <details key={entry.operationId}>

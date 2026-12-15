@@ -72,6 +72,15 @@ Workspace admin 或 superadmin 須有有效範圍與對應動作。Workspace man
 
 依[狀態機](governance.md)逐項 submitted → pending_review → reviewing → testing → approved → enabled。要求修改另開新單，拒絕須具權重開。derive 指向固定受管草稿，須由消費端重新宣告該參照接受，原文不改。assign_namespace 另驗管理權，指定 ownerId 和 submitters。審核者不得為編輯者。高風險、擴權、套件或強制治理需兩位合格人員。啟用重驗指派、相依、政策、候選、案例版及試跑證據。approve_and_enable 另驗啟用權並分記兩項決策。依相依順序分組交易，決策與稽核同寫。部分成功回 200 與逐項錯誤，全失敗回對應 HTTP 錯誤。停用可重驗恢復，退役僅准既有工作完成，撤銷不可逆且中止後續操作。
 
+### 審核詳情與試跑結果
+
+清單省略歷程與正文。詳情以 Workspace、Project、Access Client 和申請 ID 限定範圍。提交時間取 `submittedAt`，`Review.history` 由早到晚列出已保存的項目決策和對應版本的管理操作。每筆含 `itemId`、`createdAt`、`actorId`、`action`、`target` 和 `revision`。item 使用決策前的項目版，binding 和 resource 使用實際管理版。合併核准與啟用分列一次，不回傳理由、群組、原始結果或操作請求。
+
+- `ReviewItem.isDefault` 表示這個配給版是否為標準協定預設。可查到配給版時，若同一 Client 與發布目標已有預設，`defaultBinding` 提供其 ID 與版號。未指定則省略，不能推定最新版。
+- `diff` 對照同一 Client、同類同名、建立時間較早且仍啟用的最近候選，列出摘要、異動欄位與標籤衝突。無基準時標示新增。僅具 `resource.export` 者可取得仍保存的 `content`、`previousContent` 與需求輸入輸出契約。正文只以純文字顯示。
+- `registration.test` 才能讀取 `Review.trials`（新到舊）與證據 ID。建立、查詢試跑與詳情共用 `Evidence`。每筆有操作者、時間與 `results`，逐項列試跑時的項目、候選及政策版、`passed`、已驗證的案例紀錄數 `verifiedCases` 和缺少證據的必要案例組數 `missingSuites`。不揭露案例內容、成員、工具參數、輸入輸出或執行紀錄。
+- 整批通過才核發 `evidenceId` 與 `expiresAt`。歷程保留過期和失敗結果。項目的 `evidenceId` 與 `evidenceExpiresAt` 僅提示最近一次試跑的可用證據，失敗、過期或政策版不符時不回退舊證據。決策時仍依治理條件重驗。
+
 ## 既有入口變更清冊
 
 以下路徑沿用 [HTTP](../../../contracts/http-v1.md)、[A2A](../../../contracts/a2a.md)、[MCP](../../../contracts/mcp.md) 的傳輸與錯誤包裝。K 代表 Workspace Key，S 代表 K 或綁定 Access Client 的 OAuth（再交集 scope、主體與原 Project）。B 為 P/agents/{alias}，R 為 P/workflow-runs/{run_id}，L 為 P/linear-runs/{run_id}。標準協定新工作沒有配給欄位時，按身分、正式 Project、發布別名解析管理者指定的唯一有效預設版。零筆拒絕，多筆衝突，不能取最新版。直接外部 A2A 不在此範圍。

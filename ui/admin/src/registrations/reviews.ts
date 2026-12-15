@@ -13,6 +13,7 @@ type Pin = { bindingId: string; bindingRevision: number };
 export type Item = Partial<Pin> & {
   itemId: string; kind: keyof typeof kinds; name: string; revision: number; status: keyof typeof states;
   actionRequired?: Action; assignee?: string; suggestion?: string; dependencies?: string[];
+  isDefault?: boolean; defaultBinding?: Pin; previousContent?: string; evidenceExpiresAt?: string;
   content?: string; contentHash?: string; diff?: string[]; evidenceId?: string;
   error?: { code: string; message: string; actionRequired: Action; reasons?: string[]; traceId: string;
     retryable: boolean; retryAfter?: number };
@@ -22,7 +23,19 @@ export type Item = Partial<Pin> & {
     requiredCapabilities?: string[]; inputSchema?: unknown; outputSchema?: unknown;
   };
 };
-export type Review = { registrationId: string; accessClient: string; submittedAt?: string; items: Item[] };
+export type TrialResult = {
+  itemId: string; itemRevision: number; candidateId: string; candidateRevision: number; policyRevision: number;
+  passed: boolean; verifiedCases: number; missingSuites: number;
+};
+export type SavedTrial = {
+  trialId: string; status: string; expiresAt?: string; evidenceId?: string;
+  actorId: string; createdAt: string; results: TrialResult[];
+};
+export type ReviewEvent = {
+  itemId: string; actorId: string; createdAt: string; action: string;
+  target: 'item' | 'binding' | 'resource'; revision: number; evidenceId?: string;
+};
+export type Review = { history?: ReviewEvent[]; trials?: SavedTrial[]; registrationId: string; accessClient: string; submittedAt?: string; items: Item[] };
 export type Queue = { registrations: Review[]; nextCursor?: string };
 export type Filters = {
   view: keyof typeof views; kind: Item['kind'] | ''; status: Item['status'] | '';

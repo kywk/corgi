@@ -28,8 +28,8 @@ func (g *Gateway) registrationAdminRoutes() {
 	g.mux.HandleFunc("GET "+root+"/registrations", g.reviewHandler("registration.read", "", (*reviewRequest).queue))
 	g.mux.HandleFunc("GET "+root+reg, g.reviewHandler("registration.read", "", (*reviewRequest).detail))
 	g.mux.HandleFunc("POST "+root+reg+"/preview", g.reviewHandler("registration.preview", "Preview", (*reviewRequest).preview))
-	g.mux.HandleFunc("POST "+root+reg+"/test", g.reviewHandler("registration.test", "Trial", (*reviewRequest).trial))
-	g.mux.HandleFunc("GET "+root+reg+"/trials/{trialId}", g.reviewHandler("registration.test", "", (*reviewRequest).trialStatus))
+	g.mux.HandleFunc("POST "+root+reg+"/test", g.reviewHandler("registration.test", "Trial", (*reviewRequest).startTrial))
+	g.mux.HandleFunc("GET "+root+reg+"/trials/{trialId}", g.reviewHandler("registration.test", "", (*reviewRequest).readTrial))
 	g.mux.HandleFunc("POST "+root+reg+"/decisions", g.reviewHandler("registration.decide", "Decisions", (*reviewRequest).decisions))
 	g.mux.HandleFunc("POST "+root+"/bindings/{bindingId}/actions", g.reviewHandler("binding.manage", "BindingAction", (*reviewRequest).action))
 	g.mux.HandleFunc("POST "+root+"/resources/{resourceId}/actions", g.reviewHandler("resource.manage", "Action", (*reviewRequest).action))
@@ -242,15 +242,19 @@ func (q *reviewRequest) review(detail bool) (crObject, error) {
 	for _, i := range q.items {
 		x := reviewItemView(i)
 		if detail {
-			var body []byte
-			var previous, actor, ev, suggestion string
-			err := q.row(`SELECT CASE WHEN $6 THEN b.content END,coalesce((SELECT other.behavior_hash FROM gateway_registration_candidates other
- WHERE (other.workspace_id,other.project_id,other.access_client_id,other.kind,other.full_name)=(c.workspace_id,c.project_id,c.access_client_id,c.kind,c.full_name) AND other.created_at<c.created_at ORDER BY other.created_at DESC LIMIT 1),''),
+			var body, priorBody, priorDeclaration []byte
+			var previous, actor, suggestion string
+			err := q.row(`SELECT CASE WHEN $6 THEN b.content END,coalesce(prev.behavior_hash,''),
+ CASE WHEN $6 THEN old.content END,prev.declaration,
  coalesce((SELECT actor_id FROM gateway_registration_decisions WHERE `+regScope+` AND registration_id=$4 AND item_id=$7 ORDER BY created_at DESC LIMIT 1),''),
- coalesce((SELECT evidence_id FROM gateway_registration_trials WHERE `+regScope+` AND registration_id=$4 AND snapshots ? $7 ORDER BY created_at DESC LIMIT 1),''),
  coalesce((SELECT coalesce(outcome->>'managedResourceId',outcome->>'candidateId') FROM gateway_registration_decisions WHERE `+regScope+` AND registration_id=$4 AND item_id=$7 AND action IN ('derive','approve') ORDER BY created_at DESC LIMIT 1),'')
  FROM gateway_registration_candidates c LEFT JOIN gateway_agent_resource_blobs b ON b.sha256=c.text_sha256
- WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.access_client_id=$3 AND c.id=$5`, q.regArgs(q.reg, i.candidate, readBody, i.id)...).Scan(&body, &previous, &actor, &ev, &suggestion)
+ LEFT JOIN LATERAL (SELECT other.* FROM gateway_registration_candidates other
+ WHERE (other.workspace_id,other.project_id,other.access_client_id,other.kind,other.full_name)=(c.workspace_id,c.project_id,c.access_client_id,c.kind,c.full_name)
+ AND other.created_at<c.created_at AND other.status='enabled'
+ ORDER BY other.created_at DESC,other.id DESC LIMIT 1) prev ON true
+ LEFT JOIN gateway_agent_resource_blobs old ON old.sha256=prev.text_sha256
+ WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.access_client_id=$3 AND c.id=$5`, q.regArgs(q.reg, i.candidate, readBody, i.id)...).Scan(&body, &previous, &priorBody, &priorDeclaration, &actor, &suggestion)
 			if err != nil {
 				return nil, err
 			}
@@ -263,16 +267,32 @@ func (q *reviewRequest) review(detail bool) (crObject, error) {
 			if actor != "" {
 				x["assignee"] = actor
 			}
-			if ev != "" {
-				x["evidenceId"] = ev
+			if err := q.bindingDefaults(x); err != nil {
+				return nil, err
+			}
+			if priorBody != nil {
+				x["previousContent"] = string(priorBody)
 			}
 			x["contentHash"] = i.hash
 			if i.kind == "agent" {
-				x["requirement"] = without(i.declaration, "requirementHash")
+				requirement := without(i.declaration, "requirementHash")
+				if !readBody {
+					requirement = without(requirement, "inputSchema", "outputSchema")
+				}
+				x["requirement"] = requirement
 			}
 			diff := []string{"added " + i.hash}
 			if previous != "" {
 				diff = []string{previous + " → " + i.hash}
+				prior, err := regObject(priorDeclaration)
+				if err != nil {
+					return nil, err
+				}
+				for _, field := range []string{"version", "required", "preferredAgent", "bindingId", "bindingRevision", "requiredCapabilities", "requiredTools", "requiredSkills", "optionalSkills", "harnesses", "inputSchema", "outputSchema", "parameters"} {
+					if reviewJSON(prior[field]) != reviewJSON(i.declaration[field]) {
+						diff = append(diff, field)
+					}
+				}
 			}
 			if i.labelConflict {
 				diff = append(diff, "version_mismatch")
@@ -289,7 +309,11 @@ func (q *reviewRequest) review(detail bool) (crObject, error) {
 		}
 		items = append(items, x)
 	}
-	return crObject{"registrationId": q.reg, "accessClient": q.actor.accessClientID, "submittedAt": at.UTC(), "items": items}, nil
+	out := crObject{"registrationId": q.reg, "accessClient": q.actor.accessClientID, "submittedAt": at.UTC(), "items": items}
+	if detail {
+		return out, q.reviewHistory(out, items)
+	}
+	return out, nil
 }
 
 func (q *reviewRequest) selected(s crObject) (regItem, error) {

@@ -51965,6 +51965,109 @@
           "registrations"
         ]
       },
+      "RegistrationReviewEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "item",
+              "resource",
+              "binding"
+            ]
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "review",
+              "assign_namespace",
+              "reject",
+              "request_changes",
+              "reopen",
+              "derive",
+              "approve",
+              "enable",
+              "disable",
+              "retire",
+              "revoke",
+              "set_default",
+              "clear_default"
+            ]
+          },
+          "evidenceId": {
+            "type": "string",
+            "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+          }
+        },
+        "required": [
+          "itemId",
+          "createdAt",
+          "actorId",
+          "target",
+          "revision",
+          "action"
+        ]
+      },
+      "RegistrationTrialResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+          },
+          "itemRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "candidateId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidateRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "policyRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "verifiedCases": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missingSuites": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "itemId",
+          "itemRevision",
+          "candidateId",
+          "candidateRevision",
+          "policyRevision",
+          "passed",
+          "verifiedCases",
+          "missingSuites"
+        ]
+      },
       "RegistrationReview": {
         "type": "object",
         "additionalProperties": false,
@@ -51984,6 +52087,18 @@
           "submittedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationReviewEvent"
+            }
+          },
+          "trials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationEvidence"
+            }
           }
         },
         "required": [
@@ -52071,6 +52186,19 @@
           "evidenceId": {
             "type": "string",
             "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "defaultBinding": {
+            "$ref": "#/components/schemas/RegistrationPin"
+          },
+          "previousContent": {
+            "$ref": "#/components/schemas/RegistrationContent"
+          },
+          "evidenceExpiresAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -52360,11 +52488,28 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationTrialResult"
+            }
           }
         },
         "required": [
           "trialId",
-          "status"
+          "status",
+          "actorId",
+          "createdAt",
+          "results"
         ],
         "if": {
           "properties": {

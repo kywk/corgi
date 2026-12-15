@@ -1337,6 +1337,109 @@
       "registrations"
     ]
   },
+  "ReviewEvent": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "actorId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "target": {
+        "type": "string",
+        "enum": [
+          "item",
+          "resource",
+          "binding"
+        ]
+      },
+      "revision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "review",
+          "assign_namespace",
+          "reject",
+          "request_changes",
+          "reopen",
+          "derive",
+          "approve",
+          "enable",
+          "disable",
+          "retire",
+          "revoke",
+          "set_default",
+          "clear_default"
+        ]
+      },
+      "evidenceId": {
+        "type": "string",
+        "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      }
+    },
+    "required": [
+      "itemId",
+      "createdAt",
+      "actorId",
+      "target",
+      "revision",
+      "action"
+    ]
+  },
+  "TrialResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "itemId": {
+        "type": "string",
+        "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
+      },
+      "itemRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "candidateId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "candidateRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "policyRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "passed": {
+        "type": "boolean"
+      },
+      "verifiedCases": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "missingSuites": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "itemId",
+      "itemRevision",
+      "candidateId",
+      "candidateRevision",
+      "policyRevision",
+      "passed",
+      "verifiedCases",
+      "missingSuites"
+    ]
+  },
   "Review": {
     "type": "object",
     "additionalProperties": false,
@@ -1356,6 +1459,18 @@
       "submittedAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "history": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ReviewEvent"
+        }
+      },
+      "trials": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Evidence"
+        }
       }
     },
     "required": [
@@ -1447,6 +1562,19 @@
       "evidenceId": {
         "type": "string",
         "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
+      },
+      "isDefault": {
+        "type": "boolean"
+      },
+      "defaultBinding": {
+        "$ref": "#/$defs/Pin"
+      },
+      "previousContent": {
+        "$ref": "#/$defs/Content"
+      },
+      "evidenceExpiresAt": {
+        "type": "string",
+        "format": "date-time"
       }
     },
     "required": [
@@ -1662,11 +1790,28 @@
       "expiresAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "actorId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "results": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/TrialResult"
+        }
       }
     },
     "required": [
       "trialId",
-      "status"
+      "status",
+      "actorId",
+      "createdAt",
+      "results"
     ],
     "if": {
       "properties": {
