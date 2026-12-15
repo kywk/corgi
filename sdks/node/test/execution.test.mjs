@@ -3,7 +3,7 @@ import http from "node:http";
 import { describe, it } from "node:test";
 import {
   CorgiApiError,
-  CorgiClient,
+  A2AClient,
   OAuthClientCredentialsProvider,
   StaticTokenProvider,
   parseApiError,
@@ -36,74 +36,7 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-describe("CorgiClient & AgentClient (Execution Plane)", () => {
-  it("lists agents with pagination and deployment prefix", async () => {
-    const requests = [];
-    const mock = await startMockServer((req, res) => {
-      requests.push({ url: req.url, auth: req.headers.authorization, accept: req.headers.accept });
-      const parsed = new URL(req.url, "http://127.0.0.1");
-      if (parsed.pathname === "/corgi/v1/agents") {
-        const cursor = parsed.searchParams.get("cursor");
-        res.writeHead(200, { "Content-Type": "application/json" });
-        if (!cursor) {
-          res.end(
-            JSON.stringify({
-              items: [
-                {
-                  alias: "summary",
-                  card_url: `${mock.baseUrl}/corgi/agents/summary/.well-known/agent-card.json`,
-                },
-              ],
-              next_cursor: "page-2",
-            }),
-          );
-        } else {
-          res.end(
-            JSON.stringify({
-              items: [
-                {
-                  alias: "translator",
-                  card_url: `${mock.baseUrl}/corgi/agents/translator/.well-known/agent-card.json`,
-                },
-              ],
-            }),
-          );
-        }
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-
-    try {
-      const client = new CorgiClient({
-        baseUrl: `${mock.baseUrl}/corgi`,
-        tokenProvider: new StaticTokenProvider("svc-token-1"),
-        allowInsecureHttp: true,
-      });
-
-      const page1 = await client.listAgents();
-      assert.equal(page1.items.length, 1);
-      assert.equal(page1.items[0].alias, "summary");
-      assert.equal(
-        page1.items[0].cardUrl,
-        `${mock.baseUrl}/corgi/agents/summary/.well-known/agent-card.json`,
-      );
-      assert.equal(page1.nextCursor, "page-2");
-
-      const page2 = await client.listAgents(page1.nextCursor);
-      assert.equal(page2.items.length, 1);
-      assert.equal(page2.items[0].alias, "translator");
-      assert.equal(page2.nextCursor, undefined);
-
-      assert.equal(requests[0].auth, "Bearer svc-token-1");
-      assert.equal(requests[0].accept, "application/json");
-      assert.equal(requests[1].url, "/corgi/v1/agents?cursor=page-2");
-    } finally {
-      await mock.close();
-    }
-  });
-
+describe("A2AClient & AgentClient (Execution Plane)", () => {
   it("discovers Agent Card without A2A-Version and enforces same-origin & HTTPS", async () => {
     let cardHeaders;
     const mock = await startMockServer((req, res) => {
@@ -172,7 +105,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       // HTTPS enforced by default
       assert.throws(
         () =>
-          new CorgiClient({
+          new A2AClient({
             baseUrl: mock.baseUrl,
             tokenProvider: new StaticTokenProvider("t"),
           }),
@@ -180,7 +113,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       );
 
       // Works without baseUrl via fromCardUrl
-      const client = new CorgiClient({
+      const client = new A2AClient({
         tokenProvider: new StaticTokenProvider("card-token"),
         allowInsecureHttp: true,
       });
@@ -277,7 +210,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
     });
 
     try {
-      const client = new CorgiClient({
+      const client = new A2AClient({
         baseUrl: mock.baseUrl,
         tokenProvider: new StaticTokenProvider("svc-key"),
         allowInsecureHttp: true,
@@ -285,7 +218,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       });
 
       const start = Date.now();
-      const sent = await client.agent("retry").sendMessage({
+      const sent = await client.fromHttpBaseUrl(`${mock.baseUrl}/agents/retry/http`).sendMessage({
         message: { parts: [{ data: { text: "hello" } }] },
         configuration: { returnImmediately: true },
       });
@@ -307,7 +240,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       nonRetryCalls = 0;
       await assert.rejects(
         () =>
-          client.agent("bad").sendMessage({
+          client.fromHttpBaseUrl(`${mock.baseUrl}/agents/bad/http`).sendMessage({
             message: { messageId: "fixed-1", parts: [{ data: { text: "bad" } }] },
           }),
         (err) =>
@@ -323,7 +256,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       nonRetryCalls = 0;
       await assert.rejects(
         () =>
-          client.agent("conflict").sendMessage({
+          client.fromHttpBaseUrl(`${mock.baseUrl}/agents/conflict/http`).sendMessage({
             message: { messageId: "fixed-2", parts: [{ data: { text: "conflict" } }] },
           }),
         (err) =>
@@ -430,7 +363,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
     });
 
     try {
-      const client = new CorgiClient({
+      const client = new A2AClient({
         tokenProvider: new StaticTokenProvider("default-svc-token"),
         allowInsecureHttp: true,
         pollIntervalMs: 15,
@@ -555,7 +488,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
     });
 
     try {
-      const client = new CorgiClient({
+      const client = new A2AClient({
         baseUrl: mock.baseUrl,
         tokenProvider: new StaticTokenProvider("stream-tok"),
         allowInsecureHttp: true,
@@ -563,7 +496,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       });
 
       const events = [];
-      for await (const ev of client.agent("stream").streamMessage({
+      for await (const ev of client.fromHttpBaseUrl(`${mock.baseUrl}/agents/stream/http`).streamMessage({
         message: { parts: [{ data: { text: "go" } }] },
       })) {
         events.push(ev);
@@ -579,7 +512,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
 
       // subscribeTask
       const subEvents = [];
-      for await (const ev of client.agent("stream").subscribeTask("t-stream")) {
+      for await (const ev of client.fromHttpBaseUrl(`${mock.baseUrl}/agents/stream/http`).subscribeTask("t-stream")) {
         subEvents.push(ev);
       }
       assert.equal(subEvents.length, 1);
@@ -587,7 +520,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
 
       // Never auto-retries streamMessage
       await assert.rejects(async () => {
-        for await (const _ev of client.agent("stream-fail").streamMessage({
+        for await (const _ev of client.fromHttpBaseUrl(`${mock.baseUrl}/agents/stream-fail/http`).streamMessage({
           message: { parts: [{ data: { text: "go" } }] },
         })) {
           // no-op
@@ -621,12 +554,12 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
     });
 
     try {
-      const client = new CorgiClient({
+      const client = new A2AClient({
         baseUrl: mock.baseUrl,
         tokenProvider: new StaticTokenProvider("dl-token"),
         allowInsecureHttp: true,
       });
-      const agent = client.agent("notes");
+      const agent = client.fromHttpBaseUrl(`${mock.baseUrl}/agents/notes/http`);
 
       const signedUrl = `${mock.baseUrl}/artifacts/download?id=art-1&exp=1700000000&sig=abc%2B123%3D`;
       const result = await agent.downloadArtifact(signedUrl);
@@ -770,14 +703,14 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
       );
     };
 
-    const client = new CorgiClient({
+    const client = new A2AClient({
       baseUrl: "https://gateway.example.invalid",
       tokenProvider: new StaticTokenProvider("tok"),
       fetch: fakeFetch,
       retryPolicy: { maxRetries: 3, initialBackoffMs: 10, maxBackoffMs: 20, jitter: false },
     });
 
-    const task = await client.agent("notes").getTask("t-net");
+    const task = await client.fromHttpBaseUrl(`https://gateway.example.invalid/agents/notes/http`).getTask("t-net");
     assert.equal(task.id, "t-net");
     assert.equal(attempts, 3);
 
@@ -786,7 +719,7 @@ describe("CorgiClient & AgentClient (Execution Plane)", () => {
     controller.abort(new DOMException("Cancelled by caller", "AbortError"));
     attempts = 0;
     await assert.rejects(
-      () => client.agent("notes").getTask("t-net", { signal: controller.signal }),
+      () => client.fromHttpBaseUrl(`https://gateway.example.invalid/agents/notes/http`).getTask("t-net", { signal: controller.signal }),
       (err) => err?.name === "AbortError",
     );
     assert.equal(attempts, 0);

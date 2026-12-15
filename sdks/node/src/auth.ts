@@ -3,14 +3,14 @@ import { validateUrl } from "./http.js";
 import type { FetchLike, RequestOptions } from "./types.js";
 
 /**
- * Provides a Bearer access token (Project Key, OAuth service token, or delegated user token).
+ * Provides a Bearer access token (API Key, OAuth service token, or delegated user token).
  */
 export interface TokenProvider {
   getToken(signal?: AbortSignal): Promise<string> | string;
 }
 
 /**
- * Static Bearer token provider (e.g. for Project Key or pre-injected token).
+ * Static Bearer token provider (e.g. for API Key or pre-injected token).
  */
 export class StaticTokenProvider implements TokenProvider {
   readonly #token: string;

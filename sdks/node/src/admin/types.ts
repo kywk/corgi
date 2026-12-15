@@ -99,100 +99,73 @@ export interface PutConsumerRequest {
 
 export type KeyEnvironment = "prod" | "non_prod";
 export type KeyStatus = "active" | "suspended" | "expired" | "revoked";
-export type KeyHandoverState = "none" | "pending" | "suspended_pending";
-
-export interface ProjectKey {
-  id: string;
-  workspace_id: string;
-  project_id: string;
-  name: string;
-  created_at: string;
-  expires_at: string | null;
-  revoked_at: string | null;
-  last_used_at: string | null;
-  lineage_id: string;
-  supersedes_key_id: string | null;
-  revoke_after: string | null;
-  environment: KeyEnvironment;
-  owner_actor_id: string;
-  owning_team: string;
-  description: string | null;
-  status: KeyStatus;
-  suspended_reason: string | null;
-  handover_state: KeyHandoverState;
-  rate_limit_rps: number;
-  max_concurrency: number;
-  [key: string]: unknown;
+export interface Revision {
+  revision: number;
 }
-
-export interface IssuedProjectKey {
-  key: ProjectKey;
+export interface Grant {
+  projectId: string;
+  enabled: boolean;
+  actions: ConsumerAction[];
+  targets: string[];
+  createSubproject: boolean;
+}
+export interface CreateKeyRequest extends Revision {
+  name: string;
+  environment: KeyEnvironment;
+  owner: string;
+  owningTeam: string;
+  description?: string | null;
+  expiresAt?: string | null;
+  grants: Grant[];
+  rateLimitRps?: number;
+  maxConcurrency?: number;
+}
+export type UpdateKeyRequest = Revision & Partial<Omit<CreateKeyRequest, "environment">>;
+export interface WorkspaceKey extends CreateKeyRequest {
+  id: string;
+  workspaceId: string;
+  lineageId: string;
+  status: KeyStatus;
+  createdAt: string;
+  lastUsedAt?: string | null;
+}
+export interface IssuedWorkspaceKey {
+  key: WorkspaceKey;
   token: string;
 }
-
-export interface CreateKeyRequest {
-  name: string;
-  environment: KeyEnvironment;
-  owner_actor_id: string;
-  owning_team: string;
-  description?: string;
-  expires_at?: string;
-  rate_limit_rps?: number;
-  max_concurrency?: number;
+export interface RotateKeyRequest extends Revision {
+  expiresAt?: string;
+  overlapDays?: number;
 }
-
-export interface UpdateKeyRequest {
-  owner_actor_id?: string;
-  owning_team?: string;
-  description?: string | null;
-  rate_limit_rps?: number;
-  max_concurrency?: number;
+export interface KeyAction extends Revision {
+  reason: string;
 }
-
-export interface RotateKeyRequest {
-  expires_at?: string;
-  overlap_days?: number;
-}
-
-export interface ClaimKeyRequest {
-  owning_team?: string;
-}
-
 export type KeyRequestStatus = "pending" | "approved" | "rejected" | "expired" | "issued";
-
-export interface KeyRequest {
+export interface CreateKeyRequestInput extends CreateKeyRequest {
+  replacesLineageId?: string;
+}
+export interface KeyRequest extends CreateKeyRequestInput {
   id: string;
-  workspace_id: string;
-  project_id: string;
-  name: string;
-  environment: KeyEnvironment;
-  owner_actor_id: string;
-  owning_team: string;
-  description: string | null;
-  expires_at: string | null;
-  replaces_lineage_id: string | null;
+  workspaceId: string;
+  lineageId?: string | null;
   status: KeyRequestStatus;
-  requested_by: string;
-  decided_by: string | null;
-  decided_at: string | null;
-  reason: string | null;
-  request_expires_at: string;
-  key_id: string | null;
-  [key: string]: unknown;
+  requestedBy: string;
+  decidedBy?: string | null;
+  reason?: string | null;
 }
-
-export interface CreateKeyRequestInput {
-  name: string;
-  environment: KeyEnvironment;
-  owner_actor_id: string;
-  owning_team: string;
-  description?: string;
-  expires_at?: string;
-  replaces_lineage_id?: string;
+export interface Page<T> extends Revision {
+  items: T[];
+  next_cursor?: string;
 }
-
 export interface ListKeyRequestsQuery {
-  workspaceId?: string;
-  projectId?: string;
   status?: KeyRequestStatus;
+  cursor?: string;
+}
+export interface AvailabilityUpdate extends Revision {
+  enabled: boolean;
+}
+export interface AvailabilityResult extends Revision {
+  enabled?: boolean;
+  available?: boolean;
+  reason?: string | null;
 }

@@ -54,9 +54,9 @@ export interface RetryPolicy {
 }
 
 /**
- * Configuration options for `CorgiClient`.
+ * Configuration options for `A2AClient`.
  */
-export interface CorgiClientOptions {
+export interface A2AClientOptions {
   /**
    * Gateway public base URL (including any deployment prefix, e.g. `https://gateway.example.invalid/corgi`).
    * Optional if only using `fromCardUrl()` or `fromHttpBaseUrl()`.
@@ -123,7 +123,7 @@ export interface AgentClientOptions {
 }
 
 /**
- * Single item in `GET /v1/agents`.
+ * Single item in `GET /v1/projects/{project}/agents`.
  */
 export interface AgentCatalogItem {
   alias: string;
@@ -131,7 +131,7 @@ export interface AgentCatalogItem {
 }
 
 /**
- * Paginated response of `GET /v1/agents`.
+ * Paginated response of `GET /v1/projects/{project}/agents`.
  */
 export interface AgentCatalogPage {
   items: AgentCatalogItem[];
