@@ -45,7 +45,7 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 	admin := rudyChatFixtureAdmin(f)
 	reader := f.login(t, "rudy-reader")
 	gateway := saveChatGatewayDraft(f.fixture, admin, 0)
-	project := Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}
+	project := Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}
 	skill := createChatResourceDraft(f.fixture, admin, project, "skill")
 	harness := createChatResourceDraft(f.fixture, admin, Scope{}, "harness")
 
@@ -135,7 +135,7 @@ func TestPostgresRudyChatDraftBrowser(t *testing.T) {
 	f := newRudyFixture(t, http.FileServer(http.Dir(adminDir)))
 	admin := rudyChatFixtureAdmin(f)
 	gateway := saveChatGatewayDraft(f.fixture, admin, 0)
-	skill := createChatResourceDraft(f.fixture, admin, Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, "skill")
+	skill := createChatResourceDraft(f.fixture, admin, Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, "skill")
 	harness := createChatResourceDraft(f.fixture, admin, Scope{}, "harness")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -17,7 +17,7 @@ func testResourceCatalog() *agentresources.Catalog {
 }
 
 func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
-	target := ReleaseTarget{Scope: Scope{WorkspaceID: "alpha", ProjectID: "qa"}, AgentID: "resource-agent"}
+	target := ReleaseTarget{Scope: Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, AgentID: "resource-agent"}
 	const delegated = `{"allow_project_customization":true,
 		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":true,"use_project_skills":false,"write_domain_instructions":true,"write_manual_skills":false},
 		"customization":{"domain_instructions":"project context","skills":[],"agent_resources":{
@@ -85,12 +85,12 @@ func TestAgentResourceDomainInstructionsResolution(t *testing.T) {
 func TestPostgresAgentResourcePersistence(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
 	projectAdmin := f.workspaceAdmin("alpha")
 	seedReleaseFixtureModel(t, f.releaseDB(), "alpha")
 	a := releaseFixtureAgent("resource-agent")
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
-	assignmentPath := "/admin/workspaces/alpha/projects/qa/agents/" + a.ID
+	assignmentPath := "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + a.ID
 	a.Resources = testResourceCatalog()
 	a.Resources.ManualSkills = []agentresources.ManualSkill{{ID: "manual", Name: "Manual", TextBody: "保留換行\n", RequiredTools: []string{}}}
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
@@ -152,11 +152,11 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 		projectAdmin: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
 	seedReleaseFixtureModel(t, f.releaseDB(), "alpha")
 	a := releaseFixtureAgent("resource-agent")
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
-	assignmentPath := "/admin/workspaces/alpha/projects/qa/agents/" + a.ID
+	assignmentPath := "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + a.ID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true})
 
@@ -175,7 +175,7 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 		"expected_draft_version": 1, "idempotency_key": "publish-skill",
 	}))
 	policyPath := resourcePath + "/policy"
-	rule := agentResourcePolicyTestOverride("qa", agentresources.PlatformPolicyOptional, 1)
+	rule := agentResourcePolicyTestOverride(fixtureQA, agentresources.PlatformPolicyOptional, 1)
 	rule.WorkspaceID = "alpha"
 	agentResourcePolicyTestPublish(f, policyPath, f.releaseWant(200, "PUT", policyPath+"/draft", policyTestAuthor,
 		agentResourcePolicyTestDraft(0, 0, rule)), "grant-config-skill")

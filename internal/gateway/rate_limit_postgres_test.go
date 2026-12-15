@@ -7,24 +7,21 @@ import (
 	"time"
 )
 
-const trafficProjectPath = "/admin/workspaces/alpha/projects/qa"
-
 func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	f, app := startConsumerLineageFixture(newPostgresFixture(t), AdminConfig{Identity: testAdminIdentity}, time.Now)
 	peer := f
 	peer.base = peer.start()
 	policy := basicPolicy()
 	policy.MaxConcurrency = 3
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
 	otherPolicy := basicPolicy()
-	f.project("beta", otherPolicy, otherPolicy, "qa")
+	f.project("beta", otherPolicy, otherPolicy, fixtureQA)
 	nodeOne := f.node("claim-one", "self_managed", "alpha")
 	nodeTwo := f.node("claim-two", "self_managed", "alpha")
 
-	old := f.scopeKey("alpha", "qa")
-	path := trafficProjectPath + "/keys/" + old.Key.ID
-	f.want(200, "PATCH", path, testAdmin, "", map[string]int{"max_concurrency": 1})
-	next := unpack[issuedKey](t, f.want(201, "POST", path+"/rotate", testAdmin, "", nil))
+	old := f.scopeKey("alpha", fixtureQA)
+	f.want(200, "PATCH", fixtureKeyPath(old.Key), f.workspaceAdmin("alpha"), "", map[string]any{"revision": f.workspaceRevision("alpha"), "maxConcurrency": 1})
+	next := f.rotateFixtureKey(old, nil)
 	if next.Key.LineageID != old.Key.LineageID || next.Key.MaxConcurrency != 1 {
 		t.Fatal("rotation did not inherit the lineage and concurrency limit")
 	}
@@ -63,14 +60,14 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 		t.Fatal("queued task did not report the Key concurrency reason")
 	}
 
-	beta := f.scopeKey("beta", "qa")
+	beta := f.scopeKey("beta", fixtureQA)
 	betaTask := seedGovernedTask(t, app, beta, "same-project-id-other-workspace")
 	betaWorker := f.node("claim-beta-workspace", "self_managed", "beta")
 	if got := peer.claim(200, "claim-beta-workspace", betaWorker, "other-workspace"); got.TaskID != betaTask {
 		t.Fatal("capacity from a same-named Project in another Workspace blocked the claim")
 	}
 
-	unlimited := f.scopeKey("alpha", "qa")
+	unlimited := f.scopeKey("alpha", fixtureQA)
 	otherTask := seedGovernedTask(t, app, unlimited, "unlimited-lineage")
 	availableNode, availableCredential := "claim-two", nodeTwo
 	if runningNode == availableNode {

@@ -20,8 +20,7 @@ import (
 const providerAdminPath = "/admin/providers"
 
 type providerAcceptanceFixture struct {
-	Workspaces map[string][]string `json:"workspaces"`
-	Providers  map[string]struct {
+	Providers map[string]struct {
 		Kind    string          `json:"kind"`
 		Enabled bool            `json:"enabled"`
 		Models  map[string]bool `json:"models"`
@@ -148,8 +147,8 @@ func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, pro
 
 func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{
-		{WorkspaceID: "ws-notes", ProjectID: "pr-notes"},
-		{WorkspaceID: "ws-records", ProjectID: "pr-records"},
+		{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes},
+		{WorkspaceID: "ws-records", ProjectID: fixturePrRecords},
 	}, "provider-worker")
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 30*time.Second, 2*time.Minute
 	ctx := context.Background()
@@ -171,18 +170,9 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		Capabilities: []string{"work"}, Tools: []string{"records.read"},
 		ResourcePools: []string{"shared"}, MaxConcurrency: 2, ModelRequestBudget: 20, ModelIDs: []string{"summary-v1"},
 	}
-	for wsID, projectIDs := range frozen.Workspaces {
-		f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]string{"id": wsID, "name": wsID})
-		for _, projectID := range projectIDs {
-			f.want(201, "POST", "/admin/workspaces/"+wsID+"/projects", testAdmin, "", map[string]any{
-				"id": projectID, "name": projectID, "background": "frozen context", "policy": policy, "limits": policy,
-			})
-		}
-	}
-	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]string{"id": "unconfirmed", "name": "unconfirmed"})
-	f.want(201, "POST", "/admin/workspaces/unconfirmed/projects", testAdmin, "", map[string]any{
-		"id": "pr-unconfirmed", "name": "pr-unconfirmed", "background": "frozen context", "policy": policy, "limits": policy,
-	})
+	f.project("ws-notes", policy, policy, fixturePrNotes, fixturePrIntake)
+	f.project("ws-records", policy, policy, fixturePrRecords)
+	f.project("unconfirmed", policy, policy, fixturePrUnconfirmed)
 
 	anonymous, err := f.exchange("GET", providerAdminPath, "", "", nil, func(r *http.Request) {
 		r.Header.Del("X-Test-Host-Session")
@@ -193,8 +183,8 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	checkFault(t, anonymous, "unauthenticated")
 	checkFault(t, f.want(404, "GET", "/admin/workspaces/unknown/models", testAdmin, "", nil), "not_found")
 
-	notesKey := f.key("ws-notes", "pr-notes").Key
-	recordsKey := f.key("ws-records", "pr-records").Key
+	notesKey := f.key("ws-notes", fixturePrNotes).Key
+	recordsKey := f.key("ws-records", fixturePrRecords).Key
 	workspaceAdmin := f.workspaceAdmin("ws-notes")
 	checkFault(t, f.want(403, "GET", providerAdminPath, workspaceAdmin, "", nil), "forbidden")
 	checkFault(t, f.want(404, "GET", "/admin/workspaces/ws-records/models", workspaceAdmin, "", nil), "not_found")
@@ -328,7 +318,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 
 	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"},
-		NodeProject{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, NodeProject{WorkspaceID: "ws-records", ProjectID: "pr-records"})
+		NodeProject{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, NodeProject{WorkspaceID: "ws-records", ProjectID: fixturePrRecords})
 	doModelCall := func(status int, work assignment, id string) wireResponse {
 		t.Helper()
 		return f.want(status, "POST", "/nodes/provider-worker/attempts/"+work.AttemptID+"/model", node, "",
@@ -390,7 +380,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("revocation allowed an additional provider send: %d", source.modelCalls.Load())
 	}
 	f.claim(204, "provider-worker", node, "after-revoke")
-	modelCosts := ea5Costs(t, f, "workspace_id=ws-notes&project_id=pr-notes&source=managed_model")
+	modelCosts := ea5Costs(t, f, "workspace_id=ws-notes&project_id="+fixturePrNotes+"&source=managed_model")
 	if len(modelCosts.ByPriceVersion) != 2 || modelCosts.ByPriceVersion[0].ProviderID != "atlas" ||
 		modelCosts.ByPriceVersion[1].ProviderID != "boreal" {
 		t.Fatalf("same-name Provider models shared a price aggregate: %+v", modelCosts.ByPriceVersion)
@@ -429,16 +419,16 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 	ref := frozen.Bindings["summary"]
-	if err := op.requireProviderModel(Scope{ProjectID: "pr-notes", WorkspaceID: "ws-notes"}, ref); err != errPolicy {
+	if err := op.requireProviderModel(Scope{ProjectID: fixturePrNotes, WorkspaceID: "ws-notes"}, ref); err != errPolicy {
 		t.Fatalf("revoked grant requireProviderModel: %v", err)
 	}
-	if err := op.requireProviderModel(Scope{ProjectID: "pr-unconfirmed", WorkspaceID: "unconfirmed"}, ref); err != errPolicy {
+	if err := op.requireProviderModel(Scope{ProjectID: fixturePrUnconfirmed, WorkspaceID: "unconfirmed"}, ref); err != errPolicy {
 		t.Fatalf("unconfirmed workspace requireProviderModel: %v", err)
 	}
-	if err := op.requireProviderModel(Scope{ProjectID: "pr-records", WorkspaceID: "ws-records"}, ref); err != nil {
+	if err := op.requireProviderModel(Scope{ProjectID: fixturePrRecords, WorkspaceID: "ws-records"}, ref); err != nil {
 		t.Fatalf("active grant requireProviderModel: %v", err)
 	}
-	if err := op.requireProviderModel(Scope{ProjectID: "pr-notes", WorkspaceID: "ws-records"}, ref); err != errNotFound {
+	if err := op.requireProviderModel(Scope{ProjectID: fixturePrNotes, WorkspaceID: "ws-records"}, ref); err != errNotFound {
 		t.Fatalf("mismatched scope requireProviderModel: %v", err)
 	}
 	var count int

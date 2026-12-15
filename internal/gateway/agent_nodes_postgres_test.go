@@ -15,19 +15,19 @@ import (
 )
 
 func TestPostgresNodeDirectModelAccounting(t *testing.T) {
-	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}}, "direct")
+	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, "direct")
 	f.base = f.start()
 	other := f
 	other.base = other.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 4
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
-	alphaKey := f.key("alpha", "qa")
+	f.project("alpha", policy, policy, fixtureQA)
+	f.project("beta", policy, policy, fixtureQA)
+	alphaKey := f.key("alpha", fixtureQA)
 
-	const projectPath = "/admin/workspaces/alpha/projects/qa"
-	alphaProject := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
-	betaProject := NodeProject{WorkspaceID: "beta", ProjectID: "qa"}
+	const projectPath = "/admin/workspaces/alpha/projects/" + fixtureQA
+	alphaProject := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
+	betaProject := NodeProject{WorkspaceID: "beta", ProjectID: fixtureQA}
 
 	const providerCredential = "synthetic-provider-credential"
 	model := ea5SetupOpenAIModel(t, f, "fixture-direct", "https://example.invalid/v1", providerCredential, "assist", []string{routeNodeDirect}, nil)
@@ -50,7 +50,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	direct := consumerFixtureSnapshot(directAgent, "work", 3)
 	direct.ProviderID, direct.ModelID, direct.ModelRoute = model.ProviderID, model.ModelID, routeNodeDirect
 	f.addConsumerAgent(direct)
-	f.assignAgent("alpha", "qa", directAgent)
+	f.assignAgent("alpha", fixtureQA, directAgent)
 
 	const node = "direct"
 	const nodePath = "/nodes/" + node
@@ -78,7 +78,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 		t.Fatalf("registration returned route %q", beat.Agent.ModelRoute)
 	}
 	checkFault(t, f.beatWant(400, nodePath, token, map[string]any{
-		"ready_models": []ProjectReadyModels{{NodeProject: NodeProject{WorkspaceID: "alpha", ProjectID: "other"}, ModelIDs: []string{testModel}}},
+		"ready_models": []ProjectReadyModels{{NodeProject: NodeProject{WorkspaceID: "alpha", ProjectID: fixtureOther}, ModelIDs: []string{testModel}}},
 	}, accounting), "invalid_request")
 	f.beatWant(200, nodePath, token, nil, accounting)
 
@@ -86,7 +86,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 		t.Helper()
 		for _, n := range unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"] {
 			if n.ID == node && n.ReadyModels != nil {
-				return n.reportedModels(workspace, "qa")
+				return n.reportedModels(workspace, fixtureQA)
 			}
 		}
 		t.Fatal("direct node readiness was not returned")
@@ -161,7 +161,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	if project.ModelRequestsUsed != 1 || project.ModelRequestsReserved != 0 {
 		t.Fatalf("incorrect durable model accounting: %+v", project)
 	}
-	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa&limit=200", testAdmin, "", nil)
+	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id="+fixtureQA+"&limit=200", testAdmin, "", nil)
 	if bytes.Contains(audit.body, []byte(providerCredential)) || bytes.Contains(audit.body, []byte(digest)) {
 		t.Fatal("model audit exposed binding or request data")
 	}
@@ -181,12 +181,12 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 
 func TestPostgresExternalNodeScope(t *testing.T) {
 	f := newPostgresFixture(t).withResourceHosts(routeExternal, []Scope{
-		{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "alpha", ProjectID: "ops"},
+		{WorkspaceID: "alpha", ProjectID: fixtureQA}, {WorkspaceID: "alpha", ProjectID: fixtureOps},
 	}, "external")
 	f.base = f.start()
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 1
-	f.project("alpha", policy, policy, "qa", "ops", "other")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps, fixtureOther)
 	f.gatewayModel("alpha", true)
 	f.addAgent("managed-agent", "work", routeGateway, 1)
 	const externalProvider = "fixture-manager"
@@ -194,14 +194,14 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	external := consumerFixtureSnapshot(testAgent, "work", 0)
 	external.ProviderID, external.ModelRoute, external.Tools = externalProvider, routeExternal, []string{"records.read"}
 	f.addConsumerAgent(external)
-	f.assignAgent("alpha", "qa", "managed-agent")
-	f.assignAgent("alpha", "qa", testAgent)
-	f.assignAgent("alpha", "ops", testAgent)
-	qaKey := f.key("alpha", "qa")
-	opsKey := f.key("alpha", "ops")
-	otherKey := f.key("alpha", "other")
-	qa := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
-	ops := NodeProject{WorkspaceID: "alpha", ProjectID: "ops"}
+	f.assignAgent("alpha", fixtureQA, "managed-agent")
+	f.assignAgent("alpha", fixtureQA, testAgent)
+	f.assignAgent("alpha", fixtureOps, testAgent)
+	qaKey := f.key("alpha", fixtureQA)
+	opsKey := f.key("alpha", fixtureOps)
+	otherKey := f.key("alpha", fixtureOther)
+	qa := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
+	ops := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureOps}
 	form := map[string]any{
 		"id": "external", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
 		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{ops},
@@ -210,7 +210,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	checkFault(t, f.want(400, "POST", "/admin/nodes", testAdmin, "", form), "invalid_request")
 	form["capacity"], form["projects"] = 1, []NodeProject{qa, ops}
 	checkFault(t, f.want(400, "POST", "/admin/nodes", testAdmin, "", form), "invalid_request")
-	form["projects"] = []NodeProject{{WorkspaceID: "alpha", ProjectID: "foreign"}}
+	form["projects"] = []NodeProject{{WorkspaceID: "alpha", ProjectID: fixtureMissing}}
 	checkFault(t, f.want(404, "POST", "/admin/nodes", testAdmin, "", form), "not_found")
 	form["projects"] = []NodeProject{ops}
 	issued := unpack[struct {
@@ -242,10 +242,10 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("node update lost its issued scope: %+v", n)
 	}
 
-	f.want(404, "POST", "/resources/leases", qaKey.Token, "", map[string]string{
+	f.want(404, "POST", "/projects/"+fixtureQA+"/resources/leases", qaKey.Token, "", map[string]string{
 		"node_id": "external", "idempotency_key": "out-of-scope",
 	})
-	f.assignAgent("alpha", "other", testAgent)
+	f.assignAgent("alpha", fixtureOther, testAgent)
 	for _, id := range []string{
 		f.seedTask(opsKey.Token, consumerFixtureSnapshot("managed-agent", "work", 1), "managed"),
 		f.seedTask(otherKey.Token, external, "outside"),
@@ -255,7 +255,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	f.claim(204, "external", nodeToken, "external-poll")
 	id := f.seedTask(opsKey.Token, external, "allowed")
 	a := f.claimLoaded("external", nodeToken, "external-poll")
-	if a.TaskID != id || a.UserID != f.service(opsKey.Token).principalID || a.WorkspaceID != "alpha" || a.ProjectID != "ops" || a.ModelRoute != routeExternal {
+	if a.TaskID != id || a.UserID != f.service(opsKey.Token).principalID || a.WorkspaceID != "alpha" || a.ProjectID != fixtureOps || a.ModelRoute != routeExternal {
 		t.Fatalf("external assignment lost its route or original user scope: %+v", a)
 	}
 	grantPath := nodePath + "/attempts/" + a.AttemptID + "/tool-grants"
@@ -276,7 +276,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("scope revocation did not fence renewal or clear work: %s", beatWire.body)
 	}
 	checkFault(t, f.want(403, "POST", grantPath, nodeToken, "", grantBody), "policy_denied")
-	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", opsKey.Token, "", map[string]any{
+	checkFault(t, f.want(403, "POST", "/projects/"+fixtureOps+"/tool-grants/"+grant.ID+"/consume", opsKey.Token, "", map[string]any{
 		"arguments": arguments,
 	}), "policy_denied")
 	checkFault(t, f.finish(409, "external", nodeToken, a, "succeeded", "ref:outside"), "stale_lease")

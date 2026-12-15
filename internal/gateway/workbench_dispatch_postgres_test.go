@@ -18,13 +18,14 @@ import (
 )
 
 type pw06TestPublications struct {
+	scope       Scope
 	fixture     pw06Fixture
 	revoked     atomic.Bool
 	sameIDGroup atomic.Bool
 }
 
 func (s *pw06TestPublications) catalog(_ *operation, scope Scope) (int64, []workbenchTargetRoute, error) {
-	if scope != s.fixture.Scope {
+	if scope != s.scope {
 		return 0, nil, errNotFound
 	}
 	p := s.fixture.Publication
@@ -69,7 +70,7 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 
 func (s *pw06TestPublications) binding(op *operation, scope Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
 	primary := s.fixture.Bindings[s.fixture.Publication.DirectIDs[0]]
-	if scope != s.fixture.Scope || snapshot.ProviderID == primary.Provider && s.revoked.Load() {
+	if scope != s.scope || snapshot.ProviderID == primary.Provider && s.revoked.Load() {
 		return workbenchDispatchModel{}, errPolicy
 	}
 	return (workbenchDispatchOwners{}).binding(op, scope, snapshot)
@@ -99,8 +100,8 @@ func pw06Setup(f fixture, concurrency int, requestBudget int64) (fixture, fixtur
 	t := f.t
 	t.Helper()
 	f.config.LeaseTTL = 30 * time.Second
-	s := &pw06TestPublications{fixture: readPW06Fixture(t)}
-	scope := s.fixture.Scope
+	s := &pw06TestPublications{scope: Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, fixture: readPW06Fixture(t)}
+	scope := s.scope
 	f = f.withResourceHosts(routeGateway, []Scope{scope}, "worker", "worker-0", "worker-1")
 	f, second := pw06Start(f, s), pw06Start(f, s)
 	policy := basicPolicy()
@@ -120,7 +121,7 @@ func (s *pw06TestPublications) seedAgents(f fixture, db *sql.DB) {
 		snapshot.Harness, snapshot.Tools = "pinned "+agent, []string{"records.read"}
 		snapshot.Pricing = AgentPricing{"fixed", int64(100 + i), "TWD"}
 		f.addConsumerAgent(snapshot)
-		seedConsumerAgent(f.t, db, s.fixture.Scope, agent)
+		seedConsumerAgent(f.t, db, s.scope, agent)
 	}
 }
 
@@ -146,7 +147,7 @@ func pw06Gateway(f fixture, source workbenchDispatchSource) *Gateway {
 func pw06Enqueue(ctx context.Context, g *Gateway, token string, request WorkbenchTaskSubmission) (string, error) {
 	var id string
 	err := g.evaluationTx(ctx, func(op *operation) error {
-		actor, err := op.resolveConsumer(token)
+		actor, err := fixtureConsumer(op, token)
 		if err != nil {
 			return err
 		}
@@ -199,7 +200,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPostgresFixture(t)
 			a, b, db, key, source := pw06Setup(f, test.concurrency, test.budget)
-			scope := source.fixture.Scope
+			scope := source.scope
 			for _, ref := range source.fixture.Bindings {
 				seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: ref.Provider, ModelID: ref.Model})
 			}
@@ -317,7 +318,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	}))
 	defer backup.Close()
 	f, other, db, key, source := pw06Setup(base, 1, 6)
-	scope := source.fixture.Scope
+	scope := source.scope
 	for i, agent := range source.fixture.Publication.Groups["chain"].Agents {
 		ref := source.fixture.Bindings[agent]
 		endpoint := []string{primary, backup.URL}[i]
@@ -420,7 +421,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	grant := unpack[struct {
 		ID string `json:"grant_id"`
 	}](t, tool)
-	f.want(200, "POST", "/tool-grants/"+grant.ID+"/consume", key.Token, "", map[string]any{"arguments": map[string]any{}})
+	f.want(200, "POST", "/projects/"+scope.ProjectID+"/tool-grants/"+grant.ID+"/consume", key.Token, "", map[string]any{"arguments": map[string]any{}})
 	checkFault(t, model(f, toolAttempt, 502), "workbench_model_not_sent")
 	notSent(f, toolAttempt)
 	toolView := pw06Trace(t, queue, withToolID)

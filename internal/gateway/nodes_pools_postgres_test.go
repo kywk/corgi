@@ -53,6 +53,10 @@ func readPoolFixture(t *testing.T) poolFixture {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
+	out.AdminNode.Request["projects"] = []NodeProject{{WorkspaceID: managerWorkspace, ProjectID: managerProject}}
+	for _, invalid := range out.AdminNode.Invalid {
+		invalid.Request["projects"] = out.AdminNode.Request["projects"]
+	}
 	return out
 }
 
@@ -68,7 +72,7 @@ type managerEnv struct {
 const (
 	managerNode      = "/nodes/notes-team"
 	managerWorkspace = "notes-ws"
-	managerProject   = "notes-project"
+	managerProject   = fixtureNotesProject
 	managerProvider  = "fixture-manager"
 	managerClaude    = "claude-opus-5-5"
 	managerCodex     = "gpt-6.2-sol"
@@ -243,7 +247,7 @@ func TestPostgresManagerPoolsMatchProviderForSameModel(t *testing.T) {
 	const otherWorkspace = "other-workspace"
 	policy := basicPolicy()
 	policy.ModelIDs = []string{managerCodex}
-	f.project(otherWorkspace, policy, policy, "other-project")
+	f.project(otherWorkspace, policy, policy, fixtureOtherProject)
 	f.externalProvider(otherWorkspace, otherProvider, managerCodex)
 	wrong := workerPool{PoolID: "wrong", ProviderID: otherProvider, Model: managerCodex, Capacity: 1}
 	right := workerPool{PoolID: "right", ProviderID: managerProvider, Model: managerCodex, Capacity: 1}

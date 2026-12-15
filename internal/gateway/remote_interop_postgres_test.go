@@ -44,7 +44,7 @@ func remoteInteropToken(t *testing.T, cfg *Config, now time.Time) string {
 
 func publishRemoteInterop(t *testing.T, f fixture, up *httptest.Server) {
 	t.Helper()
-	s := Scope{WorkspaceID: "team", ProjectID: "work"}
+	s := Scope{WorkspaceID: "team", ProjectID: fixtureWork}
 	f.project(s.WorkspaceID, basicPolicy(), basicPolicy(), s.ProjectID)
 	project := releaseProjectPath(s)
 	c := aliasTestContract()
@@ -73,7 +73,7 @@ func publishRemoteInterop(t *testing.T, f fixture, up *httptest.Server) {
 	path := pw07PublicationPath(s)
 	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "publish", settings)))
 	pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
-	f.want(200, "PUT", project+"/consumers/app", testAdmin, "", consumerGrant{Enabled: true, Actions: []string{"discover", "invoke", "read", "resume", "cancel"}, Targets: []string{"work"}, Issuer: f.config.OAuth.Issuer, ClientID: "product"})
+	f.want(200, "PUT", project+"/consumers/app", f.workspaceAdmin(s.WorkspaceID), "", consumerGrant{Enabled: true, Actions: []string{"discover", "invoke", "read", "resume", "cancel"}, Targets: []string{"work"}, Issuer: f.config.OAuth.Issuer, ClientID: "product"})
 }
 
 func TestPostgresRemoteInteropAT15(t *testing.T) {
@@ -153,7 +153,7 @@ func TestPostgresRemoteInteropAT15(t *testing.T) {
 	})
 	publishRemoteInterop(t, f, up)
 	ctx := a2aclient.AttachServiceParams(t.Context(), a2aclient.ServiceParams{"Authorization": {"Bearer " + token}})
-	endpoint := a2a.NewAgentInterface(f.base+"/agents/work/http", a2a.TransportProtocolHTTPJSON)
+	endpoint := a2a.NewAgentInterface(f.base+"/v1/projects/"+fixtureWork+"/agents/work/http", a2a.TransportProtocolHTTPJSON)
 	client, err := a2aclient.NewFromEndpoints(ctx, []*a2a.AgentInterface{endpoint}, a2aclient.WithRESTTransport(http.DefaultClient))
 	if err != nil {
 		t.Fatal(err)

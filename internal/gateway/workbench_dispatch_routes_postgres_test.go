@@ -21,7 +21,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		gatewayNode, directNode, externalNode = "route-gateway", "route-direct", "route-external"
 		openAI, manager, externalModel        = "route-provider", "route-manager", "host-model"
 	)
-	scope := Scope{WorkspaceID: "route-workspace", ProjectID: "route-project"}
+	scope := Scope{WorkspaceID: "route-workspace", ProjectID: fixtureRouteProject}
 	projectNode := NodeProject{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID}
 	f := newPostgresFixture(t).
 		withResourceHosts(routeGateway, []Scope{scope}, gatewayNode).
@@ -38,9 +38,9 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	policy := basicPolicy()
 	policy.ModelIDs = []string{testModel, externalModel}
 	policy.ModelRequestBudget = 4
-	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, "sibling-project")
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, fixtureSiblingProject)
 	key := f.key(scope.WorkspaceID, scope.ProjectID).Token
-	siblingKey := f.key(scope.WorkspaceID, "sibling-project").Token
+	siblingKey := f.key(scope.WorkspaceID, fixtureSiblingProject).Token
 
 	var gatewayCalls, directCalls atomic.Int64
 	var rejectGatewayBackup atomic.Bool
@@ -143,7 +143,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		if err := queue.evaluationTx(t.Context(), func(op *operation) error {
 			var err error
 			if actor.consumerID == "" {
-				actor, err = op.resolveConsumer(key)
+				actor, err = fixtureConsumer(op, key)
 				if err != nil {
 					return err
 				}

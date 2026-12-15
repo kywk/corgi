@@ -32,8 +32,8 @@ func testAgentResourcePackageFixture(t *testing.T) fixture {
 	f = f.withReleaseAdmin(admin)
 	p := basicPolicy()
 	p.ModelRequestBudget = 100
-	f.project("alpha", p, p, "qa", "other")
-	f.project("beta", p, p, "qa", "other")
+	f.project("alpha", p, p, fixtureQA, fixtureOther)
+	f.project("beta", p, p, fixtureQA, fixtureOther)
 	return f
 }
 
@@ -162,11 +162,11 @@ func TestAgentResourcePackageRegistryPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	op := operation{tx: tx, ctx: context.Background()}
-	ready := agentresources.ReadyPackage{WorkspaceID: "alpha", ProjectID: "qa", PackageRequirement: agentresources.PackageRequirement{
+	ready := agentresources.ReadyPackage{WorkspaceID: "alpha", ProjectID: fixtureQA, PackageRequirement: agentresources.PackageRequirement{
 		Ref: agentresources.Ref{ResourceID: created.Resource.ResourceID, Revision: 1}, HostType: "codex", PackageSHA256: settings.Package.SHA256,
 	}}
 	capabilities := agentresources.Capabilities{PackageHosts: []string{"codex"}, ReadyPackages: []agentresources.ReadyPackage{ready}}
-	node := Node{Projects: []NodeProject{{"alpha", "qa"}, {"beta", "qa"}}}
+	node := Node{Projects: []NodeProject{{"alpha", fixtureQA}, {"beta", fixtureQA}}}
 	if err := op.validateAgentResourcePackageCapabilities(node, &capabilities); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	a := resourceGatewayAgent(testAgent)
 	a.Tools = []string{"records.read"}
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
-	const assignmentPath = "/admin/workspaces/alpha/projects/qa/agents/" + testAgent
+	const assignmentPath = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + testAgent
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
 		"allow_project_customization": true,
 		"agent_resource_delegation":   agentresources.Delegation{UseProjectSkills: true},
@@ -218,9 +218,9 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 			ManualSkills: []agentresources.ManualSkill{},
 		},
 	})
-	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, testAgent)
-	owner := f.key("alpha", "qa").Token
-	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, testAgent)
+	owner := f.key("alpha", fixtureQA).Token
+	project := NodeProject{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	worker := resourceTestNode(f, "worker", project)
 	f.want(200, "POST", "/nodes/worker/register", worker, "", resourceNodeReport(nil))
 	otherToken := resourceTestNode(f, "other", project)
@@ -255,7 +255,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 			RuntimeCapabilities: []string{agentresources.LayeredLoad},
 			PackageHosts:        []string{settings.Package.HostType},
 			ReadyPackages: []agentresources.ReadyPackage{{
-				WorkspaceID: "alpha", ProjectID: "qa",
+				WorkspaceID: "alpha", ProjectID: fixtureQA,
 				PackageRequirement: agentresources.PackageRequirement{
 					Ref: ref, HostType: settings.Package.HostType, PackageSHA256: settings.Package.SHA256,
 				},
@@ -286,11 +286,11 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	}
 	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", second, asset, second.LeaseVersion), "", worker, nil, nil), "not_found")
 	secondPath := assetPath("worker", second, newAsset, second.LeaseVersion)
-	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='other' WHERE node_id='worker'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='` + fixtureOther + `' WHERE node_id='worker'`); err != nil {
 		t.Fatal(err)
 	}
 	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", secondPath, "", worker, nil, nil), "not_found")
-	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='qa' WHERE node_id='worker'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='` + fixtureQA + `' WHERE node_id='worker'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_revocations (resource_id,revision,revocation) VALUES ($1,1,'{}')`, ref.ResourceID); err != nil {

@@ -27,15 +27,15 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	}))
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
+	f.project("beta", policy, policy, fixtureQA)
 	admin := "alpha"
-	consumer := f.key("alpha", "qa").Token
+	consumer := f.key("alpha", fixtureQA).Token
 	const agentID = "resource-resolution"
 	const company = "/admin/company-agents/" + agentID
-	const assignment = "/admin/workspaces/alpha/projects/qa/agents/" + agentID
+	const assignment = "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + agentID
 	policyPath, harness := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "harness", "policy", "Use approved summary rules.")
-	rule := agentResourcePolicyTestOverride("qa", agentresources.PlatformPolicyOptional, 1)
+	rule := agentResourcePolicyTestOverride(fixtureQA, agentresources.PlatformPolicyOptional, 1)
 	rule.WorkspaceID = "alpha"
 	agentResourcePolicyTestPublish(f, policyPath, f.releaseWant(200, "PUT", policyPath+"/draft", policyTestAuthor,
 		agentResourcePolicyTestDraft(0, 0, rule)), "publish-harness-policy")
@@ -95,12 +95,12 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	if before := readUsage(); before.Total != 1 || len(before.Usage) != 1 {
 		t.Fatalf("expected one usage before revocation: %+v", before)
 	}
-	f.revokeFixtureAction(f.releaseDB(), policyTestReviewer, workbenchSettingsRead, Scope{WorkspaceID: "alpha", ProjectID: "qa"})
+	f.revokeFixtureAction(f.releaseDB(), policyTestReviewer, workbenchSettingsRead, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA})
 	if after := readUsage(); after.Total != 0 || len(after.Usage) != 0 {
 		t.Fatalf("resource usage includes the revoked Project: %+v", after)
 	}
 
-	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, 0, agentID)
 	submitted := resourceTaskInput("resource-snapshot-one", a.ID)
 	id := f.invoke(consumer, submitted, nil)
 	settings := agentResourceTestSettings("Summarize in four fields.")

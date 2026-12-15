@@ -12,15 +12,15 @@ import (
 func TestPostgresPW08LedgerProjection(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
+	f.project("beta", policy, policy, fixtureQA)
 	f.node("statistics-node", "managed", "alpha")
 	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	f.gatewayModel("alpha", true)
-	seedScopedTask(t, db, f.key("alpha", "qa").Key, Task{ID: "billed", CreatedAt: at, Status: "succeeded"})
-	seedScopedTask(t, db, f.key("beta", "qa").Key, Task{ID: "other-tenant", CreatedAt: at, Status: "succeeded"})
+	seedScopedTask(t, db, f.key("alpha", fixtureQA).Key, Task{ID: "billed", CreatedAt: at, Status: "succeeded"})
+	seedScopedTask(t, db, f.key("beta", fixtureQA).Key, Task{ID: "other-tenant", CreatedAt: at, Status: "succeeded"})
 	attempt := seedStatisticsAttempt(t, db, "billed", 1, at, routeGateway)
 	ea3Exec(t, db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
 		VALUES ('billed',9,'TWD',$1),('other-tenant',99,'USD',$1)`, at)
@@ -31,9 +31,9 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,reserved_at,
 		period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,outcome,reason_code,input_tokens,
 		output_tokens,estimated_cost_micros) VALUES
-		($1,'released',1,'primary','alpha','qa','fixture-provider','assist',1,'gateway',$2,$2,$3,'TWD','{"version":1}',40,'released','not_sent','not_sent',NULL,NULL,NULL),
-		($1,'pending',1,'primary','alpha','qa','fixture-provider','assist',1,'gateway',$2,$2,$3,'USD','{"version":2}',70,'pending','unknown','outcome_unknown',NULL,NULL,NULL),
-		($1,'settled',1,'primary','alpha','qa','fixture-provider','assist',1,'gateway',$2,$2,$3,'USD',
+		($1,'released',1,'primary','alpha','`+fixtureQA+`','fixture-provider','assist',1,'gateway',$2,$2,$3,'TWD','{"version":1}',40,'released','not_sent','not_sent',NULL,NULL,NULL),
+		($1,'pending',1,'primary','alpha','`+fixtureQA+`','fixture-provider','assist',1,'gateway',$2,$2,$3,'USD','{"version":2}',70,'pending','unknown','outcome_unknown',NULL,NULL,NULL),
+		($1,'settled',1,'primary','alpha','`+fixtureQA+`','fixture-provider','assist',1,'gateway',$2,$2,$3,'USD',
 			'{"version":2,"input_micros_per_token":"3","output_micros_per_token":"8"}',70,'settled','succeeded','estimated',2,1,14)`,
 		attempt, at, at.Add(time.Hour))
 
@@ -52,12 +52,12 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 	}
 	ea5Value(t, price.EstimatedCost, "14")
 	ea5Value(t, price.Hold, "70")
-	stats := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?workspace_id=alpha&project_id=qa&"+q.Encode(), testAdmin, "", nil))
+	stats := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?workspace_id=alpha&project_id="+fixtureQA+"&"+q.Encode(), testAdmin, "", nil))
 	if len(stats.ByPriceVersion.Current) != 2 || len(stats.ByPriceVersion.Previous) != 0 ||
 		stats.ByPriceVersion.Current[1].EntryCount != price.EntryCount || stats.Current.Tasks.TaskCount != 1 {
 		t.Fatalf("statistics and ledger price groups disagree: %+v", stats)
 	}
-	second := read(testAdmin, "&workspace_id=alpha&project_id=qa&attempt_id="+attempt)
+	second := read(testAdmin, "&workspace_id=alpha&project_id="+fixtureQA+"&attempt_id="+attempt)
 	if len(second.Entries) != 4 || len(second.Totals) != 2 {
 		t.Fatalf("receipt and fee drill-down was not scoped to one attempt: %+v", second)
 	}
@@ -78,25 +78,25 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 		t.Fatalf("attempt and success fee projection: %+v", diagnostic)
 	}
 	f.want(404, "GET", "/admin/tasks/other-tenant/diagnostics", admin, "", nil)
-	f.want(404, "GET", "/admin/costs?workspace_id=beta&project_id=qa", admin, "", nil)
+	f.want(404, "GET", "/admin/costs?workspace_id=beta&project_id="+fixtureQA, admin, "", nil)
 	f.want(401, "GET", "/admin/costs", "", "", nil)
 	f.want(401, "GET", "/admin/costs", "invalid-test-token", "", nil)
-	node := f.want(200, "GET", "/admin/nodes/availability?workspace_id=alpha&project_id=qa", admin, "", nil)
+	node := f.want(200, "GET", "/admin/nodes/availability?workspace_id=alpha&project_id="+fixtureQA, admin, "", nil)
 	if nodes := unpack[map[string][]operationsNode](t, node)["nodes"]; len(nodes) != 1 || nodes[0].ID != "statistics-node" ||
 		bytes.Contains(node.body, []byte("project_ids")) {
 		t.Fatalf("node availability scope or projection: %s", node.body)
 	}
-	f.want(404, "GET", "/admin/nodes/availability?workspace_id=beta&project_id=qa", admin, "", nil)
+	f.want(404, "GET", "/admin/nodes/availability?workspace_id=beta&project_id="+fixtureQA, admin, "", nil)
 }
 
 func TestPostgresPW08DispatchAttempts(t *testing.T) {
 	f := postgresFixture(t)
 	db := adminTaskFixtureDB(t, f)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
 	f.node("statistics-node", "managed", "alpha")
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
-	seedScopedTask(t, db, f.key("alpha", "qa").Key, Task{ID: "fallback", CreatedAt: at, Status: "succeeded"})
+	seedScopedTask(t, db, f.key("alpha", fixtureQA).Key, Task{ID: "fallback", CreatedAt: at, Status: "succeeded"})
 	first := seedStatisticsAttempt(t, db, "fallback", 1, at, routeGateway)
 	second := seedStatisticsAttempt(t, db, "fallback", 2, at.Add(time.Second), routeGateway)
 	ea3Exec(t, db, `UPDATE gateway_tasks SET agent_id='backup',model_id='backup-model',model_requests=1,agent_snapshot='{"agent_id":"backup","agent_revision":3,"provider_id":"boreal","model_id":"backup-model"}'
@@ -104,7 +104,7 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 		INSERT INTO gateway_dispatches
 			(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 			provider_id,provider_model_id,model_version,initial_snapshot,skipped)
-			VALUES ('fallback','alpha','qa','group','summarizers',4,'ordered',ARRAY['primary','backup'],1,
+			VALUES ('fallback','alpha','`+fixtureQA+`','group','summarizers',4,'ordered',ARRAY['primary','backup'],1,
 			'boreal','backup-model',1,'{"agent_snapshot":{"agent_id":"primary","agent_revision":1,"provider_id":"atlas","model_id":"primary-model","harness":"pw08-private"}}',
 			'[]');`)
 	ea3Exec(t, db, `INSERT INTO gateway_dispatch_attempts
@@ -120,12 +120,12 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
 		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,
 		reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,outcome,reason_code)
-		VALUES ($1,'first-receipt',1,'primary','alpha','qa','atlas','primary-model',1,'gateway',$2,$2,$3,
+		VALUES ($1,'first-receipt',1,'primary','alpha','`+fixtureQA+`','atlas','primary-model',1,'gateway',$2,$2,$3,
 			'TWD','{"version":1}',40,'released','not_sent','provider_connect_failed')`,
 		first, at, at.Add(time.Hour))
 
 	const path = "/admin/tasks/fallback"
-	wire := f.want(200, "GET", path+"/diagnostics?workspace_id=alpha&project_id=qa", testAdmin, "", nil)
+	wire := f.want(200, "GET", path+"/diagnostics?workspace_id=alpha&project_id="+fixtureQA, testAdmin, "", nil)
 	d := unpack[taskDiagnostic](t, wire)
 	if d.Task.Target == nil || *d.Task.Target != (operationsTarget{Type: "group", ID: "summarizers"}) ||
 		d.Task.EffectiveAgentID == nil || *d.Task.EffectiveAgentID != "backup" || d.Dispatch == nil ||
@@ -156,7 +156,7 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 		t.Fatalf("successful fee must be attributable to the winning lease: %+v", hits)
 	}
 	window.Set("workspace_id", "alpha")
-	window.Set("project_id", "qa")
+	window.Set("project_id", fixtureQA)
 	window.Set("target_type", "group")
 	window.Set("target_id", "summarizers")
 	window.Set("agent_id", "primary")
@@ -174,15 +174,15 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 func TestPostgresPW08AuditSnapshot(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
+	f.project("alpha", policy, policy, fixtureQA)
+	f.project("beta", policy, policy, fixtureQA)
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	event := func(workspace, task string) {
 		t.Helper()
 		ea3Exec(t, db, `INSERT INTO gateway_audit
 			(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version)
-			VALUES ($1,'fixture.snapshot','ok','qa',$2,'',$3,'','','',1)`, at, workspace, task)
+			VALUES ($1,'fixture.snapshot','ok','`+fixtureQA+`',$2,'',$3,'','','',1)`, at, workspace, task)
 	}
 	event("alpha", "first")
 	event("beta", "other-scope")
@@ -197,7 +197,7 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 		return AdminIdentity{Actor: Actor{Kind: "human", ID: name}, Assignments: []RoleAssignment{grant}}, nil
 	})
 	const exports = "/admin/audit/exports"
-	body := map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"},
+	body := map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: fixtureQA},
 		"query": eventFilters{Action: "fixture.snapshot"}, "snapshot": true}
 	ea3Scoped(t, f, 403, "POST", exports, "reader", body)
 	checkpoint := unpack[auditCheckpoint](t, ea3Scoped(t, f, 201, "POST", exports, "exporter", body))
@@ -235,7 +235,7 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 		t.Fatalf("snapshot did not end: %+v", finished)
 	}
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "", map[string]any{
-		"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "export_before": at.Add(time.Hour),
+		"scope": Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, "export_before": at.Add(time.Hour),
 	})
 	if afterPurge := unpack[auditDelivery](t, read("")); len(afterPurge.Events) != 0 || afterPurge.DeliveryCursor != "" {
 		t.Fatalf("retention changed the completed snapshot: %+v", afterPurge)
@@ -243,7 +243,7 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 }
 
 func TestPostgresPW08WorkflowLinks(t *testing.T) {
-	qa, ops := Scope{WorkspaceID: "alpha", ProjectID: "qa"}, Scope{WorkspaceID: "alpha", ProjectID: "ops"}
+	qa, ops := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, Scope{WorkspaceID: "alpha", ProjectID: fixtureOps}
 	f := adminWorkflowFixture(t, qa, ops)
 	first := f.seedWorkflow(qa, "pw08-first")
 	second := f.seedWorkflow(qa, "pw08-second")
@@ -253,7 +253,7 @@ func TestPostgresPW08WorkflowLinks(t *testing.T) {
 		Runs       []workflowRun `json:"runs"`
 		NextCursor string        `json:"next_cursor"`
 	}
-	const path = "/admin/workflow-runs?workspace_id=alpha&project_id=qa"
+	const path = "/admin/workflow-runs?workspace_id=alpha&project_id=" + fixtureQA
 	wire := f.want(200, "GET", path+"&limit=1", operator, "", nil)
 	p1 := unpack[page](t, wire)
 	if len(p1.Runs) != 1 || p1.Runs[0].ID != second.ID || p1.NextCursor == "" {

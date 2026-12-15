@@ -58,9 +58,9 @@ func seedReleaseTask(t *testing.T, db *sql.DB, scope Scope, id string, snapshot 
 func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	qa := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
-	ops := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
-	beta := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	qa := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
+	ops := Scope{WorkspaceID: "alpha", ProjectID: fixtureOps}
+	beta := Scope{WorkspaceID: "beta", ProjectID: fixtureQA}
 	f.project(qa.WorkspaceID, policy, policy, qa.ProjectID, ops.ProjectID)
 	f.project(beta.WorkspaceID, policy, policy, beta.ProjectID)
 	admin := f.workspaceAdmin("alpha")
@@ -132,7 +132,7 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	checkFault(t, f.want(404, "GET", path, f.workspaceAdmin(beta.WorkspaceID), "", nil), "not_found")
 	checkFault(t, f.want(404, "GET", path+scopeQuery(ops), admin, "", nil), "not_found")
 	checkFault(t, f.want(404, "GET", path+scopeQuery(beta), testAdmin, "", nil), "not_found")
-	checkFault(t, f.want(400, "GET", path+"?project_id=qa", testAdmin, "", nil), "invalid_request")
+	checkFault(t, f.want(400, "GET", path+"?project_id="+fixtureQA, testAdmin, "", nil), "invalid_request")
 	manager := testAdminPrefix + workbenchWorkspaceManager + "|" + qa.WorkspaceID
 	checkFault(t, f.want(403, "GET", path, manager, "", nil), "forbidden")
 

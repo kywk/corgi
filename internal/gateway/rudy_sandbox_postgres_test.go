@@ -28,7 +28,7 @@ const (
 	sandboxA           = "sandbox-a"
 	sandboxB           = "sandbox-b"
 	sandboxWorkspace   = "alpha"
-	sandboxProject     = "qa"
+	sandboxProject     = fixtureQA
 	sandboxProjectPath = "/admin/workspaces/" + sandboxWorkspace + "/projects/" + sandboxProject
 	sandboxProviderID  = "sandbox-provider"
 	sandboxModelID     = "fixture-model"

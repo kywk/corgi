@@ -27,7 +27,7 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 20 * time.Second
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	f = f.withResourceHosts(routeGateway, []Scope{scope}, "n1", "n2")
 	f.base = f.start()
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
@@ -37,11 +37,11 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	t.Cleanup(func() { db.Close() })
 	policy, limits := basicPolicy(), basicPolicy()
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 10, 20
-	f.project("alpha", policy, limits, "qa")
+	f.project("alpha", policy, limits, fixtureQA)
 	f.gatewayModel("alpha", true)
 	f.addAgent(testAgent, "work", routeGateway, 1)
-	f.assignAgent("alpha", "qa", testAgent)
-	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", "qa").Token,
+	f.assignAgent("alpha", fixtureQA, testAgent)
+	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", fixtureQA).Token,
 		node: f.node("n1", "managed", "alpha"), other: f.node("n2", "managed", "alpha")}
 }
 
@@ -241,7 +241,7 @@ func TestPostgresNodeSessionOpenAndRejections(t *testing.T) {
 
 	// A node that has not registered cannot open a session.
 	fresh := unpack[map[string]json.RawMessage](t, e.f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}},
+		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: fixtureQA}},
 	}))
 	var token string
 	_ = json.Unmarshal(fresh["token"], &token)
@@ -496,7 +496,7 @@ func TestPostgresNodeSessionNotifications(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	e.f.want(200, "PUT", "/admin/nodes/n1", testAdmin, "", map[string]any{
 		"id": "n1", "name": "renamed", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1,
-		"projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}}, "enabled": false,
+		"projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, "enabled": false,
 	})
 	if state := nsAwait(t, hanging, 3*time.Second); wakeReason(state) != "policy" {
 		t.Fatalf("policy wake = %v", state)
@@ -638,7 +638,7 @@ func TestPostgresNodeSessionRevokedCredentialEndsSession(t *testing.T) {
 func TestPostgresNodeSessionHeartbeatBodyValidation(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.base = f.start()
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
+	f.project("alpha", basicPolicy(), basicPolicy(), fixtureQA)
 	e := nodeSessionEnv{f: f, node: f.node("n1", "managed", "alpha")}
 	s := e.open("n1", e.node)
 	code, state := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1, "draining": true})
@@ -658,7 +658,7 @@ func TestPostgresNodeSessionDefaults(t *testing.T) {
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 0
 	f.config.Sessions.PollWaitMax = time.Minute
 	f.base = f.start()
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
+	f.project("alpha", basicPolicy(), basicPolicy(), fixtureQA)
 	token := f.node("n1", "managed", "alpha")
 	info := unpack[sessionInfo](t, f.want(200, "POST", "/nodes/n1/sessions", token, "", map[string]any{"protocol_version": 1}))
 	if info.LeaseTTL != 60 || info.HeartbeatInterval != 10 || info.PollWaitMax != 25 {

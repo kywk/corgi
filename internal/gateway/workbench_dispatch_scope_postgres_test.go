@@ -18,16 +18,46 @@ func seedConsumerKey(t *testing.T, db *sql.DB, scope Scope, lineage string) issu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lineage == "" {
-		lineage = id
-		releaseExec(t, db, `INSERT INTO gateway_consumers (id,workspace_id,project_id,enabled,actions,targets)
-			VALUES ($1,$2,$3,true,'{discover,invoke,read,resume,cancel}','{*}')`, id, scope.WorkspaceID, scope.ProjectID)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
 	}
-	releaseExec(t, db, `INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,expires_at,lineage_id,
-		environment,owner_actor_id,owning_team,consumer_id,supersedes_key_id)
-		VALUES ($1,$2,$3,'fixture',$4,clock_timestamp(),clock_timestamp()+interval '1 day',$5,'non_prod','fixture-owner','fixture-team',$5,NULLIF($5,$1))`,
-		id, scope.WorkspaceID, scope.ProjectID, tokenHash(key), lineage)
-	return issuedKey{Key: ProjectKey{ID: id, LineageID: lineage}, Token: key}
+	defer tx.Rollback()
+	var previous *string
+	if lineage == "" {
+		lineage, err = randomID("lineage-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		consumer, err := randomID("consumer-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(`INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team)
+ VALUES ($1,$2,'fixture','non_prod','fixture-owner','fixture-team')`, scope.WorkspaceID, lineage); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(`INSERT INTO gateway_consumers(id,workspace_id,project_id,lineage_id,enabled,actions,targets)
+ VALUES ($1,$2,$3,$4,true,'{discover,invoke,read,resume,cancel}','{*}')`, consumer, scope.WorkspaceID, scope.ProjectID, lineage); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		err = tx.QueryRow(`SELECT k.id FROM gateway_keys k JOIN gateway_consumers c USING (workspace_id,lineage_id)
+ WHERE k.workspace_id=$1 AND k.lineage_id=$2 AND c.project_id=$3 AND c.enabled
+ AND NOT EXISTS (SELECT 1 FROM gateway_keys n WHERE n.supersedes_key_id=k.id)`, scope.WorkspaceID, lineage, scope.ProjectID).Scan(&previous)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mask := projectKeyPrefix + "…" + key[len(key)-6:]
+	if _, err = tx.Exec(`INSERT INTO gateway_keys (id,workspace_id,lineage_id,token_hash,token_mask,expires_at,supersedes_key_id)
+ VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 day',$6)`, id, scope.WorkspaceID, lineage, tokenHash(key), mask, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return issuedKey{Key: ProjectKey{ID: id, LineageID: lineage, WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID}, Token: key}
 }
 
 func seedConsumerAgent(t *testing.T, db *sql.DB, scope Scope, agentID string) {

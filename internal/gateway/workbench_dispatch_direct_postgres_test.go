@@ -20,8 +20,8 @@ import (
 func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 	const node = "direct-worker"
 	const toolID = "records.read"
-	source := &pw06TestPublications{fixture: readPW06Fixture(t)}
-	scope := source.fixture.Scope
+	source := &pw06TestPublications{scope: Scope{WorkspaceID: "ws-notes", ProjectID: fixturePrNotes}, fixture: readPW06Fixture(t)}
+	scope := source.scope
 	agents := source.fixture.Publication.Groups["chain"].Agents
 	primary, backup := source.fixture.Bindings[agents[0]], source.fixture.Bindings[agents[1]]
 	backup.Model = "summary-backup"
@@ -158,7 +158,7 @@ func TestPostgresPW06DirectNonDelivery(t *testing.T) {
 				t.Errorf("issue fixture grant: %v", err)
 				return runtime.Outcome{}, err
 			}
-			response, err := f.exchange("POST", "/tool-grants/"+grant.ID+"/consume", consumer, "", map[string]any{"arguments": args})
+			response, err := f.exchange("POST", "/projects/"+scope.ProjectID+"/tool-grants/"+grant.ID+"/consume", consumer, "", map[string]any{"arguments": args})
 			if err != nil || response.code != 200 {
 				t.Errorf("consume fixture grant: HTTP %d (%v)", response.code, err)
 				return runtime.Outcome{}, errors.New("fixture grant was not consumed")

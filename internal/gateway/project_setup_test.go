@@ -39,7 +39,7 @@ func TestProjectSetupRequest(t *testing.T) {
 }
 
 func TestProjectSetupRestrictedReader(t *testing.T) {
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	var op operation
 	op.actor.Assignments = []RoleAssignment{{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}}
 	plan := setupPlan{
@@ -55,12 +55,13 @@ func TestProjectSetupRestrictedReader(t *testing.T) {
 }
 
 func TestPostgresProjectSetup(t *testing.T) {
-	f, app, _ := keyGovernanceGateway(t)
-	f.project("beta", basicPolicy(), basicPolicy(), "qa")
-	f.seedGovernanceAgent(app.db, "alpha")
+	f := postgresFixture(t)
+	f.project("alpha", basicPolicy(), basicPolicy(), fixtureQA)
+	f.project("beta", basicPolicy(), basicPolicy(), fixtureQA)
+	f.seedGovernanceAgent(f.app.db, "alpha")
 	_, skill := publishTestAgentResource(f, alphaAgentResourcesPath, "skill", "Summarize in three fields.")
 	_, foreign := publishTestAgentResource(f, betaAgentResourcesPath, "skill", "Other workspace.")
-	const path = "/admin/workspaces/alpha/projects/qa/setup"
+	const path = "/admin/workspaces/alpha/projects/" + fixtureQA + "/setup"
 	admin := f.workspaceAdmin("alpha")
 	reader := testAdminPrefix + workbenchBusinessManager + "|alpha"
 	read := func(token string) projectSetup {
@@ -91,7 +92,7 @@ func TestPostgresProjectSetup(t *testing.T) {
 	if got := read(reader); !got.Partial || len(got.Models) != 0 || len(got.Agents) != 0 || len(got.Resources) != 1 {
 		t.Fatalf("restricted: %+v", got)
 	}
-	if got := unpack[projectSetup](t, f.want(200, "GET", "/admin/workspaces/beta/projects/qa/setup", testAdmin, "", nil)); got.Revision != 0 {
+	if got := unpack[projectSetup](t, f.want(200, "GET", "/admin/workspaces/beta/projects/"+fixtureQA+"/setup", testAdmin, "", nil)); got.Revision != 0 {
 		t.Fatalf("cross-workspace: %+v", got)
 	}
 	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+testProvider, testAdmin, "", map[string]bool{"enabled": false})

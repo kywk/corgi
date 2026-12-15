@@ -9,14 +9,14 @@ import (
 )
 
 func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "original-worker")
 	f.config.LeaseTTL = 30 * time.Second
 	f.base = f.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy, "qa", "ops")
-	issued := f.key("alpha", "qa")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
+	issued := f.key("alpha", fixtureQA)
 	key := issued.Token
 	const catalog = "/admin/company-agents/" + testAgent
 	initialPrice := AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"}
@@ -71,8 +71,7 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	first := f.claimLoaded(originalNode, originalToken, "first")
 	checkOriginalWork(first, id)
 	checkCharge(id, 0, AgentPricing{})
-	rotationPath := "/admin/workspaces/alpha/projects/qa/keys/" + issued.Key.ID + "/rotate"
-	rotated := unpack[issuedKey](t, f.want(201, "POST", rotationPath, testAdmin, "", nil))
+	rotated := f.rotateFixtureKey(issued, nil)
 	releaseExec(t, db, `UPDATE gateway_keys SET expires_at=clock_timestamp() WHERE id=$1`, issued.Key.ID)
 	newPrice := AgentPricing{Kind: "fixed", AmountMinor: 325, Currency: "USD"}
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{

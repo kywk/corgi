@@ -132,8 +132,8 @@ func TestPostgresWorkbenchRBACFixture(t *testing.T) {
 // lacks to be 403 in its own Workspace.
 func TestPostgresRoleCrossWorkspaceDenial(t *testing.T) {
 	g := openScopeGateway(t)
-	seedScope(t, g.db, "ws-a", "pr-1")
-	seedScope(t, g.db, "ws-b", "pr-1")
+	seedScope(t, g.db, "ws-a", fixturePr1)
+	seedScope(t, g.db, "ws-b", fixturePr1)
 	for role, actions := range workbenchRoleActions {
 		t.Run(role, func(t *testing.T) {
 			scope := Scope{WorkspaceID: "ws-a"}
@@ -142,10 +142,10 @@ func TestPostgresRoleCrossWorkspaceDenial(t *testing.T) {
 			}
 			held := []RoleAssignment{{ID: "r", Role: role, Scope: scope}}
 			for _, action := range actions {
-				if _, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-a", ProjectID: "pr-1"}); err != nil {
+				if _, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-a", ProjectID: fixturePr1}); err != nil {
 					t.Fatalf("%s in own Project: %v", action, err)
 				}
-				_, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-b", ProjectID: "pr-1"})
+				_, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-b", ProjectID: fixturePr1})
 				if role == workbenchSuperadmin {
 					if err != nil {
 						t.Fatalf("superadmin %s in another Workspace: %v", action, err)
@@ -169,14 +169,14 @@ func TestPostgresRoleCrossWorkspaceDenial(t *testing.T) {
 // Workspace status and creation are for a superadmin only.
 func TestPostgresStatusActionsByRole(t *testing.T) {
 	g := openScopeGateway(t)
-	seedScope(t, g.db, "ws-a", "pr-1")
-	seedScope(t, g.db, "ws-b", "pr-1")
+	seedScope(t, g.db, "ws-a", fixturePr1)
+	seedScope(t, g.db, "ws-b", fixturePr1)
 	admin := scopeCall{g, []RoleAssignment{{ID: "a", Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "ws-a"}}}}
 	manager := scopeCall{g, []RoleAssignment{{ID: "m", Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "ws-a"}}}}
 	root := scopeCall{g, superadmin}
 	// Project status is gated by project.write on the Project's Workspace
 	// (the event outbox write belongs to the event ticket, so only the gate is checked).
-	project := Scope{WorkspaceID: "ws-a", ProjectID: "pr-1"}
+	project := Scope{WorkspaceID: "ws-a", ProjectID: fixturePr1}
 	for name, c := range map[string]struct {
 		who  []RoleAssignment
 		want error
@@ -189,7 +189,7 @@ func TestPostgresStatusActionsByRole(t *testing.T) {
 			t.Fatalf("%s: Project status gate: %v; want %v", name, err, c.want)
 		}
 	}
-	if _, err := decideWith(t, g, admin.assignments, workbenchProjectWrite, Scope{WorkspaceID: "ws-b", ProjectID: "pr-1"}); err != errNotFound {
+	if _, err := decideWith(t, g, admin.assignments, workbenchProjectWrite, Scope{WorkspaceID: "ws-b", ProjectID: fixturePr1}); err != errNotFound {
 		t.Fatalf("workspace admin on another Workspace's Project: %v", err)
 	}
 	archive := map[string]any{"status": workspaceArchived, "reason": "close"}
@@ -201,8 +201,8 @@ func TestPostgresStatusActionsByRole(t *testing.T) {
 // A per-action revocation removes only that action, only within its scope.
 func TestPostgresActionRevocation(t *testing.T) {
 	g := openScopeGateway(t)
-	seedScope(t, g.db, "ws-a", "pr-1")
-	seedScope(t, g.db, "ws-b", "pr-1")
+	seedScope(t, g.db, "ws-a", fixturePr1)
+	seedScope(t, g.db, "ws-b", fixturePr1)
 	audit := []RoleAssignment{{ID: "a", Role: workbenchAudit, Scope: Scope{}, Permissions: []string{PermissionAuditExport}}}
 	ctx := context.Background()
 	tx, now, err := g.transaction(ctx)

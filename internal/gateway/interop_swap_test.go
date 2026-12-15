@@ -148,7 +148,7 @@ func checkInteropEntry(t *testing.T, want, got EffectivePublication) {
 
 func checkInteropRound(t *testing.T, f fixture, path string, revision int64, id string) EffectivePublication {
 	t.Helper()
-	page := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?workspace_id=team&project_id=work&limit=200", testAdmin, "", nil))
+	page := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?workspace_id=team&project_id="+fixtureWork+"&limit=200", testAdmin, "", nil))
 	count := 0
 	for _, task := range page.Tasks {
 		if task.PublicationRev == nil || *task.PublicationRev != revision {

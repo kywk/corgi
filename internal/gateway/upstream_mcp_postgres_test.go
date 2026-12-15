@@ -7,7 +7,7 @@ import (
 )
 
 func TestPostgresAT17MCPBinding(t *testing.T) {
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	const node, tool = "mcp-worker", "records.read"
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
 	snapshot.Tools = []string{tool}
@@ -16,23 +16,23 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	f = pw06Start(f, consumerFixturePublication{scope: {snapshot}})
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy, "qa", "sibling")
+	f.project("alpha", policy, policy, fixtureQA, fixtureSibling)
 	db := f.releaseDB()
 	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID})
 	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, db, scope, testAgent)
 	token := f.node(node, "managed", "alpha")
-	key := f.key("alpha", "qa").Token
+	key := f.key("alpha", fixtureQA).Token
 	taskID := f.seedTask(key, snapshot, "at17")
 	a := f.claimLoaded(node, token, "at17")
 	grant := unpack[ToolGrant](t, f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/tool-grants", token, "", map[string]any{
 		"lease_version": a.LeaseVersion, "call_id": "read", "tool_id": tool, "arguments": map[string]any{},
 	}))
 	digest := strings.Repeat("a", 64)
-	path := "/admin/workspaces/alpha/projects/qa/agents/" + testAgent + "/mcp-tools/" + tool
+	path := "/admin/workspaces/alpha/projects/" + fixtureQA + "/agents/" + testAgent + "/mcp-tools/" + tool
 	const reviewer = testAdminPrefix + workbenchSuperadmin + "|"
 	review := map[string]string{"binding_sha256": digest}
-	consume := "/tool-grants/" + grant.ID + "/consume"
+	consume := "/projects/" + fixtureQA + "/tool-grants/" + grant.ID + "/consume"
 	check := func(status int, token, hash string) {
 		t.Helper()
 		body := map[string]any{"arguments": map[string]any{}}
@@ -44,14 +44,14 @@ func TestPostgresAT17MCPBinding(t *testing.T) {
 	check(403, key, digest)
 	f.want(403, "PUT", path, f.workspaceAdmin("alpha"), "", review)
 	f.want(204, "PUT", path, reviewer, "", review)
-	check(404, f.key("alpha", "sibling").Token, digest)
+	f.want(404, "POST", "/projects/"+fixtureSibling+"/tool-grants/"+grant.ID+"/consume", f.key("alpha", fixtureSibling).Token, "alice", map[string]any{"arguments": map[string]any{}, "binding_sha256": digest})
 	check(403, key, "")
 	check(403, key, strings.Repeat("b", 64))
 	f.want(204, "DELETE", path, reviewer, "", nil)
 	check(403, key, digest)
 	check(403, key, "")
 	f.want(204, "PUT", path, reviewer, "", review)
-	check(404, f.key("alpha", "qa").Token, digest)
+	check(404, f.key("alpha", fixtureQA).Token, digest)
 	f.want(409, "POST", consume, key, "", map[string]any{"arguments": map[string]any{"changed": true}, "binding_sha256": digest})
 	check(200, key, digest)
 	check(409, key, digest)

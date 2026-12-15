@@ -28,8 +28,8 @@ func TestLinearRoutes(t *testing.T) {
 	g := Gateway{mux: http.NewServeMux()}
 	g.routes()
 	for _, path := range []string{
-		"/v1/workflow-runs", "/v1/workflow-runs/r/cancel", "/v1/workflow-runs/r/steps/1/resume",
-		"/v1/linear-runs", "/v1/admin/workspaces/a/projects/p/workflow-definitions/d/publish",
+		"/v1/projects/" + fixtureQA + "/workflow-runs", "/v1/projects/" + fixtureQA + "/workflow-runs/r/cancel", "/v1/projects/" + fixtureQA + "/workflow-runs/r/steps/1/resume",
+		"/v1/projects/" + fixtureQA + "/linear-runs", "/v1/admin/workspaces/a/projects/" + fixtureQA + "/workflow-definitions/d/publish",
 	} {
 		_, pattern := g.mux.Handler(httptest.NewRequest("POST", path, nil))
 		if pattern == "" || pattern == "/" {
@@ -110,7 +110,7 @@ func TestLinearDeadlineAndReports(t *testing.T) {
 }
 
 func TestPostgresLinearWorkflow(t *testing.T) {
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	const worker = "linear-worker"
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, worker)
 	f.config.LeaseTTL = time.Minute
@@ -123,10 +123,10 @@ func TestPostgresLinearWorkflow(t *testing.T) {
 	app.workbenchDispatch = consumerFixturePublication{scope: {snapshot}}
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy, "qa", "other")
+	f.project("alpha", policy, policy, fixtureQA, fixtureOther)
 	f.seedGovernanceAgent(app.db, "alpha")
-	key := f.key("alpha", "qa").Token
-	other := f.key("alpha", "other").Token
+	key := f.key("alpha", fixtureQA).Token
+	other := f.key("alpha", fixtureOther).Token
 	token := f.node(worker, "managed", "alpha")
 	project := releaseProjectPath(scope)
 	d := project + "/workflow-definitions/handoff"
@@ -149,15 +149,15 @@ func TestPostgresLinearWorkflow(t *testing.T) {
 		if body == nil {
 			method = "GET"
 		}
-		return unpack[linearRun](t, f.want(200, method, path, key, "", body))
+		return unpack[linearRun](t, f.want(200, method, "/projects/"+fixtureQA+path, key, "", body))
 	}
 	run := host("/linear-runs", start)
 	if run.ID == "" || host("/linear-runs", start).ID != run.ID {
 		t.Fatal(run)
 	}
 	path := "/linear-runs/" + run.ID
-	f.want(404, "GET", path, other, "", nil)
-	f.want(404, "GET", path, f.key("alpha", "qa").Token, "", nil)
+	f.want(404, "GET", "/projects/"+fixtureOther+path, other, "", nil)
+	f.want(404, "GET", "/projects/"+fixtureQA+path, f.key("alpha", fixtureQA).Token, "", nil)
 	*b.Expected = 1
 	*b.Graph.Limit = 0
 	f.releaseWant(200, "PUT", d, "editor", b)

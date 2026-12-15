@@ -3,14 +3,30 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 )
+
+// Token-only task seeds require exactly one project grant. A scalar subquery
+// rejects ambiguous credentials instead of picking a project by row order.
+func fixtureConsumer(op *operation, token string) (principal, error) {
+	var project string
+	err := op.row(`SELECT (SELECT c.project_id FROM gateway_consumers c
+ WHERE c.workspace_id=k.workspace_id AND c.lineage_id=k.lineage_id)
+ FROM gateway_keys k WHERE k.token_hash=$1`, tokenHash(token)).Scan(&project)
+	if err != nil {
+		return principal{}, err
+	}
+	op.request = httptest.NewRequest("POST", "/v1/projects/"+project, nil)
+	op.request.SetPathValue("project", project)
+	return op.resolveConsumer(token)
+}
 
 func (f fixture) service(token string) principal {
 	f.t.Helper()
 	var a principal
 	err := f.app.evaluationTx(f.t.Context(), func(op *operation) error {
 		var err error
-		a, err = op.resolveConsumer(token)
+		a, err = fixtureConsumer(op, token)
 		return err
 	})
 	if err != nil {
@@ -29,7 +45,7 @@ func (f fixture) seedTaskInput(token string, snapshot CompanyAgentSnapshot, key 
 	f.t.Helper()
 	var id string
 	err := f.app.evaluationTx(f.t.Context(), func(op *operation) error {
-		a, err := op.resolveConsumer(token)
+		a, err := fixtureConsumer(op, token)
 		if err != nil {
 			return err
 		}
@@ -77,7 +93,7 @@ func (f fixture) invoke(token string, m invocationMessage, want *apiError) strin
 	f.t.Helper()
 	var id string
 	err := f.app.evaluationTx(f.t.Context(), func(op *operation) error {
-		a, err := op.resolveConsumer(token)
+		a, err := fixtureConsumer(op, token)
 		if err != nil {
 			return err
 		}
