@@ -45,4 +45,5 @@ FROM selected s WHERE v.resource_id=s.resource_id AND v.revision=s.revision`
 
 const purgeUnreferencedAgentResourceBlobs = `DELETE FROM gateway_agent_resource_blobs blob
 	WHERE NOT EXISTS (SELECT 1 FROM gateway_agent_resource_version_attachments v WHERE v.sha256=blob.sha256)
-	AND NOT EXISTS (SELECT 1 FROM gateway_agent_resource_draft_attachments d WHERE d.sha256=blob.sha256)`
+	AND NOT EXISTS (SELECT 1 FROM gateway_agent_resource_draft_attachments d WHERE d.sha256=blob.sha256)
+	AND NOT EXISTS (SELECT 1 FROM gateway_registration_candidates c WHERE c.text_sha256=blob.sha256)`
