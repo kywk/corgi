@@ -57,6 +57,7 @@ export interface Workspace {
 }
 
 export interface KeyEntry {
+  accessClient?: string;
   workspaceId: string;
   maskedKey?: string;
   id: string;
@@ -90,6 +91,7 @@ export interface ProjectGrant {
   reason?: string | null;
 }
 export interface KeyIssue {
+  accessClient?: string;
   name: string;
   owner: string;
   owningTeam: string;
