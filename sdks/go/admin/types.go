@@ -34,25 +34,27 @@ type SessionWorkspace struct {
 
 // Consumer represents a registered OAuth consumer binding under a Project.
 type Consumer struct {
-	ConsumerID  string     `json:"consumer_id"`
-	WorkspaceID string     `json:"workspace_id,omitempty"`
-	ProjectID   string     `json:"project_id,omitempty"`
-	Issuer      string     `json:"issuer,omitempty"`
-	ClientID    string     `json:"client_id,omitempty"`
-	Enabled     bool       `json:"enabled"`
-	Actions     []string   `json:"actions"`
-	Targets     []string   `json:"targets"`
-	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	AccessClient string     `json:"accessClient,omitempty"`
+	ConsumerID   string     `json:"consumer_id"`
+	WorkspaceID  string     `json:"workspace_id,omitempty"`
+	ProjectID    string     `json:"project_id,omitempty"`
+	Issuer       string     `json:"issuer,omitempty"`
+	ClientID     string     `json:"client_id,omitempty"`
+	Enabled      bool       `json:"enabled"`
+	Actions      []string   `json:"actions"`
+	Targets      []string   `json:"targets"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
 // PutConsumerRequest replaces a consumer's authorization binding.
 // Issuer and ClientID are required.
 type PutConsumerRequest struct {
-	Issuer   string   `json:"issuer,omitempty"`
-	ClientID string   `json:"client_id,omitempty"`
-	Enabled  bool     `json:"enabled"`
-	Actions  []string `json:"actions"`
-	Targets  []string `json:"targets"`
+	AccessClient string   `json:"accessClient,omitempty"`
+	Issuer       string   `json:"issuer,omitempty"`
+	ClientID     string   `json:"client_id,omitempty"`
+	Enabled      bool     `json:"enabled"`
+	Actions      []string `json:"actions"`
+	Targets      []string `json:"targets"`
 }
 
 type Grant struct {
@@ -64,6 +66,7 @@ type Grant struct {
 }
 
 type Key struct {
+	AccessClient    string     `json:"accessClient,omitempty"`
 	ID              string     `json:"id"`
 	WorkspaceID     string     `json:"workspaceId"`
 	LineageID       string     `json:"lineageId"`
@@ -95,6 +98,7 @@ type IssuedKey struct {
 }
 
 type CreateKeyRequest struct {
+	AccessClient      string     `json:"accessClient,omitempty"`
 	Name              string     `json:"name"`
 	Environment       string     `json:"environment"`
 	Owner             string     `json:"owner"`

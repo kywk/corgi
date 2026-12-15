@@ -23,9 +23,9 @@ type consumerProject struct {
 	ParentProjectID *string `json:"parentProjectId"`
 }
 
-const grantedProjects = ` FROM gateway_consumers c
+const grantedProjects = ` FROM gateway_consumers c ` + activeClientJoin + `
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
- WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.enabled AND p.status<>'archived'`
+ WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.enabled AND p.status<>'archived' AND cardinality(` + effectiveActions + `)>0`
 
 var consumerProjectID = regexp.MustCompile(`^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -54,7 +54,7 @@ func consumerHandshake(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT p.id,p.slug,p.name,c.actions`+grantedProjects+`
+	rows, err := op.rows(`SELECT p.id,p.slug,p.name,`+effectiveActions+grantedProjects+`
  AND (p.id=ANY($3::text[]) OR p.slug=ANY($3::text[]))`, a.WorkspaceID, a.keyLineageID, pq.Array(in.Projects))
 	if err != nil {
 		return reply{}, err
@@ -62,8 +62,9 @@ func consumerHandshake(op *operation) (reply, error) {
 	defer rows.Close()
 	type grant struct {
 		consumerProject
-		Index       int            `json:"index"`
-		Permissions map[string]any `json:"permissions"`
+		AccessClient string         `json:"accessClient"`
+		Index        int            `json:"index"`
+		Permissions  map[string]any `json:"permissions"`
 	}
 	byRef := map[string]grant{}
 	for rows.Next() {
@@ -72,6 +73,7 @@ func consumerHandshake(op *operation) (reply, error) {
 		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, pq.Array(&actions)); err != nil {
 			return reply{}, err
 		}
+		item.AccessClient = a.accessClientID
 		item.Permissions = map[string]any{"access": true, "createSubproject": false, "actions": actions}
 		byRef[item.ID] = item
 		if item.Slug != nil {
@@ -92,6 +94,7 @@ func consumerHandshake(op *operation) (reply, error) {
 		}
 	}
 	return respond(200, map[string]any{
+
 		"workspace": map[string]string{"id": a.WorkspaceID, "name": workspace},
 		"apiKey":    map[string]any{"name": name, "expiresAt": expires.UTC()},
 		"projects":  projects,

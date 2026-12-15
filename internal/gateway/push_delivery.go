@@ -83,10 +83,11 @@ func (op *operation) authorizePush(s event.Subscription, e event.Event, target *
  JOIN gateway_workspaces w ON w.id=a.workspace_id AND w.status='active'
  JOIN gateway_projects j ON (j.workspace_id,j.id)=(a.workspace_id,a.project_id) AND j.status<>'archived'
  JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.id)=(a.workspace_id,a.project_id,a.consumer_id)
- JOIN gateway_principals b ON (b.workspace_id,b.project_id,b.consumer_id,b.id)
+ `+activeClientJoin+` JOIN gateway_principals b ON (b.workspace_id,b.project_id,b.consumer_id,b.id)
  = (a.workspace_id,a.project_id,a.consumer_id,a.principal_id)
  WHERE a.id=$1 AND a.task_id=$2 AND a.workspace_id=$3 AND a.project_id=$4 AND a.consumer_id=$5
  AND a.principal_id=$6 AND a.user_id=$6 AND a.destination_id=$7
+ AND 'read'=ANY(cp.actions) AND ('*'=ANY(cp.targets) OR p.alias=ANY(cp.targets))
  AND c.enabled AND 'read'=ANY(c.actions) AND ('*'=ANY(c.targets) OR p.alias=ANY(c.targets))
  AND (CASE WHEN a.push_key_id IS NULL THEN EXISTS (
  SELECT FROM gateway_oauth_clients o WHERE o.consumer_id=c.id AND o.enabled AND o.issuer=$8

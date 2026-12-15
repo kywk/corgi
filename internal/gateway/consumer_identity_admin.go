@@ -9,11 +9,12 @@ import (
 )
 
 type consumerGrant struct {
-	Enabled  bool     `json:"enabled"`
-	Actions  []string `json:"actions"`
-	Targets  []string `json:"targets"`
-	Issuer   string   `json:"issuer,omitempty"`
-	ClientID string   `json:"client_id,omitempty"`
+	AccessClient clientReference `json:"accessClient,omitempty"`
+	Enabled      bool            `json:"enabled"`
+	Actions      []string        `json:"actions"`
+	Targets      []string        `json:"targets"`
+	Issuer       string          `json:"issuer,omitempty"`
+	ClientID     string          `json:"client_id,omitempty"`
 }
 
 type consumerView struct {
@@ -21,7 +22,7 @@ type consumerView struct {
 	consumerGrant
 }
 
-const consumerSelect = `SELECT c.id,c.enabled AND COALESCE(o.enabled,true),c.actions,c.targets,
+const consumerSelect = `SELECT c.id,c.access_client_id,c.enabled AND COALESCE(o.enabled,true),c.actions,c.targets,
  COALESCE(o.issuer,''),COALESCE(o.client_id,'')
  FROM gateway_consumers c LEFT JOIN gateway_oauth_clients o ON
  (c.workspace_id,c.project_id,c.id)=(o.workspace_id,o.project_id,o.consumer_id)
@@ -29,7 +30,7 @@ const consumerSelect = `SELECT c.id,c.enabled AND COALESCE(o.enabled,true),c.act
 
 func scanConsumer(row scanner) (consumerView, error) {
 	var c consumerView
-	err := row.Scan(&c.ID, &c.Enabled, pq.Array(&c.Actions), pq.Array(&c.Targets), &c.Issuer, &c.ClientID)
+	err := row.Scan(&c.ID, &c.AccessClient, &c.Enabled, pq.Array(&c.Actions), pq.Array(&c.Targets), &c.Issuer, &c.ClientID)
 	return c, err
 }
 
@@ -51,10 +52,13 @@ func getConsumers(op *operation) (reply, error) {
 }
 
 func (g *consumerGrant) validate() error {
-	if g.Actions == nil || g.Targets == nil || (g.Enabled && (len(g.Actions) == 0 || len(g.Targets) == 0)) {
+	if g.Actions == nil || g.Targets == nil || g.Enabled && len(g.Actions) == 0 {
 		return invalid("Specify actions and targets for the consumer")
 	}
 	for _, a := range g.Actions {
+		if g.Enabled && len(g.Targets) == 0 && !registrationAction(a) {
+			return invalid("Only registration actions allow empty targets")
+		}
 		if !consumerAction(a) {
 			return invalid("Invalid consumer action")
 		}
@@ -96,14 +100,22 @@ func putConsumer(op *operation) (reply, error) {
 	if err := grant.validate(); err != nil {
 		return reply{}, err
 	}
+	grants := []keyGrant{{ProjectID: p.ID, Enabled: grant.Enabled, Actions: grant.Actions, Targets: grant.Targets}}
 	op.event.TargetActorID = id
 	// A key family is created only by key issuance. Never attach an OAuth
 	// credential to it, or let a new client inherit another principal's history.
 	existing, err := scanConsumer(op.row(consumerSelect+" AND c.id=$3 FOR UPDATE OF c", p.WorkspaceID, p.ID, id))
 	switch err {
 	case nil:
-		if existing.Issuer != grant.Issuer || existing.ClientID != grant.ClientID {
+		if existing.Issuer != grant.Issuer || existing.ClientID != grant.ClientID || grant.AccessClient != "" && grant.AccessClient != existing.AccessClient {
 			return reply{}, errConflict
+		}
+		grant.AccessClient = existing.AccessClient
+		// A pure disable must remain possible after a ceiling is reduced.
+		if grant.Enabled || !subset(grant.Actions, existing.Actions) || !subset(grant.Targets, existing.Targets) {
+			if err := op.checkCredentialClient(workbenchKeyIssue, p.WorkspaceID, string(grant.AccessClient), grants); err != nil {
+				return reply{}, err
+			}
 		}
 	case sql.ErrNoRows:
 		if grant.Issuer == "" {
@@ -112,9 +124,18 @@ func putConsumer(op *operation) (reply, error) {
 		if op.gateway.oauth == nil || grant.Issuer != op.gateway.oauth.issuer {
 			return reply{}, invalid("Unknown OAuth issuer")
 		}
+		if grant.AccessClient == "" {
+			client, err := op.createCredentialClient(p.WorkspaceID, id, grants)
+			if err != nil {
+				return reply{}, err
+			}
+			grant.AccessClient = clientReference(client)
+		} else if err := op.checkCredentialClient(workbenchKeyIssue, p.WorkspaceID, string(grant.AccessClient), grants); err != nil {
+			return reply{}, err
+		}
 		var inserted string
-		err = op.row(`INSERT INTO gateway_consumers(id,workspace_id,project_id,created_at)
-  VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`, id, p.WorkspaceID, p.ID, op.now).Scan(&inserted)
+		err = op.row(`INSERT INTO gateway_consumers(id,workspace_id,project_id,created_at,access_client_id)
+  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id`, id, p.WorkspaceID, p.ID, op.now, grant.AccessClient).Scan(&inserted)
 		if err == sql.ErrNoRows {
 			return reply{}, errConflict
 		}

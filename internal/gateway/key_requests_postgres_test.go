@@ -67,3 +67,42 @@ func TestPA12RequestRevalidation(t *testing.T) {
 	keyCall(t, g, "bob", "POST", path+"/reject", `{"revision":3,"reason":"declined"}`, 200)
 	keyCall(t, g, "alice", "POST", path+"/issue", `{"revision":4}`, 409)
 }
+
+func TestCR11RequestedClient(t *testing.T) {
+	g := keyFixture(t)
+	path, _ := issuePA12(t, g)
+	id := keyCall(t, g, "alice", "GET", path, "", 200)["accessClient"].(string)
+	body := strings.Replace(prodBody(), `"revision":0`, `"revision":1,"accessClient":"`+id+`"`, 1)
+	keyCall(t, g, "alice", "POST", requestsPath, strings.Replace(body, "invoke", "cancel", 1), 403)
+	req := keyCall(t, g, "alice", "POST", requestsPath, body, 201)
+	request := requestsPath + "/" + req["id"].(string)
+	approved := keyCall(t, g, "bob", "POST", request+"/approve", `{"revision":2}`, 200)
+	if req["accessClient"] != id || approved["accessClient"] != id {
+		t.Fatal("request lost Client")
+	}
+	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET targets='{}' WHERE project_id=$1`, projectA)
+	keyCall(t, g, "alice", "POST", request+"/issue", `{"revision":3}`, 403)
+	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET targets='{x}' WHERE project_id=$1`, projectA)
+	issued := keyCall(t, g, "alice", "POST", request+"/issue", `{"revision":3}`, 201)
+	if issued["key"].(map[string]any)["accessClient"] != id {
+		t.Fatal("issued with wrong Client")
+	}
+}
+
+func TestCR11Replacement(t *testing.T) {
+	g := keyFixture(t)
+	path, _ := issuePA12(t, g)
+	old := keyCall(t, g, "alice", "GET", path, "", 200)
+	body := strings.Replace(prodBody(), `"revision":0`, `"revision":1,"replacesLineageId":"`+old["lineageId"].(string)+`"`, 1)
+	keyCall(t, g, "alice", "POST", requestsPath, strings.Replace(body, `"name"`, `"accessClient":"ac_other","name"`, 1), 409)
+	req := keyCall(t, g, "alice", "POST", requestsPath, body, 201)
+	if req["accessClient"] != old["accessClient"] {
+		t.Fatal("replacement changed Client")
+	}
+	request := requestsPath + "/" + req["id"].(string)
+	keyCall(t, g, "bob", "POST", request+"/approve", `{"revision":2}`, 200)
+	next := keyCall(t, g, "alice", "POST", request+"/issue", `{"revision":3}`, 201)["key"].(map[string]any)
+	if next["accessClient"] != old["accessClient"] || next["lineageId"] == old["lineageId"] {
+		t.Fatal("invalid promotion")
+	}
+}

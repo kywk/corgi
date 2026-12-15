@@ -22,6 +22,7 @@ var (
 )
 
 type keyRequest struct {
+	AccessClient     string     `json:"accessClient,omitempty"`
 	ProjectID        string     `json:"-"`
 	ID               string     `json:"id"`
 	WorkspaceID      string     `json:"workspaceId"`
@@ -45,13 +46,13 @@ type keyRequest struct {
 }
 
 const keyRequestFields = `id,workspace_id,name,owner_actor_id,owning_team,description,
-	expires_at,replaces_lineage_id,status,requested_by,requester_kind,decided_by,decided_at,reason,request_expires_at,key_id`
+	expires_at,replaces_lineage_id,status,requested_by,requester_kind,decided_by,decided_at,reason,request_expires_at,key_id,COALESCE(access_client_id,'')`
 
 func scanKeyRequest(row scanner) (keyRequest, error) {
 	r := keyRequest{Environment: keyEnvironmentProd}
 	err := row.Scan(&r.ID, &r.WorkspaceID, &r.Name, &r.OwnerActorID, &r.OwningTeam, &r.Description,
 		&r.ExpiresAt, &r.ReplacesLineage, &r.Status, &r.RequestedBy, &r.requesterKind, &r.DecidedBy, &r.DecidedAt,
-		&r.Reason, &r.RequestExpiresAt, &r.KeyID)
+		&r.Reason, &r.RequestExpiresAt, &r.KeyID, &r.AccessClient)
 	asUTC(r.ExpiresAt)
 	asUTC(r.DecidedAt)
 	asUTC(&r.RequestExpiresAt)
@@ -69,15 +70,16 @@ func (g *Gateway) keyRequestRoutes() {
 
 func submitKeyRequest(op *operation) (reply, error) {
 	var body struct {
-		Revision        *int64     `json:"revision"`
-		Name            string     `json:"name"`
-		Environment     string     `json:"environment"`
-		OwnerActorID    string     `json:"owner"`
-		OwningTeam      string     `json:"owningTeam"`
-		Description     string     `json:"description"`
-		ExpiresAt       *time.Time `json:"expiresAt"`
-		ReplacesLineage *string    `json:"replacesLineageId"`
-		Grants          []keyGrant `json:"grants"`
+		AccessClient    clientReference `json:"accessClient"`
+		Revision        *int64          `json:"revision"`
+		Name            string          `json:"name"`
+		Environment     string          `json:"environment"`
+		OwnerActorID    string          `json:"owner"`
+		OwningTeam      string          `json:"owningTeam"`
+		Description     string          `json:"description"`
+		ExpiresAt       *time.Time      `json:"expiresAt"`
+		ReplacesLineage *string         `json:"replacesLineageId"`
+		Grants          []keyGrant      `json:"grants"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -93,11 +95,20 @@ func submitKeyRequest(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if body.ReplacesLineage != nil {
-		if _, err := op.lineage(w, *body.ReplacesLineage); err != nil {
+		old, err := op.lineage(w, *body.ReplacesLineage)
+		if err != nil {
 			return reply{}, err
 		}
+		if !op.coversGrants(workbenchKeyIssue, w, old.Grants) {
+			return reply{}, errNotFound
+		}
+		// Promotion creates a new lineage within the original Client.
+		if body.AccessClient != "" && string(body.AccessClient) != old.AccessClient {
+			return reply{}, errConflict
+		}
+		body.AccessClient = clientReference(old.AccessClient)
 	}
-	k := ProjectKey{WorkspaceID: w, Grants: body.Grants}
+	k := ProjectKey{WorkspaceID: w, AccessClient: string(body.AccessClient), Grants: body.Grants}
 	if err := op.validateGrants(&k, true); err != nil {
 		return reply{}, err
 	}
@@ -110,10 +121,10 @@ func submitKeyRequest(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	r, err := scanKeyRequest(op.row(`INSERT INTO gateway_key_requests (id,workspace_id,name,
-		owner_actor_id,owning_team,description,expires_at,replaces_lineage_id,status,requested_by,requester_kind,requested_at,request_expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,$11,$12) RETURNING `+keyRequestFields,
+		owner_actor_id,owning_team,description,expires_at,replaces_lineage_id,status,requested_by,requester_kind,requested_at,request_expires_at,access_client_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,$11,$12,NULLIF($13,'')) RETURNING `+keyRequestFields,
 		id, w, body.Name, body.OwnerActorID, body.OwningTeam, body.Description, body.ExpiresAt, body.ReplacesLineage,
-		op.actor.Actor.ID, op.actor.Actor.Kind, op.now, deadline))
+		op.actor.Actor.ID, op.actor.Actor.Kind, op.now, deadline, k.AccessClient))
 	if err != nil {
 		return reply{}, err
 	}
@@ -242,6 +253,11 @@ func (op *operation) decideKeyRequest(status string) (reply, error) {
 	deadline := r.RequestExpiresAt
 	var reason *string
 	if status == keyRequestApproved {
+		if r.AccessClient != "" {
+			if err := op.checkCredentialClient(workbenchKeyApprove, w, r.AccessClient, r.Grants); err != nil {
+				return reply{}, err
+			}
+		}
 		if body.Note != "" {
 			if keyLeakSourceCredential.MatchString(body.Note) || !validLabel(body.Note, 1024) {
 				return reply{}, invalid("Invalid note")
@@ -295,13 +311,13 @@ func issueRequestedKey(op *operation) (reply, error) {
 	if r.Status != keyRequestApproved || !r.RequestExpiresAt.After(op.now) || r.ExpiresAt != nil && !r.ExpiresAt.After(op.now) {
 		return reply{}, errKeyRequestState
 	}
-	key := ProjectKey{WorkspaceID: w, Grants: r.Grants, Name: r.Name,
+	key := ProjectKey{WorkspaceID: w, AccessClient: r.AccessClient, Grants: r.Grants, Name: r.Name,
 		keyMetadata: keyMetadata{Environment: r.Environment, OwnerActorID: r.OwnerActorID, OwningTeam: r.OwningTeam, Description: &r.Description}}
 	out, err := op.saveKey(key, r.ExpiresAt)
 	if err != nil {
 		return reply{}, err
 	}
-	_, err = op.exec(`UPDATE gateway_key_requests SET status='issued',key_id=$2 WHERE id=$1`, r.ID, op.event.CredentialID)
+	_, err = op.exec(`UPDATE gateway_key_requests SET status='issued',key_id=$2,access_client_id=(SELECT access_client_id FROM gateway_key_lineages WHERE workspace_id=$3 AND lineage_id=$4) WHERE id=$1`, r.ID, op.event.CredentialID, w, op.event.ResourceID)
 	return out, err
 }
 

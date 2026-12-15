@@ -70,6 +70,9 @@ func (op *operation) validateGrants(k *ProjectKey, issue bool) error {
 	if issue && !active {
 		return invalid("At least one active project is required")
 	}
+	if k.AccessClient != "" {
+		return op.checkCredentialClient(workbenchKeyIssue, k.WorkspaceID, k.AccessClient, k.Grants)
+	}
 	return nil
 }
 
@@ -84,10 +87,10 @@ func (op *operation) replaceGrants(k ProjectKey) error {
 		if err != nil {
 			return err
 		}
-		_, err = op.exec(`INSERT INTO gateway_consumers(id,workspace_id,lineage_id,project_id,enabled,actions,targets,create_subproject,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(workspace_id,lineage_id,project_id)
+		_, err = op.exec(`INSERT INTO gateway_consumers(id,workspace_id,lineage_id,project_id,enabled,actions,targets,create_subproject,created_at,access_client_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(workspace_id,lineage_id,project_id)
  DO UPDATE SET enabled=excluded.enabled,actions=excluded.actions,targets=excluded.targets,create_subproject=excluded.create_subproject`,
-			id, k.WorkspaceID, k.LineageID, g.ProjectID, g.Enabled, pq.Array(g.Actions), pq.Array(g.Targets), g.CreateSubproject, op.now)
+			id, k.WorkspaceID, k.LineageID, g.ProjectID, g.Enabled, pq.Array(g.Actions), pq.Array(g.Targets), g.CreateSubproject, op.now, k.AccessClient)
 		if err != nil {
 			return err
 		}

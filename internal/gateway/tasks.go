@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -133,6 +134,10 @@ func (g *Gateway) taskRoutes() {
 func (op *operation) consumerProject() (Project, error) {
 	if op.actor.keyID == "" || op.actor.keyLineageID == "" {
 		return Project{}, errUnauthenticated
+	}
+	// Registration alone grants no access to execution resources or tools.
+	if op.actor.consumerID != "" && !slices.ContainsFunc(op.actor.consumerActions, func(action string) bool { return consumerAction(action) && !registrationAction(action) }) {
+		return Project{}, errForbidden
 	}
 	scope := Scope{WorkspaceID: op.actor.WorkspaceID, ProjectID: op.actor.ProjectID}
 	if !validWorkbenchScope(scope) {

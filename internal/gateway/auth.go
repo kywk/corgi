@@ -23,6 +23,7 @@ type principal struct {
 	Identity
 	AdminIdentity
 	actionRevocations                      []actionRevocation
+	accessClientID                         string
 	consumerID, principalID, principalKind string
 	consumerActions, consumerTargets       []string
 	keyID                                  string // Gateway-authenticated Workspace key ID, empty for host identities.

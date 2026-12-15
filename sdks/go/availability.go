@@ -27,8 +27,9 @@ type handshake struct {
 	APIKey    struct{ ExpiresAt time.Time }
 	Projects  []struct {
 		ProjectInfo
-		Index       *int
-		Permissions struct {
+		AccessClient string `json:"accessClient"`
+		Index        *int
+		Permissions  struct {
 			Access  bool
 			Actions []string
 		}
