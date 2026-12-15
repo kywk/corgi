@@ -1,13 +1,19 @@
 package com.whippet.corgi.sdk;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 /**
- * A2A 1.0 Task resource.
+ * Native Corgi or A2A 1.0 task.
  */
 public final class Task {
+    private JsonNode output;
+
+    public JsonNode getOutput() { return output; }
+    void setOutput(JsonNode output) { this.output = output; }
+
     private String id;
     private String contextId;
     private TaskStatus status;

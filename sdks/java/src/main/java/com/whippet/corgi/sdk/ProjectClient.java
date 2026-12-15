@@ -13,6 +13,9 @@ public final class ProjectClient {
     private final Corgi.Project spec;
     private final Set<String> required = new LinkedHashSet<>();
     private final Map<String, Availability> observed = new HashMap<>();
+    private final Map<String, NativeMessage.Pin> tasks = recentPins();
+    private final Map<String, NativeMessage.Binding> messages = recentPins();
+    private final Map<NativeMessage.Binding, String> rejected = new HashMap<>();
     private ProjectClient delegate;
     private Handshake plan;
     private Registration registration;
@@ -23,6 +26,15 @@ public final class ProjectClient {
     private String reason = "not_ready";
     String id;
     Availability.State state = INITIALIZING;
+
+    // Long-running clients retain only recent identifiers, never input or output.
+    private static <T> Map<String, T> recentPins() {
+        return new LinkedHashMap<>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, T> eldest) {
+                return size() > 10_000;
+            }
+        };
+    }
 
     ProjectClient(CorgiClient client, Corgi.Project spec) {
         this.client = client;
@@ -67,7 +79,7 @@ public final class ProjectClient {
     }
 
     String path() {
-        require(null, false);
+        require();
         return "/v1/projects/" + id();
     }
 
@@ -75,7 +87,7 @@ public final class ProjectClient {
     public AgentListPage listAgents() { return listAgents(null); }
     public AgentListPage listAgents(String cursor) {
         synchronized (client) {
-            require(null, false);
+            require();
             if (!root().plan.project().permissions().actions().contains("discover"))
                 throw new CorgiApiException(403, "permission_denied", "Discovery not granted", null, false, null);
         }
@@ -111,25 +123,69 @@ public final class ProjectClient {
         }
     }
 
-    void require(String name, boolean newWork) {
+    void require() {
         synchronized (client) {
             Availability project = status();
-            if (root().plan == null || (newWork && !project.available()))
-                throw new ProjectUnavailableException(project);
-            // A publication alias cannot carry a binding revision. Never dispatch through it.
-            if (newWork) throw new AgentUnavailableException(status(name));
+            if (root().plan == null) throw new ProjectUnavailableException(project);
         }
     }
 
-    private Availability current(String name) {
+    NativeMessage prepare(String name, SendMessageRequest request) {
+        synchronized (client) {
+            var p = root();
+            var project = p.status();
+            if (!project.available()) throw new ProjectUnavailableException(project);
+            var msg = request.getMessage();
+            boolean resume = msg.getTaskId() != null;
+            var status = p.current(name, resume ? "resume" : "invoke");
+            if (!status.available()) throw new AgentUnavailableException(status);
+            var agent = p.plan.project().agents().stream().filter(a -> name.equals(a.name())).findFirst().orElseThrow();
+            var binding = new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision());
+            if (resume) {
+                var pin = p.tasks.get(msg.getTaskId());
+                if (pin == null || !pin.binding().name().equals(name) || !pin.context().equals(msg.getContextId()))
+                    throw new CorgiApiException(0, "version_mismatch", "Unknown task or mismatched context", null, false, null);
+                binding = pin.binding();
+                if (p.rejected.containsKey(binding))
+                    throw new CorgiApiException(0, p.rejected.get(binding), "Binding unavailable", null, false, null);
+            }
+            var call = new NativeMessage(p, binding, request, p.spec.manifest());
+            if (msg.getMessageId() != null) {
+                var previous = p.messages.putIfAbsent(msg.getMessageId(), binding);
+                if (previous != null && !previous.equals(binding))
+                    throw new CorgiApiException(0, "version_mismatch", "Message binding changed", null, false, null);
+            }
+            return call;
+        }
+    }
+
+    void remember(String task, NativeMessage.Pin pin) {
+        synchronized (client) {
+            require();
+            var previous = tasks.putIfAbsent(task, pin);
+            if (previous != null && !previous.equals(pin))
+                throw new CorgiApiException(0, "invalid_response", "Task identity changed", null, false, null);
+        }
+    }
+
+    private Availability current(String name) { return current(name, "invoke"); }
+
+    private Availability current(String name, String action) {
         Instant now = client.clock.instant();
         long revision = plan == null ? -1 : plan.project().revision();
         if (name == null) return new Availability(state, state == AVAILABLE, reason, revision, now);
         if (state != AVAILABLE) return new Availability(UNAVAILABLE, false, reason, revision, now);
         for (var agent : plan.project().agents()) {
-            if (name.equals(agent.name()) && agent.registration() != null)
+            if (!name.equals(agent.name())) continue;
+            if (agent.registration() != null && !"enabled".equals(agent.registration()))
                 return new Availability(UNAVAILABLE, agent.enabled(), agent.error() != null
                         ? agent.error().code() : agent.registration(), revision, now);
+            if (agent.available() && agent.error() == null) {
+                String denial = rejected.get(new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision()));
+                if (agent.statusValidUntil() != null && !now.isBefore(agent.statusValidUntil())) denial = "snapshot_expired";
+                if (denial == null && !plan.project().permissions().actions().contains(action)) denial = "permission_denied";
+                return new Availability(denial == null ? AVAILABLE : UNAVAILABLE, true, denial, revision, now);
+            }
         }
         if (registration != null) {
             for (var item : registration.items()) {
@@ -141,7 +197,7 @@ public final class ProjectClient {
         for (var agent : plan.project().agents()) {
             if (!name.equals(agent.name())) continue;
             String why = agent.error() == null ? agent.reason() : agent.error().code();
-            if (why == null) why = agent.enabled() ? "binding_required" : "unassigned";
+            if (why == null) why = agent.enabled() ? "agent_unavailable" : "unassigned";
             return new Availability(UNAVAILABLE, agent.enabled(), why, revision, now);
         }
         return new Availability(UNAVAILABLE, false, "unassigned", revision, now);
@@ -210,6 +266,9 @@ public final class ProjectClient {
         state = next;
         reason = why;
         plan = null;
+        tasks.clear();
+        messages.clear();
+        rejected.clear();
         registration = null;
         submitted = false;
         changed();
@@ -308,11 +367,16 @@ public final class ProjectClient {
         }
     }
 
-    void reject(String alias, CorgiApiException error, boolean newWork) {
+    void reject(NativeMessage.Binding binding, CorgiApiException error) {
         synchronized (client) {
             if (error.getStatusCode() == 401) client.invalidate("invalid_key");
             else if (!root().terminal() && "project_inaccessible".equals(error.getCode()))
                 root().stop(UNAUTHORIZED, error.getCode());
+            else if (binding != null && !terminal() && Set.of("version_mismatch", "resource_revoked",
+                    "binding_disabled", "binding_conflict", "version_conflict").contains(error.getCode())) {
+                rejected.put(binding, error.getCode());
+                changed();
+            }
         }
     }
 }

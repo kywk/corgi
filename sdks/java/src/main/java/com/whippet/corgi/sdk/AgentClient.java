@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Execution-plane client bound to a single published A2A 1.0 agent.
+ * Execution-plane client for a Corgi requirement or an independent A2A agent.
  */
 public final class AgentClient {
     public static final String A2A_VERSION = "1.0";
@@ -119,12 +119,18 @@ public final class AgentClient {
         return card;
     }
 
+    private NativeMessage nativeMessage(SendMessageRequest req, RequestOptions opts) {
+        if (opts.getToken() != null || opts.getTokenProvider() != null)
+            throw new IllegalArgumentException("Cannot override a project credential");
+        return project.prepare(alias, req);
+    }
+
     public SendMessageResponse sendMessage(SendMessageRequest req) {
         return sendMessage(req, RequestOptions.defaults());
     }
 
     /**
-     * Sends an A2A 1.0 message via {@code POST <httpBase>/message:send}.
+     * Uses project messages:send or independent A2A message:send.
      * Generates a UUID v4 {@code messageId} if missing and reuses it across retries for idempotency.
      */
     public SendMessageResponse sendMessage(SendMessageRequest req, RequestOptions opts) {
@@ -132,6 +138,7 @@ public final class AgentClient {
             throw new IllegalArgumentException("SendMessageRequest and its message must not be null");
         }
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        if (project != null) return nativeMessage(req, effectiveOpts).send(effectiveOpts.getTimeout());
         URI base = resolveHttpBaseUri(effectiveOpts);
         SendMessageRequest normalized = ensureMessageId(req);
         byte[] payload = transport.writeJson(normalized);
@@ -153,12 +160,22 @@ public final class AgentClient {
     }
 
     /**
-     * Sends a message and polls {@link #getTask(String, RequestOptions)} with backoff while the task
+     * Corgi returns the last native stream task. Independent A2A sends a message and polls {@link #getTask(String, RequestOptions)} with backoff while the task
      * remains in {@code TASK_STATE_SUBMITTED} or {@code TASK_STATE_WORKING}, stopping at
      * {@code TASK_STATE_INPUT_REQUIRED}, {@code TASK_STATE_AUTH_REQUIRED}, or any terminal state.
      */
     public Task sendAndWait(SendMessageRequest req, RequestOptions opts) {
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        if (project != null) {
+            try (var events = streamMessage(req, effectiveOpts)) {
+                Task last = null;
+                for (var event : events) last = event.getTask();
+                if (last == null) throw new CorgiApiException(0, "missing_task", "Empty native stream", null, false, null);
+                return last;
+            } catch (java.io.IOException e) {
+                throw new CorgiApiException(0, "stream_read_error", "Cannot close stream", null, false, null, e);
+            }
+        }
         SendMessageResponse sent = sendMessage(req, effectiveOpts);
         Task task = sent.getTask();
         if (task == null) {
@@ -182,13 +199,14 @@ public final class AgentClient {
     }
 
     /**
-     * Streams task events via {@code POST <httpBase>/message:stream}. Never auto-retries.
+     * Streams project messages:stream tasks or independent A2A message:stream events without retries.
      */
     public EventStream streamMessage(SendMessageRequest req, RequestOptions opts) {
         if (req == null || req.getMessage() == null) {
             throw new IllegalArgumentException("SendMessageRequest and its message must not be null");
         }
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        if (project != null) return nativeMessage(req, effectiveOpts).stream(effectiveOpts.getTimeout());
         URI base = resolveHttpBaseUri(effectiveOpts);
         SendMessageRequest normalized = ensureMessageId(req);
         byte[] payload = transport.writeJson(normalized);
@@ -385,25 +403,23 @@ public final class AgentClient {
 
     private HttpResponse<byte[]> sendBytes(String method, URI uri, Map<String, String> headers,
                                            byte[] body, Duration timeout, boolean retry) {
-        boolean newWork = uri.getPath().endsWith("/message:send");
         try {
             return transport.sendBytes(method, uri, headers, body, timeout, retry, () -> {
-                if (project != null) project.require(alias, newWork);
+                if (project != null) project.require();
             });
         } catch (CorgiApiException e) {
-            if (project != null) project.reject(alias, e, newWork);
+            if (project != null) project.reject(null, e);
             throw e;
         }
     }
 
     private HttpResponse<InputStream> sendStream(String method, URI uri, Map<String, String> headers,
                                                  byte[] body, Duration timeout) {
-        boolean newWork = uri.getPath().endsWith("/message:stream");
-        if (project != null) project.require(alias, newWork);
+        if (project != null) project.require();
         try {
             return transport.sendStream(method, uri, headers, body, timeout);
         } catch (CorgiApiException e) {
-            if (project != null) project.reject(alias, e, newWork);
+            if (project != null) project.reject(null, e);
             throw e;
         }
     }

@@ -104,11 +104,12 @@ final class RegistrationProtocol {
     private List<AgentStatus> reconcile(JsonNode request, ProjectResult p, Corgi.Source source) {
         var remaining = new LinkedHashMap<String, AgentStatus>();
         for (var agent : p.agents()) {
-            if (agent.name() == null || agent.name().isBlank() || remaining.put(agent.name(), agent) != null)
+            if (agent.name() == null || !agent.name().matches("[a-z0-9]+(?:-[a-z0-9]+)*")
+                    || remaining.put(agent.name(), agent) != null)
                 throw invalid("version_conflict");
             if ((agent.bindingId() == null) != (agent.bindingRevision() == null)
                     || agent.bindingId() != null && (!agent.bindingId().matches("bind_[A-Za-z0-9_-]{1,123}")
-                    || agent.bindingRevision() < 1)
+                    || agent.bindingRevision() < 1 || agent.bindingRevision() > 9007199254740991L)
                     || agent.enabled() && agent.bindingId() == null || agent.available() && !agent.enabled()
                     || agent.online() == null || !Set.of("online", "unknown", "offline").contains(agent.online())
                     || agent.available() && !"online".equals(agent.online()) && !agent.allowQueue()
@@ -151,6 +152,7 @@ final class RegistrationProtocol {
                 var result = client.transport.objectMapper().readerFor(type)
                         .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                         .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                         .readValue(response.body());
                 if (result == null) throw invalid("invalid_response");
                 if (result instanceof Hello hello && hello.errors() != null && hello.errors().size() == 1
