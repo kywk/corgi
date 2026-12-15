@@ -2,9 +2,13 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Workspace ⊃ Project is the only scope model. Every scoped row is owned by
@@ -37,9 +41,10 @@ type workspaceMenu struct {
 }
 
 type projectMenu struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
+	Slug        *string `json:"slug"`
+	ID          string  `json:"id"`
+	WorkspaceID string  `json:"workspace_id"`
+	Name        string  `json:"name"`
 }
 
 const workspaceCreateAction = "workspace.create"
@@ -192,7 +197,7 @@ func updateWorkspace(op *operation) (reply, error) {
 }
 
 // Only a superadmin changes a Workspace status, with an explicit reason.
-// Its Projects must already be archived, which revokes their Keys.
+// Its Projects must already be archived, which disables their grants.
 func setWorkspaceStatus(op *operation) (reply, error) {
 	id := op.request.PathValue("workspace_id")
 	if err := op.authorizeScope(workbenchWorkspaceWrite, id, ""); err != nil {
@@ -235,13 +240,14 @@ func setWorkspaceStatus(op *operation) (reply, error) {
 	return respond(http.StatusOK, w), err
 }
 
-const projectFields = `workspace_id,id,name,background,policy_version,limits,policy,model_used,model_reserved,status,status_reason,status_changed_at,created_at`
+const projectFields = `workspace_id,id,name,background,policy_version,limits,policy,model_used,model_reserved,status,status_reason,status_changed_at,created_at,slug,
+ (SELECT availability_revision FROM gateway_workspaces WHERE id=gateway_projects.workspace_id)`
 
 func scanProject(row scanner) (Project, error) {
 	var p Project
 	var limits, policy []byte
 	if err := row.Scan(&p.WorkspaceID, &p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.Status, &p.StatusReason, &p.StatusChangedAt, &p.CreatedAt); err != nil {
+		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.Status, &p.StatusReason, &p.StatusChangedAt, &p.CreatedAt, &p.Slug, &p.Revision); err != nil {
 		return p, missing(err)
 	}
 	asUTC(p.StatusChangedAt)
@@ -286,13 +292,13 @@ func listProjects(op *operation) (reply, error) {
 	filter := op.scopeFilter(workbenchSettingsRead, &args, "workspace_id", "id")
 	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + filter + ` ORDER BY id`
 	if op.menuView() {
-		rows, err := op.rows(`SELECT id,workspace_id,name`+from, args...)
+		rows, err := op.rows(`SELECT id,workspace_id,name,slug`+from, args...)
 		if err != nil {
 			return reply{}, err
 		}
 		items, err := collect(rows, func(row scanner) (projectMenu, error) {
 			var p projectMenu
-			return p, row.Scan(&p.ID, &p.WorkspaceID, &p.Name)
+			return p, row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Slug)
 		})
 		return respond(http.StatusOK, map[string][]projectMenu{"projects": items}), err
 	}
@@ -304,22 +310,38 @@ func listProjects(op *operation) (reply, error) {
 	return respond(http.StatusOK, map[string][]Project{"projects": items}), err
 }
 
+// resolveProjectRef is for consumer lookup after identifying the Workspace.
+// Management and internal lookups continue to require a canonical ID.
+func (op *operation) resolveProjectRef(workspaceID, ref string) (Project, error) {
+	return scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE workspace_id=$1 AND (id=$2 OR slug=$2)", workspaceID, ref))
+}
+
+var projectSlugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+func equalProjectSlugs(a, b *string) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func validProjectSlug(slug *string) bool {
+	return slug == nil || (len(*slug) >= 3 && len(*slug) <= 63 && projectSlugPattern.MatchString(*slug))
+}
+
 func createProject(op *operation) (reply, error) {
 	workspaceID := op.request.PathValue("workspace_id")
 	if err := op.authorizeScope(workbenchProjectWrite, workspaceID, ""); err != nil {
 		return reply{}, err
 	}
 	var body struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		Background string `json:"background"`
-		Limits     Policy `json:"limits"`
-		Policy     Policy `json:"policy"`
+		Slug       *string `json:"slug"`
+		Name       string  `json:"name"`
+		Background string  `json:"background"`
+		Limits     Policy  `json:"limits"`
+		Policy     Policy  `json:"policy"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	p := Project{WorkspaceID: workspaceID, ID: body.ID, Name: body.Name, Background: body.Background,
+	p := Project{WorkspaceID: workspaceID, Slug: body.Slug, Name: body.Name, Background: body.Background,
 		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
 	if err := op.validateNewProject(&p); err != nil {
 		return reply{}, err
@@ -328,8 +350,8 @@ func createProject(op *operation) (reply, error) {
 }
 
 func (op *operation) validateNewProject(p *Project) error {
-	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
-		return invalid("Invalid project id, name or background")
+	if !validProjectSlug(p.Slug) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
+		return invalid("Invalid project slug, name or background")
 	}
 	if p.Policy.RateLimitRPS != nil {
 		return invalid("rate_limit_rps belongs to Project limits")
@@ -356,15 +378,20 @@ func (op *operation) validateNewProject(p *Project) error {
 func (op *operation) insertProject(p Project) (reply, error) {
 	limits, _ := json.Marshal(p.Limits)
 	policy, _ := json.Marshal(p.Policy)
-	created, err := scanProject(op.row(`INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy,rps_limit)
-		VALUES ($1,$2,$3,$4,1,$5,$6,$7) ON CONFLICT (workspace_id,id) DO NOTHING RETURNING `+projectFields,
-		p.WorkspaceID, p.ID, p.Name, p.Background, limits, policy, projectRateLimit(p.Limits)))
+	revision, err := op.advanceAvailability(p.WorkspaceID)
+	if err != nil {
+		return reply{}, err
+	}
+	created, err := scanProject(op.row(`INSERT INTO gateway_projects (workspace_id,slug,name,background,policy_version,limits,policy,rps_limit)
+		VALUES ($1,$2,$3,$4,1,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING `+projectFields,
+		p.WorkspaceID, p.Slug, p.Name, p.Background, limits, policy, projectRateLimit(p.Limits)))
 	if err == errNotFound {
 		return reply{}, errState
 	}
 	if err != nil {
 		return reply{}, err
 	}
+	op.event.PreviousRevision, op.event.Revision = revision-1, revision
 	op.event.WorkspaceID, op.event.ProjectID, op.event.PolicyVersion = created.WorkspaceID, created.ID, created.PolicyVersion
 	return respond(http.StatusCreated, created), op.recordPolicy(created)
 }
@@ -375,7 +402,7 @@ func getProject(op *operation) (reply, error) {
 }
 
 func updateProject(op *operation) (reply, error) {
-	p, err := op.pathProject(workbenchProjectWrite)
+	p, err := op.lockAvailabilityProject(workbenchProjectWrite, nil)
 	if err != nil {
 		return reply{}, err
 	}
@@ -383,12 +410,24 @@ func updateProject(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Name       *string `json:"name"`
-		Background *string `json:"background"`
+		Slug       json.RawMessage `json:"slug"`
+		Name       *string         `json:"name"`
+		Background *string         `json:"background"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
+	oldSlug := p.Slug
+	if body.Slug != nil {
+		if !op.namedReleaseActor() {
+			return reply{}, errForbidden
+		}
+		p.Slug = nil
+		if json.Unmarshal(body.Slug, &p.Slug) != nil || !validProjectSlug(p.Slug) {
+			return reply{}, invalid("Invalid project slug")
+		}
+	}
+	oldName, oldBackground := p.Name, p.Background
 	if body.Name != nil {
 		p.Name = *body.Name
 	}
@@ -398,8 +437,22 @@ func updateProject(op *operation) (reply, error) {
 	if !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
 		return reply{}, invalid("Invalid project name or background")
 	}
-	_, err = op.exec(`UPDATE gateway_projects SET name=$3,background=$4 WHERE workspace_id=$1 AND id=$2`,
-		p.WorkspaceID, p.ID, p.Name, p.Background)
+	slugChanged := !equalProjectSlugs(oldSlug, p.Slug)
+	if !slugChanged && p.Name == oldName && p.Background == oldBackground {
+		op.event.Action = ""
+		return respond(http.StatusOK, p), nil
+	}
+	_, err = op.exec(`UPDATE gateway_projects SET name=$3,background=$4,slug=$5 WHERE workspace_id=$1 AND id=$2`,
+		p.WorkspaceID, p.ID, p.Name, p.Background, p.Slug)
+	var conflict *pq.Error
+	if errors.As(err, &conflict) && conflict.Constraint == "gateway_project_slug" {
+		return reply{}, errState
+	}
+	if err == nil && slugChanged {
+		change, _ := json.Marshal(map[string]*string{"before": oldSlug, "after": p.Slug})
+		op.event.ReasonCode = "slug_changed"
+		err = op.recordAvailabilityChange(&p, p.ID, string(change))
+	}
 	return respond(http.StatusOK, p), err
 }
 

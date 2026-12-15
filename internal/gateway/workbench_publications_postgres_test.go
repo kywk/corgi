@@ -33,9 +33,9 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 		"publication-reader": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "team-notes"}}},
 	}))
 	ctx := context.Background()
-	scope := Scope{WorkspaceID: "team-notes", ProjectID: "notes"}
-	sibling := Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "intake"}
-	f.project(scope.WorkspaceID, basicPolicy(), basicPolicy(), scope.ProjectID, sibling.ProjectID)
+	f.project("team-notes", basicPolicy(), basicPolicy())
+	scope := Scope{WorkspaceID: "team-notes", ProjectID: pa13Project(t, f, "team-notes", "notes")}
+	sibling := Scope{WorkspaceID: scope.WorkspaceID, ProjectID: pa13Project(t, f, scope.WorkspaceID, "intake")}
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, scope.WorkspaceID)
 	path, agentID := pw07PublicationPath(scope), policyTestAgent

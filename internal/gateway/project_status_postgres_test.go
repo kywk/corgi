@@ -1,177 +1,18 @@
 package gateway
 
-import (
-	"encoding/json"
-	"os"
-	"slices"
-	"testing"
-	"time"
-)
-
-const statusFixtureDir = "../../contracts/fixtures/consumer-governance/"
-
-func TestPostgresGA7ProjectStatus(t *testing.T) {
-	var frozen struct {
-		ProjectStatuses []projectStatusFields `json:"project_statuses"`
-		Errors          []struct {
-			Case   string
-			Status int
-			Error  apiError
-		}
-	}
-	readProjectStatusFixture(t, "http.json", &frozen)
-	wantStatus := func(status string) projectStatusFields {
-		t.Helper()
-		for _, state := range frozen.ProjectStatuses {
-			if state.Status == status {
-				return state
-			}
-		}
-		t.Fatalf("missing Project status fixture %q", status)
-		return projectStatusFields{}
-	}
-
-	f, app, clock := keyGovernanceGateway(t)
-	peer, _ := startConsumerLineageFixture(f, AdminConfig{Identity: testAdminIdentity}, clock.now)
-	policy := basicPolicy()
-	policy.MaxConcurrency = 4
-	const projectPath = "/admin/workspaces/alpha/projects/qa"
-	const statusPath = "/v1" + projectPath + "/status"
-	f.want(200, "PUT", projectPath+"/policy", testAdmin, "", map[string]any{
-		"expected_version": 1, "policy": policy, "limits": policy,
-	})
-	f.project("beta", policy, policy, "qa")
-	primary := f.key("alpha", "qa")
-	secondary := f.key("alpha", "qa")
-	scopedAdmin := f.workspaceAdmin("alpha")
-	other := f.key("beta", "qa")
-	worker := f.node("worker", "self_managed", "alpha")
-	f.node("external", "self_managed", "alpha")
-	const leases = "/resources/leases"
-	leaseRequest := map[string]string{"node_id": "external", "idempotency_key": "before-pause"}
-	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, secondary.Token, "", leaseRequest))
-	first := seedGovernedTask(t, app, primary, "before-pause")
-	work := f.claim(200, "worker", worker, "before-pause")
-	if work.TaskID != first {
-		t.Fatal("worker did not claim the task before suspension")
-	}
-
-	readProject := func() Project {
-		return unpack[Project](t, peer.want(200, "GET", projectPath, testAdmin, "", nil))
-	}
-	if initial := readProject(); initial.projectStatusFields != wantStatus(projectActive) {
-		t.Fatal("new Project status differs from the frozen default")
-	}
-	suspend := map[string]string{"status": projectSuspended, "reason": *wantStatus(projectSuspended).StatusReason}
-	checkFault(t, f.want(404, "PUT", projectPath+"/status", f.workspaceAdmin("beta"), "", suspend), "not_found")
-	governanceRequest(t, app, 404, "platform", "PUT", "/v1"+projectPath+"-missing/status", suspend)
-	for _, invalidBody := range []map[string]string{
-		{"status": projectSuspended}, {"status": projectSuspended, "reason": " \t "}, {"status": "deleted", "reason": "example"},
-	} {
-		governanceFault(t, governanceRequest(t, app, 400, "platform", "PUT", statusPath, invalidBody), "invalid_request")
-	}
-	setStatus := func(body map[string]string) {
-		t.Helper()
-		saved := governanceResult[Project](t, governanceRequest(t, app, 200, "platform", "PUT", statusPath, body))
-		if saved.Status != body["status"] || saved.StatusReason == nil || *saved.StatusReason != body["reason"] ||
-			saved.StatusChangedAt == nil || !saved.StatusChangedAt.Equal(clock.now()) {
-			t.Fatal("Project response does not record the state change")
-		}
-	}
-	checkConsumerFault := func(name, path string, key issuedKey, body any) {
-		t.Helper()
-		for _, sample := range frozen.Errors {
-			if sample.Case == name {
-				checkFault(t, peer.want(sample.Status, "POST", path, key.Token, "", body), sample.Error.Code)
-				return
-			}
-		}
-		t.Fatalf("missing error fixture %q", name)
-	}
-	setStatus(suspend)
-	if got := peer.adminTask(first); got.Status != "running" {
-		t.Fatal("suspending the Project interrupted a running task")
-	}
-	peer.want(200, "GET", leases+"/"+lease.ID, secondary.Token, "", nil)
-	peer.want(404, "GET", leases+"/"+lease.ID, other.Token, "", nil)
-	checkConsumerFault("project-suspended-lease", leases, secondary, map[string]string{
-		"node_id": "external", "idempotency_key": "while-paused",
-	})
-	f.finish(200, "worker", worker, work, "succeeded", "result/before-pause")
-	otherTask := seedGovernedTask(t, app, other, "other-project")
-	clock.advance(time.Minute)
-	setStatus(map[string]string{"status": projectActive, "reason": "Maintenance completed"})
-	running := seedGovernedTask(t, app, secondary, "before-archive")
-	work = peer.claim(200, "worker", worker, "before-archive")
-	if work.TaskID != running {
-		t.Fatal("resuming the Project did not allow the next task to run")
-	}
-	queued := seedGovernedTask(t, app, secondary, "queued-before-archive")
-	keyReason := map[string]string{"reason": "Test Key state before and after archive"}
-	f.want(200, "POST", projectPath+"/keys/"+primary.Key.ID+"/suspend", testAdmin, "", keyReason)
-	checkConsumerFault("key-suspended", leases, primary, leaseRequest)
-
-	archive := map[string]string{"status": projectArchived, "reason": *wantStatus(projectArchived).StatusReason}
-	setStatus(archive)
-	for _, key := range []issuedKey{primary, secondary} {
-		checkConsumerFault("archived-project-key-revoked", leases, key, leaseRequest)
-	}
-	peer.want(200, "GET", projectPath, scopedAdmin, "", nil)
-	peer.want(401, "POST", leases, "", "", leaseRequest)
-	if got := unpack[Task](t, peer.want(200, "GET", "/admin/tasks/"+queued, testAdmin, "", nil)); got.Status != "cancelled" {
-		t.Fatal("archive did not cancel the queued task")
-	}
-	if got := peer.adminTask(otherTask); got.Status != "queued" {
-		t.Fatal("archive changed a different Project's task")
-	}
-	keys := unpack[struct{ Keys []ProjectKey }](t, peer.want(200, "GET", projectPath+"/keys", testAdmin, "", nil)).Keys
-	if len(keys) != 2 || slices.ContainsFunc(keys, func(key ProjectKey) bool { return key.RevokedAt == nil || key.Status != "revoked" }) {
-		t.Fatal("archive did not revoke every Project Key")
-	}
-	for _, action := range []string{"/suspend", "/resume"} {
-		checkFault(t, peer.want(403, "POST", projectPath+"/keys/"+primary.Key.ID+action, testAdmin, "", keyReason), "forbidden")
-		checkFault(t, peer.want(404, "POST", projectPath+"/keys/"+other.Key.ID+action, testAdmin, "", keyReason), "not_found")
-	}
-	if archived := readProject(); archived.Status != projectArchived || archived.StatusReason == nil || *archived.StatusReason != archive["reason"] {
-		t.Fatal("archive did not persist across Gateway instances")
-	}
-	peer.want(403, "PATCH", projectPath, testAdmin, "", map[string]string{"name": "Read only"})
-	issue, err := peer.exchange("POST", projectPath+"/keys", testAdmin, "", map[string]any{
-		"name": "after-archive", "environment": keyEnvironmentNonProd, "owner_actor_id": "fixture-owner", "owning_team": "fixture-team",
-	})
-	if err != nil || issue.code != 403 {
-		t.Fatal("archived Project allowed Key issuance")
-	}
-	for _, sample := range frozen.Errors {
-		if sample.Case == "restore-archived-project" {
-			for _, status := range []string{projectActive, projectSuspended, projectArchived} {
-				body := map[string]string{"status": status, "reason": "Attempt to change an archived Project"}
-				governanceFault(t, governanceRequest(t, app, sample.Status, "platform", "PUT", statusPath, body), sample.Error.Code)
-			}
-		}
-	}
-	stopped := unpack[Task](t, peer.want(200, "GET", "/admin/tasks/"+running, testAdmin, "", nil))
-	if stopped.Status != "cancelling" || stopped.ReasonCode != "policy_revoked" {
-		t.Fatal("archive did not request cancellation with the standard revocation reason")
-	}
-	checkFault(t, f.finish(409, "worker", worker, work, "succeeded", "result/late"), "stale_lease")
-	f.finish(200, "worker", worker, work, "cancelled", "")
-	if got := unpack[Task](t, peer.want(200, "GET", "/admin/tasks/"+running, testAdmin, "", nil)); got.Status != "cancelled" {
-		t.Fatal("worker reclamation did not finish the archived task's cancellation")
-	}
-	assertProjectStatusAudit(t, app, keys, []map[string]string{suspend, {"status": projectActive, "reason": "Maintenance completed"}, archive})
-	assertProjectArchiveEvents(t, app, keys, archive["reason"])
-}
+import "testing"
 
 func TestPostgresProjectGovernanceScope(t *testing.T) {
 	f := postgresFixture(t)
 	limits := basicPolicy()
-	f.project("alpha", limits, limits, "qa", "ops")
-	f.project("beta", limits, limits, "qa")
-
-	const alpha = "/admin/workspaces/alpha/projects/qa"
-	const beta = "/admin/workspaces/beta/projects/qa"
-	const ops = "/admin/workspaces/alpha/projects/ops"
+	f.project("alpha", limits, limits)
+	f.project("beta", limits, limits)
+	create := func(w, name string) string {
+		base := "/admin/workspaces/" + w + "/projects"
+		p := unpack[Project](t, f.want(201, "POST", base, testAdminPrefix+workbenchSuperadmin+"|", "", map[string]any{"name": name, "policy": limits, "limits": limits}))
+		return base + "/" + p.ID
+	}
+	alpha, beta, ops := create("alpha", "qa"), create("beta", "qa"), create("alpha", "ops")
 	admin := testAdminPrefix + workbenchSuperadmin + "|"
 	scoped := f.workspaceAdmin("alpha")
 
@@ -198,109 +39,55 @@ func TestPostgresProjectGovernanceScope(t *testing.T) {
 	}
 }
 
-func readProjectStatusFixture(t *testing.T, file string, out any) {
-	t.Helper()
-	raw, err := os.ReadFile(statusFixtureDir + file)
-	if err != nil || json.Unmarshal(raw, out) != nil {
-		t.Fatalf("read governance fixture %s", file)
+func TestPostgresPA13Availability(t *testing.T) {
+	team := Scope{WorkspaceID: "team"}
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: superadmin, "admin": {{Role: workbenchWorkspaceAdmin, Scope: team}},
+		"manager": {{Role: workbenchWorkspaceManager, Scope: team}},
+		"outside": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "other"}}},
+	}))
+	f.project("team", basicPolicy(), basicPolicy())
+	a, b := pa13Project(t, f, "team", "alpha"), pa13Project(t, f, "team", "bravo")
+	base := "/admin/workspaces/team/projects/" + a
+	path := base + "/availability"
+	type state struct {
+		Enabled   bool
+		Revision  int64
+		ProjectID string
 	}
-}
-
-func assertProjectStatusAudit(t *testing.T, app *Gateway, keys []ProjectKey, transitions []map[string]string) {
-	t.Helper()
-	rows, err := app.db.Query(`SELECT action,reason_code,reason,actor_id,actor_role,credential_id FROM gateway_audit
-		WHERE workspace_id='alpha' AND project_id='qa' AND outcome='ok' AND action IN ('project.status.update','key.revoke')`)
-	if err != nil {
-		t.Fatal(err)
+	before := unpack[state](t, f.releaseWant(200, "GET", path, "admin", nil))
+	if !before.Enabled || before.ProjectID != a {
+		t.Fatal(before)
 	}
-	defer rows.Close()
-	states := make(map[string]string)
-	revoked := make(map[string]int)
-	for rows.Next() {
-		var action, code, reason, actor, role, credential string
-		if err := rows.Scan(&action, &code, &reason, &actor, &role, &credential); err != nil {
-			t.Fatal(err)
-		}
-		if action == "project.status.update" {
-			if actor != "platform" || role != workbenchSuperadmin {
-				t.Fatal("Project status audit is missing the responsible platform administrator")
-			}
-			states[code] = reason
-		}
-		if action == "key.revoke" && code == archiveReason {
-			revoked[credential]++
-		}
+	change := map[string]any{"enabled": false, "revision": before.Revision}
+	f.releaseWant(403, "PUT", path, "manager", change)
+	f.releaseWant(404, "PUT", path, "outside", change)
+	f.want(403, "PUT", path, testAdmin, "", change)
+	f.releaseWant(400, "PUT", path, "admin", map[string]any{"revision": before.Revision})
+	f.releaseWant(400, "PUT", path, "admin", map[string]bool{"enabled": false})
+	f.releaseWant(400, "PUT", base+"/status", "admin", map[string]string{"status": "suspended", "reason": "pause"})
+	after := unpack[state](t, f.releaseWant(200, "PUT", path, "admin", change))
+	if after.Enabled || after.Revision != before.Revision+1 {
+		t.Fatal(after)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+	checkFault(t, f.releaseWant(409, "PUT", path, policyTestAuthor, map[string]any{"enabled": true, "revision": before.Revision}), "version_conflict")
+	change["revision"] = after.Revision
+	if got := unpack[state](t, f.releaseWant(200, "PUT", path, "admin", change)); got != after {
+		t.Fatal(got)
 	}
-	for _, transition := range transitions {
-		if states[transition["status"]] != transition["reason"] {
-			t.Fatalf("missing audit reason for state %s", transition["status"])
-		}
+	db := f.releaseDB()
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE actor_id='admin' AND project_id=$1 AND outcome='ok' AND action='project.availability.update' AND previous_revision=$2 AND revision=$3 AND reason LIKE '%active%suspended%'`, a, before.Revision, after.Revision).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("audit count %d: %v", count, err)
 	}
-	for _, key := range keys {
-		if revoked[key.ID] != 1 {
-			t.Fatal("expected one archive revocation audit entry for each Key")
-		}
+	releaseExec(t, db, `INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team) VALUES('team','shared','shared','non_prod','owner','team')`)
+	releaseExec(t, db, `INSERT INTO gateway_consumers(workspace_id,project_id,id,lineage_id,enabled,create_subproject) VALUES('team',$1,'first','shared',true,true),('team',$2,'second','shared',true,true)`, a, b)
+	releaseExec(t, db, `INSERT INTO gateway_keys(id,workspace_id,lineage_id,token_hash,token_mask,expires_at) VALUES('current','team','shared',gen_random_uuid()::text::bytea,'masked',now()+interval '1 day')`)
+	archive := map[string]string{"status": "archived", "reason": "closed"}
+	f.releaseWant(200, "PUT", base+"/status", "admin", archive)
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_consumers c JOIN gateway_keys k USING(workspace_id,lineage_id) JOIN gateway_key_lineages l USING(workspace_id,lineage_id) WHERE k.revoked_at IS NULL AND l.revoked_at IS NULL AND c.enabled=(project_id=$1) AND c.create_subproject=c.enabled`, b).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("archive lost isolation %d: %v", count, err)
 	}
-}
-
-func assertProjectArchiveEvents(t *testing.T, app *Gateway, keys []ProjectKey, reason string) {
-	t.Helper()
-	type envelope struct {
-		Type        string
-		Version     int
-		ProjectID   string `json:"project_id"`
-		WorkspaceID string `json:"workspace_id"`
-		Subject     eventSubject
-		Data        map[string]string
-	}
-	var fixture struct{ Events []envelope }
-	readProjectStatusFixture(t, "events.json", &fixture)
-	samples := make(map[string]envelope)
-	for _, event := range fixture.Events {
-		samples[event.Type] = event
-	}
-	rows, err := app.db.Query(`SELECT body FROM gateway_event_outbox
-		WHERE workspace_id='alpha' AND project_id='qa' AND event_type IN ('project.status_changed','key.revoked')`)
-	if err != nil {
-		t.Fatal("read Project status events")
-	}
-	defer rows.Close()
-	states := make(map[string]int)
-	revoked := make(map[string]envelope)
-	for rows.Next() {
-		var body []byte
-		var event envelope
-		if rows.Scan(&body) != nil || json.Unmarshal(body, &event) != nil {
-			t.Fatal("decode Project status event")
-		}
-		sample := samples[event.Type]
-		if event.WorkspaceID != "alpha" || event.ProjectID != "qa" || event.Version != sample.Version || event.Subject.Kind != sample.Subject.Kind || len(event.Data) != len(sample.Data) {
-			t.Fatal("Project status event differs from its frozen envelope")
-		}
-		if event.Type == "project.status_changed" {
-			status := event.Data["status"]
-			if event.Subject.ID != "qa" || event.Data["reason"] == "" ||
-				status == projectArchived && event.Data["reason"] != reason {
-				t.Fatal("invalid Project status event data")
-			}
-			states[status]++
-		} else {
-			if _, exists := revoked[event.Subject.ID]; exists || event.Data["reason_code"] != archiveReason {
-				t.Fatal("duplicate or invalid Key revocation event")
-			}
-			revoked[event.Subject.ID] = event
-		}
-	}
-	if rows.Err() != nil || len(revoked) != len(keys) || states[projectActive] != 1 || states[projectSuspended] != 1 || states[projectArchived] != 1 {
-		t.Fatal("expected one event for each transition and revoked Key")
-	}
-	for _, key := range keys {
-		event := revoked[key.ID]
-		if event.Subject.LineageID != key.LineageID || event.WorkspaceID != key.WorkspaceID {
-			t.Fatal("Key revocation event scope does not match the revoked Key")
-		}
-	}
+	f.releaseWant(409, "PUT", path, "admin", map[string]any{"enabled": true, "revision": after.Revision + 1})
+	f.releaseWant(409, "PUT", base+"/status", "admin", archive)
 }

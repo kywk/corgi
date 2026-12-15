@@ -36,6 +36,7 @@ func (c scopeCall) do(t *testing.T, handle endpoint, method, target string, body
 	}
 	op := &operation{ctx: ctx, tx: tx, now: now, request: r, gateway: c.g, event: AuditEvent{At: now}}
 	op.actor.Assignments = c.assignments
+	op.actor.Actor = Actor{Kind: "human", ID: "tester"}
 	out, err := handle(op)
 	if err != nil {
 		return out, err
@@ -100,34 +101,34 @@ func TestPostgresWorkspaceProjectCRUD(t *testing.T) {
 
 	policy := basicPolicy()
 	created := root.ok(t, 201, createProject, "POST", "/", map[string]any{
-		"id": "pr-one", "name": "One", "background": "ctx", "policy": policy, "limits": policy,
+		"slug": "pr-one", "name": "One", "background": "ctx", "policy": policy, "limits": policy,
 	}, "workspace_id", "ws-a").body.(Project)
-	if created.WorkspaceID != "ws-a" || created.ID != "pr-one" || created.PolicyVersion != 1 || created.Status != projectActive || created.CreatedAt.IsZero() {
+	if created.WorkspaceID != "ws-a" || created.ID == "" || created.Slug == nil || *created.Slug != "pr-one" || created.PolicyVersion != 1 || created.Status != projectActive || created.CreatedAt.IsZero() {
 		t.Fatalf("unexpected Project: %+v", created)
 	}
-	root.fails(t, errState, createProject, "POST", "/", map[string]any{"id": "pr-one", "name": "Dup"}, "workspace_id", "ws-a")
-	// The same Project ID is allowed in another Workspace.
-	root.ok(t, 201, createProject, "POST", "/", map[string]any{"id": "pr-one", "name": "Other One"}, "workspace_id", "ws-b")
-	root.ok(t, 201, createProject, "POST", "/", map[string]any{"id": "pr-b-only", "name": "B"}, "workspace_id", "ws-b")
-	root.fails(t, errNotFound, createProject, "POST", "/", map[string]any{"id": "pr-x", "name": "x"}, "workspace_id", "missing")
+	root.fails(t, errState, createProject, "POST", "/", map[string]any{"slug": "pr-one", "name": "Dup"}, "workspace_id", "ws-a")
+	// The same Slug is allowed in another Workspace.
+	root.ok(t, 201, createProject, "POST", "/", map[string]any{"slug": "pr-one", "name": "Other One"}, "workspace_id", "ws-b")
+	b := root.ok(t, 201, createProject, "POST", "/", map[string]any{"name": "B"}, "workspace_id", "ws-b").body.(Project)
+	root.fails(t, errNotFound, createProject, "POST", "/", map[string]any{"name": "x"}, "workspace_id", "missing")
 	over := policy
 	over.MaxConcurrency++
-	root.fails(t, errPolicy, createProject, "POST", "/", map[string]any{"id": "pr-over", "name": "Over", "policy": over, "limits": policy}, "workspace_id", "ws-a")
+	root.fails(t, errPolicy, createProject, "POST", "/", map[string]any{"name": "Over", "policy": over, "limits": policy}, "workspace_id", "ws-a")
 
 	projects := root.ok(t, 200, listProjects, "GET", "/", nil, "workspace_id", "ws-a").body.(map[string][]Project)["projects"]
-	if len(projects) != 1 || projects[0].ID != "pr-one" {
+	if len(projects) != 1 || projects[0].ID != created.ID {
 		t.Fatalf("Workspace listing includes another scope: %+v", projects)
 	}
 	pm := root.ok(t, 200, listProjects, "GET", "/?view=menu", nil, "workspace_id", "ws-a").body.(map[string][]projectMenu)["projects"]
 	if len(pm) != 1 || pm[0].WorkspaceID != "ws-a" {
 		t.Fatalf("unexpected Project menu: %+v", pm)
 	}
-	patched := root.ok(t, 200, updateProject, "PATCH", "/", map[string]any{"name": "Uno"}, "workspace_id", "ws-a", "project_id", "pr-one").body.(Project)
+	patched := root.ok(t, 200, updateProject, "PATCH", "/", map[string]any{"name": "Uno"}, "workspace_id", "ws-a", "project_id", created.ID).body.(Project)
 	if patched.Name != "Uno" || patched.Background != "ctx" {
 		t.Fatalf("PATCH changed the wrong fields: %+v", patched)
 	}
 	// A Project is addressable only through its own Workspace.
-	root.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-b-only")
+	root.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", b.ID)
 	root.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-b", "project_id", "pr-missing")
 
 	// A Workspace holding live Projects cannot be archived; a reason is required.
@@ -136,14 +137,14 @@ func TestPostgresWorkspaceProjectCRUD(t *testing.T) {
 	if _, err := root.do(t, setWorkspaceStatus, "PUT", "/", map[string]any{"status": workspaceArchived}, "workspace_id", "ws-a"); err == nil {
 		t.Fatal("status change without a reason accepted")
 	}
-	// Project lifecycle (setProjectStatus) also sweeps Keys and tasks; this test only needs the state.
+	// Only the state matters for Workspace archival.
 	if _, err := root.g.db.Exec(`UPDATE gateway_projects SET status='archived' WHERE workspace_id='ws-a'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := root.ok(t, 200, setWorkspaceStatus, "PUT", "/", archive, "workspace_id", "ws-a").body.(WorkspaceRecord); got.Status != workspaceArchived {
 		t.Fatal("Workspace was not archived")
 	}
-	root.fails(t, errState, createProject, "POST", "/", map[string]any{"id": "pr-late", "name": "Late"}, "workspace_id", "ws-a")
+	root.fails(t, errState, createProject, "POST", "/", map[string]any{"name": "Late"}, "workspace_id", "ws-a")
 	root.fails(t, errState, updateWorkspace, "PATCH", "/", map[string]any{"name": "Nope"}, "workspace_id", "ws-a")
 	if got := root.ok(t, 200, setWorkspaceStatus, "PUT", "/", map[string]any{"status": workspaceActive, "reason": "Reopened"}, "workspace_id", "ws-a").body.(WorkspaceRecord); got.Status != workspaceActive {
 		t.Fatal("Workspace was not restored")
@@ -152,36 +153,41 @@ func TestPostgresWorkspaceProjectCRUD(t *testing.T) {
 
 func TestPostgresScopeBoundaries(t *testing.T) {
 	g := openScopeGateway(t)
-	seedScope(t, g.db, "ws-a", "pr-1")
-	seedScope(t, g.db, "ws-a", "pr-2")
-	seedScope(t, g.db, "ws-b", "pr-1")
-	seedScope(t, g.db, "ws-b", "pr-only-b")
+	root := scopeCall{g, superadmin}
+	for _, w := range []string{"ws-a", "ws-b"} {
+		root.ok(t, 201, createWorkspace, "POST", "/", map[string]string{"id": w, "name": w})
+	}
+	create := func(w, slug string) string {
+		return root.ok(t, 201, createProject, "POST", "/", map[string]string{"slug": slug, "name": slug}, "workspace_id", w).body.(Project).ID
+	}
+	first, second := create("ws-a", "one"), create("ws-a", "two")
+	other, onlyB := create("ws-b", "one"), create("ws-b", "only-b")
 	wsAdmin := scopeCall{g, []RoleAssignment{{ID: "a", Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "ws-a"}}}}
 	manager := scopeCall{g, []RoleAssignment{{ID: "m", Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "ws-a"}}}}
 	nobody := scopeCall{g, nil}
 
 	// Own Project is readable.
-	p := wsAdmin.ok(t, 200, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-1").body.(Project)
-	if p.WorkspaceID != "ws-a" || p.ID != "pr-1" {
+	p := wsAdmin.ok(t, 200, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", first).body.(Project)
+	if p.WorkspaceID != "ws-a" || p.ID != first {
 		t.Fatalf("unexpected Project: %+v", p)
 	}
-	wsAdmin.ok(t, 200, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-2")
-	// Another Workspace: same Project ID, a Project only it has, the Workspace itself and its listing.
-	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-b", "project_id", "pr-1")
-	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-b", "project_id", "pr-only-b")
+	wsAdmin.ok(t, 200, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", second)
+	// Another Workspace: same Slug, a Project only it has, the Workspace itself and its listing.
+	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-b", "project_id", other)
+	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-b", "project_id", onlyB)
 	wsAdmin.fails(t, errNotFound, listProjects, "GET", "/", nil, "workspace_id", "ws-b")
 	wsAdmin.fails(t, errNotFound, getWorkspace, "GET", "/", nil, "workspace_id", "ws-b")
-	wsAdmin.fails(t, errNotFound, updateProject, "PATCH", "/", map[string]any{"name": "x"}, "workspace_id", "ws-b", "project_id", "pr-1")
-	wsAdmin.fails(t, errNotFound, createProject, "POST", "/", map[string]any{"id": "pr-3", "name": "x"}, "workspace_id", "ws-b")
+	wsAdmin.fails(t, errNotFound, updateProject, "PATCH", "/", map[string]any{"name": "x"}, "workspace_id", "ws-b", "project_id", other)
+	wsAdmin.fails(t, errNotFound, createProject, "POST", "/", map[string]any{"name": "x"}, "workspace_id", "ws-b")
 	// Same Workspace, a Project that lives in the other one.
-	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-only-b")
+	wsAdmin.fails(t, errNotFound, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", onlyB)
 	// Writes and workspace-wide actions need the right role.
-	manager.fails(t, errForbidden, createProject, "POST", "/", map[string]any{"id": "pr-3", "name": "x"}, "workspace_id", "ws-a")
-	manager.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-1")
+	manager.fails(t, errForbidden, createProject, "POST", "/", map[string]any{"name": "x"}, "workspace_id", "ws-a")
+	manager.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", first)
 	wsAdmin.fails(t, errForbidden, createWorkspace, "POST", "/", map[string]any{"id": "ws-new", "name": "x"})
 	wsAdmin.fails(t, errForbidden, setWorkspaceStatus, "PUT", "/", map[string]any{"status": "archived", "reason": "x"}, "workspace_id", "ws-a")
 	nobody.fails(t, errForbidden, getWorkspace, "GET", "/", nil, "workspace_id", "ws-a")
-	nobody.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-1")
+	nobody.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", first)
 
 	list := wsAdmin.ok(t, 200, listWorkspaces, "GET", "/v1/admin/workspaces", nil).body.(map[string][]WorkspaceRecord)["workspaces"]
 	if len(list) != 1 || list[0].ID != "ws-a" {
