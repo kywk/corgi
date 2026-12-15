@@ -258,3 +258,66 @@ func TestRegistrationLiveSDK(t *testing.T) {
 		})
 	}
 }
+
+// The same application may be delivered again after the reviewer has acted.
+// A retry must not reset a rejected candidate or disturb unrelated items.
+func TestRegistrationRejectedRetry(t *testing.T) {
+	h := openHarness(t, governanceTestConfig(t), "")
+	const ws = "retry-review"
+	h.createWorkspace(t, ws)
+	p := h.createProject(t, ws, "accounting", "pool", []string{"model"}, nil)
+	body := h.admin.keyBody(t, "ci", p)
+	body["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill"}, "targets": []string{}}}
+	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(ws), body))
+	caller := h.serviceKey(key.Token)
+	_, payload := registrationFixture(t)
+	path := "/v1/projects/" + p.id + "/registrations"
+	type item struct {
+		ItemID, Name, Status string
+		Revision             int64
+	}
+	type receipt struct {
+		RegistrationID string
+		Items          []item
+	}
+	first := readJSON[receipt](t, caller.want(t, 201, "POST", path, payload))
+	review := projectPath(ws, p.id) + "/registrations/" + first.RegistrationID
+	// A consumer token alone must never grant management operations.
+	unprivileged := h.admin
+	unprivileged.actor = ""
+	unprivileged.token = key.Token
+	unprivileged.want(t, 401, "GET", review, nil)
+	detail := readJSON[receipt](t, h.admin.want(t, 200, "GET", review, nil))
+	var target item
+	for _, i := range detail.Items {
+		if i.Name == "invoice-writer" {
+			target = i
+		}
+	}
+	if target.ItemID == "" || target.Status != "pending_review" || target.Revision < 1 {
+		t.Fatalf("missing review item: %+v", target)
+	}
+	change := object{"itemId": target.ItemID, "expectedRevision": target.Revision, "action": "reject", "reason": "outside reporting scope"}
+	decision := object{"operationId": "review-1", "items": []object{change}}
+	h.admin.want(t, 200, "POST", review+"/decisions", decision)
+	h.admin.want(t, 200, "POST", review+"/decisions", decision)
+	change["reason"] = "different request"
+	h.admin.want(t, 409, "POST", review+"/decisions", decision)
+	again := readJSON[receipt](t, caller.want(t, 200, "POST", path, payload))
+	if again.RegistrationID != first.RegistrationID || len(again.Items) != 9 {
+		t.Fatalf("retry changed application: %+v", again)
+	}
+	rejected := 0
+	for _, i := range again.Items {
+		if i.ItemID == target.ItemID && i.Status == "rejected" {
+			rejected++
+			continue
+		}
+		if i.Status != "pending_review" {
+			t.Errorf("decision affected unrelated item: %+v", i)
+		}
+	}
+	if rejected != 1 {
+		t.Error("retry reopened a rejected requirement")
+	}
+}
