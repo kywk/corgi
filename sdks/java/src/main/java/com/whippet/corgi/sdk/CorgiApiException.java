@@ -119,6 +119,7 @@ public class CorgiApiException extends RuntimeException {
         String code = null;
         String detailMessage = null;
         PlanResult.Problem problem = null;
+        boolean serverAllowsRetry = true;
 
         if (rawBody != null && !rawBody.isBlank()) {
             try {
@@ -127,6 +128,11 @@ public class CorgiApiException extends RuntimeException {
                     JsonNode errNode = root.get("error");
                     if (errNode != null && errNode.isObject()) {
                         code = extractErrorCode(errNode, statusCode);
+                        serverAllowsRetry = errNode.path("retryable").asBoolean(true);
+                        var seconds = errNode.path("retryAfter");
+                        if (seconds.isIntegralNumber() && seconds.canConvertToLong() && seconds.longValue() >= 0
+                                && (retryAfter == null || seconds.longValue() > retryAfter.getSeconds()))
+                            retryAfter = Duration.ofSeconds(seconds.longValue());
                         if (errNode.has("traceId") && errNode.has("retryable"))
                             problem = mapper.treeToValue(errNode, PlanResult.Problem.class);
                         detailMessage = extractText(errNode.get("message"));
@@ -179,19 +185,16 @@ public class CorgiApiException extends RuntimeException {
             }
         }
 
-        boolean retryable = isRetryableError(statusCode, code);
-        if (problem != null) {
-            retryable &= problem.retryable();
-            if (problem.retryAfter() != null && (retryAfter == null || problem.retryAfter() > retryAfter.getSeconds()))
-                retryAfter = Duration.ofSeconds(problem.retryAfter());
-        }
+        boolean retryable = serverAllowsRetry && isRetryableError(statusCode, code);
         return new CorgiApiException(statusCode, code, detailMessage, retryAfter, retryable, rawBody,
                 null, null, problem);
     }
 
     public static boolean isRetryableError(int statusCode, String code) {
         if ("-32602".equals(code) || (code != null && (code.startsWith("budget_")
-                || code.startsWith("subproject_limit") || code.equals("slug_conflict")))) {
+                || code.endsWith("_conflict") || code.endsWith("_revoked") || code.equals("version_mismatch")
+                || code.equals("binding_disabled") || code.equals("project_inaccessible")
+                || code.startsWith("subproject_limit")))) {
             return false;
         }
         if (statusCode == 400 || statusCode == 401 || statusCode == 403
