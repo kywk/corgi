@@ -25,9 +25,10 @@ def verify_width(page, container):
     assert box and box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
 
 
-base, project, key_id, key_name, actor, example_path = sys.argv[1:]
+base, workspace, lineage, key_name, actor, example_path, revision = sys.argv[1:]
 with open(example_path, encoding="utf-8") as file:
-    example = json.load(file)
+    claim_body = json.load(file)["claim"]
+claim_body["revision"] = int(revision)
 
 step = "launch Chromium"
 try:
@@ -37,11 +38,11 @@ try:
             for width in (1280, 390):
                 step = f"{width}px filter pending Key handovers"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
+                page.goto(f"{base}/#api-keys?workspace_id={workspace}")
                 page.wait_for_load_state("networkidle")
 
                 table = page.get_by_role("region", name="已核發的 API Keys", exact=True)
-                row = table.get_by_role("row").filter(has=page.get_by_text(key_id, exact=True))
+                row = table.get_by_role("row").filter(has=page.get_by_text(lineage, exact=True))
                 non_pending = table.get_by_role("rowheader").filter(has_text="fixture-key")
                 handover = page.get_by_role("combobox", name="交接狀態", exact=True)
                 claim = row.get_by_role("button", name=f"接手 {key_name}", exact=True)
@@ -76,13 +77,13 @@ try:
                     step = "390px confirm and verify the new owner"
                     page.keyboard.press("Enter")
                     expect(team).to_be_focused()
-                    page.keyboard.insert_text(example["claim"]["owning_team"])
+                    page.keyboard.insert_text(claim_body["owningTeam"])
                     tab_to(page, dialog.get_by_role("button", name="確認接手", exact=True))
-                    with page.expect_response(lambda response: response.url.endswith(f"/keys/{key_id}/claim")
+                    with page.expect_response(lambda response: response.url.endswith(f"/v1/admin/workspaces/{workspace}/api-keys/{lineage}/claim")
                                               and response.request.method == "POST") as response:
                         page.keyboard.press("Enter")
                     assert response.value.status == 200
-                    assert response.value.request.post_data_json == example["claim"]
+                    assert response.value.request.post_data_json == claim_body
                     expect(page.get_by_text(f"已接手「{key_name}」。", exact=True)).to_be_visible()
                     expect(page.get_by_role("heading", name="目前沒有待交接的 API Keys")).to_be_visible()
                     expect(handover).to_be_focused()
@@ -91,7 +92,7 @@ try:
                     page.keyboard.press("Enter")
                     expect(handover).to_have_value("")
                     expect(row.get_by_text(actor, exact=True)).to_be_visible()
-                    expect(row.get_by_text(example["claim"]["owning_team"], exact=True)).to_be_visible()
+                    expect(row.get_by_text(claim_body["owningTeam"], exact=True)).to_be_visible()
                     expect(claim).to_have_count(0)
                 page.close()
         finally:

@@ -195,10 +195,15 @@ func TestGA13KeyLifecycleBrowser(t *testing.T) {
 	idle := ga13Key(t, p, "閒置報表資料查詢整合")
 	expiring := ga13Key(t, p, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
 	active := ga13Key(t, p, "近期有使用的通知服務")
-	if _, err := db.ExecContext(ctx, `UPDATE gateway_key_lineages SET created_at=clock_timestamp()-INTERVAL '144 hours' WHERE lineage_id=$1`, idle.LineageID); err != nil {
+	// The list exposes the current Key's creation time. Age it with its original lineage.
+	if _, err := db.ExecContext(ctx, `WITH aged AS (
+		UPDATE gateway_key_lineages SET created_at=clock_timestamp()-INTERVAL '144 hours'
+		WHERE workspace_id=$1 AND lineage_id=$2 RETURNING created_at
+	) UPDATE gateway_keys SET created_at=aged.created_at FROM aged
+		WHERE workspace_id=$1 AND lineage_id=$2 AND id=$3`, p.workspace, idle.LineageID, idle.ID); err != nil {
 		t.Fatal("prepare idle browser fixture")
 	}
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-idle-browser.py", base, p.id, idle.LineageID, expiring.LineageID, active.LineageID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-idle-browser.py", base, p.workspace, idle.LineageID, expiring.LineageID, active.LineageID)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA13 lifecycle filters failed: %s", output)

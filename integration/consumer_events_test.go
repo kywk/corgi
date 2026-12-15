@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -202,10 +203,11 @@ func TestGA10EventOutletBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := setupGovernanceKey(t, ctx, base).Key.LineageID
+	key := setupGovernanceKey(t, ctx, base).Key
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer server.Close()
-	command := exec.CommandContext(ctx, python, "testdata/consumer-events-browser.py", base, server.URL, key)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-events-browser.py", base, server.URL,
+		governanceWorkspace, key.LineageID, strconv.FormatInt(key.Revision, 10))
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA10 browser failed: %s", output)

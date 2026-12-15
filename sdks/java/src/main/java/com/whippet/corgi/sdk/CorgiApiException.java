@@ -79,7 +79,7 @@ public class CorgiApiException extends RuntimeException {
 
     /**
      * Parses both Corgi Gateway error payloads ({"error":{"code","message"}})
-     * and A2A error payloads (JSON-RPC error object, flat {"code","message"}, or RFC 7807 Problem Details).
+     * and A2A error payloads (google.rpc.Status, JSON-RPC error object, flat {"code","message"}, or RFC 7807 Problem Details).
      */
     public static CorgiApiException fromHttpResponse(
             int statusCode,
@@ -95,7 +95,7 @@ public class CorgiApiException extends RuntimeException {
                 if (root != null && root.isObject()) {
                     JsonNode errNode = root.get("error");
                     if (errNode != null && errNode.isObject()) {
-                        code = extractScalarAsString(errNode.get("code"));
+                        code = extractErrorCode(errNode, statusCode);
                         detailMessage = extractText(errNode.get("message"));
                         if (detailMessage == null) {
                             detailMessage = extractText(errNode.get("detail"));
@@ -160,6 +160,19 @@ public class CorgiApiException extends RuntimeException {
             return false;
         }
         return statusCode == 429 || statusCode == 502 || statusCode == 503 || statusCode == 504;
+    }
+
+    private static String extractErrorCode(JsonNode error, int statusCode) {
+        JsonNode code = error.path("code");
+        JsonNode details = error.path("details");
+        // A2A puts the Gateway reason before the generic google.rpc.ErrorInfo reason.
+        if (statusCode >= 400 && code.isIntegralNumber() && code.asLong() == statusCode && details.isArray()) {
+            for (JsonNode detail : details) {
+                String reason = extractText(detail.get("reason"));
+                if (reason != null && !reason.isBlank()) return reason;
+            }
+        }
+        return extractScalarAsString(code);
     }
 
     private static String extractScalarAsString(JsonNode node) {

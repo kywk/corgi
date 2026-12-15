@@ -215,8 +215,14 @@ public final class CorgiAdminClient {
         return write("POST", key(ws, lineage) + "/rotate", request, IssuedKey.class, null);
     }
 
-    public IssuedKey claimKey(String ws, String lineage, long revision) {
-        return write("POST", key(ws, lineage) + "/claim", Map.of("revision", revision), IssuedKey.class, null);
+    public ApiKey claimKey(String ws, String lineage, long revision, String owningTeam) {
+        return write("POST", key(ws, lineage) + "/claim", owningTeam == null ? Map.of("revision", revision)
+                : Map.of("revision", revision, "owningTeam", owningTeam), ApiKey.class, null);
+    }
+
+    public IssuedKey issueKeyRequest(String ws, String id, long revision) {
+        String path = workspace(ws) + "/key-requests/" + UrlGuard.encodePathSegment(id) + "/issue";
+        return write("POST", path, Map.of("revision", revision), IssuedKey.class, null);
     }
 
     private static Map<String, Object> reason(long revision, String reason) {

@@ -108,10 +108,10 @@ func TestGA9KeyLeakBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	issued := setupGovernanceKey(t, ctx, base)
-	if issued.Token == "" || issued.Key.ID == "" {
+	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID == "" {
 		t.Fatal("browser fixture Key issuance failed")
 	}
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-leak-browser.py", base, issued.Key.ID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-key-leak-browser.py", base, issued.Key.ID, issued.Key.LineageID)
 	command.Stdin = strings.NewReader(issued.Token)
 	output, err := command.CombinedOutput()
 	if bytes.Contains(output, []byte(issued.Token)) {

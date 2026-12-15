@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -133,7 +134,8 @@ func TestGA11ConsumerKeyHandoverBrowser(t *testing.T) {
 	key, example := ga11OwnedKey(t, ctx, base)
 	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/actors/"+example.OwnerActorID+"/offboard", example.Offboard, 200, nil)
 	command := exec.CommandContext(ctx, python, "testdata/consumer-key-handover-browser.py",
-		base, key.Grants[0].ProjectID, key.LineageID, key.Name, ga11Recipient, ga11Example)
+		base, governanceWorkspace, key.LineageID, key.Name, ga11Recipient, ga11Example,
+		strconv.FormatInt(governanceRevision(t, base), 10))
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA11 browser failed: %s", output)

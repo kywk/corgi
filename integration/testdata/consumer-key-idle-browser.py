@@ -27,7 +27,7 @@ def rows_match(page, ids):
     assert table.evaluate("node => node.scrollWidth <= node.clientWidth")
 
 
-base, project, idle, expiring, active = sys.argv[1:]
+base, workspace, idle, expiring, active = sys.argv[1:]
 step = "launch admin"
 try:
     with sync_playwright() as playwright:
@@ -36,7 +36,7 @@ try:
             for width in (1440, 390):
                 step = f"{width}px load Key list"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports", wait_until="networkidle")
+                page.goto(f"{base}/#api-keys?workspace_id={workspace}", wait_until="networkidle")
                 control = page.get_by_role("combobox", name="生命週期", exact=True)
                 handover = page.get_by_role("combobox", name="交接狀態", exact=True)
                 rows_match(page, [idle, expiring, active])

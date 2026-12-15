@@ -166,7 +166,7 @@ class CorgiAdminClientTest {
         var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var bodies = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();
         String key = """
-                {"lineageId":"L","revision":8,"grants":[{"projectId":"A","enabled":true,"actions":["invoke"],"targets":["x"]}]}
+                {"lineageId":"L","maskedKey":"***","revision":8,"grants":[{"projectId":"A","enabled":true,"actions":["invoke"],"targets":["x"]}]}
                 """;
         server.createContext("/v1/admin/workspaces/W/", ex -> {
             String path = ex.getRequestURI().toString().substring("/v1/admin/workspaces/W".length());
@@ -174,12 +174,21 @@ class CorgiAdminClientTest {
             bodies.add(MAPPER.readTree(ex.getRequestBody()));
             String issued = "{\"key\":" + key + ",\"token\":\"once\"}";
             String body = switch (path) {
-                case "/api-keys", "/key-requests" -> ex.getRequestMethod().equals("GET")
-                        ? "{\"items\":[" + key + "],\"revision\":8}" : path.equals("/api-keys") ? issued : key;
-                case "/api-keys/L/claim", "/api-keys/L/rotate" -> issued;
+                case "/key-requests" -> ex.getRequestMethod().equals("GET") ? """
+                        {"items":[{"id":"P","keyId":"K","status":"issued"}],"revision":8}
+                        """ : "{}";
+                case "/api-keys" -> ex.getRequestMethod().equals("GET")
+                        ? "{\"items\":[" + key + "],\"revision\":8}" : issued;
+                case "/key-requests/R/issue", "/api-keys/L/rotate" -> issued;
+                case "/api-keys/L/claim" -> """
+                        {"owner":"next","handoverState":"none"}
+                        """;
+                case "/key-requests/R/approve" -> """
+                        {"id":"R","revision":8,"status":"approved"}
+                        """;
                 default -> key;
             };
-            sendJson(ex, 200, body);
+            sendJson(ex, path.endsWith("/issue") ? 201 : 200, body);
         });
         var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
         var grant = new ProjectGrant("A", true, List.of("invoke"), List.of("x"), false);
@@ -195,23 +204,31 @@ class CorgiAdminClientTest {
         admin.suspendKey("W", "L", 7, "pause");
         admin.resumeKey("W", "L", 7, "resume");
         admin.revokeKey("W", "L", 7, "retire");
-        assertEquals("L", admin.listKeyRequests("W").items().get(0).lineageId());
+        assertEquals("K", admin.listKeyRequests("W").items().get(0).keyId());
         admin.createKeyRequest("W", new CreateKeyRequest("prod", "reason", null, "prod", "actor", "team",
                 grants, 7, null, null, null));
-        admin.approveKeyRequest("W", "R", 7, "ok", RequestOptions.withToken("reviewer"));
+        var approval = admin.approveKeyRequest("W", "R", 7, "ok", RequestOptions.withToken("reviewer"));
         admin.rejectKeyRequest("W", "S", 7, "denied");
-        assertEquals("once", admin.claimKey("W", "L", 7).getToken());
+        var issued = admin.issueKeyRequest("W", approval.id(), approval.revision());
+        assertEquals("once", issued.getToken());
+        assertEquals("***", issued.getKey().maskedKey());
+        assertEquals("next", admin.claimKey("W", issued.getKey().lineageId(), 7, "ops").owner());
+        assertEquals("none", admin.claimKey("W", "L", 7, null).handoverState());
         assertEquals(List.of("GET /api-keys", "POST /api-keys", "GET /api-keys/L", "PATCH /api-keys/L",
                 "PATCH /api-keys/L", "POST /api-keys/L/rotate", "POST /api-keys/L/suspend", "POST /api-keys/L/resume",
                 "POST /api-keys/L/revoke", "GET /key-requests", "POST /key-requests", "POST /key-requests/R/approve",
-                "POST /key-requests/S/reject", "POST /api-keys/L/claim"), calls);
+                "POST /key-requests/S/reject", "POST /key-requests/R/issue", "POST /api-keys/L/claim",
+                "POST /api-keys/L/claim"), calls);
+        assertEquals(1, bodies.get(13).size());
+        assertEquals("ops", bodies.get(14).path("owningTeam").asText());
+        assertEquals(1, bodies.get(15).size());
         assertEquals("actor", bodies.get(1).get("owner").asText());
         assertEquals("team", bodies.get(1).get("owningTeam").asText());
         assertFalse(bodies.get(3).has("grants"));
         assertEquals(2, bodies.get(4).get("grants").size());
         assertEquals("false", bodies.get(4).at("/grants/0/createSubproject").asText());
         for (int i = 0; i < calls.size(); i++)
-            if (!calls.get(i).startsWith("GET")) assertEquals(7, bodies.get(i).path("revision").asInt());
+            if (!calls.get(i).startsWith("GET")) assertEquals(i == 13 ? 8 : 7, bodies.get(i).path("revision").asInt());
         assertThrows(IllegalArgumentException.class, () -> new UpdateKeyRequest(7, null, null, null, null, null,
                 List.of(grant, grant), null, null));
     }

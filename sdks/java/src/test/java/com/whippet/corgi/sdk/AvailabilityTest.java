@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
@@ -33,6 +35,7 @@ class AvailabilityTest {
     private volatile int failure, checkFailure;
     private volatile boolean precise, hold, revoke, omitX;
     private volatile String retryAfter;
+    private volatile String rpcReason;
     private final CountDownLatch held = new CountDownLatch(1);
     private CorgiClient client;
 
@@ -87,6 +90,16 @@ class AvailabilityTest {
         if (revoke && path.endsWith("message:send")) {
             status = 404;
             result.putObject("error").put("code", "project_inaccessible");
+        }
+        if (rpcReason != null && !poll && !path.equals("/v1/handshake")) {
+            status = rpcReason.endsWith("inaccessible") || rpcReason.equals("TASK_NOT_FOUND") ? 404 : 403;
+            result.removeAll();
+            var error = result.putObject("error").put("code", status)
+                    .put("status", status == 404 ? "NOT_FOUND" : "PERMISSION_DENIED")
+                    .put("message", status == 404 ? "task not found" : "permission denied");
+            var details = error.putArray("details");
+            if (!rpcReason.equals("TASK_NOT_FOUND")) details.addObject().put("reason", rpcReason);
+            details.addObject().put("reason", status == 404 ? "TASK_NOT_FOUND" : "UNAUTHORIZED");
         }
         byte[] bytes = HttpTransport.createObjectMapper().writeValueAsBytes(result);
         try (exchange) {
@@ -273,6 +286,50 @@ class AvailabilityTest {
         assertTrue(client.project().isAvailable());
         assertEquals("snapshot_expired", x.status().reason());
         assertThrows(AgentUnavailableException.class, () -> x.send("expired"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"403,target_disabled", "403,project_suspended", "404,project_inaccessible",
+            "404,target_inaccessible", "404,TASK_NOT_FOUND"})
+    void at41RpcRejectionIsImmediateAndScoped(int status, String reason) throws Exception {
+        release.countDown();
+        client = Corgi.connect(options("demo-a", b));
+        var project = client.project("demo-a");
+        var x = project.agent("x");
+        var y = project.agent("y");
+        var peer = client.project(b).agent("x");
+        assertTrue(x.waitUntilReady(Duration.ofSeconds(2)));
+        assertTrue(y.isAvailable());
+        assertTrue(peer.waitUntilReady(Duration.ofSeconds(2)));
+        checkFailure = 503; // No successful refresh can mask the immediate rejection.
+        rpcReason = reason;
+        var error = assertThrows(CorgiApiException.class, () -> {
+            if (reason.equals("TASK_NOT_FOUND")) x.getTask("missing");
+            else x.send("stale");
+        });
+        assertEquals(status, error.getStatusCode());
+        assertEquals(reason, error.getCode());
+        assertFalse(error.isRetryable());
+        assertTrue(peer.isAvailable());
+        switch (reason) {
+            case "project_suspended", "project_inaccessible" -> {
+                assertEquals(status == 403 ? Availability.State.SUSPENDED : Availability.State.UNAUTHORIZED,
+                        project.status().state());
+                assertFalse(x.isAvailable());
+                assertThrows(ProjectUnavailableException.class, () -> y.send("blocked"));
+            }
+            case "target_disabled", "target_inaccessible" -> {
+                assertEquals(reason, x.status().reason());
+                assertEquals(status != 403, x.status().enabled());
+                assertThrows(AgentUnavailableException.class, () -> x.send("blocked"));
+                assertTrue(y.isAvailable());
+            }
+            case "TASK_NOT_FOUND" -> {
+                assertTrue(x.isAvailable());
+                assertTrue(y.isAvailable());
+            }
+        }
+        assertEquals(1, messages.size());
     }
 
     @Test void at32RevocationAndInvalidKeyDoNotFallback() throws Exception {
