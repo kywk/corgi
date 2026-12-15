@@ -1,5 +1,7 @@
 # 消費端串接指南
 
+本頁說明現行介面。規劃中的 Manifest、配給與心跳另見[消費端設定與使用指南（目標版本）](consumer-registration.md)。
+
 先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、專案內別名、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。
 
 | 用途 | 身分與入口 |

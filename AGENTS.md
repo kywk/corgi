@@ -27,7 +27,8 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 | 開始的工作 | 先讀 |
 | --- | --- |
-| 多專案 API Key、Project Slug、SDK 握手、Project／Agent／Group 獨立啟停或子專案 | [目標規格](docs/requirements/project-availability/spec.md)、[開工說明](docs/requirements/project-availability/kickoff.md)、[分工](docs/requirements/project-availability/tasks.md)。本功能依此設計取代舊工作包的單專案 Key 與全域發布別名假設。 |
+| Access Client、消費端註冊、Agent 配給、SDK 握手與心跳、Manifest 或註冊審核中心 | [目標規格](docs/requirements/consumer-registration/spec.md)、[開工說明](docs/requirements/consumer-registration/kickoff.md)、[分工](docs/requirements/consumer-registration/tasks.md)。此範圍以 Q1–Q74 為最新設計，現行功能依實作與契約核對。 |
+| 多專案 API Key、Project Slug、Project／Agent／Group 獨立啟停或子專案 | [目標規格](docs/requirements/project-availability/spec.md)、[開工說明](docs/requirements/project-availability/kickoff.md)、[分工](docs/requirements/project-availability/tasks.md)。本功能依此設計取代舊工作包的單專案 Key 與全域發布別名假設。 |
 | 企業級 Agent Gateway 重構、上游登錄、Web 後端與 AI Agent 串接 | [目標規格](docs/requirements/agent-gateway/spec.md)、[開工說明](docs/requirements/agent-gateway/kickoff.md)、[分批任務](docs/requirements/agent-gateway/tasks.md)。以該規格決定重構方向，現行介面依實作與契約判定。 |
 | 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |

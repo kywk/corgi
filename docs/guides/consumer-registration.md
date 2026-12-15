@@ -1,0 +1,80 @@
+# 消費端設定與使用指南（目標版本）
+
+此頁供開發預覽，正式 SDK 尚未交付。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
+
+## 先選一條接入路徑
+
+| 你手上的資料 | 作法 | 啟動後先看 |
+| --- | --- | --- |
+| 管理者已匯出的設定 | 下載 [Consumer Manifest 範例](../requirements/consumer-registration/fixtures/export.json)，正式使用請換成管理者提供的檔案 | 身分、Project 及配給版本是否一致 |
+| 空 Project 和開放申請權限 | 從[三個 Agent、五個 Skill](../requirements/consumer-registration/fixtures/first.yaml)開始，儲存為 corgi.yaml，改成自己的 Project 與需求 | 待審項目及相依阻擋原因 |
+| 僅有 Project 和探索權限 | 連線選項指定 projects，讀取可見配給 | 可見的 Agent 及實際能力 |
+
+請管理者提供 Gateway 位址、Access Client、Project 與最小權限 Key。將 CORGI_ENDPOINT 與 CORGI_API_KEY 從部署設定和祕密管理服務注入後端，勿寫入前端、Manifest、命令列或紀錄。正式匯出檔不可自行改成其他環境的配給。
+
+## 自行定義資源
+
+```yaml
+manifestVersion: "1.0"
+project: accounting
+namespace: erp
+skills:
+  - name: invoice-validation
+    file: ./skills/invoice-validation.md
+harnesses:
+  - name: accounting-policy
+    content: "僅使用本次授權的資料。"
+agents:
+  - name: invoice-reviewer
+    requiredSkills: [erp.invoice-validation]
+    harnesses: [erp.accounting-policy]
+```
+
+將檢查指令寫入設定檔同層的 skills/invoice-validation.md。正文保留換行，連空白改變都可能產生新版本。可將 file 換成 content，不可兩者並用。首次註冊須等管理者核准命名空間、資源與配給。核准後心跳會自動更新。
+
+## 啟動、等待與送件
+
+以下為 Node.js 目標用法示意。整個後端共用長生命週期的 Client，在服務結束時關閉。Go 與 Java 的方法對照見 [SDK 規格](../requirements/consumer-registration/sdk.md)。
+
+```typescript
+const client = Corgi.connect({
+  endpoint: process.env.CORGI_ENDPOINT,
+  apiKey: process.env.CORGI_API_KEY,
+  manifest: "./corgi.yaml",
+  registration: "auto"
+});
+try {
+  const agent = client.project("accounting").agent("invoice-reviewer");
+  await agent.waitUntilAvailable({timeout: 30000});
+  const result = await agent.send({invoice: "範例發票"});
+  return result;
+} finally {
+  await client.close();
+}
+```
+
+以上為一次性工作函式的內容。真實輸入須符合該配給契約。可排隊時用 waitUntilAvailable，需要立即執行條件時用 waitUntilReady。兩者均不保證送件一定成功。以 status() 讀取詳細原因；isOnline() 為 false 時先區分 offline 和 unknown。預設每 10 秒更新，可主動 refresh()。
+
+## CI/CD 與正式環境
+
+用註冊專用 Key 在設定檔所在目錄依序執行下列目標命令。先檢視 plan，再決定提交。正式服務使用同一 Access Client 下僅有執行所需權限的 Key，改設 registration 為 verify-only。
+
+```sh
+corgi manifest validate
+corgi manifest plan
+corgi manifest register
+corgi manifest status
+corgi agent wait invoice-reviewer --timeout 60s
+```
+
+應用程式可以明確呼叫 reloadManifest()。預設持續使用有效舊版，顯示 desired 與 active 的差異，核准並啟用後切換。新程序若只要求新版，待審期間不可用。先驗新版再退役舊版。
+
+| 徵象 | 處理 |
+| --- | --- |
+| access_client_mismatch | 核對匯出檔與憑證歸屬，請管理者重新匯出 |
+| pending_review、unassigned | 到審核中心查申請或配給，避免重複送審 |
+| changes_requested、rejected | 讀取意見，修正內容後再提交 |
+| capacity_busy、queue_only | 依業務選擇排隊或稍候，不能自行放寬政策 |
+| status_expired、unknown | 確認 Gateway 連線，等待新證據 |
+| version_mismatch、resource_revoked | 停止以該版本送件，查明管理決策，勿自動降版重送 |
+| 401、403 | 分別檢查憑證有效性、Project 及操作授權，診斷只提供追蹤碼 |

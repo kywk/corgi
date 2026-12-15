@@ -1,5 +1,7 @@
 # 多專案 API Key、SDK 連線與獨立啟停
 
+後續消費端身分、註冊、配給、握手與心跳採[消費端註冊規格](../consumer-registration/spec.md)。本頁既有批次紀錄不代表新功能已放行。
+
 本頁記錄六輪確認的需求（Q1–Q54）。B0–B4 已整合，驗證範圍見[實測紀錄](verification.md)，金鑰生命週期見[消費端治理規格](../consumer-governance/spec.md)。決策依據見 [ADR-0008](../../adr/0008-corgi-sdk-project-handshake.md)、[ADR-0009](../../adr/0009-workspace-api-key-grants.md) 與 [ADR-0010](../../adr/0010-subproject-fork.md)。
 
 依[專案規範](../../../AGENTS.md)直接替換 API、三語 SDK 及 Flyway 初始結構，不維護舊介面或遷移舊資料。獨立標準 A2A 用戶端是持續支援的功能。

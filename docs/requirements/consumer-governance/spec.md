@@ -1,5 +1,7 @@
 # 消費端治理規格
 
+後續消費端身分、註冊、配給、握手與心跳採[消費端註冊規格](../consumer-registration/spec.md)。本頁既有批次紀錄不代表新功能已放行。
+
 範圍模型為 Workspace ⊃ Project（[單軌重建](../single-track/spec.md)）；API Key 由 Workspace 核發，逐專案授權，依[多專案可用性規格](../project-availability/spec.md)驗收。
 
 本頁適用於以 Workspace API Key 呼叫 Gateway 的宿主。本規格補齊 Key 的歸屬、審核、生命週期、成本歸屬、流量保護與事件通知，讓平台團隊能以可稽核、低人工的方式管理大量消費端。介面見[介面設計](interfaces.md)，批次見[實作計畫](implementation.md)，分工見[分工任務](delegation.md)，派工見[開工說明](kickoff.md)，結果記於[驗收紀錄](acceptance.md)。
