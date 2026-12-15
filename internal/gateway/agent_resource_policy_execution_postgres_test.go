@@ -35,7 +35,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	f = f.withReleaseAdmin(admin)
 	p := basicPolicy()
 	p.ModelRequestBudget = 100
-	f.project("qa", p, p, project)
+	f.project("qa", p, p, project, fixtureProjectB)
 	f.project("other", p, p, project)
 	seedResourceGatewayModel(t, f, "qa", "other")
 	aConfig := resourceGatewayAgent(testAgent)
@@ -45,7 +45,8 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		f.want(200, "PUT", releaseProjectPath(Scope{WorkspaceID: workspaceID, ProjectID: project})+"/agents/"+testAgent, testAdmin, "",
 			map[string]bool{"allow_project_customization": false})
 	}
-	consumer := f.key("qa", project).Token
+	issued := f.key("qa", project)
+	consumer := issued.Token
 	otherConsumer := f.key("other", project).Token
 	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "verified", "Protect the final output.")
 	literals := []string{"fixture-account", "fixture-account 903"}
@@ -166,6 +167,14 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	running := f.invoke(consumer, resourceTaskInput("running-during-disable", testAgent), nil)
 	b := claim(200, approvedNode, approved, running, "cancel-me")
 	queued := f.invoke(consumer, resourceTaskInput("queued-during-disable", testAgent), nil)
+	// Grant both projects to the original lineage. A valid token for B must
+	// still be unable to deliver A's verified result.
+	f.want(200, "PATCH", fixtureKeyPath(issued.Key), f.workspaceAdmin("qa"), "", map[string]any{
+		"revision": f.workspaceRevision("qa"),
+		"grants":   []keyGrant{invocationGrant(Scope{WorkspaceID: "qa", ProjectID: project}), invocationGrant(Scope{WorkspaceID: "qa", ProjectID: fixtureProjectB})},
+	})
+	readResult(consumer, fixtureProjectB, artifact.ErrDenied)
+	readResult(consumer, project, nil)
 	disable := unpack[agentResourcePolicyDisable](t, f.releaseWant(202, "POST", path+"/emergency-disable", policyTestAuthor,
 		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: project}}},
 			"confirm": true, "reason": "fixture-incident", "idempotency_key": "disable-once"}))

@@ -32,6 +32,8 @@ func TestGA7ProjectStatusBrowser(t *testing.T) {
 func TestWorkbenchAvailability(t *testing.T) {
 	const x, y, group = "notes-x", "notes-y", "notes-group"
 	cfg := governanceTestConfig(t)
+	// The two synthetic workers do not send periodic heartbeats during the toggle cycles.
+	cfg.HeartbeatInterval, cfg.LeaseTTL = time.Minute, 3*time.Minute
 	setup := bootstrapHarness(t, cfg, workspace)
 	create := func(slug string) project {
 		return setup.createProject(t, workspace, slug, "default", []string{modelID}, nil)
@@ -150,7 +152,22 @@ func TestWorkbenchAvailability(t *testing.T) {
 	if run(b, x, "same") == id {
 		t.Fatal("cross-project idempotency collision")
 	}
+	// The same key can read and download A's completed result only through A.
+	result := readJSON[struct {
+		ContextID string
+		Artifacts []struct {
+			Parts []struct{ Data struct{ Summary string } }
+		}
+	}](t, a.consumer.want(t, 200, "GET", a.httpPath(x)+"/tasks/"+id, nil))
+	if result.ContextID == "" || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 || result.Artifacts[0].Parts[0].Data.Summary != "fixture result" {
+		t.Fatal("expected the original task context and verified output")
+	}
 	b.consumer.want(t, 404, "GET", b.httpPath(x)+"/tasks/"+id, nil)
+	b.consumer.want(t, 404, "POST", b.httpPath(x)+"/tasks/"+id+":cancel", object{})
+	resume := noteMessage("cross-project-resume")
+	msg := resume["message"].(object)
+	msg["taskId"], msg["contextId"] = id, result.ContextID
+	b.consumer.want(t, 404, "POST", b.httpPath(x)+"/message:send", resume)
 	for _, cycle := range []string{"first", "second"} {
 		toggle(x, false)
 		deny(x, cycle+"-disabled", 403)

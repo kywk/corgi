@@ -109,6 +109,9 @@ func TestAT31ParallelHandshake(t *testing.T) {
 		}
 		close(release)
 		synctest.Wait()
+		if denied := c.Project(ids["C"]); denied.Status().State != "UNAUTHORIZED" || send(denied.Agent("x"), "still-denied") == nil || calls.Load() != 7 {
+			t.Fatal(denied.Status(), calls.Load())
+		}
 		if err := send(b.Agent("x"), "slow"); err != nil || calls.Load() != 8 {
 			t.Fatal(err, calls.Load())
 		}
