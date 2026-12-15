@@ -46,6 +46,7 @@ type linearState struct {
 	input       []byte
 	graph       linearGraph
 	path        []linearNode
+	bindings    map[string]runBinding
 }
 
 func (r *linearState) enter(n linearNode, at time.Time) {
@@ -63,13 +64,23 @@ func (r *linearState) enter(n linearNode, at time.Time) {
 	}
 }
 
-func (op *operation) authorizeLinear(action string, path []linearNode) error {
-	for _, n := range path {
-		if n.Kind == "target" && !op.actor.allows(action, n.Target.ID) {
-			return errForbidden
-		}
+func (op *operation) linearBindings(id, action string, path []linearNode, steps []linearStep) (map[string]runBinding, error) {
+	pins := map[string]runBinding{}
+	tasks := map[string]string{}
+	for _, step := range steps {
+		tasks[step.Node] = step.Task
 	}
-	return nil
+	for _, n := range path {
+		if n.Kind != "target" {
+			continue
+		}
+		pin, err := op.runBinding("linear", id, action, runTarget{n.ID, *n.Target, n.Publication, tasks[n.ID]})
+		if err != nil {
+			return nil, err
+		}
+		pins[n.ID] = pin
+	}
+	return pins, nil
 }
 
 func (op *operation) startLinear(p Project, s Scope) (string, error) {
@@ -115,7 +126,8 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := op.authorizeLinear("invoke", path); err != nil {
+	pins, err := op.linearBindings("", "invoke", path, nil)
+	if err != nil {
 		return "", err
 	}
 	var approvers []string
@@ -127,7 +139,7 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	if err := op.checkWorkflowApprovers(approvers...); err != nil {
 		return "", err
 	}
-	if _, err := op.checkLinear(d, false); err != nil {
+	if _, err := op.checkLinear(d, false, pins); err != nil {
 		return "", err
 	}
 	id, err = randomID("linear-")
@@ -142,7 +154,15 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	}
 	_, err = op.exec(`INSERT INTO gateway_linear_runs(id,workspace_id,project_id,definition_id,version,user_id,consumer_id,start_key,start_hash,input,state)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, s.WorkspaceID, s.ProjectID, d.ID, d.Revision, op.actor.UserID, op.actor.consumerID, b.Key, hash, []byte(b.Input), raw)
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	for node, pin := range pins {
+		if err := op.saveRunBinding("linear", id, node, "", pin); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 func (op *operation) loadLinear(id string, s Scope, owner bool) (linearState, error) {
@@ -212,7 +232,8 @@ func linearHost(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if !admin {
-		if err := op.authorizeLinear(action, r.path); err != nil {
+		r.bindings, err = op.linearBindings(id, action, r.path, r.Steps)
+		if err != nil {
 			return reply{}, err
 		}
 	}
@@ -293,7 +314,7 @@ func (op *operation) dispatchLinear(p Project, r *linearState) error {
 		return err
 	}
 	totals := map[string]int64{}
-	requests, err := op.linearBounds(r.scope, n, hard, totals)
+	requests, err := op.linearBounds(r.scope, n, hard, totals, r.bindings[n.ID])
 	if err != nil {
 		return err
 	}
@@ -318,7 +339,7 @@ func (op *operation) dispatchLinear(p Project, r *linearState) error {
 	if err != nil {
 		return err
 	}
-	task, err := op.enqueueWorkbenchTask(p, WorkbenchTaskSubmission{Target: *n.Target, Input: input, IdempotencyKey: key})
+	task, err := op.enqueueLinearTask(p, r, n, input, key)
 	if err != nil {
 		return err
 	}
@@ -342,4 +363,48 @@ func (op *operation) linearResult(r *linearState) (taskState, error) {
 		return t, errState
 	}
 	return t, op.checkTaskResultReference(t)
+}
+
+// Persist only reviewed candidates. Failover must never see a wider group
+// than the one used to calculate this node's resource budget.
+func (op *operation) enqueueLinearTask(p Project, r *linearState, n linearNode, input json.RawMessage, key string) (string, error) {
+	pin := r.bindings[n.ID]
+	rev, route, err := op.currentWorkbenchRoute(r.scope, *n.Target)
+	if err != nil {
+		return "", err
+	}
+	if rev != n.Publication {
+		return "", errVersion
+	}
+	route.Agents = pin.members
+	ids, err := op.workbenchCandidateOrder(r.scope, rev, route)
+	if err != nil {
+		return "", err
+	}
+	candidate, skipped, err := op.selectWorkbenchCandidate(r.scope, *n.Target, 0, time.Time{}, ids, 0)
+	if err != nil {
+		return "", err
+	}
+	if candidate.PublicationRevision != rev {
+		return "", errVersion
+	}
+	if err := op.applyRunBinding(r.scope, pin, &candidate.Snapshot); err != nil {
+		return "", err
+	}
+	task, err := randomID("task-")
+	if err != nil {
+		return "", err
+	}
+	hash := taskSubmissionHash(r.scope, op.actor, WorkbenchTaskSubmission{Target: *n.Target, Input: input, IdempotencyKey: key}, nil)
+	if err := op.insertTask(task, p, candidate.Snapshot, input, op.actor.keyID, key, hash, nil); err != nil {
+		return "", err
+	}
+	if err := op.attachRunTask("linear", r.ID, n.ID, task); err != nil {
+		return "", err
+	}
+	if err := op.recordWorkbenchDispatch(task, r.scope, route.Strategy, ids, candidate, skipped); err != nil {
+		return "", err
+	}
+	op.event.TaskID, op.event.AgentID = task, candidate.Snapshot.AgentID
+	return task, nil
 }

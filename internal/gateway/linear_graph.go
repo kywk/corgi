@@ -131,7 +131,7 @@ func (g linearGraph) path() ([]linearNode, error) {
 
 // Charge the largest eligible group member per currency. Group fallback is
 // possible only after proof of non-delivery. The real ledger reserves at use.
-func (op *operation) linearBounds(s Scope, n linearNode, hard bool, totals map[string]int64) (int64, error) {
+func (op *operation) linearBounds(s Scope, n linearNode, hard bool, totals map[string]int64, pin runBinding) (int64, error) {
 	rev, route, err := op.currentWorkbenchRoute(s, *n.Target)
 	if err != nil {
 		return 0, err
@@ -141,6 +141,9 @@ func (op *operation) linearBounds(s Scope, n linearNode, hard bool, totals map[s
 	}
 	var requests int64
 	amounts := map[string]int64{}
+	if pin.ID != "" {
+		route.Agents = pin.members
+	}
 	if len(route.Agents) == 0 {
 		return 0, errPolicy
 	}
@@ -148,6 +151,14 @@ func (op *operation) linearBounds(s Scope, n linearNode, hard bool, totals map[s
 		c, err := op.resolveWorkbenchCandidate(s, *n.Target, id, rev, op.now)
 		if err != nil {
 			return 0, err
+		}
+		if c.PublicationRevision != rev {
+			return 0, errVersion
+		}
+		if pin.ID != "" {
+			if err := op.applyRunBinding(s, pin, &c.Snapshot); err != nil {
+				return 0, err
+			}
 		}
 		count := c.Snapshot.ModelRequests
 		requests = max(requests, count)
@@ -173,7 +184,7 @@ func (op *operation) linearBounds(s Scope, n linearNode, hard bool, totals map[s
 	return requests, nil
 }
 
-func (op *operation) checkLinear(d linearDefinition, trial bool) (linearCheck, error) {
+func (op *operation) checkLinear(d linearDefinition, trial bool, pins map[string]runBinding) (linearCheck, error) {
 	var check linearCheck
 	path, err := d.Graph.path()
 	if err != nil {
@@ -194,7 +205,7 @@ func (op *operation) checkLinear(d linearDefinition, trial bool) (linearCheck, e
 		if n.Kind != "target" {
 			continue
 		}
-		count, err := op.linearBounds(s, n, hard, totals)
+		count, err := op.linearBounds(s, n, hard, totals, pins[n.ID])
 		if err != nil {
 			return check, err
 		}
