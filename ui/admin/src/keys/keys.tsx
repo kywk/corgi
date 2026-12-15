@@ -72,8 +72,8 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
   const { busy, error, reset, run } = useAdminAction();
   const locked = Boolean(!directory.data || directory.error || rotationTarget || suspensionTarget || issued || revokeTarget || alertTarget || issuing || editTarget ||
     limitTarget || handoverTarget || resource.loading || resource.error);
-  const masked = !['key.issue', 'key.suspend', 'key.approve', 'key.review'].some(action => managementAction(session, action, scope));
   const canIssue = canActOnKeyRequest(session, 'key.issue', scope);
+  const masked = !canIssue;
   const canWriteBudget = managementAction(session, 'budget.write', scope);
   const canReadIdlePolicy = canReadGovernanceSettings(session);
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
@@ -234,9 +234,10 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}
-            <GrantSummary entry={key} projects={projects} />
-            {workbenchAction(session, 'audit.read', scope) && <a href={scopedHref('audit', scope, undefined, undefined, { q: key.lineageId })}>稽核紀錄</a>}
-            {key.maskedKey && <code className="admin-subline">{key.maskedKey}</code>}
+            {directory.loading && !directory.data ? <span className="admin-subline">正在載入專案授權…</span> :
+              <GrantSummary entry={key} projects={projects} masked={masked} />}
+            {!masked && workbenchAction(session, 'audit.read', scope) && <a href={scopedHref('audit', scope, undefined, undefined, { q: key.lineageId })}>稽核紀錄</a>}
+            {!masked && key.maskedKey && <code className="admin-subline">{key.maskedKey}</code>}
             {!masked && <code className="admin-subline">{key.id}</code>}
             {!masked && <span className="admin-subline">譜系 ID <code>{key.lineageId}</code></span>}
             {!masked && key.supersedesKeyId ? <span className="admin-subline">前任 Key <code>{key.supersedesKeyId}</code></span> : null}
@@ -245,7 +246,7 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
             <dl className="admin-key-dates admin-key-metadata">
               <div><dt>環境</dt><dd>{key.environment ? environments[key.environment] : '未指定'}</dd></div>
               <div><dt>負責人</dt><dd>{masked ? '已遮罩' : key.owner ?? '未指定'}</dd></div>
-              <div><dt>所屬團隊</dt><dd>{key.owningTeam ?? '未指定'}</dd></div>
+              <div><dt>所屬團隊</dt><dd>{masked ? '已遮罩' : key.owningTeam ?? '未指定'}</dd></div>
               {!masked && key.description ? <div><dt>說明</dt><dd>{key.description}</dd></div> : null}
             </dl>
           </td>
@@ -257,10 +258,10 @@ export function WorkspaceKeys({ client, scope: filter, session }: {
           </dl></td>
           <td role="cell"><StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{keyStatuses[status]}</StatusBadge>
             {pendingHandover ? <span className="admin-subline">{overdueHandover ? '交接逾期，待接手' : '待交接'}</span> : null}
-            <dl className="admin-key-dates">
+            {!masked && <dl className="admin-key-dates">
               <div><dt>每秒請求數上限</dt><dd>{key.rateLimitRps || '不限'}</dd></div>
               <div><dt>並行上限</dt><dd>{key.maxConcurrency || '不限'}</dd></div>
-            </dl>
+            </dl>}
             {!masked && key.suspendedReason ? <dl className="admin-key-dates admin-key-metadata">
               <div><dt>暫停原因</dt><dd>{key.suspendedReason}</dd></div>
             </dl> : null}

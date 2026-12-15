@@ -112,7 +112,10 @@ class Gateway(Contract):
         if path == BASE + '/key-requests':
             return route.fulfill(json={'items': self.requests_queue, 'revision': self.key_revision})
         if path == BASE + '/projects':
-            return route.fulfill(json={'projects': self.projects})
+            projects = self.projects
+            if self.role == 'business manager':
+                projects = [{k: p[k] for k in ('workspace_id', 'id', 'slug', 'name', 'status')} for p in projects]
+            return route.fulfill(json={'projects': projects})
         for project in self.projects:
             prefix = BASE + '/projects/' + project['id']
             if path == prefix:
@@ -279,7 +282,16 @@ def verify(browser, width, requests_only=False):
     gateway.role = 'business manager'
     page.reload(wait_until='networkidle')
     expect(summary).to_be_visible()
-    expect(page.get_by_text('已遮罩', exact=True)).to_be_visible()
+    masked = page.get_by_text('已遮罩', exact=True)
+    expect(masked).to_have_count(2)
+    expect(masked.first).to_be_visible()
+    expect(masked.last).to_be_visible()
+    expect(page.locator('.admin-keys-table')).not_to_contain_text('不限')
+    page.goto(ORIGIN + '#projects?workspace_id=W')
+    expect(page.locator('.project-table').get_by_text('專案A', exact=True)).to_be_visible()
+    expect(page.locator('.project-table')).not_to_contain_text('派工上限')
+    page.goto(ORIGIN + KEYS)
+    expect(summary).to_be_visible()
     expect(button('核發 Key')).to_have_count(0)
     page.goto(ORIGIN + PROJECT.replace(A, B))
     expect(page.get_by_text('發布目標（1）')).to_be_visible()

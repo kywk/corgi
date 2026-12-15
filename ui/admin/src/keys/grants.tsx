@@ -28,7 +28,7 @@ export function grantChanges(before: ProjectGrant[], after: ProjectGrant[]) {
     保留: [...next].filter(id => old.has(id)),
   };
 }
-export function GrantSummary({ entry, projects }: { entry: KeyEntry; projects: Project[] }) {
+export function GrantSummary({ entry, projects, masked }: { entry: KeyEntry; projects: Project[]; masked: boolean }) {
   const rows = entry.grants.map(g => {
     const p = projects.find(p => p.id === g.projectId);
     const reason = !g.enabled ? '未授權' : p?.status === 'archived' ? '已封存' :
@@ -45,7 +45,7 @@ export function GrantSummary({ entry, projects }: { entry: KeyEntry; projects: P
       {rows.length > names.length && `（另有 ${rows.length - names.length} 個受阻）`}</summary>
     <ul>{rows.map(({ g, p, reason }) => <li key={g.projectId}>
       {p?.name} · {p?.slug || '未設定 Slug'} · <code>{g.projectId}</code> · {reason || (active ? '可存取' : 'Key 失效或暫停')}
-      <div>{g.actions.join('、')} · {g.targets.join('、')}</div>
+      {masked ? <div>操作與發布目標已遮罩</div> : <div>{g.actions.join('、')} · {g.targets.join('、')}</div>}
     </li>)}</ul>
   </details>;
 }

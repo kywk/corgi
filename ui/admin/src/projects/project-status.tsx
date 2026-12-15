@@ -20,14 +20,16 @@ export function stateLabel(state: AvailabilityState) {
 
 type Change = { alias?: string; label: string; enabled: boolean; revision: number; impact: string[] };
 
-export function ProjectStatusPanel({ project, status, client, editable, publish, onSaved, onReload }: {
-  project: Pick<Project, 'id' | 'name' | 'workspace_id' | 'revision' | 'slug' | 'status_changed_at' | 'status_reason'>; status?: ProjectStatus; client: AdminClient; editable: boolean; publish: boolean;
+export function ProjectStatusPanel({ project, status, client, editable, publish, reloading, onSaved, onReload }: {
+  project: Pick<Project, 'id' | 'name' | 'workspace_id' | 'revision' | 'slug' | 'status_changed_at' | 'status_reason'>; status?: ProjectStatus; client: AdminClient; editable: boolean; publish: boolean; reloading: boolean;
   onSaved: (project: Project) => void; onReload: () => void;
 }) {
   const { workspace_id, id } = project;
   const heading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  // A project revision refresh can remount all target buttons.
+  const trigger = useRef<string | null>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const [archive, setArchive] = useState(false);
   const [change, setChange] = useState<Change>();
   const [message, setMessage] = useState('');
@@ -35,19 +37,20 @@ export function ProjectStatusPanel({ project, status, client, editable, publish,
   const resource = useAdminRead(useCallback(signal => client.availability(workspace_id, id, signal),
     [client, workspace_id, id, project.revision]), undefined, status !== 'archived');
   const snapshot = resource.data;
-  const locked = snapshot?.status === 'archived' || busy || resource.loading || !!resource.error;
+  const locked = reloading || snapshot?.status === 'archived' || busy || resource.loading || !!resource.error;
   useEffect(() => {
     if (change) dialog.current?.showModal();
-    else if (!locked && trigger.current) {
-      if (trigger.current.isConnected) trigger.current.focus();
-      else heading.current?.focus();
+    else if (!locked && trigger.current !== null) {
+      const target = controls.current?.querySelector<HTMLButtonElement>(`[data-toggle="${CSS.escape(trigger.current)}"]`);
+      (target ?? heading.current)?.focus();
       trigger.current = null;
     }
   }, [change, locked]);
   function toggle(label: string, enabled: boolean, impact: string[], alias?: string) {
     if (!snapshot) return null;
-    return <Button disabled={locked} aria-haspopup="dialog" onClick={e => {
-      trigger.current = e.currentTarget;
+    const key = alias ?? '';
+    return <Button disabled={locked} aria-haspopup="dialog" data-toggle={key} onClick={() => {
+      trigger.current = key;
       reset();
       setMessage('');
       setChange({ alias, label, enabled: !enabled, revision: snapshot.revision, impact });
@@ -59,7 +62,7 @@ export function ProjectStatusPanel({ project, status, client, editable, publish,
   }
 
   return <Panel title="Project 狀態" headingRef={heading}>
-    <div className="ag-stack availability-list">
+    <div className="ag-stack availability-list" ref={controls}>
       <p>Project ID · <code>{id}</code>　Slug · {project.slug || '未設定'}</p>
       {project.status_changed_at && <p>變更時間 · <DateTime value={project.status_changed_at} utc /></p>}
       {project.status_reason && <p>變更原因 · {project.status_reason}</p>}

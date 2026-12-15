@@ -55,6 +55,43 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/.venv/browsers" .venv/bin/python -m playwright in
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.venv/browsers" .venv/bin/python -B scripts/availability.py
 ```
 
+### AT-34 真實 Gateway 驗證
+
+從儲存庫根目錄執行。先以 `npm ci --prefix ui` 安裝依賴，依上節準備 Playwright 與兩個瀏覽器，再載入隔離測試環境的 `GATEWAY_TEST_DATABASE_URL`。測試沿用 Gateway 的 Flyway 範本，每組案例各自複製測試庫，需有建立資料庫權限。使用其他虛擬環境時，將 `GATEWAY_TEST_BROWSER_PYTHON` 設為該環境 Python 的絕對路徑，並依實際安裝位置設定 `PLAYWRIGHT_BROWSERS_PATH`。
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" sh ui/scripts/availability_live.sh
+```
+
+入口建置設計系統和管理台，執行 `TestPostgresAvailabilityBrowser`。僅 LDAP 目錄採測試身分，瀏覽器透過同源 Gateway 建立工作階段，所有 API 都送到實際 handler。四個子測試都必須顯示 PASS。日誌只記錄版本、視窗寬度、欄位高度及案例結果，失敗時以 Python 行號定位，避免輸出憑證。
+
+本次驗證使用 PA34 遮罩清單修正 `5629017`。已整合該修正時直接使用上方入口。若只在本分支重現，改用以下命令，以 Go overlay 載入該提交的兩個後端檔案，設定只套用於此次執行。
+
+```sh
+mkdir -p ui/.venv/pa34
+for file in key_management.go scopes.go; do
+  git show "5629017:internal/gateway/$file" > "ui/.venv/pa34/$file" || exit 1
+done
+python3 - <<'PY_OVERLAY'
+import json
+from pathlib import Path
+directory = Path('ui/.venv/pa34').resolve()
+files = {str(Path('internal/gateway', name).resolve()): str(directory / name)
+         for name in ('key_management.go', 'scopes.go')}
+(directory / 'overlay.json').write_text(json.dumps({'Replace': files}))
+PY_OVERLAY
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" GOFLAGS="-overlay=$PWD/ui/.venv/pa34/overlay.json" sh ui/scripts/availability_live.sh
+```
+
+| 引擎 | 視窗寬度 | 核發表單四欄 | 篩選列四欄 | 結果 |
+| --- | --- | --- | --- | --- |
+| Chromium 159.0.8154.6 | 1440、390 px | 各 44 px | 各 44 px | 兩組通過 |
+| WebKit 27.2 | 1440、390 px | 各 44 px | 各 44 px | 兩組通過 |
+
+- 以鍵盤操作原生環境選單及摘要。依 Slug、ID、名稱逐次選取三個專案，核發後比對展開清單與摘要，搜尋 Key、移除授權、重載並篩選。
+- 分別停用及恢復 Group、Agent、Project，驗證關聯影響、阻擋原因、重載結果與其他專案的同名別名。輪替及目標開關各觸發一次 409，檢查焦點復位與禁止自動重送。
+- 驗證正式環境申請、第二人核准、一次領取及明文清除。拒絕自審、代領與重複領取。驗證商務角色及跨範圍混合角色的遮罩，區分無權寫入 403 和範圍外 404。
+
 ## 在宿主使用 UI 套件
 
 套件提供 `ConsoleShell`、`AppFrame`、`PageHeader`、`Button`、`Field`、`DataTable`、`StatusBadge`、`EmptyState`、`Loading` 及 `Notice`。直接使用獨立元件時，請在宿主共用容器加上 `ag-ui` 類別。覆寫同一容器上的 `--rail`、`--rail-ink`、`--blue`、`--ground` 等變數即可套用宿主品牌。
