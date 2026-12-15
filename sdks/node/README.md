@@ -1,196 +1,130 @@
-# Corgi Node.js / TypeScript SDK（`@whippet/corgi-sdk`）
+# Corgi Node.js SDK
 
-`@whippet/corgi-sdk` 是專為 **Web 後端消費端** 設計的官方 Node.js / TypeScript SDK（支援 Node.js 20+、**零 runtime 第三方依賴**、同時提供 ESM／CJS 與完整 `.d.ts` 型別定義）。
+適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm install --no-package-lock` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
 
-設計定位遵循 [ADR-0007](../../docs/adr/0007-web-consumer-sdks.md)：
-- **執行面核心（`@whippet/corgi-sdk`）**：以標準 A2A 1.0 `HTTP+JSON` 與 `Authorization: Bearer` 為主，同時提供選用的 `/v1/agents` 目錄、受保護大檔簽章下載、固定 `messageId` 冪等重試、429 `Retry-After` 退避、SSE 串流解析與 OAuth 自動續期。並保留 `fromCardUrl()` / `fromHttpBaseUrl()`，不綁定 Corgi 目錄即可抽換至其他 A2A 1.0 相容服務。
-- **管理面隔離（`@whippet/corgi-sdk/admin`）**：將消費端授權綁定（`consumers`）、Project Key 生命週期（`keys`）與正式環境核發申請（`key-requests`）獨立放在 `./admin` 子入口，不混入日常執行期呼叫路徑。
+## 連線與送件
 
-## 系統需求與安裝
+Corgi 模式以 Workspace API Key 連線。每個專案獨立握手。可以混用 Slug 和正式 ID。建立連線只同步檢查參數，授權或網路失敗反映在個別專案狀態。請讓服務共用一個長生命週期的 Client，結束時再關閉。
 
-- Node.js `>= 20.0.0`（使用內建 `fetch`、`crypto.randomUUID`、`URL`、`AbortSignal`）
-- 零 runtime 相依套件
-
-```bash
-npm install @whippet/corgi-sdk
-```
-
-於本倉庫本地開發建置與測試：
-
-```bash
-cd sdks/node
-npm run typecheck
-npm run build
-npm test
-```
-
-## 快速上手（執行面）
-
-### 1. 使用 Project Key 或 OAuth 服務憑證
-
-```ts
+```js
 import {
-  CorgiClient,
-  OAuthClientCredentialsProvider,
-  StaticTokenProvider,
+  Corgi, ProjectUnavailableError, AgentUnavailableError, CorgiApiError,
 } from "@whippet/corgi-sdk";
 
-// 方式 A：使用 Project Key
-const keyClient = new CorgiClient({
-  baseUrl: "https://gateway.example.invalid/corgi",
-  tokenProvider: new StaticTokenProvider(process.env.CORGI_PROJECT_KEY!),
+const client = Corgi.connect({
+  endpoint: process.env.CORGI_ENDPOINT,
+  apiKey: process.env.CORGI_API_KEY,
+  projects: ["demo-a", "demo-b"],
+});
+const project = client.project("demo-a");
+const agent = project.agent("summary"); // Group 也使用相同入口
+const off = client.on("agent.statusChanged", ({ projectId, alias, current, reason }) => {
+  console.info(projectId, alias, current, reason);
 });
 
-// 方式 B：使用 OAuth 2.0 client_credentials（自動快取、到期前 30 秒續期、併發共用單一請求）
-const oauthClient = new CorgiClient({
-  baseUrl: "https://gateway.example.invalid/corgi",
-  tokenProvider: new OAuthClientCredentialsProvider({
-    tokenUrl: "https://idp.example.invalid/oauth/token",
-    clientId: process.env.OAUTH_CLIENT_ID!,
-    clientSecret: process.env.OAUTH_CLIENT_SECRET!,
-    scope: ["discover", "invoke", "read", "resume", "cancel"],
-    audience: "agent-gateway",
-  }),
-});
+export async function summarize(text) {
+  if (!project.isAvailable()) return project.status();
+  if (!agent.isAvailable()) return agent.status();
+  try {
+    return await agent.send(text);
+  } catch (error) {
+    if (error instanceof ProjectUnavailableError || error instanceof AgentUnavailableError)
+      return error.status;
+    if (error instanceof CorgiApiError) {
+      // 狀態查詢與送件之間仍可能剛好停用
+      console.warn(error.statusCode, error.code);
+    }
+    throw error;
+  }
+}
+
+export async function shutdown() {
+  off();
+  await client.close();
+}
 ```
 
-### 2. 送件、輪詢與補件（`sendAndWait` / `resumeInput`）
+CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。原本的全域別名與目錄入口已移除。Corgi 模式每次握手只送一個專案，綁定後一律以正式 ID 呼叫。憑證不能單次覆寫。
 
-```ts
-const agent = oauthClient.agent("notes-summary");
+- `client.project(ref)` 只查本機。只有一個專案時可省略 ref。多專案必須指定，即使只剩一個可用也不會自動轉送。
+- `client.projects.list(cursor?)` 只列可選專案。使用 `const p = client.projects.open("demo-c")` 加入，立即取得物件。用 `await p.waitUntilReady({ timeout: 5000 })` 等待，逾時只取消該等待。Agent 也提供相同的等待方法。
+- `await p.summary()` 取得摘要，`await p.listAgents(cursor?)` 傳回 `items` 與 `nextCursor`。沒有 discover 時，取得已知別名物件後由背景精確查詢。專案可用不代表 Agent 可用。
+- `status()` 傳回 `state`、`reason`、`revision` 和已知的 `enabled`。本機查詢不發 HTTP。只有專案與目標均為 AVAILABLE 時才送出新工作。已受理任務的查詢、訂閱、取消與下載仍交由 Gateway 驗權。
+- `project.statusChanged` 先於受影響的 `agent.statusChanged`。事件含 projectId、選填 alias、previous、current、reason、revision、observedAt（Unix 毫秒）。取消訂閱或重複 close 均安全。
+- 專案遭拒時可明確呼叫 `projects.open(ref)` 重新握手。共用 Key 過期或收到 401 時全部停用，請關閉舊 Client，換有效 Key 重新 connect。關閉會取消背景請求、清除計時器與訂閱，並拒絕尚未完成的等待。
 
-// 送件並輪詢至終態或中斷態（INPUT_REQUIRED / AUTH_REQUIRED）
-const task = await agent.sendAndWait({
-  message: {
-    parts: [{ data: { text: "請整理週五會議紀錄" } }],
-  },
-  configuration: { returnImmediately: true },
-});
+### 時間與重試
 
+連線參數以毫秒為單位，必須為正數。預設 `intervalMs=30000`、`timeoutMs=5000`、`ttlMs=90000`、`backoffMs=5000`、`maxBackoffMs=60000`。暫時失敗依序等待 5、10、20、40、60 秒，遵守更長的 Retry-After。成功即回到正常週期。單調時鐘達到有效期限時本機立即擋下新工作。
+
+背景排程不疊加傳輸重試，恢復後不重播遭拒的工作。一般 GET 和固定 messageId 的 sendMessage 遇到暫時網路錯誤、429 或 502–504 時，初次請求後最多再試 3 次，可用 `retryPolicy.maxRetries` 調低。SDK 會為缺少 messageId 的訊息產生 UUID，重試沿用相同 ID 和路徑。串流與管理寫入不自動重送。
+
+### A2A 任務
+
+```js
+const task = await agent.sendAndWait(
+  { message: { parts: [{ text: "整理摘要" }] } },
+  { timeoutMs: 30000, signal: AbortSignal.timeout(35000) },
+);
 if (task.status.state === "TASK_STATE_INPUT_REQUIRED") {
-  // 沿用原 taskId 與 contextId，SDK 會自動產生新的 UUID v4 messageId
-  const resumed = await agent.resumeInput(task.id, task.contextId, {
-    text: "補充說明：限制一段摘要",
-  });
-  console.log(resumed.task?.status.state);
-} else if (task.status.state === "TASK_STATE_COMPLETED") {
-  console.log(task.artifacts);
+  await agent.resumeInput(task.id, task.contextId, { text: "一段即可" });
 }
 ```
 
-### 3. 不依賴 `/v1/agents` 目錄的直連方式（保留抽換後路）
+另提供 `discoverCard()`、`sendMessage(req)`、`getTask(id)`、`listTasks(query)`、`cancelTask(id)` 與 `downloadArtifact(signedUrl)`。串流使用 `for await (const event of agent.streamMessage(req))`，斷線後先查任務，再以 `subscribeTask(id)` 訂閱未終止的任務。下載驗證同源並保留簽章查詢參數。
 
-```ts
-const portableClient = new CorgiClient({
-  tokenProvider: new StaticTokenProvider(process.env.ACCESS_TOKEN!),
+## 獨立標準 A2A
+
+對接其他 A2A 1.0 HTTP+JSON 服務可使用獨立 Client。此入口沒有 Corgi 握手、專案目錄或狀態排程。支援 StaticTokenProvider、OAuthClientCredentialsProvider 與單次 token 或 tokenProvider。
+
+```js
+import { A2AClient, StaticTokenProvider } from "@whippet/corgi-sdk";
+
+const portable = new A2AClient({
+  tokenProvider: new StaticTokenProvider(process.env.ACCESS_TOKEN),
 });
-
-// 由完整 Agent Card URL 探索（自動驗證同源與 HTTPS）
-const fromCard = portableClient.fromCardUrl(
-  "https://gateway.example.invalid/corgi/agents/notes-summary/.well-known/agent-card.json",
+const direct = portable.fromHttpBaseUrl("https://a2a.example.invalid/summary/http");
+const discovered = portable.fromCardUrl(
+  "https://a2a.example.invalid/summary/.well-known/agent-card.json",
 );
-const card = await fromCard.discoverCard();
-
-// 或直接指定已核准的 HTTP+JSON 基底 URL
-const direct = portableClient.fromHttpBaseUrl(
-  "https://gateway.example.invalid/corgi/agents/notes-summary/http",
-);
+await discovered.discoverCard();
 ```
 
-### 4. OAuth 委派使用者權杖（Per-Request Override）
+所有入口預設要求 HTTPS，拒絕 URL 內嵌帳密與自動重新導向。只有本機測試才開啟 `allowInsecureHttp`。名片的 HTTP 介面須與名片同源。
 
-當產品後端以 OAuth `authorization_code` 代表登入使用者呼叫時，可於單次呼叫覆寫 `token` 或 `tokenProvider`：
+## Workspace 管理
 
-```ts
-const result = await agent.sendAndWait(
-  {
-    message: { parts: [{ data: { text: "整理我的個人筆記" } }] },
-  },
-  {
-    token: userAccessToken,
-    signal: AbortSignal.timeout(30_000),
-  },
-);
-```
+管理腳本獨立匯入 `@whippet/corgi-sdk/admin`，使用管理者身分。支援 LDAP、管理 Token 登入、Session Cookie、Origin 與 Bearer。消費端登錄仍由 `listConsumers`、`getConsumer`、`putConsumer` 依 Workspace 與正式 Project ID 操作。
 
-### 5. SSE 串流與斷線重訂（`streamMessage` / `subscribeTask`）
-
-```ts
-for await (const event of agent.streamMessage({
-  message: { parts: [{ data: { text: "即時摘要" } }] },
-})) {
-  if (event.kind === "task") {
-    console.log("accepted:", event.task.id);
-  } else if (event.kind === "artifactUpdate") {
-    console.log("artifact:", event.artifactUpdate.artifact);
-  } else if (event.kind === "statusUpdate") {
-    console.log("state:", event.statusUpdate.status.state);
-  }
-}
-
-// 若串流中斷，先 getTask() 確認尚未終止，再呼叫 subscribeTask()
-const latest = await agent.getTask("task-01");
-if (latest.status.state === "TASK_STATE_WORKING") {
-  for await (const event of agent.subscribeTask(latest.id)) {
-    console.log(event.kind);
-  }
-}
-```
-
-### 6. 下載受保護大檔（`downloadArtifact`）
-
-```ts
-// 自動驗證同源與 HTTPS、保留簽章查詢參數、附帶單一 Authorization: Bearer 且不跟隨重導向
-const file = await agent.downloadArtifact(signedDownloadUrl);
-console.log(file.contentType, file.contentDisposition, file.data.byteLength);
-```
-
-## 管理面子模組（`@whippet/corgi-sdk/admin`）
-
-管理操作與執行面嚴格隔離，僅應於管理腳本或治理後端匯入：
-
-```ts
+```js
 import { CorgiAdminClient } from "@whippet/corgi-sdk/admin";
 
 const admin = new CorgiAdminClient({
-  baseUrl: "https://gateway.example.invalid/corgi",
-  origin: "https://admin.example.invalid",
+  baseUrl: process.env.CORGI_ENDPOINT,
+  origin: process.env.ADMIN_ORIGIN,
 });
-
-// 使用 LDAP 或 bootstrap token 登入（自動保存 gateway_admin_session Cookie）
-await admin.loginWithLdap(process.env.ADMIN_USER!, process.env.ADMIN_PASS!);
-
-// 登錄或更新消費端授權
-await admin.putConsumer("ws-notes", "pr-notes", "notes-web", {
-  issuer: "https://idp.example.invalid",
-  client_id: "notes-web",
-  enabled: true,
-  actions: ["discover", "invoke", "read", "resume", "cancel"],
-  targets: ["notes-summary"],
-});
-
-// 核發非正式環境 Project Key（一次性 token 請立即安全保存）
-const issued = await admin.createKey("ws-notes", "pr-notes", {
-  name: "notes-qa",
-  environment: "non_prod",
-  owner_actor_id: "ldap:alice",
-  owning_team: "notes",
-});
-
-// 正式環境 Key 申請 → 審核 → 申請人領取
-const req = await admin.createKeyRequest("ws-notes", "pr-notes", {
-  name: "notes-prod",
-  environment: "prod",
-  owner_actor_id: "ldap:alice",
-  owning_team: "notes",
-});
-
-await admin.logout();
+await admin.loginWithLdap(process.env.ADMIN_USER, process.env.ADMIN_PASS);
+try {
+  const workspace = process.env.WORKSPACE_ID;
+  const projectId = process.env.PROJECT_ID;
+  const { revision } = await admin.listKeys(workspace);
+  const issued = await admin.createKey(workspace, {
+    name: "demo", environment: "non_prod", owner: "demo", owningTeam: "team",
+    revision, grants: [
+      { projectId, enabled: true, actions: ["discover", "invoke"],
+        targets: ["summary"], createSubproject: false },
+    ],
+  });
+  // issued.token 只顯示一次，交由宿主安全保存，不寫入日誌
+  const current = await admin.getPublicationAvailability(workspace, projectId, "summary");
+  await admin.setPublicationAvailability(workspace, projectId, "summary", {
+    enabled: false, revision: current.revision,
+  });
+} finally {
+  await admin.logout();
+}
 ```
 
-## 安全護欄、重試與錯誤處理
-
-- **HTTPS 與同源驗證**：預設僅允許 `https://`（測試環境可顯式傳入 `allowInsecureHttp: true`），拒絕含內嵌帳密的 URL，並強制驗證 Agent Card 介面 URL 與大檔下載 URL 同源。
-- **禁止自動重導向**：所有請求一律使用 `redirect: "manual"`，遇到 3xx 直接拋出 `CorgiApiError`（`code: "redirect_not_allowed"`）。
-- **嚴格冪等重試**：僅對 `GET` 與帶固定 `messageId` 的 `sendMessage` 於 `429`（遵守整數秒 `Retry-After`）、`502`/`503`/`504` 或暫時性網路錯誤重試（預設最多 3 次、指數退避）。絕不對 `400`/`401`/`403`/`404`/`409` 或 A2A `-32602` 重試，亦不對串流自動重送。
-- **統一錯誤模型（`CorgiApiError`）**：同時解析 Corgi Gateway `{"error":{"code","message"}}` 與 A2A 錯誤格式，提供 `statusCode`、`code`、`message`、`retryAfterSeconds`、`retryable`、`rawBody`、`rpcCode`。
+- Key 路徑為 Workspace 下的 `/api-keys`。明細與動作用 lineage，提供 getKey、updateKey、rotateKey、suspendKey、resumeKey、revokeKey。更新省略 grants 則維持原設定，提供時整份替換，拒絕重複 Project。
+- 正式環境使用同一 Workspace 的 `/key-requests`。由申請人 createKeyRequest，覆核者 listKeyRequests 後 approveKeyRequest 或 rejectKeyRequest。申請人以 `await admin.claimKey(workspace, lineage, { revision })` 呼叫 `POST /api-keys/{lineage}/claim` 一次領取。
+- 專案使用 getProjectAvailability 與 setProjectAvailability。Agent 和 Group 使用上述 Publication 方法。Key 與開關寫入須提供目前 revision，收到 409 時重新查詢差異再決定是否更新。

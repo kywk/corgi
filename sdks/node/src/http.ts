@@ -11,7 +11,7 @@ export interface NormalizedRetryPolicy {
 
 export function normalizeRetryPolicy(policy?: RetryPolicy): NormalizedRetryPolicy {
   return {
-    maxRetries: policy?.maxRetries ?? 3,
+    maxRetries: Math.min(3, Math.max(0, Math.floor(policy?.maxRetries ?? 3))),
     initialBackoffMs: policy?.initialBackoffMs ?? 200,
     maxBackoffMs: policy?.maxBackoffMs ?? 5000,
     backoffMultiplier: policy?.backoffMultiplier ?? 2,
@@ -95,6 +95,10 @@ export function joinUrlPath(baseUrl: string, suffix: string): string {
  * Sleep helper that respects an optional `AbortSignal`.
  */
 export async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  while (ms > 2147483647) {
+    await sleepWithSignal(2147483647, signal);
+    ms -= 2147483647;
+  }
   if (ms <= 0) {
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
@@ -183,7 +187,7 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
         signal: params.signal,
       });
     } catch (err) {
-      if (isAbortError(err, params.signal)) {
+      if (err instanceof CorgiApiError || isAbortError(err, params.signal)) {
         throw err;
       }
       const isLast = attempt >= maxAttempts - 1;
@@ -221,11 +225,7 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
     }
 
     const rawBody = await response.text();
-    const apiError = parseApiError(
-      response.status,
-      rawBody,
-      response.headers.get("retry-after"),
-    );
+    const apiError = parseApiError(response.status, rawBody, response.headers.get("retry-after"));
 
     const isLast = attempt >= maxAttempts - 1;
     if (!params.allowRetry || !apiError.retryable || isLast) {

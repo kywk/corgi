@@ -11,16 +11,20 @@ import type { FetchLike } from "../types.js";
 import type {
   AdminRequestOptions,
   AdminSession,
-  ClaimKeyRequest,
+  AvailabilityResult,
+  AvailabilityUpdate,
+  KeyAction,
+  Revision,
+  Page,
   ConsumerConfig,
   CorgiAdminClientOptions,
   CreateKeyRequest,
   CreateKeyRequestInput,
-  IssuedProjectKey,
+  IssuedWorkspaceKey,
   KeyRequest,
   ListKeyRequestsQuery,
   LoginWithTokenOptions,
-  ProjectKey,
+  WorkspaceKey,
   PutConsumerRequest,
   RotateKeyRequest,
   UpdateKeyRequest,
@@ -56,19 +60,24 @@ function extractSessionCookie(headers: Headers): string | undefined {
   return undefined;
 }
 
-function projectPrefix(workspaceId: string, projectId: string): string {
-  if (!workspaceId) {
-    throw new Error("workspaceId is required");
-  }
-  if (!projectId) {
-    throw new Error("projectId is required");
-  }
-  return `/v1/admin/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}`;
+function segment(value: string) {
+  if (typeof value !== "string" || !value.trim() || value === "." || value === "..")
+    throw TypeError("Invalid identifier");
+  return encodeURIComponent(value);
+}
+function projectPrefix(workspaceId: string, projectId: string) {
+  return `/v1/admin/workspaces/${segment(workspaceId)}/projects/${segment(projectId)}`;
+}
+function filters(query: { status?: string; cursor?: string } = {}) {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  if (query.cursor) params.set("cursor", query.cursor);
+  return params.size ? "?" + params : "";
 }
 
 /**
  * Management-plane client (`@whippet/corgi-sdk/admin`) for Corgi admin sessions,
- * consumer authorization bindings, Project Keys, and production Key Requests.
+ * consumer authorization bindings, Workspace Keys, and production Key Requests.
  *
  * Kept strictly separate from the execution-plane client (`@whippet/corgi-sdk`).
  */
@@ -103,10 +112,7 @@ export class CorgiAdminClient {
    * Authenticates with a bootstrap or emergency admin token (`POST /v1/admin/session`)
    * and stores the returned `gateway_admin_session` cookie for subsequent calls.
    */
-  async loginWithToken(
-    adminToken: string,
-    opts?: LoginWithTokenOptions,
-  ): Promise<AdminSession> {
+  async loginWithToken(adminToken: string, opts?: LoginWithTokenOptions): Promise<AdminSession> {
     if (!adminToken) {
       throw new Error("adminToken is required");
     }
@@ -242,272 +248,207 @@ export class CorgiAdminClient {
     return (await response.json()) as ConsumerConfig;
   }
 
-  // --- Project Keys ---
-
-  async listKeys(
+  async #workspace<T>(
     workspaceId: string,
-    projectId: string,
+    method: string,
+    suffix: string,
+    body: Revision | undefined,
     opts?: AdminRequestOptions,
-  ): Promise<ProjectKey[]> {
-    const response = await this.#request({
-      method: "GET",
-      path: `${projectPrefix(workspaceId, projectId)}/keys`,
-      opts,
-      requireAuth: true,
-      allowRetry: true,
-    });
-    const data = (await response.json()) as { keys?: ProjectKey[] };
-    return Array.isArray(data.keys) ? data.keys : [];
-  }
-
-  async createKey(
-    workspaceId: string,
-    projectId: string,
-    req: CreateKeyRequest,
-    opts?: AdminRequestOptions,
-  ): Promise<IssuedProjectKey> {
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/keys`,
-      body: req,
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as IssuedProjectKey;
-  }
-
-  async updateKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    req: UpdateKeyRequest,
-    opts?: AdminRequestOptions,
-  ): Promise<ProjectKey> {
-    if (!keyId) {
-      throw new Error("keyId is required");
+  ): Promise<T> {
+    if (method !== "GET" && (!body || !Number.isSafeInteger(body.revision) || body.revision < 0))
+      throw TypeError("Invalid revision");
+    if (body && "grants" in body && body.grants !== undefined) {
+      const grants = body.grants;
+      if (!Array.isArray(grants) || new Set(grants.map((g) => g.projectId)).size !== grants.length)
+        throw TypeError("Invalid grants");
     }
     const response = await this.#request({
-      method: "PATCH",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}`,
-      body: req,
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as ProjectKey;
-  }
-
-  async rotateKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    req?: RotateKeyRequest,
-    opts?: AdminRequestOptions,
-  ): Promise<IssuedProjectKey> {
-    if (!keyId) {
-      throw new Error("keyId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}/rotate`,
-      body: req ?? {},
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as IssuedProjectKey;
-  }
-
-  async suspendKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    reason: string,
-    opts?: AdminRequestOptions,
-  ): Promise<ProjectKey> {
-    if (!keyId) {
-      throw new Error("keyId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}/suspend`,
-      body: { reason },
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as ProjectKey;
-  }
-
-  async resumeKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    reason: string,
-    opts?: AdminRequestOptions,
-  ): Promise<ProjectKey> {
-    if (!keyId) {
-      throw new Error("keyId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}/resume`,
-      body: { reason },
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as ProjectKey;
-  }
-
-  async claimKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    req?: ClaimKeyRequest,
-    opts?: AdminRequestOptions,
-  ): Promise<ProjectKey> {
-    if (!keyId) {
-      throw new Error("keyId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}/claim`,
-      body: req ?? {},
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as ProjectKey;
-  }
-
-  async deleteKey(
-    workspaceId: string,
-    projectId: string,
-    keyId: string,
-    opts?: AdminRequestOptions,
-  ): Promise<void> {
-    if (!keyId) {
-      throw new Error("keyId is required");
-    }
-    await this.#request({
-      method: "DELETE",
-      path: `${projectPrefix(workspaceId, projectId)}/keys/${encodeURIComponent(keyId)}`,
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-  }
-
-  // --- Key Requests ---
-
-  async createKeyRequest(
-    workspaceId: string,
-    projectId: string,
-    req: CreateKeyRequestInput,
-    opts?: AdminRequestOptions,
-  ): Promise<KeyRequest> {
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/key-requests`,
-      body: req,
-      opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as KeyRequest;
-  }
-
-  async listKeyRequests(
-    query?: ListKeyRequestsQuery,
-    opts?: AdminRequestOptions,
-  ): Promise<KeyRequest[]> {
-    const url = new URL(joinUrlPath(this.#baseUrl, "/v1/admin/key-requests"));
-    if (query?.workspaceId !== undefined) {
-      url.searchParams.set("workspace_id", query.workspaceId);
-    }
-    if (query?.projectId !== undefined) {
-      url.searchParams.set("project_id", query.projectId);
-    }
-    if (query?.status !== undefined) {
-      url.searchParams.set("status", query.status);
-    }
-
-    const response = await this.#requestUrl({
-      method: "GET",
-      url: url.toString(),
-      opts,
-      requireAuth: true,
-      allowRetry: true,
-    });
-    const data = (await response.json()) as { requests?: KeyRequest[] };
-    return Array.isArray(data.requests) ? data.requests : [];
-  }
-
-  async approveKeyRequest(
-    workspaceId: string,
-    projectId: string,
-    requestId: string,
-    note?: string,
-    opts?: AdminRequestOptions,
-  ): Promise<KeyRequest> {
-    if (!requestId) {
-      throw new Error("requestId is required");
-    }
-    const body = note !== undefined ? { note } : {};
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/key-requests/${encodeURIComponent(requestId)}/approve`,
+      method,
+      path: `/v1/admin/workspaces/${segment(workspaceId)}${suffix}`,
       body,
       opts,
       requireAuth: true,
-      allowRetry: false,
+      allowRetry: method === "GET",
     });
-    return (await response.json()) as KeyRequest;
+    return (await response.json()) as T;
   }
-
-  async rejectKeyRequest(
+  listKeys(workspaceId: string, cursor?: string, opts?: AdminRequestOptions) {
+    return this.#workspace<Page<WorkspaceKey>>(
+      workspaceId,
+      "GET",
+      `/api-keys` + filters({ cursor }),
+      undefined,
+      opts,
+    );
+  }
+  createKey(workspaceId: string, req: CreateKeyRequest, opts?: AdminRequestOptions) {
+    return this.#workspace<IssuedWorkspaceKey>(workspaceId, "POST", `/api-keys`, req, opts);
+  }
+  getKey(workspaceId: string, lineage: string, opts?: AdminRequestOptions) {
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "GET",
+      `/api-keys/${segment(lineage)}`,
+      undefined,
+      opts,
+    );
+  }
+  updateKey(
+    workspaceId: string,
+    lineage: string,
+    req: UpdateKeyRequest,
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "PATCH",
+      `/api-keys/${segment(lineage)}`,
+      req,
+      opts,
+    );
+  }
+  rotateKey(
+    workspaceId: string,
+    lineage: string,
+    req: RotateKeyRequest,
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<IssuedWorkspaceKey>(
+      workspaceId,
+      "POST",
+      `/api-keys/${segment(lineage)}/rotate`,
+      req,
+      opts,
+    );
+  }
+  claimKey(workspaceId: string, lineage: string, req: Revision, opts?: AdminRequestOptions) {
+    return this.#workspace<IssuedWorkspaceKey>(
+      workspaceId,
+      "POST",
+      `/api-keys/${segment(lineage)}/claim`,
+      req,
+      opts,
+    );
+  }
+  suspendKey(workspaceId: string, lineage: string, req: KeyAction, opts?: AdminRequestOptions) {
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "POST",
+      `/api-keys/${segment(lineage)}/suspend`,
+      req,
+      opts,
+    );
+  }
+  resumeKey(workspaceId: string, lineage: string, req: KeyAction, opts?: AdminRequestOptions) {
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "POST",
+      `/api-keys/${segment(lineage)}/resume`,
+      req,
+      opts,
+    );
+  }
+  revokeKey(workspaceId: string, lineage: string, req: KeyAction, opts?: AdminRequestOptions) {
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "POST",
+      `/api-keys/${segment(lineage)}/revoke`,
+      req,
+      opts,
+    );
+  }
+  createKeyRequest(workspaceId: string, req: CreateKeyRequestInput, opts?: AdminRequestOptions) {
+    return this.#workspace<KeyRequest>(workspaceId, "POST", `/key-requests`, req, opts);
+  }
+  listKeyRequests(workspaceId: string, query?: ListKeyRequestsQuery, opts?: AdminRequestOptions) {
+    return this.#workspace<Page<KeyRequest>>(
+      workspaceId,
+      "GET",
+      `/key-requests` + filters(query),
+      undefined,
+      opts,
+    );
+  }
+  approveKeyRequest(
+    workspaceId: string,
+    requestId: string,
+    req: Revision & { note?: string },
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<KeyRequest>(
+      workspaceId,
+      "POST",
+      `/key-requests/${segment(requestId)}/approve`,
+      req,
+      opts,
+    );
+  }
+  rejectKeyRequest(
+    workspaceId: string,
+    requestId: string,
+    req: KeyAction,
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<KeyRequest>(
+      workspaceId,
+      "POST",
+      `/key-requests/${segment(requestId)}/reject`,
+      req,
+      opts,
+    );
+  }
+  getProjectAvailability(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<AvailabilityUpdate & AvailabilityResult>(
+      workspaceId,
+      "GET",
+      `/projects/${segment(projectId)}/availability`,
+      undefined,
+      opts,
+    );
+  }
+  setProjectAvailability(
     workspaceId: string,
     projectId: string,
-    requestId: string,
-    reason: string,
+    req: AvailabilityUpdate,
     opts?: AdminRequestOptions,
-  ): Promise<KeyRequest> {
-    if (!requestId) {
-      throw new Error("requestId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/key-requests/${encodeURIComponent(requestId)}/reject`,
-      body: { reason },
+  ) {
+    return this.#workspace<AvailabilityResult>(
+      workspaceId,
+      "PUT",
+      `/projects/${segment(projectId)}/availability`,
+      req,
       opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as KeyRequest;
+    );
   }
-
-  async issueKeyRequest(
+  getPublicationAvailability(
     workspaceId: string,
     projectId: string,
-    requestId: string,
+    alias: string,
     opts?: AdminRequestOptions,
-  ): Promise<IssuedProjectKey> {
-    if (!requestId) {
-      throw new Error("requestId is required");
-    }
-    const response = await this.#request({
-      method: "POST",
-      path: `${projectPrefix(workspaceId, projectId)}/key-requests/${encodeURIComponent(requestId)}/issue`,
-      body: {},
+  ) {
+    return this.#workspace<AvailabilityUpdate & AvailabilityResult>(
+      workspaceId,
+      "GET",
+      `/projects/${segment(projectId)}/publications/${segment(alias)}/availability`,
+      undefined,
       opts,
-      requireAuth: true,
-      allowRetry: false,
-    });
-    return (await response.json()) as IssuedProjectKey;
+    );
   }
-
+  setPublicationAvailability(
+    workspaceId: string,
+    projectId: string,
+    alias: string,
+    req: AvailabilityUpdate,
+    opts?: AdminRequestOptions,
+  ) {
+    return this.#workspace<AvailabilityResult>(
+      workspaceId,
+      "PUT",
+      `/projects/${segment(projectId)}/publications/${segment(alias)}/availability`,
+      req,
+      opts,
+    );
+  }
   async #request(params: {
     method: string;
     path: string;

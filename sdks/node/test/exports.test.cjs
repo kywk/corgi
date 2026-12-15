@@ -6,21 +6,18 @@ const adminSdk = require("../dist/cjs/admin/index.js");
 
 describe("CJS dual-package exports", () => {
   it("exports execution-plane classes from main CJS entry", () => {
-    assert.equal(typeof sdk.CorgiClient, "function");
+    assert.equal(typeof sdk.A2AClient, "function");
     assert.equal(typeof sdk.AgentClient, "function");
     assert.equal(typeof sdk.StaticTokenProvider, "function");
     assert.equal(typeof sdk.OAuthClientCredentialsProvider, "function");
     assert.equal(typeof sdk.CorgiApiError, "function");
 
-    const client = new sdk.CorgiClient({
+    const client = new sdk.A2AClient({
       baseUrl: "https://gateway.example.invalid",
       tokenProvider: new sdk.StaticTokenProvider("tok"),
     });
-    const agent = client.agent("summary");
-    assert.equal(
-      agent.cardUrl,
-      "https://gateway.example.invalid/agents/summary/.well-known/agent-card.json",
-    );
+    assert.equal(typeof sdk.Corgi.connect, "function");
+    const agent = client.fromHttpBaseUrl("https://gateway.example.invalid/agents/summary/http");
     assert.equal(agent.httpBaseUrl, "https://gateway.example.invalid/agents/summary/http");
   });
 

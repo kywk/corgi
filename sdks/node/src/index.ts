@@ -1,4 +1,4 @@
-export { CorgiClient } from "./client.js";
+export { A2AClient } from "./a2a.js";
 export { AgentClient } from "./agent-client.js";
 export {
   StaticTokenProvider,
@@ -21,7 +21,7 @@ export {
   type FetchLike,
   type RequestOptions,
   type RetryPolicy,
-  type CorgiClientOptions,
+  type A2AClientOptions,
   type AgentClientOptions,
   type AgentCatalogItem,
   type AgentCatalogPage,
@@ -51,3 +51,4 @@ export {
   type StreamEvent,
   type DownloadedArtifact,
 } from "./types.js";
+export * from "./client.js";

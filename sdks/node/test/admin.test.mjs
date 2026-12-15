@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { describe, it } from "node:test";
-import {
-  CorgiAdminClient,
-  CorgiApiError,
-  StaticTokenProvider,
-} from "../dist/esm/admin/index.js";
+import { CorgiAdminClient, CorgiApiError, StaticTokenProvider } from "../dist/esm/admin/index.js";
 
 function startMockServer(handler) {
   return new Promise((resolve, reject) => {
@@ -83,7 +79,9 @@ describe("CorgiAdminClient (Management Plane)", () => {
       if (req.method === "GET" && req.url === "/v1/admin/session") {
         if (!req.headers.cookie?.includes("gateway_admin_session=")) {
           res.writeHead(401, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: { code: "unauthenticated", message: "Missing cookie" } }));
+          res.end(
+            JSON.stringify({ error: { code: "unauthenticated", message: "Missing cookie" } }),
+          );
           return;
         }
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -145,57 +143,11 @@ describe("CorgiAdminClient (Management Plane)", () => {
     }
   });
 
-  it("manages consumers, project keys, and key requests over Bearer auth", async () => {
-    const calls = [];
-
-    const sampleKey = {
-      id: "key-1",
-      workspace_id: "ws-notes",
-      project_id: "pr-notes",
-      name: "qa-key",
-      created_at: "2026-01-01T00:00:00Z",
-      expires_at: "2026-01-31T00:00:00Z",
-      revoked_at: null,
-      last_used_at: null,
-      lineage_id: "key-1",
-      supersedes_key_id: null,
-      revoke_after: null,
-      environment: "non_prod",
-      owner_actor_id: "ldap:alice",
-      owning_team: "notes",
-      description: "QA backend",
-      status: "active",
-      suspended_reason: null,
-      handover_state: "none",
-      rate_limit_rps: 10,
-      max_concurrency: 2,
-    };
-
-    const sampleKeyReq = {
-      id: "req-1",
-      workspace_id: "ws-notes",
-      project_id: "pr-notes",
-      name: "prod-key",
-      environment: "prod",
-      owner_actor_id: "ldap:alice",
-      owning_team: "notes",
-      description: "Prod backend",
-      expires_at: null,
-      replaces_lineage_id: null,
-      status: "pending",
-      requested_by: "ldap:alice",
-      decided_by: null,
-      decided_at: null,
-      reason: null,
-      request_expires_at: "2026-01-08T00:00:00Z",
-      key_id: null,
-    };
-
+  it("manages consumers over Bearer auth", async () => {
     const mock = await startMockServer(async (req, res) => {
       assert.equal(req.headers.authorization, "Bearer admin-bearer");
       const rawBody = await readBody(req);
       const body = rawBody ? JSON.parse(rawBody) : undefined;
-      calls.push({ method: req.method, url: req.url, body });
 
       const P = "/v1/admin/workspaces/ws-notes/projects/pr-notes";
       const json = (status, payload) => {
@@ -232,57 +184,6 @@ describe("CorgiAdminClient (Management Plane)", () => {
         return json(200, { consumer_id: "notes-web", ...body });
       }
 
-      // Keys
-      if (req.method === "GET" && req.url === `${P}/keys`) {
-        return json(200, { keys: [sampleKey] });
-      }
-      if (req.method === "POST" && req.url === `${P}/keys`) {
-        return json(201, { key: sampleKey, token: "gw_project_secret_1" });
-      }
-      if (req.method === "PATCH" && req.url === `${P}/keys/key-1`) {
-        return json(200, { ...sampleKey, ...body });
-      }
-      if (req.method === "POST" && req.url === `${P}/keys/key-1/rotate`) {
-        return json(201, {
-          key: { ...sampleKey, id: "key-2", supersedes_key_id: "key-1" },
-          token: "gw_project_secret_2",
-        });
-      }
-      if (req.method === "POST" && req.url === `${P}/keys/key-1/suspend`) {
-        return json(200, { ...sampleKey, status: "suspended", suspended_reason: body.reason });
-      }
-      if (req.method === "POST" && req.url === `${P}/keys/key-1/resume`) {
-        return json(200, { ...sampleKey, status: "active", suspended_reason: null });
-      }
-      if (req.method === "POST" && req.url === `${P}/keys/key-1/claim`) {
-        return json(200, { ...sampleKey, owning_team: body.owning_team ?? sampleKey.owning_team });
-      }
-      if (req.method === "DELETE" && req.url === `${P}/keys/key-1`) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-
-      // Key Requests
-      if (req.method === "POST" && req.url === `${P}/key-requests`) {
-        return json(201, sampleKeyReq);
-      }
-      if (req.method === "GET" && req.url.startsWith("/v1/admin/key-requests?")) {
-        return json(200, { requests: [sampleKeyReq] });
-      }
-      if (req.method === "POST" && req.url === `${P}/key-requests/req-1/approve`) {
-        return json(200, { ...sampleKeyReq, status: "approved", decided_by: "ldap:bob" });
-      }
-      if (req.method === "POST" && req.url === `${P}/key-requests/req-1/reject`) {
-        return json(200, { ...sampleKeyReq, status: "rejected", reason: body.reason });
-      }
-      if (req.method === "POST" && req.url === `${P}/key-requests/req-1/issue`) {
-        return json(201, {
-          key: { ...sampleKey, id: "prod-key-1", environment: "prod" },
-          token: "gw_project_prod_secret",
-        });
-      }
-
       res.writeHead(404);
       res.end();
     });
@@ -307,68 +208,100 @@ describe("CorgiAdminClient (Management Plane)", () => {
         targets: ["notes-summary"],
       });
       assert.equal(updatedConsumer.actions.length, 5);
-
-      // Keys
-      const keys = await admin.listKeys("ws-notes", "pr-notes");
-      assert.equal(keys.length, 1);
-      const created = await admin.createKey("ws-notes", "pr-notes", {
-        name: "qa-key",
-        environment: "non_prod",
-        owner_actor_id: "ldap:alice",
-        owning_team: "notes",
-      });
-      assert.equal(created.token, "gw_project_secret_1");
-      const patched = await admin.updateKey("ws-notes", "pr-notes", "key-1", {
-        rate_limit_rps: 25,
-      });
-      assert.equal(patched.rate_limit_rps, 25);
-      const rotated = await admin.rotateKey("ws-notes", "pr-notes", "key-1", { overlap_days: 7 });
-      assert.equal(rotated.key.id, "key-2");
-      assert.equal(rotated.token, "gw_project_secret_2");
-      const suspended = await admin.suspendKey("ws-notes", "pr-notes", "key-1", "incident");
-      assert.equal(suspended.status, "suspended");
-      assert.equal(suspended.suspended_reason, "incident");
-      const resumed = await admin.resumeKey("ws-notes", "pr-notes", "key-1", "resolved");
-      assert.equal(resumed.status, "active");
-      const claimed = await admin.claimKey("ws-notes", "pr-notes", "key-1", {
-        owning_team: "platform",
-      });
-      assert.equal(claimed.owning_team, "platform");
-      await admin.deleteKey("ws-notes", "pr-notes", "key-1");
-
-      // Key Requests
-      const createdReq = await admin.createKeyRequest("ws-notes", "pr-notes", {
-        name: "prod-key",
-        environment: "prod",
-        owner_actor_id: "ldap:alice",
-        owning_team: "notes",
-      });
-      assert.equal(createdReq.id, "req-1");
-
-      const listedReqs = await admin.listKeyRequests({
-        workspaceId: "ws-notes",
-        projectId: "pr-notes",
-        status: "pending",
-      });
-      assert.equal(listedReqs.length, 1);
-      assert.ok(
-        calls.some(
-          (c) =>
-            c.url === "/v1/admin/key-requests?workspace_id=ws-notes&project_id=pr-notes&status=pending",
-        ),
-      );
-
-      const approved = await admin.approveKeyRequest("ws-notes", "pr-notes", "req-1", "LGTM");
-      assert.equal(approved.status, "approved");
-
-      const rejected = await admin.rejectKeyRequest("ws-notes", "pr-notes", "req-1", "wrong scope");
-      assert.equal(rejected.status, "rejected");
-
-      const issued = await admin.issueKeyRequest("ws-notes", "pr-notes", "req-1");
-      assert.equal(issued.key.environment, "prod");
-      assert.equal(issued.token, "gw_project_prod_secret");
     } finally {
       await mock.close();
     }
+  });
+});
+
+describe("Workspace key governance", () => {
+  it("preserves revisions, grants, scoped requests and one-time claim", async () => {
+    const calls = [];
+    const admin = new CorgiAdminClient({
+      baseUrl: "https://example.invalid/service",
+      tokenProvider: new StaticTokenProvider("test"),
+      fetch: async (url, init) => {
+        calls.push([
+          init.method,
+          url.slice("https://example.invalid/service/v1/admin/workspaces/W/".length),
+          init.body && JSON.parse(init.body),
+        ]);
+        assert.ok(url.startsWith("https://example.invalid/service/v1/admin/workspaces/W/"));
+        return Response.json({ items: [], revision: 4, lineageId: "L", token: "once" });
+      },
+    });
+    const projectId = "prj_019b4a2e-7c12-7000-8000-123456789ab0";
+    const grants = [projectId, projectId.slice(0, -1) + "1"].map((projectId) => ({
+      projectId,
+      enabled: true,
+      actions: ["invoke"],
+      targets: ["x"],
+      createSubproject: false,
+    }));
+    const input = {
+      name: "demo",
+      environment: "non_prod",
+      owner: "demo",
+      owningTeam: "team",
+      grants,
+      revision: 4,
+    };
+    const action = { reason: "review", revision: 4 };
+    const production = { ...input, environment: "prod" };
+    const update = { enabled: false, revision: 4 };
+    assert.equal((await admin.listKeys("W", "a/b")).revision, 4);
+    await admin.createKey("W", input);
+    await admin.getKey("W", "L");
+    await admin.updateKey("W", "L", { revision: 4, grants });
+    await admin.updateKey("W", "L", { revision: 4, description: null });
+    await admin.rotateKey("W", "L", { revision: 4, overlapDays: 2 });
+    await admin.suspendKey("W", "L", action);
+    await admin.resumeKey("W", "L", action);
+    await admin.revokeKey("W", "L", action);
+    await admin.createKeyRequest("W", production);
+    await admin.listKeyRequests("W", { status: "pending" });
+    const approval = await admin.approveKeyRequest("W", "R", { revision: 4 });
+    assert.equal((await admin.claimKey("W", approval.lineageId, { revision: 4 })).token, "once");
+    await admin.rejectKeyRequest("W", "R2", action);
+    await admin.getProjectAvailability("W", projectId);
+    await admin.setProjectAvailability("W", projectId, update);
+    await admin.getPublicationAvailability("W", projectId, "g");
+    await admin.setPublicationAvailability("W", projectId, "g", update);
+    await assert.rejects(
+      admin.updateKey("W", "L", { revision: 4, grants: [...grants, grants[0]] }),
+      /grants/,
+    );
+    await assert.rejects(admin.updateKey("W", "L", {}), /revision/);
+    assert.deepEqual(calls, [
+      ["GET", "api-keys?cursor=a%2Fb", undefined],
+      ["POST", "api-keys", input],
+      ["GET", "api-keys/L", undefined],
+      ["PATCH", "api-keys/L", { revision: 4, grants }],
+      ["PATCH", "api-keys/L", { revision: 4, description: null }],
+      ["POST", "api-keys/L/rotate", { revision: 4, overlapDays: 2 }],
+      ["POST", "api-keys/L/suspend", action],
+      ["POST", "api-keys/L/resume", action],
+      ["POST", "api-keys/L/revoke", action],
+      ["POST", "key-requests", production],
+      ["GET", "key-requests?status=pending", undefined],
+      ["POST", "key-requests/R/approve", { revision: 4 }],
+      ["POST", "api-keys/L/claim", { revision: 4 }],
+      ["POST", "key-requests/R2/reject", action],
+      ["GET", `projects/${projectId}/availability`, undefined],
+      ["PUT", `projects/${projectId}/availability`, update],
+      ["GET", `projects/${projectId}/publications/g/availability`, undefined],
+      ["PUT", `projects/${projectId}/publications/g/availability`, update],
+    ]);
+  });
+  it("never retries a conflict or an uncertain claim", async () => {
+    let count = 0;
+    const admin = new CorgiAdminClient({
+      baseUrl: "https://example.invalid",
+      tokenProvider: new StaticTokenProvider("test"),
+      fetch: async () => new Response(null, { status: ++count === 1 ? 409 : 503 }),
+    });
+    await assert.rejects(admin.updateKey("W", "L", { revision: 2 }), { statusCode: 409 });
+    await assert.rejects(admin.claimKey("W", "L", { revision: 3 }), { statusCode: 503 });
+    assert.equal(count, 2);
   });
 });

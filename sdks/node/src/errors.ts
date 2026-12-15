@@ -38,14 +38,18 @@ const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409]);
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 
 /**
- * Parses an integer-seconds `Retry-After` HTTP header value.
- * Returns `undefined` if missing or not a non-negative integer.
+ * Parses a delta-seconds or HTTP-date `Retry-After` HTTP header value.
+ * Returns `undefined` if missing or invalid.
  */
 export function parseRetryAfterSeconds(headerValue: string | null | undefined): number | undefined {
   if (!headerValue) {
     return undefined;
   }
   const trimmed = headerValue.trim();
+  if (/^[A-Za-z]{3}, .* GMT$/.test(trimmed)) {
+    const date = Date.parse(trimmed);
+    if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  }
   if (!/^\d+$/.test(trimmed)) {
     return undefined;
   }
@@ -60,11 +64,12 @@ export function parseRetryAfterSeconds(headerValue: string | null | undefined): 
  * Determines whether a response error is eligible for retry.
  * Never retries 400/401/403/404/409 or A2A `-32602` (invalid params).
  */
-export function isRetryableApiError(
-  statusCode: number,
-  code?: string,
-  rpcCode?: number,
-): boolean {
+export function isRetryableApiError(statusCode: number, code?: string, rpcCode?: number): boolean {
+  if (
+    code &&
+    /budget|subproject_limit|slug_conflict|key_expired|invalid_key|project_inaccessible/.test(code)
+  )
+    return false;
   if (rpcCode === -32602 || code === "-32602") {
     return false;
   }
@@ -113,10 +118,7 @@ export function parseApiError(
         } else if (typeof parsed.error === "string" && parsed.error.length > 0) {
           // OAuth2 style error: {"error": "invalid_client", "error_description": "..."}
           code = parsed.error;
-          if (
-            typeof parsed.error_description === "string" &&
-            parsed.error_description.length > 0
-          ) {
+          if (typeof parsed.error_description === "string" && parsed.error_description.length > 0) {
             message = parsed.error_description;
           } else {
             message = parsed.error;
