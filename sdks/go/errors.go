@@ -70,10 +70,10 @@ func ParseAPIError(resp *http.Response, rawBody []byte) *APIError {
 }
 
 type rawErrorEnvelope struct {
-	Error   *rawErrorObject `json:"error,omitempty"`
-	Code    json.RawMessage `json:"code,omitempty"`
-	Status  string          `json:"status,omitempty"`
-	Message string          `json:"message,omitempty"`
+	Error   *rawErrorObject  `json:"error,omitempty"`
+	Code    json.RawMessage  `json:"code,omitempty"`
+	Status  string           `json:"status,omitempty"`
+	Message string           `json:"message,omitempty"`
 	Details []rawErrorDetail `json:"details,omitempty"`
 }
 
@@ -184,7 +184,8 @@ func isRetryableAPIError(e *APIError) bool {
 		return false
 	}
 	// Never retry A2A invalid params (-32602) or client errors 400/401/403/404/409.
-	if e.Code == "-32602" {
+	switch strings.ToLower(e.Code) {
+	case "-32602", "budget_exceeded", "cost_budget_exceeded", "budget_limit_exceeded", "subproject_limit_exceeded", "slug_conflict":
 		return false
 	}
 	switch e.StatusCode {

@@ -47,7 +47,7 @@ type Config struct {
 
 // RetryPolicy controls automatic retries for retryable requests.
 type RetryPolicy struct {
-	// MaxRetries is the maximum number of retry attempts after the initial try.
+	// MaxRetries is the maximum number of retry attempts (capped at 3) after the initial try.
 	// A negative value disables retries; zero uses the default (3) unless DisableRetries is true.
 	MaxRetries int
 
@@ -78,7 +78,7 @@ func normalizeRetryPolicy(p *RetryPolicy) RetryPolicy {
 		out.MaxRetries = 0
 		return out
 	}
-	if out.MaxRetries == 0 {
+	if out.MaxRetries == 0 || out.MaxRetries > defaultMaxRetries {
 		out.MaxRetries = defaultMaxRetries
 	}
 	if out.InitialBackoff <= 0 {
@@ -97,6 +97,10 @@ func normalizeRetryPolicy(p *RetryPolicy) RetryPolicy {
 type CallOption func(*callOptions)
 
 type callOptions struct {
+	project         *Project
+	connection      *Connection
+	alias           string
+	existing        bool
 	tokenProvider   TokenProvider
 	headers         http.Header
 	pollInterval    time.Duration

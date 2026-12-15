@@ -49,13 +49,13 @@ func (s TaskState) IsTerminal() bool {
 	}
 }
 
-// AgentCatalogItem is a single published agent entry returned by GET /v1/agents.
+// AgentCatalogItem is a single published agent entry returned by the project catalog.
 type AgentCatalogItem struct {
 	Alias   string `json:"alias"`
 	CardURL string `json:"card_url"`
 }
 
-// AgentListPage is a paginated response from GET /v1/agents.
+// AgentListPage is a paginated response from the project catalog.
 type AgentListPage struct {
 	Items      []AgentCatalogItem `json:"items"`
 	NextCursor string             `json:"next_cursor,omitempty"`
