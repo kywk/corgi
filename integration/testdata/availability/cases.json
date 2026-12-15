@@ -1,0 +1,849 @@
+{
+  "projects": {
+    "A": {
+      "workspace": "W",
+      "id": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+      "slug": "demo-a",
+      "aliases": [
+        "g",
+        "x",
+        "y"
+      ]
+    },
+    "B": {
+      "workspace": "W",
+      "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "slug": "demo-b",
+      "aliases": [
+        "x"
+      ]
+    },
+    "C": {
+      "workspace": "W",
+      "id": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+      "slug": "demo-c",
+      "aliases": [
+        "hidden"
+      ]
+    },
+    "D": {
+      "workspace": "W2",
+      "id": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+      "slug": "demo-a",
+      "aliases": [
+        "other"
+      ]
+    }
+  },
+  "group": {
+    "project": "A",
+    "alias": "g",
+    "members": [
+      "x",
+      "y"
+    ]
+  },
+  "keys": {
+    "K": {
+      "workspace": "W",
+      "grants": [
+        "A",
+        "B"
+      ]
+    },
+    "K2": {
+      "workspace": "W",
+      "grants": [
+        "C"
+      ]
+    }
+  },
+  "actors": {
+    "admin": {
+      "workspace": "W",
+      "role": "workspace admin"
+    },
+    "reader": {
+      "workspace": "W",
+      "role": "audit"
+    }
+  },
+  "wire": {
+    "helloA": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "projects": [
+          "demo-a"
+        ]
+      },
+      "http": 200,
+      "response": {
+        "workspace": {
+          "id": "W",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "K",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        },
+        "projects": [
+          {
+            "index": 0,
+            "id": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+            "slug": "demo-a",
+            "name": "A",
+            "parentProjectId": null,
+            "permissions": {
+              "access": true,
+              "createSubproject": false,
+              "actions": [
+                "discover",
+                "invoke"
+              ]
+            }
+          }
+        ],
+        "errors": []
+      }
+    },
+    "helloB": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "projects": [
+          "prj_019b4a2e-7c12-7000-8000-123456789ab1"
+        ]
+      },
+      "http": 200,
+      "response": {
+        "workspace": {
+          "id": "W",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "K",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        },
+        "projects": [
+          {
+            "index": 0,
+            "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "slug": "demo-b",
+            "name": "B",
+            "parentProjectId": null,
+            "permissions": {
+              "access": true,
+              "createSubproject": false,
+              "actions": [
+                "discover",
+                "invoke"
+              ]
+            }
+          }
+        ],
+        "errors": []
+      }
+    },
+    "helloC": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "projects": [
+          "prj_019b4a2e-7c12-7000-8000-123456789ab2"
+        ]
+      },
+      "http": 200,
+      "response": {
+        "workspace": {
+          "id": "W",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "K",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        },
+        "projects": [],
+        "errors": [
+          {
+            "index": 0,
+            "code": "project_inaccessible"
+          }
+        ]
+      }
+    },
+    "helloD": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "projects": [
+          "prj_019b4a2e-7c12-7000-8000-123456789ab3"
+        ]
+      },
+      "http": 200,
+      "response": {
+        "workspace": {
+          "id": "W",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "K",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        },
+        "projects": [],
+        "errors": [
+          {
+            "index": 0,
+            "code": "project_inaccessible"
+          }
+        ]
+      }
+    },
+    "A1": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 1,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "fast": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "fast",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-fast"
+        }
+      }
+    },
+    "B1": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "slow": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "slow",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-slow"
+        }
+      }
+    },
+    "disable-x": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/publications/x/availability",
+      "body": {
+        "enabled": false,
+        "revision": 1
+      },
+      "http": 200,
+      "response": {
+        "revision": 2
+      }
+    },
+    "stale": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "stale",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 403,
+      "response": {
+        "error": {
+          "code": "target_disabled",
+          "message": "Disabled"
+        }
+      }
+    },
+    "A2": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 2,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": false,
+            "available": false,
+            "reason": "target_disabled"
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "peer": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "peer",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-peer"
+        }
+      }
+    },
+    "sibling": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/y/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "sibling",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-sibling"
+        }
+      }
+    },
+    "pause": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "body": {
+        "enabled": false,
+        "revision": 2
+      },
+      "http": 200,
+      "response": {
+        "revision": 3
+      }
+    },
+    "A3": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 3,
+        "project": {
+          "enabled": false,
+          "available": false,
+          "reason": "project_suspended"
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": false,
+            "reason": "project_suspended"
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": false,
+            "available": false,
+            "reason": "project_suspended"
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": false,
+            "reason": "project_suspended"
+          }
+        ]
+      }
+    },
+    "peer-paused": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "peer-paused",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-peer-paused"
+        }
+      }
+    },
+    "resume": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "body": {
+        "enabled": true,
+        "revision": 3
+      },
+      "http": 200,
+      "response": {
+        "revision": 4
+      }
+    },
+    "A4": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 4,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": false,
+            "available": false,
+            "reason": "target_disabled"
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "resumed": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/y/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "resumed",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-resumed"
+        }
+      }
+    },
+    "enable-x": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/publications/x/availability",
+      "body": {
+        "enabled": true,
+        "revision": 4
+      },
+      "http": 200,
+      "response": {
+        "revision": 5
+      }
+    },
+    "A5": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 5,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "restored": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "restored",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-restored"
+        }
+      }
+    },
+    "disable-g": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/publications/g/availability",
+      "body": {
+        "enabled": false,
+        "revision": 5
+      },
+      "http": 200,
+      "response": {
+        "revision": 6
+      }
+    },
+    "A6": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 6,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": false,
+            "available": false,
+            "reason": "target_disabled"
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "enable-g": {
+      "method": "PUT",
+      "path": "/v1/admin/workspaces/W/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/publications/g/availability",
+      "body": {
+        "enabled": true,
+        "revision": 6
+      },
+      "http": 200,
+      "response": {
+        "revision": 7
+      }
+    },
+    "A7": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 7,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "group-on": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/g/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "group-on",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-group-on"
+        }
+      }
+    },
+    "fresh": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability",
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "revision": 7,
+        "project": {
+          "enabled": true,
+          "available": true,
+          "reason": null
+        },
+        "targets": [
+          {
+            "kind": "group",
+            "alias": "g",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "x",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          },
+          {
+            "kind": "agent",
+            "alias": "y",
+            "enabled": true,
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    "fresh-send": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/x/http/message:send",
+      "body": {
+        "message": {
+          "messageId": "fresh-send",
+          "role": "ROLE_USER",
+          "parts": [
+            {
+              "text": "demo"
+            }
+          ]
+        }
+      },
+      "http": 200,
+      "response": {
+        "task": {
+          "id": "task-fresh-send"
+        }
+      }
+    }
+  },
+  "steps": [
+    {"id":"start-B","op":"start","project":"B","wire":"helloB","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":1,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"start-A","op":"start","project":"A","wire":"helloA","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":1,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"start-C","op":"start","project":"C","wire":"helloC","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":1,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"start-D","op":"start","project":"D","wire":"helloD","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":1,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"release-A","op":"release","project":"A","wire":"helloA","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"release-C","op":"release","project":"C","wire":"helloC","expect":{"status":"UNAUTHORIZED","visible":[],"ready":[],"error":"project_inaccessible","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"release-D","op":"release","project":"D","wire":"helloD","expect":{"status":"UNAUTHORIZED","visible":[],"ready":[],"error":"project_inaccessible","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"poll-A1","op":"poll","project":"A","wire":"A1","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["project","g","x","y"]}},
+    {"id":"wait-B","op":"timeout","project":"B","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":"wait_timeout","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"pending","op":"send","project":"B","alias":"x","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":"not_ready","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"denied","op":"send","project":"C","alias":"x","expect":{"status":"UNAUTHORIZED","visible":[],"ready":[],"error":"project_inaccessible","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"fast","op":"send","project":"A","alias":"x","wire":"fast","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"release-B","op":"release","project":"B","wire":"helloB","expect":{"status":"HANDSHAKING","visible":[],"ready":[],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"poll-B1","op":"poll","project":"B","wire":"B1","expect":{"status":"AVAILABLE","visible":["x"],"ready":["x"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["project","x"]}},
+    {"id":"slow","op":"send","project":"B","alias":"x","wire":"slow","expect":{"status":"AVAILABLE","visible":["x"],"ready":["x"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"disable-x","op":"edit","project":"A","alias":"x","wire":"disable-x","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"stale","op":"send","project":"A","alias":"x","wire":"stale","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":"target_disabled","counts":{"handshake":0,"status":0,"business":1,"execution":0,"admin":0},"events":["x"]}},
+    {"id":"poll-A2","op":"poll","project":"A","wire":"A2","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"blocked","op":"send","project":"A","alias":"x","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":"target_disabled","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"peer","op":"send","project":"B","alias":"x","wire":"peer","expect":{"status":"AVAILABLE","visible":["x"],"ready":["x"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"sibling","op":"send","project":"A","alias":"y","wire":"sibling","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"pause","op":"edit","project":"A","wire":"pause","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"poll-A3","op":"poll","project":"A","wire":"A3","expect":{"status":"SUSPENDED","visible":["g","x","y"],"ready":[],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["project","g","x","y"]}},
+    {"id":"paused","op":"send","project":"A","alias":"y","expect":{"status":"SUSPENDED","visible":["g","x","y"],"ready":[],"error":"project_suspended","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"peer-paused","op":"send","project":"B","alias":"x","wire":"peer-paused","expect":{"status":"AVAILABLE","visible":["x"],"ready":["x"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"resume","op":"edit","project":"A","wire":"resume","expect":{"status":"SUSPENDED","visible":["g","x","y"],"ready":[],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"poll-A4","op":"poll","project":"A","wire":"A4","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["project","g","x","y"]}},
+    {"id":"still-off","op":"send","project":"A","alias":"x","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":"target_disabled","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"resumed","op":"send","project":"A","alias":"y","wire":"resumed","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"enable-x","op":"edit","project":"A","alias":"x","wire":"enable-x","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","y"],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"poll-A5","op":"poll","project":"A","wire":"A5","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["x"]}},
+    {"id":"restored","op":"send","project":"A","alias":"x","wire":"restored","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"disable-g","op":"edit","project":"A","alias":"g","wire":"disable-g","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"poll-A6","op":"poll","project":"A","wire":"A6","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["x","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["g"]}},
+    {"id":"group-off","op":"send","project":"A","alias":"g","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["x","y"],"error":"target_disabled","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"enable-g","op":"edit","project":"A","alias":"g","wire":"enable-g","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":1},"events":[]}},
+    {"id":"poll-A7","op":"poll","project":"A","wire":"A7","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["g"]}},
+    {"id":"group-on","op":"send","project":"A","alias":"g","wire":"group-on","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}},
+    {"id":"expire","op":"advance","project":"A","expect":{"status":"UNAVAILABLE","visible":["g","x","y"],"ready":[],"error":null,"counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":["project","g","x","y"]},"seconds":90},
+    {"id":"expired","op":"send","project":"A","alias":"x","expect":{"status":"UNAVAILABLE","visible":["g","x","y"],"ready":[],"error":"snapshot_expired","counts":{"handshake":0,"status":0,"business":0,"execution":0,"admin":0},"events":[]}},
+    {"id":"poll-fresh","op":"poll","project":"A","wire":"fresh","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":1,"business":0,"execution":0,"admin":0},"events":["project","g","x","y"]}},
+    {"id":"fresh-send","op":"send","project":"A","alias":"x","wire":"fresh-send","expect":{"status":"AVAILABLE","visible":["g","x","y"],"ready":["g","x","y"],"error":null,"counts":{"handshake":0,"status":0,"business":1,"execution":1,"admin":0},"events":[]}}
+  ]
+}
