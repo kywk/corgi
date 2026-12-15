@@ -1,0 +1,13 @@
+{
+  "kind": "skill",
+  "name": "erp.check",
+  "submissions": [
+    {"version":"1.0.0","vector":"resource","copies":20},
+    {"version":"1.0.0","vector":"resource-lf","copies":1},
+    {"version":"1.0.1","vector":"resource","copies":1},
+    {"version":"2.0.0","vector":"resource-tools","copies":1},
+    {"version":"2.0.0","vector":"resource-tools-permuted","copies":1}
+  ],
+  "uniqueRevisions": 3,
+  "ambiguousVersions": ["1.0.0"]
+}
