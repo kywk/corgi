@@ -130,3 +130,17 @@ func (a *AgentClient) existingOptions(opts []CallOption) callOptions {
 	co.existing = true
 	return co
 }
+
+func (p *Project) guardDiscovery() error {
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	p = p.root()
+	p.expire()
+	if err := p.check(""); err != nil {
+		return err
+	}
+	if !p.discover {
+		return denied("permission_denied")
+	}
+	return nil
+}

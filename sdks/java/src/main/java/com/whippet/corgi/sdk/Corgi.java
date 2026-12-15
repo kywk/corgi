@@ -1,7 +1,7 @@
 package com.whippet.corgi.sdk;
 
 import java.time.*;
-import java.util.List;
+import java.util.*;
 import java.util.function.LongSupplier;
 
 public final class Corgi {
@@ -12,12 +12,43 @@ public final class Corgi {
     }
 
     public static CorgiClient connect(Options options) {
-        return new CorgiClient(options);
+        return new CorgiClient(options, true);
+    }
+
+    public static PlanResult plan(Options options) throws InterruptedException {
+        return RegistrationProtocol.run(options, false).plan();
+    }
+
+    public static RegistrationResult register(Options options) throws InterruptedException {
+        return RegistrationProtocol.run(options, true);
+    }
+
+    public enum Source { DISCOVER, MANIFEST, HYBRID }
+    public enum Registration { AUTO, VERIFY_ONLY }
+
+    public record Project(String ref, Manifest manifest, Source source, Registration registration) {
+        public Project {
+            validateRef(ref);
+            if (source == null || registration == null || (source == Source.DISCOVER) != (manifest == null)
+                    || (manifest != null && !ref.equals(manifest.ref())))
+                throw RegistrationProtocol.configuration("Invalid project source or reference");
+        }
+
+        public Project(String ref) { this(ref, null, Source.DISCOVER, Registration.AUTO); }
+
+        public Project(ManifestInput input, Source source, Registration registration) {
+            this(validate(input), source, registration);
+        }
+
+        public Project(Manifest manifest, Source source, Registration registration) {
+            this(manifest.ref(), manifest, source, registration);
+        }
     }
 
     public static final class Options {
         final String endpoint, apiKey;
-        final List<String> projects;
+        final List<Project> projects;
+        int attempts = 3;
         boolean insecure;
         Duration interval = Duration.ofSeconds(30), timeout = Duration.ofSeconds(5),
                 ttl = Duration.ofSeconds(90), initial = Duration.ofSeconds(5), maximum = Duration.ofSeconds(60);
@@ -26,12 +57,28 @@ public final class Corgi {
         RetryPolicy retry = RetryPolicy.defaults();
 
         public Options(String endpoint, String apiKey, List<String> projects) {
-            if (apiKey == null || !apiKey.matches("[!-~]+") || projects == null || projects.isEmpty())
+            this(endpoint, apiKey, projects == null ? new Project[0] :
+                    projects.stream().distinct().map(Project::new).toArray(Project[]::new));
+        }
+
+        public Options(String endpoint, String apiKey, ManifestInput input) {
+            this(endpoint, apiKey, new Project(input, Source.MANIFEST, Registration.AUTO));
+        }
+
+        public Options(String endpoint, String apiKey, Project... projects) {
+            if (apiKey == null || !apiKey.matches("[!-~]+") || projects == null || projects.length == 0)
                 throw new IllegalArgumentException("API key and projects are required");
-            projects.forEach(Corgi::validateRef);
-            this.projects = List.copyOf(projects);
+            this.projects = List.of(projects);
+            if (this.projects.stream().map(Project::ref).distinct().count() != projects.length)
+                throw RegistrationProtocol.configuration("Duplicate project");
             this.endpoint = endpoint;
             this.apiKey = apiKey;
+        }
+
+        public Options maxAttempts(int value) {
+            if (value < 1 || value > 3) throw RegistrationProtocol.configuration("Expected 1 to 3 attempts");
+            attempts = value;
+            return this;
         }
 
         public Options allowInsecureHttp(boolean value) { insecure = value; return this; }

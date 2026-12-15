@@ -2,14 +2,8 @@ import { createHash } from "node:crypto";
 import { CorgiApiError } from "../errors.js";
 
 export class ManifestError extends CorgiApiError {
-  readonly category = "ConfigurationError";
-  readonly reasons: string[] = [];
-  readonly actionRequired = "Check the local manifest";
-  readonly traceId?: string;
-  readonly retryAfter?: number;
-
   constructor(message: string, code = "invalid_request") {
-    super({ statusCode: 0, code, message, retryable: false });
+    super({ statusCode: 0, code, message, retryable: false, category: "ConfigurationError", actionRequired: "consumer" });
     this.name = "ManifestError";
   }
 }

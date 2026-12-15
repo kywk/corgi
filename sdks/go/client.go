@@ -70,7 +70,7 @@ func NewClient(cfg Config) (*Client, error) {
 
 // ListAgents lists discoverable targets under the resolved project ID.
 func (p *Project) ListAgents(ctx context.Context, cursor string, opts ...CallOption) (*AgentListPage, error) {
-	if err := p.guard(""); err != nil {
+	if err := p.guardDiscovery(); err != nil {
 		return nil, err
 	}
 	endpoint := p.base() + "/agents"

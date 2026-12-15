@@ -1,50 +1,45 @@
 package com.whippet.corgi.sdk;
 
-import java.net.URI;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-
+import com.whippet.corgi.sdk.PlanResult.*;
+import com.whippet.corgi.sdk.RegistrationResult.Registration;
 import static com.whippet.corgi.sdk.Availability.State.*;
 
-/** Project-local snapshot and polling loop. Mutable state is guarded by the owning client. */
+/** Project-local handshake and registration state, guarded by the owning client. */
 public final class ProjectClient {
-    private record Workspace(String id) {}
-    private record Key(Instant expiresAt) {}
-    private record Item(Integer index, String id, String slug, String name, String parentProjectId,
-                        ProjectInfo.Permissions permissions) {}
-    private record Failure(Integer index, String code) {}
-    private record Hello(Workspace workspace, Key apiKey, List<Item> projects, List<Failure> errors) {}
-    private record Flag(String kind, String alias, boolean enabled, boolean available, String reason) {}
-    private record Snapshot(String projectId, Long revision, Flag project, List<Flag> targets) {}
-    private record Target(Flag flag, long confirmed) {}
-
     final CorgiClient client;
-    private final String ref;
-    private ProjectClient delegate;
-    String id;
-    private boolean authorized, discover, invoke, enabled, running, requested, applied;
-    private final Set<String> known = new TreeSet<>();
-    private final Map<String, Target> targets = new HashMap<>();
+    private final Corgi.Project spec;
+    private final Set<String> required = new LinkedHashSet<>();
     private final Map<String, Availability> observed = new HashMap<>();
-    private long revision = -1, confirmed, generation;
-    private String reason = "not_ready";
-    Availability.State state = INITIALIZING;
+    private ProjectClient delegate;
+    private Handshake plan;
+    private Registration registration;
+    private CorgiApiException failure;
+    private boolean running, submitted;
+    private long generation, confirmed;
     private ScheduledFuture<?> check, expiry;
-    private Duration backoff;
+    private String reason = "not_ready";
+    String id;
+    Availability.State state = INITIALIZING;
 
-    ProjectClient(CorgiClient client, String ref) {
+    ProjectClient(CorgiClient client, Corgi.Project spec) {
         this.client = client;
-        this.ref = ref;
-        backoff = client.initial;
+        this.spec = spec;
+        if (spec.manifest() != null) {
+            for (var agent : spec.manifest().document().path("agents"))
+                if (agent.path("required").asBoolean(true)) required.add(agent.get("name").asText());
+        }
+    }
+
+    boolean canMerge(ProjectClient other) {
+        return spec.source() == Corgi.Source.DISCOVER && other.spec.source() == Corgi.Source.DISCOVER;
     }
 
     void mergeInto(ProjectClient other) {
         cancel();
-        if (expiry != null) expiry.cancel(false);
         delegate = other;
-        other.known.addAll(known);
-        if (other.authorized && !other.discover) other.requestAliases();
         client.notifyAll();
     }
 
@@ -54,13 +49,21 @@ public final class ProjectClient {
         synchronized (client) { return root().id; }
     }
 
-    public AgentClient agent(String alias) {
-        UrlGuard.encodePathSegment(alias);
-        synchronized (client) {
-            ProjectClient p = root();
-            if (p.known.add(alias) && p.authorized && !p.discover && p.invoke) p.requestAliases();
-            return new AgentClient(this, alias);
-        }
+    public Optional<Handshake> plan() {
+        synchronized (client) { client.expireKey(); return Optional.ofNullable(root().plan); }
+    }
+
+    public Optional<Registration> registration() {
+        synchronized (client) { client.expireKey(); return Optional.ofNullable(root().registration); }
+    }
+
+    public Optional<CorgiApiException> lastError() {
+        synchronized (client) { return Optional.ofNullable(root().failure); }
+    }
+
+    public AgentClient agent(String name) {
+        UrlGuard.encodePathSegment(name);
+        return new AgentClient(this, name);
     }
 
     String path() {
@@ -71,18 +74,22 @@ public final class ProjectClient {
     public ProjectInfo info() { return client.get(this, path(), ProjectInfo.class); }
     public AgentListPage listAgents() { return listAgents(null); }
     public AgentListPage listAgents(String cursor) {
+        synchronized (client) {
+            require(null, false);
+            if (!root().plan.project().permissions().actions().contains("discover"))
+                throw new CorgiApiException(403, "permission_denied", "Discovery not granted", null, false, null);
+        }
         return client.get(this, path() + "/agents" + CorgiClient.cursorQuery(cursor), AgentListPage.class);
     }
 
     public Availability status() { return status(null); }
     public boolean isAvailable() { return status().available(); }
 
-    Availability status(String alias) {
+    Availability status(String name) {
         synchronized (client) {
-            ProjectClient p = root();
+            var p = root();
             p.expire();
-            Availability last = p.observed.get(alias);
-            return last == null ? p.current(alias) : last;
+            return p.current(name);
         }
     }
 
@@ -90,82 +97,81 @@ public final class ProjectClient {
         return waitUntilReady(null, timeout);
     }
 
-    boolean waitUntilReady(String alias, Duration timeout) throws InterruptedException {
+    boolean waitUntilReady(String name, Duration timeout) throws InterruptedException {
         long limit = timeout.toNanos(), start = System.nanoTime();
         synchronized (client) {
-            while (!status(alias).available()) {
+            while (true) {
+                var p = root();
+                if (status(name).available() && (name != null || p.required.stream().allMatch(n -> status(n).available())))
+                    return true;
                 long remaining = limit - (System.nanoTime() - start);
-                if (remaining <= 0 || root().terminal()) return false;
+                if (remaining <= 0 || p.terminal() || p.failure != null && !p.failure.isRetryable()) return false;
                 TimeUnit.NANOSECONDS.timedWait(client, remaining);
             }
-            return true;
         }
     }
 
-    void require(String alias, boolean newWork) {
+    void require(String name, boolean newWork) {
         synchronized (client) {
             Availability project = status();
-            if (!root().authorized || (newWork && !project.available()))
+            if (root().plan == null || (newWork && !project.available()))
                 throw new ProjectUnavailableException(project);
-            if (newWork) {
-                Availability target = status(alias);
-                if (!target.available()) throw new AgentUnavailableException(target);
-            }
+            // A publication alias cannot carry a binding revision. Never dispatch through it.
+            if (newWork) throw new AgentUnavailableException(status(name));
         }
     }
 
-    private Availability current(String alias) {
+    private Availability current(String name) {
         Instant now = client.clock.instant();
-        if (alias == null) return new Availability(state, enabled, reason, revision, now);
-        Target t = targets.get(alias);
-        Flag f = t == null ? null : t.flag;
-        boolean on = f != null && f.enabled;
-        if (state != AVAILABLE) return new Availability(UNAVAILABLE, on, reason, revision, now);
-        if (f == null) return new Availability(UNAVAILABLE, false, "not_ready", revision, now);
-        boolean ready = invoke && on && f.available;
-        return new Availability(ready ? AVAILABLE : UNAVAILABLE, on, !invoke ? "action_denied" : f.reason, revision, now);
+        long revision = plan == null ? -1 : plan.project().revision();
+        if (name == null) return new Availability(state, state == AVAILABLE, reason, revision, now);
+        if (state != AVAILABLE) return new Availability(UNAVAILABLE, false, reason, revision, now);
+        for (var agent : plan.project().agents()) {
+            if (name.equals(agent.name()) && agent.registration() != null)
+                return new Availability(UNAVAILABLE, agent.enabled(), agent.error() != null
+                        ? agent.error().code() : agent.registration(), revision, now);
+        }
+        if (registration != null) {
+            for (var item : registration.items()) {
+                if ("agent".equals(item.kind()) && name.equals(item.name()) && !"enabled".equals(item.status()))
+                    return new Availability(UNAVAILABLE, false, item.error() == null ? item.status() : item.error().code(),
+                            revision, now);
+            }
+        }
+        for (var agent : plan.project().agents()) {
+            if (!name.equals(agent.name())) continue;
+            String why = agent.error() == null ? agent.reason() : agent.error().code();
+            if (why == null) why = agent.enabled() ? "binding_required" : "unassigned";
+            return new Availability(UNAVAILABLE, agent.enabled(), why, revision, now);
+        }
+        return new Availability(UNAVAILABLE, false, "unassigned", revision, now);
     }
 
     private void changed() {
         observe(null);
-        known.forEach(this::observe);
+        var names = new TreeSet<String>();
+        for (String name : observed.keySet()) if (name != null) names.add(name);
+        if (plan != null) for (var agent : plan.project().agents()) names.add(agent.name());
+        names.forEach(this::observe);
         client.notifyAll();
     }
 
-    private void observe(String alias) {
-        Availability next = current(alias);
-        Availability old = observed.put(alias, next);
+    private void observe(String name) {
+        Availability next = current(name);
+        Availability old = observed.put(name, next);
         if (old == null) old = new Availability(INITIALIZING, false, "not_ready", -1, next.observedAt());
         if (id != null && (old.state() != next.state() || !Objects.equals(old.reason(), next.reason())
                 || old.enabled() != next.enabled()))
-            client.publish(new Availability.Change(id, alias, old, next));
+            client.publish(new Availability.Change(id, name, old, next));
     }
 
     private void expire() {
         client.expireKey();
-        if (!authorized || revision < 0) return;
-        long now = client.ticker.getAsLong(), ttl = client.ttl.toNanos();
-        boolean dirty = false;
-        if (now - confirmed >= ttl && !"snapshot_expired".equals(reason)) {
+        if (plan != null && state == AVAILABLE && client.ticker.getAsLong() - confirmed >= client.ttl.toNanos()) {
             state = UNAVAILABLE;
             reason = "snapshot_expired";
-            dirty = true;
+            changed();
         }
-        if (!discover) {
-            for (var entry : targets.entrySet()) {
-                Target t = entry.getValue();
-                if (now - t.confirmed >= ttl && !"snapshot_expired".equals(t.flag.reason)) {
-                    entry.setValue(disabled(t, "snapshot_expired"));
-                    dirty = true;
-                }
-            }
-        }
-        if (dirty) changed();
-    }
-
-    private Target disabled(Target t, String why) {
-        Flag f = t.flag;
-        return new Target(new Flag(f.kind, f.alias, f.enabled && !"target_disabled".equals(why), false, why), t.confirmed);
     }
 
     private boolean terminal() { return state == CLOSED || state == ARCHIVED || state == UNAUTHORIZED; }
@@ -173,23 +179,15 @@ public final class ProjectClient {
     void start() {
         state = HANDSHAKING;
         reason = "not_ready";
+        failure = null;
         changed();
         schedule(Duration.ZERO);
-    }
-
-    private void requestAliases() {
-        if (running) requested = true;
-        else refresh();
     }
 
     public void refresh() {
         synchronized (client) {
             ProjectClient p = root();
-            if (p.terminal()) return;
-            if (p.running) {
-                // A caller may have observed the new snapshot before poll() scheduled its next run.
-                if (p.applied) p.requested = true;
-            } else p.schedule(Duration.ZERO);
+            if (!p.terminal() && !p.running) p.schedule(Duration.ZERO);
         }
     }
 
@@ -203,86 +201,100 @@ public final class ProjectClient {
     private void cancel() {
         generation++;
         if (check != null) check.cancel(true);
+        if (expiry != null) expiry.cancel(false);
         running = false;
-        requested = false;
     }
 
     void stop(Availability.State next, String why) {
         cancel();
-        if (expiry != null) expiry.cancel(false);
         state = next;
         reason = why;
-        authorized = false;
-        targets.clear();
+        plan = null;
+        registration = null;
+        submitted = false;
         changed();
     }
 
+    private boolean needsSubmission(Handshake hello) {
+        if (submitted || spec.manifest() == null || spec.registration() == Corgi.Registration.VERIFY_ONLY)
+            return false;
+        var p = hello.project();
+        var actions = p.permissions().actions();
+        if (!p.missing().isEmpty()) return true;
+        if (actions.contains("requestAgent")) {
+            for (var demand : spec.manifest().document().path("agents")) {
+                if (demand.has("bindingId")) continue;
+                for (var agent : p.agents()) {
+                    if (agent.name().equals(demand.get("name").asText()) && agent.bindingId() == null
+                            && agent.registration() == null && (agent.reason() == null || "unassigned".equals(agent.reason()))
+                            && (agent.error() == null
+                            || "unassigned".equals(agent.error().code()))) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void poll(long seq) {
-        boolean handshake;
         synchronized (client) {
             client.expireKey();
             if (generation != seq) return;
             running = true;
-            applied = false;
-            handshake = !authorized;
         }
+        boolean write = false;
         Duration delay = client.interval;
         try {
-            if (handshake) {
-                String input = id == null ? ref : id;
-                Hello hello = fetch("/v1/handshake", Map.of("projects", List.of(input)), Hello.class);
+            Handshake hello = client.protocol.handshake(spec, client.attempts);
+            synchronized (client) {
+                if (generation != seq) return;
+                var p = hello.project();
+                if (id != null && !id.equals(p.id()))
+                    throw new CorgiApiException(403, "project_inaccessible", "Project changed", null, false, null);
+                if (plan != null && p.revision() < plan.project().revision())
+                    throw new CorgiApiException(409, "revision_conflict", "Stale response", null, false, null);
+                if (!client.bind(this, hello)) return;
+                id = p.id();
+                plan = hello;
+                if (!submitted || registration != null) failure = null;
+                confirmed = client.ticker.getAsLong();
+                state = p.available() ? AVAILABLE : UNAVAILABLE;
+                reason = p.available() ? null : "project_unavailable";
+                if (expiry != null) expiry.cancel(false);
+                expiry = client.scheduler.schedule(() -> {
+                    synchronized (client) { expire(); }
+                }, client.ttl.toNanos(), TimeUnit.NANOSECONDS);
+                if (p.serverMinInterval() != null && p.serverMinInterval() > delay.getSeconds())
+                    delay = Duration.ofSeconds(p.serverMinInterval());
+                write = needsSubmission(hello);
+                changed();
+            }
+            if (write) {
+                var result = client.protocol.submit(spec, hello, client.attempts);
                 synchronized (client) {
-                    if (seq != generation || !accept(hello, input)) return;
+                    if (generation != seq) return;
+                    registration = result;
+                    submitted = true;
+                    changed();
                 }
             }
-            String path = "/v1/projects/" + id + "/availability";
-            Snapshot snapshot = fetch(path, null, Snapshot.class);
-            List<String> precise;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            delay = null;
+        } catch (CorgiApiException e) {
             synchronized (client) {
                 if (generation != seq) return;
-                apply(snapshot, null);
-                applied = true;
-                if (generation != seq) return;
-                requested = false;
-                precise = !discover && invoke ? List.copyOf(known) : List.of();
-            }
-            for (String name : precise) {
-                try {
-                    Snapshot partial = fetch(path + "?alias=" + UrlGuard.encodeQueryParam(name), null, Snapshot.class);
-                    synchronized (client) {
-                        if (generation != seq) return;
-                        apply(partial, name);
-                        if (generation != seq) return;
+                failure = e;
+                if (e.getStatusCode() == 401 || "AuthenticationError".equals(e.getCategory())) {
+                    client.invalidate("invalid_key");
+                } else if (!write && !e.isRetryable()) {
+                    stop(UNAUTHORIZED, e.getCode());
+                } else {
+                    if (!write && plan == null) {
+                        state = UNAVAILABLE;
+                        reason = e.getCode();
                     }
-                } catch (CorgiApiException e) {
-                    if (!(e.getStatusCode() == 404 && "target_inaccessible".equals(e.getCode()))
-                            && !(e.getStatusCode() == 403 && ("action_denied".equals(e.getCode())
-                            || "target_disabled".equals(e.getCode())))) throw e;
-                    synchronized (client) {
-                        if (generation != seq) return;
-                        targets.remove(name);
-                        changed();
-                    }
-                }
-            }
-            synchronized (client) {
-                if (generation == seq) backoff = client.initial;
-            }
-        } catch (RuntimeException failure) {
-            synchronized (client) {
-                if (generation != seq) return;
-                requested = false;
-                expire();
-                delay = backoff;
-                backoff = backoff.compareTo(client.maximum.dividedBy(2)) > 0 ? client.maximum : backoff.multipliedBy(2);
-                if (failure instanceof CorgiApiException e) {
-                    handleRejection(null, e, false, false);
+                    if (write && !e.isRetryable()) submitted = true;
                     if (e.getRetryAfter() != null && e.getRetryAfter().compareTo(delay) > 0) delay = e.getRetryAfter();
-                    if (!e.isRetryable() && !terminal()) delay = client.interval;
-                }
-                if (!terminal() && (revision < 0 || !authorized)) {
-                    state = UNAVAILABLE;
-                    reason = "check_failed";
                     changed();
                 }
             }
@@ -290,110 +302,17 @@ public final class ProjectClient {
             synchronized (client) {
                 if (generation == seq) {
                     running = false;
-                    schedule(requested ? Duration.ZERO : delay);
-                    requested = false;
+                    if (delay != null) schedule(delay);
                 }
             }
         }
     }
 
-    private <T> T fetch(String path, Object body, Class<T> type) {
-        client.checkKey();
-        var response = client.transport.check(URI.create(client.endpoint + path), client.headers,
-                body == null ? null : client.transport.writeJson(body), client.timeout);
-        return client.transport.readJson(response.body(), type);
-    }
-
-    private boolean accept(Hello hello, String input) {
-        if (hello.errors != null && hello.errors.stream().anyMatch(e -> Objects.equals(e.index, 0))) {
-            stop(UNAUTHORIZED, "project_inaccessible");
-            return false;
-        }
-        Item item = hello.projects.stream().filter(p -> Objects.equals(p.index, 0)).findFirst().orElseThrow();
-        if (!item.permissions.access() || !item.id.startsWith("prj_")
-                || !input.equals(input.startsWith("prj_") ? item.id : item.slug)) {
-            stop(UNAUTHORIZED, "project_inaccessible");
-            return false;
-        }
-        Corgi.validateRef(item.id);
-        var actions = Set.copyOf(item.permissions.actions());
-        var info = new ProjectInfo(item.id, item.slug, item.name, item.parentProjectId, item.permissions);
-        if (!client.bind(this, hello.workspace.id, hello.apiKey.expiresAt, info)) return false;
-        id = item.id;
-        discover = actions.contains("discover");
-        invoke = actions.contains("invoke");
-        authorized = true;
-        return true;
-    }
-
-    private void apply(Snapshot snapshot, String alias) {
-        client.expireKey();
-        if (terminal()) return;
-        if (!id.equals(snapshot.projectId) || snapshot.revision == null || snapshot.revision < revision)
-            throw new IllegalArgumentException("Mismatched or stale snapshot");
-        Flag project = Objects.requireNonNull(snapshot.project);
-        long now = client.ticker.getAsLong();
-        Map<String, Target> next = new HashMap<>();
-        for (Flag flag : snapshot.targets) {
-            if (alias != null && !alias.equals(flag.alias)) continue;
-            if (alias == null && !discover) continue;
-            UrlGuard.encodePathSegment(flag.alias);
-            next.put(flag.alias, new Target(flag, now));
-        }
-        revision = snapshot.revision;
-        if (alias != null) {
-            targets.remove(alias);
-        } else {
-            if (discover) targets.clear();
-            else if (state != AVAILABLE || !project.available) {
-                targets.replaceAll((name, previous) -> disabled(previous, "not_ready"));
-            }
-            confirmed = now;
-            enabled = project.enabled;
-            reason = project.reason;
-            if ("project_archived".equals(reason) || "archived".equals(reason)) {
-                stop(ARCHIVED, reason);
-                return;
-            }
-            state = !enabled || "project_suspended".equals(reason) ? SUSPENDED
-                    : project.available ? AVAILABLE : UNAVAILABLE;
-            if (expiry != null) expiry.cancel(false);
-            expiry = client.scheduler.schedule(() -> {
-                synchronized (client) { expire(); }
-            }, client.ttl.toNanos(), TimeUnit.NANOSECONDS);
-        }
-        known.addAll(next.keySet());
-        targets.putAll(next);
-        changed();
-    }
-
     void reject(String alias, CorgiApiException error, boolean newWork) {
         synchronized (client) {
-            root().handleRejection(alias, error, newWork, true);
-        }
-    }
-
-    private void handleRejection(String alias, CorgiApiException error, boolean newWork, boolean external) {
-        if (error.getStatusCode() == 401) { client.invalidate("invalid_key"); return; }
-        if (terminal()) return;
-        String code = error.getCode();
-        if (error.getStatusCode() == 404 && "project_inaccessible".equals(code)) {
-            stop(UNAUTHORIZED, code);
-            return;
-        }
-        if (error.getStatusCode() == 403 && "project_suspended".equals(code)) {
-            state = SUSPENDED;
-            reason = code;
-            enabled = false;
-        } else if (alias != null && ((error.getStatusCode() == 403 && ("target_disabled".equals(code)
-                || (newWork && "action_denied".equals(code))))
-                || (error.getStatusCode() == 404 && "target_inaccessible".equals(code)))) {
-            targets.computeIfPresent(alias, (key, t) -> disabled(t, code));
-        } else return;
-        changed();
-        if (external) {
-            cancel();
-            schedule(Duration.ZERO);
+            if (error.getStatusCode() == 401) client.invalidate("invalid_key");
+            else if (!root().terminal() && "project_inaccessible".equals(error.getCode()))
+                root().stop(UNAUTHORIZED, error.getCode());
         }
     }
 }

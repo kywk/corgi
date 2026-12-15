@@ -15,6 +15,7 @@ import (
 // SDKError exposes stable registration error metadata without echoing file
 // paths, source fragments or credentials. RetryAfter is in seconds.
 type SDKError struct {
+	Index                   *int
 	Category, Code, Message string
 	Reasons                 []string
 	ActionRequired, TraceID string

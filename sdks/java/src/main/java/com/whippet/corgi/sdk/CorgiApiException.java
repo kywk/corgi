@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Unchecked exception representing HTTP, Corgi Gateway, A2A protocol, or transport errors.
@@ -14,6 +15,8 @@ public class CorgiApiException extends RuntimeException {
     private final Duration retryAfter;
     private final boolean retryable;
     private final String rawBody;
+    private final String category;
+    private final PlanResult.Problem problem;
 
     public CorgiApiException(
             int statusCode,
@@ -23,12 +26,39 @@ public class CorgiApiException extends RuntimeException {
             boolean retryable,
             String rawBody,
             Throwable cause) {
+        this(statusCode, code, message, retryAfter, retryable, rawBody, cause, null, null);
+    }
+
+    CorgiApiException(int statusCode, String code, String message, Duration retryAfter,
+                      boolean retryable, String rawBody, Throwable cause, String category, PlanResult.Problem problem) {
         super(formatMessage(statusCode, code, message), cause);
         this.statusCode = statusCode;
         this.code = code;
         this.retryAfter = retryAfter;
         this.retryable = retryable;
         this.rawBody = rawBody;
+        this.problem = problem;
+        this.category = category;
+    }
+
+    public List<String> getReasons() { return problem == null ? List.of() : problem.reasons(); }
+    public String getTraceId() { return problem == null ? null : problem.traceId(); }
+    public String getActionRequired() { return problem == null ? null : problem.actionRequired(); }
+    public PlanResult.Problem getProblem() { return problem; }
+
+    public String getCategory() {
+        if (statusCode == 401 || "unauthenticated".equals(code) || "credential_suspended".equals(code))
+            return "AuthenticationError";
+        if (statusCode == 403 || statusCode == 404 || "permission_denied".equals(code)
+                || "access_client_mismatch".equals(code) || "project_inaccessible".equals(code))
+            return "AuthorizationError";
+        if (statusCode == 409 || "version_conflict".equals(code) || "version_mismatch".equals(code)
+                || "binding_conflict".equals(code)) return "VersionConflictError";
+        if (statusCode == 429 || "rate_limited".equals(code)) return "RateLimitError";
+        if (statusCode >= 502 && statusCode <= 504 || "transport_error".equals(code)) return "TransportError";
+        if ("pending_review".equals(code)) return "ApprovalRequiredError";
+        if (this instanceof AgentUnavailableException) return "AgentUnavailableError";
+        return category == null ? "ExecutionError" : category;
     }
 
     public CorgiApiException(
@@ -88,6 +118,7 @@ public class CorgiApiException extends RuntimeException {
             ObjectMapper mapper) {
         String code = null;
         String detailMessage = null;
+        PlanResult.Problem problem = null;
 
         if (rawBody != null && !rawBody.isBlank()) {
             try {
@@ -96,6 +127,8 @@ public class CorgiApiException extends RuntimeException {
                     JsonNode errNode = root.get("error");
                     if (errNode != null && errNode.isObject()) {
                         code = extractErrorCode(errNode, statusCode);
+                        if (errNode.has("traceId") && errNode.has("retryable"))
+                            problem = mapper.treeToValue(errNode, PlanResult.Problem.class);
                         detailMessage = extractText(errNode.get("message"));
                         if (detailMessage == null) {
                             detailMessage = extractText(errNode.get("detail"));
@@ -147,7 +180,13 @@ public class CorgiApiException extends RuntimeException {
         }
 
         boolean retryable = isRetryableError(statusCode, code);
-        return new CorgiApiException(statusCode, code, detailMessage, retryAfter, retryable, rawBody);
+        if (problem != null) {
+            retryable &= problem.retryable();
+            if (problem.retryAfter() != null && (retryAfter == null || problem.retryAfter() > retryAfter.getSeconds()))
+                retryAfter = Duration.ofSeconds(problem.retryAfter());
+        }
+        return new CorgiApiException(statusCode, code, detailMessage, retryAfter, retryable, rawBody,
+                null, null, problem);
     }
 
     public static boolean isRetryableError(int statusCode, String code) {
