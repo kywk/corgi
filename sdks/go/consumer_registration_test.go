@@ -1,21 +1,16 @@
 package corgi
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"math/big"
 	"os"
+	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
 const crRoot = "../../integration/testdata/consumer-registration/"
-
-type crObject = map[string]any
 
 func crRead(t *testing.T, file string) []byte {
 	t.Helper()
@@ -33,75 +28,6 @@ func crLoad(t *testing.T, file string, out any) {
 	if err := decoder.Decode(out); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func crHash(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
-
-func crQuote(s string) string {
-	// JSON marshaling escapes HTML and line separators even where literal UTF-8 is shorter.
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		if r < 32 || r == '"' || r == '\\' {
-			enc, _ := json.Marshal(string(r))
-			b.Write(enc[1 : len(enc)-1])
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
-}
-
-func crCanonical(v any, key string, schema bool) (string, error) {
-	schema = schema || key == "inputSchema" || key == "outputSchema" || key == "parameters"
-	switch x := v.(type) {
-	case crObject:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for i, k := range keys {
-			value, err := crCanonical(x[k], k, schema)
-			if err != nil {
-				return "", err
-			}
-			keys[i] = crQuote(k) + ":" + value
-		}
-		return "{" + strings.Join(keys, ",") + "}", nil
-	case []any:
-		items := make([]string, len(x))
-		for i, item := range x {
-			value, err := crCanonical(item, "", schema)
-			if err != nil {
-				return "", err
-			}
-			items[i] = value
-		}
-		if !schema {
-			switch key {
-			case "agents", "resources", "requiredSkills", "optionalSkills", "requiredTools", "requiredCapabilities", "skills", "members":
-				slices.Sort(items)
-			}
-		}
-		return "[" + strings.Join(items, ",") + "]", nil
-	case string:
-		return crQuote(x), nil
-	case json.Number:
-		n, ok := new(big.Rat).SetString(x.String())
-		if !ok || new(big.Rat).Abs(n).Cmp(big.NewRat(9007199254740991, 1)) > 0 || new(big.Int).Mod(big.NewInt(1000000), n.Denom()).Sign() != 0 {
-			return "", fmt.Errorf("invalid number %s", x)
-		}
-		return strings.TrimSuffix(strings.TrimRight(n.FloatString(6), "0"), "."), nil
-	case bool:
-		return fmt.Sprint(x), nil
-	case nil:
-		if schema {
-			return "null", nil
-		}
-	}
-	return "", fmt.Errorf("invalid %s: %v", key, v)
 }
 
 func crEncode(t *testing.T, v any) string {
@@ -123,7 +49,9 @@ func TestConsumerRegistrationDigests(t *testing.T) {
 		t.Fatal("text count")
 	}
 	for _, r := range texts {
-		if len(r.Text) != r.UTF8Bytes || crHash(r.Text) != "sha256:"+r.SHA256 {
+		m := valid(t, ManifestInput{Document: &ManifestDocument{ManifestVersion: "1.0", Project: "erp", Namespace: "erp", Skills: []ManifestResource{{Name: "check", Content: r.Text}}}})
+		hash, ok := m.TextSHA256(m.Resources[0])
+		if !ok || len(r.Text) != r.UTF8Bytes || hash != r.SHA256 {
 			t.Errorf("text %q", r.Text)
 		}
 	}
@@ -158,7 +86,7 @@ func TestConsumerRegistrationDigests(t *testing.T) {
 	crLoad(t, "competition.json", &competition)
 	hashes := map[string]string{}
 	for _, v := range cases.Vectors {
-		hashes[v.ID] = v.Hash
+		hashes[v.ID] = crHash(crEncode(t, v.Input))
 	}
 	revisions := map[string]bool{}
 	labels := map[string]string{}
@@ -200,39 +128,56 @@ func TestConsumerRegistrationDigests(t *testing.T) {
 				t.Fatal("development export")
 			}
 		}
-		for _, item := range m["agents"].([]any) {
-			a := item.(crObject)
-			if _, ok := a["required"]; !ok {
-				a["required"] = true
+		got, err := Validate(ManifestInput{Path: crRoot + file})
+		want := cases.Manifests[file]
+		if err != nil || got.Normalization != cases.Normalization || got.Canonical() != want.Canonical || got.ManifestHash != want.Hash {
+			t.Errorf("%s %s %v", file, got.ManifestHash, err)
+		}
+		if file == "first.json" {
+			var doc ManifestDocument
+			crLoad(t, file, &doc)
+			doc.Skills[1].Content = ""
+			doc.Skills[1].File = "skills/check.md"
+			for _, in := range []ManifestInput{{Path: crRoot + "first.yaml"}, {Document: &doc, ResourceRoot: crRoot}} {
+				loaded, err := Validate(in)
+				if err != nil || loaded.Canonical() != want.Canonical || loaded.ManifestHash != want.Hash {
+					t.Errorf("first %s %v", loaded.ManifestHash, err)
+				}
 			}
 		}
-		resources := []any{}
-		skills, _ := m["skills"].([]any)
-		for _, item := range skills {
-			s := item.(crObject)
-			hash := crHash(crEncode(t, crObject{"content": s["content"]}))
-			resources = append(resources, crObject{"kind": "skill", "name": m["namespace"].(string) + "." + s["name"].(string), "contentHash": hash})
-		}
-		verify(file, crObject{"manifestVersion": m["manifestVersion"], "project": m["project"], "agents": m["agents"], "resources": resources}, cases.Manifests[file])
 	}
 }
 
-func crValid(field string, value any) bool {
+func crValid(t *testing.T, field string, value any) bool {
+	t.Helper()
+	agent := crObject{"name": "check"}
+	doc := crObject{"manifestVersion": "1.0", "project": "erp", "agents": []any{agent}}
 	switch field {
-	case "version":
-		return regexp.MustCompile("^\\^?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$").MatchString(value.(string))
-	case "file":
-		return regexp.MustCompile("^skills/[a-z-]+\\.md$").MatchString(value.(string))
 	case "contentHash":
-		return regexp.MustCompile("^sha256:[0-9a-f]{64}$").MatchString(value.(string))
-	case "revision":
-		n, err := value.(json.Number).Int64()
-		return err == nil && n > 0 && n <= 9007199254740991
-	case "number", "content", "outputSchema":
-		_, err := crCanonical(value, field, false)
+		return digestPattern.MatchString(value.(string))
+	case "revision", "version":
+		agent["requiredSkills"] = []any{crObject{"name": "erp.read", field: value}}
+	case "file":
+		_, err := Validate(ManifestInput{Document: &ManifestDocument{ManifestVersion: "1.0", Project: "erp", Namespace: "erp", Skills: []ManifestResource{{Name: "check", File: value.(string)}}}, ResourceRoot: crRoot})
 		return err == nil
+	case "content":
+		doc["namespace"] = "erp"
+		doc["skills"] = []any{crObject{"name": "check", field: value}}
+	case "number":
+		agent["inputSchema"] = crObject{"default": value}
+	default:
+		agent[field] = value
 	}
-	return false
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "test.json")
+	if err = os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Validate(ManifestInput{Path: path})
+	return err == nil
 }
 
 func TestConsumerRegistrationChecks(t *testing.T) {
@@ -302,7 +247,7 @@ func TestConsumerRegistrationChecks(t *testing.T) {
 		}
 	}
 	for _, c := range checks.Fields {
-		if crValid(c.Field, c.Value) != c.Valid {
+		if crValid(t, c.Field, c.Value) != c.Valid {
 			t.Errorf("field %v", c)
 		}
 	}

@@ -1,8 +1,48 @@
 # Corgi Go SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。下文說明現行 SDK，尚未切換到 Manifest、固定配給版本與 10 秒心跳。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已支援離線 Manifest 驗證。現行 `Connect` 尚未使用 Manifest、固定配給版本與 10 秒心跳。
 
-Go 1.23 以上，僅使用標準函式庫。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
+Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
+
+## 離線驗證 Manifest 1.0
+
+`Validate` 不需要端點或憑證。從 `sdks/go` 執行 `env -u GOROOT go test -run 'Manifest|ConsumerRegistration|ExampleValidate' .` 可驗證 [CR01 共用向量](../../integration/testdata/consumer-registration/README.md)及[程式化範例](manifest_test.go)。
+
+```go
+m, err := corgi.Validate(corgi.ManifestInput{Path: "corgi.yaml"})
+if err != nil { return err }
+fmt.Println(m.Normalization, m.ManifestHash)
+for _, agent := range m.Agents {
+    fmt.Println(agent.Name, agent.Required, agent.RequirementHash)
+}
+```
+
+`Path` 與 `Document` 擇一。JSON 與單文件 YAML 採 UTF-8。檔案中的 `file` 相對於清單所在目錄，可另用 `ResourceRoot` 縮小允許範圍。程式化宣告若使用 `file`，必須明訂根目錄。以下範例從該目錄讀取正文。
+
+```go
+m, err := corgi.Validate(corgi.ManifestInput{
+    ResourceRoot: "skills",
+    Document: &corgi.ManifestDocument{
+        ManifestVersion: "1.0", Project: "accounting", Namespace: "erp",
+        Skills: []corgi.ManifestResource{{Name: "check", File: "check.md"}},
+        Agents: []corgi.ManifestAgent{{
+            Name: "invoice-reviewer",
+            RequiredSkills: []any{"erp.check", corgi.ManifestReference{
+                Name: "shared.read", Version: "^0.2.3",
+            }},
+        }},
+    },
+})
+if err != nil { return err }
+for _, resource := range m.Resources {
+    fmt.Println(resource.Kind, resource.Name, resource.ContentHash)
+}
+```
+
+- `Project` 接受 Slug、正式 ID 或 `ManifestProject`。Agent 的 `Required` 省略時為 true。nil 清單省略，明列空清單會保留。內嵌 Schema 的精確小數請用 `json.Number`，避免呼叫前先被浮點數四捨五入。只允許文件內片段參照。
+- [Manifest 規格](../../docs/requirements/consumer-registration/manifest.md)限制 100 個 Agent、200 個 Skill、50 個 Harness、每篇正文 32 KiB。原檔、展開後緊湊 JSON 和正規化完整 JSON 各限 2 MiB。正文保留換行與空白。用 `m.TextSHA256(resource)` 取得原文純十六進位摘要。
+- `m.Canonical()` 回傳計算 manifestHash 的四鍵 JSON。`m.HandshakeProject("manifest")` 或 `"hybrid"` 產生握手的單一 ProjectRequest。`m.Registration(missing)` 只替握手列出的 `[]corgi.ResourceIndex` 附上正文與行為，保留完整索引。兩者只產生 JSON，不送出請求。避免記錄含正文的資料。
+- 驗證失敗用 `var e *corgi.SDKError` 和 `errors.As(err, &e)` 讀取 `ConfigurationError` 與 `Code`。修正設定後再試。離線驗證檢查本地循環、欄位和版本語法，正式 ID 與 Slug 的一致性、外部缺件、版本解析與授權由 Gateway 判定。
 
 ## 連線與送件
 
