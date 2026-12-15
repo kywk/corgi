@@ -145,17 +145,15 @@ func (a adapter) detail(ctx context.Context, t protocol.Task) (*taskResult, erro
 			}}
 			return result, nil
 		}
-		pubs, err := a.Discover(ctx, t.Alias)
+		pub, err := a.Resolve(ctx, protocol.Target{Alias: t.Alias, TaskID: t.ID, Action: "read"})
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		for _, pub := range pubs {
-			if pub.Alias == t.Alias {
-				result.Requests = sdk.InputRequestMap{key: &sdk.ElicitParams{
-					Mode: "form", Message: "Provide the required input", RequestedSchema: pub.Input,
-				}}
-				return result, nil
-			}
+		if pub.Alias == t.Alias {
+			result.Requests = sdk.InputRequestMap{key: &sdk.ElicitParams{
+				Mode: "form", Message: "Provide the required input", RequestedSchema: pub.Input,
+			}}
+			return result, nil
 		}
 		return nil, rpcError(protocol.ErrMissing)
 	}

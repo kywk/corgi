@@ -20,7 +20,7 @@ type protocolService struct {
 	r        *http.Request
 }
 
-var _ protocol.Service = (*protocolService)(nil)
+var _ protocol.TargetService = (*protocolService)(nil)
 
 // Every operation is a separate transaction. Long polls never retain a lock.
 func (s *protocolService) run(ctx context.Context, action string, fn func(*operation) error) error {
@@ -39,7 +39,17 @@ func (s *protocolService) run(ctx context.Context, action string, fn func(*opera
 	}
 	var fault *apiError
 	if errors.As(err, &fault) {
+		switch fault.Code {
+		case "target_disabled", "project_suspended", "action_denied", "no_eligible_member", "unpublished":
+			return &protocol.TargetError{Reason: fault.Code, Err: protocol.ErrDenied}
+		case "target_inaccessible", "project_inaccessible":
+			return &protocol.TargetError{Reason: fault.Code, Err: protocol.ErrMissing}
+		}
 		switch fault.status {
+		case 401:
+			return protocol.ErrAuth
+		case 404:
+			return protocol.ErrMissing
 		case 400:
 			return protocol.ErrInvalid
 		case 403:
@@ -60,12 +70,11 @@ func (s *protocolService) Discover(ctx context.Context, alias string) (pubs []pr
 			if !p.allows("discover", entry.Alias) {
 				continue
 			}
-			c := entry.Contract
-			push, e := op.pushAvailable(entry.Alias)
+			pub, e := op.protocolPublication(entry)
 			if e != nil {
 				return e
 			}
-			pubs = append(pubs, protocol.Publication{Alias: entry.Alias, ToolName: entry.ToolName, Capability: c.capability(), Version: fmt.Sprintf("%s.%d", c.ID, c.Version), Input: c.Input, Output: c.Output, Streaming: c.Capabilities["streaming"], Cancel: c.Capabilities["cancel"] && p.allows("cancel", entry.Alias), MultiTurn: c.Capabilities["multi_turn"], InputRequired: c.Capabilities["input_required"], Timeout: time.Duration(c.Timeout) * time.Second, Push: push})
+			pubs = append(pubs, pub)
 		}
 		if alias != "" && len(pubs) == 0 {
 			return errNotFound
@@ -75,9 +84,53 @@ func (s *protocolService) Discover(ctx context.Context, alias string) (pubs []pr
 	return
 }
 
+func (op *operation) protocolPublication(entry EffectivePublication) (protocol.Publication, error) {
+	p, c := op.actor, entry.Contract
+	push, err := op.pushAvailable(entry.Alias)
+	if err != nil {
+		return protocol.Publication{}, err
+	}
+	return protocol.Publication{
+		Alias: entry.Alias, ToolName: entry.ToolName, Capability: c.capability(),
+		Version: fmt.Sprintf("%s.%d", c.ID, c.Version), Input: c.Input, Output: c.Output,
+		Streaming: c.Capabilities["streaming"], Cancel: c.Capabilities["cancel"] && p.allows("cancel", entry.Alias),
+		MultiTurn: c.Capabilities["multi_turn"], InputRequired: c.Capabilities["input_required"],
+		Timeout: time.Duration(c.Timeout) * time.Second, Push: push,
+	}, nil
+}
+
+// Resolve authorizes an exact operation without granting catalog access.
+// Send repeats admission in the transaction that writes the task.
+func (s *protocolService) Resolve(ctx context.Context, q protocol.Target) (out protocol.Publication, err error) {
+	err = s.run(ctx, "", func(op *operation) error {
+		alias := q.Alias
+		if q.Tool != "" {
+			if e := op.row("SELECT alias FROM gateway_publications WHERE workspace_id=$1 AND project_id=$2 AND tool_name=$3", op.actor.WorkspaceID, op.actor.ProjectID, q.Tool).Scan(&alias); e != nil {
+				return missing(e)
+			}
+		}
+		var pub invocationPublication
+		var e error
+		switch q.Action {
+		case "invoke", "resume":
+			pub, e = op.invocationTarget(alias, q.Action)
+		case "read", "cancel":
+			pub, e = op.acceptedPublication(alias, q.TaskID, q.Action)
+		default:
+			return errForbidden
+		}
+		if e != nil {
+			return e
+		}
+		out, e = op.protocolPublication(pub.EffectivePublication)
+		return e
+	})
+	return
+}
+
 const protocolTaskFrom = ` FROM gateway_tasks t JOIN gateway_publications p
  ON (p.workspace_id,p.project_id,p.id)=(t.workspace_id,t.project_id,t.publication_id)
- WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.consumer_id=$3 AND t.principal_id=$4 AND p.enabled AND ($5='' OR p.alias=$5)`
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.consumer_id=$3 AND t.principal_id=$4 AND ($5='' OR p.alias=$5)`
 const protocolTaskColumns = `t.id,t.a2a_context_id,p.alias,t.status,t.reason_code,t.created_at,t.updated_at,t.version`
 
 func protocolArgs(p principal, alias string) []any {
@@ -94,7 +147,6 @@ func (op *operation) protocolTask(alias, id, action string) (t protocol.Task, er
 	if !op.actor.allows(action, t.Alias) {
 		return protocol.Task{}, errNotFound
 	}
-	_, err = op.invocationTarget(t.Alias, action)
 	return
 }
 
@@ -204,11 +256,10 @@ func (s *protocolService) List(ctx context.Context, q protocol.Query) (page prot
 		return page, protocol.ErrInvalid
 	}
 	err = s.run(ctx, "", func(op *operation) error {
-		pub, e := op.invocationTarget(q.Alias, "read")
-		if e != nil {
-			return e
+		if !op.actor.allows("read", q.Alias) {
+			return errNotFound
 		}
-		args := append(protocolArgs(op.actor, q.Alias), q.ContextID, q.Status, q.Since.UTC(), pub.Revision)
+		args := append(protocolArgs(op.actor, q.Alias), q.ContextID, q.Status, q.Since.UTC())
 		binding := base64.RawURLEncoding.EncodeToString(jsonHash(args))
 		offset := 0
 		if q.Cursor != "" {
@@ -226,7 +277,7 @@ func (s *protocolService) List(ctx context.Context, q protocol.Query) (page prot
 		}
 		rows, e := op.rows("SELECT "+protocolTaskColumns+",count(*) OVER()"+protocolTaskFrom+`
  AND ($6='' OR t.a2a_context_id=$6) AND ($7='' OR t.status=$7 OR ($7='running' AND t.status='cancelling')) AND t.updated_at >= $8
- ORDER BY t.updated_at DESC,t.id DESC LIMIT $9 OFFSET $10`, append(args[:8], q.Limit, offset)...)
+ ORDER BY t.updated_at DESC,t.id DESC LIMIT $9 OFFSET $10`, append(args, q.Limit, offset)...)
 		if e != nil {
 			return e
 		}

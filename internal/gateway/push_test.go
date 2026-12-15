@@ -57,51 +57,18 @@ func TestPushWire(t *testing.T) {
 }
 
 func TestPostgresPush(t *testing.T) {
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
-		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
-	}))
-	f.project("team", basicPolicy(), basicPolicy(), "work")
-	db := f.releaseDB()
-	c := aliasTestContract()
-	c.Capabilities["multi_turn"], c.Capabilities["input_required"] = true, true
-	settings := aliasFixture(t, f, db, c)
-	path := pw07PublicationPath(Scope{WorkspaceID: "team", ProjectID: "work"})
-	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "publish", settings)))
-	pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
-	key := f.key("team", "work")
-	g := &Gateway{db: db}
+	f, g, a, _ := invocationFixture(t)
+	db := g.db
+	key := invocationKey(t, f, a)
 	ctx := t.Context()
-	err := g.evaluationTx(ctx, func(op *operation) error {
-		p, err := op.resolveConsumer(key.Token)
-		if err != nil {
-			return err
-		}
-		_, err = op.exec(`INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id)
- VALUES('team','work',$1,$2,'ctx')`, p.consumerID, p.principalID)
-		if err != nil {
-			return err
-		}
-		_, err = op.exec(`INSERT INTO gateway_tasks(id,workspace_id,project_id,user_id,consumer_id,principal_id,
- publication_id,publication_revision,a2a_context_id,capability,tools,model_requests,input,background,policy_version,status,created_at,updated_at)
- SELECT 'task','team','work',$2,$1,$2,id,current_revision,'ctx','work','{}',0,'private','',1,'queued',now(),now()
- FROM gateway_publications WHERE alias='direct'`, p.consumerID, p.principalID)
-		return err
-	})
+	consumer := resolvePA12(t, g, key.Token, a.ProjectID, "/", nil)
+	task, err := pa22Service(g, key, a).Send(ctx, protocol.Message{Alias: "direct", MessageID: "push", Input: []byte(`{"text":"hi"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := func(token, action string, cfg protocol.PushConfig, want error) []protocol.PushConfig {
 		t.Helper()
-		var got []protocol.PushConfig
-		err := g.evaluationTx(ctx, func(op *operation) error {
-			var err error
-			op.actor, err = op.resolveConsumer(token)
-			if err != nil {
-				return err
-			}
-			got, err = op.protocolPush("direct", "task", action, cfg)
-			return err
-		})
+		got, err := pa22Service(g, issuedKey{Token: token}, a).Push(ctx, "direct", task.ID, action, cfg)
 		if !errors.Is(err, want) {
 			t.Fatalf("%s: %v, want %v", action, err, want)
 		}
@@ -110,12 +77,12 @@ func TestPostgresPush(t *testing.T) {
 	cfg := protocol.PushConfig{URL: "https://example.org/hook"}
 	call(key.Token, "create", cfg, protocol.ErrDenied)
 	releaseExec(t, db, `INSERT INTO gateway_push_destinations(workspace_id,project_id,consumer_id,publication_id,url,enabled,expires_at)
- SELECT 'team','work',$1,id,$2,true,now()+interval '1 hour' FROM gateway_publications WHERE alias='direct'`, key.Key.ID, cfg.URL)
+ SELECT workspace_id,project_id,$1,id,$2,true,now()+interval '1 hour' FROM gateway_publications WHERE alias='direct' AND workspace_id='team' AND project_id=$3`, consumer.consumerID, cfg.URL, a.ProjectID)
 	first := call(key.Token, "create", cfg, nil)[0]
 	if first.ID == "" || first != call(key.Token, "create", cfg, nil)[0] || first != call(key.Token, "get", first, nil)[0] || len(call(key.Token, "list", protocol.PushConfig{}, nil)) != 1 {
 		t.Fatal("registration mismatch")
 	}
-	call(f.key("team", "work").Token, "get", first, protocol.ErrMissing)
+	call(invocationKey(t, f, a).Token, "get", first, protocol.ErrMissing)
 	call(key.Token, "delete", first, nil)
 	call(key.Token, "get", first, protocol.ErrMissing)
 	active := call(key.Token, "create", cfg, nil)[0]
@@ -144,7 +111,7 @@ func TestPostgresPush(t *testing.T) {
 	}
 	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{read}';
  UPDATE gateway_task_subscriptions SET expires_at=now() WHERE cancelled_at IS NULL;
- UPDATE gateway_tasks SET status='running' WHERE id='task'`)
+ UPDATE gateway_tasks SET status='running' `)
 	call(key.Token, "get", active, protocol.ErrMissing)
 	deliver("dead", "denied")
 	if calls != 1 {

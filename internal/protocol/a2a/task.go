@@ -89,9 +89,9 @@ func (h handler) CancelTask(ctx context.Context, r *a2a.CancelTaskRequest) (*a2a
 	if r.ID == "" {
 		return nil, a2a.ErrInvalidParams
 	}
-	p, err := h.publication(ctx)
+	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: "cancel", TaskID: string(r.ID)})
 	if err != nil {
-		return nil, err
+		return nil, apiError(err)
 	}
 	if !p.Cancel {
 		return nil, a2a.ErrTaskNotCancelable
@@ -176,9 +176,9 @@ func (h handler) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequ
 			yield(nil, a2a.ErrInvalidParams)
 			return
 		}
-		p, err := h.publication(ctx)
+		p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: "read", TaskID: string(r.ID)})
 		if err != nil {
-			yield(nil, err)
+			yield(nil, apiError(err))
 			return
 		}
 		if !p.Streaming {

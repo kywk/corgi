@@ -74,12 +74,14 @@ func (op *operation) authorizePush(s event.Subscription, e event.Event, target *
 	if op.gateway.oauth != nil {
 		issuer = op.gateway.oauth.issuer
 	}
-	var alias string
-	err := op.row(`SELECT a.url,t.a2a_context_id,p.alias
+
+	err := op.row(`SELECT a.url,t.a2a_context_id
  FROM gateway_active_push a
  JOIN gateway_tasks t ON (t.id,t.workspace_id,t.project_id,t.consumer_id,t.principal_id,t.user_id,t.publication_id)
  = (a.task_id,a.workspace_id,a.project_id,a.consumer_id,a.principal_id,a.user_id,a.publication_id)
  JOIN gateway_publications p ON (p.workspace_id,p.project_id,p.id)=(t.workspace_id,t.project_id,t.publication_id)
+ JOIN gateway_workspaces w ON w.id=a.workspace_id AND w.status='active'
+ JOIN gateway_projects j ON (j.workspace_id,j.id)=(a.workspace_id,a.project_id) AND j.status<>'archived'
  JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.id)=(a.workspace_id,a.project_id,a.consumer_id)
  JOIN gateway_principals b ON (b.workspace_id,b.project_id,b.consumer_id,b.id)
  = (a.workspace_id,a.project_id,a.consumer_id,a.principal_id)
@@ -89,11 +91,12 @@ func (op *operation) authorizePush(s event.Subscription, e event.Event, target *
  AND (CASE WHEN a.push_key_id IS NULL THEN EXISTS (
  SELECT FROM gateway_oauth_clients o WHERE o.consumer_id=c.id AND o.enabled AND o.issuer=$8
  AND (b.kind='service' OR b.issuer=o.issuer))
- ELSE b.kind='service' END)
+ ELSE b.kind='service' AND EXISTS (SELECT FROM gateway_keys k WHERE
+ (k.workspace_id,k.lineage_id,k.id)=(c.workspace_id,c.lineage_id,a.push_key_id)) END)
  AND ($9<>'artifact' OR (t.payload_purged_at IS NULL AND EXISTS (
  SELECT FROM gateway_artifacts f WHERE f.task_id=t.id AND f.purged_at IS NULL
  AND (f.expires_at IS NULL OR f.expires_at>clock_timestamp()))))`,
-		s.ID, s.TaskID, s.WorkspaceID, s.ProjectID, s.ConsumerID, s.PrincipalID, s.DestinationID, issuer, e.Kind).Scan(&target.url, &target.contextID, &alias)
+		s.ID, s.TaskID, s.WorkspaceID, s.ProjectID, s.ConsumerID, s.PrincipalID, s.DestinationID, issuer, e.Kind).Scan(&target.url, &target.contextID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return event.ErrNotFound
 	}
@@ -101,13 +104,6 @@ func (op *operation) authorizePush(s event.Subscription, e event.Event, target *
 		return err
 	}
 	if !validPushURL(target.url) {
-		return event.ErrNotFound
-	}
-	entries, err := op.effectivePublications(Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}, alias)
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
 		return event.ErrNotFound
 	}
 	return nil

@@ -219,3 +219,16 @@ func TestAT16Tasks(t *testing.T) {
 		t.Fatal("revoked task accessible")
 	}
 }
+
+func (s *service) Resolve(ctx context.Context, q protocol.Target) (protocol.Publication, error) {
+	pubs, err := s.Discover(ctx, q.Alias)
+	if err != nil {
+		return protocol.Publication{}, err
+	}
+	for _, p := range pubs {
+		if q.Alias != "" && p.Alias == q.Alias || q.Tool != "" && p.ToolName == q.Tool {
+			return p, nil
+		}
+	}
+	return protocol.Publication{}, protocol.ErrMissing
+}

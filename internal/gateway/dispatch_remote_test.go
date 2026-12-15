@@ -66,12 +66,12 @@ func remoteFixture(t *testing.T) (*Gateway, func(string), func(time.Duration)) {
 	releaseExec(t, db, `
  INSERT INTO gateway_workspaces(id,name) VALUES ('w','Workspace');
  INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
- VALUES ('w','p','Project','','{"max_concurrency":1,"capabilities":["work"]}',1,'{}');
- INSERT INTO gateway_policy_versions VALUES ('w','p',1,'{}','{}');
- INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets) VALUES ('c','w','p',true,'{invoke,resume}','{work}');
- INSERT INTO gateway_oauth_clients VALUES ('issuer','client','w','p','c',true);
- INSERT INTO gateway_principals VALUES ('w','p','c','u','service','service','c');
- INSERT INTO gateway_contexts VALUES ('w','p','c','u','ctx');
+ VALUES ('w','`+projectA+`','Project','','{"max_concurrency":1,"capabilities":["work"]}',1,'{}');
+ INSERT INTO gateway_policy_versions VALUES ('w','`+projectA+`',1,'{}','{}');
+ INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets) VALUES ('c','w','`+projectA+`',true,'{invoke,resume}','{work}');
+ INSERT INTO gateway_oauth_clients VALUES ('issuer','client','w','`+projectA+`','c',true);
+ INSERT INTO gateway_principals VALUES ('w','`+projectA+`','c','u','service','service','c');
+ INSERT INTO gateway_contexts VALUES ('w','`+projectA+`','c','u','ctx');
  INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
  SELECT id,id,true,'work','free',0,'','remote' FROM unnest(ARRAY['r1','r2']) id;
  INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id,health)
@@ -82,21 +82,21 @@ func remoteFixture(t *testing.T) (*Gateway, func(string), func(time.Duration)) {
  UPDATE gateway_remote_agents SET approved_revision=1;
  INSERT INTO gateway_agent_grants SELECT 'w',agent_id,true,1,'approved' FROM gateway_remote_agents;
  INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,kind,allow_project_customization,remote_revision)
- SELECT 'w','p',agent_id,'remote',false,1 FROM gateway_remote_agents;
- INSERT INTO gateway_contracts VALUES ('w','p','work');
- INSERT INTO gateway_contract_versions VALUES ('w','p','work',1,'{"type":"object"}','{"type":"object"}','{"capability":"work"}','{"cancel":true,"input_required":true,"streaming":false,"multi_turn":true}','none','required',60,'{"mode":"metadata_only"}');
- INSERT INTO gateway_publications VALUES ('w','p','pub','work','work',false,NULL);
+ SELECT 'w','`+projectA+`',agent_id,'remote',false,1 FROM gateway_remote_agents;
+ INSERT INTO gateway_contracts VALUES ('w','`+projectA+`','work');
+ INSERT INTO gateway_contract_versions VALUES ('w','`+projectA+`','work',1,'{"type":"object"}','{"type":"object"}','{"capability":"work"}','{"cancel":true,"input_required":true,"streaming":false,"multi_turn":true}','none','required',60,'{"mode":"metadata_only"}');
+ INSERT INTO gateway_publications VALUES ('w','`+projectA+`','pub','work','work',false,NULL);
  INSERT INTO gateway_publication_revisions(workspace_id,project_id,publication_id,revision,contract_id,contract_version,group_id,strategy,member_count,policy)
- VALUES ('w','p','pub',1,'work',1,'group','ordered',2,'{"allow_failover":true}');
- INSERT INTO gateway_publication_members VALUES ('w','p','pub',1,'r1',1,'remote',1,NULL,1),('w','p','pub',1,'r2',2,'remote',1,NULL,1);
+ VALUES ('w','`+projectA+`','pub',1,'work',1,'group','ordered',2,'{"allow_failover":true}');
+ INSERT INTO gateway_publication_members VALUES ('w','`+projectA+`','pub',1,'r1',1,'remote',1,NULL,1),('w','`+projectA+`','pub',1,'r2',2,'remote',1,NULL,1);
  UPDATE gateway_publications SET enabled=true,current_revision=1;
 `)
 	enqueue := func(id string) {
 		t.Helper()
 		releaseExec(t, db, ` INSERT INTO gateway_tasks(workspace_id,project_id,user_id,capability,tools,model_requests,input,background,policy_version,status,created_at,updated_at,
  id,consumer_id,principal_id,publication_id,publication_revision,a2a_context_id,agent_id,agent_snapshot)
- VALUES ('w','p','u','work','{}',0,'original','',1,'queued',now(),now(),$1,'c','u','pub',1,'ctx','r1','{"agent_id":"r1"}')`, id)
-		releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','p','c','u','pub',$1,$1,1,'send','hash')`, id)
+ VALUES ('w','`+projectA+`','u','work','{}',0,'original','',1,'queued',now(),now(),$1,'c','u','pub',1,'ctx','r1','{"agent_id":"r1"}')`, id)
+		releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','`+projectA+`','c','u','pub',$1,$1,1,'send','hash')`, id)
 	}
 	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 	g := &Gateway{db: db, clock: func() time.Time { return now }, remoteConfig: RemoteConfig{}}
@@ -158,7 +158,7 @@ func TestRemoteDispatchPostgres(t *testing.T) {
 	step("send", "queued", false)
 	step("send", "running", true)
 	step("reconcile", "waiting_input", false)
-	releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','p','c','u','pub','next','task',2,'input','hash2');
+	releaseExec(t, db, `INSERT INTO gateway_messages VALUES ('w','`+projectA+`','c','u','pub','next','task',2,'input','hash2');
  UPDATE gateway_tasks SET status='queued',resume_input='more' WHERE id='task'`)
 	step("input", "running", false)
 	releaseExec(t, db, "UPDATE gateway_tasks SET cancel_requested_at=now() WHERE id='task'")
@@ -179,6 +179,7 @@ func TestRemoteDispatchPostgres(t *testing.T) {
 	// Change grants and capacity from a separate connection during transport.
 	// Neither case may select the otherwise eligible second member.
 	for _, tc := range []struct{ name, change, restore string }{
+		{"disabled", `INSERT INTO gateway_target_availability SELECT workspace_id,id,'agent','r2',false FROM gateway_projects`, "UPDATE gateway_target_availability SET enabled=true"},
 		{"revoked", "UPDATE gateway_agent_grants SET enabled=false WHERE agent_id='r2'", "UPDATE gateway_agent_grants SET enabled=true WHERE agent_id='r2'"},
 		{"exhausted", `UPDATE gateway_projects SET policy=policy||'{"max_concurrency":0}'`, `UPDATE gateway_projects SET policy=policy||'{"max_concurrency":1}'`},
 	} {
@@ -214,7 +215,7 @@ func TestRemoteCostAT20Postgres(t *testing.T) {
 	releaseExec(t, db, `UPDATE gateway_projects SET policy=policy||'{"max_concurrency":2}';
  UPDATE gateway_company_agents SET pricing_kind='fixed',price_amount_minor=3,price_currency='USD';
  INSERT INTO gateway_cost_budgets(workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
- VALUES ('w','p','USD','month','hard',3000000,3000000)`)
+ VALUES ('w','`+projectA+`','USD','month','hard',3000000,3000000)`)
 	for url, target := range g.remoteConfig {
 		target.Pricing = AgentPricing{Kind: "fixed", AmountMinor: 3, Currency: "USD"}
 		g.remoteConfig[url] = target
@@ -310,7 +311,7 @@ func TestRemoteCostAT20Postgres(t *testing.T) {
 			op.request = httptest.NewRequest("POST", "/", strings.NewReader(body))
 			op.request.Header.Set("Content-Type", "application/json")
 			op.request.SetPathValue("workspace_id", "w")
-			op.request.SetPathValue("project_id", "p")
+			op.request.SetPathValue("project_id", projectA)
 			_, err := reconcileRemoteUsage(op)
 			return err
 		})
