@@ -82,14 +82,21 @@ func (input keyMetadataInput) metadata() (keyMetadata, error) {
 var errKeyApproval = &apiError{403, "approval_required", "Approval is required"}
 
 type keyWrite struct {
-	Revision *int64          `json:"revision"`
-	Name     *string         `json:"name"`
-	Grants   json.RawMessage `json:"grants"`
+	AccessClient clientReference `json:"accessClient"`
+	Revision     *int64          `json:"revision"`
+	Name         *string         `json:"name"`
+	Grants       json.RawMessage `json:"grants"`
 	keyMetadataInput
 	keyTrafficLimitInput
 }
 
 func (b keyWrite) apply(k *ProjectKey) error {
+	if b.AccessClient != "" {
+		if k.AccessClient != "" && k.AccessClient != string(b.AccessClient) {
+			return errConflict
+		}
+		k.AccessClient = string(b.AccessClient)
+	}
 	m, err := b.metadata()
 	if err != nil {
 		return err

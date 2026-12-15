@@ -36,17 +36,44 @@ func configureConsumerOAuth(cfg *OAuthConfig) (*consumerOAuth, error) {
 
 var consumerAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-func consumerAction(action string) bool {
+func registrationAction(action string) bool {
 	switch action {
-	case "discover", "invoke", "read", "resume", "cancel":
+	case "requestAgent", "registerSkill", "registerHarness":
 		return true
 	}
 	return false
 }
 
+func consumerAction(action string) bool {
+	switch action {
+	case "discover", "invoke", "read", "resume", "cancel":
+		return true
+	}
+	return registrationAction(action)
+}
+
+// Both credential types, discovery and background delivery use the same
+// Workspace and Project binding. Empty target sets never mean wildcard.
+const activeClientJoin = `
+ JOIN gateway_access_clients ac ON (ac.workspace_id,ac.id)=(c.workspace_id,c.access_client_id) AND ac.enabled
+ JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.access_client_id,cp.project_id)=
+ (c.workspace_id,c.access_client_id,c.project_id) AND cp.enabled `
+
+const effectiveTargets = `CASE WHEN '*'=ANY(cp.targets) THEN c.targets WHEN '*'=ANY(c.targets) THEN cp.targets
+ ELSE ARRAY(SELECT target FROM unnest(c.targets) target WHERE target=ANY(cp.targets)) END`
+
+const effectiveActions = `ARRAY(SELECT action FROM unnest(c.actions) action WHERE action=ANY(cp.actions)
+ AND (action IN ('requestAgent','registerSkill','registerHarness') OR
+ (cardinality(c.targets)>0 AND cardinality(cp.targets)>0 AND
+ ('*'=ANY(c.targets) OR '*'=ANY(cp.targets) OR c.targets && cp.targets))))`
+
+func (p principal) hasConsumerAction(action string) bool {
+	return consumerAction(action) && slices.Contains(p.consumerActions, action)
+}
+
 // The caller must resolve the publication inside this principal's Project.
 func (p principal) allows(action, alias string) bool {
-	return consumerAction(action) && slices.Contains(p.consumerActions, action) &&
+	return !registrationAction(action) && p.hasConsumerAction(action) &&
 		consumerAlias.MatchString(alias) && (slices.Contains(p.consumerTargets, "*") || slices.Contains(p.consumerTargets, alias))
 }
 
@@ -62,18 +89,19 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 	path := op.request.URL.Path
 	if validProjectKeyV2(token) {
 		var suspended bool
-		err := op.row(`SELECT k.id,k.lineage_id,k.workspace_id,l.suspended_at IS NOT NULL,
+		err := op.row(`SELECT k.id,k.lineage_id,k.workspace_id,l.access_client_id,l.suspended_at IS NOT NULL,
  CASE WHEN l.rate_limit_rps>0 THEN LEAST(l.rate_limit_rps,
  (SELECT min(NULLIF(p.rps_limit,0)) FROM gateway_consumers c
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  WHERE c.workspace_id=l.workspace_id AND c.lineage_id=l.lineage_id AND c.enabled)) ELSE 0 END
  FROM gateway_keys k JOIN gateway_key_lineages l USING(workspace_id,lineage_id)
  JOIN gateway_workspaces w ON w.id=k.workspace_id
+ JOIN gateway_access_clients client ON (client.workspace_id,client.id)=(l.workspace_id,l.access_client_id) AND client.enabled
  WHERE k.token_hash=$1 AND (l.environment='prod')=$3 AND w.status='active'
  AND l.revoked_at IS NULL AND k.revoked_at IS NULL AND k.expires_at>$2
  AND (k.revoke_after IS NULL OR k.revoke_after>$2)
- FOR SHARE OF w,l FOR UPDATE OF k`, tokenHash(token), op.now, strings.HasPrefix(token, projectLivePrefix)).
-			Scan(&p.keyID, &p.keyLineageID, &p.WorkspaceID, &suspended, &p.keyRateLimitRPS)
+ FOR SHARE OF w,l,client FOR UPDATE OF k`, tokenHash(token), op.now, strings.HasPrefix(token, projectLivePrefix)).
+			Scan(&p.keyID, &p.keyLineageID, &p.WorkspaceID, &p.accessClientID, &suspended, &p.keyRateLimitRPS)
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
@@ -91,8 +119,8 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 		if project == "" {
 			return p, nil
 		}
-		err = op.row(`SELECT c.id,c.project_id,c.actions,c.targets
- FROM gateway_consumers c JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+		err = op.row(`SELECT c.id,c.project_id,`+effectiveActions+`,`+effectiveTargets+`
+ FROM gateway_consumers c `+activeClientJoin+` JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND (p.id=$3 OR p.slug=$3)
  AND c.enabled AND p.status<>'archived' FOR SHARE`, p.WorkspaceID, p.keyLineageID, project).Scan(&p.consumerID, &p.ProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err == sql.ErrNoRows {
@@ -118,21 +146,21 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 			return principal{}, errUnauthenticated
 		}
 		claims = verified
-		err = op.row(`SELECT c.id,c.workspace_id,c.project_id,c.actions,c.targets
+		err = op.row(`SELECT c.id,c.workspace_id,c.project_id,c.access_client_id,`+effectiveActions+`,`+effectiveTargets+`
     FROM gateway_oauth_clients o JOIN gateway_consumers c ON
-    (o.workspace_id,o.project_id,o.consumer_id)=(c.workspace_id,c.project_id,c.id)
+    (o.workspace_id,o.project_id,o.consumer_id)=(c.workspace_id,c.project_id,c.id) `+activeClientJoin+`
     JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id
  WHERE o.issuer=$1 AND o.client_id=$2 AND o.enabled AND c.enabled AND c.lineage_id IS NULL
  AND (p.id=$3 OR p.slug=$3) AND p.status<>'archived' AND w.status='active' FOR SHARE`,
-			claims.Issuer, claims.ClientID, project).Scan(&p.consumerID, &p.WorkspaceID, &p.ProjectID,
+			claims.Issuer, claims.ClientID, project).Scan(&p.consumerID, &p.WorkspaceID, &p.ProjectID, &p.accessClientID,
 			pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
 		p.consumerActions = slices.DeleteFunc(p.consumerActions, func(a string) bool { return !slices.Contains(claims.Scopes, a) })
 	}
-	if len(p.consumerActions) == 0 || len(p.consumerTargets) == 0 {
+	if len(p.consumerActions) == 0 {
 		return principal{}, errForbidden
 	}
 	p.principalKind = "service"

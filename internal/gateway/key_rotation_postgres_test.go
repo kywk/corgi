@@ -13,7 +13,8 @@ func TestPA12Rotation(t *testing.T) {
 	v := keyCall(t, g, "alice", "POST", path+"/rotate", `{"revision":1,"overlapDays":1}`, 201)
 	next := v["token"].(string)
 	second := resolvePA12(t, g, next, "alpha", "/", nil)
-	if first.keyID == second.keyID || first.keyLineageID != second.keyLineageID || first.principalID != second.principalID {
+	if first.accessClientID == "" || first.accessClientID != second.accessClientID || v["key"].(map[string]any)["accessClient"] != first.accessClientID ||
+		first.keyID == second.keyID || first.keyLineageID != second.keyLineageID || first.principalID != second.principalID {
 		t.Fatal("rotation changed scope")
 	}
 	resolvePA12(t, g, old, "alpha", "/", nil)

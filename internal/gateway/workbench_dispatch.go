@@ -56,11 +56,11 @@ func (op *operation) consumerKeyProject(identity WorkbenchConsumerIdentity) (Pro
  FROM gateway_keys k JOIN gateway_key_lineages l USING(workspace_id,lineage_id)
  JOIN gateway_workspaces w ON w.id=k.workspace_id AND w.status='active'
  JOIN gateway_consumers c ON (c.workspace_id,c.lineage_id)=(k.workspace_id,k.lineage_id)
- JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
+ `+activeClientJoin+` JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  WHERE k.id=$1 AND k.workspace_id=$2 AND c.project_id=$3 AND p.status='active'
  AND k.revoked_at IS NULL AND l.revoked_at IS NULL AND k.expires_at>$4
  AND (k.revoke_after IS NULL OR k.revoke_after>$4) AND c.enabled
- AND 'discover'=ANY(c.actions) AND '*'=ANY(c.targets) FOR SHARE`,
+ AND 'discover'=ANY(cp.actions) AND '*'=ANY(cp.targets) AND 'discover'=ANY(c.actions) AND '*'=ANY(c.targets) FOR SHARE`,
 		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).
 		Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
 	if err != nil {

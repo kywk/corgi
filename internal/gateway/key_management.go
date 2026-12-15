@@ -8,15 +8,16 @@ import (
 )
 
 type ProjectKey struct {
-	ID          string     `json:"id"`
-	LineageID   string     `json:"lineageId"`
-	WorkspaceID string     `json:"workspaceId"`
-	ProjectID   string     `json:"-"`
-	Name        string     `json:"name"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	ExpiresAt   *time.Time `json:"expiresAt"`
-	RevokedAt   *time.Time `json:"revokedAt"`
-	LastUsedAt  *time.Time `json:"lastUsedAt"`
+	AccessClient string     `json:"accessClient"`
+	ID           string     `json:"id"`
+	LineageID    string     `json:"lineageId"`
+	WorkspaceID  string     `json:"workspaceId"`
+	ProjectID    string     `json:"-"`
+	Name         string     `json:"name"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	ExpiresAt    *time.Time `json:"expiresAt"`
+	RevokedAt    *time.Time `json:"revokedAt"`
+	LastUsedAt   *time.Time `json:"lastUsedAt"`
 
 	SupersedesKeyID *string    `json:"supersedesKeyId"`
 	RevokeAfter     *time.Time `json:"revokeAfter"`
@@ -91,7 +92,7 @@ func (op *operation) bumpKeyRevision(w string) error {
 }
 
 // A lineage has one head, even while earlier credentials remain valid.
-const keySelect = `SELECT k.id,l.lineage_id,l.workspace_id,l.name,k.created_at,k.expires_at,l.revoked_at,
+const keySelect = `SELECT k.id,l.lineage_id,l.access_client_id,l.workspace_id,l.name,k.created_at,k.expires_at,l.revoked_at,
  (SELECT max(u.last_used_at) FROM gateway_keys u WHERE (u.workspace_id,u.lineage_id)=(l.workspace_id,l.lineage_id)),
  k.supersedes_key_id,k.revoke_after,l.environment,l.owner_actor_id,l.owning_team,l.description,
  l.suspended_at,l.suspended_reason,l.rate_limit_rps,l.max_concurrency,l.handover_state,k.token_mask,w.availability_revision,
@@ -104,7 +105,7 @@ const keySelect = `SELECT k.id,l.lineage_id,l.workspace_id,l.name,k.created_at,k
 func (op *operation) scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
 	var grants []byte
-	err := row.Scan(&k.ID, &k.LineageID, &k.WorkspaceID, &k.Name, &k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
+	err := row.Scan(&k.ID, &k.LineageID, &k.AccessClient, &k.WorkspaceID, &k.Name, &k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
 		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason, &k.RateLimitRPS, &k.MaxConcurrency, &k.HandoverState, &k.TokenMask, &k.Revision, &grants)
 	if err != nil {
 		return k, missing(err)
@@ -219,18 +220,26 @@ func (op *operation) saveKey(k ProjectKey, expiry *time.Time) (reply, error) {
 		if err := op.validateGrants(&k, true); err != nil {
 			return reply{}, err
 		}
+		if k.AccessClient == "" {
+			k.AccessClient, err = op.createCredentialClient(k.WorkspaceID, k.Name, k.Grants)
+			if err != nil {
+				return reply{}, err
+			}
+		}
 		k.LineageID, err = randomID("lineage-")
 		if err != nil {
 			return reply{}, err
 		}
-		_, err = op.exec(`INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,created_at,environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, k.WorkspaceID, k.LineageID, k.Name, op.now, k.Environment, k.OwnerActorID, k.OwningTeam, k.Description, k.RateLimitRPS, k.MaxConcurrency)
+		_, err = op.exec(`INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,created_at,environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency,access_client_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, k.WorkspaceID, k.LineageID, k.Name, op.now, k.Environment, k.OwnerActorID, k.OwningTeam, k.Description, k.RateLimitRPS, k.MaxConcurrency, k.AccessClient)
 		if err != nil {
 			return reply{}, err
 		}
 		if err := op.replaceGrants(k); err != nil {
 			return reply{}, err
 		}
+	} else if err := op.checkCredentialClient(workbenchKeyIssue, k.WorkspaceID, k.AccessClient, k.Grants); err != nil {
+		return reply{}, err
 	}
 	token, err := workspaceToken(k.Environment)
 	if err != nil {

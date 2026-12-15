@@ -219,7 +219,13 @@ func TestAT25Invocation(t *testing.T) {
 	f, g, a, b := invocationFixture(t)
 	ctx := t.Context()
 	key := invocationKey(t, f, a, b)
-	other := invocationKey(t, f, a, b)
+	other := unpack[issuedKey](t, f.releaseWant(201, "POST", invocationKeys, policyTestAuthor, map[string]any{
+		"revision": invocationRevision(t, f), "name": "peer", "environment": "non_prod", "owner": "alice", "owningTeam": "team",
+		"accessClient": key.Key.AccessClient, "grants": []keyGrant{invocationGrant(a), invocationGrant(b)},
+	}))
+	if other.Key.AccessClient != key.Key.AccessClient || key.Key.AccessClient == "" {
+		t.Fatal("expected shared Client")
+	}
 	sa, sb := pa22Service(g, key, a), pa22Service(g, key, b)
 	msg := protocol.Message{Alias: "direct", MessageID: "one", Input: []byte(`{"text":"hello"}`)}
 	task, err := sa.Send(ctx, msg)

@@ -25,7 +25,14 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
  WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(c.actions)
  AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets))))
- AND (t.consumer_id IS NULL OR (b.enabled AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
+ AND (t.consumer_id IS NULL OR (EXISTS (
+ SELECT FROM gateway_access_client_projects cp JOIN gateway_access_clients ac
+ ON (ac.workspace_id,ac.id)=(cp.workspace_id,cp.access_client_id)
+ WHERE (cp.workspace_id,cp.access_client_id,cp.project_id)=(c.workspace_id,c.access_client_id,c.project_id)
+ AND ac.enabled AND cp.enabled
+ AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(cp.actions)
+ AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets)))
+ AND b.enabled AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
  AND t.principal_id=t.user_id AND t.publication_revision=$4 AND b.id=$5 AND p.policy->'capabilities' ? t.capability))
  )`, t.ID, t.WorkspaceID, t.ProjectID, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&active)
 	if err != nil {

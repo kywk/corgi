@@ -26,7 +26,7 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
  JOIN gateway_projects p ON p.workspace_id=w.id AND p.id=t.project_id
  JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id) AND b.enabled
  JOIN gateway_consumers c ON c.workspace_id=w.id AND c.project_id=p.id AND c.id=t.consumer_id
- JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
+ `+activeClientJoin+` JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
  JOIN gateway_company_agents a ON a.id=g.agent_id AND a.enabled AND a.deleted_at IS NULL AND a.capability=t.capability
  JOIN gateway_remote_agents r ON r.agent_id=a.id AND r.approved_revision=$3 AND NOT r.incompatible AND r.health='healthy'
  JOIN gateway_project_agents x ON x.workspace_id=w.id AND x.project_id=p.id AND x.agent_id=a.id AND x.remote_revision=$3
@@ -38,11 +38,12 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
  AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
  SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
  AND h.revision>m.assignment_revision AND h.settings IS NULL)
+ AND $4=ANY(cp.actions) AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets))
  AND ((k.id IS NOT NULL AND l.lineage_id=c.lineage_id) OR
  (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND $4=ANY(c.actions)
  AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND EXISTS
  (SELECT FROM gateway_oauth_clients o WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)))
- FOR SHARE OF w,p,b,c,g,a,r,x`, j.task, j.AgentID, j.Revision, action).
+ FOR SHARE OF w,p,b,c,ac,cp,g,a,r,x`, j.task, j.AgentID, j.Revision, action).
 		Scan(&w, &p, &key.lineageID, &key.limit, &stored.Kind, &stored.AmountMinor, &stored.Currency)
 	if err == sql.ErrNoRows {
 		return "remote_denied", nil
