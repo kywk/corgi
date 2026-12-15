@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 const workflowFixtureSecret = "synthetic-document-body"
@@ -21,6 +23,7 @@ const workflowFixtureSecret = "synthetic-document-body"
 func ea7AdminConfig() AdminConfig {
 	scope := Scope{WorkspaceID: "alpha"}
 	approval := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: scope}
+	release := releaseTestAdmin(map[string][]RoleAssignment{policyTestAuthor: superadmin, policyTestReviewer: superadmin})
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-EA7-Actor")
 		switch actor {
@@ -37,12 +40,12 @@ func ea7AdminConfig() AdminConfig {
 		case "auditor":
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchAudit, Scope: scope}}}, nil
 		default:
-			return testAdminIdentity(r)
+			return release.Identity(r)
 		}
 	}}
 }
 
-func startEA7(f fixture) (string, func()) {
+func startEA7(f *fixture) func() {
 	f.t.Helper()
 	admin := ea7AdminConfig()
 	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
@@ -58,7 +61,37 @@ func startEA7(f fixture) (string, func()) {
 		}
 	})
 	f.t.Cleanup(close)
-	return server.URL, close
+	f.base, f.app = server.URL, app
+	return close
+}
+
+func approveWorkflowAgents(f fixture, scope Scope, key issuedKey, agents ...CompanyAgentSnapshot) {
+	f.t.Helper()
+	for _, agent := range agents {
+		approvedBinding(f.t, f.app, testdb.BindingTarget{
+			WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID,
+			LineageID: key.Key.LineageID, Alias: agent.AgentID, RequiredTools: agent.Tools,
+		})
+	}
+}
+
+func ea7Agents() []CompanyAgentSnapshot {
+	parent := consumerFixtureSnapshot("workflow-parent", "work", 3)
+	draft := consumerFixtureSnapshot("handoff-draft", "work", 1)
+	parent.Tools, draft.Tools = []string{"records.read"}, []string{"records.read"}
+	return []CompanyAgentSnapshot{parent, consumerFixtureSnapshot("document-summary", "work", 1), draft}
+}
+
+func publishEA7(f fixture, scope Scope, agents []CompanyAgentSnapshot) string {
+	f.t.Helper()
+	ids := make([]string, len(agents))
+	for i, a := range agents {
+		ids[i] = a.AgentID
+	}
+	publishResourceTestAgents(f.t, f, scope, 0, ids...)
+	key := f.key(scope.WorkspaceID, scope.ProjectID)
+	approveWorkflowAgents(f, scope, key, agents...)
+	return key.Token
 }
 
 func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
@@ -66,12 +99,11 @@ func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 	return setupEA7(t, "")
 }
 
-func setupEA7(t *testing.T, endpoint string) (fixture, func(), string, string) {
+func setupEA7(t *testing.T, endpoint string, extra ...CompanyAgentSnapshot) (fixture, func(), string, string) {
 	t.Helper()
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, "workflow-fixture-node")
 	f.config.LeaseTTL = time.Minute
-	base, close := startEA7(f)
-	f.base = base
+	close := startEA7(&f)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 12
 	f.project("alpha", policy, policy, fixtureQA, fixtureOps)
@@ -85,16 +117,14 @@ func setupEA7(t *testing.T, endpoint string) (fixture, func(), string, string) {
 	for _, workspace := range []string{"alpha", "beta"} {
 		seedConsumerModel(t, db, workspace, ref)
 	}
-	parent := consumerFixtureSnapshot("workflow-parent", "work", 3)
-	draft := consumerFixtureSnapshot("handoff-draft", "work", 1)
-	parent.Tools, draft.Tools = []string{"records.read"}, []string{"records.read"}
-	for _, snapshot := range []CompanyAgentSnapshot{parent, consumerFixtureSnapshot("document-summary", "work", 1), draft} {
+	agents := append(ea7Agents(), extra...)
+	for _, snapshot := range agents {
 		f.addConsumerAgent(snapshot)
 		for _, scope := range []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}, {WorkspaceID: "alpha", ProjectID: fixtureOps}, {WorkspaceID: "beta", ProjectID: fixtureQA}} {
 			seedConsumerAgent(t, db, scope, snapshot.AgentID)
 		}
 	}
-	consumer := f.key("alpha", fixtureQA).Token
+	consumer := publishEA7(f, Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, agents)
 	node := f.node("workflow-fixture-node", "managed", "alpha")
 	return f, close, consumer, node
 }
@@ -144,22 +174,25 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 }
 
 func TestPostgresConsumerLineageWorkflow(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t).withReleaseAdmin(ea7AdminConfig())
 	scope := Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 12
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, fixtureOps)
 	db := f.releaseDB()
 	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
-	for _, snapshot := range []CompanyAgentSnapshot{
+	agents := []CompanyAgentSnapshot{
 		consumerFixtureSnapshot("workflow-parent", "work", 3),
 		consumerFixtureSnapshot("document-summary", "work", 1),
 		consumerFixtureSnapshot("handoff-draft", "work", 1),
-	} {
+	}
+	for _, snapshot := range agents {
 		f.addConsumerAgent(snapshot)
 		seedConsumerAgent(t, db, scope, snapshot.AgentID)
 	}
 	owner := seedConsumerKey(t, db, scope, "")
+	publishResourceTestAgents(t, f, scope, 0, "workflow-parent", "document-summary", "handoff-draft")
+	approveWorkflowAgents(f, scope, owner, agents...)
 	original := owner.Token
 	const path = "/projects/" + fixtureQA + "/workflow-runs"
 	body := ea7StartBody("lineage-workflow")
@@ -171,6 +204,7 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	run := unpack[workflowRun](t, f.want(201, "POST", path, original, "", body))
 	runPath := path + "/" + run.ID
 	other := seedConsumerKey(t, db, scope, "")
+	approveWorkflowAgents(f, scope, other, agents...)
 	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: scope.WorkspaceID, ProjectID: fixtureOps}, "")
 	f.want(404, "GET", runPath, other.Token, "", nil)
 	f.want(404, "GET", "/projects/"+fixtureOps+"/workflow-runs/"+run.ID, otherProject.Token, "", nil)
@@ -182,7 +216,11 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	replacement := seedConsumerKey(t, db, scope, owner.Key.LineageID)
 	f.want(200, "GET", runPath, replacement.Token, "", nil)
 	releaseExec(t, db, "UPDATE gateway_consumers SET actions='{invoke}' WHERE lineage_id=$1 AND workspace_id=$2 AND project_id=$3", owner.Key.LineageID, scope.WorkspaceID, scope.ProjectID)
-	f.want(403, "GET", runPath, replacement.Token, "", nil)
+	t.Run("without_read", func(t *testing.T) {
+		scoped := f
+		scoped.t = t
+		scoped.want(403, "GET", runPath, replacement.Token, "", nil)
+	})
 	releaseExec(t, db, "UPDATE gateway_consumers SET actions='{invoke,read}' WHERE lineage_id=$1 AND workspace_id=$2 AND project_id=$3", owner.Key.LineageID, scope.WorkspaceID, scope.ProjectID)
 	if replay := unpack[workflowRun](t, f.want(200, "POST", path, replacement.Token, "", body)); replay.ID != run.ID {
 		t.Fatalf("rotated Key returned workflow %s, want %s", replay.ID, run.ID)
@@ -191,15 +229,18 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	if step.Steps[0].TaskID == "" {
 		t.Fatal("missing summary task")
 	}
-	f.want(403, "POST", runPath+"/cancel", replacement.Token, "", struct{}{})
+	t.Run("without_cancel", func(t *testing.T) {
+		scoped := f
+		scoped.t = t
+		scoped.want(403, "POST", runPath+"/cancel", replacement.Token, "", struct{}{})
+	})
 	f.want(404, "POST", runPath+"/cancel", other.Token, "", struct{}{})
 }
 
 func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	f, shutdown, consumer, node := ea7Fixtures(t)
 	secondInstance := f
-	var shutdownSecond func()
-	secondInstance.base, shutdownSecond = startEA7(f)
+	shutdownSecond := startEA7(&secondInstance)
 	body := ea7StartBody("handoff-start")
 	run := unpack[workflowRun](t, f.want(201, "POST", "/projects/"+fixtureQA+"/workflow-runs", consumer, "", body))
 	replay := unpack[workflowRun](t, secondInstance.want(200, "POST", "/projects/"+fixtureQA+"/workflow-runs", consumer, "", body))
@@ -270,7 +311,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 
 	shutdown()
 	shutdownSecond()
-	f.base, shutdown = startEA7(f)
+	shutdown = startEA7(&f)
 	run = ea7Read(f, consumer, path)
 	if run.Status != "waiting_approval" || run.Approval.Version != 2 || run.Steps[0].TaskID != taskID {
 		t.Fatalf("workflow state did not survive restart: %+v", run)
@@ -326,7 +367,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	f.want(200, "POST", path+"/reports", consumer, "", report)
 	f.want(200, "POST", path+"/reports", consumer, "", report)
 	shutdown()
-	f.base, _ = startEA7(f)
+	startEA7(&f)
 	run = ea7Read(f, consumer, path)
 	if run.Reconciliation != "unknown" {
 		t.Fatalf("host's unresolved report was lost on restart: %+v", run)
@@ -352,7 +393,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	}
 	ea7Admin(f, 403, "GET", admin, "auditor", nil)
 	ea7Admin(f, 404, "GET", admin+"?project_id="+fixtureQA+"&workspace_id=beta", "operator", nil)
-	otherConsumer := f.key("beta", fixtureQA).Token
+	otherConsumer := publishEA7(f, Scope{WorkspaceID: "beta", ProjectID: fixtureQA}, ea7Agents())
 	f.want(201, "POST", "/projects/"+fixtureQA+"/workflow-runs", otherConsumer, "", ea7StartBody("other-run"))
 	page := unpack[map[string][]workflowRun](t, ea7Admin(f, 200, "GET", "/admin/workflow-runs", "operator", nil))
 	if len(page["runs"]) != 1 || page["runs"][0].ID != run.ID {
@@ -367,11 +408,9 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 }
 
 func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
-	f, _, consumer, node := ea7Fixtures(t)
 	outOfBounds := consumerFixtureSnapshot("other-harness", "work", 1)
 	outOfBounds.Harness = "Independent instructions"
-	f.addConsumerAgent(outOfBounds)
-	seedConsumerAgent(t, f.releaseDB(), Scope{WorkspaceID: "alpha", ProjectID: fixtureQA}, outOfBounds.AgentID)
+	f, _, consumer, node := setupEA7(t, "", outOfBounds)
 	noExpansion := ea7StartBody("widened")
 	noExpansion.DraftAgentID = outOfBounds.AgentID
 	checkFault(t, f.want(403, "POST", "/projects/"+fixtureQA+"/workflow-runs", consumer, "", noExpansion), "policy_denied")
@@ -379,6 +418,7 @@ func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 	*over.ModelRequestLimit = 1
 	checkFault(t, f.want(409, "POST", "/projects/"+fixtureQA+"/workflow-runs", consumer, "", over), "model_budget_exhausted")
 	start := func(key string) workflowRun {
+		t.Helper()
 		return unpack[workflowRun](t, f.want(201, "POST", "/projects/"+fixtureQA+"/workflow-runs", consumer, "", ea7StartBody(key)))
 	}
 	dispatch := func(run workflowRun, step string, key string) workflowRun {
@@ -428,12 +468,6 @@ func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 	checkFault(t, f.want(409, "POST", "/projects/"+fixtureQA+"/workflow-runs/"+lowered.ID+"/steps/1/resume", consumer, "",
 		map[string]any{"idempotency_key": "over-budget", "input": "extra"}), "model_budget_exhausted")
 
-	stale := dispatch(start("changed-release"), "1", "summary")
-	f.want(200, "PATCH", "/admin/company-agents/handoff-draft", testAdmin, "", map[string]string{"name": "Draft revision 2"})
-	ea7Claim(f, 204, node, "stale-child", stale.Steps[0].TaskID)
-	checkFault(t, f.want(409, "POST", "/projects/"+fixtureQA+"/workflow-runs/"+stale.ID+"/steps/2/dispatch", consumer, "",
-		ea7Dispatch("stale-draft", false)), "version_conflict")
-
 	offline := dispatch(start("worker-offline"), "1", "summary")
 	a = ea7Claim(f, 200, node, "offline-summary-claim", offline.Steps[0].TaskID)
 	f.finish(200, "workflow-fixture-node", node, a, "succeeded", "fixture:offline-summary")
@@ -456,6 +490,13 @@ func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 		t.Fatalf("host could not confirm the missing draft: %+v", state)
 	}
 	ea7Claim(f, 204, node, "offline-draft-retry", draft.TaskID)
+
+	// Changing the published agent invalidates the binding for subsequent starts.
+	stale := dispatch(start("changed-release"), "1", "summary")
+	f.want(200, "PATCH", "/admin/company-agents/handoff-draft", testAdmin, "", map[string]string{"name": "Draft revision 2"})
+	ea7Claim(f, 204, node, "stale-child", stale.Steps[0].TaskID)
+	checkFault(t, f.want(409, "POST", "/projects/"+fixtureQA+"/workflow-runs/"+stale.ID+"/steps/2/dispatch", consumer, "",
+		ea7Dispatch("stale-draft", false)), "version_conflict")
 }
 
 func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
@@ -531,7 +572,7 @@ func TestPostgresEA7WorkflowBrowser(t *testing.T) {
 		map[string]int64{"workflow_version": 7, "approval_version": 1})
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "", ea7Dispatch("browser-draft", false)))
 	ea7Claim(f, 200, node, "browser-draft-claim", run.Steps[1].TaskID)
-	opsConsumer := f.key("alpha", fixtureOps).Token
+	opsConsumer := publishEA7(f, Scope{WorkspaceID: "alpha", ProjectID: fixtureOps}, ea7Agents())
 	outside := unpack[workflowRun](t, f.want(201, "POST", "/projects/"+fixtureOps+"/workflow-runs", opsConsumer, "", ea7StartBody("browser-other")))
 
 	cfg := ea7AdminConfig()
