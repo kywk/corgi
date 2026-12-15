@@ -165,7 +165,10 @@ func checkDelivery(t *testing.T, backend string) {
 	     INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
 	     VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','P','','{}',1,'{}');
 	     INSERT INTO gateway_policy_versions VALUES ('w','prj_029a4321-0000-4000-a000-000000000001',1,'{}','{}');
-	     INSERT INTO gateway_consumers(id,workspace_id,project_id) VALUES ('c','w','prj_029a4321-0000-4000-a000-000000000001');
+	     INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('w','ac_service',true,'service');
+        INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+        VALUES ('w','ac_service','prj_029a4321-0000-4000-a000-000000000001',true,'{invoke,resume,read}','{*}');
+        INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id) VALUES ('ac_service','c','w','prj_029a4321-0000-4000-a000-000000000001');
 	     INSERT INTO gateway_principals VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','c','u','delegated','issuer','user');
 	     INSERT INTO gateway_contexts(workspace_id,project_id,consumer_id,principal_id,context_id) VALUES ('w','prj_029a4321-0000-4000-a000-000000000001','c','u','ctx');
 	     INSERT INTO gateway_providers(id,kind,name,endpoint,enabled)

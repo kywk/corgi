@@ -80,8 +80,10 @@ func TestPostgresPA13Availability(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE actor_id='admin' AND project_id=$1 AND outcome='ok' AND action='project.availability.update' AND previous_revision=$2 AND revision=$3 AND reason LIKE '%active%suspended%'`, a, before.Revision, after.Revision).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("audit count %d: %v", count, err)
 	}
-	releaseExec(t, db, `INSERT INTO gateway_key_lineages(workspace_id,lineage_id,name,environment,owner_actor_id,owning_team) VALUES('team','shared','shared','non_prod','owner','team')`)
-	releaseExec(t, db, `INSERT INTO gateway_consumers(workspace_id,project_id,id,lineage_id,enabled,create_subproject) VALUES('team',$1,'first','shared',true,true),('team',$2,'second','shared',true,true)`, a, b)
+	releaseExec(t, db, `INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('team','ac_shared',true,'shared')`)
+	releaseExec(t, db, `INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled) VALUES ('team','ac_shared',$1,true),('team','ac_shared',$2,true)`, a, b)
+	releaseExec(t, db, `INSERT INTO gateway_key_lineages(access_client_id,workspace_id,lineage_id,name,environment,owner_actor_id,owning_team) VALUES('ac_shared','team','shared','shared','non_prod','owner','team')`)
+	releaseExec(t, db, `INSERT INTO gateway_consumers(access_client_id,workspace_id,project_id,id,lineage_id,enabled,create_subproject) VALUES('ac_shared','team',$1,'first','shared',true,true),('ac_shared','team',$2,'second','shared',true,true)`, a, b)
 	releaseExec(t, db, `INSERT INTO gateway_keys(id,workspace_id,lineage_id,token_hash,token_mask,expires_at) VALUES('current','team','shared',gen_random_uuid()::text::bytea,'masked',now()+interval '1 day')`)
 	archive := map[string]string{"status": "archived", "reason": "closed"}
 	f.releaseWant(200, "PUT", base+"/status", "admin", archive)

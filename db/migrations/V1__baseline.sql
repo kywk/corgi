@@ -226,6 +226,7 @@ CREATE TABLE gateway_key_lifecycle_actions (
 );
 
 CREATE TABLE gateway_key_requests (
+    access_client_id text,
     id text NOT NULL,
     workspace_id text NOT NULL,
     name text NOT NULL,
@@ -2943,6 +2944,8 @@ ALTER TABLE gateway_keys
     ADD FOREIGN KEY (workspace_id, lineage_id, supersedes_key_id) REFERENCES gateway_keys(workspace_id, lineage_id, id);
 
 ALTER TABLE gateway_key_requests
+    ADD FOREIGN KEY (workspace_id, access_client_id) REFERENCES gateway_access_clients,
+    ADD FOREIGN KEY (workspace_id, replaces_lineage_id, access_client_id) REFERENCES gateway_key_lineages(workspace_id, lineage_id, access_client_id),
     ADD UNIQUE (workspace_id, id),
     ADD FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces,
     ADD FOREIGN KEY (workspace_id, key_id) REFERENCES gateway_keys(workspace_id, id),

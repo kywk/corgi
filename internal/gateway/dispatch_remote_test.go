@@ -68,7 +68,10 @@ func remoteFixture(t *testing.T) (*Gateway, func(string), func(time.Duration)) {
  INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits)
  VALUES ('w','`+projectA+`','Project','','{"max_concurrency":1,"capabilities":["work"]}',1,'{}');
  INSERT INTO gateway_policy_versions VALUES ('w','`+projectA+`',1,'{}','{}');
- INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets) VALUES ('c','w','`+projectA+`',true,'{invoke,resume}','{work}');
+ INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ('w','ac_service',true,'service');
+        INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets)
+        VALUES ('w','ac_service','`+projectA+`',true,'{invoke,resume,read}','{*}');
+        INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,enabled,actions,targets) VALUES ('ac_service','c','w','`+projectA+`',true,'{invoke,resume}','{work}');
  INSERT INTO gateway_oauth_clients VALUES ('issuer','client','w','`+projectA+`','c',true);
  INSERT INTO gateway_principals VALUES ('w','`+projectA+`','c','u','service','service','c');
  INSERT INTO gateway_contexts VALUES ('w','`+projectA+`','c','u','ctx');

@@ -278,8 +278,10 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 
 	// Start at the authenticated principal boundary. A disabled OAuth client must
 	// stop the queued task before either member gets a lease.
-	releaseExec(t, queue.db, `INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets)
- VALUES ('service',$1,$2,true,'{invoke}','{mixed}')`, scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, queue.db, `INSERT INTO gateway_access_clients(workspace_id,id,enabled,name) VALUES ($1,'ac_service',true,'service')`, scope.WorkspaceID)
+	releaseExec(t, queue.db, `INSERT INTO gateway_access_client_projects(workspace_id,access_client_id,project_id,enabled,actions,targets) VALUES ($1,'ac_service',$2,true,'{invoke}','{mixed}')`, scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, queue.db, `INSERT INTO gateway_consumers(access_client_id,id,workspace_id,project_id,enabled,actions,targets)
+ VALUES ('ac_service','service',$1,$2,true,'{invoke}','{mixed}')`, scope.WorkspaceID, scope.ProjectID)
 	releaseExec(t, queue.db, `INSERT INTO gateway_principals VALUES ($1,$2,'service','principal','service','service','service')`, scope.WorkspaceID, scope.ProjectID)
 	releaseExec(t, queue.db, `INSERT INTO gateway_oauth_clients VALUES ('issuer','client',$1,$2,'service',true)`, scope.WorkspaceID, scope.ProjectID)
 	oauth := principal{Identity: Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: "principal"}, consumerID: "service", principalID: "principal", consumerActions: []string{"invoke"}, consumerTargets: []string{"mixed"}}
