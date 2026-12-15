@@ -3,6 +3,7 @@ import { Button, EmptyState, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminRequest } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
+import { allowedActions, History, ImpactSummary, Management } from './management';
 import { Batch, Decisions } from './decisions';
 import type { Workflow } from './workflow';
 import type { Candidate, Preview } from './reviews';
@@ -41,6 +42,7 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
         已核准 {agents.filter(i => i.status === 'approved').length} 項。共 {items.length} 個申請項目。</p>
       {reasons.length > 0 && <p>尚需確認 · {reasons.join('、')}</p>}
     </Panel>
+    {flow && <History flow={flow} review={review} />}
     <div className="review-columns">
       <Panel title="需求與相依資源">
         {flow?.can('registration.decide') && <fieldset disabled={flow.busy}><Batch flow={flow} review={review} /></fieldset>}
@@ -119,7 +121,7 @@ function Controls({ request, path, item, onAccessLost, flow, review }: {
   const { candidates = [], impact } = read.data ?? {};
   return <div className="ag-stack">
     {item.kind !== 'namespace' && (!request ? <p>未獲候選預覽權限，請洽 Workspace 管理者。</p> :
-      !enabled ? <Button onClick={() => setEnabled(true)}>預覽候選與權限</Button> :
+      !enabled ? <Button onClick={() => setEnabled(true)}>{allowedActions(item).length ? '預覽影響與管理版本' : '預覽候選與權限'}</Button> :
       status === 409 ? <><Notice message="設定已更新，請重新檢視差異。" /><Button onClick={flow?.refresh}>重新載入申請</Button></> :
       !read.data ? <ReadFeedback resource={read} label="候選與權限" /> : <>
     {[true, false].map(ready => {
@@ -131,11 +133,8 @@ function Controls({ request, path, item, onAccessLost, flow, review }: {
             onClick={() => choose({ ...c, missing: c.missing ?? [], permissions: c.permissions ?? [] })}>選取 {c.candidateId} r{c.candidateRevision}</Button>}
           {!ready && <><br />缺口 · {c.missing.join('、')}</>}</p>)}</div>;
     })}
-    {impact && <details><summary>影響範圍</summary>
-      <p>配給 · {impact.bindings.map(b => b.bindingId + ' r' + b.bindingRevision).join('、') || '無'}</p>
-      {Object.entries({ Project: impact.projects, 消費端: impact.clients, 目標: impact.targets, 任務: impact.tasks })
-        .map(([key, values]) => values && <p key={key}>{key} · {values.join('、') || '無'}</p>)}
-    </details>}
+    {flow && impact && <details><summary>影響範圍</summary><ImpactSummary flow={flow} impact={impact} /></details>}
+    {flow && <Management flow={flow} preview={read.data} item={item} client={review.accessClient} />}
     </>)}
     {flow && status !== 409 && <Decisions key={JSON.stringify(candidate)} item={item} flow={flow} review={review} candidate={candidate} />}
   </div>;

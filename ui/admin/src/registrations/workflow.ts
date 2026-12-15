@@ -3,11 +3,11 @@ import { AdminError, describeAdminError, json } from '../api';
 import type { AdminRequest, AdminSession } from '../api';
 import { workbenchAction } from '../workbench/workbench-auth';
 import { reviewPath, states } from './reviews';
-import type { Item, Scope } from './reviews';
+import type { Impact, Item, Scope } from './reviews';
 
 export type Trial = { trialId: string; status: string; expiresAt?: string; evidenceId?: string };
 export type Run = { trial: Trial; candidate: string; policy: number };
-type Result = { messages: string[]; failed?: string[]; conflict?: boolean };
+type Result = { impact?: Impact; messages: string[]; failed?: string[]; conflict?: boolean };
 export function outcomes(items: Item[]): Result {
   return {
     messages: items.map(i => i.name + ' · r' + i.revision + ' · ' + (i.error ?
@@ -25,6 +25,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   const root = reviewPath(scope).slice(0, -'/registrations'.length);
   const path = reviewPath(scope, id);
   const can = (action: string) => session.actor.kind === 'human' && workbenchAction(session, action, scope);
+  const [entries, record] = useState<(Result & { actor: string; operationId: string; at: string })[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [checked, check] = useState<string[]>([]);
   const [messages, report] = useState<string[]>([]);
@@ -54,6 +55,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
       if (controller.signal.aborted) return;
       retry.current = null;
       const result = done(value);
+      record(previous => [{ ...result, operationId, actor: session.actor.id, at: new Date().toLocaleString('zh-TW') }, ...previous]);
       report(result.conflict ? [conflictText, ...result.messages] : result.messages);
       if (note && !result.failed?.length) setNotes(prev => ({ ...prev, [note]: '' }));
       check(result.conflict ? [] : result.failed ?? []);
@@ -76,7 +78,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   function decide(items: object[], key: string) {
     return send<{ items: Item[] }>(path + '/decisions', { items }, r => outcomes(r.items), key);
   }
-  return { request, scope, path, root, can, send, decide, busy: busy || loading, refresh, epoch, messages,
+  return { request, scope, path, root, can, send, decide, busy: busy || loading, refresh, epoch, messages, entries,
     notes, edit: (key: string, text: string) => setNotes(prev => ({ ...prev, [key]: text })),
     checked, check, runs, remember: (key: string, run: Run) => setRuns(prev => ({ ...prev, [key]: run })) };
 }
