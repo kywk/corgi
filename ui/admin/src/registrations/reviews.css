@@ -41,3 +41,8 @@
 @media (pointer: coarse), (max-width: 760px) {
   .registration-center :is(.button, .ag-input, .admin-check, a, summary) { min-height: 44px; }
 }
+.registration-center fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.registration-center details { padding-block: 8px; border-block-start: 1px solid var(--line); }
+.registration-center .admin-check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.registration-center .button[aria-pressed="true"] { border-color: var(--blue); background: var(--subtle); }
+.registration-center textarea { width: 100%; min-height: 5rem; resize: vertical; }
