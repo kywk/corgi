@@ -466,7 +466,7 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	var found bool
 	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
-		WHERE `+managedQueue+` AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
+		WHERE `+managedQueue+` AND `+managedDispatchableBinding+` AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 		AND (d.target_type='group' OR (t.capability=ANY($2)
 			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)))

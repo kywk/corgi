@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -138,6 +141,10 @@ func TestAT24Invocation(t *testing.T) {
 	f, g, a, b := invocationFixture(t)
 	ctx := t.Context()
 	key := invocationKey(t, f, a, b)
+	approveInvocation(t, g, key, a, "upstream")
+	approveInvocation(t, g, key, a, "mixed")
+	approveInvocation(t, g, key, a, "direct")
+	approveInvocation(t, g, key, b, "mixed")
 	svc := pa22Service(g, key, a)
 	change := func(alias string, enabled bool) {
 		t.Helper()
@@ -202,6 +209,7 @@ func TestAT24Invocation(t *testing.T) {
 func TestAT24InvokeWithoutDiscover(t *testing.T) {
 	f, g, a, _ := invocationFixture(t)
 	key := invocationKey(t, f, a)
+	approveInvocation(t, g, key, a, "direct")
 	card := func(want int) {
 		t.Helper()
 		r := httptest.NewRequest("GET", "/v1/projects/work/agents/direct/.well-known/agent-card.json", nil)
@@ -226,10 +234,6 @@ func TestAT24InvokeWithoutDiscover(t *testing.T) {
 		g.mux.ServeHTTP(w, r)
 		return w
 	}
-	w := request("http/message:send", send)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"task"`) {
-		t.Fatalf("HTTP %d %s", w.Code, w.Body.String())
-	}
 	tool := func(name string) string {
 		const version = "2026-07-28"
 		meta := map[string]any{sdk.MetaKeyProtocolVersion: version, sdk.MetaKeyClientInfo: map[string]string{"name": "test", "version": "1"}, sdk.MetaKeyClientCapabilities: map[string]any{"extensions": map[string]any{"io.modelcontextprotocol/tasks": map[string]any{}}}}
@@ -247,6 +251,25 @@ func TestAT24InvokeWithoutDiscover(t *testing.T) {
 		w := httptest.NewRecorder()
 		g.mux.ServeHTTP(w, r)
 		return w.Body.String()
+	}
+	releaseExec(t, g.db, "UPDATE gateway_binding_revisions SET is_default=false")
+	if denied := request("http/message:send", send); denied.Code == 200 {
+		t.Fatal("unassigned HTTP admitted")
+	}
+	rpc := `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":` + send + `}`
+	if denied := request("a2a", rpc); !strings.Contains(denied.Body.String(), `"error"`) {
+		t.Fatal("unassigned RPC admitted")
+	}
+	if got := tool("direct"); !strings.Contains(got, `"error"`) {
+		t.Fatal("unassigned MCP admitted")
+	}
+	releaseExec(t, g.db, "UPDATE gateway_binding_revisions SET is_default=true")
+	w := request("http/message:send", send)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"task"`) {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body.String())
+	}
+	if got := request("a2a", rpc); !strings.Contains(got.Body.String(), `"task"`) {
+		t.Fatal("RPC replay", got.Body.String())
 	}
 	if got := tool("direct"); !strings.Contains(got, `"taskId"`) {
 		t.Fatal("MCP invoke", got)
@@ -305,6 +328,8 @@ func TestAT25Invocation(t *testing.T) {
 	f, g, a, b := invocationFixture(t)
 	ctx := t.Context()
 	key := invocationKey(t, f, a, b)
+	approveInvocation(t, g, key, a, "direct")
+	approveInvocation(t, g, key, b, "direct")
 	other := unpack[issuedKey](t, f.releaseWant(201, "POST", invocationKeys, policyTestAuthor, map[string]any{
 		"revision": invocationRevision(t, f), "name": "peer", "environment": "non_prod", "owner": "alice", "owningTeam": "team",
 		"accessClient": key.Key.AccessClient, "grants": []keyGrant{invocationGrant(a), invocationGrant(b)},
@@ -393,6 +418,7 @@ func TestAT25ArtifactIdentity(t *testing.T) {
 func TestAT25RemoteAcceptedBeforeRevoke(t *testing.T) {
 	f, g, a, _ := invocationFixture(t)
 	key := invocationKey(t, f, a)
+	approveInvocation(t, g, key, a, "upstream")
 	svc := pa22Service(g, key, a)
 	ctx := t.Context()
 	g.remoteConfig = RemoteConfig{"https://example.invalid/card": {Client: http.DefaultClient, AllowedEndpoints: []string{"https://example.invalid/http"}, ConnectionMode: "direct", CostPolicyID: "fixed", Pricing: AgentPricing{Kind: "free"}}}
@@ -423,5 +449,88 @@ func TestAT25RemoteAcceptedBeforeRevoke(t *testing.T) {
 	}
 	if ok, err := g.dispatchRemote(ctx, transport); ok || err != nil || calls != 1 {
 		t.Fatalf("extra work: worked=%v calls=%d err=%v", ok, calls, err)
+	}
+}
+
+func approveInvocation(t *testing.T, g *Gateway, key issuedKey, s Scope, alias string) testdb.BindingPin {
+	t.Helper()
+	return approvedBinding(t, g, testdb.BindingTarget{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, LineageID: key.Key.LineageID, Alias: alias})
+}
+
+func TestCR32ApprovedMembers(t *testing.T) {
+	f, g, s, _ := invocationFixture(t)
+	key := invocationKey(t, f, s)
+	var settings *workbenchPublicationSettings
+	if err := g.evaluationTx(t.Context(), func(op *operation) error {
+		var e error
+		_, settings, e = op.workbenchPublishedSettings(s, 1)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(base int64, members ...string) {
+		t.Helper()
+		group := settings.Groups["local"]
+		group.AgentIDs = members
+		settings.Groups["local"] = group
+		path := pw07PublicationPath(s)
+		draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "publish", settings)))
+		pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer)
+	}
+	publish(1, "local")
+	approveInvocation(t, g, key, s, "mixed")
+	publish(2, "remote", "local")
+	svc := pa22Service(g, key, s)
+	msg := protocol.Message{Alias: "mixed", Input: []byte(`{"text":"hello"}`)}
+	for _, id := range []string{"one", "two"} {
+		msg.MessageID = id
+		task, err := svc.Send(t.Context(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err = g.db.QueryRow(`SELECT agent_id='local' AND t.publication_revision=2 AND candidate_ids='{local}' FROM gateway_tasks t JOIN gateway_dispatches d ON d.task_id=t.id WHERE t.id=$1`, task.ID).Scan(&ok); err != nil || !ok {
+			t.Fatal("unapproved group member", err)
+		}
+	}
+	publish(3, "remote")
+	msg.MessageID = "three"
+	if _, err := svc.Send(t.Context(), msg); !errors.Is(err, protocol.ErrMissing) {
+		t.Fatal(err)
+	}
+}
+
+func TestCR32OAuth(t *testing.T) {
+	f, g, s, _ := invocationFixture(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &OAuthConfig{Issuer: interopIssuer, Audience: "gateway", JWKS: json.RawMessage(`{"keys":[{"kid":"test","kty":"RSA","e":"AQAB","n":"` + base64.RawURLEncoding.EncodeToString(key.N.Bytes()) + `"}]}`)}
+	g.oauth, err = configureConsumerOAuth(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.oauth = g.oauth
+	grant := consumerGrant{Enabled: true, Issuer: interopIssuer, ClientID: "app", Targets: []string{"direct"}, Actions: []string{"invoke", "read"}}
+	f.want(200, "PUT", releaseProjectPath(s)+"/consumers/app", f.workspaceAdmin(s.WorkspaceID), "", grant)
+	service := func(sub string) *protocolService {
+		r := httptest.NewRequest("POST", "/v1/projects/"+s.ProjectID+"/mcp", nil)
+		r.SetPathValue("project", s.ProjectID)
+		r.Header.Set("Authorization", "Bearer "+interopJWT(t, key, "app", sub, "authorization_code"))
+		return &protocolService{g: g, r: r}
+	}
+	svc := service("alice")
+	msg := protocol.Message{Alias: "direct", MessageID: "one", Input: []byte(`{"text":"hello"}`)}
+	if _, err = svc.Send(t.Context(), msg); !errors.Is(err, protocol.ErrDenied) {
+		t.Fatal(err)
+	}
+	approvedBinding(t, g, testdb.BindingTarget{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, ConsumerID: "app", Alias: "direct"})
+	task, err := svc.Send(t.Context(), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service("bob").Get(t.Context(), "direct", task.ID, false); !errors.Is(err, protocol.ErrMissing) {
+		t.Fatal(err)
 	}
 }

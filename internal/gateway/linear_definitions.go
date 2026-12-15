@@ -165,7 +165,7 @@ func linearDefinitions(op *operation) (reply, error) {
 			op.event.Action = ""
 			return respond(200, d), nil
 		}
-		check, err := op.checkLinear(d, action == "linear.trial")
+		check, err := op.checkLinear(d, action == "linear.trial", nil)
 		if err != nil {
 			return reply{}, err
 		}

@@ -95,7 +95,7 @@ CREATE TABLE gateway_messages (
     action text NOT NULL CHECK (action IN ('send','input','auth')),
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, project_id, consumer_id, principal_id, publication_id, message_id),
+    PRIMARY KEY (workspace_id, project_id, consumer_id, principal_id, message_id),
     UNIQUE (task_id, seq),
     CHECK ((seq = 1) = (action = 'send')),
     FOREIGN KEY (workspace_id, project_id, consumer_id, principal_id, publication_id, task_id)

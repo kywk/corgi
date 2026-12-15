@@ -45,6 +45,9 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
 }
 
 func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error {
+	if err := op.checkExecutionBinding(t.ID, t.AgentID, true); err != nil {
+		return err
+	}
 	if !t.workbench {
 		return nil
 	}
@@ -56,6 +59,9 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 		return err
 	}
 	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	if err == nil {
+		err = op.applyInvocationBinding(t.ID, &active.WorkbenchAttemptConfiguration)
+	}
 	if workbenchCandidateDenied(err) {
 		return errPolicy
 	}
@@ -96,6 +102,9 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
 	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	if err == nil {
+		err = op.applyInvocationBinding(t.ID, &active.WorkbenchAttemptConfiguration)
+	}
 	if err == nil && !matchesWorkbenchCandidate(t, d, active) {
 		err = errPolicy
 	}
@@ -151,6 +160,14 @@ func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchS
 		}
 		if err != nil {
 			return false, err
+		}
+		if err := op.applyInvocationBinding(t.ID, &candidate.WorkbenchAttemptConfiguration); err != nil {
+			if !workbenchCandidateDenied(err) {
+				return false, err
+			}
+			skipped = append(skipped, workbenchSkippedAgent{candidate.Snapshot.AgentID, "policy_denied"})
+			start = candidate.index + 1
+			continue
 		}
 		enabled, err := op.dispatchTargetEnabled(d.Scope, WorkbenchTarget{"agent", candidate.Snapshot.AgentID})
 		if err != nil {

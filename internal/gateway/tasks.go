@@ -237,6 +237,9 @@ func (op *operation) cancel(t Task) (Task, error) {
 }
 
 func (op *operation) requeue(t taskState, input json.RawMessage, key string) error {
+	if err := op.checkExecutionBinding(t.ID, t.AgentID, false); err != nil {
+		return err
+	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return err
 	}

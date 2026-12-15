@@ -68,7 +68,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if body.ApprovalDeadline.IsZero() {
 		return reply{}, invalid("An approval_deadline is required")
 	}
-	if !op.allowsWorkflow("invoke", body.ParentAgentID, body.SummaryAgentID, body.DraftAgentID) {
+	if !op.actor.hasConsumerAction("invoke") {
 		return reply{}, errForbidden
 	}
 	body.ApprovalDeadline = body.ApprovalDeadline.UTC().Truncate(time.Microsecond)
@@ -90,7 +90,14 @@ func startWorkflowRun(op *operation) (reply, error) {
 			return reply{}, errConflict
 		}
 		op.event.Action = ""
-		return op.respondWorkflow(http.StatusOK, existingID)
+		run, err := op.workflow(existingID)
+		if err != nil {
+			return reply{}, err
+		}
+		if err := op.checkWorkflowBindings(&run, "invoke"); err != nil {
+			return reply{}, err
+		}
+		return respond(http.StatusOK, run.view), nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -101,7 +108,11 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if !body.ApprovalDeadline.After(op.now) {
 		return reply{}, errWorkflowExpired
 	}
-	parent, err := op.resolveCompanyAgent(project, project.WorkspaceID, body.ParentAgentID)
+	pins, err := op.workflowBindings("", "invoke", [3]string{body.ParentAgentID, body.SummaryAgentID, body.DraftAgentID}, [3]string{})
+	if err != nil {
+		return reply{}, err
+	}
+	parent, err := op.workflowSnapshot(project, body.ParentAgentID, pins[0], nil)
 	if err != nil {
 		return reply{}, err
 	}
@@ -112,7 +123,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 	var steps [2]CompanyAgentSnapshot
 	remaining := *body.ModelRequestLimit
 	for i, id := range agents {
-		step, err := op.resolveWorkflowChild(project, project.WorkspaceID, id, &parent)
+		step, err := op.workflowSnapshot(project, id, pins[i+1], &parent)
 		if err != nil {
 			return reply{}, err
 		}
@@ -125,7 +136,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 		remaining -= step.ModelRequests
 		steps[i] = step
 	}
-	return op.insertWorkflow(project, body, hash, parent, steps)
+	return op.insertWorkflow(project, body, hash, parent, steps, pins)
 }
 
 func withinWorkflowParent(child, parent CompanyAgentSnapshot) bool {
@@ -151,15 +162,7 @@ func workflowStandardResources(snapshot CompanyAgentSnapshot) *agentresources.Ma
 	return nil
 }
 
-func (op *operation) resolveWorkflowChild(project Project, workspaceID, agentID string, parent *CompanyAgentSnapshot) (CompanyAgentSnapshot, error) {
-	assignment, err := op.authorizedCompanyAgent(project, workspaceID, agentID)
-	if err != nil {
-		return CompanyAgentSnapshot{}, err
-	}
-	return op.snapshotCompanyAgentUnderParent(project, assignment, parent)
-}
-
-func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []byte, parent CompanyAgentSnapshot, steps [2]CompanyAgentSnapshot) (reply, error) {
+func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []byte, parent CompanyAgentSnapshot, steps [2]CompanyAgentSnapshot, pins [3]runBinding) (reply, error) {
 	runID, err := randomID("run-")
 	if err != nil {
 		return reply{}, err
@@ -181,6 +184,15 @@ func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []
 		runID, project.ID, project.WorkspaceID, op.actor.UserID, parentID, body.WorkflowID, body.WorkflowVersion,
 		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.actor.consumerID, op.now); err != nil {
 		return reply{}, err
+	}
+	for i, pin := range pins {
+		task := ""
+		if i == 0 {
+			task = parentID
+		}
+		if err := op.saveRunBinding("workflow", runID, workflowNodes[i], task, pin); err != nil {
+			return reply{}, err
+		}
 	}
 	for i, step := range steps {
 		if _, err := op.exec(`INSERT INTO gateway_workflow_steps
@@ -309,7 +321,7 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	if err := op.checkWorkflowResourceFences(parent); err != nil {
 		return reply{}, err
 	}
-	snapshot, err := op.resolveWorkflowChild(project, scope.WorkspaceID, pin.AgentID, parent.AgentSnapshot)
+	snapshot, err := op.workflowSnapshot(project, pin.AgentID, run.bindings[step], parent.AgentSnapshot)
 	if err != nil {
 		return reply{}, err
 	}
@@ -333,6 +345,9 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	}
 	if _, err := op.exec(`UPDATE gateway_workflow_steps SET task_id=$3,dispatch_key=$4,dispatch_hash=$5
 		WHERE run_id=$1 AND step=$2`, run.view.ID, step, taskID, key, hash); err != nil {
+		return reply{}, err
+	}
+	if err := op.attachRunTask("workflow", run.view.ID, workflowNodes[step], taskID); err != nil {
 		return reply{}, err
 	}
 	op.event.TaskID, op.event.AgentID = taskID, pin.AgentID
@@ -366,6 +381,13 @@ func approveWorkflowRun(op *operation) (reply, error) {
 	op.setWorkflowEvent(run)
 	if op.actor.Actor.ID != run.approverID || op.actor.Actor.ID == run.userID {
 		return reply{}, errForbidden
+	}
+	owner, err := op.runOwner(run.view.Scope, "workflow", run.view.ID, "parent")
+	if err != nil {
+		return reply{}, err
+	}
+	if err := owner.checkWorkflowBindings(&run, "invoke"); err != nil {
+		return reply{}, err
 	}
 	for _, grant := range op.assignmentsFor([]string{workbenchWorkflowApprove}, run.view.Scope) {
 		{
@@ -465,7 +487,7 @@ func reportWorkflowEffect(op *operation) (reply, error) {
 
 func (op *operation) workflowProject() (Project, error) {
 	a := op.actor
-	if a.consumerID == "" || a.principalID == "" || a.UserID != a.principalID {
+	if a.keyLineageID == "" || a.keyID == "" || a.accessClientID == "" || a.consumerID == "" || a.principalID == "" || a.UserID != a.principalID {
 		return Project{}, errUnauthenticated
 	}
 	p, err := op.project(a.WorkspaceID, a.ProjectID)
@@ -494,15 +516,6 @@ func (op *operation) checkWorkflowApprovers(approvers ...string) error {
 		}
 	}
 	return nil
-}
-
-func (op *operation) allowsWorkflow(action string, targets ...string) bool {
-	for _, target := range targets {
-		if !op.actor.allows(action, target) {
-			return false
-		}
-	}
-	return true
 }
 
 func cancelWorkflowRun(op *operation) (reply, error) {

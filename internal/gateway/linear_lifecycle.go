@@ -113,6 +113,13 @@ func (op *operation) approveLinear(p Project, r *linearState) error {
 	if actor == r.user || actor != reviewer {
 		return errForbidden
 	}
+	owner, err := op.runOwner(r.scope, "linear", r.ID, r.path[1].ID)
+	if err != nil {
+		return err
+	}
+	if _, err := owner.linearBindings(r.ID, "invoke", r.path, r.Steps); err != nil {
+		return err
+	}
 	if prior, ok := r.Approvals[b.Node]; ok {
 		if prior != b {
 			return errVersion

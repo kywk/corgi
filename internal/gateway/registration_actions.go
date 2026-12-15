@@ -106,6 +106,11 @@ func (q *reviewRequest) action() (crObject, error) {
 	if err != nil {
 		return nil, err
 	}
+	if action == "revoke" {
+		if err = q.revokeExecution(impact.Tasks); err != nil {
+			return nil, err
+		}
+	}
 	if err = q.updateApproved(pin, resource, next); err != nil {
 		return nil, err
 	}

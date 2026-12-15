@@ -115,11 +115,14 @@ func apiError(err error) error {
 
 func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Task, protocol.Publication, error) {
 	var empty protocol.Task
+	if r.Message == nil {
+		return empty, protocol.Publication{}, a2a.ErrInvalidParams
+	}
 	action := "invoke"
-	if r.Message != nil && r.Message.TaskID != "" {
+	if r.Message.TaskID != "" {
 		action = "resume"
 	}
-	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: action})
+	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: action, TaskID: string(r.Message.TaskID), MessageID: r.Message.ID})
 	if err != nil {
 		return empty, p, apiError(err)
 	}
@@ -145,6 +148,7 @@ func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream boo
 	if err != nil {
 		return empty, p, err
 	}
+	msg.Resolution = p.Resolution
 	t, err := h.service.Send(ctx, msg)
 	return t, p, apiError(err)
 }

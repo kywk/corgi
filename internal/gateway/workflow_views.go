@@ -41,6 +41,7 @@ type workflowStep struct {
 }
 
 type storedWorkflow struct {
+	bindings        [3]runBinding
 	view            workflowRun
 	userID          string
 	approverID      string
@@ -140,8 +141,8 @@ func (op *operation) ownedWorkflow(action string) (storedWorkflow, error) {
 	if err != nil {
 		return storedWorkflow{}, err
 	}
-	if !op.allowsWorkflow(action, run.parentAgentID, run.view.Steps[0].AgentID, run.view.Steps[1].AgentID) {
-		return storedWorkflow{}, errForbidden
+	if err := op.checkWorkflowBindings(&run, action); err != nil {
+		return storedWorkflow{}, err
 	}
 	return run, nil
 }

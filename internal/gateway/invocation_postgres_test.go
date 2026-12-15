@@ -24,7 +24,10 @@ func TestPostgresInvocation(t *testing.T) {
 	pw07Publish(t, f, draft(0), path, policyTestAuthor, policyTestReviewer)
 
 	key := invocationKey(t, f, s)
+	approveInvocation(t, f.app, key, s, "mixed")
+	approveInvocation(t, f.app, key, s, "direct")
 	other := invocationKey(t, f, s)
+	approveInvocation(t, f.app, other, s, "mixed")
 	ctx := t.Context()
 	app := &Gateway{db: db}
 	run := func(g *Gateway, token string, m invocationMessage) (string, error) {
@@ -90,6 +93,7 @@ func TestPostgresInvocation(t *testing.T) {
 		t.Fatalf("resume permission: %v", err)
 	}
 	releaseExec(t, db, `UPDATE gateway_consumers SET actions='{invoke,resume,cancel}' WHERE lineage_id=$1`, key.Key.LineageID)
+	releaseExec(t, db, "UPDATE gateway_binding_revisions SET is_default=false WHERE publication_id='group:local'")
 	if expect(key.Token, resume, nil) != id {
 		t.Fatal("authorization changed task")
 	}
@@ -117,6 +121,7 @@ func TestPostgresInvocation(t *testing.T) {
 	releaseExec(t, db, `UPDATE gateway_tasks SET status='succeeded' WHERE id=$1`, id)
 	resume.MessageID = "four"
 	expect(key.Token, resume, errState)
+	releaseExec(t, db, "UPDATE gateway_binding_revisions SET is_default=true WHERE publication_id='group:local'")
 	send.ContextID, send.MessageID = contextID, "followup"
 	expect(other.Token, send, errNotFound)
 	for _, status := range []string{"failed", "rejected"} {
@@ -130,15 +135,22 @@ func TestPostgresInvocation(t *testing.T) {
 		expect(key.Token, resume, errState)
 	}
 	send.Alias = "direct"
+	expect(key.Token, send, errConflict)
+	send.MessageID = "new"
+	expect(key.Token, send, errBindingRevision)
+	send.ContextID = ""
 	local := expect(key.Token, send, nil)
 	var bound bool
-	if err := db.QueryRow(`SELECT t.agent_id='local' AND t.model_id=b.model_id AND t.a2a_context_id=$2
+	if err := db.QueryRow(`SELECT t.agent_id='local' AND t.model_id=b.model_id AND t.a2a_context_id<>$2
  FROM gateway_tasks t JOIN gateway_task_model_bindings b ON t.id=b.task_id WHERE t.id=$1`, local, contextID).Scan(&bound); err != nil || !bound {
 		t.Fatalf("managed binding %v: %v", bound, err)
 	}
 	cancel.Alias, cancel.TaskID = "direct", local
 	expect(key.Token, cancel, nil)
-	resume.Alias, resume.TaskID = "direct", local
+	resume.Alias, resume.TaskID, resume.MessageID = "direct", local, "cancelled"
+	if err := db.QueryRow("SELECT a2a_context_id FROM gateway_tasks WHERE id=$1", local).Scan(&resume.ContextID); err != nil {
+		t.Fatal(err)
+	}
 	expect(key.Token, resume, errState)
 	var status string
 	if err := db.QueryRow(`SELECT status FROM gateway_tasks WHERE id=$1`, local).Scan(&status); err != nil || status != "cancelled" {
