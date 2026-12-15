@@ -125,7 +125,9 @@ function Operation({ request, scope, selected, close }: Pick<Props, 'request' | 
       <p>影響 · {preview.impact}</p>
       {applied ? <>
         <p>結果版本 {preview.result_version} · 稽核參照 <code>{preview.audit_ref}</code></p>
-        {preview.after.action === 'project.create' && <a href={projectHref(preview.after, undefined, { setup: '1' })} onClick={event => {
+        {preview.after.action === 'project.create' && preview.project_id && <a href={projectHref({
+          workspace_id: preview.after.workspace_id, project_id: preview.project_id,
+        }, undefined, { setup: '1' })} onClick={event => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           window.history.pushState(null, '', event.currentTarget.href);

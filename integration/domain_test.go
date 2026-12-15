@@ -94,7 +94,8 @@ func (d *domainService) tool(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	consumed, err := d.serviceKey.request(r.Context(), "POST", "/v1/tool-grants/"+call.Grant.ID+"/consume", object{"arguments": call.Arguments})
+	path := "/v1/projects/" + d.projectID + "/tool-grants/" + call.Grant.ID + "/consume"
+	consumed, err := d.serviceKey.request(r.Context(), "POST", path, object{"arguments": call.Arguments})
 	var checked grant
 	if err != nil || consumed.status != http.StatusOK || json.Unmarshal(consumed.body, &checked) != nil || checked != call.Grant {
 		w.WriteHeader(http.StatusForbidden)

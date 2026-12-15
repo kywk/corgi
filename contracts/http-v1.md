@@ -748,10 +748,10 @@ Key 格式由正式前綴 `corgi_live_` 或測試前綴 `corgi_test_`、43 字�
 
 ### Rudy 側欄操作（I4）
 
-具名人員使用管理台 session 與 Origin。Workspace 沿用 [原確認流程](rudy-apply-v1.md)。POST `/v1/admin/rudy/actions/previews` 僅接受以下三種 JSON，成功回 201。預覽的 project_id 用於識別確認目標，建立後以系統核發的正式 ID 存取。此操作僅建立空專案，後續設定另行授權。
+具名人員使用管理台 session 與 Origin。Workspace 沿用 [原確認流程](rudy-apply-v1.md)。POST `/v1/admin/rudy/actions/previews` 僅接受以下三種 JSON，成功回 201。建立專案可選填 Workspace 內唯一的 slug，不接受 project_id。重複的 slug 在預覽或套用時回 409。此操作僅建立空專案，後續設定另行授權。
 
 ```json
-{"action":"project.create","workspace_id":"demo","project_id":"alpha","name":"Alpha"}
+{"action":"project.create","workspace_id":"demo","slug":"alpha","name":"Alpha"}
 ```
 ```json
 {"action":"budget.update","workspace_id":"demo","project_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","currency":"TWD","expected_version":0,"period":"month","mode":"hard","warning_micros":"100","limit_micros":"200"}
@@ -765,7 +765,7 @@ Key 格式由正式前綴 `corgi_live_` 或測試前綴 `corgi_test_`、43 字�
 同一路徑加 `/{id}` 以 GET 查回，加 `/{id}/apply` 以 POST 送出 `{"confirmed":true,"request_id":"req-123"}`，均回 200。三個端點共用下列回傳格式。after 是完整預覽請求，before 為 null（新建）、含 version 的預算或 {version,routes}。三項現行領域操作均免覆核。取消即丟棄預覽，改值、切範圍或到期須重做。
 
 ```json
-{"id":"action-123","status":"preview","target":"demo/alpha","before":null,"after":{"action":"project.create","workspace_id":"demo","project_id":"alpha","name":"Alpha"},"impact":"建立空專案","approval_required":false,"expires_at":"2026-01-01T00:10:00Z"}
+{"id":"action-123","status":"preview","target":"demo/alpha","before":null,"after":{"action":"project.create","workspace_id":"demo","slug":"alpha","name":"Alpha"},"impact":"建立空專案","approval_required":false,"expires_at":"2026-01-01T00:10:00Z"}
 ```
 
-status 為 preview、expired 或 applied。套用後另含 result_version（整數）及 audit_ref（稽核 request_id，值為預覽 ID）。目標分別為 workspace/project、workspace/project/currency、rudy-chat。回應遺失先查回。相同人員、預覽及 request_id 重送回原收據，不重寫。其他組合重用同一人員的鍵或重複套用回 409 idempotency_conflict。版本不符、過期、證據失效回 409。每次重新授權，無權回 403，非本人或不存在回 404。
+status 為 preview、expired 或 applied。套用後另含 result_version（整數）及 audit_ref（稽核 request_id，值為預覽 ID）。建立專案的 target 為 workspace/slug，省略 slug 時為 workspace。建立成功後，套用、重送與查回的收據頂層均含系統核發的 project_id，後續存取使用此 ID。預算與排序的 target 分別為 workspace/project/currency、rudy-chat。回應遺失先查回。相同人員、預覽及 request_id 重送回原收據，不重寫。其他組合重用同一人員的鍵或重複套用回 409 idempotency_conflict。版本不符、過期、證據失效回 409。每次重新授權，無權回 403，非本人或不存在回 404。

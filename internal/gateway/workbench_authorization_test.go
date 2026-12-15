@@ -39,6 +39,28 @@ type workbenchRBACFixture struct {
 	} `json:"revoke"`
 }
 
+// AC00 and RBAC share scenario labels with the UI. Bind only project fields
+// and keep the same project ID across workspaces for isolation checks.
+func bindWorkbenchProject(t *testing.T, id *string) {
+	t.Helper()
+	switch *id {
+	case "":
+		return
+	case "p":
+		*id = fixtureP
+	case "q":
+		*id = fixtureQ
+	case "pr-notes":
+		*id = fixturePrNotes
+	case "pr-intake":
+		*id = fixturePrIntake
+	case "pr-records":
+		*id = fixturePrRecords
+	default:
+		t.Fatalf("unknown project label %q", *id)
+	}
+}
+
 func loadWorkbenchRBACFixture(t *testing.T) workbenchRBACFixture {
 	t.Helper()
 	data, err := os.ReadFile("../../contracts/fixtures/project-workbench/rbac/workbench.json")
@@ -48,6 +70,17 @@ func loadWorkbenchRBACFixture(t *testing.T) workbenchRBACFixture {
 	var fixture workbenchRBACFixture
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
+	}
+	for _, w := range fixture.Workspaces {
+		for i := range w.ProjectIDs {
+			bindWorkbenchProject(t, &w.ProjectIDs[i])
+		}
+	}
+	for i := range fixture.Assignments {
+		bindWorkbenchProject(t, &fixture.Assignments[i].Scope.ProjectID)
+	}
+	for i := range fixture.Cases {
+		bindWorkbenchProject(t, &fixture.Cases[i].Scope.ProjectID)
 	}
 	return fixture
 }

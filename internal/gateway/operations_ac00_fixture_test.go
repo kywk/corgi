@@ -47,6 +47,18 @@ func loadAC00(t *testing.T) ac00Fixture {
 	if data.Source != "synthetic" || len(data.Cases) == 0 {
 		t.Fatal("expected synthetic AC00 cases")
 	}
+	for _, w := range data.Workspaces {
+		for i := range w.Projects {
+			bindWorkbenchProject(t, &w.Projects[i])
+		}
+	}
+	for i := range data.Tasks {
+		bindWorkbenchProject(t, &data.Tasks[i].ProjectID)
+	}
+	bindWorkbenchProject(t, &data.Review.ProjectID)
+	for i := range data.Cases {
+		bindWorkbenchProject(t, &data.Cases[i].Project)
+	}
 	return data
 }
 

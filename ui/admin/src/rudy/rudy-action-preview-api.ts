@@ -12,7 +12,7 @@ export interface Thresholds {
 }
 type Budget = Thresholds & { version: number };
 export type Action =
-  | (Project & { action: 'project.create'; name: string })
+  | { action: 'project.create'; workspace_id: string; slug?: string | null; name: string }
   | (Project & Thresholds & { action: 'budget.update'; currency: string; expected_version: number })
   | { action: 'rudy.chat.reorder'; expected_version: number; routes: RudyChatRoute[] };
 
@@ -25,6 +25,7 @@ export interface Preview {
   impact: string;
   approval_required: boolean;
   expires_at: string;
+  project_id?: string;
   result_version?: number;
   audit_ref?: string;
 }

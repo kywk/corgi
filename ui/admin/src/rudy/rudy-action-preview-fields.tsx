@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
 import type { AdminRequest, AdminScope } from '../api';
-import { field, identifier, idHint, ReadFeedback, TextField, useAdminRead } from '../components';
+import { field, ReadFeedback, TextField, useAdminRead } from '../components';
+import { slugField } from '../projects/project-setup-api';
 import { rudyChatAPI } from './rudy-chat-api';
 import type { RudyChatRoute } from './rudy-chat-api';
 import { actionAPI, moveRoute } from './rudy-action-preview-api';
@@ -17,15 +18,14 @@ interface EditorProps {
 const check = <Button type="submit" variant="primary">預覽變更</Button>;
 
 export function ProjectEditor({ scope, submit, changed }: EditorProps) {
-  const [id] = useState(() => 'p-' + crypto.randomUUID());
   return <form className="ag-stack" onChange={changed} onSubmit={event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     submit({ action: 'project.create', workspace_id: scope.workspace_id!,
-      project_id: field(data, 'project_id'), name: field(data, 'name').trim() });
+      slug: field(data, 'slug').trim() || undefined, name: field(data, 'name').trim() });
   }}>
     <p>在 {scope.workspace_id} 建立空專案。授權與發布需另行設定。</p>
-    <details><summary>進階識別碼</summary><TextField label="新專案 ID" name="project_id" defaultValue={id} required hint={idHint} {...identifier} /></details>
+    <TextField label="Slug" name="slug" {...slugField} />
     <TextField label="專案名稱" name="name" required pattern=".*\S.*" />
     {check}
   </form>;
@@ -126,6 +126,6 @@ export function Difference({ before, after }: Preview) {
     <strong>變更前{before && `（版本 ${before.version}）`}</strong>
     {before ? <Values value={before} /> : <p>{after.action === 'project.create' ? '專案尚未建立' : '尚未設定'}</p>}
     <strong>變更後</strong>
-    {after.action === 'project.create' ? <p>{after.name}（{after.project_id}）</p> : <Values value={after} />}
+    {after.action === 'project.create' ? <p>{after.name}{after.slug && `（${after.slug}）`}</p> : <Values value={after} />}
   </>;
 }

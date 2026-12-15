@@ -114,9 +114,10 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		jsonHash(unpack[Task](t, again)), jsonHash(unpack[Task](t, result))) {
 		t.Fatal("finish replay changed the receipt")
 	}
-	readResult := func(token string, want error) {
+	readResult := func(token, projectID string, want error) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		req.SetPathValue("project", projectID)
 		req.Header.Set("Authorization", "Bearer "+token)
 		delivered := false
 		err := f.app.DeliverArtifacts(req, testAgent, id, func(results []artifact.Result) error {
@@ -134,14 +135,15 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 			t.Fatalf("artifact delivery: delivered=%t, got %v, want %v", delivered, err, want)
 		}
 	}
-	readResult(consumer, nil)
+	readResult(consumer, "", artifact.ErrDenied)
+	readResult(consumer, project, nil)
 	const replaceBody = `UPDATE gateway_artifact_parts SET inline_body=$2 WHERE task_id=$1 AND artifact_id='answer' AND part_no=0`
 	releaseExec(t, db, replaceBody, id, bytes.ReplaceAll([]byte(masked), []byte("Customer"), []byte("Attacker")))
-	readResult(consumer, artifact.ErrStorage)
+	readResult(consumer, project, artifact.ErrStorage)
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_result_mismatch")
 	releaseExec(t, db, replaceBody, id, []byte(masked))
-	readResult(otherConsumer, artifact.ErrDenied)
-	readResult(consumer, nil)
+	readResult(otherConsumer, project, artifact.ErrDenied)
+	readResult(consumer, project, nil)
 	diagnostics := f.want(200, "GET", "/admin/tasks/"+id+"/agent-configuration", testAdmin, "", nil)
 	if bytes.Contains(diagnostics.body, []byte("fixture-account")) || bytes.Contains(diagnostics.body, []byte("Protect the final output.")) {
 		t.Fatal("diagnostics leaked payload")
@@ -167,7 +169,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	disable := unpack[agentResourcePolicyDisable](t, f.releaseWant(202, "POST", path+"/emergency-disable", policyTestAuthor,
 		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: project}}},
 			"confirm": true, "reason": "fixture-incident", "idempotency_key": "disable-once"}))
-	readResult(consumer, artifact.ErrDenied)
+	readResult(consumer, project, artifact.ErrDenied)
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_emergency_disabled")
 	if task := f.adminTask(queued); task.Status != "cancelled" {
 		t.Fatalf("queued task not stopped: %s", task.Status)
