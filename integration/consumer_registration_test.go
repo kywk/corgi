@@ -246,15 +246,7 @@ func TestRegistrationLiveSDK(t *testing.T) {
 			key := h.admin.keyBody(t, "ci", p)
 			key["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "registerSkill"}, "targets": []string{}}}
 			issued := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(ws), key))
-			cert := t.TempDir() + "/gateway.pem"
-			if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.public.Certificate().Raw}), 0600); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.CommandContext(t.Context(), "bash", "sdk_registration/live.sh", lang)
-			cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "NODE_EXTRA_CA_CERTS="+cert, "CR_TEST_ENDPOINT="+h.public.URL, "CR_TEST_KEY="+issued.Token)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%v: %s", err, out)
-			}
+			probeSDK(t, h, lang, issued.Token, "", "")
 		})
 	}
 }
@@ -438,5 +430,38 @@ func TestRegistrationPartialActivation(t *testing.T) {
 		if (a.Name == "invoice-reader") != (a.BindingID != "" && a.BindingRevision > 0) {
 			t.Errorf("unexpected assignment: %+v", a)
 		}
+	}
+
+	if os.Getenv("CORGI_TEST_LIVE_SDK") == "1" {
+		for _, a := range result.Projects[0].Agents {
+			if a.Name != "invoice-reader" {
+				continue
+			}
+			export := projectPath(workspace, p.id) + "/access-clients/" + detail.AccessClient + "/export"
+			data := reviewer.want(t, 200, "POST", export, object{"operationId": "export", "bindings": []object{{"bindingId": a.BindingID, "bindingRevision": a.BindingRevision}}})
+			file := t.TempDir() + "/manifest.json"
+			if err := os.WriteFile(file, data.body, 0600); err != nil {
+				t.Fatal(err)
+			}
+			service := h.admin.keyBody(t, "verify-only", p)
+			service["accessClient"] = detail.AccessClient
+			service["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"invoke", "read"}, "targets": []string{agent}}}
+			runtime := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(workspace), service))
+			for _, lang := range []string{"go", "java", "node"} {
+				t.Run("export-"+lang, func(t *testing.T) { probeSDK(t, h, lang, runtime.Token, file, a.BindingID) })
+			}
+		}
+	}
+}
+func probeSDK(t *testing.T, h harness, lang, token, file, pin string) {
+	t.Helper()
+	cert := t.TempDir() + "/gateway.pem"
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.public.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", "sdk_registration/live.sh", lang)
+	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "NODE_EXTRA_CA_CERTS="+cert, "CR_TEST_ENDPOINT="+h.public.URL, "CR_TEST_KEY="+token, "CR_TEST_FILE="+file, "CR_TEST_BINDING="+pin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

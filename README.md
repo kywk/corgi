@@ -2,7 +2,7 @@
 
 Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
 
-- [消費端註冊與握手設計（待實作）](docs/requirements/consumer-registration/kickoff.md) · [消費端設定預覽](docs/guides/consumer-registration.md)
+- [消費端註冊與握手進度](docs/requirements/consumer-registration/kickoff.md) · [消費端設定指南](docs/guides/consumer-registration.md)
 - [上游登錄、分配與雙人覆核發布](docs/guides/agent-publication.md) · [下游 OAuth、Key、HTTP+JSON 與 MCP](docs/guides/consumer-integration.md)
 - [架構與任務流程](docs/requirements/agent-gateway/architecture.md) · [驗收矩陣](docs/requirements/agent-gateway/acceptance.md) · [驗收紀錄](docs/requirements/agent-gateway/verification.md) · [整合入口](integration/README.md)
 
@@ -34,8 +34,8 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 
 1. 向管理者取得已授權的發布網址、輸入輸出範例與後端憑證。使用企業 IdP 存取權杖或 Workspace API Key，瀏覽器只連產品後端。
 
-   使用 [Corgi SDK](docs/guides/consumer-integration.md) 時提供 Workspace API Key 與至少一個專案 ID 或 Slug。每個專案獨立握手，解析後使用正式 ID。同名目標不跨專案改送。[執行架構](docs/architecture/execution.md) · [驗收證據](docs/requirements/project-availability/verification.md)
-2. Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)，或直接使用官方三語 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)，設計邊界見 [ADR-0007](docs/adr/0007-web-consumer-sdks.md)）。
+   使用 [Corgi SDK](docs/guides/consumer-integration.md) 時提供 Workspace API Key 與 Manifest，或以具 discover 權限的 Key 指定專案 ID 或 Slug。新需求由管理者試跑、核准及啟用，SDK 依需求名稱取得固定配給版本。每個專案獨立握手，解析後使用正式 ID。同名目標不跨專案改送。[執行架構](docs/architecture/execution.md) · [驗收證據](docs/requirements/project-availability/verification.md)
+2. 使用標準協定時，管理者須先為 Access Client、Project 與發布別名指定已啟用的預設配給。Web 後端從名片選取 A2A 1.0 HTTP+JSON 網址，或使用已知的完整 HTTP 基底。送 `POST /message:send`，依 `task.id` 在同一基底 `GET /tasks/{id}`，完成後驗證 `artifacts`。[可直接執行的 curl 範例](docs/guides/consumer-integration.md#web-後端用-httpjson)，或直接使用官方三語 SDK（[Go](sdks/go/README.md)、[Java](sdks/java/README.md)、[Node.js](sdks/node/README.md)，設計邊界見 [ADR-0007](docs/adr/0007-web-consumer-sdks.md)）。
 3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在專案的 `/v1/projects/{project}/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
 ## 啟動獨立服務

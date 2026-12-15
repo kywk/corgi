@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 unset GOROOT GATEWAY_TEST_DATABASE_URL
 src="$PWD/integration/sdk_registration"
-file="$PWD/integration/testdata/consumer-registration/first.yaml"
+file="${CR_TEST_FILE:-$PWD/integration/testdata/consumer-registration/first.yaml}"
 case "$1" in
   go) cd sdks/go && go run "$src/probe.go" "$file" ;;
   java)

@@ -161,4 +161,4 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 執行 `go test -count=1 -v ./integration -run '^TestRegistrationConcurrentFirstContact$'` 驗證空專案並行申請、禁止偽造摘要、無探索權與跨 Client 拒絕。需隔離測試資料庫。
 
-以隔離的 GATEWAY_TEST_DATABASE_URL、Go、Java、Maven 和已安裝依賴的 Node.js 執行 `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistrationLiveSDK$'`。每一語言使用獨立空庫與僅能申請的測試 Key，從 first.yaml 走完整握手與補送，必須收到九項結果。未設定開關時略過跨工具鏈測試。
+以隔離的 GATEWAY_TEST_DATABASE_URL、Go、Java、Maven 和已安裝依賴的 Node.js 執行 `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistration(LiveSDK|PartialActivation)$'`。每一語言使用獨立空庫與僅能申請的測試 Key，從 first.yaml 走完整握手與補送，必須收到九項結果。PartialActivation 另以真實具名工作階段試跑並部分啟用，由三語以無申請權的 Key 載入同一份匯出檔，比對正式配給與缺件。未設定開關時略過跨工具鏈測試。

@@ -20,7 +20,18 @@ func main() {
 			panic("missing fixture certificate")
 		}
 		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
-		result, err := corgi.Register(context.Background(), corgi.Options{HTTPClient: client, Endpoint: endpoint, APIKey: os.Getenv("CR_TEST_KEY"), Manifest: &corgi.ManifestInput{Path: os.Args[1]}})
+		options := corgi.Options{HTTPClient: client, Endpoint: endpoint, APIKey: os.Getenv("CR_TEST_KEY"), Manifest: &corgi.ManifestInput{Path: os.Args[1]}}
+		if pin := os.Getenv("CR_TEST_BINDING"); pin != "" {
+			plan, err := corgi.Plan(context.Background(), options)
+			if err != nil {
+				panic(err)
+			}
+			if len(plan.Projects) != 1 || len(plan.Projects[0].Agents) != 1 || plan.Projects[0].Agents[0].BindingID != pin || len(plan.Projects[0].Missing) != 0 {
+				panic("unexpected export plan")
+			}
+			return
+		}
+		result, err := corgi.Register(context.Background(), options)
 		if err != nil {
 			panic(err)
 		}

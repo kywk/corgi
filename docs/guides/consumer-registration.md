@@ -48,6 +48,19 @@ agents:
 
 比對只送索引，檢查回傳的 Project、Access Client、missing 及逐項狀態。明確申請會再次比對，只補上缺少的正文。空專案首次提交 first.yaml 預期收到一個 registrationId 和九個待審項目，含一個 Namespace、五個 Skill 及三個需求。以相同憑證呼叫 `GET /v1/projects/{project}/registrations/{registrationId}` 追蹤結果。背景連線使用 auto 自動補送，正式環境使用 verify-only 只比對。請勿將正文、憑證或完整握手回應寫入日誌。
 
+## 審核與交付設定
+
+使用具名管理者工作階段，在指定 Project 開啟註冊審核中心。控制面路徑及權限見[管理操作](../requirements/consumer-registration/interfaces.md#管理路由矩陣)。
+
+1. 對照 Access Client、申請原文、變更摘要與相依清單。首次使用命名空間時，指定擁有者與可提交的 Client。將要處理的項目轉為審核中。
+2. 檢視候選是否符合每項必要條件。缺少 Skill、工具授權或版本不相容時先補配置。逐項選定候選及版本，核對當前專案政策版本後試跑。試跑不會派送業務任務。
+3. 檢查通過的證據與 expiresAt。證據預設有效 24 小時，候選、政策、相依或必要案例改變後須重新驗證。高風險變更由另一位有效指派者覆核。回應為 second_review_required 時，以新 revision 交給第二位覆核者。
+4. 啟用時逐項核對結果。以首次範例為例，先處理 erp、erp.read、erp.check 和 invoice-reader，其餘需求可繼續待審。若收到 409，重讀項目及版本後再決策。
+5. 交付時選取 Access Client 及所需配給版本。使用預設 consumer 匯出檔，另行注入相同 Client 的執行 Key。development 格式可能包含正文，另驗 resource.export。以 plan 確認配給與版本相符且 missing 為空。
+6. 標準 A2A 或 MCP 需另以 set_default 指定啟用版。換版前先使用 clear_default 清除既有預設。停用會清除指定，重新啟用後要再次指定。原生 SDK 一律帶入配給與版本。
+
+重試同一次管理操作時沿用 operationId 及完整內容。修改決策請用新的 operationId。發現資源問題時先檢閱受影響的 Client、配給與任務，區分一般停用、正常退役與不可逆的緊急撤銷。
+
 ## 啟動、等待與送件
 
 以下為 Node.js 用法。整個後端共用長生命週期的 Client，在服務結束時關閉。Go 與 Java 的方法對照見 [SDK 規格](../requirements/consumer-registration/sdk.md)。
