@@ -81,7 +81,7 @@ export function blockers(review: Review) {
   const reasons = new Set<string>();
   for (const item of review.items) {
     if (item.error) reasons.add(item.name + ' · ' + item.error.message);
-    for (const id of item.dependencies ?? []) {
+    for (const id of dependencies(item, review.items)) {
       const dep = items.get(id);
       if (!dep || !['approved', 'enabled'].includes(dep.status)) {
         reasons.add(dep ? dep.name + ' · ' + states[dep.status] : id + ' · 未提供相依明細');
@@ -89,4 +89,38 @@ export function blockers(review: Review) {
     }
   }
   return [...reasons];
+}
+
+// CR31 returns full names for resource edges. Resolve by kind when a Skill
+// and Harness share a name. Platform references may be outside this request.
+export function dependencies(item: Item, items: Item[]) {
+  const edges = new Set<string>();
+  for (const name of item.dependencies ?? []) {
+    const direct = items.find(i => i.itemId === name);
+    if (direct) { edges.add(direct.itemId); continue; }
+    const refers = (refs?: Reference[]) => refs?.some(r => (typeof r === 'string' ? r : r.name) === name);
+    const skill = refers(item.requirement?.requiredSkills);
+    const harness = refers(item.requirement?.harnesses);
+    const matches = items.filter(i => i.name === name &&
+      ((i.kind === 'skill' && (skill || !harness)) || (i.kind === 'harness' && (harness || !skill))));
+    if (!matches.length) edges.add(name);
+    for (const match of matches) edges.add(match.itemId);
+  }
+  if (item.kind === 'skill' || item.kind === 'harness') {
+    const ns = items.find(i => i.kind === 'namespace' && i.name === item.name.slice(0, item.name.lastIndexOf('.')));
+    if (ns) edges.add(ns.itemId);
+  }
+  return [...edges];
+}
+
+export function selection(item: Item) {
+  return { itemId: item.itemId, expectedRevision: item.revision };
+}
+
+export type Candidate = { itemId: string; candidateId: string; candidateRevision: number; missing: string[]; permissions: string[] };
+export type Impact = { bindings: Pin[]; projects?: string[]; tasks?: string[]; clients?: string[]; targets?: string[] };
+export type Preview = { candidates: Candidate[]; impact: Impact };
+
+export function candidatePin(c: Candidate) {
+  return { candidateId: c.candidateId, candidateRevision: c.candidateRevision };
 }

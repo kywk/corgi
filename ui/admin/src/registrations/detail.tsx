@@ -3,22 +3,26 @@ import { Button, EmptyState, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminRequest } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
-import { blockers, kinds, needsMe, reference, states } from './reviews';
+import { Batch, Decisions } from './decisions';
+import type { Workflow } from './workflow';
+import type { Candidate, Preview } from './reviews';
+import { dependencies, selection, blockers, kinds, needsMe, reference, states } from './reviews';
 import type { Item, Review } from './reviews';
 
-type Props = { review: Review; actor: string; preview?: AdminRequest; path: string; onAccessLost: () => void };
+type Props = { flow?: Workflow; review: Review; actor: string; preview?: AdminRequest; path: string; onAccessLost: () => void };
 
 function Label({ item }: { item: Item }) {
   return <>{item.name} · r{item.revision} <StatusBadge tone={item.error ? 'danger' :
     item.status === 'enabled' ? 'success' : 'neutral'}>{states[item.status]}</StatusBadge></>;
 }
 
-export function ReviewDetail({ review, actor, preview, path, onAccessLost }: Props) {
+export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost }: Props) {
   const { items, accessClient, submittedAt } = review;
-  const [selected, select] = useState(() => items.find(i => needsMe(i, actor)) ?? items[0]);
+  const [id, select] = useState(() => (items.find(i => needsMe(i, actor)) ?? items[0])?.itemId);
+  const selected = items.find(i => i.itemId === id) ?? items[0];
   const heading = useRef<HTMLHeadingElement>(null);
   function open(item: Item) {
-    select(item);
+    select(item.itemId);
     requestAnimationFrame(() => {
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView({ block: 'nearest' });
@@ -27,7 +31,8 @@ export function ReviewDetail({ review, actor, preview, path, onAccessLost }: Pro
   if (!selected) return <EmptyState title="這份申請沒有可見的項目" text="請向 Workspace 管理者確認項目權限。" />;
   const agents = items.filter(i => i.kind === 'agent');
   const reasons = blockers(review);
-  const dependents = items.filter(item => item.dependencies?.includes(selected.itemId));
+  const dependents = items.filter(item => dependencies(item, items).includes(selected.itemId));
+  const deps = dependencies(selected, items);
   const action = selected.actionRequired ?? selected.error?.actionRequired;
   return <>
     <Panel title={accessClient}>
@@ -38,6 +43,7 @@ export function ReviewDetail({ review, actor, preview, path, onAccessLost }: Pro
     </Panel>
     <div className="review-columns">
       <Panel title="需求與相依資源">
+        {flow?.can('registration.decide') && <fieldset disabled={flow.busy}><Batch flow={flow} review={review} /></fieldset>}
         <div className="review-index">{items.map(item => <Button key={item.itemId}
           aria-pressed={selected === item} onClick={() => open(item)}>
           <span>{kinds[item.kind]} · <Label item={item} />
@@ -54,8 +60,8 @@ export function ReviewDetail({ review, actor, preview, path, onAccessLost }: Pro
             {selected.error.reasons?.join('、')} <code>{selected.error.code} · {selected.error.traceId}</code>
             {selected.error.retryAfter !== undefined && <p>{selected.error.retryAfter} 秒後可重試</p>}
           </div>}
-          {!!selected.dependencies?.length && <div><h3>相依項目</h3>
-            {selected.dependencies.map(id => {
+          {!!deps.length && <div><h3>相依項目</h3>
+            {deps.map(id => {
               const item = items.find(i => i.itemId === id);
               return item ? <Button key={id} onClick={() => open(item)}><span><Label item={item} /></span></Button>
                 : <p key={id}>{id} · 未提供相依明細</p>;
@@ -71,11 +77,11 @@ export function ReviewDetail({ review, actor, preview, path, onAccessLost }: Pro
             {selected.evidenceId && <p>試跑證據 <code>{selected.evidenceId}</code></p>}
             {selected.requirement ? <Requirement data={selected.requirement} /> :
               selected.kind === 'agent' && <p>未提供需求與工具清單。</p>}
-            {selected.kind === 'agent' && (preview ?
-              <Candidates request={preview} path={path} item={selected} onAccessLost={onAccessLost} />
-              : <p>未獲候選預覽權限，請洽 Workspace 管理者。</p>)}
           </section>
           <VersionText item={selected} />
+          <fieldset disabled={flow?.busy} key={flow?.epoch}>
+            <Controls item={selected} review={review} path={path} request={preview} flow={flow} onAccessLost={onAccessLost} />
+          </fieldset>
         </div>
       </Panel>
     </div>
@@ -97,42 +103,42 @@ function Requirement({ data }: { data: NonNullable<Item['requirement']> }) {
   </>;
 }
 
-type Preview = {
-  candidates: { itemId: string; candidateId: string; candidateRevision: number; missing: string[]; permissions: string[] }[];
-  impact: { bindings: { bindingId: string; bindingRevision: number }[]; projects?: string[];
-    tasks?: string[]; clients?: string[]; targets?: string[] };
-};
-
-function Candidates({ request, path, item, onAccessLost }: {
-  request: AdminRequest; path: string; item: Item; onAccessLost: () => void;
+function Controls({ request, path, item, onAccessLost, flow, review }: {
+  request?: AdminRequest; path: string; item: Item; onAccessLost: () => void; flow?: Workflow; review: Review;
 }) {
+  const [candidate, choose] = useState<Candidate>();
   const [enabled, setEnabled] = useState(false);
   // The frozen preview operation is read-only and takes a versioned JSON selection.
-  const read = useAdminRead(useCallback((signal: AbortSignal) => request<Preview>(path + '/preview', {
-    method: 'POST', signal, body: JSON.stringify({ items: [{ itemId: item.itemId, expectedRevision: item.revision }] }),
+  const read = useAdminRead(useCallback((signal: AbortSignal) => request!<Preview>(path + '/preview', {
+    method: 'POST', signal, body: JSON.stringify({ items: [selection(item)] }),
   }), [request, path, item]), undefined, enabled);
   const status = read.failure instanceof AdminError ? read.failure.status : undefined;
   useLayoutEffect(() => {
     if (status === 401 || status === 403 || status === 404) onAccessLost();
   }, [status, onAccessLost]);
-  if (!enabled) return <Button onClick={() => setEnabled(true)}>預覽候選與權限</Button>;
-  if (status === 409) return <Notice message="設定已更新，請返回清單重新開啟申請並檢視差異。" />;
-  if (!read.data) return <ReadFeedback resource={read} label="候選與權限" />;
-  const { candidates, impact } = read.data;
-  return <>
+  const { candidates = [], impact } = read.data ?? {};
+  return <div className="ag-stack">
+    {item.kind !== 'namespace' && (!request ? <p>未獲候選預覽權限，請洽 Workspace 管理者。</p> :
+      !enabled ? <Button onClick={() => setEnabled(true)}>預覽候選與權限</Button> :
+      status === 409 ? <><Notice message="設定已更新，請重新檢視差異。" /><Button onClick={flow?.refresh}>重新載入申請</Button></> :
+      !read.data ? <ReadFeedback resource={read} label="候選與權限" /> : <>
     {[true, false].map(ready => {
-      const group = candidates.filter(c => c.itemId === item.itemId && (c.missing.length === 0) === ready);
+      const group = candidates.filter(c => c.itemId === item.itemId && ((c.missing ?? []).length === 0) === ready);
       return <div key={String(ready)}><h4>{ready ? '全部符合' : '需補配置'}（{group.length}）</h4>
         {group.map(c => <p key={c.candidateId + ':' + c.candidateRevision}>{c.candidateId} r{c.candidateRevision}
-          <br />權限 · {c.permissions.join('、') || '未列出'}
+          <br />權限 · {c.permissions?.join('、') || '未列出'}
+          {flow && <Button aria-pressed={candidate?.candidateId === c.candidateId && candidate.candidateRevision === c.candidateRevision}
+            onClick={() => choose({ ...c, missing: c.missing ?? [], permissions: c.permissions ?? [] })}>選取 {c.candidateId} r{c.candidateRevision}</Button>}
           {!ready && <><br />缺口 · {c.missing.join('、')}</>}</p>)}</div>;
     })}
-    <details><summary>影響範圍</summary>
+    {impact && <details><summary>影響範圍</summary>
       <p>配給 · {impact.bindings.map(b => b.bindingId + ' r' + b.bindingRevision).join('、') || '無'}</p>
       {Object.entries({ Project: impact.projects, 消費端: impact.clients, 目標: impact.targets, 任務: impact.tasks })
         .map(([key, values]) => values && <p key={key}>{key} · {values.join('、') || '無'}</p>)}
-    </details>
-  </>;
+    </details>}
+    </>)}
+    {flow && status !== 409 && <Decisions key={JSON.stringify(candidate)} item={item} flow={flow} review={review} candidate={candidate} />}
+  </div>;
 }
 
 export function VersionText({ item }: { item: Item }) {
