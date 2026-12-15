@@ -35,7 +35,19 @@ export function ContractDetail({ contract, title }: { contract: PublicationContr
   </details>;
 }
 
-export function PublicationDirectory({ settings, publications }: {
+export function publicationPaths(projectId: string, alias: string) {
+  const project = 'v1/projects/' + encodeURIComponent(projectId);
+  const agent = project + '/agents/' + encodeURIComponent(alias);
+  return [
+    ['Agent Card URL', agent + '/.well-known/agent-card.json'],
+    ['HTTP 基底', agent + '/http'],
+    ['JSON-RPC URL', agent + '/a2a'],
+    ['MCP URL', project + '/mcp'],
+  ];
+}
+
+export function PublicationDirectory({ settings, publications, projectId }: {
+  projectId: string;
   settings: PublicationSettings; publications?: EffectivePublication[];
 }) {
   const [input, setInput] = useState(() => new URL('./', document.baseURI).href);
@@ -53,8 +65,7 @@ export function PublicationDirectory({ settings, publications }: {
       <summary>{item.alias} · {item.target.type} {item.target.id} · v{item.revision}</summary>
       <div className="ag-stack">
         <p>MCP 工具名稱 <code>{item.tool_name}</code></p>
-        {base && [['Agent Card URL', item.card_path], ['HTTP 基底', item.http_path],
-          ['JSON-RPC URL', item.jsonrpc_path], ['MCP URL', 'mcp']].map(([label, path]) =>
+        {base && publicationPaths(projectId, item.alias).map(([label, path]) =>
           <CopyURL key={base + path} label={label} url={base + path} />)}
         <ContractDetail title="核准契約與輸入輸出 Schema" contract={item.contract} />
         {(['input_schema', 'output_schema'] as const).map(key => <div key={key}>

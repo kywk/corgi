@@ -26,7 +26,7 @@ npm run dev:starter
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Workspace API Key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
 正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將管理台部署目錄下的 `./v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
@@ -34,14 +34,26 @@ GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 
 1. 新增 Project 並綁定 Workspace。
 2. 在「政策與配額」設定平台上限及啟用政策。消費端 Key 至少需要一個已綁定且列入平台上限的 Workspace。
-3. 依需求設定模型、登錄執行節點，再核發消費端 Key。輪替後先部署新 Key，再撤銷舊 Key。
-4. 在「Agent 任務」依 Project、狀態或關鍵字篩選，每頁 50 筆。從清單或「稽核紀錄」開啟任務時，管理台依任務 ID 獨立載入明細。切換 Project 篩選會關閉明細。
+3. 選擇 Workspace → API Key，設定一個以上的專案授權。專案入口只預先篩選清單。非正式環境直接核發，正式環境由另一位管理者審核後，申請人從申請佇列領取一次。輪替沿用譜系和全部授權。
+4. 專案 ID 由服務產生。編輯 Slug 後舊值立即失效。專案與發布目標各自保留開關，恢復專案時請核對有效狀態。遇到版本衝突先比對最新設定。
+5. 在「Agent 任務」依 Project、狀態或關鍵字篩選，每頁 50 筆。從清單或「稽核紀錄」開啟任務時，管理台依任務 ID 獨立載入明細。切換 Project 篩選會關閉明細。
 
 平台管理者可到「Harness 與 Skill → 平台 Harness → 適用 Project → 進階設定」編輯強制政策的平台驗收案例，經具名雙人覆核發布。Project 管理者可在資源的「隔離試跑」查看平台案例結果，並使用 Project 試跑方案預檢、確認費用及重驗。
 
 「綁定 Workspace」與「新增模型」會送出 `If-None-Match: *`。收到 412 `already_exists` 時，表單會提示更換識別碼。
 
 任務清單與明細的輪詢間隔為 3 秒，執行節點與資源池為 5 秒。瀏覽器分頁隱藏時，管理台暫停輪詢並取消進行中的輪詢請求，分頁恢復顯示時立即更新。
+
+### AT-34 管理台合成驗證
+
+從 ui 目錄執行，使用 B0 樣本攔截 HTTP，不會寫入實際 Gateway。涵蓋 Chromium 與 WebKit 桌面及窄螢幕。
+
+```sh
+npm run build
+npm run e2e:install
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.venv/browsers" .venv/bin/python -m playwright install webkit
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.venv/browsers" .venv/bin/python -B scripts/availability.py
+```
 
 ## 在宿主使用 UI 套件
 

@@ -10,7 +10,7 @@ import { canReportKeyLeak } from '../workbench/workbench-access';
 test('leak report form uses a required masked input and a live result', () => {
   const html = renderToStaticMarkup(<KeyLeakReportPage client={{ reportKeyLeak: async () => ({ matched: false }) }} />);
   assert.match(html, /<form(?=[^>]*method="post")(?=[^>]*autocomplete="off")/i);
-  assert.match(html, /<label[^>]*>疑似外洩的 Project Key/);
+  assert.match(html, /<label[^>]*>疑似外洩的 Workspace API Key/);
   assert.match(html, /<input(?=[^>]*required="")(?=[^>]*type="password")(?=[^>]*autocomplete="off")/i);
   assert.match(html, /<label[^>]*>通報來源/);
   assert.match(html, /<div role="status">/);

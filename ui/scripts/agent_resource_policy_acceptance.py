@@ -308,7 +308,11 @@ def run(browser, base, run_id, project, evidence):
                     ("qa", project, project_name, own_resource, "p5-own-a"),
                     ("records", other, other_name, other_resource, "p5-own-b"),
                 ):
-                    create_workspace(author.context, base, workspace, [(project_id, name)])
+                    project_id, = create_workspace(author.context, base, workspace, [(project_id, name)])
+                    if workspace == "qa":
+                        project = project_id
+                    else:
+                        other = project_id
                     seed_resource(author.context, base, f"/admin/workspaces/{workspace}/projects/{project_id}/agent-resources",
                                   run_id=run_id, slug=slug, name=local_name, kind="skill")
                 assign_group(author.context, base, "project", "workspace admin", "qa")

@@ -51,11 +51,11 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
     suffix = fixture_id or uuid4().hex[:8]
     workspace = f"smoke-{suffix}"
     sibling = f"sibling-{suffix}"
-    project = "notes"
+    slug = "notes"
     provider = f"provider-{suffix}"
     model = "summary"
     agent = f"summary-{suffix}"
-    scope = f"/admin/workspaces/{workspace}/projects/{project}"
+    scope = ""
     browser_errors = []
     failed_reads = []
     requests = []
@@ -135,22 +135,28 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         form.get_by_role("button", name="建立 Workspace").press("Enter")
         action("新增 Project").press("Enter")
         form = page.get_by_role("form", name="Project 基本資料")
-        form.get_by_label("Project ID").fill(project)
+        form.get_by_label("Slug").fill(slug)
         form.get_by_label("名稱").fill("管理台部署驗證專案")
+        form.get_by_role("button", name="查看建立摘要").press("Enter")
+        form = page.get_by_role("form", name="建立摘要")
         with page.expect_response(response_for(f"/admin/workspaces/{workspace}/projects", "POST")) as created:
             form.get_by_role("button", name="建立 Project").press("Enter")
-        assert check_response(created.value, 201)["workspace_id"] == workspace
-        expect(action("Keys 與治理", "link")).to_be_visible()
+        result = check_response(created.value, 201)
+        assert result["workspace_id"] == workspace and result["slug"] == slug
+        project = result["id"]
+        scope = f"/admin/workspaces/{workspace}/projects/{project}"
+        expect(action("專案的 API Key", "link")).to_be_visible()
         api("POST", "/admin/workspaces", {"id": sibling, "name": "同名專案所在的工作區"}, status=201)
-        api("POST", f"/admin/workspaces/{sibling}/projects", {"id": project, "name": "同名專案"}, status=201)
+        peer = api("POST", f"/admin/workspaces/{sibling}/projects", {"slug": slug, "name": "同名專案"}, status=201)["id"]
+        assert peer != project
 
-        action("Keys 與治理", "link").press("Enter")
+        action("專案的 API Key", "link").press("Enter")
         page.set_viewport_size({"width": 390, "height": 844})
         issue = action("核發 Key")
         expect(issue).to_be_enabled()
         issue.press("Enter")
         key_form = page.get_by_role("form", name="核發 API Key")
-        name = key_form.get_by_label("名稱")
+        name = key_form.locator("[name=name]")
         expect(key_form.get_by_role("heading", name="核發 API Key")).to_be_focused()
         page.keyboard.press("Tab")
         expect(name).to_be_focused()
@@ -159,7 +165,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         environment = key_form.get_by_label("環境")
         expect(environment).to_be_focused()
         page.keyboard.press("Space")
-        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowUp")
         page.keyboard.press("Enter")
         expect(environment).to_have_value("non_prod")
         for label, value in [("負責人 ID", "smoke-owner"), ("所屬團隊", "smoke-team"), ("用途說明", "驗證專案範圍")]:
@@ -167,13 +173,14 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
             control = key_form.get_by_label(label)
             expect(control).to_be_focused()
             control.fill(value)
+        key_form.get_by_label("允許存取 管理台部署驗證專案").press("Space")
         no_overflow()
-        page.keyboard.press("Tab")
-        expect(key_form.get_by_role("button", name="核發", exact=True)).to_be_focused()
-        with page.expect_response(response_for(scope + "/keys", "POST")) as issued:
-            page.keyboard.press("Enter")
+        keys_path = f"/admin/workspaces/{workspace}/api-keys"
+        with page.expect_response(response_for(keys_path, "POST")) as issued:
+            key_form.get_by_role("button", name="核發", exact=True).press("Enter")
         payload = check_response(issued.value, 201)
-        assert (payload["key"]["workspace_id"], payload["key"]["project_id"]) == (workspace, project)
+        assert payload["key"]["workspaceId"] == workspace
+        assert [g["projectId"] for g in payload["key"]["grants"]] == [project]
         expect(action("已核發 API Key", "heading")).to_be_focused()
         if page.locator(".admin-token-value").text_content() != payload["token"]:
             raise AssertionError("The one-time key differs from the Gateway response")
@@ -184,7 +191,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         page.keyboard.press("Enter")
         expect(issue).to_be_focused()
         expect(page.locator(".admin-token-value")).to_have_count(0)
-        assert not api("GET", f"/admin/workspaces/{sibling}/projects/{project}/keys")["keys"]
+        assert not api("GET", f"/admin/workspaces/{sibling}/api-keys")["items"]
         with browser.new_context() as consumer:
             api("GET", "/admin/workspaces", status=403, client=consumer.request, credential=payload["token"])
         if screenshots:
@@ -254,7 +261,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
         api("PUT", scope + "/policy", {"expected_version": 1, "policy": policy, "limits": policy})
         assignment = api("PUT", scope + f"/agents/{agent}", {"allow_project_customization": False})
         assert (assignment["provider_id"], assignment["model_id"]) == (provider, model)
-        api("PUT", f"/admin/workspaces/{sibling}/projects/{project}/agents/{agent}",
+        api("PUT", f"/admin/workspaces/{sibling}/projects/{peer}/agents/{agent}",
             {"allow_project_customization": False}, status=403)
 
         open_page(f"projects/{project}/agents?workspace_id={workspace}&agent_id={agent}")
@@ -287,7 +294,7 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                     expect(review.get_by_role("button", name="Rudy", exact=True)).to_be_visible()
                     api("POST", draft_path + "/approve", expected, client=reviewer.request)
             api("POST", draft_path + "/publish", expected)
-            task_id = delegate(browser, base, agent, payload, suffix, "合成資料", api)
+            task_id = delegate(browser, base, agent, payload, suffix, "合成資料")
             if fixture_id:
                 node = f"worker-{suffix}"
                 node_path = f"/nodes/{node}"
@@ -398,14 +405,14 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                 action("儲存政策草稿").press("Enter")
             overrides = check_response(policy_write.value, 200)["settings"]["project_overrides"]
             assert {(row["workspace_id"], row["project_id"], row["rule"]["state"]) for row in overrides} == {
-                (workspace, project, "optional"), (sibling, project, "required"),
+                (workspace, project, "optional"), (sibling, peer, "required"),
             }
 
             action("緊急停用").press("Enter")
             dialog = page.get_by_role("dialog")
             dialog.get_by_role("combobox", name="封鎖範圍", exact=True).select_option("projects")
-            for ws, _ in labels:
-                dialog.get_by_label("加入 Project").select_option(f"{ws}/{project}")
+            for ws, pid in [(workspace, project), (sibling, peer)]:
+                dialog.get_by_label("加入 Project").select_option(f"{ws}/{pid}")
                 dialog.get_by_role("button", name="加入", exact=True).press("Enter")
             dialog.get_by_label("停用原因代碼").fill("smoke_disable")
             with page.expect_response(response_for(resource_path + "/policy/emergency-disable", "POST")) as disable:
@@ -413,10 +420,28 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
             disabled_scope = check_response(disable.value, 202)["scope"]
             assert disabled_scope["kind"] == "projects"
             assert {(row["workspace_id"], row["project_id"]) for row in disabled_scope["projects"]} == {
-                (workspace, project), (sibling, project),
+                (workspace, project), (sibling, peer),
             }
             expect(dialog).to_be_hidden()
             no_overflow()
+
+        # 封存其中一個專案後，共用譜系仍保有另一個專案的授權。
+        second = api("POST", f"/admin/workspaces/{workspace}/projects", {"name": "封存驗證"}, status=201)["id"]
+        lineage = payload["key"]["lineageId"]
+        current = api("GET", keys_path)
+        grant = payload["key"]["grants"][0]
+        api("PATCH", f"{keys_path}/{lineage}", {"revision": current["revision"],
+            "grants": [grant, {**grant, "projectId": second}]})
+        open_page(f"projects/{second}?workspace_id={workspace}")
+        action("封存 Project").press("Enter")
+        archive = page.get_by_role("dialog")
+        expect(archive).to_contain_text("共用 Key 在其他專案的授權不受影響")
+        archive.get_by_label("變更原因").fill("驗證封存範圍")
+        archive.get_by_role("button", name="繼續封存").press("Enter")
+        archive.get_by_role("button", name="確認封存").press("Enter")
+        expect(page.get_by_text("此 Project 已封存，僅供查閱。")).to_be_visible()
+        saved = api("GET", f"{keys_path}/{lineage}")
+        assert saved["status"] == "active" and [g["projectId"] for g in saved["grants"] if g["enabled"]] == [project]
 
         open_page("audit")
         expect(action("稽核紀錄", "heading")).to_be_visible()

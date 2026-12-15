@@ -13,15 +13,16 @@ from enterprise_ldap_fixture import local_gateway
 
 
 def seed(context, base, project):
-    create_workspace(context, base, "qa", [(project, "待審驗收 Project")])
-    create_workspace(context, base, "demo", [(project, "待審驗收 Project")])
+    slug = project
+    project, = create_workspace(context, base, "qa", [(project, "待審驗收 Project")])
+    demo_id, = create_workspace(context, base, "demo", [(slug, "待審驗收 Project")])
     assign_group(context, base, "project", "workspace admin", "qa")
     provider, model = "inbox", "summary"
     seed_model(context, base, provider, model, ("qa", "demo"))
     policy = {"capabilities": ["work"], "tools": [], "resource_pools": [], "model_ids": [model],
               "max_concurrency": 2, "model_request_budget": 10}
-    for workspace in ("qa", "demo"):
-        call(context, base, "PUT", f"/admin/workspaces/{workspace}/projects/{project}/policy",
+    for workspace, current in (("qa", project), ("demo", demo_id)):
+        call(context, base, "PUT", f"/admin/workspaces/{workspace}/projects/{current}/policy",
              {"expected_version": 1, "policy": policy, "limits": policy})
     agent = {"name": "會議紀錄摘要與待辦事項品質檢查", "enabled": True, "capability": "work",
              "model_route": "node_direct", "provider_id": provider, "model_id": model, "model_requests": 2, "harness": "",
@@ -29,7 +30,7 @@ def seed(context, base, project):
     for agent_id in ("qa-summary", "catalog-review"):
         call(context, base, "POST", "/admin/company-agents", {"id": agent_id, **agent}, status=201)
     qa = f"/admin/workspaces/qa/projects/{project}/agents/qa-summary"
-    demo = f"/admin/workspaces/demo/projects/{project}/agents/catalog-review"
+    demo = f"/admin/workspaces/demo/projects/{demo_id}/agents/catalog-review"
     catalog = "/admin/company-agents/catalog-review"
     call(context, base, "PUT", qa, {"allow_project_customization": True})
     call(context, base, "PATCH", qa, {"skills": ["format"]})
@@ -51,7 +52,7 @@ def seed(context, base, project):
     qa_draft = submit(qa, 2, "qa-skills", assignment)
     submit(qa, 2, "qa-skills-followup", assignment)
     submit(demo, 0, "demo-assignment", assignment)
-    return qa_draft
+    return project, qa_draft
 
 
 def inbox_rows(page):
@@ -74,7 +75,7 @@ def verify(browser, base, project, screenshots):
     platform, reviewer, scoped = page(1440), page(1440), page(390)
     sign_in(platform, base, "platform", "#release-inbox")
     expect_counts(platform, 0, 0)
-    qa_draft = seed(platform.context, base, project)
+    project, qa_draft = seed(platform.context, base, project)
 
     sign_in(reviewer, base, "reviewer", "#company-agents")
     summary = reviewer.locator(".release-inbox-summary")

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest, AdminScope, AdminSession } from '../api';
+import type { AdminRequest, AdminScope, AdminSession, KeyEntry } from '../api';
 import { DateTime, Panel, ReadFeedback, useAdminAction, useAdminRead } from '../components';
 import { useAccessRecovery } from '../enterprise/scoped-client';
 import { attestKeyReview, canAttestKeyReview, keyReviewScopes, readKeyReviews, reviewStatuses } from './key-review-api';
@@ -27,9 +27,9 @@ export function KeyReviewsPage({ request, session, scope = {}, onAccessLost, emb
       const ws = reviews[0]?.workspace_id ?? scopes[index].workspace_id;
       for (const review of reviews) {
         const reviewWorkspace = review.workspace_id ?? ws;
-        const reviewScope = { workspace_id: reviewWorkspace, project_id: review.project_id };
-        const canAttest = Boolean(reviewWorkspace && (rows.get(review.id)?.canAttest || canAttestKeyReview(session, reviewScope)));
-        rows.set(review.id, { review, workspaceId: reviewWorkspace, canAttest });
+        const reviewScope = { workspace_id: reviewWorkspace };
+        const canAttest = Boolean(reviewWorkspace && (rows.get(JSON.stringify([reviewWorkspace, review.id]))?.canAttest || canAttestKeyReview(session, reviewScope)));
+        rows.set(JSON.stringify([reviewWorkspace, review.id]), { review, workspaceId: reviewWorkspace, canAttest });
       }
     });
     return [...rows.values()].sort((a, b) => Date.parse(a.review.due_at) - Date.parse(b.review.due_at) ||
@@ -59,10 +59,10 @@ export function KeyReviewsPage({ request, session, scope = {}, onAccessLost, emb
       <div role="status" className={message ? 'key-review-feedback admin-success' : undefined}>{message}</div>
       <ReadFeedback resource={resource} label="複核清單" />
       {resource.data?.length ? <DataTable caption="Key 定期複核清單" className="admin-keys-table">
-        <thead><tr><th scope="col">Project／譜系</th><th scope="col">到期與狀態</th>
+        <thead><tr><th scope="col">Workspace／譜系</th><th scope="col">到期與狀態</th>
           <th scope="col">{status === 'done' ? '確認紀錄' : '操作'}</th></tr></thead>
-        <tbody>{resource.data.map(({ review, workspaceId, canAttest }) => <tr key={review.id} role="row">
-          <th scope="row" role="rowheader">{review.project_id}
+        <tbody>{resource.data.map(({ review, workspaceId, canAttest }) => <tr key={JSON.stringify([workspaceId, review.id])} role="row">
+          <th scope="row" role="rowheader">
             {workspaceId ? <code className="admin-subline">{workspaceId}</code> : null}
             <span className="admin-subline">譜系 <code>{review.lineage_id}</code></span>
           </th>
@@ -102,6 +102,11 @@ function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const note = useRef<HTMLTextAreaElement>(null);
+  const detail = useAdminRead(useCallback((signal: AbortSignal) => request<KeyEntry>(
+    `/workspaces/${encodeURIComponent(review.workspace_id)}/api-keys/${encodeURIComponent(review.lineage_id)}`, { signal }),
+    [request, review.workspace_id, review.lineage_id]));
+  const key = detail.data;
+  const ready = key && key.lineageId === review.lineage_id && key.workspaceId === review.workspace_id && !detail.loading && !detail.error;
   const title = useId();
   const effect = useId();
   const outcomeName = useId();
@@ -123,7 +128,7 @@ function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
     <form method="post" className="ag-stack" onSubmit={event => {
       event.preventDefault();
       const input = note.current;
-      if (!input) return;
+      if (!input || !ready) return;
       const value = input.value.trim();
       if (!value) {
         input.setCustomValidity('請填寫複核備註。');
@@ -131,14 +136,16 @@ function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
         return;
       }
       void run(async () => {
-        const result = await attestKeyReview(request, review, outcome, value);
+        const result = await attestKeyReview(request, { ...review, revision: key.revision }, outcome, value);
         dialog.current?.close();
         onSaved(result);
       });
     }}>
       <h1 id={title}>確認 Key 複核</h1>
-      <p><strong>{review.project_id}</strong> · 譜系 <code>{review.lineage_id}</code></p>
-      <fieldset className="admin-options" disabled={busy}>
+      <p><strong>{review.workspace_id}</strong> · 譜系 <code>{review.lineage_id}</code></p>
+      <ReadFeedback resource={detail} label="譜系授權" />
+      {ready && <p>{key.name} · {key.grants.map(g => g.projectId).join('、')}</p>}
+      <fieldset className="admin-options" disabled={busy || !ready}>
         <legend>複核結果</legend>
         <div className="key-review-options">
           {Object.entries(outcomes).map(([value, label]) => <label className="admin-check" key={value}>
@@ -148,7 +155,7 @@ function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
           </label>)}
         </div>
       </fieldset>
-      <p id={effect}>{outcome === 'revoke' ? '將撤銷整個譜系的有效 Key，並取消相關執行中的工作。' : '將從確認時間起排定下一次複核。'}</p>
+      <p id={effect}>{outcome === 'revoke' ? '將撤銷整個譜系的有效 Key，且無法恢復。' : '將從確認時間起排定下一次複核。'}</p>
       <Field label="複核備註" required error={invalidNote ? '請填寫複核備註。' : undefined}>{control =>
         <textarea {...control} ref={note} rows={3} readOnly={busy} onInvalid={() => setInvalidNote(true)} onInput={event => {
           event.currentTarget.setCustomValidity('');
@@ -158,7 +165,7 @@ function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
       {error ? <Notice message={error} /> : null}
       <div className="ag-actions">
         <Button disabled={busy} onClick={dismiss}>取消</Button>
-        <Button type="submit" disabled={busy} variant={outcome === 'revoke' ? 'danger-outline' : 'primary'}>
+        <Button type="submit" disabled={busy || !ready} variant={outcome === 'revoke' ? 'danger-outline' : 'primary'}>
           {busy ? '處理中…' : `確認${outcomes[outcome]}`}
         </Button>
       </div>

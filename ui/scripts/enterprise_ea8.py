@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ldap_fixture import local_gateway, submit_login
 from smoke import model_catalog
-from gateway_fixture import delegate, publication_settings
+from gateway_fixture import delegate, issue_key, publication_settings
 
 
 CAPABILITY = "notes.summarize"
@@ -97,8 +97,8 @@ def create_workspace(context, base, workspace, projects):
     workspaces = call(context, base, "GET", "/admin/workspaces")["workspaces"]
     if not any(row["id"] == workspace for row in workspaces):
         call(context, base, "POST", "/admin/workspaces", {"id": workspace, "name": workspace}, status=201)
-    for project, name in projects:
-        call(context, base, "POST", f"/admin/workspaces/{workspace}/projects", {"id": project, "name": name}, status=201)
+    return [call(context, base, "POST", f"/admin/workspaces/{workspace}/projects",
+                 {"slug": slug, "name": name}, status=201)["id"] for slug, name in projects]
 
 
 def assign_group(context, base, group, role, workspace, permissions=()):
@@ -120,9 +120,10 @@ def seed_model(context, base, provider, model, workspaces):
 
 def create_projects(platform, base, project, other, *, managed_route="node_direct"):
     context = platform.context
-    create_workspace(context, base, "qa", [(project, "EA8 筆記 Project")])
-    create_workspace(context, base, "demo", [(project, "EA8 第二工作區 Project")])
-    create_workspace(context, base, "records", [(other, "EA8 紀錄 Project")])
+    slug = project
+    project, = create_workspace(context, base, "qa", [(slug, "EA8 筆記 Project")])
+    demo, = create_workspace(context, base, "demo", [(slug, "EA8 第二工作區 Project")])
+    other, = create_workspace(context, base, "records", [(other, "EA8 紀錄 Project")])
     workspaces = ("qa", "demo", "records")
     if managed_route == "gateway":
         with model_catalog(MODEL) as endpoint:
@@ -136,7 +137,7 @@ def create_projects(platform, base, project, other, *, managed_route="node_direc
             call(context, base, "PUT", f"/admin/workspaces/{workspace}/provider-grants/{PROVIDER}", {"enabled": True})
     else:
         seed_model(context, base, PROVIDER, MODEL, workspaces)
-    for workspace, current in (("qa", project), ("demo", project), ("records", other)):
+    for workspace, current in (("qa", project), ("demo", demo), ("records", other)):
         path = f"/admin/workspaces/{workspace}/projects/{current}"
         policy = {
             "capabilities": [CAPABILITY], "tools": [TOOL], "resource_pools": [project],
@@ -148,6 +149,7 @@ def create_projects(platform, base, project, other, *, managed_route="node_direc
     assign_group(context, base, "operator", ROLE["operator"], "demo")
     call(context, base, "PUT", "/admin/release-governance", {"enabled": True})
     call(context, base, "PUT", f"/admin/workspaces/qa/projects/{project}/release-governance", {"enabled": True})
+    return project, demo, other
 
 
 def release_agent(platform, reviewer, base, project, agent):
@@ -249,9 +251,9 @@ def verify_project(page, base, project, other, fragment, agent):
     expect(page.get_by_role("heading", name="選擇授權範圍")).to_be_visible()
     expect(effective).to_have_count(0)
     call(page.context, base, "GET", f"/admin/workspaces/records/projects/{other}/agents", status=404)
-    page.goto(base + f"#projects/{project}/keys?workspace_id=qa")
-    expect(page).to_have_url(base + "#scope")
-    call(page.context, base, "GET", f"/admin/workspaces/qa/projects/{project}/keys", status=404)
+    page.goto(base + f"#api-keys?workspace_id=qa&project_id={project}")
+    expect(button(page, "核發 Key")).to_be_enabled()
+    call(page.context, base, "GET", "/admin/workspaces/records/api-keys", status=404)
 
 
 def publish_target(author, reviewer, base, workspace, project, agent):
@@ -277,9 +279,7 @@ def fixture_queue(platform, base, project, other, agent, node):
     context = platform.context
     keys = []
     for workspace, current in (("qa", project), ("records", other)):
-        key = call(context, base, "POST", f"/admin/workspaces/{workspace}/projects/{current}/keys",
-                   {"name": "EA8 合成消費端", "environment": "non_prod", "owner_actor_id": "fixture-owner",
-                    "owning_team": "fixture", "description": "驗證任務範圍"}, status=201)
+        key = issue_key(partial(call, context, base), workspace, current, "EA8 合成消費端", f"{workspace}-{agent}")
         keys.append(key)
     node_token = call(context, base, "POST", "/admin/nodes", {
         "id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "gateway",
@@ -288,9 +288,8 @@ def fixture_queue(platform, base, project, other, agent, node):
     call(context, base, "POST", f"/nodes/{node}/register", {
         "kind": "worker", "model_route": "gateway", "capabilities": [CAPABILITY], "ready_model_ids": [],
     }, token=node_token)
-    admin = partial(call, context, base)
-    task = delegate(context.browser, base, f"qa-{agent}", keys[0], "ea8-notes-1", SECRET_MARKER, admin)
-    other_task = delegate(context.browser, base, f"records-{agent}", keys[1], "ea8-records-1", SECRET_MARKER, admin)
+    task = delegate(context.browser, base, f"qa-{agent}", keys[0], "ea8-notes-1", SECRET_MARKER)
+    other_task = delegate(context.browser, base, f"records-{agent}", keys[1], "ea8-records-1", SECRET_MARKER)
     return task, other_task, node_token
 
 
@@ -498,7 +497,7 @@ def run(browser, base, project, auditor):
         assert statistics.value.status == 200
         expect(platform.get_by_role("heading", name="任務使用趨勢", exact=True)).to_be_visible()
         platform.goto(base + "#projects?all=1")
-        create_projects(platform, base, project, other, managed_route="gateway")
+        project, _, other = create_projects(platform, base, project, other, managed_route="gateway")
         fragment = release_agent(platform, reviewer, base, project, agent)
         verify_release_conflict(platform, reviewer, base, agent)
         completed["平台上架與分配"] = monotonic() - start

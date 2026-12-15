@@ -163,6 +163,8 @@ class Contract:
         elif path == "/workspaces":
             respond({"workspaces": [{"id": workspace["id"], "name": RBAC["workspaces"][workspace["id"]]["name"],
                                       "status": "active", "created_at": WHEN} for workspace in session["workspaces"]]})
+        elif path == PROJECT + "/availability":
+            respond({"projectId": "pr-notes", "revision": 1, "affectedAliases": [], "status": "active", "enabled": True})
         elif path == PROJECT:
             respond({"workspace_id": "ws-notes", "id": "pr-notes", "name": "筆記 Project", "status": "active",
                      "created_at": WHEN, "policy_version": 1, "policy": {"max_concurrency": 1}, "limits": {"max_concurrency": 1}})
@@ -324,7 +326,7 @@ def test(page, contract, screenshots, login_only):
     expect(page.get_by_role("link", name="新增 Provider")).to_have_count(0)
     page.get_by_role("combobox", name="Provider", exact=True).select_option("atlas")
     page.get_by_role("button", name="授予使用權").click()
-    expect(page.get_by_text("已授權 atlas。")).to_be_visible()
+    expect(page.get_by_text("atlas 已授權。")).to_be_visible()
     page.reload()
     grants = page.get_by_role("table", name="Workspace 的 Provider 授權")
     expect(grants.get_by_text("已授權", exact=True)).to_be_visible()
@@ -334,8 +336,8 @@ def test(page, contract, screenshots, login_only):
     assert not contract.granted
 
     navigate(page, contract, "pw01-admin", "#projects/pr-notes?workspace_id=ws-notes")
-    expect(page.get_by_role("link", name="Keys 與治理")).to_have_attribute(
-        "href", "#projects/pr-notes/keys?workspace_id=ws-notes",
+    expect(page.get_by_role("link", name="專案的 API Key")).to_have_attribute(
+        "href", "#api-keys?workspace_id=ws-notes&project_id=pr-notes",
     )
     expect(page.get_by_role("heading", name="專案營運")).to_be_visible()
     if screenshots:

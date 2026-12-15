@@ -10,7 +10,7 @@ function guide(question: string, page?: string) {
   if (/成本|預算|費用|用量/.test(question)) return '開啟「成本與預算」，先核對查詢期間與幣別，再查看模型用量和待對帳金額。';
   if (/權限|角色/.test(question)) return '到「身分與存取權」核對角色指派的 Workspace 與 Project。若沒有管理權限，請洽平台管理者。';
   if (/workspace|工作區|工作空間/i.test(question)) return '在「Projects」選擇「新增 Workspace」，填入唯一的 ID 和名稱。建立後，就能在該 Workspace 新增 Project。';
-  if (/專案|project|key/i.test(question) || page === 'projects') return '選擇 Workspace，再開啟要管理的 Project。可在「Keys 與治理」管理金鑰，在「政策與設定」調整派工上限。';
+  if (/專案|project|key/i.test(question) || page === 'projects') return '選擇 Workspace，再開啟要管理的 Project。可在Workspace 的「API Key」管理金鑰，在「政策與設定」調整派工上限。';
   return '目前使用本機示範資料。你可以試著問「如何排查失敗任務？」或「在哪裡查看成本？」。';
 }
 

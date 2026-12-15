@@ -131,7 +131,7 @@ test('single-track API clients send unified /workspaces/... paths and single-tra
       return { projects: [{ workspace_id: 'ws-notes', id: 'pr-notes', name: 'Notes' }] } as T;
     }
     return {
-      workspaces: [], projects: [], resources: [], revisions: [], enabled: false, assignments: [], effective: true,
+      items: [], revision: 1, workspaces: [], projects: [], resources: [], revisions: [], enabled: false, assignments: [], effective: true,
     } as unknown as T;
   };
 
@@ -162,7 +162,7 @@ test('single-track API clients send unified /workspaces/... paths and single-tra
   const resources = adminResources(fakeRequest);
   await resources.workspaces(signal);
   await resources.project(scope.workspace_id, scope.project_id, signal);
-  await resources.keys(scope.workspace_id, scope.project_id, signal);
+  await resources.keys(scope.workspace_id, signal);
   await resources.setProjectStatus(scope.workspace_id, scope.project_id, 'archived', 'cleanup');
 
   await providerAPI(fakeRequest).list(signal);
@@ -187,7 +187,7 @@ test('single-track API clients send unified /workspaces/... paths and single-tra
   const paths = seen.map(item => item.path);
   assert.ok(paths.every(p => !p.startsWith('/workbench')));
   assert.ok(paths.includes('/workspaces/ws-notes/projects/pr-notes'));
-  assert.ok(paths.includes('/workspaces/ws-notes/projects/pr-notes/keys'));
+  assert.ok(paths.includes('/workspaces/ws-notes/api-keys'));
   assert.ok(paths.includes('/workspaces/ws-notes/projects/pr-notes/status'));
   assert.ok(paths.includes('/providers'));
   assert.ok(paths.includes('/workspaces/ws-notes/provider-grants'));
@@ -273,7 +273,7 @@ test('single-track UI components render without legacy role selectors or /workbe
         onAccessLost={() => {}}
       />,
     );
-    assert.match(projectHtml, /#projects\/pr-notes\/keys\?workspace_id=ws-notes/);
+    assert.match(projectHtml, /#api-keys\?workspace_id=ws-notes&amp;project_id=pr-notes/);
     assert.match(projectHtml, /#projects\/pr-notes\/rehearsal\?workspace_id=ws-notes/);
     assert.doesNotMatch(projectHtml, /#workbench/);
 

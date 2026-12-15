@@ -4,14 +4,16 @@ import { json } from '../api';
 import type { AdminRequest, KeyEntry } from '../api';
 import { field, TextField, useAdminAction } from '../components';
 
-function costAlertPath(key: KeyEntry, currency: string) {
-  return `/workspaces/${encodeURIComponent(key.workspace_id)}/projects/${encodeURIComponent(key.project_id)}/keys/${encodeURIComponent(key.id)}/cost-alerts/${currency}`;
+function costAlertPath(key: KeyEntry, project: string, currency: string) {
+  return `/workspaces/${encodeURIComponent(key.workspaceId)}/projects/${encodeURIComponent(project)}/api-keys/${encodeURIComponent(key.lineageId)}/cost-alerts/${currency}`;
 }
 
 export function KeyCostAlertDialog({ target, request, onDismiss }: {
   target: KeyEntry; request: AdminRequest; onDismiss: () => void;
 }) {
   const title = useId();
+  const grants = target.grants.filter(g => g.enabled);
+  const [project, setProject] = useState(grants[0]?.projectId ?? '');
   const dialog = useRef<HTMLDialogElement>(null);
   const [message, setMessage] = useState('');
   const { busy, error, reset, run } = useAdminAction();
@@ -36,15 +38,19 @@ export function KeyCostAlertDialog({ target, request, onDismiss }: {
       const currency = field(data, 'currency');
       setMessage('');
       void run(async () => {
-        await request(costAlertPath(target, currency), json('PUT', {
+        await request(costAlertPath(target, project, currency), json('PUT', {
           period: field(data, 'period'), warning_micros: field(data, 'warning_micros'),
         }));
         setMessage(`已儲存 ${currency} 成本警示門檻。`);
       });
     }}>
       <h1 id={title}>Key 成本警示</h1>
-      <div><strong>{target.name}</strong> <code>{target.id}</code><br />譜系 ID <code>{target.lineage_id}</code></div>
-      <p className="ag-hint">同一譜系共用門檻。超過門檻時會發出警示，請求仍可繼續。</p>
+      <div><strong>{target.name}</strong> <code>{target.id}</code><br />譜系 ID <code>{target.lineageId}</code></div>
+      <Field label="警示專案" required>{control => <select {...control} value={project} disabled={busy}
+        onChange={e => setProject(e.target.value)}>
+        {grants.map(g => <option key={g.projectId}>{g.projectId}</option>)}
+      </select>}</Field>
+      <p className="ag-hint">同一專案內依譜系共用門檻。超過門檻時會發出警示，請求仍可繼續。</p>
       <TextField label="幣別" hint="輸入三碼幣別，例如 TWD。" name="currency" pattern="[A-Z]{3}" maxLength={3}
         required readOnly={busy} autoComplete="off" autoCapitalize="characters" spellCheck={false}
         onChange={event => { event.currentTarget.value = event.currentTarget.value.toUpperCase(); }} />
@@ -63,7 +69,7 @@ export function KeyCostAlertDialog({ target, request, onDismiss }: {
           const currency = input.value;
           setMessage('');
           void run(async () => {
-            await request(costAlertPath(target, currency), { method: 'DELETE' });
+            await request(costAlertPath(target, project, currency), { method: 'DELETE' });
             setMessage(`已移除 ${currency} 成本警示門檻。`);
           });
         }}>移除門檻</Button>

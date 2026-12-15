@@ -167,9 +167,6 @@ export interface PublicationBinding {
 
 export interface EffectivePublication extends PublicationBinding {
   revision: number;
-  card_path: string;
-  http_path: string;
-  jsonrpc_path: string;
 }
 
 export interface PublicationAgent {

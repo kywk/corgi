@@ -19,15 +19,24 @@ def publication_settings(alias, assignment):
     }
 
 
-def delegate(browser, base, alias, issued, message_id, text, admin):
-    key = issued["key"]
-    scope = f"/admin/workspaces/{key['workspace_id']}/projects/{key['project_id']}"
-    admin("PUT", scope + "/consumers/" + key["lineage_id"],
-          {"enabled": True, "actions": ["discover", "invoke", "read"], "targets": [alias]})
+def issue_key(admin, workspace, project, name, alias):
+    path = f"/admin/workspaces/{workspace}/api-keys"
+    return admin("POST", path, {
+        "name": name, "environment": "non_prod", "owner": "fixture-owner", "owningTeam": "fixture",
+        "description": "驗證任務範圍", "revision": admin("GET", path)["revision"],
+        "grants": [{"projectId": project, "enabled": True, "actions": ["discover", "invoke", "read"],
+                    "targets": [alias], "createSubproject": False}],
+    }, status=201)
+
+
+def delegate(browser, base, alias, issued, message_id, text):
+    grant, = issued["key"]["grants"]
+    project = grant["projectId"]
+    assert grant["enabled"] and ("*" in grant["targets"] or alias in grant["targets"])
     # 使用獨立 context，避免帶入管理台 cookie。
     with browser.new_context() as consumer:
         response = consumer.request.post(
-            f"{base.rstrip('/')}/agents/{alias}/http/message:send",
+            f"{base.rstrip('/')}/v1/projects/{project}/agents/{alias}/http/message:send",
             headers={"Authorization": "Bearer " + issued["token"], "A2A-Version": "1.0",
                      "Content-Type": "application/a2a+json", "Accept": "application/a2a+json"},
             data={"message": {"messageId": message_id, "role": "ROLE_USER", "parts": [{"data": {"text": text}}]},

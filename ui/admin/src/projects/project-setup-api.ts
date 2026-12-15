@@ -40,31 +40,30 @@ export function setupAPI(client: AdminClient, scope: Scope) {
   };
 }
 
+export const slugField = {
+  pattern: '(?!.*--)[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]',
+  maxLength: 63,
+  hint: '選填，3 到 63 個小寫英數或連字號。連字號不可連續或放在首尾。變更後舊值立即失效。',
+};
+
 export async function createWithPlan(client: AdminClient, workspace: string, body: {
-  id: string; name: string; background: string;
+  slug?: string; name: string; background: string;
 }, template: Template, signal: AbortSignal) {
-  const scope = { workspace_id: workspace, project_id: body.id };
-  const project = await client.createProject(workspace, body).catch(async error => {
-    if (error instanceof AdminError && error.status >= 400 && error.status < 500 && error.status !== 409) throw error;
-    // A matching ID after a lost POST does not prove ownership. Never PUT against it.
-    try {
-      await client.project(workspace, body.id, signal);
-    } catch (lookup) {
-      if (lookup instanceof AdminError && lookup.status === 404 && !(error instanceof AdminError && error.status === 409)) {
-        return 'retry' as const;
-      }
-    }
-    return 'uncertain' as const;
+  const project = await client.createProject(workspace, body).catch(error => {
+    if (error instanceof AdminError && error.status >= 400 && error.status < 500) throw error;
+    return undefined;
   });
-  if (typeof project === 'string') return project;
-  if (project.workspace_id !== workspace || project.id !== body.id) return 'uncertain' as const;
-  if (signal.aborted || template === 'blank') return 'created' as const;
-  try {
-    await setupAPI(client, scope).save(0, { template_key: template, template_version: templateVersion, models: [], agents: [], resources: [] });
-    return 'created' as const;
-  } catch {
-    return 'resume' as const;
+  if (!project?.id || project.workspace_id !== workspace) return 'uncertain' as const;
+  const { id } = project;
+  const scope = { workspace_id: workspace, project_id: id };
+  if (!signal.aborted && template !== 'blank') {
+    try {
+      await setupAPI(client, scope).save(0, { template_key: template, template_version: templateVersion, models: [], agents: [], resources: [] });
+    } catch {
+      return { id, state: 'resume' } as const;
+    }
   }
+  return { id, state: 'created' } as const;
 }
 
 export interface ResourceChoice extends AgentResourceRef { name: string; kind: 'skill' | 'harness'; source: string }

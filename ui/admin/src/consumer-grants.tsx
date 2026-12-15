@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Field, StatusBadge } from '@agent-gateway/ui';
-import { AdminError, json, type AdminRequest, type AdminScope, type KeyEntry } from './api';
+import { AdminError, json, type AdminRequest, type AdminScope } from './api';
 import { AdminForm, field, identifier, idHint, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { useUnsavedChanges } from './unsaved-changes';
 import type { PublicationTarget } from './workbench/workbench-api';
@@ -25,9 +25,9 @@ export function useConsumerGrants(request: AdminRequest, scope: Scope, enabled: 
     (await request<{ consumers: Consumer[] }>(path, { signal })).consumers, [request, path]), undefined, enabled);
 }
 
-export function ConsumerGrants({ request, scope, resource, keys, archived, canReadPublication }: {
+export function ConsumerGrants({ request, scope, resource, archived, canReadPublication }: {
   request: AdminRequest; scope: Scope; resource: ReturnType<typeof useConsumerGrants>;
-  keys?: KeyEntry[]; archived: boolean; canReadPublication: boolean;
+  archived: boolean; canReadPublication: boolean;
 }) {
   const [selected, select] = useState('');
   const [editing, edit] = useState<Consumer | 'new'>();
@@ -59,7 +59,6 @@ export function ConsumerGrants({ request, scope, resource, keys, archived, canRe
     edit(target);
   }
 
-  const names = new Map(keys?.map(key => [key.lineage_id ?? key.id, key.name]));
   const writable = !archived && consumers && !resource.loading && !resource.error;
   const visible = current?.enabled && current.actions.includes('discover')
     ? publications.data?.filter(item => current.targets.includes('*') || current.targets.includes(item.alias))
@@ -68,20 +67,20 @@ export function ConsumerGrants({ request, scope, resource, keys, archived, canRe
     onClick={event => open('new', event.currentTarget)}>新增 OAuth 消費端</Button>}>
     <div className="ag-stack consumer-grants">
       <div className="admin-numeric">
-        <p><strong>服務主體</strong>　Project Key 與 OAuth <code>client_credentials</code> 以各自的消費端識別服務。同一 Key 譜系共用授權與任務，輪替後沿用。</p>
+        <p><strong>服務主體</strong>　Workspace API Key 與 OAuth <code>client_credentials</code> 以各自的消費端識別服務。同一 Key 譜系共用授權與任務，輪替後沿用。</p>
         <p><strong>使用者委派</strong>　OAuth <code>authorization_code</code> 依消費端及已驗證的 <code>iss</code>、<code>sub</code> 隔離任務與對話。服務與其他使用者無法互讀。</p>
       </div>
       <ReadFeedback resource={resource} label="消費端授權" />
       {consumers && message && <p role="status" className="admin-success">{message}</p>}
-      {consumers?.length === 0 && !editing && <p>尚無消費端。{!archived && '可新增 OAuth 消費端，或在下方核發 Key。'}</p>}
+      {consumers?.length === 0 && !editing && <p>尚無消費端。{!archived && '可新增 OAuth 消費端。'}</p>}
       {current && consumers && editing !== 'new' && <div className="admin-pool-lookup">
         <Field label="消費端">{control => <select {...control} className="ag-input admin-native-select" name="consumer" disabled={!!editing}
           value={current.consumer_id} onChange={event => { select(event.currentTarget.value); setMessage(''); }}>
           {consumers.map(item => <option key={item.consumer_id} value={item.consumer_id}>
-            {item.issuer ? 'OAuth' : 'Key'} · {item.client_id ?? names.get(item.consumer_id) ?? '未命名譜系'} · {item.consumer_id}
+            {item.issuer ? 'OAuth' : 'Key'} · {item.client_id ?? 'Workspace 授權'} · {item.consumer_id}
           </option>)}
         </select>}</Field>
-        {!archived && <Button disabled={!writable || !!editing} onClick={event => open(current, event.currentTarget)}>編輯授權</Button>}
+        {!archived && current.issuer && <Button disabled={!writable || !!editing} onClick={event => open(current, event.currentTarget)}>編輯授權</Button>}
       </div>}
       {current && editing !== 'new' && <div className="ag-stack">
         <p><StatusBadge tone={current.enabled ? 'success' : 'neutral'}>{current.enabled ? '授權已啟用' : '授權已停用'}</StatusBadge>

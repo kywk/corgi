@@ -84,7 +84,9 @@ test('跨工作區不沿用其他角色的動作，明確拒絕不改選專案',
   const scope = { workspace_id: 'a', project_id: 'one' };
   assert.equal(homeHref(session), '#overview');
   assert.equal(pageAllowed('governance-settings', session), false);
-  assert.equal(pageAllowed('projects', session, scope, 'one', 'keys', true), false);
+  assert.equal(pageAllowed('api-keys', session, scope, '', '', true), true);
+  assert.equal(pageAllowed('api-keys', session, { workspace_id: 'b' }), false);
+  assert.equal(pageAllowed('key-requests', session, scope), false);
   assert.equal(pageAllowed('audit', session, scope), false);
   assert.equal(entryHref('tasks', scope), '#tasks?workspace_id=a&project_id=one');
   const denied = renderAt('#projects/two?workspace_id=a');

@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
-import { json } from '../api';
+import { keyPath, json } from '../api';
 import type { AdminRequest, AdminSession, KeyEntry } from '../api';
 import { useAdminAction } from '../components';
-import { workbenchAction } from '../workbench/workbench-auth';
+import { managementAction } from '../workbench/workbench-auth';
 
 const suspendPermission = 'key.suspend';
 
 export function canSuspendProjectKey(session: AdminSession, key: KeyEntry) {
-  return workbenchAction(session, suspendPermission, { workspace_id: key.workspace_id, project_id: key.project_id });
+  return managementAction(session, suspendPermission, { workspace_id: key.workspaceId });
 }
 
 export function KeySuspensionDialog({ entry, request, onSaved, onDismiss }: {
@@ -22,7 +22,7 @@ export function KeySuspensionDialog({ entry, request, onSaved, onDismiss }: {
   const paused = entry.status === 'suspended';
   const action = paused ? 'resume' : 'suspend';
   const label = paused ? '恢復' : '暫停';
-  const path = `/workspaces/${encodeURIComponent(entry.workspace_id)}/projects/${encodeURIComponent(entry.project_id)}/keys/${encodeURIComponent(entry.id)}/${action}`;
+  const path = keyPath(entry) + '/' + action;
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
@@ -48,13 +48,14 @@ export function KeySuspensionDialog({ entry, request, onSaved, onDismiss }: {
         return;
       }
       void run(async () => {
-        const updated = await request<KeyEntry>(path, json('POST', { reason }));
+        const updated = await request<KeyEntry>(path, json('POST', { reason, revision: entry.revision }));
         dismiss();
         onSaved(updated);
       });
     }}>
       <h1 id={title}>{label} Key</h1>
       <p><strong>{entry.name}</strong> <code>{entry.id}</code></p>
+      <p>受影響專案 · {entry.grants.map(g => g.projectId).join('、')}</p>
       {paused ? <p>恢復後，宿主可用同一支 Key 送出請求。</p>
         : <p>暫停會拒絕這支 Key 的新請求。執行中的任務可繼續完成。</p>}
       <Field label="原因" required error={invalidReason ? '請填寫原因。' : undefined}>{control =>

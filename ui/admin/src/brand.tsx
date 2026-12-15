@@ -5,6 +5,7 @@ export function CorgiMark() {
 const keyPath = 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01';
 const paths = {
   key: keyPath,
+  'api-keys': keyPath,
   'key-requests': keyPath,
   'key-reviews': keyPath,
   'key-leak-report': keyPath,
