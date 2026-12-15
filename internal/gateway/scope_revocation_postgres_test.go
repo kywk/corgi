@@ -23,13 +23,13 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 	scopes := []Scope{revoked, sibling, sameID}
 	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	ids := make(map[Scope]string, len(scopes))
-	var revokedKeyPath string
+	var revokedKey ProjectKey
 	lineages := map[string]Scope{}
 	for _, scope := range scopes {
 		key := f.key(scope.WorkspaceID, scope.ProjectID).Key
 		lineages[key.LineageID] = scope
 		if scope == revoked {
-			revokedKeyPath = fixtureKeyPath(key)
+			revokedKey = key
 		}
 		f.want(201, "POST", "/admin/workspaces/"+scope.WorkspaceID+"/key-requests", f.workspaceAdmin(scope.WorkspaceID), "", map[string]any{
 			"revision": f.workspaceRevision(scope.WorkspaceID), "name": "Fixture request", "owner": "fixture-owner", "owningTeam": "fixture-team", "description": "Fixture request for the scope",
@@ -83,7 +83,7 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 		revoke(workbenchKeyIssue)
 		wantProjectScopes(t, readGrants(path), sibling)
 		wantProjectScopes(t, readGrants("/admin/workspaces/beta/api-keys"), sameID)
-		checkFault(t, f.releaseWant(404, "GET", revokedKeyPath, reader, nil), "not_found")
+		checkFault(t, f.releaseWant(404, "GET", fixtureKeyPath(revokedKey), reader, nil), "not_found")
 	})
 	t.Run("Key reviews", func(t *testing.T) {
 		readScopes := func() []Scope {
@@ -102,14 +102,26 @@ func TestPostgresProjectRevocationCollections(t *testing.T) {
 		revoke(workbenchKeyReview)
 		wantProjectScopes(t, readScopes(), sibling, sameID)
 
-		// Adding a visible grant must not expose the restricted lineage.
-		f.want(200, "PATCH", revokedKeyPath, f.workspaceAdmin("alpha"), "", map[string]any{
-			"revision": f.workspaceRevision("alpha"),
-			"grants": []map[string]any{
-				{"projectId": revoked.ProjectID, "enabled": true, "actions": []string{"read"}, "targets": []string{"*"}},
-				{"projectId": sibling.ProjectID, "enabled": true, "actions": []string{"read"}, "targets": []string{"*"}},
-			},
+		admin := f.workspaceAdmin("alpha")
+		grants := []keyGrant{
+			{ProjectID: revoked.ProjectID, Enabled: true, Actions: []string{"read"}, Targets: []string{"*"}},
+			{ProjectID: sibling.ProjectID, Enabled: true, Actions: []string{"read"}, Targets: []string{"*"}},
+		}
+		patch := func(status int) wireResponse {
+			t.Helper()
+			return f.want(status, "PATCH", fixtureKeyPath(revokedKey), admin, "", map[string]any{
+				"revision": f.workspaceRevision("alpha"), "grants": grants,
+			})
+		}
+
+		// The Key cannot add the sibling before its Access Client allows it.
+		checkFault(t, patch(404), "not_found")
+		f.want(200, "PUT", "/admin/workspaces/alpha/access-clients/"+revokedKey.AccessClient, admin, "", map[string]any{
+			"revision": f.workspaceRevision("alpha"), "name": revokedKey.Name, "enabled": true, "grants": grants,
 		})
+
+		// Adding a visible grant must not expose the restricted lineage.
+		patch(200)
 		wantProjectScopes(t, readScopes(), sibling, sameID)
 	})
 
