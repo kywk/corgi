@@ -13,14 +13,10 @@ import (
 
 var errKeyRateLimited = &apiError{http.StatusTooManyRequests, "rate_limited", "Request rate limit exceeded"}
 
-// PostgreSQL LEAST preserves the Key limit when a Project ceiling is unset.
-const effectiveKeyRateLimit = `CASE WHEN matched.rate_limit_rps > 0 THEN LEAST(matched.rate_limit_rps,
-	(SELECT NULLIF(rps_limit,0) FROM gateway_projects WHERE workspace_id=matched.workspace_id AND id=matched.project_id))
-	ELSE 0 END`
-
 type keyRateLimitError struct{ retryAfter string }
 
 func (e *keyRateLimitError) Error() string { return errKeyRateLimited.Code }
+
 func (e *keyRateLimitError) Unwrap() error { return errKeyRateLimited }
 
 type keyRateBucket struct {
@@ -48,7 +44,7 @@ func (op *operation) limitConsumerRequest(actor principal) error {
 	if actor.Actor.Kind != "consumer" || actor.keyRateLimitRPS == 0 || op.ctx.Value(protocolInternal{}) != nil {
 		return nil
 	}
-	if retryAfter := op.gateway.keyRateLimits.take(actor.keyID, actor.keyRateLimitRPS, op.now); retryAfter != "" {
+	if retryAfter := op.gateway.keyRateLimits.take(actor.WorkspaceID+"/"+actor.keyLineageID, actor.keyRateLimitRPS, op.now); retryAfter != "" {
 		op.gateway.metrics.observeRateLimit(actor.ProjectID)
 		return &keyRateLimitError{retryAfter: retryAfter}
 	}
@@ -93,29 +89,17 @@ func (l *keyRateLimiter) take(id string, rps int64, now time.Time) string {
 }
 
 type keyTrafficLimitInput struct {
-	RateLimitRPS   json.RawMessage `json:"rate_limit_rps"`
-	MaxConcurrency json.RawMessage `json:"max_concurrency"`
+	RateLimitRPS   json.RawMessage `json:"rateLimitRps"`
+	MaxConcurrency json.RawMessage `json:"maxConcurrency"`
 }
 
-func (input keyTrafficLimitInput) validate(ceiling Policy) (rps, concurrency *int64, err error) {
-	rps, err = readKeyLimit(input.RateLimitRPS, "rate_limit_rps", projectRateLimit(ceiling), true)
-	if err != nil {
-		return nil, nil, err
-	}
-	concurrency, err = readKeyLimit(input.MaxConcurrency, "max_concurrency", int64(ceiling.MaxConcurrency), false)
-	return rps, concurrency, err
-}
-
-func readKeyLimit(raw json.RawMessage, field string, ceiling int64, unlimitedCeiling bool) (*int64, error) {
+func readKeyLimit(raw json.RawMessage, field string) (*int64, error) {
 	if raw == nil {
 		return nil, nil
 	}
 	var value *int64
 	if json.Unmarshal(raw, &value) != nil || value == nil || *value < 0 {
 		return nil, invalid(field + " must be a non-negative integer")
-	}
-	if *value > ceiling && !(unlimitedCeiling && ceiling == 0) {
-		return nil, invalid(field + " exceeds the Project limit")
 	}
 	return value, nil
 }

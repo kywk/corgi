@@ -1,328 +1,69 @@
 package gateway
 
 import (
-	"bytes"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"reflect"
-	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-const keyRequestBase = "/v1/admin/workspaces/alpha/projects/qa/key-requests"
-const keyRequestList = "/v1/admin/key-requests"
+const requestsPath = "/v1/admin/workspaces/one/key-requests"
 
-func ga8Gateway(t *testing.T, heartbeat time.Duration) (fixture, *Gateway, *eventTestClock) {
+func prodBody() string {
+	return strings.Replace(keyIssueBody, `"non_prod"`, `"prod","description":"service"`, 1)
+}
+
+func prodIssue(t *testing.T, g *Gateway) map[string]any {
 	t.Helper()
-	f := newPostgresFixture(t)
-	f.config.HeartbeatInterval = heartbeat
-	f.config.LeaseTTL = 3 * heartbeat
-	clock := newEventTestClock()
-	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		id := r.Header.Get("X-Fixture-Actor")
-		var grant RoleAssignment
-		switch id {
-		case "requester":
-			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}
-		case "approver":
-			grant.Role = workbenchSuperadmin
-		case "scoped":
-			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
-		case "other":
-			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
-		case "audit":
-			grant.Role = workbenchAudit
-		default:
-			return AdminIdentity{}, nil
-		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{grant}}, nil
-	}}, clock.now)
-	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa", "ops")
-	return f, app, clock
+	keyCall(t, g, "alice", "POST", keyPath, prodBody(), 403)
+	r := keyCall(t, g, "alice", "POST", requestsPath, prodBody(), 201)
+	if len(r["grants"].([]any)) != 2 {
+		t.Fatal("lost grants")
+	}
+	path := requestsPath + "/" + r["id"].(string)
+	keyCall(t, g, "alice", "POST", path+"/approve", `{"revision":1}`, 403)
+	keyCall(t, g, "bob", "POST", path+"/approve", `{"revision":1}`, 200)
+	keyCall(t, g, "bob", "POST", path+"/issue", `{"revision":2}`, 404)
+	v := keyCall(t, g, "alice", "POST", path+"/issue", `{"revision":2}`, 201)
+	if !strings.HasPrefix(v["token"].(string), "corgi_live_") {
+		t.Fatal("wrong prod token")
+	}
+	keyCall(t, g, "alice", "POST", path+"/issue", `{"revision":3}`, 409)
+	return v
 }
 
-func keyRequestFixture(t *testing.T) []keyRequest {
-	t.Helper()
-	var frozen struct {
-		Requests []keyRequest `json:"key_requests"`
-	}
-	raw, err := os.ReadFile("../../contracts/fixtures/consumer-governance/http.json")
-	if err != nil || json.Unmarshal(raw, &frozen) != nil || len(frozen.Requests) != 5 {
-		t.Fatal("read KeyRequest fixture")
-	}
-	return frozen.Requests
+func TestPA12Approval(t *testing.T) {
+	g := keyFixture(t)
+	v := prodIssue(t, g)
+	path := keyPath + "/" + v["key"].(map[string]any)["lineageId"].(string)
+	keyCall(t, g, "alice", "PATCH", path, `{"revision":3,"grants":[]}`, 200)
+	keyCall(t, g, "alice", "PATCH", path, `{"revision":4,"grants":[`+grantA+`]}`, 403)
 }
 
-func requestBody(example keyRequest) map[string]any {
-	return map[string]any{
-		"name": example.Name, "owner_actor_id": example.OwnerActorID,
-		"owning_team": example.OwningTeam, "description": example.Description,
+func TestPA12RequestExpiry(t *testing.T) {
+	g := keyFixture(t)
+	r := keyCall(t, g, "alice", "POST", requestsPath, prodBody(), 201)
+	now := time.Now().AddDate(0, 0, 8)
+	g.clock = func() time.Time { return now }
+	keyCall(t, g, "bob", "POST", requestsPath+"/"+r["id"].(string)+"/approve", `{"revision":1}`, 409)
+	if len(keyCall(t, g, "alice", "GET", requestsPath+"?status=expired", "", 200)["items"].([]any)) != 1 {
+		t.Fatal("request not expired")
 	}
 }
 
-func checkKeyRequestFixture(t *testing.T, response *httptest.ResponseRecorder, expected keyRequest) keyRequest {
-	t.Helper()
-	// Compare the entire wire shape, including null fields and the absence of credentials.
-	var got map[string]any
-	if json.Unmarshal(response.Body.Bytes(), &got) != nil {
-		t.Fatal("decode request metadata")
+func TestPA12RequestRevalidation(t *testing.T) {
+	g := keyFixture(t)
+	r := keyCall(t, g, "alice", "POST", requestsPath, prodBody(), 201)
+	path := requestsPath + "/" + r["id"].(string)
+	keyCall(t, g, "bob", "POST", path+"/approve", `{"revision":1}`, 200)
+	if _, err := g.db.Exec("UPDATE gateway_projects SET status='archived' WHERE id=$1", projectA); err != nil {
+		t.Fatal(err)
 	}
-	key := governanceResult[keyRequest](t, response)
-	expected.ID, expected.WorkspaceID, expected.ProjectID = key.ID, key.WorkspaceID, key.ProjectID
-	expected.RequestedBy, expected.DecidedBy = key.RequestedBy, key.DecidedBy
-	expected.KeyID, expected.ReplacesLineage = key.KeyID, key.ReplacesLineage
-	wire, err := json.Marshal(expected)
-	var want map[string]any
-	if err != nil || json.Unmarshal(wire, &want) != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("%s response did not match the frozen KeyRequest shape", expected.Status)
+	keyCall(t, g, "alice", "POST", path+"/issue", `{"revision":2}`, 409)
+	if len(keyCall(t, g, "alice", "GET", keyPath, "", 200)["items"].([]any)) != 0 {
+		t.Fatal("partial production issue")
 	}
-	return key
-}
-
-func TestPostgresKeyRequestsGA8(t *testing.T) {
-	_, app, clock := ga8Gateway(t, time.Hour)
-	examples := keyRequestFixture(t)
-	errors := governanceLineageFixture(t)
-	const keys = "/v1/admin/workspaces/alpha/projects/qa/keys"
-	body := requestBody(examples[0])
-	body["environment"] = keyEnvironmentProd
-	governanceFault(t, governanceRequest(t, app, 403, "requester", http.MethodPost, keys, body), "approval_required")
-	body["environment"] = keyEnvironmentNonProd
-	nonProd := governanceResult[issuedKey](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keys, body))
-	if nonProd.Token == "" || nonProd.Key.ExpiresAt == nil || !nonProd.Key.ExpiresAt.Equal(clock.now().AddDate(0, 0, 30)) {
-		t.Fatal("non-production key did not use its default lifetime")
-	}
-	delete(body, "environment")
-	body["replaces_lineage_id"] = nonProd.Key.LineageID
-	governanceFault(t, governanceRequest(t, app, 404, "scoped", http.MethodPost, keyRequestBase, body), "not_found")
-	governanceFault(t, governanceRequest(t, app, 404, "approver", http.MethodPost,
-		"/v1/admin/workspaces/alpha/projects/ops/key-requests", body), "not_found")
-	governanceFault(t, governanceRequest(t, app, 404, "approver", http.MethodPost,
-		"/v1/admin/workspaces/beta/projects/qa/key-requests", body), "not_found")
-	pending := checkKeyRequestFixture(t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body), examples[0])
-	if pending.ID == "" || pending.RequestedBy != "requester" || pending.KeyID != nil || pending.ReplacesLineage == nil ||
-		*pending.ReplacesLineage != nonProd.Key.LineageID || pending.WorkspaceID != "alpha" || pending.ProjectID != "qa" {
-		t.Fatal("pending request lost its applicant, scope or predecessor")
-	}
-	path := keyRequestBase + "/" + pending.ID
-	fault := func(example, actor, suffix string, body any) {
-		t.Helper()
-		frozen := errors[example]
-		out := governanceRequest(t, app, frozen.Status, actor, http.MethodPost, path+suffix, body)
-		got := governanceResult[struct{ Error apiError }](t, out).Error
-		if got.Code != frozen.Error.Code || got.Message != frozen.Error.Message {
-			t.Fatalf("%s did not match the frozen error", example)
-		}
-	}
-	fault("self-approval", "requester", "/approve", nil)
-	fault("self-rejection", "requester", "/reject", map[string]string{"reason": "Out of scope"})
-	governanceFault(t, governanceRequest(t, app, 409, "requester", http.MethodPost, path+"/issue", nil), "invalid_state")
-	governanceFault(t, governanceRequest(t, app, 403, "audit", http.MethodPost, path+"/approve", nil), "forbidden")
-	governanceFault(t, governanceRequest(t, app, 404, "scoped", http.MethodPost, path+"/approve", nil), "not_found")
-	governanceFault(t, governanceRequest(t, app, 404, "approver", http.MethodPost,
-		"/v1/admin/workspaces/beta/projects/qa/key-requests/"+pending.ID+"/approve", nil), "not_found")
-	filtered := keyRequestList + "?workspace_id=alpha&project_id=qa&status=pending"
-	governanceFault(t, governanceRequest(t, app, 404, "scoped", http.MethodGet, filtered, nil), "not_found")
-	if got := governanceResult[struct{ Requests []keyRequest }](t,
-		governanceRequest(t, app, 200, "requester", http.MethodGet, filtered, nil)).Requests; len(got) != 1 || got[0].ID != pending.ID {
-		t.Fatal("applicant cannot see the request in the filtered list")
-	}
-	governanceFault(t, governanceRequest(t, app, 404, "other", http.MethodGet, filtered, nil), "not_found")
-	governanceFault(t, governanceRequest(t, app, 400, "approver", http.MethodGet, keyRequestList+"?project_id=qa", nil), "invalid_request")
-	governanceFault(t, governanceRequest(t, app, 400, "approver", http.MethodGet, keyRequestList+"?status=unknown", nil), "invalid_request")
-
-	clock.advance(2 * 24 * time.Hour)
-	approved := checkKeyRequestFixture(t, governanceRequest(t, app, 200, "approver", http.MethodPost, path+"/approve", nil), examples[1])
-	if approved.DecidedBy == nil || *approved.DecidedBy != "approver" || approved.KeyID != nil {
-		t.Fatal("approval did not identify the reviewer or minted a Key early")
-	}
-	fault("not-requester", "approver", "/issue", nil)
-	governanceFault(t, governanceRequest(t, app, 409, "approver", http.MethodPost, path+"/approve", nil), "invalid_state")
-
-	claims := make(chan *httptest.ResponseRecorder, 2)
-	for range 2 {
-		go func() {
-			req := httptest.NewRequest(http.MethodPost, path+"/issue", nil)
-			req.Header.Set("X-Fixture-Actor", "requester")
-			out := httptest.NewRecorder()
-			app.ServeHTTP(out, req)
-			claims <- out
-		}()
-	}
-	var issued issuedKey
-	var statuses []int
-	for range 2 {
-		out := <-claims
-		statuses = append(statuses, out.Code)
-		if out.Code == 201 {
-			issued = governanceResult[issuedKey](t, out)
-			if out.Header().Get("Cache-Control") != "no-store" {
-				t.Fatal("claim response can be cached")
-			}
-		}
-	}
-	slices.Sort(statuses)
-	if !slices.Equal(statuses, []int{201, 409}) || !validProjectKeyV2(issued.Token) || issued.Key.ID == nonProd.Key.ID ||
-		issued.Key.LineageID != issued.Key.ID || issued.Key.SupersedesKeyID != nil ||
-		issued.Key.Environment != keyEnvironmentProd || issued.Key.WorkspaceID != "alpha" || issued.Key.ProjectID != "qa" {
-		t.Fatal("concurrent claim did not issue exactly one fully scoped Key in a new lineage")
-	}
-	fault("duplicate-issue", "requester", "/issue", nil)
-	listed := governanceRequest(t, app, 200, "requester", http.MethodGet, keyRequestList+"?status=issued", nil)
-	rolled := governanceKeyResult(t, governanceRequest(t, app, 201, "requester", http.MethodPost, keys+"/"+issued.Key.ID+"/rotate", nil))
-	if rolled.LineageID != issued.Key.LineageID || rolled.SupersedesKeyID == nil || *rolled.SupersedesKeyID != issued.Key.ID ||
-		rolled.WorkspaceID != issued.Key.WorkspaceID || rolled.ProjectID != issued.Key.ProjectID ||
-		!reflect.DeepEqual(rolled.keyMetadata, issued.Key.keyMetadata) {
-		t.Fatal("rotation changed the approved Key scope or lineage")
-	}
-	var stored []byte
-	if err := app.db.QueryRow(`SELECT json_build_array((SELECT json_agg(r) FROM gateway_key_requests r),
-		(SELECT json_agg(k) FROM gateway_keys k), (SELECT json_agg(a) FROM gateway_audit a),
-		(SELECT json_agg(convert_from(body,'UTF8')::jsonb) FROM gateway_event_outbox))`).Scan(&stored); err != nil {
-		t.Fatal("read credential sinks")
-	}
-	if bytes.Contains(stored, []byte(issued.Token)) || bytes.Contains(listed.Body.Bytes(), []byte(issued.Token)) ||
-		bytes.Contains(listed.Body.Bytes(), []byte(`"token"`)) {
-		t.Fatal("claim credential appeared in a metadata response or database record")
-	}
-	var legacyRevoked bool
-	if err := app.db.QueryRow(`SELECT revoked_at IS NOT NULL FROM gateway_keys WHERE id=$1`, nonProd.Key.ID).Scan(&legacyRevoked); err != nil || legacyRevoked {
-		t.Fatal("request replaced the existing credential in place")
-	}
-	var audited int
-	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE outcome='ok' AND request_id=$1 AND
-		workspace_id='alpha' AND project_id='qa' AND
-		action IN ('key.request.submit','key.request.approve','key.request.issue')`, pending.ID).Scan(&audited); err != nil || audited != 3 {
-		t.Fatal("request lifecycle did not retain the corresponding audit trail")
-	}
-}
-
-func TestPostgresKeyRequestsArchivedProject(t *testing.T) {
-	_, app, _ := ga8Gateway(t, time.Hour)
-	body := requestBody(keyRequestFixture(t)[0])
-	create := func() keyRequest {
-		return governanceResult[keyRequest](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body))
-	}
-	pending, toApprove := create(), create()
-	approved := governanceResult[keyRequest](t, governanceRequest(t, app, 200, "approver", http.MethodPost,
-		keyRequestBase+"/"+toApprove.ID+"/approve", nil))
-	governanceRequest(t, app, 200, "approver", http.MethodPut, "/v1/admin/workspaces/alpha/projects/qa/status",
-		map[string]string{"status": "archived", "reason": "Project retired"})
-
-	for _, decision := range []struct {
-		action string
-		body   any
-	}{
-		{action: "approve"},
-		{action: "reject", body: map[string]string{"reason": "Review complete"}},
-	} {
-		governanceFault(t, governanceRequest(t, app, 403, "approver", http.MethodPost,
-			keyRequestBase+"/"+pending.ID+"/"+decision.action, decision.body), "forbidden")
-	}
-	governanceFault(t, governanceRequest(t, app, 403, "requester", http.MethodPost,
-		keyRequestBase+"/"+approved.ID+"/issue", nil), "forbidden")
-	governanceFault(t, governanceRequest(t, app, 403, "requester", http.MethodPost, keyRequestBase, body), "forbidden")
-
-	result := governanceResult[struct{ Requests []keyRequest }](t, governanceRequest(t, app, 200, "requester",
-		http.MethodGet, keyRequestList+"?workspace_id=alpha&project_id=qa", nil))
-	if len(result.Requests) != 2 || !slices.ContainsFunc(result.Requests, func(r keyRequest) bool {
-		return r.ID == pending.ID && r.Status == keyRequestPending
-	}) || !slices.ContainsFunc(result.Requests, func(r keyRequest) bool {
-		return r.ID == approved.ID && r.Status == keyRequestApproved && r.KeyID == nil
-	}) {
-		t.Fatal("archived Project did not keep its existing requests read-only")
-	}
-}
-
-func TestPostgresKeyRequestExpiryGA8(t *testing.T) {
-	_, app, clock := ga8Gateway(t, time.Second)
-	examples := keyRequestFixture(t)
-	body := requestBody(examples[0])
-	pending := governanceResult[keyRequest](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body))
-	approved := governanceResult[keyRequest](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body))
-	approved = governanceResult[keyRequest](t, governanceRequest(t, app, 200, "approver", http.MethodPost,
-		keyRequestBase+"/"+approved.ID+"/approve", nil))
-
-	settings := loadKeyGovernanceFixture(t).Settings
-	clock.advance(time.Duration(settings.RequestTTLDays) * 24 * time.Hour)
-	assertKeyRequestExpiryEvent(t, app, pending.ID)
-	assertKeyRequestExpiryEvent(t, app, approved.ID)
-
-	governanceFault(t, governanceRequest(t, app, 409, "approver", http.MethodPost,
-		keyRequestBase+"/"+pending.ID+"/approve", nil), "invalid_state")
-	governanceFault(t, governanceRequest(t, app, 409, "approver", http.MethodPost,
-		keyRequestBase+"/"+pending.ID+"/reject", map[string]string{"reason": "Expired"}), "invalid_state")
-	governanceFault(t, governanceRequest(t, app, 409, "requester", http.MethodPost,
-		keyRequestBase+"/"+approved.ID+"/issue", nil), "invalid_state")
-
-	listed := governanceResult[struct{ Requests []keyRequest }](t, governanceRequest(t, app, 200, "requester",
-		http.MethodGet, keyRequestList+"?workspace_id=alpha&project_id=qa&status=expired", nil))
-	if len(listed.Requests) != 2 {
-		t.Fatalf("expected 2 expired requests, got %d", len(listed.Requests))
-	}
-}
-
-func assertKeyRequestExpiryEvent(t *testing.T, app *Gateway, id string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var found bool
-		err := app.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_event_outbox WHERE event_type='key.request_decided'
-			AND convert_from(body,'UTF8')::jsonb->'data'=jsonb_build_object('request_id',$1::text,'status','expired'))`, id).Scan(&found)
-		if err != nil {
-			t.Fatal("check request expiry outbox")
-		}
-		if found {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("background sweep did not emit the expiry event without an HTTP read")
-}
-
-func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
-	f := newPostgresFixture(t)
-	mux := http.NewServeMux()
-	server := httptest.NewUnstartedServer(mux)
-	t.Cleanup(server.Close)
-	origin := "http://" + server.Listener.Addr().String()
-	app, idp := openTestLDAP(t, f.config, AdminConfig{}, origin)
-	mux.Handle("/v1/", app)
-	server.Start()
-	f.base = origin
-	policy := basicPolicy()
-	f.project("ga8-qa", policy, policy, "qa")
-	f.project("ga8-ops", policy, policy, "qa")
-	assign := func(workspace string) {
-		t.Helper()
-		f.want(201, http.MethodPut, "/admin/role-assignments/"+workspace, testAdmin, "", map[string]any{
-			"role": workbenchWorkspaceAdmin, "scope": Scope{WorkspaceID: workspace}, "group_id": "reviewers", "reason": "GA8 fixture",
-		})
-	}
-	assign("ga8-qa")
-	idp.workbenchIdentity("reviewer", []string{"reviewers"})
-	reviewer := enterpriseBrowserClient(t)
-	testLDAPLogin(t, reviewer, origin, 200)
-	sample := keyRequestFixture(t)[0]
-	const qaRequests = "/v1/admin/workspaces/ga8-qa/projects/qa/key-requests"
-	const opsRequests = "/v1/admin/workspaces/ga8-ops/projects/qa/key-requests"
-	ungranted := f.want(201, http.MethodPost, "/admin/workspaces/ga8-ops/projects/qa/key-requests", testAdmin, "", requestBody(sample))
-	opsReqID := unpack[keyRequest](t, ungranted).ID
-	_, own := enterpriseRequest(t, reviewer, http.MethodPost, origin+qaRequests, requestBody(sample), 201)
-	_, self := enterpriseRequest(t, reviewer, http.MethodPost, origin+qaRequests+"/"+unpack[keyRequest](t, own).ID+"/reject",
-		map[string]string{"reason": "Review needed"}, 403)
-	checkFault(t, self, "self_approval_forbidden")
-	_, scoped := enterpriseRequest(t, reviewer, http.MethodPost, origin+opsRequests+"/"+opsReqID+"/approve", nil, 404)
-	checkFault(t, scoped, "not_found")
-	assign("ga8-ops")
-	_, approved := enterpriseRequest(t, reviewer, http.MethodPost, origin+opsRequests+"/"+opsReqID+"/approve",
-		map[string]string{"note": "Scope reviewed"}, 200)
-	if got := unpack[keyRequest](t, approved); got.Status != keyRequestApproved || got.Reason == nil || *got.Reason != "Scope reviewed" {
-		t.Fatal("workspace admin could not decide a request covered by their grants")
-	}
+	r = keyCall(t, g, "alice", "POST", requestsPath, strings.Replace(strings.Replace(prodBody(), grantA+",", "", 1), `"revision":0`, `"revision":2`, 1), 201)
+	path = requestsPath + "/" + r["id"].(string)
+	keyCall(t, g, "bob", "POST", path+"/reject", `{"revision":3,"reason":"declined"}`, 200)
+	keyCall(t, g, "alice", "POST", path+"/issue", `{"revision":4}`, 409)
 }

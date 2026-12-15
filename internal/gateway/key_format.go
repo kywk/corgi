@@ -6,18 +6,27 @@ import (
 )
 
 const (
-	projectKeyPrefix           = "gw_project_"
+	projectKeyPrefix           = "corgi_test_"
+	projectLivePrefix          = "corgi_live_"
 	projectKeyChecksumAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
-var projectKeyV2Pattern = regexp.MustCompile(`^` + projectKeyPrefix + `([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$`)
+var projectKeyV2Pattern = regexp.MustCompile(`^corgi_(?:live|test)_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$`)
 
 func newProjectKeyToken() (string, error) {
-	key, err := randomID(projectKeyPrefix)
+	return workspaceToken(keyEnvironmentNonProd)
+}
+
+func workspaceToken(environment string) (string, error) {
+	prefix := projectKeyPrefix
+	if environment == keyEnvironmentProd {
+		prefix = projectLivePrefix
+	}
+	key, err := randomID(prefix)
 	if err != nil {
 		return "", err
 	}
-	return key + "_" + projectKeyChecksum(key[len(projectKeyPrefix):]), nil
+	return key + "_" + projectKeyChecksum(key[len(prefix):]), nil
 }
 
 func validProjectKeyV2(token string) bool {

@@ -16,12 +16,6 @@ var (
 	errKeySuspensionState  = &apiError{http.StatusConflict, "invalid_state", "Operation is invalid in the current state"}
 )
 
-func (g *Gateway) keySuspensionRoutes() {
-	const key = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}"
-	g.route("POST "+key+"/suspend", workbenchKeySuspend, workbenchKeySuspend, suspendKey)
-	g.route("POST "+key+"/resume", workbenchKeySuspend, "key.resume", resumeKey)
-}
-
 func keySuspensionReason(r *http.Request) (string, error) {
 	var body struct {
 		Reason string `json:"reason"`
@@ -30,79 +24,81 @@ func keySuspensionReason(r *http.Request) (string, error) {
 		return "", err
 	}
 	reason := strings.TrimSpace(body.Reason)
-	if !validLabel(reason, requestLimit) {
+	if keyLeakSourceCredential.MatchString(reason) || !validLabel(reason, requestLimit) {
 		return "", invalid("A reason is required")
 	}
 	return reason, nil
 }
 
-// suspendProjectKey changes one active Key and emits its event in this transaction.
-// Automation can leave reason empty to display the reason code. A repeated
-// suspension returns changed=false so scheduled callers can retry safely.
-// Callers record the audit entry in the same transaction.
-func (op *operation) suspendProjectKey(workspaceID, projectID, keyID, reasonCode, reason string) (ProjectKey, bool, error) {
+func (op *operation) suspendProjectKey(w, lineage, id, code, reason string) (ProjectKey, bool, error) {
 	if reason == "" {
-		reason = reasonCode
+		reason = code
 	}
-	key, err := op.scanKey(op.row(`UPDATE gateway_keys
-		SET suspended_at=$4,suspended_reason_code=$5,suspended_reason=$6
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
-		AND suspended_at IS NULL RETURNING `+keyFields, workspaceID, projectID, keyID, op.now, reasonCode, reason))
-	if err == errNotFound {
-		return ProjectKey{}, false, nil
-	}
+	result, err := op.exec(`UPDATE gateway_key_lineages l SET suspended_at=$4,suspended_reason_code=$5,suspended_reason=$6
+ WHERE workspace_id=$1 AND lineage_id=$2 AND revoked_at IS NULL AND suspended_at IS NULL
+ AND EXISTS (SELECT FROM gateway_keys k WHERE k.workspace_id=$1 AND k.lineage_id=$2 AND k.id=$3 AND k.revoked_at IS NULL AND k.expires_at>$4)`, w, lineage, id, op.now, code, reason)
 	if err != nil {
 		return ProjectKey{}, false, err
 	}
-	if err := op.emit(key.governanceEvent("key.suspended", map[string]string{"reason_code": reasonCode})); err != nil {
+	n, err := result.RowsAffected()
+	if n == 0 || err != nil {
 		return ProjectKey{}, false, err
 	}
-	return key, true, nil
+	if err := op.bumpKeyRevision(w); err != nil {
+		return ProjectKey{}, false, err
+	}
+	k, err := op.lineage(w, lineage)
+	if err != nil {
+		return k, false, err
+	}
+	return k, true, op.emit(k.governanceEvent("key.suspended", map[string]string{"reason_code": code}))
 }
 
-func suspendKey(op *operation) (reply, error) {
-	_, key, err := op.manageKey(workbenchKeySuspend)
-	if err != nil {
-		return reply{}, err
-	}
-	reason, err := keySuspensionReason(op.request)
-	if err != nil {
-		return reply{}, err
-	}
-	key, changed, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyOperatorSuspended, reason)
-	if err != nil {
-		return reply{}, err
-	}
-	if !changed {
-		return reply{}, errKeySuspensionState
-	}
-	op.event.ReasonCode, op.event.Reason = keyOperatorSuspended, reason
-	return respond(http.StatusOK, key), nil
-}
+func suspendKey(op *operation) (reply, error) { return op.setKeySuspended(true) }
 
-func resumeKey(op *operation) (reply, error) {
-	_, key, err := op.manageKey(workbenchKeySuspend)
+func resumeKey(op *operation) (reply, error) { return op.setKeySuspended(false) }
+
+func (op *operation) setKeySuspended(suspend bool) (reply, error) {
+	var b struct {
+		Revision *int64 `json:"revision"`
+		Reason   string `json:"reason"`
+	}
+	if err := decode(op.request, &b, false); err != nil {
+		return reply{}, err
+	}
+	k, err := op.manageKey(workbenchKeySuspend, b.Revision)
 	if err != nil {
 		return reply{}, err
 	}
-	reason, err := keySuspensionReason(op.request)
-	if err != nil {
-		return reply{}, err
+	if !validLabel(b.Reason, requestLimit) || keyLeakSourceCredential.MatchString(b.Reason) {
+		return reply{}, invalid("A reason is required")
 	}
-	key, err = op.scanKey(op.row(`UPDATE gateway_keys
-		SET suspended_at=NULL,suspended_reason_code=NULL,suspended_reason=NULL
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
-		AND suspended_at IS NOT NULL AND handover_state<>'suspended_pending' RETURNING `+keyFields,
-		key.WorkspaceID, key.ProjectID, key.ID, op.now))
-	if err == errNotFound {
+	if k.Status == "expired" || k.Status == "revoked" {
 		return reply{}, errKeySuspensionState
 	}
+	if (k.suspendedAt != nil) == suspend {
+		op.event.Action = ""
+		return respond(200, k), nil
+	}
+	op.event.Reason = b.Reason
+	if suspend {
+		op.event.ReasonCode = keyOperatorSuspended
+		updated, changed, err := op.suspendProjectKey(k.WorkspaceID, k.LineageID, k.ID, keyOperatorSuspended, b.Reason)
+		if err == nil && !changed {
+			return reply{}, errKeySuspensionState
+		}
+		return respond(200, updated), err
+	}
+	if k.HandoverState == keyHandoverSuspendedPending {
+		return reply{}, errKeySuspensionState
+	}
+	_, err = op.exec(`UPDATE gateway_key_lineages SET suspended_at=NULL,suspended_reason=NULL,suspended_reason_code=NULL WHERE workspace_id=$1 AND lineage_id=$2`, k.WorkspaceID, k.LineageID)
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.emit(key.governanceEvent("key.resumed", map[string]string{"reason_code": keyOperatorResumed})); err != nil {
+	if err := op.emit(k.governanceEvent("key.resumed", map[string]string{"reason_code": keyOperatorResumed})); err != nil {
 		return reply{}, err
 	}
-	op.event.ReasonCode, op.event.Reason = keyOperatorResumed, reason
-	return respond(http.StatusOK, key), nil
+	op.event.ReasonCode = keyOperatorResumed
+	return op.keyResult(k)
 }

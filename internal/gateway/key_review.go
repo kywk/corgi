@@ -17,7 +17,7 @@ const (
 type keyReview struct {
 	ID          string     `json:"id"`
 	WorkspaceID string     `json:"workspace_id"`
-	ProjectID   string     `json:"project_id"`
+	ProjectID   string     `json:"-"`
 	LineageID   string     `json:"lineage_id"`
 	DueAt       time.Time  `json:"due_at"`
 	Status      string     `json:"status"`
@@ -34,32 +34,32 @@ type keyReviewAttestation struct {
 
 func (g *Gateway) keyReviewRoutes() {
 	g.route("GET /v1/admin/key-reviews", workbenchAuditRead+" or "+workbenchKeyReview, "", listKeyReviews)
-	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-reviews/{review_id}/attest",
+	g.route("POST /v1/admin/workspaces/{workspace_id}/key-reviews/{review_id}/attest",
 		workbenchKeyReview, auditKeyReview, attestKeyReview)
 }
 
 const keyReviewRoot = ` FROM gateway_key_reviews r`
 const keyReviewStatus = `CASE WHEN r.attested_at IS NOT NULL THEN 'done' WHEN r.due_at<=$1 THEN 'overdue' ELSE 'due' END`
-const keyReviewFields = `r.id,r.workspace_id,r.project_id,r.lineage_id,r.due_at,` + keyReviewStatus + `,
+const keyReviewFields = `r.id,r.workspace_id,r.lineage_id,r.due_at,` + keyReviewStatus + `,
 	r.attested_by,r.attested_at,r.outcome,r.note`
 
 // A paused key is still eligible for review and can be explicitly revoked.
-const reviewLiveKey = `k.revoked_at IS NULL AND k.expires_at>$1`
-const reviewLineageKey = `k.workspace_id=r.workspace_id AND k.project_id=r.project_id AND k.lineage_id=r.lineage_id`
+const reviewLiveKey = `k.revoked_at IS NULL AND k.revoke_after IS NULL AND k.expires_at>$1`
+const reviewLineageKey = `k.workspace_id=r.workspace_id AND k.lineage_id=r.lineage_id`
 const reviewLiveLineage = `EXISTS (SELECT 1 FROM gateway_keys k WHERE ` + reviewLiveKey + ` AND ` + reviewLineageKey + `)`
 
 func scanKeyReview(row scanner) (keyReview, error) {
 	var review keyReview
-	err := row.Scan(&review.ID, &review.WorkspaceID, &review.ProjectID, &review.LineageID, &review.DueAt, &review.Status,
+	err := row.Scan(&review.ID, &review.WorkspaceID, &review.LineageID, &review.DueAt, &review.Status,
 		&review.AttestedBy, &review.AttestedAt, &review.Outcome, &review.Note)
 	asUTC(&review.DueAt)
 	asUTC(review.AttestedAt)
 	return review, missing(err)
 }
 
-// Access to a lineage requires coverage of its (workspace_id, project_id) scope.
+// Access to a lineage requires coverage of its Workspace.
 func listKeyReviews(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "status")
+	q, err := eventQueryValues(op.request.URL.RawQuery, "workspace_id", "status")
 	if err != nil {
 		return reply{}, err
 	}
@@ -71,7 +71,7 @@ func listKeyReviews(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	args := []any{op.now, status}
-	allowed := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
+	allowed := op.scopeFilter(op.gate, &args, "r.workspace_id", "''")
 	rows, err := op.rows(`SELECT `+keyReviewFields+keyReviewRoot+`
 		WHERE ($2='' OR (`+keyReviewStatus+`)=$2) AND (r.attested_at IS NOT NULL OR `+reviewLiveLineage+`)
 		AND `+allowed+` ORDER BY r.due_at,r.id`, args...)
@@ -83,26 +83,30 @@ func listKeyReviews(op *operation) (reply, error) {
 }
 
 func attestKeyReview(op *operation) (reply, error) {
-	p, err := op.pathProject(workbenchKeyReview)
-	if err != nil {
-		return reply{}, err
+	var body struct {
+		keyReviewAttestation
+		Revision *int64 `json:"revision"`
 	}
-	review, err := scanKeyReview(op.row(`SELECT `+keyReviewFields+keyReviewRoot+`
-		WHERE r.workspace_id=$2 AND r.project_id=$3 AND r.id=$4`,
-		op.now, p.WorkspaceID, p.ID, op.request.PathValue("review_id")))
-	if err != nil {
-		return reply{}, err
-	}
-	if err := p.checkWritable(); err != nil {
-		return reply{}, err
-	}
-	op.event.ResourceID, op.event.CredentialID = review.ID, review.LineageID
-
-	var body keyReviewAttestation
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if (body.Outcome != "keep" && body.Outcome != "revoke") || !validLabel(body.Note, requestLimit) {
+	w, err := op.keyWorkspace(workbenchKeyReview, body.Revision)
+	if err != nil {
+		return reply{}, err
+	}
+	if err := op.authorizeScope(workbenchKeyIssue, w, ""); err != nil {
+		return reply{}, err
+	}
+	review, err := scanKeyReview(op.row(`SELECT `+keyReviewFields+keyReviewRoot+`
+		WHERE r.workspace_id=$2 AND r.id=$3`,
+		op.now, w, op.request.PathValue("review_id")))
+	if err != nil {
+		return reply{}, err
+	}
+
+	op.event.ResourceID, op.event.CredentialID = review.ID, review.LineageID
+
+	if (body.Outcome != "keep" && body.Outcome != "revoke") || !validLabel(body.Note, requestLimit) || keyLeakSourceCredential.MatchString(body.Note) {
 		return reply{}, invalid("A review outcome and note are required")
 	}
 	if review.AttestedAt != nil {
@@ -114,6 +118,9 @@ func attestKeyReview(op *operation) (reply, error) {
 	}
 	if len(keys) == 0 {
 		return reply{}, errState
+	}
+	if !op.coversGrants(workbenchKeyReview, w, keys[0].Grants) {
+		return reply{}, errNotFound
 	}
 	actorID := op.actor.Actor.ID
 	if _, err := op.exec(`UPDATE gateway_key_reviews SET attested_by=$2,attested_at=$3,outcome=$4,note=$5 WHERE id=$1`,
@@ -127,11 +134,11 @@ func attestKeyReview(op *operation) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		if err := op.insertKeyReview(review.WorkspaceID, review.ProjectID, review.LineageID, op.now, reviewDays(settings, keys[0].Environment)); err != nil {
+		if err := op.insertKeyReview(review.WorkspaceID, review.LineageID, op.now, reviewDays(settings, keys[0].Environment)); err != nil {
 			return reply{}, err
 		}
 		op.event.ReasonCode = "review_kept"
-		return respond(http.StatusOK, review), nil
+		return respond(http.StatusOK, review), op.bumpKeyRevision(w)
 	}
 	for _, key := range keys {
 		if _, err := op.revokeProjectKey(key, keyReviewRevoked); err != nil {
@@ -139,13 +146,11 @@ func attestKeyReview(op *operation) (reply, error) {
 		}
 	}
 	op.event.ReasonCode = keyReviewRevoked
-	return respond(http.StatusOK, review), op.expire()
+	return respond(http.StatusOK, review), nil
 }
 
 func (op *operation) liveReviewKeys(review keyReview) ([]ProjectKey, error) {
-	rows, err := op.rows(`SELECT `+keyFields+` FROM gateway_keys k WHERE `+reviewLiveKey+`
-		AND k.workspace_id=$2 AND k.project_id=$3 AND k.lineage_id=$4 ORDER BY k.created_at DESC,k.id DESC`,
-		op.now, review.WorkspaceID, review.ProjectID, review.LineageID)
+	rows, err := op.rows(keySelect+" AND l.revoked_at IS NULL AND k.expires_at>$1 AND l.workspace_id=$2 AND l.lineage_id=$3", op.now, review.WorkspaceID, review.LineageID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +164,7 @@ func reviewDays(settings GovernanceSettings, environment string) int {
 	return settings.ReviewProdDays
 }
 
-func (op *operation) insertKeyReview(workspaceID, projectID, lineageID string, from time.Time, days int) error {
+func (op *operation) insertKeyReview(workspaceID, lineageID string, from time.Time, days int) error {
 	due, err := governanceDeadline(from.UTC(), days)
 	if err != nil {
 		return err
@@ -168,8 +173,8 @@ func (op *operation) insertKeyReview(workspaceID, projectID, lineageID string, f
 	if err != nil {
 		return err
 	}
-	_, err = op.exec(`INSERT INTO gateway_key_reviews (id,workspace_id,project_id,lineage_id,due_at) VALUES ($1,$2,$3,$4,$5)`,
-		id, workspaceID, projectID, lineageID, due)
+	_, err = op.exec(`INSERT INTO gateway_key_reviews (id,workspace_id,lineage_id,due_at) VALUES ($1,$2,$3,$4)`,
+		id, workspaceID, lineageID, due)
 	return err
 }
 
@@ -214,33 +219,28 @@ func (g *Gateway) sweepKeyReviews(ctx context.Context) error {
 }
 
 func (op *operation) seedKeyReviews(settings GovernanceSettings) error {
-	rows, err := op.rows(`SELECT live.workspace_id,live.project_id,live.lineage_id,root.created_at,live.environment FROM (
-		SELECT DISTINCT ON (k.workspace_id,k.project_id,k.lineage_id)
-			k.workspace_id,k.project_id,k.lineage_id,k.environment
-		FROM gateway_keys k WHERE `+reviewLiveKey+`
-		AND NOT EXISTS (SELECT 1 FROM gateway_key_reviews r WHERE `+reviewLineageKey+`)
-		ORDER BY k.workspace_id,k.project_id,k.lineage_id,k.created_at DESC,k.id DESC
-	) live JOIN gateway_keys root ON root.id=live.lineage_id AND root.workspace_id=live.workspace_id AND root.project_id=live.project_id`, op.now)
+	rows, err := op.rows(`SELECT l.workspace_id,l.lineage_id,l.created_at,l.environment FROM gateway_key_lineages l JOIN gateway_keys k USING(workspace_id,lineage_id)
+ WHERE l.revoked_at IS NULL AND `+reviewLiveKey+`
+ AND NOT EXISTS(SELECT FROM gateway_key_reviews r WHERE `+reviewLineageKey+`) ORDER BY l.workspace_id,l.lineage_id`, op.now)
 	if err != nil {
 		return err
 	}
 	type lineage struct {
 		workspaceID string
-		projectID   string
 		id          string
 		createdAt   time.Time
 		environment string
 	}
 	lineages, err := collect(rows, func(row scanner) (lineage, error) {
 		var l lineage
-		err := row.Scan(&l.workspaceID, &l.projectID, &l.id, &l.createdAt, &l.environment)
+		err := row.Scan(&l.workspaceID, &l.id, &l.createdAt, &l.environment)
 		return l, err
 	})
 	if err != nil {
 		return err
 	}
 	for _, l := range lineages {
-		if err := op.insertKeyReview(l.workspaceID, l.projectID, l.id, l.createdAt, reviewDays(settings, l.environment)); err != nil {
+		if err := op.insertKeyReview(l.workspaceID, l.id, l.createdAt, reviewDays(settings, l.environment)); err != nil {
 			return err
 		}
 	}
@@ -279,13 +279,13 @@ func (op *operation) advanceKeyReview(review keyReview) error {
 			return err
 		}
 		for _, key := range keys {
-			_, changed, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyReviewOverdue, "")
+			_, changed, err := op.suspendProjectKey(key.WorkspaceID, key.LineageID, key.ID, keyReviewOverdue, "")
 			if err != nil {
 				return err
 			}
 			if changed {
 				if err := op.audit(AuditEvent{At: op.now, Action: workbenchKeySuspend, Outcome: "ok", ReasonCode: keyReviewOverdue,
-					WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID, CredentialID: key.ID, Actor: actor}); err != nil {
+					WorkspaceID: key.WorkspaceID, CredentialID: key.ID, Actor: actor}); err != nil {
 					return err
 				}
 			}
@@ -297,12 +297,12 @@ func (op *operation) advanceKeyReview(review keyReview) error {
 		return err
 	}
 	if err := op.emit(governanceEvent{
-		Type: typ, Scope: Scope{WorkspaceID: review.WorkspaceID, ProjectID: review.ProjectID},
+		Type: typ, Scope: Scope{WorkspaceID: review.WorkspaceID},
 		Subject: eventSubject{Kind: auditKeyReview, ID: review.ID, LineageID: review.LineageID},
 		Data:    map[string]string{"review_id": review.ID, "due_at": review.DueAt.Format(time.RFC3339Nano)},
 	}); err != nil {
 		return err
 	}
 	return op.audit(AuditEvent{At: op.now, Action: auditKeyReview, Outcome: "ok", ReasonCode: reason,
-		WorkspaceID: review.WorkspaceID, ProjectID: review.ProjectID, ResourceID: review.ID, CredentialID: review.LineageID, Actor: actor})
+		WorkspaceID: review.WorkspaceID, ResourceID: review.ID, CredentialID: review.LineageID, Actor: actor})
 }
