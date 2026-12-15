@@ -47,6 +47,7 @@ export interface ProjectSummary {
   parentProjectId: string | null;
 }
 interface Handshake {
+  accessClient?: string;
   workspace: { id: string };
   apiKey: { expiresAt: string | null };
   projects: Array<

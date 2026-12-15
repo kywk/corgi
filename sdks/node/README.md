@@ -126,6 +126,30 @@ await discovered.discoverCard();
 
 ## Workspace 管理
 
+### Access Client 與憑證
+
+`listAccessClients(workspace)` 回傳 `{ items, revision }`。每筆包含 accessClient、name、enabled 和與 Key 同型別的 grants。要修改既有身分，請從清單明選 ID，使用最新 revision 完整送出設定。收到 409 時重新讀取並核對差異。
+
+```js
+// admin 為已登入的 CorgiAdminClient
+const { items, revision } = await admin.listAccessClients(workspace);
+const selected = items.find(item => item.accessClient === process.env.ACCESS_CLIENT_ID);
+if (!selected) throw new Error("找不到指定的 Access Client");
+const { accessClient, name, enabled, grants } = selected;
+const updated = await admin.putAccessClient(workspace, accessClient, {
+  name, enabled, grants, revision,
+});
+const issued = await admin.createKey(workspace, {
+  name: "reader", environment: "non_prod", owner: "demo", owningTeam: "team",
+  accessClient: updated.accessClient, grants, revision: updated.revision,
+});
+// 將 issued.token 交給機密儲存服務
+```
+
+新建 Key、正式申請 `createKeyRequest` 與 OAuth `putConsumer` 省略 accessClient 時建立獨立身分，明選才共用。可從 issued.key、getKey 明細、申請與 OAuth 設定的選填 accessClient 核對結果。三個註冊動作 `requestAgent`、`registerSkill`、`registerHarness` 分別用於申請 Agent、登錄 Skill 與 Harness。現行握手接受 accessClient 與這些動作，探索和送件仍分別需要 discover、invoke。
+
+### Key 與專案管理
+
 僅有 `settings.read` 時，Key 清單回傳[遮罩摘要](../../contracts/http-v1.md#管理清單的唯讀欄位)。若 `!("lineageId" in key)`，僅顯示名稱、狀態與可見專案。不可將列 ID 當成譜系或用空的動作與目標覆寫授權。
 
 管理腳本獨立匯入 `@whippet/corgi-sdk/admin`，使用管理者身分。支援 LDAP、管理 Token 登入、Session Cookie、Origin 與 Bearer。消費端登錄仍由 `listConsumers`、`getConsumer`、`putConsumer` 依 Workspace 與正式 Project ID 操作。
