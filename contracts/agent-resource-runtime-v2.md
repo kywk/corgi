@@ -41,7 +41,7 @@ Workspace 內的 Project 資源預覽成功時回 `policy_resolution` 中繼資�
 
 ## Gateway 工具與必要步驟
 
-領域執行沿用[受管 Worker 工具流程](mcp.md#探索與呼叫)。每次簽發 `tool-grants` 和每次消費 `POST /v1/tool-grants/{id}/consume`，各自在目前租約、使用者授權、固定工具交集及即時撤權內重驗，包含回傳既有 grant 的重送。綁定範圍、工具 ID 及參數摘要，原子地單次消費，依部署綁定執行實際工具。由工具探索、任務本文與模型宣告取得的內容都無法增加權限。核准的 `gateway_tools_only` 宿主須封住會繞開此流程的工具出口。進行中的外部動作沿既有回收／對帳處理。
+領域執行沿用[受管 Worker 工具流程](mcp.md#探索與呼叫)。每次簽發 `tool-grants` 和每次消費 `POST /v1/projects/{project}/tool-grants/{id}/consume`，各自在目前租約、使用者授權、固定工具交集及即時撤權內重驗，包含回傳既有 grant 的重送。綁定範圍、工具 ID 及參數摘要，原子地單次消費，依部署綁定執行實際工具。由工具探索、任務本文與模型宣告取得的內容都無法增加權限。核准的 `gateway_tools_only` 宿主須封住會繞開此流程的工具出口。進行中的外部動作沿既有回收／對帳處理。
 
 P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`。規則指定 `{step_id,step_type,contract_revision,profile_id,profile_revision}`。剖析後的步驟另固定 `resource_id,policy_revision,profile_sha256`。Profile 由部署者核准安裝，只能依 Project 授權取得其不可變版。政策只能引用 profile ID 與版號。不存在、不符摘要或核准撤銷時阻擋預檢或執行。P0 沿用部署綁定的信任邊界，由 Gateway 內建執行，無額外領域工具、外部回報 API 或自訂程式碼。
 

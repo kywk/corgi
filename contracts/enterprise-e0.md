@@ -14,13 +14,13 @@
 | `workspace manager` | 管理 Agent、Group、資源、發布與演練。Key 寫入拒絕。 | 指派的 Workspace。 |
 | `business manager` | 唯讀統計、成本與設定，密鑰遮蔽。 | 全域。 |
 | `audit` | 讀取稽核事件與發布歷程的中繼資料。匯出須另外授予 `audit.export`，外洩通報另需 `key.leak.report`。 | 指派範圍。 |
-| 消費端（Project Key 或 OAuth） | 以服務或委派主體送件、讀取、補件、取消與取用資源。不具管理權限。 | 憑證綁定的 Workspace／Project、消費端及主體。 |
+| 消費端（Workspace API Key 或 OAuth） | 以服務或委派主體送件、讀取、補件、取消與取用資源。不具管理權限。 | 憑證所屬 Workspace、路徑指定且獲授權的 Project、消費端及主體。 |
 | 節點 | 報到、續租、領件，以及對自身的 attempt 申請工具、使用受管模型與提交。 | 綁定的 `node_id` 與仍有效的租約。 |
 
 角色 × 動作 × 範圍的完整矩陣見 [RBAC fixture](fixtures/project-workbench/rbac/workbench.json) 與 [HTTP v1](http-v1.md#角色與動作)。
 
 - 值班與稽核可讀取及結束自己的 session。Project／Workspace 選單只投影名稱及識別碼。值班的任務明細使用調查用投影，稽核查詢使用事件投影。兩種角色皆拒絕設定寫入、完整組態與憑證存取。匯出須在請求範圍內同時有稽核讀取與 `audit.export` 權限。
-- Project 管理者更新政策受平台上限約束。Workspace 寫入須落在可管理範圍。既有 Key 管理路由需 Project 層級授權，簽發範圍受平台上限與 Workspace 綁定約束。Project 模型設定、全域節點、資源池與公司 Agent 目錄由平台管理。
+- Project 管理者更新政策受平台上限約束。Workspace 寫入須落在可管理範圍。Key 核發與譜系管理需要 Workspace 層級授權。專案成本警示另以 Project 與譜系核對授權。Project 模型設定、全域節點、資源池與公司 Agent 目錄由平台管理。
 - 瀏覽器、直接 API、深連結與內嵌宿主共用授權判定。清單、明細、統計、搜尋與匯出先依目前授權限縮，再分頁與計數。缺少、過期或撤銷憑證回 `401 unauthenticated`。角色不得執行該動作回 `403 forbidden`。允許動作但資源超出範圍時回 `404 not_found`，與查無資料相同。可見範圍內無資料時回空清單。
 - 獨立模式以經驗證的 LDAP `(目錄 URL, subject)` 對應穩定 `actor.id`，透過核准群組取得角色及範圍。內嵌模式由可信 `IdentityProvider` 驗證並映射身分。兩者在每次操作重查有效授權。管理行為使用具名 actor，消費端依[憑證與綁定](agent-consumers.md)辨識主體。緊急登入須關聯可追溯的操作者及使用理由。發布核准須由具名管理者執行。
 - 機器憑證記錄 ID、用途、範圍、到期、撤銷及最後使用時間。輪替沿用原授權範圍核發另一把憑證。重疊期間兩者有效，任一把到期或撤銷後下次請求即拒絕。核發時僅回傳一次密鑰。

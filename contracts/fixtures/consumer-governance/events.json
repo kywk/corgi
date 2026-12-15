@@ -61,7 +61,6 @@
       "type": "key.expiring",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -77,7 +76,6 @@
       "type": "key.idle",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -94,7 +92,6 @@
       "type": "key.suspended",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -110,7 +107,6 @@
       "type": "key.resumed",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -126,7 +122,6 @@
       "type": "key.revoked",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -142,7 +137,6 @@
       "type": "key.rotation_completed",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -158,7 +152,6 @@
       "type": "key.leaked",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -174,7 +167,6 @@
       "type": "key.pending_approval",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key_request",
         "id": "request-sample"
@@ -190,7 +182,6 @@
       "type": "key.request_decided",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key_request",
         "id": "request-sample"
@@ -206,7 +197,6 @@
       "type": "key.handover_pending",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -223,7 +213,6 @@
       "type": "review.due",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key_review",
         "id": "review-sample",
@@ -240,7 +229,6 @@
       "type": "review.overdue",
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
-      "project_id": "sample-project",
       "subject": {
         "kind": "key_review",
         "id": "review-sample",
@@ -277,8 +265,8 @@
       "consumer-event-fixture-previous"
     ],
     "signatures": [
-      "v1=911dfd99e49a0147b4ac14ed3718882ee77cb04033bac19e435481118d7ba917",
-      "v1=b0fd414826596023d4d43a4fec23092f644411d3d9f6247794e5a9f52f4c02c2"
+      "v1=cb24b86ac7b895ef9b7c82b26de61ae6ac930c8218c52234442666fcbfcecfff",
+      "v1=8ba4ba1b5a6a6e7e4f03d15d0ffa2c44d1dfb710de4387a6f9638d0bc307c64d"
     ]
   }
 }

@@ -157,7 +157,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 	}
 
-	checkGovernanceStates(t, spec, spec.Components.Schemas["ProjectKey"], fixture.Keys)
+	checkGovernanceStates(t, spec, spec.Components.Schemas["WorkspaceKey"], fixture.Keys)
 	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyRequest"], fixture.KeyRequests)
 	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyReview"], fixture.KeyReviews)
 	checkGovernanceStates(t, spec, objProjection(spec.Components.Schemas["Project"], "status", "status_reason", "status_changed_at"), fixture.ProjectStatuses)
@@ -254,13 +254,18 @@ func TestConsumerEventFixtures(t *testing.T) {
 	var signed json.RawMessage
 	for _, raw := range fixture.Events {
 		var event struct {
-			ID, Type string
-			Version  int
-			Subject  json.RawMessage
-			Data     json.RawMessage
+			ID, Type  string
+			ProjectID string `json:"project_id"`
+			Version   int
+			Subject   json.RawMessage
+			Data      json.RawMessage
 		}
 		if err := json.Unmarshal(raw, &event); err != nil {
 			t.Fatal(err)
+		}
+		scoped := slices.Contains([]string{"budget.warning", "budget.exhausted", "key.cost_warning", "project.status_changed"}, event.Type)
+		if scoped != (event.ProjectID != "") {
+			t.Errorf("incorrect project scope for %s", event.Type)
 		}
 		typeCode := strconv.Quote(event.Type)
 		if event.Version != 1 || seen[typeCode] {
@@ -319,15 +324,16 @@ func TestConsumerKeyFormatFixture(t *testing.T) {
 	var spec governanceOpenAPI
 	readJSON(t, "openapi-v1.json", &spec)
 	var fixture struct {
-		Contract, Prefix, Pattern, Alphabet string
-		Vectors                             []struct {
+		Contract, Pattern, Alphabet string
+		Prefixes                    []string
+		Vectors                     []struct {
 			BodyHex  string `json:"body_hex"`
 			Checksum string
 		}
 	}
 	readJSON(t, governanceFixtures+"key-format.json", &fixture)
-	pattern := spec.Components.Schemas["ProjectKeyFormat"].Pattern
-	if fixture.Contract != governanceContract || pattern != fixture.Pattern || len(fixture.Alphabet) != 62 || len(fixture.Vectors) < 2 {
+	pattern := spec.Components.Schemas["WorkspaceKeyFormat"].Pattern
+	if fixture.Contract != governanceContract || !slices.Equal(fixture.Prefixes, []string{"corgi_test_", "corgi_live_"}) || pattern != fixture.Pattern || len(fixture.Alphabet) != 62 || len(fixture.Vectors) < 2 {
 		t.Fatal("missing v2 format rules or vectors")
 	}
 	format := regexp.MustCompile(pattern)
@@ -343,10 +349,12 @@ func TestConsumerKeyFormatFixture(t *testing.T) {
 			checksum[j] = fixture.Alphabet[value%62]
 			value /= 62
 		}
-		candidate := fixture.Prefix + body + "_" + vector.Checksum
-		if vector.Checksum != string(checksum[:]) || len(candidate) != 61 || !format.MatchString(candidate) ||
-			format.MatchString(candidate[:len(candidate)-1]) {
-			t.Errorf("format vector %d disagrees with the v2 checksum or shape", i)
+		for _, prefix := range fixture.Prefixes {
+			candidate := prefix + body + "_" + vector.Checksum
+			if vector.Checksum != string(checksum[:]) || len(candidate) != 61 || !format.MatchString(candidate) ||
+				format.MatchString(candidate[:len(candidate)-1]) {
+				t.Errorf("format vector %d disagrees with the v2 checksum or shape", i)
+			}
 		}
 	}
 }

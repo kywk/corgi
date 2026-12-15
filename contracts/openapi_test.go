@@ -84,10 +84,14 @@ func TestOpenAPIV1Document(t *testing.T) {
 			continue
 		}
 		switch parts[2] {
-		case "admin", "nodes", "model-providers", "resources", "tool-grants", "workflow-runs", "linear-runs":
-		case "agents":
-			if route != "GET /v1/agents" {
-				t.Errorf("unexpected directory operation %s", route)
+		case "admin", "nodes", "model-providers":
+		case "handshake":
+			if route != "POST /v1/handshake" {
+				t.Errorf("unexpected handshake operation %s", route)
+			}
+		case "projects":
+			if path != "/v1/projects" && (len(parts) < 4 || parts[3] != "{project}") {
+				t.Errorf("missing project selector: %s", route)
 			}
 		default:
 			t.Errorf("unexpected v1 route %s", route)
@@ -104,10 +108,15 @@ func TestOpenAPIV1Document(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		"GET /v1/agents", "POST /v1/workflow-runs", "POST /v1/resources/leases", "POST /v1/tool-grants/{id}/consume",
+		"POST /v1/handshake", "GET /v1/projects", "GET /v1/projects/{project}", "GET /v1/projects/{project}/availability",
+		"GET /v1/projects/{project}/agents", "POST /v1/projects/{project}/workflow-runs", "POST /v1/projects/{project}/linear-runs",
+		"POST /v1/projects/{project}/resources/leases", "POST /v1/projects/{project}/tool-grants/{id}/consume",
 		"POST /v1/admin/workspaces", "GET /v1/admin/workspaces/{workspace_id}",
 		"POST /v1/admin/workspaces/{workspace_id}/projects",
-		"POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys",
+		"POST /v1/admin/workspaces/{workspace_id}/api-keys",
+		"GET /v1/admin/workspaces/{workspace_id}/api-keys/{lineage}",
+		"PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/availability",
+		"PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publications/{alias}/availability",
 	} {
 		if _, ok := operations[required]; !ok {
 			t.Errorf("OpenAPI is missing %s", required)

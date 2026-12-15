@@ -12,14 +12,13 @@ Gateway 以 JSON POST 投遞事件，`Content-Type` 為 `application/json`。時
   "type": "key.suspended",
   "version": 1,
   "occurred_at": "2026-12-08T00:00:00Z",
-  "project_id": "sample-project",
   "workspace_id": "reports",
   "subject": {"kind": "key", "id": "key-sample", "lineage_id": "key-sample-root"},
   "data": {"reason_code": "idle"}
 }
 ```
 
-`workspace_id` 與 `project_id` 標示事件所屬範圍；Workspace 層級事件省略 `project_id`。`subject.kind` 與 `subject.id` 識別事件主體，有譜系時附上 `subject.lineage_id`。接收端依 `type` 和 `version` 解讀 `data`。信封及資料只含治理中繼資料。
+`workspace_id` 與 `project_id` 標示事件所屬範圍；Workspace 層級的 Key 生命週期、申請及複核事件省略 `project_id`。專案預算、`key.cost_warning` 及專案狀態事件保留 `project_id`。`subject.kind` 與 `subject.id` 識別事件主體，有譜系時附上 `subject.lineage_id`。接收端依 `type` 和 `version` 解讀 `data`。信封及資料只含治理中繼資料。
 
 ## 事件目錄
 
