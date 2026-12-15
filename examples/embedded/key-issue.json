@@ -1,7 +1,25 @@
 {
   "name": "reports-qa",
   "environment": "non_prod",
-  "owner_actor_id": "ldap:reporter",
-  "owning_team": "reporting",
-  "description": "報表服務驗收"
+  "owner": "ldap:reporter",
+  "owningTeam": "reporting",
+  "description": "報表服務驗收",
+  "expiresAt": "2026-12-22T00:00:00Z",
+  "revision": 2,
+  "grants": [
+    {
+      "projectId": "prj_00000000-0000-4000-8000-000000000001",
+      "enabled": true,
+      "actions": ["discover", "invoke", "read"],
+      "targets": ["notes-summary"],
+      "createSubproject": false
+    },
+    {
+      "projectId": "prj_00000000-0000-4000-8000-000000000002",
+      "enabled": true,
+      "actions": ["read"],
+      "targets": ["notes-summary"],
+      "createSubproject": false
+    }
+  ]
 }

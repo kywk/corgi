@@ -13,6 +13,10 @@ import (
 const nodeID = "stem-demo-model-worker"
 
 func run() error {
+	projectID := os.Getenv("STEM_PROJECT_ID")
+	if projectID == "" {
+		return errors.New("configure STEM_PROJECT_ID with the assigned Project ID")
+	}
 	client, err := runtime.NewDeploymentNodeClient(os.Getenv("GATEWAY_URL"), nodeID, os.Getenv("GATEWAY_NODE_TOKEN"), os.Getenv("GATEWAY_CA_FILE"))
 	if err != nil {
 		return err
@@ -25,7 +29,7 @@ func run() error {
 		return err
 	}
 	worker := func(ctx context.Context, a runtime.Assignment) (runtime.Outcome, error) {
-		if a.ProjectID != "stem-demo" || a.WorkspaceID != "classroom" || a.AgentID != "stem-demo-tutor" || !a.GatewayVerified() {
+		if a.ProjectID != projectID || a.WorkspaceID != "classroom" || a.AgentID != "stem-demo-tutor" || !a.GatewayVerified() {
 			return runtime.Outcome{}, errors.New("unexpected classroom assignment or delivery mode")
 		}
 		return chat(ctx, a)

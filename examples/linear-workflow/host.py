@@ -21,12 +21,15 @@ def request(path, body=None):
         url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
     ):
         raise ValueError("Use HTTPS or a loopback Gateway")
+    project = os.environ["GATEWAY_PROJECT"]
+    if url.query or url.fragment or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,62}", project):
+        raise ValueError("Check Gateway base URL and project ID or slug")
     headers = {
         "Authorization": "Bearer " + os.environ["GATEWAY_TOKEN"],
         "Content-Type": "application/json",
     }
     payload = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(base + "/v1/linear-runs" + path, payload, headers)
+    req = urllib.request.Request(base + f"/v1/projects/{project}/linear-runs" + path, payload, headers)
     # Never forward the bearer token to a redirect target.
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
         return json.load(response)

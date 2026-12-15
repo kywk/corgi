@@ -540,7 +540,7 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (f *fixture) control(r *http.Request) (*http.Response, error) {
 	const nodePath = "/corgi/v1/nodes/node-test"
-	if r.URL.Path == "/corgi/v1/tool-grants/grant-test/consume" {
+	if r.URL.Path == "/corgi/v1/projects/project-test/tool-grants/grant-test/consume" {
 		f.consumes++
 		f.requireHeader(r, "Authorization", "Bearer PROJECT_KEY")
 		var body map[string]json.RawMessage

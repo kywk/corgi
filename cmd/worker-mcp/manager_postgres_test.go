@@ -108,10 +108,10 @@ func (g *liveGateway) managerNode(id string, capacity int, pools []map[string]an
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "manager",
 		"mode": "self_managed", "model_route": "external", "capacity": capacity, "pool_id": "local",
-		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject}}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": g.projectID}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "manager", "model_route": "external",
 		"capacity": capacity, "capabilities": []string{"notes.summarize"}, "worker_pools": pools,
-		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}}}
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": g.projectID, "result_url": g.results}}}
 }
 
 func hostPool(id, model, hostType string, capacity int, mode, dir string, runtimeSeconds, grace int) map[string]any {

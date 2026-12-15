@@ -1,4 +1,4 @@
-"""Validate a Corgi v2 Project Key candidate locally without echoing it."""
+"""Validate a Corgi v2 Workspace API Key candidate locally without echoing it."""
 
 import argparse
 import base64
@@ -9,8 +9,8 @@ import sys
 import zlib
 
 
-PREFIX = "gw_project_"
-PATTERN = re.compile(r"^gw_project_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$")
+PREFIXES = ("corgi_live_", "corgi_test_")
+PATTERN = re.compile(r"^corgi_(?:live|test)_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$")
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
@@ -33,7 +33,7 @@ def valid_v2(candidate):
 
 def verify_fixture(path):
     fixture = json.loads(path.read_text(encoding="utf-8"))
-    if (fixture["prefix"], fixture["pattern"], fixture["alphabet"]) != (PREFIX, PATTERN.pattern, ALPHABET):
+    if fixture["alphabet"] != ALPHABET:
         raise ValueError("format rules differ from the fixture")
     vectors = fixture["vectors"]
     if not vectors:
@@ -41,10 +41,11 @@ def verify_fixture(path):
     for vector in vectors:
         raw = bytes.fromhex(vector["body_hex"])
         body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-        candidate = PREFIX + body + "_" + vector["checksum"]
-        replacement = "1" if candidate[-1] == "0" else "0"
-        if not valid_v2(candidate) or valid_v2(candidate[:-1] + replacement) or valid_v2(PREFIX + body):
-            raise ValueError("checksum vector failed")
+        for prefix in PREFIXES:
+            candidate = prefix + body + "_" + vector["checksum"]
+            replacement = "1" if candidate[-1] == "0" else "0"
+            if not valid_v2(candidate) or valid_v2(candidate[:-1] + replacement) or valid_v2(prefix + body):
+                raise ValueError("checksum vector failed")
     return len(vectors)
 
 

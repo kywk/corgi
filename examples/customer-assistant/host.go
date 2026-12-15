@@ -49,7 +49,7 @@ type host struct {
 }
 
 var conversationID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
-var target = regexp.MustCompile("/agents/[a-z0-9][a-z0-9_-]*/http$")
+var target = regexp.MustCompile("/v1/projects/[a-z0-9][a-z0-9_-]{2,62}/agents/[a-z0-9][a-z0-9_-]*/http$")
 
 func New(c Config) (http.Handler, error) {
 	if c.Tenant == "" || c.Directory == "" || len(c.Passwords) == 0 || (c.ServiceKey == "") == (len(c.Delegated) == 0) || c.SupportURL == c.ReportURL {
@@ -63,11 +63,17 @@ func New(c Config) (http.Handler, error) {
 		}
 		seen[token] = true
 	}
+	var project string
 	for _, base := range []string{c.SupportURL, c.ReportURL} {
 		u, err := url.Parse(base)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" || !target.MatchString(u.Path) {
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" || !target.MatchString(u.EscapedPath()) {
 			return nil, errors.New("請使用已核准的 HTTPS A2A HTTP+JSON 基底")
 		}
+		scope := base[:strings.LastIndex(base, "/agents/")]
+		if project != "" && project != scope {
+			return nil, errors.New("兩個發布目標須使用同一個 Gateway 與 Project")
+		}
+		project = scope
 	}
 	var schema jsonschema.Schema
 	if err := json.Unmarshal(AnswerSchema(), &schema); err != nil {
