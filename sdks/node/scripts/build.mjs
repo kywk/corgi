@@ -66,6 +66,8 @@ if (!checkOnly) {
   }
   include("HandshakeResult");
   include("Registration");
+  include("Message");
+  include("Task");
   for (const format of ["esm", "cjs"])
     writeFileSync(resolve(rootDir, "dist", format, "responses.cjs"),
       "module.exports = " + JSON.stringify({ components: { schemas } }) + ";\n");

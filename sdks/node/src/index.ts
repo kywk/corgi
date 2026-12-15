@@ -41,14 +41,14 @@ export {
   type Task,
   type SendMessageConfiguration,
   type SendMessageRequest,
-  type SendMessageResponse,
+  type SendMessageResponse as A2ASendMessageResponse,
   type SendAndWaitOptions,
   type ResumeInputOptions,
   type ListTasksQuery,
   type ListTasksResponse,
   type TaskArtifactUpdateEvent,
   type TaskStatusUpdateEvent,
-  type StreamEvent,
+  type StreamEvent as A2AStreamEvent,
   type DownloadedArtifact,
 } from "./types.js";
 export * from "./client.js";

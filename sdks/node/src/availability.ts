@@ -84,17 +84,17 @@ export class Cache {
     const registration = item?.status ?? row?.registration;
     const problem = item ? item.error : row?.error;
     const pending = registration && registration !== "enabled" ? registration : undefined;
-    // CR2 exposes the handshake observation in project.agents. No alias is
-    // evidence of an executable binding, even when the project is accessible.
+    // Only the handshake supplies an executable pair. A receipt reports progress.
+    const available = state === "AVAILABLE" && !!row?.enabled && row.available &&
+      !!row.bindingId && Number.isSafeInteger(row.bindingRevision) && !pending && !problem &&
+      !!project?.permissions.actions.includes("invoke");
     return {
       ...structuredClone({ ...row, item, error: problem }),
       name, revision, required: demand?.required, requirementHash: demand?.requirementHash,
-      bindingId: item?.bindingId ?? row?.bindingId,
-      bindingRevision: item?.bindingRevision ?? row?.bindingRevision,
-      registration, available: false, ready: false, online: "unknown",
-      state: state === "AVAILABLE" ? "UNAVAILABLE" : state,
+      registration, available, ready: available && row.ready, online: row?.online ?? "unknown",
+      state: state === "AVAILABLE" && !available ? "UNAVAILABLE" : state,
       reason: reason ?? item?.error?.code ?? pending ?? row?.reason ?? problem?.code ??
-        (row?.bindingId ? "execution_unavailable" : "unassigned"),
+        (available ? null : row?.bindingId ? "execution_unavailable" : "unassigned"),
     };
   }
 
