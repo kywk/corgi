@@ -1,6 +1,6 @@
 # Corgi Go SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已支援離線 Manifest 驗證。現行 `Connect` 尚未使用 Manifest、固定配給版本與 10 秒心跳。
+支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送。CR2 尚未提供原生固定配給送件、新版[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)或熱換版。
 
 Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
 
@@ -44,75 +44,83 @@ for _, resource := range m.Resources {
 - `m.Canonical()` 回傳計算 manifestHash 的四鍵 JSON。`m.HandshakeProject("manifest")` 或 `"hybrid"` 產生握手的單一 ProjectRequest。`m.Registration(missing)` 只替握手列出的 `[]corgi.ResourceIndex` 附上正文與行為，保留完整索引。兩者只產生 JSON，不送出請求。避免記錄含正文的資料。
 - 驗證失敗用 `var e *corgi.SDKError` 和 `errors.As(err, &e)` 讀取 `ConfigurationError` 與 `Code`。修正設定後再試。離線驗證檢查本地循環、欄位和版本語法，正式 ID 與 Slug 的一致性、外部缺件、版本解析與授權由 Gateway 判定。
 
-## 連線與送件
+## 比對、申請與背景連線
 
-`Connect` 使用 Workspace API Key 與至少一個 Project ID 或 Slug。只驗證本機設定就回傳，每個專案在背景各送一次 `POST /v1/handshake`，每次 `projects` 只有一項。握手回應的 `projects[].accessClient` 表示該專案的消費端身分。`requestAgent`、`registerSkill` 和 `registerHarness` 均不授予 `discover`。授權通過後，立即以正式 ID 讀取 `GET /v1/projects/{id}/availability`。握手 HTTP 200 也可能包含個別拒絕。某個專案慢或失敗時，其他專案仍能服務。
+`Plan` 和 `Register` 都先在本機驗證所有設定與檔案，再逐專案呼叫 `POST /v1/handshake`，結束後不啟動輪詢。每次只送一個專案物件，協定與清單版本均為 `1.0`，必要能力為 `agent_bindings`，選用能力為 `incremental_sync`。只接受新版 Gateway。舊字串陣列握手已移除。
 
 ```go
-package main
-
-import (
-    "context"
-    "errors"
-    "fmt"
-    "log"
-    "os"
-    "time"
-
-    corgi "github.com/whippet/corgi/sdks/go"
-)
-
-func main() {
-    ctx := context.Background() // 生命週期與宿主服務一致
-    client, err := corgi.Connect(ctx, corgi.Options{
-        Endpoint: "https://gateway.example.invalid/corgi",
-        APIKey: os.Getenv("CORGI_API_KEY"),
-        Projects: []string{"hr-service", "finance"},
-    })
-    if err != nil { log.Print(err); return }
-    defer client.Close()
-    off := client.Subscribe(func(e corgi.StatusEvent) {
-        log.Print(e.Type, " ", e.ProjectID, " ", e.Alias, " ", e.After.State, " ", e.Reason)
-    })
-    defer off()
-
-    hr := client.Project("hr-service")
-    hiring := hr.Agent("recruitment")
-    wait, cancel := context.WithTimeout(ctx, 8*time.Second)
-    defer cancel()
-    if err := hiring.WaitUntilReady(wait); err != nil {
-        log.Print(hiring.Status().State, " ", err)
-        return
+opts := corgi.Options{
+    Endpoint: os.Getenv("CORGI_ENDPOINT"),
+    APIKey: os.Getenv("CORGI_API_KEY"),
+    Manifest: &corgi.ManifestInput{Path: "corgi.yaml"},
+}
+plan, err := corgi.Plan(ctx, opts)
+if err != nil { return err }
+for _, p := range plan.Projects {
+    fmt.Println(plan.Workspace.Name, p.ID, p.AccessClient, len(p.Missing))
+    for _, a := range p.Agents {
+        fmt.Println(a.Name, a.Registration, a.Reason)
     }
-    call, stop := context.WithTimeout(ctx, 30*time.Second)
-    defer stop()
-    task, err := hiring.SendAndWait(call, corgi.SendMessageRequest{
-        Message: corgi.Message{Parts: []corgi.Part{{Text: "整理職缺"}}},
-        Configuration: &corgi.SendMessageConfig{ReturnImmediately: true},
-    })
-    var projectErr *corgi.ProjectUnavailableError
-    var agentErr *corgi.AgentUnavailableError
-    switch {
-    case errors.As(err, &projectErr):
-        log.Print(projectErr.Status.Reason)
-    case errors.As(err, &agentErr):
-        log.Print(agentErr.Status.Reason)
-    case err != nil:
-        log.Print("呼叫失敗")
-    default:
-        fmt.Println(task.ID, task.Status.State)
+}
+
+// 明確申請時會重新比對，僅補送這次缺少的正文。
+result, err := corgi.Register(ctx, opts)
+if err != nil { return err }
+for _, p := range result.Projects {
+    if reg := p.Registration; reg != nil {
+        for _, item := range reg.Items {
+            fmt.Println(reg.RegistrationID, item.Name, item.Status, item.ActionRequired)
+        }
     }
 }
 ```
 
-- `Project(ref)` 只查本機。未設定回傳 nil，`Project("")` 僅在唯一專案時有效。ID 與 Slug 解析至同一專案後共用狀態。所有重試固定正式 ID，不會改送同名目標。
-- `p, err := client.Projects().Open(ctx, "support")` 啟動獨立握手或重驗被拒絕的專案。傳入的 ctx 僅控制加入動作。用 `p.WaitUntilReady(ctx)` 等待專案，或對 `p.Agent(alias)` 等待特定 Agent 或 Group。等待逾時僅取消這次等待。
-- `client.Projects().List(ctx, cursor)` 列出可見專案，不會自動加入。`p.Info(ctx)` 查摘要，`p.ListAgents(ctx, cursor)` 分頁查目錄。第一頁傳空字串，下一頁傳 `NextCursor`。僅具 invoke 時，取得 Agent 物件後由背景以 `?alias=` 精查，其他目標的有效期維持原值。
-- `Status()` 與 `IsAvailable()` 都不發 HTTP。專案可用不保證目標可用。事件依專案、別名順序通知，類型為 `project.statusChanged` 與 `agent.statusChanged`。回呼應及早返回。取消訂閱或關閉後捨棄待送通知，已開始的回呼自行完成。
-- `Options` 的時間欄位設為零採預設值，負數會被拒絕。正常每 30 秒更新（RefreshInterval），每次最多 5 秒（CheckTimeout）。失敗從 5 秒倍增至 60 秒（InitialBackoff、MaxBackoff），遵守較長的 Retry-After。快照有效 90 秒（SnapshotTTL），過期立即擋新工作。狀態檢查不重送業務。
-- 專案暫停、目標停用或授權拒絕時，本機阻擋新送件、串流送件和補件。既有任務在暫停時仍可查詢、訂閱及取消，由 Gateway 驗權。若送件時才收到明確拒絕，可用 `corgi.IsAPIError(err)` 取得原始 HTTP 錯誤。共用 Key 到期或收到 401 時，關閉舊連線並用有效 Key 重新 Connect。
-- 安全 GET 與固定 messageId 的 SendMessage 遇 429、502–504 或暫時性網路錯誤，最多重試 3 次。省略 messageId 時 SDK 為該次呼叫產生 UUID 並固定重用。串流、取消、預算拒絕及管理寫入不自動重試。
-- Corgi 連線拒絕單次覆寫憑證、HTTP 重新導向、跨專案名片及跨來源下載。預設要求 HTTPS，僅本機測試可開啟 `AllowInsecureHTTP`。使用完畢呼叫 `Close()` 或取消 Connect 的 ctx，會停止輪詢並釋放等待者。
+- `Plan` 唯讀。握手送完整需求、資源索引與摘要，不含正文或路徑。`Register` 以正式 ID 呼叫 `POST /v1/projects/{id}/registrations`，保留原始 Project 宣告和完整索引。只為種類、名稱和摘要完全相符的缺件附正文與行為。201 新建或 200 沿用都可能仍在審核。
+- `PlanResult` 和 `RegistrationResult` 保留 Workspace、API Key 名稱與期限、支援及協商能力。專案含名稱、可為 nil 的 Slug 與 ParentProjectID、Access Client、權限、需求、缺件及逐項錯誤。多專案失敗時仍可讀取其他結果，`Index` 對應設定順序。請分別檢查結果、專案和申請的 `Errors`，以及各需求和項目的 `Error`。
+- 控制請求預設每次最多 5 秒，每個握手或補送最多嘗試 3 次，`MaxAttempts: 1` 關閉重試。暫時網路錯誤或可重試的 429、502–504 以相同身分和內容重送，預設從 5 秒倍增，抖動 ±10%，取回應正文及標頭 `Retry-After` 較長者。取消或逾時會停止後續嘗試，已受理的申請仍保留。
+- 使用 `errors.As(err, &sdkErr)`（`var sdkErr *corgi.SDKError`）讀取 Category、Code、Message、Reasons、ActionRequired、TraceID、Retryable 和 RetryAfter（秒）。HTTP 200 仍可能有專案拒絕或逐項錯誤。不要記錄憑證或補送正文。
+
+### 來源與註冊策略
+
+`Connect` 完成本地檢查就回傳，背景逐專案並行握手。只帶 `Projects: []string{"accounting"}` 預設為 `discover`，提供單一 `Manifest` 預設為 `manifest`。多專案可改用 `ProjectOptions`，各項可覆寫全域 `Source` 和 `Registration`。
+
+```go
+client, err := corgi.Connect(ctx, corgi.Options{
+    Endpoint: os.Getenv("CORGI_ENDPOINT"),
+    APIKey: os.Getenv("CORGI_API_KEY"),
+    ProjectOptions: []corgi.ProjectOptions{
+        {Manifest: &corgi.ManifestInput{Path: "corgi.yaml"}, Registration: "verify-only"},
+        {Ref: "support", Source: "discover"},
+    },
+})
+if err != nil { return err }
+defer client.Close()
+
+p := client.Project("accounting") // corgi.yaml 的 project
+wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+defer cancel()
+if err := p.WaitUntilReady(wait); err != nil { return err }
+snapshot, err := p.Result()
+if err != nil { return err }
+for _, a := range snapshot.Agents {
+    fmt.Println(a.Name, a.Registration, p.Agent(a.Name).Status().Reason)
+}
+```
+
+| 來源 | 需求範圍 |
+| --- | --- |
+| `discover` | 必須有 discover，只探索已授權配給，沒有清單可補送 |
+| `manifest` | 只精查宣告，無 discover 仍可依自身授權比對。未保存需求依宣告順序保留為 unassigned |
+| `hybrid` | 必須有 discover，合併宣告與探索。同名異版回版本衝突，禁止覆蓋 |
+
+預設 `auto` 在授權範圍內補送缺件或尚未配給的需求。僅待審或已拒絕的需求不會自動重開。`verify-only` 只比對，明確呼叫 `Register` 會在網路請求前回 ConfigurationError。部署可分開使用同一 Access Client 的申請 Key 與執行 Key。
+
+### 狀態與執行限制
+
+- `Project(ref)` 只查本機，未設定回 nil。單專案可用 `Project("")` 或 `client.Agent(name)`，多專案必須明選。ID 與 Slug 解析為相同專案後共用狀態。`client.Projects().Open(ctx, ref)` 可加入探索專案或重驗被拒絕的專案。
+- `p.Result()` 取得握手和申請結果副本。`p.WaitUntilReady(ctx)` 在本批只等待專案，個別需求仍須檢查 `p.Agent(name).Status()`。等待逾時只取消等待。空專案、未配給、待審與拒絕都不能透過別名送件、串流或補件。Manifest 與 hybrid 需求等待原生固定版本送件支援，不會改用發布別名。
+- 僅當 discover 握手明確回傳有效且可送件的配給和 invoke 權限，才繼續既有發布可用性檢查。預設每 30 秒檢查，快照最長 90 秒，受握手回傳期限限制。無配給時不會從發布目錄推論可用。無 discover 不查目錄、名片或別名。CR2 尚不會在審核完成後自動換版，請重新連線比對。
+- `Status()` 與 `IsAvailable()` 不發 HTTP。`Subscribe` 回傳取消訂閱函式。收到 401 或憑證過期時整條連線失效。呼叫 `Close()` 或取消 Connect 的 ctx 會停止背景請求並釋放等待者。拒絕單次覆寫憑證、重新導向及跨專案下載。預設要求 HTTPS，僅本機測試可開啟 `AllowInsecureHTTP`。
 
 ## 獨立標準 A2A
 
@@ -172,7 +180,7 @@ fmt.Println(dl.ContentType, dl.ContentDisposition, len(dl.Data))
 
 ### 統一錯誤處理
 
-所有非 2xx 回應皆解析為 `*corgi.APIError`，同時支援 Corgi Gateway `{"error":{"code","message"}}` 與 A2A 錯誤格式：
+A2A 與既有業務操作的非 2xx 回應解析為 `*corgi.APIError`，同時支援 Corgi Gateway `{"error":{"code","message"}}` 與 A2A 錯誤格式：
 
 ```go
 if apiErr, ok := corgi.IsAPIError(err); ok {

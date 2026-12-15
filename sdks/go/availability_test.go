@@ -64,6 +64,25 @@ func send(a *AgentClient, id string) error {
 	_, err := a.SendMessage(context.Background(), SendMessageRequest{Message: Message{MessageID: id, Parts: []Part{{Text: "demo"}}}})
 	return err
 }
+
+// Legacy publication checks only apply to explicitly authorized bindings.
+// Shared CR2 handshakes intentionally describe empty projects.
+func boundFixture(t *testing.T) (map[string]exchange, map[string]string) {
+	wire, ids := fixture(t)
+	for _, key := range []string{"helloA", "helloB"} {
+		w := wire[key]
+		var h PlanResult
+		if err := json.Unmarshal(w.Response, &h); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"x", "y", "g"} {
+			h.Projects[0].Agents = append(h.Projects[0].Agents, AgentStatus{Name: name, BindingID: "bind_" + name, BindingRevision: 1, Enabled: true, Available: true, Ready: true, Online: "online", Registration: "enabled", StatusValidUntil: time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)})
+		}
+		w.Response, _ = json.Marshal(h)
+		wire[key] = w
+	}
+	return wire, ids
+}
 func TestAT31ParallelHandshake(t *testing.T) {
 	wire, ids := fixture(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -75,7 +94,7 @@ func TestAT31ParallelHandshake(t *testing.T) {
 			if r.Body != nil {
 				json.NewDecoder(r.Body).Decode(&body)
 			}
-			for _, name := range []string{"helloA", "helloB", "helloC", "helloD", "A1", "B1", "fast", "slow"} {
+			for _, name := range []string{"helloA", "helloB", "helloC", "helloD"} {
 				w := wire[name]
 				if r.Method == w.Method && r.URL.RequestURI() == w.Path && reflect.DeepEqual(body, w.Body) && r.Header.Get("Authorization") == "Bearer K" {
 					if name == "helloB" {
@@ -101,25 +120,25 @@ func TestAT31ParallelHandshake(t *testing.T) {
 				t.Fatal(p.Status())
 			}
 		}
-		if !a.IsAvailable() || send(b.Agent("x"), "pending") == nil || calls.Load() != 5 {
+		if !a.IsAvailable() || send(b.Agent("x"), "pending") == nil || calls.Load() != 4 {
 			t.Fatal(a.Status(), calls.Load())
 		}
-		if err := send(a.Agent("x"), "fast"); err != nil {
+		if err := send(a.Agent("x"), "fast"); err == nil {
 			t.Fatal(err)
 		}
 		close(release)
 		synctest.Wait()
-		if denied := c.Project(ids["C"]); denied.Status().State != "UNAUTHORIZED" || send(denied.Agent("x"), "still-denied") == nil || calls.Load() != 7 {
+		if denied := c.Project(ids["C"]); denied.Status().State != "UNAUTHORIZED" || send(denied.Agent("x"), "still-denied") == nil || calls.Load() != 4 {
 			t.Fatal(denied.Status(), calls.Load())
 		}
-		if err := send(b.Agent("x"), "slow"); err != nil || calls.Load() != 8 {
+		if err := send(b.Agent("x"), "slow"); err == nil || calls.Load() != 4 {
 			t.Fatal(err, calls.Load())
 		}
 	})
 }
 
 func TestAT35Open(t *testing.T) {
-	wire, ids := fixture(t)
+	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var n atomic.Int32
 		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
@@ -152,7 +171,7 @@ func TestAT35Open(t *testing.T) {
 }
 
 func TestAT32Snapshots(t *testing.T) {
-	wire, _ := fixture(t)
+	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var events []string
 		var calls atomic.Int32
@@ -245,7 +264,7 @@ func TestAT32Snapshots(t *testing.T) {
 	})
 }
 func TestAT33Timing(t *testing.T) {
-	wire, _ := fixture(t)
+	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var at []int
 		start := time.Now()
@@ -285,7 +304,7 @@ func TestAT33Timing(t *testing.T) {
 }
 
 func TestAT32LateResponseAndCancel(t *testing.T) {
-	wire, _ := fixture(t)
+	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		old := make(chan struct{})
 		canceled := make(chan struct{})
@@ -339,7 +358,7 @@ func TestAT32LateResponseAndCancel(t *testing.T) {
 }
 
 func TestAT32ExistingTasks(t *testing.T) {
-	wire, ids := fixture(t)
+	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var requests atomic.Int32
 		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
@@ -375,7 +394,7 @@ func TestAT32ExistingTasks(t *testing.T) {
 }
 
 func TestAT33RetryBound(t *testing.T) {
-	wire, _ := fixture(t)
+	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var attempts int
 		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
@@ -409,57 +428,19 @@ func TestAT33RetryBound(t *testing.T) {
 	})
 }
 
-func TestAT32PreciseTTL(t *testing.T) {
-	wire, ids := fixture(t)
-	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
-			if r.Method == "POST" {
-				return response(200, strings.Replace(string(wire["helloA"].Response), `"discover",`, "", 1))
-			}
-			alias := r.URL.Query().Get("alias")
-			targets := "[]"
-			if alias != "" {
-				if alias == "x" && time.Since(start) >= time.Second {
-					return response(503, "")
-				}
-				targets = `[{"alias":"` + alias + `","enabled":true,"available":true,"kind":"agent"}]`
-			}
-			return response(200, `{"projectId":"`+ids["A"]+`","revision":1,"project":{"enabled":true,"available":true},"targets":`+targets+`}`)
-		}, func(o *Options) {
-			o.SnapshotTTL = 3 * time.Second
-			o.RefreshInterval = time.Second
-			o.InitialBackoff = time.Second
-			o.MaxBackoff = time.Second
-		})
-		defer c.Close()
-		p := c.Project("")
-		x, y := p.Agent("x"), p.Agent("y")
-		synctest.Wait()
-		if !x.IsAvailable() || !y.IsAvailable() {
-			t.Fatal(x.Status(), y.Status())
-		}
-		time.Sleep(3 * time.Second)
-		synctest.Wait()
-		if x.IsAvailable() || !y.IsAvailable() || !p.IsAvailable() {
-			t.Fatal(x.Status(), y.Status())
-		}
-	})
-}
-
 func TestAT31ReopenAndSharedKey(t *testing.T) {
-	wire, ids := fixture(t)
+	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var aHellos atomic.Int32
 		c := connectTest(t, []string{"demo-a", ids["B"]}, func(r *http.Request) *http.Response {
 			switch r.URL.Path {
 			case "/v1/handshake":
-				var body struct{ Projects []string }
+				var body struct{ Projects []struct{ Ref string } }
 				json.NewDecoder(r.Body).Decode(&body)
-				if body.Projects[0] == ids["B"] {
+				if body.Projects[0].Ref == ids["B"] {
 					return response(200, string(wire["helloB"].Response))
 				}
-				if aHellos.Add(1) > 1 && body.Projects[0] != ids["A"] {
+				if aHellos.Add(1) > 1 && body.Projects[0].Ref != ids["A"] {
 					t.Error("rebound by slug")
 				}
 				return response(200, string(wire["helloA"].Response))
@@ -499,7 +480,7 @@ func TestAT31ReopenAndSharedKey(t *testing.T) {
 }
 
 func TestAT35ConcurrentBindings(t *testing.T) {
-	wire, ids := fixture(t)
+	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var polls atomic.Int32
@@ -539,7 +520,7 @@ func TestAT35ConcurrentBindings(t *testing.T) {
 }
 
 func TestAT32CredentialExpiry(t *testing.T) {
-	wire, _ := fixture(t)
+	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		expires := time.Now().Add(time.Second).Format(time.RFC3339)
 		var n atomic.Int32
@@ -568,7 +549,7 @@ func TestAT32CredentialExpiry(t *testing.T) {
 }
 
 func TestAT32RevisionAndScope(t *testing.T) {
-	wire, ids := fixture(t)
+	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var polls atomic.Int32
 		var paths []string
@@ -629,38 +610,19 @@ func TestAT32RevisionAndScope(t *testing.T) {
 	})
 }
 
-func TestCR11HandshakeActions(t *testing.T) {
+func TestDiscoverRequiresPermission(t *testing.T) {
 	wire, _ := fixture(t)
-	const body = `{"workspace":{"id":"W"},"projects":[{
-        "index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789ab0","slug":"demo-a",
-        "accessClient":"ac_demo",
-        "permissions":{"access":true,"actions":["requestAgent","registerSkill","registerHarness"]}
-    }]}`
-	var h handshake
-	if err := json.Unmarshal([]byte(body), &h); err != nil || len(h.Projects) != 1 {
-		t.Fatal("handshake", err)
-	}
-	item := h.Projects[0]
-	if item.AccessClient != "ac_demo" || !slices.Equal(item.Permissions.Actions, []string{"requestAgent", "registerSkill", "registerHarness"}) {
-		t.Fatal("handshake fields", item)
-	}
 	synctest.Test(t, func(t *testing.T) {
 		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
-			switch r.URL.Path {
-			case wire["helloA"].Path:
-				return response(200, body)
-			case wire["A1"].Path:
-				return response(200, string(wire["A1"].Response))
-			default:
-				t.Errorf("unexpected %s", r.URL.Path)
-				return response(400, "")
+			if r.URL.Path != "/v1/handshake" {
+				t.Error(r.URL)
 			}
+			return response(200, strings.Replace(string(wire["helloA"].Response), `"discover"`, `"requestAgent"`, 1))
 		})
 		defer c.Close()
 		synctest.Wait()
-		p := c.Project("demo-a")
-		if !p.IsAvailable() || p.discover || len(p.targets) != 0 {
-			t.Fatal("registration actions must not grant discovery", p.Status())
+		if p := c.Project(""); p.Status().State != Unauthorized || p.Status().Reason != "permission_denied" || send(p.Agent("x"), "blocked") == nil {
+			t.Fatal(p.Status())
 		}
 	})
 }

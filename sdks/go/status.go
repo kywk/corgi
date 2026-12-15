@@ -23,12 +23,15 @@ const (
 )
 
 type Status struct {
-	ProjectID, Alias, Kind string
-	State                  State
-	Enabled                bool
-	Reason                 string
-	Revision               int64
-	ObservedAt             time.Time
+	Registration, BindingID string
+	BindingRevision         int64
+	ValidUntil              time.Time
+	ProjectID, Alias, Kind  string
+	State                   State
+	Enabled                 bool
+	Reason                  string
+	Revision                int64
+	ObservedAt              time.Time
 }
 type StatusEvent struct {
 	Type, ProjectID, Alias string
@@ -164,6 +167,9 @@ func (p *Project) transition(state Status, targets map[string]Status) {
 			return
 		}
 		d := s.ObservedAt.Add(p.c.opts.SnapshotTTL)
+		if !s.ValidUntil.IsZero() && s.ValidUntil.Before(d) {
+			d = s.ValidUntil
+		}
 		if deadline.IsZero() || d.Before(deadline) {
 			deadline = d
 		}
@@ -187,7 +193,7 @@ func (p *Project) expire() {
 		return
 	}
 	expire := func(s Status) Status {
-		if !s.ObservedAt.IsZero() && now.Sub(s.ObservedAt) >= p.c.opts.SnapshotTTL {
+		if !s.ObservedAt.IsZero() && (now.Sub(s.ObservedAt) >= p.c.opts.SnapshotTTL || !s.ValidUntil.IsZero() && !now.Before(s.ValidUntil)) {
 			s.State = Unavailable
 			s.Reason = "snapshot_expired"
 		}
@@ -226,8 +232,9 @@ func (p *Project) wait(ctx context.Context, alias string) error {
 		p.expire()
 		state, ch := p.state, p.changed
 		err := p.check(alias)
+		terminal := p.problem != nil && p.result == nil
 		p.c.mu.Unlock()
-		if err == nil || state.State == Closed || state.State == Archived || state.State == Unauthorized {
+		if terminal || err == nil || state.State == Closed || state.State == Archived || state.State == Unauthorized {
 			return err
 		}
 		select {
@@ -239,6 +246,9 @@ func (p *Project) wait(ctx context.Context, alias string) error {
 }
 func (p *Project) check(alias string) error {
 	if p.state.State != Available {
+		if p.problem != nil {
+			return &ProjectUnavailableError{Status: p.state, Cause: p.problem.clone()}
+		}
 		return &ProjectUnavailableError{Status: p.state}
 	}
 	if alias != "" {
@@ -256,9 +266,6 @@ func (p *Project) Agent(alias string) *AgentClient {
 	p = p.root()
 	if !p.c.closed && validSegment(alias) && !p.known[alias] {
 		p.known[alias] = true
-		if !p.discover && p.id != "" && p.state.State != Handshaking {
-			p.signal()
-		}
 	}
 	return &AgentClient{client: p.c.client, project: p, alias: alias}
 }

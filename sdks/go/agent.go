@@ -34,6 +34,9 @@ func (a *AgentClient) DiscoverCard(ctx context.Context, opts ...CallOption) (*Ag
 	a.mu.RUnlock()
 
 	if a.project != nil {
+		if err := a.project.guardDiscovery(); err != nil {
+			return nil, err
+		}
 		if err := a.guard(true); err != nil {
 			return nil, err
 		}

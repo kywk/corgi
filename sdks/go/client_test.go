@@ -81,13 +81,13 @@ func TestListAgents_Pagination(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/handshake":
-			io.WriteString(w, `{"workspace":{"id":"W"},"projects":[{"index":0,"id":"P","slug":"demo","permissions":{"access":true,"actions":["discover"]}}]}`)
+			io.WriteString(w, `{"protocolVersion":"1.0","supported":["agent_bindings"],"negotiated":["agent_bindings"],"workspace":{"id":"W","name":"Demo"},"apiKey":{"name":"K","expiresAt":null},"errors":[],"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789ab0","slug":"demo","name":"Demo","parentProjectId":null,"accessClient":"ac_demo","available":true,"revision":1,"agents":[],"missing":[],"permissions":{"access":true,"createSubproject":false,"actions":["discover"]}}]}`)
 			return
-		case "/v1/projects/P/availability":
-			io.WriteString(w, `{"projectId":"P","revision":1,"project":{"enabled":true,"available":true},"targets":[]}`)
+		case "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/availability":
+			io.WriteString(w, `{"projectId":"prj_019b4a2e-7c12-7000-8000-123456789ab0","revision":1,"project":{"enabled":true,"available":true},"targets":[]}`)
 			return
 		}
-		if r.URL.Path != "/v1/projects/P/agents" {
+		if r.URL.Path != "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-1" {
@@ -100,7 +100,7 @@ func TestListAgents_Pagination(t *testing.T) {
 		w.Header().Set("Content-Type", MediaTypeJSON)
 		if cursor == "" {
 			_ = json.NewEncoder(w).Encode(AgentListPage{
-				Items:      []AgentCatalogItem{{Alias: "summary", CardURL: "https://gw.example/v1/projects/P/agents/summary/.well-known/agent-card.json"}},
+				Items:      []AgentCatalogItem{{Alias: "summary", CardURL: "https://gw.example/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/summary/.well-known/agent-card.json"}},
 				NextCursor: "page-2",
 			})
 			return
@@ -109,7 +109,7 @@ func TestListAgents_Pagination(t *testing.T) {
 			t.Errorf("unexpected cursor: %q", cursor)
 		}
 		_ = json.NewEncoder(w).Encode(AgentListPage{
-			Items: []AgentCatalogItem{{Alias: "translate", CardURL: "https://gw.example/v1/projects/P/agents/translate/.well-known/agent-card.json"}},
+			Items: []AgentCatalogItem{{Alias: "translate", CardURL: "https://gw.example/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/agents/translate/.well-known/agent-card.json"}},
 		})
 	}))
 	defer srv.Close()
