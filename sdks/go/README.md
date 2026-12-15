@@ -46,7 +46,7 @@ for _, resource := range m.Resources {
 
 ## 連線與送件
 
-`Connect` 使用 Workspace API Key 與至少一個 Project ID 或 Slug。只驗證本機設定就回傳，每個專案在背景各送一次 `POST /v1/handshake`，每次 `projects` 只有一項。授權通過後，立即以正式 ID 讀取 `GET /v1/projects/{id}/availability`。握手 HTTP 200 也可能包含個別拒絕。某個專案慢或失敗時，其他專案仍能服務。
+`Connect` 使用 Workspace API Key 與至少一個 Project ID 或 Slug。只驗證本機設定就回傳，每個專案在背景各送一次 `POST /v1/handshake`，每次 `projects` 只有一項。握手回應的 `projects[].accessClient` 表示該專案的消費端身分。`requestAgent`、`registerSkill` 和 `registerHarness` 均不授予 `discover`。授權通過後，立即以正式 ID 讀取 `GET /v1/projects/{id}/availability`。握手 HTTP 200 也可能包含個別拒絕。某個專案慢或失敗時，其他專案仍能服務。
 
 ```go
 package main

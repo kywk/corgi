@@ -628,3 +628,39 @@ func TestAT32RevisionAndScope(t *testing.T) {
 		}
 	})
 }
+
+func TestCR11HandshakeActions(t *testing.T) {
+	wire, _ := fixture(t)
+	const body = `{"workspace":{"id":"W"},"projects":[{
+        "index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789ab0","slug":"demo-a",
+        "accessClient":"ac_demo",
+        "permissions":{"access":true,"actions":["requestAgent","registerSkill","registerHarness"]}
+    }]}`
+	var h handshake
+	if err := json.Unmarshal([]byte(body), &h); err != nil || len(h.Projects) != 1 {
+		t.Fatal("handshake", err)
+	}
+	item := h.Projects[0]
+	if item.AccessClient != "ac_demo" || !slices.Equal(item.Permissions.Actions, []string{"requestAgent", "registerSkill", "registerHarness"}) {
+		t.Fatal("handshake fields", item)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
+			switch r.URL.Path {
+			case wire["helloA"].Path:
+				return response(200, body)
+			case wire["A1"].Path:
+				return response(200, string(wire["A1"].Response))
+			default:
+				t.Errorf("unexpected %s", r.URL.Path)
+				return response(400, "")
+			}
+		})
+		defer c.Close()
+		synctest.Wait()
+		p := c.Project("demo-a")
+		if !p.IsAvailable() || p.discover || len(p.targets) != 0 {
+			t.Fatal("registration actions must not grant discovery", p.Status())
+		}
+	})
+}
