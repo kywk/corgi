@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -27,11 +28,12 @@ type ProjectKey struct {
 	suspendedAt *time.Time
 }
 
+const keyListAction = workbenchKeyIssue + " or " + workbenchSettingsRead
 const workspaceKeys = "/v1/admin/workspaces/{workspace_id}/api-keys"
 const workspaceKey = workspaceKeys + "/{lineage}"
 
 func (g *Gateway) workspaceKeyRoutes() {
-	g.route("GET "+workspaceKeys, workbenchKeyIssue, "", listKeys)
+	g.route("GET "+workspaceKeys, keyListAction, "", listKeys)
 	g.route("GET "+workspaceKey, workbenchKeyIssue, "", getKey)
 	g.route("POST "+workspaceKeys, workbenchKeyIssue, "key.issue", issueKey)
 	g.route("PATCH "+workspaceKey, workbenchKeyIssue, "key.metadata.update", updateKeyMetadata)
@@ -143,7 +145,7 @@ func (op *operation) manageKey(action string, rev *int64) (ProjectKey, error) {
 }
 
 func listKeys(op *operation) (reply, error) {
-	w, err := op.keyWorkspace(workbenchKeyIssue, nil)
+	w, err := op.keyWorkspace(keyListAction, nil)
 	if err != nil {
 		return reply{}, err
 	}
@@ -152,8 +154,28 @@ func listKeys(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	keys, err := collect(rows, op.scanKey)
-	keys = slices.DeleteFunc(keys, func(k ProjectKey) bool { return !op.coversGrants(workbenchKeyIssue, w, k.Grants) })
-	return respond(200, map[string]any{"items": keys, "revision": op.event.Revision}), err
+	if err != nil {
+		return reply{}, err
+	}
+	keys = slices.DeleteFunc(keys, func(k ProjectKey) bool { return !op.coversGrants(keyListAction, w, k.Grants) })
+	// A management assignment in another Workspace must not unmask this list.
+	if len(op.assignmentsFor([]string{workbenchKeyIssue}, Scope{WorkspaceID: w})) == 0 {
+		items := make([]map[string]any, len(keys))
+		for i, k := range keys {
+			grants := make([]map[string]any, len(k.Grants))
+			for j, g := range k.Grants {
+				grants[j] = map[string]any{"projectId": g.ProjectID, "enabled": g.Enabled, "actions": []string{}, "targets": []string{}}
+			}
+			// The UI needs a row identity only within this response.
+			items[i] = map[string]any{
+				"id": "row-" + strconv.Itoa(i+1), "workspaceId": w, "name": k.Name, "environment": k.Environment,
+				"status": k.Status, "createdAt": k.CreatedAt, "expiresAt": k.ExpiresAt, "lastUsedAt": k.LastUsedAt,
+				"revokedAt": k.RevokedAt, "grants": grants,
+			}
+		}
+		return respond(200, map[string]any{"items": items, "revision": op.event.Revision}), nil
+	}
+	return respond(200, map[string]any{"items": keys, "revision": op.event.Revision}), nil
 }
 
 func getKey(op *operation) (reply, error) {
