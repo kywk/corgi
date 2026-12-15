@@ -11,6 +11,7 @@ CREATE TABLE gateway_workspaces (
     name text NOT NULL,
     status text DEFAULT 'active' NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    availability_revision bigint NOT NULL DEFAULT 0 CHECK (availability_revision >= 0),
     CONSTRAINT gateway_workspaces_pkey PRIMARY KEY (id),
     CONSTRAINT gateway_workspaces_id_check CHECK (id <> ''),
     CONSTRAINT gateway_workspaces_status_check CHECK (status IN ('active', 'archived'))
@@ -18,7 +19,7 @@ CREATE TABLE gateway_workspaces (
 
 CREATE TABLE gateway_projects (
     workspace_id text NOT NULL,
-    id text NOT NULL,
+    id text NOT NULL DEFAULT 'prj_' || gen_random_uuid()::text,
     name text NOT NULL,
     background text NOT NULL,
     status text DEFAULT 'active' NOT NULL,
@@ -33,13 +34,16 @@ CREATE TABLE gateway_projects (
     release_version bigint DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT gateway_projects_pkey PRIMARY KEY (workspace_id, id),
-    CONSTRAINT gateway_projects_id_check CHECK (id <> ''),
+    slug text CHECK (length(slug) BETWEEN 3 AND 63 AND slug COLLATE "C" ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+    CONSTRAINT gateway_projects_id_check CHECK (id COLLATE "C" ~ '^prj_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),
     CONSTRAINT gateway_projects_status_check CHECK (status IN ('active', 'suspended', 'archived')),
     CONSTRAINT gateway_projects_rps_limit_check CHECK (rps_limit >= 0),
     CONSTRAINT gateway_projects_model_used_check CHECK (model_used >= 0),
     CONSTRAINT gateway_projects_model_reserved_check CHECK (model_reserved >= 0),
     CONSTRAINT gateway_projects_release_version_check CHECK (release_version > 0)
 );
+
+CREATE UNIQUE INDEX gateway_project_slug ON gateway_projects(workspace_id, slug) WHERE slug IS NOT NULL;
 
 CREATE FUNCTION gateway_version_project() RETURNS trigger
     LANGUAGE plpgsql
@@ -224,7 +228,6 @@ CREATE TABLE gateway_key_lifecycle_actions (
 CREATE TABLE gateway_key_requests (
     id text NOT NULL,
     workspace_id text NOT NULL,
-    project_id text NOT NULL,
     name text NOT NULL,
     owner_actor_id text NOT NULL,
     owning_team text NOT NULL,
@@ -240,6 +243,8 @@ CREATE TABLE gateway_key_requests (
     reason text,
     request_expires_at timestamp with time zone NOT NULL,
     key_id text,
+    CONSTRAINT gateway_key_requests_reviewer CHECK (status NOT IN ('approved','issued') OR
+        (decided_at IS NOT NULL AND decided_by IS NOT NULL AND decided_by <> requested_by)),
     CONSTRAINT gateway_key_requests_check CHECK (((status = 'issued'::text) = (key_id IS NOT NULL))),
     CONSTRAINT gateway_key_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'issued'::text])))
 );
@@ -247,7 +252,6 @@ CREATE TABLE gateway_key_requests (
 CREATE TABLE gateway_key_reviews (
     id text NOT NULL,
     workspace_id text NOT NULL,
-    project_id text NOT NULL,
     lineage_id text NOT NULL,
     due_at timestamp with time zone NOT NULL,
     reminded_at timestamp with time zone,
@@ -260,19 +264,13 @@ CREATE TABLE gateway_key_reviews (
     CONSTRAINT gateway_key_reviews_outcome_check CHECK ((outcome = ANY (ARRAY['keep'::text, 'revoke'::text])))
 );
 
-CREATE TABLE gateway_keys (
-    id text NOT NULL,
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
+CREATE TABLE gateway_key_lineages (
+    workspace_id text NOT NULL REFERENCES gateway_workspaces(id),
+    lineage_id text NOT NULL CHECK (btrim(lineage_id) <> ''),
+    PRIMARY KEY (workspace_id, lineage_id),
     name text NOT NULL,
-    token_hash bytea NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    revoked_at timestamp with time zone,
-    expires_at timestamp with time zone NOT NULL,
-    last_used_at timestamp with time zone,
-    lineage_id text NOT NULL,
-    supersedes_key_id text,
-    revoke_after timestamp with time zone,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
     environment text NOT NULL,
     owner_actor_id text NOT NULL,
     owning_team text NOT NULL,
@@ -285,12 +283,28 @@ CREATE TABLE gateway_keys (
     handover_state text DEFAULT 'none'::text NOT NULL,
     handover_due_at timestamp with time zone,
     handover_suspended_at timestamp with time zone,
-    CONSTRAINT gateway_keys_environment_check CHECK ((environment = ANY (ARRAY['prod'::text, 'non_prod'::text]))),
-    CONSTRAINT gateway_keys_handover_state_check CHECK ((handover_state = ANY (ARRAY['none'::text, 'pending'::text, 'suspended_pending'::text]))),
-    CONSTRAINT gateway_keys_max_concurrency_check CHECK ((max_concurrency >= 0)),
-    CONSTRAINT gateway_keys_metadata_check CHECK (owner_actor_id <> '' AND owning_team <> ''),
-    CONSTRAINT gateway_keys_rate_limit_rps_check CHECK ((rate_limit_rps >= 0))
+    CONSTRAINT gateway_key_lineages_environment_check CHECK ((environment = ANY (ARRAY['prod'::text, 'non_prod'::text]))),
+    CONSTRAINT gateway_key_lineages_handover_state_check CHECK ((handover_state = ANY (ARRAY['none'::text, 'pending'::text, 'suspended_pending'::text]))),
+    CONSTRAINT gateway_key_lineages_max_concurrency_check CHECK ((max_concurrency >= 0)),
+    CONSTRAINT gateway_key_lineages_metadata_check CHECK (owner_actor_id <> '' AND owning_team <> ''),
+    CONSTRAINT gateway_key_lineages_rate_limit_rps_check CHECK ((rate_limit_rps >= 0))
 );
+
+CREATE TABLE gateway_keys (
+    id text NOT NULL CHECK (btrim(id) <> ''),
+    workspace_id text NOT NULL,
+    lineage_id text NOT NULL,
+    token_hash bytea NOT NULL,
+    token_mask text NOT NULL CHECK (btrim(token_mask) <> ''),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    supersedes_key_id text CHECK (supersedes_key_id <> id),
+    revoke_after timestamptz,
+    UNIQUE (workspace_id, lineage_id, id)
+);
+CREATE UNIQUE INDEX gateway_keys_root ON gateway_keys(workspace_id, lineage_id) WHERE supersedes_key_id IS NULL;
 
 CREATE TABLE gateway_policy_versions (
     workspace_id text NOT NULL,
@@ -328,7 +342,7 @@ ALTER TABLE ONLY gateway_keys
     ADD CONSTRAINT gateway_keys_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_keys
-    ADD CONSTRAINT gateway_keys_scope_id_key UNIQUE (workspace_id, project_id, id);
+    ADD CONSTRAINT gateway_keys_scope_id_key UNIQUE (workspace_id, id);
 
 ALTER TABLE ONLY gateway_keys
     ADD CONSTRAINT gateway_keys_token_hash_key UNIQUE (token_hash);
@@ -338,23 +352,23 @@ ALTER TABLE ONLY gateway_policy_versions
 
 CREATE INDEX gateway_key_requests_due ON gateway_key_requests USING btree (request_expires_at) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]));
 
-CREATE INDEX gateway_key_requests_project ON gateway_key_requests USING btree (workspace_id, project_id, requested_at DESC, id);
+CREATE INDEX gateway_key_requests_workspace ON gateway_key_requests USING btree (workspace_id, requested_at DESC, id);
 
-CREATE INDEX gateway_key_reviews_lineage ON gateway_key_reviews USING btree (workspace_id, project_id, lineage_id);
+CREATE INDEX gateway_key_reviews_lineage ON gateway_key_reviews USING btree (workspace_id, lineage_id);
 
 CREATE INDEX gateway_key_reviews_pending_due ON gateway_key_reviews USING btree (due_at) WHERE (attested_at IS NULL);
 
-CREATE UNIQUE INDEX gateway_key_reviews_pending_lineage ON gateway_key_reviews USING btree (workspace_id, project_id, lineage_id) WHERE (attested_at IS NULL);
+CREATE UNIQUE INDEX gateway_key_reviews_pending_lineage ON gateway_key_reviews USING btree (workspace_id, lineage_id) WHERE (attested_at IS NULL);
 
-CREATE INDEX gateway_keys_handover_due ON gateway_keys USING btree (handover_due_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'pending'::text));
+CREATE INDEX gateway_keys_handover_due ON gateway_key_lineages USING btree (handover_due_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'pending'::text));
 
-CREATE INDEX gateway_keys_handover_owner ON gateway_keys USING btree (owner_actor_id) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_keys_handover_owner ON gateway_key_lineages USING btree (owner_actor_id) WHERE (revoked_at IS NULL);
 
-CREATE INDEX gateway_keys_handover_suspended ON gateway_keys USING btree (handover_suspended_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'suspended_pending'::text));
+CREATE INDEX gateway_keys_handover_suspended ON gateway_key_lineages USING btree (handover_suspended_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'suspended_pending'::text));
 
-CREATE INDEX gateway_keys_project ON gateway_keys USING btree (workspace_id, project_id, created_at);
+CREATE INDEX gateway_lineages_created ON gateway_key_lineages USING btree (workspace_id, created_at);
 
-CREATE INDEX gateway_keys_review_lineage ON gateway_keys USING btree (workspace_id, project_id, lineage_id, created_at DESC, id DESC) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_keys_review_lineage ON gateway_keys USING btree (workspace_id, lineage_id, created_at DESC, id DESC) WHERE (revoked_at IS NULL);
 
 CREATE INDEX gateway_keys_rotation_due ON gateway_keys USING btree (revoke_after, id) WHERE ((revoke_after IS NOT NULL) AND (revoked_at IS NULL));
 
@@ -2893,35 +2907,34 @@ ALTER TABLE ONLY gateway_cost_budgets
 ALTER TABLE ONLY gateway_key_cost_alerts
     ADD CONSTRAINT gateway_key_cost_alerts_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
-ALTER TABLE ONLY gateway_key_cost_alerts
-    ADD CONSTRAINT gateway_key_cost_alerts_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
-
 ALTER TABLE ONLY gateway_key_lifecycle_actions
     ADD CONSTRAINT gateway_key_lifecycle_actions_key_id_fkey FOREIGN KEY (key_id) REFERENCES gateway_keys(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY gateway_key_requests
-    ADD CONSTRAINT gateway_key_requests_key_id_fkey FOREIGN KEY (workspace_id, project_id, key_id) REFERENCES gateway_keys(workspace_id, project_id, id);
+ALTER TABLE gateway_keys
+    ADD FOREIGN KEY (workspace_id, lineage_id) REFERENCES gateway_key_lineages,
+    ADD FOREIGN KEY (workspace_id, lineage_id, supersedes_key_id) REFERENCES gateway_keys(workspace_id, lineage_id, id);
 
-ALTER TABLE ONLY gateway_key_requests
-    ADD CONSTRAINT gateway_key_requests_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+ALTER TABLE gateway_key_requests
+    ADD UNIQUE (workspace_id, id),
+    ADD FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces,
+    ADD FOREIGN KEY (workspace_id, key_id) REFERENCES gateway_keys(workspace_id, id),
+    ADD FOREIGN KEY (workspace_id, replaces_lineage_id) REFERENCES gateway_key_lineages;
 
-ALTER TABLE ONLY gateway_key_requests
-    ADD CONSTRAINT gateway_key_requests_replaces_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, replaces_lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
+CREATE TABLE gateway_key_request_grants (
+    workspace_id text NOT NULL,
+    request_id text NOT NULL,
+    project_id text NOT NULL,
+    enabled boolean NOT NULL,
+    actions text[] NOT NULL,
+    targets text[] NOT NULL,
+    create_subproject boolean NOT NULL DEFAULT false CHECK (enabled OR NOT create_subproject),
+    PRIMARY KEY (workspace_id, request_id, project_id),
+    FOREIGN KEY (workspace_id, request_id) REFERENCES gateway_key_requests(workspace_id, id),
+    FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
+);
 
-ALTER TABLE ONLY gateway_key_reviews
-    ADD CONSTRAINT gateway_key_reviews_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
-
-ALTER TABLE ONLY gateway_key_reviews
-    ADD CONSTRAINT gateway_key_reviews_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
-
-ALTER TABLE ONLY gateway_keys
-    ADD CONSTRAINT gateway_keys_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
-
-ALTER TABLE ONLY gateway_keys
-    ADD CONSTRAINT gateway_keys_supersedes_key_id_fkey FOREIGN KEY (workspace_id, project_id, supersedes_key_id) REFERENCES gateway_keys(workspace_id, project_id, id);
-
-ALTER TABLE ONLY gateway_keys
-    ADD CONSTRAINT gateway_keys_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
+ALTER TABLE gateway_key_reviews
+    ADD FOREIGN KEY (workspace_id, lineage_id) REFERENCES gateway_key_lineages;
 
 ALTER TABLE ONLY gateway_policy_versions
     ADD CONSTRAINT gateway_policy_versions_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);

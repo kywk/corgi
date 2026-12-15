@@ -32,3 +32,17 @@ scripts/flyway.sh validate
 | [V18](migrations/V18__remote_cost.sql) | 遠端固定任務費納入預算。每件工作同時最多一筆未釋放費用，續行沿用預留，終態交易成功結算或失敗、取消、拒絕時釋放。 |
 
 消費端授權見[身分契約](../contracts/agent-consumers.md)，任務與成果交付見[A2A 與 MCP](../contracts/a2a.md)，調度與對帳見[費用契約](../contracts/workbench-dispatch-v1.md)。
+
+## PA11 多專案資料契約
+
+直接重建 V1、V10、V11、V14，最高版本仍為 V18。舊庫即使同為 V18 也不能沿用。測試預設以全部遷移的內容雜湊重建範本，指定外部範本時須用同一份 SQL 建立。
+
+- 新增 Project 時省略 `id` 並用 `RETURNING id` 取得 `prj_` 加 UUID。識別不可改，未填的 `slug` 存 NULL。以 Workspace 加 ID 或 Slug 解析後，一律使用正式 ID。封存不可逆。
+- `gateway_key_lineages(workspace_id,lineage_id)` 保存名稱、說明、環境、負責人、團隊、流量限制、交接、暫停與整體撤銷。每次核發或輪替在 `gateway_keys` 新增獨立 ID、`token_hash`、`token_mask`、效期。首把的 `supersedes_key_id` 為 NULL，後繼者指向同譜系前一把。單把撤銷及重疊期限留在憑證列，驗證時須同時檢查譜系與憑證。
+- `gateway_consumers` 的 ID 獨立產生。先依雜湊解析 Workspace 和譜系，再依專案找該譜系唯一的授權。OAuth 使用 NULL 譜系。首把憑證提交前至少要有一個啟用中專案的有效授權。之後可全數撤權。停權同時設定 `enabled=false, create_subproject=false`，保留 consumer 與任務歸屬。封存只停該專案的授權。
+- 正式申請寫入 `gateway_key_requests` 與逐專案的 `gateway_key_request_grants`。核准人須與申請人不同。領取時鎖定已核准的申請，同交易核發並回寫 `status='issued', key_id`。複核依 Workspace 與譜系，成本警示維持各專案、譜系及幣別分開計算。
+- 發布別名在專案內唯一。`gateway_target_availability` 依 Workspace、專案、`target_kind`（`agent` 或 `group`）和 `target_id` 儲存開關。未設定視為啟用，仍要檢查發布與授權。Gateway 從當前發布版本取得實體 ID，重新發布不改寫開關。
+- 管理交易先以 `SELECT availability_revision FROM gateway_workspaces WHERE id=$1 FOR UPDATE` 鎖定工作區，驗證 revision 後依序鎖專案與目標。異動時由 Gateway 在同交易更新設定、遞增一次修訂並寫入 `gateway_audit`，相同值不增版。新工作的受理交易用 `FOR SHARE` 重驗，跨工作區依 ID 排序。資料庫拒絕修訂倒退。
+- 任務分別綁定專案授權、主體與憑證。推播訂閱從任務固定發布與譜系，`push_key_id` 可使用同譜系輪替後的憑證。`gateway_active_push` 重驗目的地、憑證、譜系、授權、read 與目標。OAuth 的 issuer 與主體由傳送端重驗。內部事件沒有發布，不能進入此檢視。
+
+隔離測試庫設好 `GATEWAY_TEST_DATABASE_URL` 後執行 `env -u GOROOT go test -count=1 -v ./internal/testdb ./internal/gateway -run 'TestAgentGatewaySchema|TestAgentTasksSchema|TestAvailabilityTransactions|TestOpenChecksFlywayVersion'`。

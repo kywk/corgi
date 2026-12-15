@@ -5,6 +5,25 @@ BEGIN
 END;
 $$;
 
+CREATE TRIGGER gateway_project_binding BEFORE UPDATE OF workspace_id, id ON gateway_projects
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_project_archived BEFORE UPDATE OF status ON gateway_projects
+    FOR EACH ROW WHEN (OLD.status = 'archived' AND NEW.status <> OLD.status)
+    EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_revision_monotonic BEFORE UPDATE OF availability_revision ON gateway_workspaces
+    FOR EACH ROW WHEN (NEW.availability_revision < OLD.availability_revision)
+    EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TABLE gateway_target_availability (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    target_kind text NOT NULL CHECK (target_kind IN ('agent','group')),
+    target_id text NOT NULL CHECK (btrim(target_id) <> ''),
+    enabled boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (workspace_id, project_id, target_kind, target_id),
+    FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
+);
+
 CREATE TABLE gateway_consumers (
     id text PRIMARY KEY CHECK (btrim(id) <> ''),
     workspace_id text NOT NULL,
@@ -13,10 +32,19 @@ CREATE TABLE gateway_consumers (
     actions text[] NOT NULL DEFAULT '{}',
     targets text[] NOT NULL DEFAULT '{}',
     created_at timestamptz NOT NULL DEFAULT now(),
+    lineage_id text,
+    key_backed boolean GENERATED ALWAYS AS (lineage_id IS NOT NULL) STORED,
+    UNIQUE (id, key_backed),
+    create_subproject boolean NOT NULL DEFAULT false,
+    CHECK (NOT create_subproject OR (enabled AND lineage_id IS NOT NULL)),
+    FOREIGN KEY (workspace_id, lineage_id) REFERENCES gateway_key_lineages,
+    UNIQUE (workspace_id, lineage_id, project_id),
+    UNIQUE (workspace_id, project_id, id, lineage_id),
     UNIQUE (workspace_id, project_id, id),
     FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
 );
-CREATE TRIGGER gateway_consumer_binding BEFORE UPDATE OF workspace_id, project_id, id OR DELETE
+CREATE INDEX gateway_consumer_project_lineages ON gateway_consumers(workspace_id, project_id, lineage_id);
+CREATE TRIGGER gateway_consumer_binding BEFORE UPDATE OF workspace_id, project_id, id, lineage_id OR DELETE
     ON gateway_consumers FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
 CREATE TABLE gateway_oauth_clients (
@@ -26,6 +54,8 @@ CREATE TABLE gateway_oauth_clients (
     project_id text NOT NULL,
     consumer_id text NOT NULL,
     enabled boolean NOT NULL DEFAULT false,
+    key_backed boolean GENERATED ALWAYS AS (false) STORED,
+    FOREIGN KEY (consumer_id, key_backed) REFERENCES gateway_consumers(id, key_backed),
     PRIMARY KEY (issuer, client_id),
     FOREIGN KEY (workspace_id, project_id, consumer_id) REFERENCES gateway_consumers(workspace_id, project_id, id)
 );
@@ -33,20 +63,42 @@ CREATE TABLE gateway_oauth_clients (
 CREATE TRIGGER gateway_oauth_binding BEFORE UPDATE OF issuer, client_id, workspace_id, project_id, consumer_id
     ON gateway_oauth_clients FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
-ALTER TABLE gateway_keys
-    ADD COLUMN consumer_id text NOT NULL,
-    DROP CONSTRAINT gateway_keys_lineage_id_fkey,
-    DROP CONSTRAINT gateway_keys_supersedes_key_id_fkey,
-    ADD FOREIGN KEY (workspace_id, project_id, consumer_id) REFERENCES gateway_consumers(workspace_id, project_id, id),
-    ADD UNIQUE (workspace_id, project_id, consumer_id, lineage_id, id),
-    ADD UNIQUE (workspace_id, project_id, consumer_id, id),
-    ADD CHECK ((supersedes_key_id IS NULL) = (lineage_id = id)),
-    ADD FOREIGN KEY (workspace_id, project_id, consumer_id, lineage_id)
-        REFERENCES gateway_keys(workspace_id, project_id, consumer_id, id),
-    ADD FOREIGN KEY (workspace_id, project_id, consumer_id, lineage_id, supersedes_key_id)
-        REFERENCES gateway_keys(workspace_id, project_id, consumer_id, lineage_id, id);
-CREATE TRIGGER gateway_key_binding BEFORE UPDATE OF workspace_id, project_id, consumer_id, lineage_id
+CREATE TRIGGER gateway_lineage_binding BEFORE UPDATE OF workspace_id, lineage_id, environment OR DELETE
+    ON gateway_key_lineages FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_key_binding BEFORE UPDATE OF workspace_id, id, lineage_id, supersedes_key_id, token_hash, token_mask OR DELETE
     ON gateway_keys FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TRIGGER gateway_lineage_revoked BEFORE UPDATE OF revoked_at ON gateway_key_lineages
+    FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+    EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_key_revoked BEFORE UPDATE OF revoked_at ON gateway_keys
+    FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+    EXECUTE FUNCTION gateway_reject_change();
+
+-- Grants and the first credential are issued atomically, in either order.
+-- Later disabling every grant is allowed and must not revoke the lineage.
+CREATE FUNCTION gateway_check_initial_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM gateway_consumers c JOIN gateway_projects p
+            ON (p.workspace_id,p.id) = (c.workspace_id,c.project_id)
+        WHERE c.workspace_id = NEW.workspace_id AND c.lineage_id = NEW.lineage_id
+            AND c.enabled AND p.status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'An active project grant is required at issuance' USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER gateway_initial_grant AFTER INSERT ON gateway_keys
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.supersedes_key_id IS NULL)
+    EXECUTE FUNCTION gateway_check_initial_grant();
+
+ALTER TABLE gateway_key_cost_alerts
+    ADD FOREIGN KEY (workspace_id, lineage_id, project_id) REFERENCES gateway_consumers(workspace_id, lineage_id, project_id);
+ALTER TABLE gateway_resource_leases
+    ADD FOREIGN KEY (workspace_id, key_lineage_id, key_id) REFERENCES gateway_keys(workspace_id, lineage_id, id),
+    ADD FOREIGN KEY (workspace_id, key_lineage_id, project_id) REFERENCES gateway_consumers(workspace_id, lineage_id, project_id);
 
 CREATE TABLE gateway_principals (
     workspace_id text NOT NULL,
@@ -226,12 +278,13 @@ CREATE TABLE gateway_publications (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     id text NOT NULL CHECK (btrim(id) <> ''),
-    alias text NOT NULL UNIQUE CHECK (alias COLLATE "C" ~ '^[a-z0-9][a-z0-9_-]*$'),
+    alias text NOT NULL CHECK (alias COLLATE "C" ~ '^[a-z0-9][a-z0-9_-]*$'),
     tool_name text NOT NULL CHECK (btrim(tool_name) <> ''),
     enabled boolean NOT NULL DEFAULT false,
     current_revision bigint,
     CHECK (NOT enabled OR current_revision IS NOT NULL),
     PRIMARY KEY (workspace_id, project_id, id),
+    UNIQUE (workspace_id, project_id, alias),
     UNIQUE (workspace_id, project_id, tool_name),
     FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
 );

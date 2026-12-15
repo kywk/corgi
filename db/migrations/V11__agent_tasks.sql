@@ -30,12 +30,19 @@ ALTER TABLE gateway_tasks
     ADD CHECK (consumer_id IS NULL OR (key_id IS NULL) = (key_lineage_id IS NULL)),
     ADD FOREIGN KEY (workspace_id, project_id, consumer_id, principal_id, a2a_context_id) REFERENCES gateway_contexts,
     ADD FOREIGN KEY (workspace_id, project_id, publication_id, publication_revision) REFERENCES gateway_publication_revisions,
-    ADD FOREIGN KEY (workspace_id, project_id, consumer_id, key_lineage_id, key_id)
-        REFERENCES gateway_keys(workspace_id, project_id, consumer_id, lineage_id, id),
+    ADD CHECK (key_id IS NULL OR key_lineage_id IS NOT NULL),
+    ADD COLUMN key_backed boolean GENERATED ALWAYS AS (key_id IS NOT NULL) STORED,
+    ADD FOREIGN KEY (consumer_id, key_backed) REFERENCES gateway_consumers(id, key_backed),
+    ADD FOREIGN KEY (workspace_id, key_lineage_id, key_id) REFERENCES gateway_keys(workspace_id, lineage_id, id),
+    ADD FOREIGN KEY (workspace_id, project_id, consumer_id, key_lineage_id)
+        REFERENCES gateway_consumers(workspace_id, project_id, id, lineage_id),
+    -- Internal jobs can have a non-credential idempotency namespace.
+    ADD COLUMN grant_lineage_id text GENERATED ALWAYS AS (CASE WHEN key_id IS NOT NULL THEN key_lineage_id END) STORED,
+    ADD FOREIGN KEY (workspace_id, grant_lineage_id, project_id) REFERENCES gateway_consumers(workspace_id, lineage_id, project_id),
     ADD UNIQUE (workspace_id, project_id, consumer_id, principal_id, publication_id, id);
 
 CREATE TRIGGER gateway_task_binding BEFORE UPDATE OF workspace_id, project_id, consumer_id, principal_id,
-    publication_id, publication_revision, a2a_context_id ON gateway_tasks
+    key_id, key_lineage_id, publication_id, publication_revision, a2a_context_id ON gateway_tasks
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
 CREATE FUNCTION gateway_task_transition() RETURNS trigger LANGUAGE plpgsql AS $$
