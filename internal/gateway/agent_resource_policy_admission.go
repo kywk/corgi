@@ -135,5 +135,8 @@ func (op *operation) checkModelPermitReplay(a attemptState, t taskState) error {
 	if a.resourcePolicySnapshotDigest != nil || t.resourcePolicy != nil {
 		return op.checkAttemptPolicy(a, t)
 	}
+	if err := op.checkExecutionBinding(t.ID, t.AgentID, true); err != nil {
+		return err
+	}
 	return op.checkTaskResourcePolicy(t)
 }

@@ -185,7 +185,7 @@ func (j *remoteJob) claim(op *operation) (bool, error) {
  LEFT JOIN gateway_remote_attempts r ON r.attempt_id=a.id AND r.agent_id=m.agent_id AND r.remote_revision=m.remote_revision
  LEFT JOIN LATERAL (SELECT seq,action FROM gateway_messages WHERE task_id=t.id ORDER BY seq DESC LIMIT 1) msg ON true
  WHERE t.consumer_id<>'' AND t.model_id IS NULL AND (t.attempt_id IS NULL OR r.attempt_id IS NOT NULL)
- AND ((t.status='queued' AND NOT t.reconciliation_pending)
+ AND ((t.status='queued' AND NOT t.reconciliation_pending AND (t.cancel_requested_at IS NOT NULL OR `+dispatchableBinding+`))
  OR (r.attempt_id IS NOT NULL AND t.status IN ('running','waiting_input','waiting_auth','cancelling')
  AND (t.status IN ('running','cancelling') OR t.cancel_requested_at IS NOT NULL OR t.reconciliation_pending)))
  AND (t.queue_observed_at IS NULL OR t.queue_observed_at<=$1)
@@ -242,6 +242,12 @@ func (j *remoteJob) claim(op *operation) (bool, error) {
 				return true, j.deferCheck(op, "remote_resume_invalid")
 			}
 			j.Input = resume
+		}
+		if err := op.checkExecutionBinding(j.task, j.AgentID, false); err != nil {
+			if err == errPolicy {
+				return true, j.deferCheck(op, "binding_denied")
+			}
+			return false, err
 		}
 		reason, err := j.admit(op, target.Pricing)
 		if err != nil {

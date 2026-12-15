@@ -15,6 +15,10 @@ func (op *operation) taskTrace(t adminTask) (json.RawMessage, error) {
 			AND t.status NOT IN ('succeeded','failed','cancelled','rejected'),
 		'reconciliation_pending',t.reconciliation_pending,
 		'payload_purged_at',t.payload_purged_at,
+		'binding_revocations',ARRAY(
+			SELECT jsonb_build_object('seq',r.event_seq,'binding_id',r.binding_id,'binding_revision',r.binding_revision,
+				'outcome',r.outcome,'reason',r.reason,'at',r.created_at)
+			FROM gateway_task_binding_revocations r WHERE r.task_id=t.id ORDER BY r.event_seq,r.created_at),
 		'attempts',ARRAY(
 			SELECT jsonb_build_object('attempt_id',a.id,'number',a.attempt_no,'kind',a.kind,
 				'agent_id',COALESCE(r.agent_id,NULLIF(da.agent_snapshot->>'agent_id',''),NULLIF(t.agent_id,'')),

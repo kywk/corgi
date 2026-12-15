@@ -57,13 +57,13 @@ func (op *operation) reviewImpact(id string, rev int64, resource bool) (reviewEf
 	impact := reviewEffects{Bindings: []reviewPin{}}
 	rows, err := op.rows(`SELECT b.binding_id,b.revision,b.access_client_id,coalesce(pr.group_id,pr.agent_id),
  ARRAY(SELECT m.agent_id FROM gateway_binding_members m WHERE (m.workspace_id,m.project_id,m.access_client_id,m.binding_id,m.binding_revision)=(b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)),
- ARRAY(SELECT t.task_id FROM gateway_task_binding_pins t WHERE (t.workspace_id,t.project_id,t.access_client_id,t.binding_id,t.binding_revision)=(b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision))
+ ARRAY(SELECT t.task_id FROM gateway_execution_binding_pins t WHERE (t.workspace_id,t.project_id,t.access_client_id,t.binding_id,t.binding_revision)=(b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision))
  FROM gateway_binding_revisions b JOIN gateway_publication_revisions pr ON
  (pr.workspace_id,pr.project_id,pr.publication_id,pr.revision)=(b.workspace_id,b.project_id,b.publication_id,b.publication_revision)
  WHERE b.workspace_id=$1 AND b.project_id=$2 AND
  CASE WHEN $5 THEN EXISTS(SELECT FROM gateway_binding_resources r WHERE
  (r.workspace_id,r.project_id,r.access_client_id,r.binding_id,r.binding_revision)=(b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)
- AND r.resource_id=$3 AND ($4::bigint=0 OR r.resource_revision=$4))
+ AND r.project_resource_id=$3 AND ($4::bigint=0 OR r.resource_revision=$4))
  ELSE b.binding_id=$3 AND ($4=0 OR b.revision=$4) END ORDER BY b.binding_id,b.revision`, op.actor.WorkspaceID, op.actor.ProjectID, id, rev, resource)
 	if err != nil {
 		return impact, err

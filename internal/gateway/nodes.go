@@ -552,7 +552,8 @@ func applyNodeHeartbeat(op *operation) (reply, error) {
 		}
 		if _, err := op.exec(`UPDATE gateway_attempts a SET expires_at=$4
 			FROM gateway_tasks t WHERE a.id=$1 AND a.node_id=$2 AND a.lease_version=$3
-			AND a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status='running'`,
+			AND a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status='running'
+			AND EXISTS (SELECT FROM gateway_execution_bindings eb WHERE eb.task_id=t.id AND eb.agent_id=t.agent_id)`,
 			lease.AttemptID, op.actor.nodeID, lease.LeaseVersion, op.now.Add(op.gateway.leaseTTL)); err != nil {
 			return reply{}, err
 		}
@@ -576,7 +577,7 @@ func (op *operation) heartbeatReply() (reply, error) {
 	}
 	assignments := make([]assignment, 0, len(tasks))
 	for _, t := range tasks {
-		if t.workbench && t.Status == "running" {
+		if t.Status == "running" {
 			err := op.checkWorkbenchLease(t, t.attemptModelVersion)
 			if workbenchCandidateDenied(err) {
 				if op.lockFree {
@@ -803,7 +804,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
-			WHERE `+managedQueue+` AND ($3='' OR t.id=$3)
+			WHERE `+managedQueue+` AND `+managedDispatchableBinding+` AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 			AND (d.target_type='group' OR (t.capability=ANY($2)
@@ -897,6 +898,9 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
+	if err := op.checkExecutionBinding(t.ID, t.AgentID, false); err != nil {
+		return reply{}, err
+	}
 	if !t.managedQueued {
 		return reply{}, errStale
 	}
@@ -946,6 +950,9 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, id, t.ID, node.ID, node.PoolID, claimID, version,
 		expiry, modelVersion, t.ModelRequests, node.ModelRoute, op.now, manifestSHA256, policySnapshotDigest,
 		workerPoolID, workerSlot, workerProviderID, workerModel); err != nil {
+		return reply{}, err
+	}
+	if err := op.recordExecutionMember(t.ID, id); err != nil {
 		return reply{}, err
 	}
 	if t.workbench {
@@ -1183,6 +1190,9 @@ func finishAttempt(op *operation) (reply, error) {
 			t.ReasonCode = "cancelled"
 		}
 		body.ResultRef = ""
+		if err := op.finishBindingRevocation(t.ID, "cancelled"); err != nil {
+			return reply{}, err
+		}
 		if err := op.confirmResourcePolicyCancellation(a); err != nil {
 			return reply{}, err
 		}

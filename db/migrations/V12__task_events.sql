@@ -78,6 +78,57 @@ CREATE TRIGGER gateway_publish_task_event
 AFTER INSERT OR UPDATE OF status,reason_code ON gateway_tasks
 FOR EACH ROW EXECUTE FUNCTION gateway_publish_task_event();
 
+-- Workflow migrations extend this projection with their per-target task pins.
+CREATE VIEW gateway_execution_binding_pins AS
+    SELECT workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id
+    FROM gateway_task_binding_pins;
+
+-- The queue and running attempts share the same closed set of allowed states.
+-- Disabled work may finish but cannot be issued again until re-enabled.
+CREATE VIEW gateway_execution_bindings AS
+    SELECT p.*, m.agent_id, m.permission_ceiling,
+           b.status <> 'disabled' AND NOT deps.paused AS dispatchable
+    FROM gateway_execution_binding_pins p
+    JOIN gateway_binding_members m USING (workspace_id, project_id, access_client_id, binding_id, binding_revision)
+    JOIN gateway_binding_revisions b ON
+        (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision) =
+        (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision)
+    JOIN gateway_tasks t ON (t.workspace_id,t.project_id,t.id)=(p.workspace_id,p.project_id,p.task_id)
+    JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
+    JOIN gateway_projects j ON j.workspace_id=w.id AND j.id=p.project_id AND j.status='active'
+        AND b.policy_snapshot->'policyRevision'=to_jsonb(j.policy_version)
+        AND coalesce(b.policy_snapshot->>'capability',t.capability)=t.capability
+    JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id) =
+        (p.workspace_id,p.project_id,b.publication_id) AND pub.enabled
+    JOIN gateway_access_clients ac ON ac.workspace_id=w.id AND ac.id=p.access_client_id AND ac.enabled
+    JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.project_id,cp.access_client_id) =
+        (p.workspace_id,p.project_id,p.access_client_id) AND cp.enabled
+        AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(cp.actions)
+        AND ('*'=ANY(cp.targets) OR pub.alias=ANY(cp.targets))
+    JOIN gateway_agent_grants g ON g.workspace_id=p.workspace_id AND g.agent_id=m.agent_id
+        AND g.enabled AND b.policy_snapshot->'grants'->m.agent_id = to_jsonb(g.revision)
+    JOIN LATERAL (
+        SELECT coalesce(bool_or(r.status='disabled'),false) AS paused,
+               coalesce(bool_and(CASE WHEN br.source='platform'
+                   THEN pg.resource_id IS NOT NULL AND pg.revoked_at IS NULL
+                   ELSE ng.can_reference IS TRUE AND r.status IS NOT NULL AND r.status IN ('enabled','disabled','retired') END),true) AS allowed
+        FROM gateway_binding_resources br
+        LEFT JOIN gateway_registration_resource_revisions r ON
+            (r.workspace_id,r.project_id,r.resource_id,r.revision) =
+            (br.workspace_id,br.project_id,br.project_resource_id,br.resource_revision)
+        LEFT JOIN gateway_registration_resources rr ON
+            (rr.workspace_id,rr.project_id,rr.id)=(br.workspace_id,br.project_id,br.project_resource_id)
+        LEFT JOIN gateway_namespace_grants ng ON
+            (ng.workspace_id,ng.project_id,ng.namespace,ng.access_client_id)=
+            (rr.workspace_id,rr.project_id,rr.namespace,br.access_client_id)
+        LEFT JOIN gateway_platform_resource_grants pg ON
+            (pg.workspace_id,pg.project_id,pg.access_client_id,pg.resource_id,pg.resource_revision) =
+            (br.workspace_id,br.project_id,br.access_client_id,br.platform_resource_id,br.resource_revision)
+        WHERE (br.workspace_id,br.project_id,br.access_client_id,br.binding_id,br.binding_revision) =
+              (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision)
+    ) deps ON deps.allowed
+    WHERE b.status IN ('enabled','disabled','retired');
+
 -- Keep cancellation evidence separate from the public status/artifact stream.
 CREATE TABLE gateway_task_binding_revocations (
     workspace_id text NOT NULL,
@@ -93,8 +144,21 @@ CREATE TABLE gateway_task_binding_revocations (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (task_id, event_seq, outcome),
     FOREIGN KEY (task_id, event_seq) REFERENCES gateway_task_events,
-    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id)
-        REFERENCES gateway_task_binding_pins(workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id)
+    FOREIGN KEY (workspace_id, project_id, access_client_id, binding_id, binding_revision)
+        REFERENCES gateway_binding_revisions
 );
+-- An event must reference the actual task pin, including workflow tasks.
+CREATE FUNCTION gateway_check_revocation_pin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM gateway_execution_binding_pins p WHERE
+        (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision,p.task_id) =
+        (NEW.workspace_id,NEW.project_id,NEW.access_client_id,NEW.binding_id,NEW.binding_revision,NEW.task_id)) THEN
+        RAISE EXCEPTION 'Revocation without matching task pin' USING ERRCODE = '23503';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_check_revocation_pin BEFORE INSERT ON gateway_task_binding_revocations
+    FOR EACH ROW EXECUTE FUNCTION gateway_check_revocation_pin();
 CREATE TRIGGER gateway_freeze_task_revocations BEFORE UPDATE ON gateway_task_binding_revocations
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();

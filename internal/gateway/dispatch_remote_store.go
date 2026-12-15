@@ -102,6 +102,9 @@ func (j *remoteJob) assign(op *operation) error {
 	if err != nil {
 		return err
 	}
+	if err = op.recordExecutionMember(j.task, j.attempt); err != nil {
+		return err
+	}
 	_, err = op.exec(`INSERT INTO gateway_remote_attempts(attempt_id,agent_id,remote_revision,dispatch_id)
  VALUES($1,$2,$3,$4)`, j.attempt, j.AgentID, j.Revision, j.DispatchID)
 	if err != nil {
@@ -125,6 +128,9 @@ func (j remoteJob) stop(op *operation, status, reason string) error {
 	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,updated_at=$4,reconciliation_pending=false,
  queue_observed_at=NULL WHERE id=$1`, j.task, status, reason, op.now)
 	if err != nil {
+		return err
+	}
+	if err = op.finishBindingRevocation(j.task, status); err != nil {
 		return err
 	}
 	return j.audit(op, status, auditReason)
@@ -276,6 +282,12 @@ func (j remoteJob) reselect(op *operation) (bool, error) {
 		return false, err
 	}
 	for _, c := range candidates {
+		if err := op.checkExecutionBinding(j.task, c.agent, true); err != nil {
+			if err == errPolicy {
+				continue
+			}
+			return false, err
+		}
 		target, err := op.gateway.remoteConfig.target(c.cfg)
 		if err != nil || !slices.Contains(target.AllowedEndpoints, c.endpoint) {
 			continue
