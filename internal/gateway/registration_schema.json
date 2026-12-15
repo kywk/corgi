@@ -1,0 +1,626 @@
+{
+  "Handshake": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "protocolVersion": {
+        "const": "1.0"
+      },
+      "capabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "required": {
+            "$ref": "#/$defs/Identifiers"
+          },
+          "optional": {
+            "$ref": "#/$defs/Identifiers"
+          }
+        },
+        "required": [
+          "required",
+          "optional"
+        ]
+      },
+      "projects": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ProjectRequest"
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "protocolVersion",
+      "capabilities",
+      "projects"
+    ]
+  },
+  "Identifiers": {
+    "type": "array",
+    "items": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+    },
+    "uniqueItems": true
+  },
+  "ProjectRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ref": {
+        "$ref": "#/$defs/Project"
+      },
+      "source": {
+        "type": "string",
+        "enum": [
+          "discover",
+          "manifest",
+          "hybrid"
+        ]
+      },
+      "manifestVersion": {
+        "const": "1.0"
+      },
+      "accessClient": {
+        "$ref": "#/$defs/ClientId"
+      },
+      "manifestHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Demand"
+        },
+        "maxItems": 100
+      },
+      "resources": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ResourceIndex"
+        },
+        "maxItems": 250,
+        "allOf": [
+          {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "skill"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 200
+          },
+          {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "harness"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 50
+          }
+        ]
+      }
+    },
+    "required": [
+      "ref",
+      "source",
+      "manifestVersion"
+    ],
+    "if": {
+      "properties": {
+        "source": {
+          "const": "discover"
+        }
+      }
+    },
+    "then": {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "manifestHash"
+            ]
+          },
+          {
+            "required": [
+              "agents"
+            ]
+          },
+          {
+            "required": [
+              "resources"
+            ]
+          }
+        ]
+      }
+    },
+    "else": {
+      "required": [
+        "manifestHash",
+        "agents",
+        "resources"
+      ]
+    }
+  },
+  "Project": {
+    "oneOf": [
+      {
+        "$ref": "#/$defs/ProjectId"
+      },
+      {
+        "$ref": "#/$defs/Slug"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/ProjectId"
+          },
+          "slug": {
+            "$ref": "#/$defs/Slug"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    ]
+  },
+  "ProjectId": {
+    "type": "string",
+    "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+  },
+  "Slug": {
+    "type": "string",
+    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    "minLength": 3,
+    "maxLength": 63
+  },
+  "ClientId": {
+    "type": "string",
+    "pattern": "^ac_[A-Za-z0-9_-]{1,125}$"
+  },
+  "Digest": {
+    "type": "string",
+    "pattern": "^sha256:[0-9a-f]{64}$"
+  },
+  "Demand": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "$ref": "#/$defs/Name"
+      },
+      "required": {
+        "type": "boolean",
+        "default": true
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "preferredAgent": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "optionalSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "requiredSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 50
+      },
+      "requiredTools": {
+        "$ref": "#/$defs/Identifiers"
+      },
+      "requiredCapabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "inputSchema": {
+        "$ref": "#/$defs/Contract"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/Contract"
+      },
+      "requirementHash": {
+        "$ref": "#/$defs/Digest"
+      }
+    },
+    "required": [
+      "name",
+      "requirementHash"
+    ],
+    "dependentRequired": {
+      "bindingId": [
+        "bindingRevision"
+      ],
+      "bindingRevision": [
+        "bindingId"
+      ]
+    },
+    "not": {
+      "required": [
+        "bindingId",
+        "preferredAgent"
+      ]
+    }
+  },
+  "Name": {
+    "type": "string",
+    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+  },
+  "BindingId": {
+    "type": "string",
+    "pattern": "^bind_[A-Za-z0-9_-]{1,123}$"
+  },
+  "Revision": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+  },
+  "Reference": {
+    "oneOf": [
+      {
+        "$ref": "#/$defs/ResourceName"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/ResourceName"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\^?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "not": {
+          "required": [
+            "version",
+            "revision"
+          ]
+        }
+      }
+    ]
+  },
+  "ResourceName": {
+    "type": "string",
+    "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*\\.)+[a-z0-9]+(?:-[a-z0-9]+)*$"
+  },
+  "Contract": {
+    "type": "object",
+    "additionalProperties": {
+      "$ref": "#/$defs/JsonValue"
+    },
+    "$comment": "Validate as JSON Schema 2020-12 offline. Only local fragment references."
+  },
+  "JsonValue": {
+    "anyOf": [
+      {
+        "type": [
+          "null",
+          "boolean",
+          "string"
+        ]
+      },
+      {
+        "type": "number",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991,
+        "multipleOf": 1e-06
+      },
+      {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      }
+    ]
+  },
+  "ResourceIndex": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "skill",
+          "harness"
+        ]
+      },
+      "name": {
+        "$ref": "#/$defs/ResourceName"
+      },
+      "contentHash": {
+        "$ref": "#/$defs/Digest"
+      }
+    },
+    "required": [
+      "kind",
+      "name",
+      "contentHash"
+    ]
+  },
+  "Register": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "$ref": "#/$defs/Project"
+      },
+      "manifestVersion": {
+        "const": "1.0"
+      },
+      "accessClient": {
+        "$ref": "#/$defs/ClientId"
+      },
+      "manifestHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Demand"
+        },
+        "maxItems": 100
+      },
+      "resources": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Submission"
+        },
+        "maxItems": 250,
+        "allOf": [
+          {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "skill"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 200
+          },
+          {
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "harness"
+                }
+              }
+            },
+            "minContains": 0,
+            "maxContains": 50
+          }
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "manifestVersion",
+      "manifestHash",
+      "agents",
+      "resources"
+    ],
+    "anyOf": [
+      {
+        "properties": {
+          "agents": {
+            "minItems": 1
+          }
+        }
+      },
+      {
+        "properties": {
+          "resources": {
+            "minItems": 1
+          }
+        }
+      }
+    ]
+  },
+  "Submission": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "skill",
+          "harness"
+        ]
+      },
+      "name": {
+        "$ref": "#/$defs/ResourceName"
+      },
+      "contentHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "version": {
+        "$ref": "#/$defs/Version"
+      },
+      "content": {
+        "$ref": "#/$defs/Content"
+      },
+      "requiredSkills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 200
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        },
+        "uniqueItems": true,
+        "maxItems": 50
+      },
+      "requiredTools": {
+        "$ref": "#/$defs/Identifiers"
+      },
+      "requiredCapabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "parameters": {
+        "$ref": "#/$defs/Contract"
+      }
+    },
+    "required": [
+      "kind",
+      "name",
+      "contentHash"
+    ],
+    "dependentRequired": {
+      "requiredSkills": [
+        "content"
+      ],
+      "harnesses": [
+        "content"
+      ],
+      "requiredTools": [
+        "content"
+      ],
+      "requiredCapabilities": [
+        "content"
+      ],
+      "parameters": [
+        "content"
+      ]
+    }
+  },
+  "Version": {
+    "type": "string",
+    "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+  },
+  "Content": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 32768,
+    "description": "最多 32768 UTF-8 bytes，另驗位元組數。"
+  },
+  "Retirement": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "operationId",
+      "bindingId",
+      "bindingRevision",
+      "reason"
+    ]
+  },
+  "Binding": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "$ref": "#/$defs/Name"
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "capabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "inputSchema": {
+        "$ref": "#/$defs/Contract"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/Contract"
+      },
+      "skills": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        }
+      },
+      "harnesses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Reference"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "bindingId",
+      "bindingRevision",
+      "capabilities"
+    ]
+  }
+}
