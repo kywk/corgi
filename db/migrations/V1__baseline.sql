@@ -264,7 +264,35 @@ CREATE TABLE gateway_key_reviews (
     CONSTRAINT gateway_key_reviews_outcome_check CHECK ((outcome = ANY (ARRAY['keep'::text, 'revoke'::text])))
 );
 
+CREATE TABLE gateway_access_clients (
+    workspace_id text NOT NULL REFERENCES gateway_workspaces(id),
+    id text NOT NULL CHECK (id COLLATE "C" ~ '^ac_[A-Za-z0-9_-]{1,125}$'),
+    enabled boolean NOT NULL DEFAULT false,
+    name text NOT NULL CHECK (btrim(name) <> ''),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    PRIMARY KEY (workspace_id, id)
+);
+
+CREATE TABLE gateway_access_client_projects (
+    workspace_id text NOT NULL,
+    access_client_id text NOT NULL,
+    project_id text NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    actions text[] NOT NULL DEFAULT '{}',
+    targets text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    PRIMARY KEY (workspace_id, access_client_id, project_id),
+    FOREIGN KEY (workspace_id, access_client_id) REFERENCES gateway_access_clients,
+    FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
+);
+CREATE INDEX gateway_project_clients ON gateway_access_client_projects(workspace_id, project_id, access_client_id);
+
 CREATE TABLE gateway_key_lineages (
+    access_client_id text NOT NULL,
+    UNIQUE (workspace_id, lineage_id, access_client_id),
+    FOREIGN KEY (workspace_id, access_client_id) REFERENCES gateway_access_clients,
     workspace_id text NOT NULL REFERENCES gateway_workspaces(id),
     lineage_id text NOT NULL CHECK (btrim(lineage_id) <> ''),
     PRIMARY KEY (workspace_id, lineage_id),

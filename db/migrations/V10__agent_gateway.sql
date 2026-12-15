@@ -24,7 +24,39 @@ CREATE TABLE gateway_target_availability (
     FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
 );
 
+CREATE TRIGGER gateway_client_binding BEFORE UPDATE OF workspace_id, id OR DELETE
+    ON gateway_access_clients FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_client_project_binding BEFORE UPDATE OF workspace_id, access_client_id, project_id OR DELETE
+    ON gateway_access_client_projects FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE INDEX gateway_client_lineages ON gateway_key_lineages(workspace_id, access_client_id);
+
+CREATE TABLE gateway_registration_namespaces (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    name text NOT NULL CHECK (name COLLATE "C" ~ '^[a-z0-9]+(-[a-z0-9]+)*([.][a-z0-9]+(-[a-z0-9]+)*)*$'
+        AND split_part(name, '.', 1) NOT IN ('corgi','system','platform')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, project_id, name),
+    FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
+);
+
+CREATE TABLE gateway_namespace_grants (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    namespace text NOT NULL,
+    access_client_id text NOT NULL,
+    can_manage boolean NOT NULL DEFAULT false,
+    can_submit boolean NOT NULL DEFAULT false,
+    can_reference boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (workspace_id, project_id, namespace, access_client_id),
+    FOREIGN KEY (workspace_id, project_id, namespace) REFERENCES gateway_registration_namespaces,
+    FOREIGN KEY (workspace_id, access_client_id, project_id) REFERENCES gateway_access_client_projects
+);
+
 CREATE TABLE gateway_consumers (
+    access_client_id text NOT NULL,
+    UNIQUE (workspace_id, project_id, access_client_id, id),
+    FOREIGN KEY (workspace_id, access_client_id, project_id) REFERENCES gateway_access_client_projects,
     id text PRIMARY KEY CHECK (btrim(id) <> ''),
     workspace_id text NOT NULL,
     project_id text NOT NULL,
@@ -37,14 +69,14 @@ CREATE TABLE gateway_consumers (
     UNIQUE (id, key_backed),
     create_subproject boolean NOT NULL DEFAULT false,
     CHECK (NOT create_subproject OR (enabled AND lineage_id IS NOT NULL)),
-    FOREIGN KEY (workspace_id, lineage_id) REFERENCES gateway_key_lineages,
+    FOREIGN KEY (workspace_id, lineage_id, access_client_id) REFERENCES gateway_key_lineages(workspace_id, lineage_id, access_client_id),
     UNIQUE (workspace_id, lineage_id, project_id),
     UNIQUE (workspace_id, project_id, id, lineage_id),
     UNIQUE (workspace_id, project_id, id),
     FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects
 );
 CREATE INDEX gateway_consumer_project_lineages ON gateway_consumers(workspace_id, project_id, lineage_id);
-CREATE TRIGGER gateway_consumer_binding BEFORE UPDATE OF workspace_id, project_id, id, lineage_id OR DELETE
+CREATE TRIGGER gateway_consumer_binding BEFORE UPDATE OF workspace_id, project_id, id, lineage_id, access_client_id OR DELETE
     ON gateway_consumers FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
 CREATE TABLE gateway_oauth_clients (
@@ -63,7 +95,7 @@ CREATE TABLE gateway_oauth_clients (
 CREATE TRIGGER gateway_oauth_binding BEFORE UPDATE OF issuer, client_id, workspace_id, project_id, consumer_id
     ON gateway_oauth_clients FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
-CREATE TRIGGER gateway_lineage_binding BEFORE UPDATE OF workspace_id, lineage_id, environment OR DELETE
+CREATE TRIGGER gateway_lineage_binding BEFORE UPDATE OF workspace_id, lineage_id, access_client_id, environment OR DELETE
     ON gateway_key_lineages FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 CREATE TRIGGER gateway_key_binding BEFORE UPDATE OF workspace_id, id, lineage_id, supersedes_key_id, token_hash, token_mask OR DELETE
     ON gateway_keys FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
@@ -83,6 +115,12 @@ BEGIN
         SELECT FROM gateway_consumers c JOIN gateway_projects p
             ON (p.workspace_id,p.id) = (c.workspace_id,c.project_id)
         WHERE c.workspace_id = NEW.workspace_id AND c.lineage_id = NEW.lineage_id
+            AND EXISTS (
+                SELECT FROM gateway_access_client_projects cp JOIN gateway_access_clients a
+                    ON (a.workspace_id,a.id) = (cp.workspace_id,cp.access_client_id)
+                WHERE (cp.workspace_id,cp.access_client_id,cp.project_id) = (c.workspace_id,c.access_client_id,c.project_id)
+                  AND a.enabled AND cp.enabled
+            )
             AND c.enabled AND p.status = 'active'
     ) THEN
         RAISE EXCEPTION 'An active project grant is required at issuance' USING ERRCODE = '23514';
