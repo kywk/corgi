@@ -1,0 +1,14 @@
+.client-wizard {
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.client-wizard :is(.ag-stack, .ag-stack > *, .ag-field, fieldset, input, select) { min-width: 0; }
+.client-wizard :is(input, select, .button) { max-width: 100%; }
+.client-wizard :is(a, .button, .admin-check, summary, select, input:not([type=checkbox])) {
+  min-height: 44px;
+  white-space: normal;
+}
+.client-wizard :is(.admin-check, a) { display: inline-flex; align-items: center; }
+.client-wizard .ag-actions { flex-wrap: wrap; }
+.client-wizard .ag-stack > .button { justify-self: start; }
+.client-wizard [aria-pressed=true] { outline: 2px solid var(--blue); outline-offset: 2px; }
