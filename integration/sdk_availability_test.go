@@ -43,13 +43,13 @@ func (m *sdkTraffic) observe(next http.Handler) http.Handler {
 		case r.Method == "POST" && path == "/v1/handshake":
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			var in struct{ Projects []string }
+			var in struct{ Projects []struct{ Ref string } }
 			if json.Unmarshal(body, &in) != nil || len(in.Projects) != 1 {
 				http.Error(w, "invalid SDK handshake", http.StatusBadRequest)
 				return
 			}
 			m.mu.Lock()
-			m.hello[in.Projects[0]]++
+			m.hello[in.Projects[0].Ref]++
 			m.mu.Unlock()
 		case r.Method == "GET" && strings.HasSuffix(path, "/availability"):
 			m.gate.RLock()

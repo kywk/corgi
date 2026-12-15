@@ -73,8 +73,21 @@
       "method": "POST",
       "path": "/v1/handshake",
       "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
         "projects": [
-          "demo-a"
+          {
+            "ref": "demo-a",
+            "manifestVersion": "1.0",
+            "source": "discover"
+          }
         ]
       },
       "http": 200,
@@ -102,18 +115,44 @@
                 "discover",
                 "invoke"
               ]
-            }
+            },
+            "available": true,
+            "revision": 1,
+            "agents": [],
+            "missing": []
           }
         ],
-        "errors": []
+        "errors": [],
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
+        ]
       }
     },
     "helloB": {
       "method": "POST",
       "path": "/v1/handshake",
       "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
         "projects": [
-          "prj_019b4a2e-7c12-7000-8000-123456789ab1"
+          {
+            "ref": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "manifestVersion": "1.0",
+            "source": "discover"
+          }
         ]
       },
       "http": 200,
@@ -141,18 +180,44 @@
                 "discover",
                 "invoke"
               ]
-            }
+            },
+            "available": true,
+            "revision": 1,
+            "agents": [],
+            "missing": []
           }
         ],
-        "errors": []
+        "errors": [],
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
+        ]
       }
     },
     "helloC": {
       "method": "POST",
       "path": "/v1/handshake",
       "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
         "projects": [
-          "prj_019b4a2e-7c12-7000-8000-123456789ab2"
+          {
+            "ref": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+            "manifestVersion": "1.0",
+            "source": "discover"
+          }
         ]
       },
       "http": 200,
@@ -169,8 +234,21 @@
         "errors": [
           {
             "index": 0,
-            "code": "project_inaccessible"
+            "code": "project_inaccessible",
+            "message": "Project inaccessible",
+            "retryable": false,
+            "actionRequired": "admin",
+            "traceId": "trace-demo"
           }
+        ],
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
         ]
       }
     },
@@ -178,8 +256,21 @@
       "method": "POST",
       "path": "/v1/handshake",
       "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
         "projects": [
-          "prj_019b4a2e-7c12-7000-8000-123456789ab3"
+          {
+            "ref": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+            "manifestVersion": "1.0",
+            "source": "discover"
+          }
         ]
       },
       "http": 200,
@@ -196,8 +287,21 @@
         "errors": [
           {
             "index": 0,
-            "code": "project_inaccessible"
+            "code": "project_inaccessible",
+            "message": "Project inaccessible",
+            "retryable": false,
+            "actionRequired": "admin",
+            "traceId": "trace-demo"
           }
+        ],
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
         ]
       }
     },

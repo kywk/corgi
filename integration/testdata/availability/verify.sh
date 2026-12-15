@@ -23,4 +23,4 @@ assert.deepStrictEqual(java,source)
 assert.deepStrictEqual(node,source)
 console.log('AT-02 Java + Node round trip OK, steps =', source.steps.length)
 JS
-go test -count=1 -v replay_test.go
+env -u GOROOT go test -count=1 -v replay_test.go

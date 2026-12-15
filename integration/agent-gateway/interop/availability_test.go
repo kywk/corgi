@@ -21,7 +21,7 @@ func TestPA41(t *testing.T) {
 	var fixture struct {
 		Wire map[string]struct {
 			Path     string
-			Body     struct{ Projects []string }
+			Body     struct{ Projects []struct{ Ref string } }
 			Response json.RawMessage
 		}
 	}
@@ -33,7 +33,7 @@ func TestPA41(t *testing.T) {
 		for _, mode := range []string{"snapshot", "stale"} {
 			t.Run(lang+"/"+mode, func(t *testing.T) {
 				stale := mode == "stale"
-				a, b := w["helloA"].Body.Projects[0], w["helloB"].Body.Projects[0]
+				a, b := w["helloA"].Body.Projects[0].Ref, w["helloB"].Body.Projects[0].Ref
 				var mu sync.Mutex
 				phase := 0
 				hands, polls := map[string]int{}, map[string]int{}
@@ -57,9 +57,9 @@ func TestPA41(t *testing.T) {
 					path := r.URL.Path
 					switch {
 					case r.Method == "POST" && path == "/v1/handshake":
-						var req struct{ Projects []string }
+						var req struct{ Projects []struct{ Ref string } }
 						if json.NewDecoder(r.Body).Decode(&req) == nil && len(req.Projects) == 1 {
-							ref := req.Projects[0]
+							ref := req.Projects[0].Ref
 							if key := map[string]string{a: "helloA", b: "helloB"}[ref]; key != "" {
 								hands[ref]++
 								out.Write(w[key].Response)

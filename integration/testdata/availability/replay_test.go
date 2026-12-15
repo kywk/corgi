@@ -27,7 +27,7 @@ type exchange struct {
 	Method, Path string
 	HTTP         int
 	Body         struct {
-		Projects []string
+		Projects []struct{ Ref string }
 		Enabled  *bool
 		Revision int
 		Message  struct{ MessageID string }
@@ -131,7 +131,7 @@ func TestAT02(t *testing.T) {
 			switch s.Op {
 			case "start":
 				check(c.status == "INITIALIZING" && w.Method == "POST" && w.Path == "/v1/handshake" && len(w.Body.Projects) == 1)
-				ref := w.Body.Projects[0]
+				ref := w.Body.Projects[0].Ref
 				check(ref == p.ID || ref == p.Slug && k.Workspace == p.Workspace)
 				counts["handshake"]++
 				c.pending, c.status = s.Wire, "HANDSHAKING"
@@ -159,7 +159,7 @@ func TestAT02(t *testing.T) {
 					check(item.Index == 0 && item.ID == p.ID && item.Slug == p.Slug && item.Permissions.Access && slices.Equal(item.Permissions.Actions, []string{"discover", "invoke"}))
 				} else {
 					reason = "project_inaccessible"
-					check(len(reply.Projects) == 0 && reflect.DeepEqual(reply.Errors, []map[string]any{{"index": float64(0), "code": reason}}))
+					check(len(reply.Projects) == 0 && len(reply.Errors) == 1 && reply.Errors[0]["index"] == float64(0) && reply.Errors[0]["code"] == reason && reply.Errors[0]["traceId"] != nil && reply.Errors[0]["retryable"] == false && reply.Errors[0]["accessClient"] == nil)
 					c.status = "UNAUTHORIZED"
 				}
 			case "timeout":

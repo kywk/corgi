@@ -86,7 +86,7 @@ func TestWorkbenchAvailability(t *testing.T) {
 				Index int
 				Code  string
 			}
-		}](t, a.consumer.want(t, 200, "POST", "/v1/handshake", object{"projects": []string{ref}}))
+		}](t, a.consumer.want(t, 200, "POST", "/v1/handshake", object{"protocolVersion": "1.0", "capabilities": object{"required": []string{"agent_bindings"}, "optional": []string{"incremental_sync"}}, "projects": []object{{"ref": ref, "manifestVersion": "1.0", "source": "discover"}}}))
 		if id == "" {
 			if len(result.Projects) != 0 || len(result.Errors) != 1 || result.Errors[0].Index != 0 || result.Errors[0].Code != "project_inaccessible" {
 				t.Fatal("inaccessible handshake revealed a project or missed the item error")
