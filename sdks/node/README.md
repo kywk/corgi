@@ -119,7 +119,9 @@ if (await agent.waitUntilAvailable({ timeout: 15000 })) {
 - `send(input, { messageId?, signal? })` 和 `sendMessage({ input, messageId?, contextId?, taskId? }, { signal? })` 呼叫正式 Project ID 下的 `POST messages:send`。輸入為文字或 JSON 物件。SDK 固定握手的名稱和配給版本，已宣告需求另帶 manifestHash。省略 messageId 時產生 UUID。回傳 `SendMessageResponse` 的 task 是原生 `NativeTask`，含 taskId、contextId、字串 status 和選填 output。
 - `streamMessage({ input }, { signal? })` 呼叫 `POST messages:stream`。以 `for await (const event of ...)` 讀取每筆 `StreamEvent` 的 event.task。`sendAndWait` 讀到串流結束，回傳最後一筆 Task，可傳 timeoutMs。兩種訊息方法也接受 `SendMessageRequest` 中單一使用者 text 或 data part，不接受 A2A 專屬設定。
 - 續行需 resume 權限。使用同一 Client、Project 和 Agent，沿用原 taskId、contextId 和配給版本，新補件使用新 messageId。串流續行可直接傳 `{ input, taskId, contextId }`。SDK 在記憶體保留非終態任務的配給，未知任務、跨 Agent 或對話不符回 version_mismatch。重新連線後不會用新配給猜測原任務的版本。
-- 每次送件都由 Gateway 重新驗權。業務請求遇斷線、限流或版本衝突不會自動重送，也不會改走別名。收到 version_mismatch 或 resource_revoked 會停用該配給的本機送件狀態。若要處理結果未知的操作，須保留相同身分、版本、messageId、對話與完整輸入。既有任務查詢、訂閱、取消和下載仍由 Gateway 驗權。
+- `send`、`sendMessage` 和 `resumeInput` 遇暫時網路錯誤或可重試的 HTTP 429、502–504，初次送出後預設最多再試 3 次。每次沿用同一主體、專案、messageId、Context、taskId、完整輸入、配給 ID 與版本，由 Gateway 重新驗權。若結果仍未知，請保留原識別碼和完整請求，勿另建新工作。
+- 在 `Corgi.connect` 設 `retryPolicy: { maxRetries: 0 }` 可關閉送件及一般讀取重試，與控制請求的 `maxAttempts` 分開。預設從 200 毫秒倍增退避並加入抖動，上限 5 秒。實際等待取退避、標頭 `Retry-After` 與正文 `error.retryAfter`（秒）三者最長值。
+- 取消、關閉 Client、衝突、撤銷、換版或心跳都不會觸發重送。串流與 `sendAndWait` 不自動重試。收到 `version_mismatch` 或 `resource_revoked` 會停用該配給的本機送件狀態，不改走別名或其他版本。既有任務查詢、訂閱、取消和下載仍由 Gateway 驗權。
 
 ### 錯誤、重試與關閉
 

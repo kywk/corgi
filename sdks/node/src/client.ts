@@ -182,12 +182,12 @@ export class Corgi {
         bind: (binding, hello) => this.#bind(binding, hello),
         get: <T>(path: string, opts: Call | undefined, b: Binding) =>
           this.#get<T>(path, opts, b),
-        post: (b, stream, body, signal) => executeHttpRequest({
+        post: (b, stream, body, signal, checkNativeSend) => executeHttpRequest({
           url: this.#endpoint + b.path + (stream ? "/messages:stream" : "/messages:send"),
           method: "POST", body, signal, fetch: this.#transport(b),
           headers: { Authorization: "Bearer " + this.#options.apiKey,
             "Content-Type": "application/json", Accept: stream ? "text/event-stream" : "application/json" },
-          allowRetry: false, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
+          allowRetry: !stream, checkNativeSend, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
           allowInsecureHttp: !!this.#options.allowInsecureHttp,
         }),
         agent: (b, alias) => this.#agent(b, alias),
@@ -279,7 +279,8 @@ export class Corgi {
         });
       const res = await (this.#options.fetch ?? globalThis.fetch)(url, init);
       if ([401, 403, 404].includes(res.status)) {
-        const err = parseApiError(res.status, await res.text(), res.headers.get("retry-after"));
+        // A truncated authorization error must not look like a retryable fetch failure.
+        const err = parseApiError(res.status, await res.text().catch(() => ""), res.headers.get("retry-after"));
         if (res.status === 401) this.#invalidate(err.code, err);
         else if (err.code === "project_inaccessible") b?.finish("UNAUTHORIZED", err.code);
         throw err;
@@ -311,7 +312,7 @@ interface Host {
   control: Control;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
-  post: (b: Binding, stream: boolean, body: string, signal?: AbortSignal) => Promise<Response>;
+  post: (b: Binding, stream: boolean, body: string, signal?: AbortSignal, checkNativeSend?: () => void) => Promise<Response>;
   agent: (b: Binding, alias: string) => AgentClient;
   check: () => boolean;
   invalid: (error: CorgiApiError) => void;
@@ -322,6 +323,7 @@ class Binding {
   id?: string;
   cache: Cache;
   private readonly messages = new Messages();
+  private sends = new AbortController();
   private redirect?: Binding;
   private active?: AbortController;
   private waiters = new Set<() => void>();
@@ -339,6 +341,7 @@ class Binding {
 
   async start() {
     if (!this.host.check() || this.redirect || this.active) return;
+    if (this.sends.signal.aborted) this.sends = new AbortController();
     this.cache.clear();
     this.cache.state = "HANDSHAKING";
     this.cache.reason = "not_ready";
@@ -384,6 +387,7 @@ class Binding {
 
   finish(state: "CLOSED" | "UNAUTHORIZED", reason: string, error?: CorgiApiError) {
     this.active?.abort();
+    this.sends.abort();
     this.messages.clear();
     this.cache.state = state;
     this.cache.reason = reason;
@@ -420,8 +424,18 @@ class Binding {
     const { bindingId, bindingRevision } = status;
     const { body, decode } = this.messages.prepare({ name, bindingId, bindingRevision }, req,
       status.requirementHash ? this.declaration.manifest?.manifestHash : undefined);
+    const project = this.cache.project;
+    const checkPin = () => {
+      const current = this.status(name);
+      if (!current.available) throw new AgentUnavailableError(current);
+      if (this.current !== this || this.cache.project !== project ||
+          current.bindingId !== bindingId || current.bindingRevision !== bindingRevision)
+        throw failure("version_mismatch", "VersionConflictError");
+    };
+    const signal = stream ? opts?.signal :
+      AbortSignal.any([this.sends.signal, ...(opts?.signal ? [opts.signal] : [])]);
     try {
-      const response = await this.host.post(this, stream, body, opts?.signal);
+      const response = await this.host.post(this, stream, body, signal, stream ? undefined : checkPin);
       if (response.status !== 200) {
         await response.body?.cancel();
         throw failure("invalid_response", "ExecutionError");
