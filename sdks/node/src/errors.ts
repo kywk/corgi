@@ -83,6 +83,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Match protocolService.run. Only the first reason precedes the generic A2A ErrorInfo.
+const GATEWAY_REASONS = new Map([
+  ["target_disabled", 403],
+  ["project_suspended", 403],
+  ["action_denied", 403],
+  ["no_eligible_member", 403],
+  ["unpublished", 403],
+  ["target_inaccessible", 404],
+  ["project_inaccessible", 404],
+]);
+
+function gatewayReason(status: number, details: unknown): string | undefined {
+  if (!Array.isArray(details)) return;
+  for (const detail of details) {
+    if (!isRecord(detail) || typeof detail.reason !== "string") continue;
+    return GATEWAY_REASONS.get(detail.reason) === status ? detail.reason : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Parses both Corgi Gateway REST error bodies (`{"error":{"code","message"}}`)
  * and A2A / JSON-RPC / Google-style HTTP error responses into `CorgiApiError`.
@@ -108,7 +128,9 @@ export function parseApiError(
             code = errObj.code;
           } else if (typeof errObj.code === "number") {
             rpcCode = errObj.code;
-            code = String(errObj.code);
+            const reason =
+              rpcCode === statusCode ? gatewayReason(statusCode, errObj.details) : undefined;
+            code = reason ?? String(rpcCode);
           } else if (typeof errObj.status === "string" && errObj.status.length > 0) {
             code = errObj.status;
           }

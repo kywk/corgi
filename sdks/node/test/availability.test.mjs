@@ -87,7 +87,78 @@ test("AT-31 independent handshakes, waiters and project denials", async (t) => {
   slow.resolve(reply("helloB"));
   await waiting;
   assert.ok(b.agent("x").isAvailable());
+  const c = client.project(C);
+  assert.equal(c.status().state, "UNAUTHORIZED");
+  const count = calls.length;
+  await assert.rejects(c.agent("x").send("demo"), sdk.ProjectUnavailableError);
+  assert.equal(calls.length, count);
   assert.ok(calls.every((c) => c.auth === "Bearer K"));
+});
+
+function a2aError(code, reason) {
+  const denied = code === 403;
+  const details = [{
+    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+    domain: "a2a-protocol.org",
+    reason: denied ? "UNAUTHORIZED" : "TASK_NOT_FOUND",
+  }];
+  if (reason) details.unshift({ "@type": "type.googleapis.com/google.protobuf.Struct", reason });
+  return Response.json({
+    error: {
+      code,
+      status: denied ? "PERMISSION_DENIED" : "NOT_FOUND",
+      message: denied ? "permission denied" : "task not found",
+      details,
+    },
+  }, { status: code });
+}
+
+for (const [status, reason, projectState, enabled] of [
+  [403, "target_disabled", "AVAILABLE", false],
+  [404, "target_inaccessible", "AVAILABLE", true],
+  [403, "project_suspended", "SUSPENDED", true],
+  [404, "project_inaccessible", "UNAUTHORIZED", undefined],
+]) {
+  test("AT-41 stale A2A send isolates " + reason, async (t) => {
+    const { client, calls } = setup(t, (path, body) => {
+      if (body?.projects) return reply(body.projects[0] === B ? "helloB" : "helloA");
+      if (path.endsWith("availability")) return reply(path === wire.A1.path ? "A1" : "B1");
+      return a2aError(status, reason);
+    }, { projects: [A, B] });
+    await flush();
+    const a = client.project(A), x = a.agent("x"), y = a.agent("y");
+    const count = calls.length;
+    await assert.rejects(x.sendMessage(wire.stale.body), {
+      statusCode: status, rpcCode: status, code: reason, retryable: false,
+    });
+    assert.equal(calls.at(-1).path, wire.stale.path);
+    assert.equal(a.status().state, projectState);
+    assert.equal(x.status().reason, reason);
+    assert.equal(x.status().enabled, enabled);
+    assert.ok(client.project(B).agent("x").isAvailable());
+    if (projectState === "AVAILABLE") {
+      assert.ok(y.isAvailable());
+      await assert.rejects(x.send("blocked"), sdk.AgentUnavailableError);
+    } else {
+      assert.equal(y.status().reason, reason);
+      await assert.rejects(y.send("blocked"), sdk.ProjectUnavailableError);
+    }
+    assert.equal(calls.length, count + 1);
+  });
+}
+
+test("AT-41 A2A task 404 and action denial leave the target available", async (t) => {
+  const { client } = setup(t, (path, body) => {
+    if (body?.projects) return reply("helloA");
+    if (path.endsWith("availability")) return reply("A1");
+    return body ? a2aError(403, "action_denied") : a2aError(404);
+  });
+  await flush();
+  const x = client.project().agent("x");
+  await assert.rejects(x.getTask("missing"), { statusCode: 404, code: "404" });
+  assert.ok(x.isAvailable());
+  await assert.rejects(x.send("demo"), { statusCode: 403, code: "action_denied" });
+  assert.ok(x.isAvailable());
 });
 test("AT-32 B0 transitions, no local I/O, ordered events, unsubscribe and close", async (t) => {
   let current = "A1";
