@@ -126,6 +126,8 @@ export interface WorkspaceKey extends CreateKeyRequest {
   workspaceId: string;
   lineageId: string;
   status: KeyStatus;
+  handoverState: string;
+  maskedKey: string;
   createdAt: string;
   lastUsedAt?: string | null;
 }
@@ -147,7 +149,7 @@ export interface CreateKeyRequestInput extends CreateKeyRequest {
 export interface KeyRequest extends CreateKeyRequestInput {
   id: string;
   workspaceId: string;
-  lineageId?: string | null;
+  keyId: string | null;
   status: KeyRequestStatus;
   requestedBy: string;
   decidedBy?: string | null;

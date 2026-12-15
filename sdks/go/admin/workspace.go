@@ -54,9 +54,14 @@ func (c *Client) RevokeKey(ctx context.Context, workspace, lineage string, req A
 	return workspaceCall[Key](ctx, c, "POST", req, nil, workspace, "api-keys", lineage, "revoke")
 }
 
-// ClaimKey retrieves an approved key once. Never log the returned token.
-func (c *Client) ClaimKey(ctx context.Context, workspace, lineage string, revision int64) (*IssuedKey, error) {
-	return workspaceCall[IssuedKey](ctx, c, "POST", ActionRequest{Revision: revision}, nil, workspace, "api-keys", lineage, "claim")
+// ClaimKey assigns a pending handover to the caller without issuing a token.
+func (c *Client) ClaimKey(ctx context.Context, workspace, lineage string, req ClaimKeyRequest) (*Key, error) {
+	return workspaceCall[Key](ctx, c, "POST", req, nil, workspace, "api-keys", lineage, "claim")
+}
+
+// IssueKeyRequest retrieves an approved key once as the original requester. Never log the token.
+func (c *Client) IssueKeyRequest(ctx context.Context, workspace, id string, revision int64) (*IssuedKey, error) {
+	return workspaceCall[IssuedKey](ctx, c, "POST", ActionRequest{Revision: revision}, nil, workspace, "key-requests", id, "issue")
 }
 func (c *Client) CreateKeyRequest(ctx context.Context, workspace string, req CreateKeyRequest) (*KeyRequest, error) {
 	return workspaceCall[KeyRequest](ctx, c, "POST", req, nil, workspace, "key-requests")

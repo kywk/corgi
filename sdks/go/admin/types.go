@@ -127,6 +127,11 @@ type RotateKeyRequest struct {
 	OverlapDays *int       `json:"overlapDays,omitempty"`
 }
 
+type ClaimKeyRequest struct {
+	Revision   int64  `json:"revision"`
+	OwningTeam string `json:"owningTeam,omitempty"`
+}
+
 type ActionRequest struct {
 	Revision int64  `json:"revision"`
 	Reason   string `json:"reason,omitempty"`
@@ -136,7 +141,7 @@ type ActionRequest struct {
 type KeyRequest struct {
 	ID               string     `json:"id"`
 	WorkspaceID      string     `json:"workspaceId"`
-	LineageID        string     `json:"lineageId"`
+	KeyID            *string    `json:"keyId"`
 	Status           string     `json:"status"`
 	RequestedBy      string     `json:"requestedBy"`
 	DecidedBy        *string    `json:"decidedBy,omitempty"`

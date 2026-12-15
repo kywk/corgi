@@ -321,12 +321,27 @@ export class CorgiAdminClient {
       opts,
     );
   }
-  claimKey(workspaceId: string, lineage: string, req: Revision, opts?: AdminRequestOptions) {
+  issueKeyRequest(workspaceId: string, id: string, req: Revision, opts?: AdminRequestOptions) {
     return this.#workspace<IssuedWorkspaceKey>(
       workspaceId,
       "POST",
+      `/key-requests/${segment(id)}/issue`,
+      { revision: req.revision },
+      opts,
+    );
+  }
+  claimKey(
+    workspaceId: string,
+    lineage: string,
+    req: Revision & { owningTeam?: string },
+    opts?: AdminRequestOptions,
+  ) {
+    const body = { revision: req.revision, owningTeam: req.owningTeam };
+    return this.#workspace<WorkspaceKey>(
+      workspaceId,
+      "POST",
       `/api-keys/${segment(lineage)}/claim`,
-      req,
+      body,
       opts,
     );
   }

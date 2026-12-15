@@ -196,16 +196,18 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 		"POST api-keys/L/resume",
 		"POST api-keys/L/revoke",
 		"POST key-requests",
-		"GET key-requests?status=pending",
+		"GET key-requests?status=approved",
 		"POST key-requests/R/approve",
 		"POST key-requests/R/reject",
-		"POST api-keys/L/claim",
-		"POST api-keys/L/claim",
+		"POST key-requests/S/issue",
+		"POST key-requests/S/issue",
 		"GET projects/P/availability",
 		"PUT projects/P/availability",
 		"GET projects/P/publications/x/availability",
 		"PUT projects/P/publications/x/availability",
 		"PATCH api-keys/L",
+		"POST api-keys/L/claim",
+		"POST api-keys/M/claim",
 	}
 	i := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +225,10 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 			}
 		}
 		switch i {
-		case 1, 11:
+		case 11:
+			io.WriteString(w, `{"items":[{"id":"S","status":"approved","keyId":null}],"revision":4}`)
+			return
+		case 1:
 			io.WriteString(w, `{"items":[{"id":"item"}],"revision":4}`)
 			return
 		case 2, 10:
@@ -244,7 +249,17 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 			w.WriteHeader(403)
 			io.WriteString(w, `{"error":{"code":"second_reviewer_required"}}`)
 			return
+		case 21, 22:
+			if i == 21 && (len(data) != 2 || data["owningTeam"] != "ops") || i == 22 && len(data) != 1 {
+				t.Error(data)
+			}
+			io.WriteString(w, `{"owner":"next","handoverState":"none"}`)
+			return
 		case 14:
+			if len(data) != 1 {
+				t.Error(data)
+			}
+			w.WriteHeader(201)
 			io.WriteString(w, `{"key":{"lineageId":"L"},"token":"once"}`)
 			return
 		case 15, 19:
@@ -293,15 +308,18 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 	check(c.RevokeKey(ctx, "W", "L", action))
 	req.Environment = "prod"
 	check(c.CreateKeyRequest(ctx, "W", req))
-	check(c.ListKeyRequests(ctx, "W", ListKeyRequestsQuery{Status: "pending"}))
+	requests, err := c.ListKeyRequests(ctx, "W", ListKeyRequestsQuery{Status: "approved"})
+	if err != nil || len(requests.Items) != 1 || requests.Items[0].ID != "S" || requests.Items[0].KeyID != nil {
+		t.Fatal("approved request", err)
+	}
 	_, err = c.ApproveKeyRequest(ctx, "W", "R", action)
 	denied(403, err)
 	check(c.RejectKeyRequest(ctx, "W", "R", action))
-	key, err := c.ClaimKey(ctx, "W", "L", 4)
+	key, err := c.IssueKeyRequest(ctx, "W", requests.Items[0].ID, requests.Revision)
 	if err != nil || key.Token != "once" || key.Key.LineageID != "L" {
-		t.Fatal("claim", err)
+		t.Fatal("issue", err)
 	}
-	_, err = c.ClaimKey(ctx, "W", "L", 4)
+	_, err = c.IssueKeyRequest(ctx, "W", requests.Items[0].ID, requests.Revision)
 	denied(409, err)
 	check(c.GetProjectAvailability(ctx, "W", "P"))
 	check(c.SetProjectAvailability(ctx, "W", "P", false, 4))
@@ -310,4 +328,9 @@ func TestWorkspaceKeyLifecycle(t *testing.T) {
 	denied(409, err)
 	_, err = c.UpdateKey(ctx, "W", "L", UpdateKeyRequest{Revision: 4, Grants: &[]Grant{{ProjectID: "foreign"}}})
 	denied(404, err)
+	claimed, err := c.ClaimKey(ctx, "W", "L", ClaimKeyRequest{Revision: 4, OwningTeam: "ops"})
+	if err != nil || claimed.Owner != "next" || claimed.HandoverState != "none" {
+		t.Fatal("claim", err)
+	}
+	check(c.ClaimKey(ctx, "W", "M", ClaimKeyRequest{Revision: 4}))
 }

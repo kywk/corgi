@@ -215,7 +215,7 @@ describe("CorgiAdminClient (Management Plane)", () => {
 });
 
 describe("Workspace key governance", () => {
-  it("preserves revisions, grants, scoped requests and one-time claim", async () => {
+  it("preserves revisions, grants, scoped requests and one-time issue and handover", async () => {
     const calls = [];
     const admin = new CorgiAdminClient({
       baseUrl: "https://example.invalid/service",
@@ -227,7 +227,11 @@ describe("Workspace key governance", () => {
           init.body && JSON.parse(init.body),
         ]);
         assert.ok(url.startsWith("https://example.invalid/service/v1/admin/workspaces/W/"));
-        return Response.json({ items: [], revision: 4, lineageId: "L", token: "once" });
+        if (url.endsWith("/approve")) return Response.json({ id: "R", revision: 5 });
+        if (url.endsWith("/issue"))
+          return Response.json({ key: { lineageId: "L" }, token: "once" }, { status: 201 });
+        if (url.endsWith("/claim")) return Response.json({ owner: "next", handoverState: "none" });
+        return Response.json({ items: [], revision: 4 });
       },
     });
     const projectId = "prj_019b4a2e-7c12-7000-8000-123456789ab0";
@@ -261,7 +265,10 @@ describe("Workspace key governance", () => {
     await admin.createKeyRequest("W", production);
     await admin.listKeyRequests("W", { status: "pending" });
     const approval = await admin.approveKeyRequest("W", "R", { revision: 4 });
-    assert.equal((await admin.claimKey("W", approval.lineageId, { revision: 4 })).token, "once");
+    const issued = await admin.issueKeyRequest("W", approval.id, { revision: approval.revision });
+    assert.equal(issued.token, "once");
+    const claimed = await admin.claimKey("W", issued.key.lineageId, { revision: 6, owningTeam: "ops" });
+    assert.deepEqual(claimed, { owner: "next", handoverState: "none" });
     await admin.rejectKeyRequest("W", "R2", action);
     await admin.getProjectAvailability("W", projectId);
     await admin.setProjectAvailability("W", projectId, update);
@@ -285,7 +292,8 @@ describe("Workspace key governance", () => {
       ["POST", "key-requests", production],
       ["GET", "key-requests?status=pending", undefined],
       ["POST", "key-requests/R/approve", { revision: 4 }],
-      ["POST", "api-keys/L/claim", { revision: 4 }],
+      ["POST", "key-requests/R/issue", { revision: 5 }],
+      ["POST", "api-keys/L/claim", { revision: 6, owningTeam: "ops" }],
       ["POST", "key-requests/R2/reject", action],
       ["GET", `projects/${projectId}/availability`, undefined],
       ["PUT", `projects/${projectId}/availability`, update],
@@ -302,6 +310,7 @@ describe("Workspace key governance", () => {
     });
     await assert.rejects(admin.updateKey("W", "L", { revision: 2 }), { statusCode: 409 });
     await assert.rejects(admin.claimKey("W", "L", { revision: 3 }), { statusCode: 503 });
-    assert.equal(count, 2);
+    await assert.rejects(admin.issueKeyRequest("W", "R", { revision: 4 }), { statusCode: 503 });
+    assert.equal(count, 3);
   });
 });

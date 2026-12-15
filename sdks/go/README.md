@@ -202,7 +202,9 @@ func issue(ctx context.Context, workspaceID, projectID, ownerID, password string
 ```
 
 - Workspace 前綴為 `/v1/admin/workspaces/{workspace}`。透過 `GetKey` 取得最新 revision，使用 `UpdateKey` 更新 `/api-keys/{lineage}`。省略 Grants 保留授權，傳入 `&grants` 會整份取代。空陣列也會送出，仍須符合伺服器至少一個啟用專案的規則。OAuth 登錄另用 `PutConsumer`。
-- 正式環境用 `CreateKeyRequest(ctx, workspaceID, req)` 申請，環境改為 `prod`。`ListKeyRequests(ctx, workspaceID, admin.ListKeyRequestsQuery{Status:"pending"})` 查同一 Workspace 的 `/key-requests`。由另一位管理員以 `ApproveKeyRequest` 或 `RejectKeyRequest` 覆核。核准後以 `ClaimKey(ctx, workspaceID, lineageID, revision)` 對 `/api-keys/{lineage}/claim` 發出 POST，一次領取明文。
+- 正式環境用 `CreateKeyRequest(ctx, workspaceID, req)` 申請，環境改為 `prod`。`ListKeyRequests(ctx, workspaceID, admin.ListKeyRequestsQuery{Status:"pending"})` 查同一 Workspace 的 `/key-requests`。由另一位管理員以 `ApproveKeyRequest` 或 `RejectKeyRequest` 覆核。
+- 正式領取由具 `key.issue` 的原申請人使用核准單 ID 呼叫 `POST /key-requests/{request_id}/issue`，帶最新 Workspace `revision`。例如 `issued, err := requester.IssueKeyRequest(ctx, workspaceID, approved.ID, revision)`，確認 `err == nil` 後將 `issued.Token` 直接存入機密儲存服務，勿記錄明文。成功回 201，非申請人回 404，重複領取回 409。回應遺失時先查申請狀態，勿自動重送。
+- 待交接的 Key 由具 `key.issue` 的接手人以自己的身分呼叫 `POST /api-keys/{lineage}/claim`，帶最新 Workspace `revision`。例如 `key, err := successor.ClaimKey(ctx, workspaceID, lineageID, admin.ClaimKeyRequest{Revision: revision, OwningTeam: "ops"})`，成功後核對 `key.Owner`。省略 `OwningTeam`會保留原團隊。成功回 200，僅回傳更新後的 Key，不含 token。
 - `RotateKey`、`SuspendKey`、`ResumeKey`、`RevokeKey` 都以譜系操作，影響該 Key 的所有專案。撤銷不可逆。
 - `GetProjectAvailability` 與 `GetPublicationAvailability` 讀取開關和 revision。寫入用 `SetProjectAvailability(ctx, workspaceID, projectID, enabled, revision)` 或 `SetPublicationAvailability(ctx, workspaceID, projectID, alias, enabled, revision)`。遇 409 重讀差異，不自動覆寫。
 
