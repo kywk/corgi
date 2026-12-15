@@ -152,11 +152,11 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 	caller := api{base: servers[0].URL, client: servers[0].Client(), token: key.Token}
 	wantError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, cardPath, nil)
 	for index, app := range apps {
-		checkTrafficMetrics(t, app, denied[index])
+		checkTrafficMetrics(t, app, p.id, denied[index])
 	}
 }
 
-func checkTrafficMetrics(t *testing.T, app *gateway.Gateway, denied int) {
+func checkTrafficMetrics(t *testing.T, app *gateway.Gateway, projectID string, denied int) {
 	t.Helper()
 	fixture, err := os.ReadFile("../contracts/fixtures/consumer-governance/metrics.prom")
 	if err != nil {
@@ -170,6 +170,8 @@ func checkTrafficMetrics(t *testing.T, app *gateway.Gateway, denied int) {
 			observed = append(observed, line)
 		}
 	}
+	// The fixture uses a readable example label. Both series must name the issued ID.
+	fixture = []byte(strings.ReplaceAll(string(fixture), `project="sample-project"`, `project="`+projectID+`"`))
 	var expected []string
 	for _, line := range strings.Split(strings.TrimSpace(string(fixture)), "\n") {
 		switch {
