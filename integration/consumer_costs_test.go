@@ -93,7 +93,7 @@ func TestGA14CostLineage(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-costs-browser.py",
-			base, p.id, first.Key.LineageID, second.Key.LineageID)
+			base, p.id, first.Key.LineageID, second.Key.LineageID, first.Key.ID, rotated.Key.ID)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("GA14 browser failed at %s", strings.TrimSpace(string(output)))

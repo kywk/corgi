@@ -17,13 +17,26 @@ func TestGA7ProjectStatusBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga7-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := setupGovernanceKey(t, ctx, base).Key
-	command := exec.CommandContext(ctx, python, "testdata/project-status-browser.py", base, key.Grants[0].ProjectID, key.LineageID,
+	target := ga8Project(t, ctx, base)
+	other := governanceProject(t, ctx, base, "other-project")
+	issued := target.admin.issueKey(t, "fixture-key", target, other)
+	consumer := target.admin
+	consumer.token = issued.Token
+	availability := func(p project, status int) {
+		t.Helper()
+		consumer.want(t, status, "GET", "/v1/projects/"+p.id+"/availability", nil)
+	}
+	availability(target, 200)
+	availability(other, 200)
+	command := exec.CommandContext(ctx, python, "testdata/project-status-browser.py", base,
+		target.id, governanceSlug, other.id, issued.Key.LineageID,
 		"../examples/embedded/project-status.json")
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("GA7 browser failed: %s", output)
 	}
+	availability(target, 404)
+	availability(other, 200)
 	t.Log(string(output))
 }
 

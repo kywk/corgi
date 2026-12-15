@@ -198,7 +198,7 @@ func TestGA16KeyRateLimitsBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	issued := setupGovernanceKey(t, ctx, base)
-	command := exec.CommandContext(ctx, python, "testdata/consumer-rate-limit-browser.py", base, issued.Key.Grants[0].ProjectID)
+	command := exec.CommandContext(ctx, python, "testdata/consumer-rate-limit-browser.py", base, issued.Key.Grants[0].ProjectID, issued.Key.LineageID)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("GA16 browser failed: %s", output)
 	} else {
