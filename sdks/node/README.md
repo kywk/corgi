@@ -1,6 +1,6 @@
 # Corgi Node.js SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。已提供離線 Manifest 驗證。連線仍使用現行握手，尚未切換到固定配給版本與 10 秒心跳。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。CR2 已支援離線驗證、握手與註冊。Corgi 模式暫時封鎖業務送件，固定配給執行、Availability 心跳與換版待後續批次整合。
 
 適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm ci` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
 
@@ -34,76 +34,73 @@ const registration = local.register(local.resources); // 假設握手回覆全�
 - 回傳 cr-json-1 的 canonical、manifestHash、agents 各項 requirementHash 和 resources 各項 contentHash。handshake 預設 manifest，亦可選 hybrid。register 只接受符合索引的 missing 陣列，只為缺件附上正文與行為。兩者只產生 JSON，請勿記錄補送內容。若數字可能超過 JS 有效精度，請直接提供檔案並保留回傳字串，避免自行 JSON.parse 後再序列化。
 - 失敗同步拋出 `ManifestError`，繼承 `CorgiApiError`，category 為 ConfigurationError，retryable 為 false。檢查 code 和 message，修正設定後重新驗證。
 
-## 連線與送件
+## 比對、申請與連線
 
-Corgi 模式以 Workspace API Key 連線。每個專案獨立握手。可以混用 Slug 和正式 ID。建立連線只同步檢查參數，授權或網路失敗反映在個別專案狀態。請讓服務共用一個長生命週期的 Client，結束時再關閉。
+從環境注入 Workspace API Key 和端點。執行 [註冊範例](examples/registration.mjs) 時，預設只比對，明確加上 `--register` 才申請。
+
+```sh
+node examples/registration.mjs ./corgi.yaml
+node examples/registration.mjs ./corgi.yaml --register
+```
 
 ```js
-import {
-  Corgi, ProjectUnavailableError, AgentUnavailableError, CorgiApiError,
-} from "@whippet/corgi-sdk";
+import { Corgi } from "@whippet/corgi-sdk";
 
+const options = {
+  endpoint: process.env.CORGI_ENDPOINT,
+  apiKey: process.env.CORGI_API_KEY,
+  manifest: "./corgi.yaml",
+};
+const plan = await Corgi.plan(options, AbortSignal.timeout(15000));
+for (const project of plan.projects) {
+  console.log(project.id, project.missing.map(resource => resource.name));
+}
+for (const error of plan.errors) console.warn(error.index, error.code, error.traceId);
+
+// 以註冊專用 Key 明確送出，會重新比對。
+const result = await Corgi.register(options);
+for (const project of result.projects) {
+  console.log(project.registration?.registrationId);
+  for (const item of project.registration?.items ?? []) console.log(item.name, item.status);
+}
+```
+
+- `plan(options, signal?)` 只執行握手。每個 Project 各送一次 `POST /v1/handshake`，使用 protocolVersion 1.0、能力協商和單項物件陣列。SDK 設定可用 `projects: ["demo-a"]`，HTTP 不接受字串陣列。結果保留 workspace、apiKey、projects、errors，index 對應本機清單。每個成功項目含正式 id、可為 null 的 slug、accessClient、permissions、agents、missing 和 revision。
+- `register(options, signal?)` 比對後以正式 ID 呼叫 `POST /v1/projects/{projectId}/registrations`。重用原 project、manifestHash、完整需求及索引，只替有效且獲授權的 missing 附上正文與行為。新建 201 或沿用 200 時，查看各 Project 的 registration、items 和逐項 errors。待審不代表可以執行。兩個方法都不建立背景工作。
+- `connect(options)` 先同步驗證全部本地設定，再回傳長生命週期 Client 並行握手。預設 `registration: "auto"`，有權且有缺件或未指派的新需求時自動申請。已有待審或拒絕結果的需求不會單獨觸發重送。`"verify-only"` 只比對，直接呼叫 register 會在連線前拒絕並回 ConfigurationError。
+- 有 Manifest 預設 `source: "manifest"`，只精查宣告的需求。只指定 Project 時預設 `"discover"`。`"hybrid"` 合併宣告與探索，同名異版回 version_conflict。discover 與 hybrid 都需要 discover 權限。沒有探索權時，不會輪詢別名或嘗試列舉其他需求。
+
+```js
 const client = Corgi.connect({
   endpoint: process.env.CORGI_ENDPOINT,
   apiKey: process.env.CORGI_API_KEY,
-  projects: ["demo-a", "demo-b"],
+  projects: [
+    { manifest: "./corgi.yaml", registration: "verify-only" },
+    { ref: "demo-b", source: "discover" },
+  ],
 });
-const project = client.project("demo-a");
-const agent = project.agent("summary"); // Group 也使用相同入口
-const off = client.on("agent.statusChanged", ({ projectId, alias, current, reason }) => {
-  console.info(projectId, alias, current, reason);
-});
-
-export async function summarize(text) {
-  if (!project.isAvailable()) return project.status();
-  if (!agent.isAvailable()) return agent.status();
-  try {
-    return await agent.send(text);
-  } catch (error) {
-    if (error instanceof ProjectUnavailableError || error instanceof AgentUnavailableError)
-      return error.status;
-    if (error instanceof CorgiApiError) {
-      // 狀態查詢與送件之間仍可能剛好停用
-      console.warn(error.statusCode, error.code);
-    }
-    throw error;
-  }
+const project = client.project("accounting");
+const agent = project.agent("invoice-reader");
+const off = client.on("agent.statusChanged", ({ alias, reason }) => console.log(alias, reason));
+// 服務執行中可隨時讀本機狀態
+export function progress() {
+  return { project: project.status(), agent: agent.status() };
 }
-
 export async function shutdown() {
   off();
   await client.close();
 }
 ```
 
-CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。原本的全域別名與目錄入口已移除。Corgi 模式每次握手只送一個專案，綁定後一律以正式 ID 呼叫。憑證不能單次覆寫。
+CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可直接 `client.agent(name)`，多專案必須明選。ID 與 Slug 解析為同一專案時共用狀態。Project 的 status().project 保存握手投影，status().receipt 保存補送結果。Agent 的 status() 保留名稱、required、requirementHash、配給版本、registration、item 及原因。未回傳的宣告仍可按名稱取得，預設 unassigned。
 
-- `client.project(ref)` 只查本機。只有一個專案時可省略 ref。多專案必須指定，即使只剩一個可用也不會自動轉送。
-- `client.projects.list(cursor?)` 只列可選專案。使用 `const p = client.projects.open("demo-c")` 加入，立即取得物件。用 `await p.waitUntilReady({ timeout: 5000 })` 等待，逾時只取消該等待。Agent 也提供相同的等待方法。
-- `await p.summary()` 取得摘要，`await p.listAgents(cursor?)` 傳回 `items` 與 `nextCursor`。沒有 discover 時，取得已知別名物件後由背景精確查詢。專案可用不代表 Agent 可用。
-- `status()` 傳回 `state`、`reason`、`revision` 和已知的 `enabled`。本機查詢不發 HTTP。只有專案與目標均為 AVAILABLE 時才送出新工作。已受理任務的查詢、訂閱、取消與下載仍交由 Gateway 驗權。
-- `project.statusChanged` 先於受影響的 `agent.statusChanged`。事件含 projectId、選填 alias、previous、current、reason、revision、observedAt（Unix 毫秒）。取消訂閱或重複 close 均安全。
-- 專案遭拒時可明確呼叫 `projects.open(ref)` 重新握手。共用 Key 過期或收到 401 時全部停用，請關閉舊 Client，換有效 Key 重新 connect。關閉會取消背景請求、清除計時器與訂閱，並拒絕尚未完成的等待。
+本批 Project 可連線不代表 Agent 可以送件。Agent 的 isAvailable() 固定為 false。新件、續行與串流都在本機拒絕，絕不改用發布別名。既有任務的查詢、訂閱、取消與下載仍由 Gateway 驗權。Client、Project 和 Agent 的 waitUntilAvailable、waitUntilReady 接受 `{ timeout, signal? }`，逾時回 false，取消等待回 AbortError，不會中斷連線。必要需求未可用時整體等待不成功。CR2 不會背景刷新審核進度，請重新 plan 取得最新結果。
 
-### 時間與重試
+### 錯誤、重試與關閉
 
-連線參數以毫秒為單位，必須為正數。預設 `intervalMs=30000`、`timeoutMs=5000`、`ttlMs=90000`、`backoffMs=5000`、`maxBackoffMs=60000`。暫時失敗依序等待 5、10、20、40、60 秒，遵守更長的 Retry-After。成功即回到正常週期。單調時鐘達到有效期限時本機立即擋下新工作。
+控制請求每次預設逾時 `timeoutMs=5000`，最多 `maxAttempts=3` 次，設 1 關閉重試。暫時網路錯誤、429 和 502–504 依 `backoffMs=5000` 倍增，最長 `maxBackoffMs=60000`，與 Retry-After 及回應 retryAfter 取較長時間。重試固定身分、路徑和內容。取消會停止網路請求與後續重試，已受理申請仍保留。
 
-背景排程不疊加傳輸重試，恢復後不重播遭拒的工作。一般 GET 和固定 messageId 的 sendMessage 遇到暫時網路錯誤、429 或 502–504 時，初次請求後最多再試 3 次，可用 `retryPolicy.maxRetries` 調低。SDK 會為缺少 messageId 的訊息產生 UUID，重試沿用相同 ID 和路徑。串流與管理寫入不自動重送。
-
-### A2A 任務
-
-```js
-const task = await agent.sendAndWait(
-  { message: { parts: [{ text: "整理摘要" }] } },
-  { timeoutMs: 30000, signal: AbortSignal.timeout(35000) },
-);
-if (task.status.state === "TASK_STATE_INPUT_REQUIRED") {
-  await agent.resumeInput(task.id, task.contextId, { text: "一段即可" });
-}
-```
-
-另提供 `discoverCard()`、`sendMessage(req)`、`getTask(id)`、`listTasks(query)`、`cancelTask(id)` 與 `downloadArtifact(signedUrl)`。串流使用 `for await (const event of agent.streamMessage(req))`，斷線後先查任務，再以 `subscribeTask(id)` 訂閱未終止的任務。下載驗證同源並保留簽章查詢參數。
+`CorgiApiError` 提供 category、code、message、reasons、actionRequired、traceId、retryable 與 retryAfter（秒）。檢查 HTTP 200 中的 errors 及逐項狀態。背景錯誤見 Project 的 status().error。共用 Key 過期或收到 401 時清除所有專案投影，換 Key 後重新連線。close() 取消背景作業、等待與訂閱，可重複呼叫。請勿記錄請求正文或憑證。
 
 ## 獨立標準 A2A
 

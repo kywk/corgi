@@ -17,6 +17,8 @@ describe("CJS dual-package exports", () => {
       tokenProvider: new sdk.StaticTokenProvider("tok"),
     });
     assert.equal(typeof sdk.Corgi.connect, "function");
+    assert.equal(typeof sdk.Corgi.plan, "function");
+    assert.equal(typeof sdk.Corgi.register, "function");
     const agent = client.fromHttpBaseUrl("https://gateway.example.invalid/agents/summary/http");
     assert.equal(agent.httpBaseUrl, "https://gateway.example.invalid/agents/summary/http");
   });

@@ -2,8 +2,9 @@ import { validate, type ManifestInput, type Manifest } from "./manifest/index.js
 import { AgentClient } from "./agent-client.js";
 import { StaticTokenProvider } from "./auth.js";
 import { CorgiApiError, parseApiError } from "./errors.js";
-import { executeHttpRequest, normalizeRetryPolicy, validateUrl } from "./http.js";
-import { Poll, timing, type Timing } from "./poll.js";
+import { executeHttpRequest, normalizeRetryPolicy } from "./http.js";
+import { Control, compatible, declare, expiry, failure, problemError, run,
+  type Options, type Declaration, type PlanResult, type RegistrationResult } from "./registration.js";
 import {
   Cache,
   ProjectUnavailableError,
@@ -11,12 +12,10 @@ import {
   type Status,
   type EventName,
   type Listener,
-  type Snapshot,
 } from "./availability.js";
 import type {
   AgentCatalogPage,
   FetchLike,
-  RetryPolicy,
   SendMessageRequest,
   SendAndWaitOptions,
   ResumeInputOptions,
@@ -32,46 +31,27 @@ export {
   type EventName,
 } from "./availability.js";
 
-export interface ConnectOptions extends Partial<Timing> {
-  endpoint: string;
-  apiKey: string;
-  projects: readonly string[];
-  fetch?: FetchLike;
-  allowInsecureHttp?: boolean;
-  retryPolicy?: RetryPolicy;
-}
-export interface ProjectSummary {
-  id: string;
-  slug: string | null;
-  name: string;
-  parentProjectId: string | null;
-}
-interface Handshake {
-  workspace: { id: string };
-  apiKey: { expiresAt: string | null };
-  projects: Array<
-    ProjectSummary & { index: number; accessClient: string; permissions: { access: boolean; actions: string[] } }
-  >;
-  errors: Array<{ index: number; code: string }>;
-}
-type Options = { signal?: AbortSignal };
-type Wait = { timeout: number };
+export type { Options, ProjectSummary, ProjectOptions, RegistrationMode, Source, PlanResult,
+  RegistrationResult, Registration, ProjectResult, AgentStatus, Problem, RegistrationItem,
+  RegistrationState } from "./registration.js";
+import type { ProjectSummary } from "./registration.js";
+export type ConnectOptions = Options;
+export type CorgiClient = Corgi;
+type Call = { signal?: AbortSignal };
+export type Wait = { timeout: number; signal?: AbortSignal };
 type Scoped<T> = Omit<T, "token" | "tokenProvider">;
-
-function reference(ref: string) {
-  if (
-    typeof ref !== "string" ||
-    !/^(?:prj_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|(?!.*--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/.test(
-      ref,
-    )
-  )
-    throw TypeError("Invalid project reference");
-  return ref;
-}
 
 export class Corgi {
   static validate(input: ManifestInput): Manifest {
     return validate(input);
+  }
+
+  static plan(options: Options, signal?: AbortSignal): Promise<PlanResult> {
+    return run(options, false, signal);
+  }
+
+  static register(options: Options, signal?: AbortSignal): Promise<RegistrationResult> {
+    return run(options, true, signal);
   }
 
   static connect(options: ConnectOptions) {
@@ -85,28 +65,46 @@ export class Corgi {
   };
   readonly #endpoint: string;
   readonly #options: ConnectOptions;
-  readonly #timing: Timing;
+  readonly #control: Control;
   #workspace?: string;
+  #keyName?: string;
   #expires = Infinity;
   #expiry?: ReturnType<typeof setTimeout>;
   #invalid = false;
   #closed = false;
 
   private constructor(options: ConnectOptions) {
-    const url = validateUrl(options.endpoint, !!options.allowInsecureHttp);
-    if (
-      url.search ||
-      url.hash ||
-      typeof options.apiKey !== "string" ||
-      !/^\S+$/.test(options.apiKey) ||
-      !Array.isArray(options.projects) ||
-      !options.projects.length
-    )
-      throw TypeError("Invalid connection options");
-    this.#endpoint = url.href.replace(/\/+$/, "");
     this.#options = { ...options };
-    this.#timing = timing(options);
-    for (const ref of options.projects.map(reference)) this.#open(ref);
+    this.#control = new Control(this.#options);
+    this.#endpoint = this.#control.endpoint;
+    for (const declaration of this.#control.declarations) this.#open(declaration);
+  }
+
+  agent(name: string) { return this.project().agent(name); }
+
+  status() {
+    const projects = [...new Set(this.#refs.values())].map(b => b.status());
+    const blocked = projects.find(p => p.state !== "AVAILABLE");
+    return { state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects };
+  }
+
+  async waitUntilAvailable(opts: Wait) {
+    const group = new AbortController();
+    const abort = () => group.abort();
+    if (opts.signal?.aborted) abort();
+    opts.signal?.addEventListener("abort", abort, { once: true });
+    try {
+      const waits = [...new Set(this.#refs.values())].map(b =>
+        b.handle.waitUntilAvailable({ timeout: opts.timeout, signal: group.signal }));
+      return (await Promise.all(waits)).every(Boolean);
+    } finally {
+      abort();
+      opts.signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  waitUntilReady(opts: Wait) {
+    return this.waitUntilAvailable(opts);
   }
 
   project(ref?: string): ProjectClient {
@@ -122,8 +120,8 @@ export class Corgi {
   }
 
   readonly projects = {
-    open: (ref: string) => this.#open(reference(ref)),
-    list: async (cursor?: string, opts?: Options) => {
+    open: (ref: string) => this.#open(declare({ ref })),
+    list: async (cursor?: string, opts?: Call) => {
       const data = await this.#get<{ items: ProjectSummary[]; next_cursor?: string }>(
         "/v1/projects" + query(cursor),
         opts,
@@ -154,11 +152,11 @@ export class Corgi {
     return !this.#invalid && !this.#closed;
   }
 
-  #invalidate(reason: string) {
+  #invalidate(reason: string, error?: CorgiApiError) {
     if (this.#closed || this.#invalid) return;
     this.#invalid = true;
     clearTimeout(this.#expiry);
-    for (const b of new Set(this.#refs.values())) b.finish("UNAUTHORIZED", reason);
+    for (const b of new Set(this.#refs.values())) b.finish("UNAUTHORIZED", reason, error);
   }
 
   #armExpiry() {
@@ -172,22 +170,20 @@ export class Corgi {
     }
   }
 
-  #open(ref: string): ProjectClient {
+  #open(d: Declaration): ProjectClient {
+    const ref = d.ref;
     if (!this.#checkKey()) throw Error("Client closed or key invalid");
     let b = this.#refs.get(ref);
     if (!b) {
-      b = new Binding(ref, {
+      b = new Binding(d, {
         endpoint: this.#endpoint,
-        timing: this.#timing,
-        hello: (ref, signal) =>
-          this.#request<Handshake>("/v1/handshake", signal, { projects: [ref] }),
+        control: this.#control,
         bind: (binding, hello) => this.#bind(binding, hello),
-        snapshot: (path, signal) => this.#request<Snapshot>(path, signal),
-        get: <T>(path: string, opts: Options | undefined, b: Binding) =>
+        get: <T>(path: string, opts: Call | undefined, b: Binding) =>
           this.#get<T>(path, opts, b),
         agent: (b, alias) => this.#agent(b, alias),
         check: () => this.#checkKey(),
-        invalid: () => this.#invalidate("invalid_key"),
+        invalid: error => this.#invalidate(error.code, error),
         emit: (event) => {
           const name = event.alias ? "agent.statusChanged" : "project.statusChanged";
           for (const fn of this.#listeners[name]) {
@@ -202,33 +198,29 @@ export class Corgi {
       this.#refs.set(ref, b);
       const binding = b;
       queueMicrotask(() => binding.start());
-    } else if (b.cache.state === "UNAUTHORIZED") b.start();
+    } else if (b.cache.state === "UNAUTHORIZED" || b.cache.error) void b.start();
     return b.handle;
   }
 
-  #bind(b: Binding, hello: Handshake) {
+  #bind(b: Binding, hello: PlanResult) {
     const ws = hello.workspace.id;
-    if (!ws || (this.#workspace && this.#workspace !== ws)) throw Error("Workspace mismatch");
-    const expires = hello.apiKey.expiresAt === null ? Infinity : Date.parse(hello.apiKey.expiresAt);
-    if (Number.isNaN(expires)) throw Error("Invalid key expiry");
+    if (this.#workspace && (this.#workspace !== ws || this.#keyName !== hello.apiKey.name))
+      throw failure("identity_mismatch", "AuthorizationError");
+    this.#keyName = hello.apiKey.name;
+    const expires = expiry(hello);
     this.#workspace = ws;
     this.#expires = Math.min(expires, this.#expires);
     this.#armExpiry();
     if (!this.#checkKey()) return;
-    const p = hello.projects.find((p) => p.index === 0);
-    if (hello.errors.some((e) => e.index === 0) || !p?.permissions.access) {
-      b.finish("UNAUTHORIZED", "project_inaccessible");
-      return;
-    }
-    if (
-      !p.id.startsWith("prj_") ||
-      ![p.id, p.slug].includes(b.id ?? b.ref) ||
-      !Array.isArray(p.permissions.actions)
-    )
-      throw Error("Project mismatch");
-    reference(p.id);
-    if (p.slug) reference(p.slug);
+    if (hello.errors[0]) throw problemError(hello.errors[0]);
+    const p = hello.projects[0]!;
+    if (b.id && p.id !== b.id) throw failure("project_inaccessible", "AuthorizationError");
     const other = this.#refs.get(p.id);
+    const bySlug = p.slug ? this.#refs.get(p.slug) : undefined;
+    for (const match of [other, bySlug]) {
+      if (match && match !== b && (!compatible(match.declaration, b.declaration) ||
+          match.id && match.id !== p.id)) throw failure("version_conflict", "VersionConflictError");
+    }
     if (other && other !== b && other.id === p.id) {
       b.merge(other);
       for (const [key, value] of this.#refs) if (value === b) this.#refs.set(key, other);
@@ -243,35 +235,18 @@ export class Corgi {
       if (slugBinding && slugBinding !== b && !slugBinding.id) slugBinding.merge(b);
       if (!slugBinding?.id) this.#refs.set(p.slug, b);
     }
-    b.authorize(p.id, p.permissions.actions);
+    b.id = p.id;
   }
 
-  async #request<T>(
-    path: string,
-    signal?: AbortSignal,
-    body?: unknown,
-    fetch?: FetchLike,
-  ): Promise<T> {
+  async #get<T>(path: string, opts?: Call, b?: Binding): Promise<T> {
     const res = await executeHttpRequest({
-      url: this.#endpoint + path,
-      method: body ? "POST" : "GET",
-      signal,
-      headers: {
-        Authorization: "Bearer " + this.#options.apiKey,
-        Accept: "application/json",
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      fetch: fetch ?? this.#options.fetch ?? globalThis.fetch,
-      allowRetry: !!fetch,
+      url: this.#endpoint + path, method: "GET", signal: opts?.signal,
+      headers: { Authorization: "Bearer " + this.#options.apiKey, Accept: "application/json" },
+      fetch: this.#transport(b), allowRetry: true,
       retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
       allowInsecureHttp: !!this.#options.allowInsecureHttp,
     });
     return (await res.json()) as T;
-  }
-
-  #get<T>(path: string, opts?: Options, b?: Binding) {
-    return this.#request<T>(path, opts?.signal, undefined, this.#transport(b));
   }
 
   #transport(b?: Binding, alias?: string): FetchLike {
@@ -296,7 +271,7 @@ export class Corgi {
       if ([401, 403, 404].includes(res.status)) {
         const err = parseApiError(res.status, await res.text(), res.headers.get("retry-after"));
         if (res.status === 401) this.#invalidate("invalid_key");
-        else b?.reject(err, alias);
+        else if (err.code === "project_inaccessible") b?.finish("UNAUTHORIZED", err.code);
         throw err;
       }
       return res;
@@ -323,14 +298,12 @@ function query(cursor?: string) {
 
 interface Host {
   endpoint: string;
-  timing: Timing;
-  hello: (ref: string, signal: AbortSignal) => Promise<Handshake>;
-  bind: (b: Binding, h: Handshake) => void;
-  snapshot: (path: string, signal: AbortSignal) => Promise<Snapshot>;
-  get: <T>(path: string, opts: Options | undefined, b: Binding) => Promise<T>;
+  control: Control;
+  bind: (b: Binding, h: PlanResult) => void;
+  get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
   agent: (b: Binding, alias: string) => AgentClient;
   check: () => boolean;
-  invalid: () => void;
+  invalid: (error: CorgiApiError) => void;
   emit: Listener;
 }
 
@@ -338,19 +311,13 @@ class Binding {
   id?: string;
   cache: Cache;
   private redirect?: Binding;
-  private jobs = new Map<string, { stop(): void }>();
+  private active?: AbortController;
   private waiters = new Set<() => void>();
-  private expiry?: ReturnType<typeof setTimeout>;
-  private discover = false;
-  private targetEpoch = new Map<string, number>();
-  private epoch = 0;
 
-  constructor(
-    readonly ref: string,
-    private host: Host,
-  ) {
-    this.cache = new Cache(host.timing.ttlMs);
+  constructor(readonly declaration: Declaration, private host: Host) {
+    this.cache = new Cache(declaration);
   }
+
   get path() {
     return "/v1/projects/" + this.id;
   }
@@ -358,120 +325,61 @@ class Binding {
     return this.redirect ?? this;
   }
 
-  start() {
-    if (!this.host.check() || this.redirect || this.jobs.size) return;
+  async start() {
+    if (!this.host.check() || this.redirect || this.active) return;
+    this.cache.clear();
     this.cache.state = "HANDSHAKING";
     this.cache.reason = "not_ready";
-    const hello = new Poll(
-      this.host.timing,
-      (signal) => this.host.hello(this.id ?? this.ref, signal),
-      (data) => this.host.bind(this, data),
-      (err) => this.failure(err),
-    );
-    this.jobs.set("hello", hello);
-    void hello.run();
+    const ctrl = this.active = new AbortController();
+    const { signal } = ctrl;
+    try {
+      const hello = await this.host.control.plan(this.declaration, signal);
+      if (signal.aborted) return;
+      this.host.bind(this, hello);
+      if (signal.aborted || !this.host.check()) return;
+      const project = hello.projects[0]!;
+      this.cache.project = project;
+      const receipt = await this.host.control.submit(this.declaration, project, false, signal);
+      if (signal.aborted || !this.host.check()) return;
+      this.cache.receipt = receipt;
+      this.cache.state = project.available ? "AVAILABLE" : "UNAVAILABLE";
+      this.cache.reason = project.available ? null : project.errors?.[0]?.code ?? "project_unavailable";
+    } catch (err) {
+      if (signal.aborted) return;
+      const error = err instanceof CorgiApiError ? err : failure("invalid_handshake");
+      if (error.category === "AuthenticationError") {
+        this.host.invalid(error);
+        return;
+      }
+      this.cache.error = error;
+      this.cache.reason = error.code;
+      this.cache.state = error.category === "AuthorizationError" ? "UNAUTHORIZED" : "UNAVAILABLE";
+    } finally {
+      if (this.active === ctrl) {
+        this.active = undefined;
+        this.notify();
+      }
+    }
   }
 
   merge(other: Binding) {
-    this.stop();
+    this.active?.abort();
     this.redirect = other;
-    for (const alias of this.cache.known) other.track(alias);
     for (const waiter of this.waiters) other.waiters.add(waiter);
     this.waiters.clear();
     other.notify();
   }
 
-  authorize(id: string, actions: string[]) {
-    this.stop();
-    this.id = id;
-    this.discover = actions.includes("discover");
-    this.cache.invoke = actions.includes("invoke");
-    this.watch();
-    for (const alias of this.cache.known) this.track(alias);
-  }
-
-  private track(alias: string) {
-    this.cache.known.add(alias);
-    if (!this.discover && this.cache.invoke && this.jobs.has("") && !this.jobs.has(alias))
-      this.watch(alias);
-  }
-
-  private watch(alias = "") {
-    const path = this.path + "/availability" + (alias ? "?alias=" + encodeURIComponent(alias) : "");
-    const poll = new Poll(
-      this.host.timing,
-      async (signal) => {
-        const epoch = this.epoch;
-        const target = this.targetEpoch.get(alias);
-        return { epoch, target, data: await this.host.snapshot(path, signal) };
-      },
-      ({ epoch, target, data }) => {
-        if (epoch !== this.epoch || target !== this.targetEpoch.get(alias) || !this.host.check())
-          return;
-        if (data.projectId !== this.id) throw Error("Mismatched snapshot");
-        this.cache.apply(data, this.discover, alias || undefined);
-        if (this.cache.state === "ARCHIVED") this.stop();
-        this.notify();
-      },
-      (err) => this.failure(err, alias),
-    );
-    this.jobs.set(alias, poll);
-    void poll.run();
-  }
-
-  private failure(err: unknown, alias?: string) {
-    if (err instanceof CorgiApiError && this.reject(err, alias)) return;
-    if (err instanceof CorgiApiError && !err.retryable && err.statusCode === 400) {
-      this.jobs.get(alias ?? "hello")?.stop();
-    }
-    if (this.cache.state === "HANDSHAKING" && !alias) {
-      this.cache.state = "UNAVAILABLE";
-      this.cache.reason = "snapshot_missing";
-    }
-    this.notify();
-  }
-
-  reject(err: CorgiApiError, alias?: string) {
-    if (this.redirect || !this.host.check() || !this.jobs.size) return false;
-    if (err.statusCode === 401) this.host.invalid();
-    else if (err.code === "project_inaccessible") this.finish("UNAUTHORIZED", err.code);
-    else if (err.code === "project_suspended") {
-      this.epoch++;
-      this.cache.state = "SUSPENDED";
-      this.cache.reason = err.code;
-      this.notify();
-    } else if (alias && ["target_disabled", "target_inaccessible"].includes(err.code)) {
-      // Full snapshots cover every alias. Exact queries invalidate only their own lane.
-      const lane = this.discover ? "" : alias;
-      this.targetEpoch.set(lane, (this.targetEpoch.get(lane) ?? 0) + 1);
-      this.cache.deny(alias, err.code);
-      this.notify();
-    } else return false;
-    return true;
-  }
-
-  private stop() {
-    this.epoch++;
-    clearTimeout(this.expiry);
-    for (const job of this.jobs.values()) job.stop();
-    this.jobs.clear();
-  }
-
-  finish(state: "CLOSED" | "UNAUTHORIZED", reason: string) {
-    this.stop();
+  finish(state: "CLOSED" | "UNAUTHORIZED", reason: string, error?: CorgiApiError) {
+    this.active?.abort();
     this.cache.state = state;
     this.cache.reason = reason;
     this.cache.clear();
+    this.cache.error = error;
     this.notify();
   }
 
   private notify() {
-    clearTimeout(this.expiry);
-    const ms = this.cache.expiresIn();
-    if (this.jobs.size && Number.isFinite(ms)) {
-      this.expiry = setTimeout(() => this.notify(), Math.ceil(ms));
-      this.expiry.unref?.();
-    }
     for (const waiter of this.waiters) waiter();
     if (this.id && this.cache.state !== "CLOSED" && this.cache.state !== "HANDSHAKING")
       for (const event of this.cache.changes(this.id)) this.host.emit(event);
@@ -491,27 +399,36 @@ class Binding {
     )
       throw new ProjectUnavailableError(p);
     if (alias) {
-      const a = this.status(alias);
-      if (a.state !== "AVAILABLE") throw new AgentUnavailableError(a);
+      // No Corgi send may fall through to the legacy A2A alias transport.
+      throw new AgentUnavailableError(this.status(alias));
     }
   }
 
-  private wait({ timeout }: Wait, alias?: string) {
-    return new Promise<void>((resolve, reject) => {
-      if (!Number.isFinite(timeout) || timeout <= 0) throw RangeError("timeout");
-      const timer = setTimeout(() => done("wait_timeout"), timeout);
-      const done = (err?: string) => {
+  private wait({ timeout, signal }: Wait, alias?: string) {
+    return new Promise<boolean>((resolve, reject) => {
+      if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) throw RangeError("timeout");
+      const timer = setTimeout(() => done(false), timeout);
+      const abort = () => done(new DOMException("Aborted", "AbortError"));
+      const done = (result: boolean | Error) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         this.current.waiters.delete(check);
-        if (err) reject(Error(err));
-        else resolve();
+        if (typeof result === "boolean") resolve(result);
+        else reject(result);
       };
       const check = () => {
-        const s = this.current.status(alias);
-        if (s.state === "AVAILABLE") done();
+        const b = this.current;
+        const s = b.status(alias);
+        if (b.cache.error) done(b.cache.error);
         else if (["CLOSED", "ARCHIVED", "UNAUTHORIZED"].includes(s.state))
-          done(s.reason ?? s.state);
+          done(new ProjectUnavailableError(s));
+        else if (s.registration && ["rejected", "revoked", "retired"].includes(s.registration))
+          done(new AgentUnavailableError(s));
+        else if (s.state === "AVAILABLE" && !b.declaration.manifest?.agents.some(a => a.required))
+          done(true);
       };
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
       this.waiters.add(check);
       check();
     });
@@ -521,6 +438,7 @@ class Binding {
     return {
       status: () => this.current.status(alias),
       isAvailable: () => this.current.status(alias).state === "AVAILABLE",
+      waitUntilAvailable: (opts: Wait) => this.current.wait(opts, alias),
       waitUntilReady: (opts: Wait) => this.current.wait(opts, alias),
     };
   }
@@ -528,14 +446,16 @@ class Binding {
   readonly handle = {
     ...this.observable(),
     agent: (alias: string) => this.current.agent(alias),
-    summary: async (opts?: Options) => {
+    summary: async (opts?: Call) => {
       const b = this.current;
       b.guard();
       return b.host.get<ProjectSummary>(b.path, opts, b);
     },
-    listAgents: async (cursor?: string, opts?: Options): Promise<AgentCatalogPage> => {
+    listAgents: async (cursor?: string, opts?: Call): Promise<AgentCatalogPage> => {
       const b = this.current;
       b.guard();
+      if (!b.cache.project?.permissions.actions.includes("discover"))
+        throw failure("permission_denied", "AuthorizationError");
       const raw = await b.host.get<{
         items: { alias: string; card_url: string }[];
         next_cursor?: string;
@@ -548,15 +468,8 @@ class Binding {
   };
 
   private agent(alias: string) {
-    if (
-      typeof alias !== "string" ||
-      !alias.trim() ||
-      /[\\/]/.test(alias) ||
-      alias === "." ||
-      alias.includes("..")
-    )
-      throw TypeError("Invalid alias");
-    this.track(alias);
+    if (typeof alias !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(alias))
+      throw TypeError("Invalid agent name");
     const get = (send = false) => {
       const b = this.current;
       b.guard(send ? alias : undefined);
@@ -564,9 +477,9 @@ class Binding {
     };
     return {
       ...this.observable(alias),
-      send: async (text: string, opts?: Options) =>
-        get(true).sendMessage({ message: { role: "ROLE_USER", parts: [{ text }] } }, opts),
-      sendMessage: async (req: SendMessageRequest, opts?: Options) =>
+      send: async (input: string | Record<string, unknown>, opts?: Call) =>
+        get(true).sendMessage({ message: { role: "ROLE_USER", parts: [typeof input === "string" ? { text: input } : { data: input }] } }, opts),
+      sendMessage: async (req: SendMessageRequest, opts?: Call) =>
         get(true).sendMessage(req, opts),
       sendAndWait: async (req: SendMessageRequest, opts?: Scoped<SendAndWaitOptions>) =>
         get(true).sendAndWait(req, opts),
@@ -576,17 +489,21 @@ class Binding {
         data: Record<string, unknown>,
         opts?: Scoped<ResumeInputOptions>,
       ) => get(true).resumeInput(task, context, data, opts),
-      async *streamMessage(req: SendMessageRequest, opts?: Options) {
+      async *streamMessage(req: SendMessageRequest, opts?: Call) {
         yield* get(true).streamMessage(req, opts);
       },
-      discoverCard: async (opts?: Options) => get().discoverCard(opts),
-      getTask: async (id: string, opts?: Options) => get().getTask(id, opts),
-      listTasks: async (query?: ListTasksQuery, opts?: Options) => get().listTasks(query, opts),
-      cancelTask: async (id: string, opts?: Options) => get().cancelTask(id, opts),
-      async *subscribeTask(id: string, opts?: Options) {
+      discoverCard: async (opts?: Call) => {
+        if (!this.current.cache.project?.permissions.actions.includes("discover"))
+          throw failure("permission_denied", "AuthorizationError");
+        return get().discoverCard(opts);
+      },
+      getTask: async (id: string, opts?: Call) => get().getTask(id, opts),
+      listTasks: async (query?: ListTasksQuery, opts?: Call) => get().listTasks(query, opts),
+      cancelTask: async (id: string, opts?: Call) => get().cancelTask(id, opts),
+      async *subscribeTask(id: string, opts?: Call) {
         yield* get().subscribeTask(id, opts);
       },
-      downloadArtifact: async (url: string, opts?: Options) => {
+      downloadArtifact: async (url: string, opts?: Call) => {
         const b = this.current;
         const target = new URL(url);
         const projects = target.searchParams.getAll("project");

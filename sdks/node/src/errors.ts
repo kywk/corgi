@@ -6,6 +6,10 @@ export interface CorgiApiErrorInit {
   retryable: boolean;
   rawBody?: string;
   rpcCode?: number;
+  category?: string;
+  reasons?: string[];
+  traceId?: string;
+  actionRequired?: string;
   cause?: unknown;
 }
 
@@ -14,6 +18,11 @@ export interface CorgiApiErrorInit {
  * and client-side security guard rejections.
  */
 export class CorgiApiError extends Error {
+  readonly category: string;
+  readonly reasons: string[];
+  readonly actionRequired?: string;
+  readonly traceId?: string;
+  readonly retryAfter?: number;
   readonly statusCode: number;
   readonly code: string;
   readonly retryAfterSeconds?: number;
@@ -24,6 +33,11 @@ export class CorgiApiError extends Error {
   constructor(init: CorgiApiErrorInit) {
     super(init.message, init.cause !== undefined ? { cause: init.cause } : undefined);
     this.name = "CorgiApiError";
+    this.category = init.category ?? category(init.statusCode, init.code);
+    this.reasons = init.reasons ?? [];
+    this.traceId = init.traceId;
+    this.actionRequired = init.actionRequired;
+    this.retryAfter = init.retryAfterSeconds;
     this.statusCode = init.statusCode;
     this.code = init.code;
     this.retryAfterSeconds = init.retryAfterSeconds;
@@ -32,6 +46,20 @@ export class CorgiApiError extends Error {
     this.rpcCode = init.rpcCode;
     Object.setPrototypeOf(this, new.target.prototype);
   }
+}
+
+function category(status: number, code: string) {
+  if (status === 401 || ["unauthenticated", "credential_suspended", "key_expired"].includes(code))
+    return "AuthenticationError";
+  if (status === 403 || status === 404 ||
+      ["permission_denied", "access_client_mismatch", "project_inaccessible"].includes(code))
+    return "AuthorizationError";
+  if (status === 409 || /version_conflict|version_mismatch|binding_conflict/.test(code))
+    return "VersionConflictError";
+  if (status === 429) return "RateLimitError";
+  if (status >= 502 || code === "network_error" || code === "transport_error") return "TransportError";
+  if (code === "approval_required") return "ApprovalRequiredError";
+  return "ExecutionError";
 }
 
 const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409]);
@@ -112,7 +140,9 @@ export function parseApiError(
   rawBody: string,
   retryAfterHeader?: string | null,
 ): CorgiApiError {
-  const retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader);
+  let retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader);
+  let details: Partial<CorgiApiErrorInit> = {};
+  let retryAllowed = true;
   let code = `http_${statusCode}`;
   let message = rawBody.trim() || `HTTP ${statusCode}`;
   let rpcCode: number | undefined;
@@ -124,6 +154,17 @@ export function parseApiError(
         // Layer 1: Corgi Gateway error or JSON-RPC error object: {"error": {"code": ..., "message": ...}}
         if (isRecord(parsed.error)) {
           const errObj = parsed.error;
+          if (typeof errObj.code === "string") {
+            if (typeof errObj.retryAfter === "number" && Number.isSafeInteger(errObj.retryAfter)
+                && errObj.retryAfter >= 0)
+              retryAfterSeconds = Math.max(retryAfterSeconds ?? 0, errObj.retryAfter);
+            retryAllowed = errObj.retryable !== false;
+            details = {
+              traceId: typeof errObj.traceId === "string" ? errObj.traceId : undefined,
+              actionRequired: typeof errObj.actionRequired === "string" ? errObj.actionRequired : undefined,
+              reasons: Array.isArray(errObj.reasons) ? errObj.reasons.filter(r => typeof r === "string") : [],
+            };
+          }
           if (typeof errObj.code === "string" && errObj.code.length > 0) {
             code = errObj.code;
           } else if (typeof errObj.code === "number") {
@@ -183,7 +224,8 @@ export function parseApiError(
     code,
     message,
     retryAfterSeconds,
-    retryable: isRetryableApiError(statusCode, code, rpcCode),
+    ...details,
+    retryable: retryAllowed && isRetryableApiError(statusCode, code, rpcCode),
     rawBody,
     rpcCode,
   });

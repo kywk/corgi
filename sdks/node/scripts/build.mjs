@@ -52,3 +52,21 @@ if (!checkOnly) {
       "module.exports = " + JSON.stringify(schema) + ";\n");
   }
 }
+
+// Include only consumer response schemas and their transitive dependencies.
+if (!checkOnly) {
+  const { components } = JSON.parse(readFileSync(resolve(rootDir,
+    "../../contracts/openapi-consumer-registration.json"), "utf8"));
+  const schemas = {};
+  function include(name) {
+    if (schemas[name]) return;
+    schemas[name] = components.schemas[name];
+    for (const [, dependency] of JSON.stringify(schemas[name]).matchAll(/#\/components\/schemas\/(\w+)/g))
+      include(dependency);
+  }
+  include("HandshakeResult");
+  include("Registration");
+  for (const format of ["esm", "cjs"])
+    writeFileSync(resolve(rootDir, "dist", format, "responses.cjs"),
+      "module.exports = " + JSON.stringify({ components: { schemas } }) + ";\n");
+}
