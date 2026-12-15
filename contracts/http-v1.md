@@ -85,6 +85,18 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 
 `enabled` 表示自身開關。`available` 另計入授權、專案狀態、有效發布與合格成員。依序判定 `project_suspended`、`action_denied`、`target_disabled`、`unpublished`、`no_eligible_member`。所有目標停用仍可有可用專案。開關提交後即阻擋新送件與建立新工作的續行，既有工作照常處理，讀取及取消仍核對歸屬與權限。
 
+### 配給、試跑與啟用
+
+管理操作使用具名管理者 Session，路徑以 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}` 起首。依[管理路由矩陣](../docs/requirements/consumer-registration/interfaces.md#管理路由矩陣)讀取申請、比對候選、隔離試跑、審核、管理版本與匯出。讀取申請不授予正文匯出權。每次異動提供 operationId 和契約要求的版本，遇到 409 重新讀取及確認，勿直接改版重送。自動建議、試跑通過和核准都不能代替啟用。
+
+`POST /v1/projects/{project}/messages:send` 和 `POST /v1/projects/{project}/messages:stream` 共用以下輸入。以握手取得的名稱及固定版本呼叫。前者回傳 Task，後者回傳 text/event-stream，每個 data 為 Task。
+
+```json
+{"name":"invoice-reader","bindingId":"bind_reader","bindingRevision":7,"messageId":"invoice-42","input":{"invoice":"42"}}
+```
+
+新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
+
 ### 探索與成果
 
 `GET /v1/projects/{project}/agents` 是 Workspace API Key 可用的分頁目錄。需配置公開基底，按 `discover` 和目標授權過濾有效發布。成功回 200，空頁的 `items` 為空陣列，不能據此判定停用。

@@ -37,6 +37,46 @@ class RegistrationTest(unittest.TestCase):
         for value in values:
             self.assertFalse(validator(name).is_valid(value), (name, str(value)[:120]))
 
+    def test_active_gateway_contract(self):
+        """Compare operations and every referenced schema, including nested resources."""
+        gateway = json.loads((ROOT / "openapi-v1.json").read_text())
+        names = {"Handshake": "HandshakeRequest", "HandshakeResult": "HandshakeResponse",
+                 "ProjectResult": "HandshakeProject"}
+        checked = set()
+
+        def project(value):
+            if isinstance(value, list):
+                return [project(v) for v in value]
+            if not isinstance(value, dict):
+                return value
+            if "$ref" not in value:
+                return {k: project(v) for k, v in value.items()}
+            _, _, section, name = value["$ref"].split("/")
+            schema = API["components"][section][name]
+            if section != "schemas":
+                return project(schema)
+            dest = names.get(name, "Registration" + name)
+            if name not in checked:
+                checked.add(name)
+                self.assertEqual(gateway["components"]["schemas"][dest], project(schema), dest)
+            return {"$ref": "#/components/schemas/" + dest}
+
+        for route, operations in API["paths"].items():
+            # CR40 owns the heartbeat and instance projections.
+            if route in {P + "availability", P + "availability/query", ADMIN + "access-clients/{accessClient}/instances"}:
+                continue
+            path = route.replace("{projectId}", "{project}")
+            for verb, source in operations.items():
+                op = project(source)
+                for param in op.get("parameters", []):
+                    if param["name"] == "projectId":
+                        param["name"] = "project"
+                for response in op["responses"].values():
+                    response.setdefault("headers", {})["Cache-Control"] = {"$ref": "#/components/headers/CacheControl"}
+                if route.startswith(ADMIN):
+                    op["x-corgi-action"] = source["x-permission"]
+                self.assertEqual(gateway["paths"][path][verb], op, path)
+
     def test_openapi_matrix(self):
         validate(API)
         rows = re.findall(r"^\| (GET|POST) (\S+) \| ([^|]+) \|", DOC.split("## 既有入口")[0], re.M)
