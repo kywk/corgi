@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
-TASK_PAGE = "#tasks/rudy-task?workspace_id=ws-notes&project_id=pr-notes"
+TASK_PAGE = f"#tasks/rudy-task?workspace_id=ws-notes&project_id={sys.argv[2]}"
 PRIVATE_QUESTION = "私人提問 fixture private prompt"
 FOLLOW_UP = "請核對接下來的操作。"
 
@@ -70,7 +70,7 @@ def main():
     tokens = json.load(sys.stdin)
     answer = tokens["answer"]
     history = f"{base}/v1/admin/workspaces/ws-notes/rudy/conversations"
-    project = "project_id=pr-notes"
+    project = f"project_id={sys.argv[2]}"
     turns = f"{base}/v1/admin/rudy/chat/turns"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True)

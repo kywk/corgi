@@ -6,7 +6,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 
-base, gateway, skill, harness = sys.argv[1:]
+base, gateway, skill, harness, project_id = sys.argv[1:]
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(
@@ -21,8 +21,8 @@ with sync_playwright() as playwright:
         page.get_by_role("button", name="使用企業帳號登入").click()
         drafts = (
             ("rudy", {}, {"gateway_draft_id": gateway}, gateway, "gateway"),
-            (f"projects/pr-notes/agent-resources?workspace_id=ws-notes&resource_id={skill}",
-             {"workspace_id": "ws-notes", "project_id": "pr-notes"}, {"resource_id": skill}, skill, "skill"),
+            (f"projects/{project_id}/agent-resources?workspace_id=ws-notes&resource_id={skill}",
+             {"workspace_id": "ws-notes", "project_id": project_id}, {"resource_id": skill}, skill, "skill"),
             (f"agent-resources?resource_id={harness}", {}, {"resource_id": harness}, harness, "harness"),
         )
         for route, scope, reference, resource, kind in drafts:

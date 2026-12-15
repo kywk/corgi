@@ -334,7 +334,7 @@ func TestPostgresRudySandboxTicketBrowser(t *testing.T) {
 	s.runner(sandboxA, s.a, lost)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_sandbox_ticket_browser.py"), s.base, s.resource, site.server.URL+"/tickets")
+	cmd := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_sandbox_ticket_browser.py"), s.base, s.resource, site.server.URL+"/tickets", sandboxProject)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Playwright failed (%v):\n%s", err, output)
 	}

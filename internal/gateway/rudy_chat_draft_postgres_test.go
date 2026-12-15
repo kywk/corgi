@@ -139,7 +139,7 @@ func TestPostgresRudyChatDraftBrowser(t *testing.T) {
 	harness := createChatResourceDraft(f.fixture, admin, Scope{}, "harness")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-B", "testdata/rudy_chat_draft_browser.py", f.base, gateway.ID, skill.Resource.ResourceID, harness.Resource.ResourceID)
+	cmd := exec.CommandContext(ctx, python, "-B", "testdata/rudy_chat_draft_browser.py", f.base, gateway.ID, skill.Resource.ResourceID, harness.Resource.ResourceID, fixturePrNotes)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Rudy draft context browser: %v\n%s", err, output)
 	}

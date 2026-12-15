@@ -579,7 +579,7 @@ func TestPostgresRudySandboxBrowser(t *testing.T) {
 	s.runner(sandboxA, s.a, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_sandbox_browser.py"), s.base, s.resource)
+	command := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_sandbox_browser.py"), s.base, s.resource, sandboxProject)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("Playwright failed (%v):\n%s", err, output)
 	} else {

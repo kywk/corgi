@@ -89,8 +89,8 @@ def run_case(page, comparison):
     expect(comparison).to_be_visible()
 
 
-def evidence(page, base, resource, draft):
-    page.goto(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}")
+def evidence(page, base, resource, draft, project_id):
+    page.goto(f"{base}/#projects/{project_id}/agent-resources?workspace_id=alpha&resource_id={resource}")
     page.get_by_role("link", name="隔離試跑").press("Enter")
     form = page.get_by_role("region", name=f"試跑草稿第 {draft} 版")
     form.get_by_role("combobox", name="Workspace", exact=True).select_option("alpha")
@@ -136,7 +136,7 @@ def evidence(page, base, resource, draft):
 
 
 def main():
-    base, resource, draft, endpoint, initial_key, rotated_key = sys.argv[1:]
+    base, resource, draft, endpoint, initial_key, rotated_key, project_id = sys.argv[1:]
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True, executable_path=os.environ.get("GATEWAY_TEST_BROWSER_EXECUTABLE")
@@ -152,14 +152,14 @@ def main():
         page.get_by_text("預檢並建立 Workspace").click()
         workspace(page)
         models(page, endpoint, initial_key, rotated_key)
-        evidence(page, base, resource, draft)
+        evidence(page, base, resource, draft, project_id)
 
         reviewer = browser.new_context(extra_http_headers={"X-Test-Release-Actor": "sandbox-peer"},
                                        viewport={"width": 1440, "height": 1050})
         peer = reviewer.new_page()
         peer.set_default_timeout(8000)
         peer.on("pageerror", lambda error: errors.append(error))
-        resource_path = f"/v1/admin/workspaces/alpha/projects/qa/agent-resources/{resource}"
+        resource_path = f"/v1/admin/workspaces/alpha/projects/{project_id}/agent-resources/{resource}"
         with peer.expect_response(lambda reply: reply.request.method == "GET" and reply.url.endswith(f"{resource_path}/draft")) as review:
             peer.goto(page.url)
         assert review.value.ok, review.value.status
@@ -170,7 +170,7 @@ def main():
         with peer.expect_response(lambda reply: reply.request.method == "GET" and reply.url.endswith(f"{resource_path}/versions/2")) as version:
             peer.get_by_role("button", name="確認發布 v2").press("Enter")
         assert version.value.ok, version.value.status
-        expect(peer).to_have_url(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}&revision=2")
+        expect(peer).to_have_url(f"{base}/#projects/{project_id}/agent-resources?workspace_id=alpha&resource_id={resource}&revision=2")
         expect(peer.get_by_text("預檢編號", exact=False)).to_be_visible()
         expect(peer.get_by_role("table", name="發布必要案例").get_by_text("通過", exact=True)).to_have_count(2)
         assert not errors, errors

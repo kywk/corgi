@@ -19,7 +19,7 @@ func TestPostgresOperationsBrowser(t *testing.T) {
 	rudyChatFixtureAdmin(f)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-B", "testdata/operations_browser.py", f.base+"/")
+	cmd := exec.CommandContext(ctx, python, "-B", "testdata/operations_browser.py", f.base+"/", fixturePrRecords)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("operations browser: %v\n%s", err, output)

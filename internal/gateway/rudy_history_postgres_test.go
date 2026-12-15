@@ -369,7 +369,7 @@ func TestPostgresRudyChatHistoryBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_history_browser.py"), f.base)
+	cmd := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_history_browser.py"), f.base, fixturePrNotes)
 	cmd.Stdin = bytes.NewReader(secrets)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Playwright: %v\n%s", err, output)

@@ -213,7 +213,7 @@ func TestPostgresRudyBrowser(t *testing.T) {
 	f.idp.workbenchIdentity("rudy-reader", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-I", "../../ui/scripts/rudy_model_diagnosis.py", f.base)
+	cmd := exec.CommandContext(ctx, python, "-I", "../../ui/scripts/rudy_model_diagnosis.py", f.base, fixturePrNotes)
 	cmd.Stdin = strings.NewReader(testAdmin)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

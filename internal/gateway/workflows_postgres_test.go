@@ -549,7 +549,7 @@ func TestPostgresEA7WorkflowBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "testdata/enterprise_ea7_browser.py", server.URL+"/corgi/", run.ID, outside.ID)
+	cmd := exec.CommandContext(ctx, python, "testdata/enterprise_ea7_browser.py", server.URL+"/corgi/", run.ID, outside.ID, fixtureQA)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("EA7 Playwright: %v\n%s", err, output)
 	} else {

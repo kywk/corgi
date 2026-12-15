@@ -7,7 +7,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
-NOTES_SCOPE = "workspace_id=ws-notes&project_id=pr-notes"
+NOTES_SCOPE = f"workspace_id=ws-notes&project_id={sys.argv[2]}"
 TASK_PAGE = "#tasks/rudy-task?" + NOTES_SCOPE
 MODEL_QUERY = "provider_id=atlas&model_id=summary-v1"
 
@@ -55,7 +55,7 @@ def verify_reader(page, base, screenshots):
         expect(dialog.get_by_role("link", name="開啟 Workspace 使用權設定")).to_have_count(0)
         dialog.get_by_text("引用資料", exact=True).press("Space")
         expect(dialog.get_by_role("heading", name="當次任務紀錄")).to_be_visible()
-        expect(dialog.get_by_text("pr-notes", exact=True).last).to_be_visible()
+        expect(dialog.get_by_text(sys.argv[2], exact=True).last).to_be_visible()
         expect(dialog.get_by_text("v3", exact=True)).to_be_visible()
         expect(dialog.get_by_role("link", name="rudy-task")).to_be_visible()
         for width in (1440, 1280, 390):

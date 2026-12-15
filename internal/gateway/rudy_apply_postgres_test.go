@@ -264,7 +264,7 @@ func TestPostgresRudyApplyBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, python, "-I", filepath.Join("testdata", "rudy_apply_browser.py"), s.base,
-		s.resource, strconv.FormatInt(d.DraftVersion, 10), upstream.URL, rudyTestKey, rudyRotated)
+		s.resource, strconv.FormatInt(d.DraftVersion, 10), upstream.URL, rudyTestKey, rudyRotated, sandboxProject)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("Playwright failed (%v):\n%s", err, output)
 	} else {

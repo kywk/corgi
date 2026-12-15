@@ -15,8 +15,8 @@ def screenshot(page, name):
 
 
 def main():
-    base, run_id, outside_id = sys.argv[1:]
-    scope = "?workspace_id=alpha&project_id=qa"
+    base, run_id, outside_id, project_id = sys.argv[1:]
+    scope = f"?workspace_id=alpha&project_id={project_id}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=os.environ.get("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True

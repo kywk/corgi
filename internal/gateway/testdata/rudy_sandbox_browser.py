@@ -58,7 +58,7 @@ def prepare(page, worker, model):
 
 
 def main():
-    base, resource = sys.argv[1:]
+    base, resource, project_id = sys.argv[1:]
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True, executable_path=os.environ.get("GATEWAY_TEST_BROWSER_EXECUTABLE")
@@ -69,7 +69,7 @@ def main():
         page.set_default_timeout(7000)
         errors = []
         page.on("pageerror", lambda error: errors.append(error))
-        page.goto(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}")
+        page.goto(f"{base}/#projects/{project_id}/agent-resources?workspace_id=alpha&resource_id={resource}")
         page.wait_for_load_state("networkidle")
         expect(page.get_by_text("尚未發布", exact=True).first).to_be_visible()
         page.get_by_role("link", name="隔離試跑").press("Enter")
