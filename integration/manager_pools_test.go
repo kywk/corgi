@@ -120,7 +120,7 @@ func TestManagerPools(t *testing.T) {
 	h.createAgent(t, agent, "external", ref.Provider, ref.Model, nil, nil)
 	h.assignAgent(t, p, agent)
 	revision := h.publish(t, p, agent)
-	p.consumer = h.serviceFor(t, p)
+	p.consumer = h.assignedService(t, p, agent)
 	p.requireAgentTarget(t, revision, agent)
 
 	fixture.AdminNode.Request["projects"] = []object{{"workspace_id": p.workspace, "project_id": p.id}}

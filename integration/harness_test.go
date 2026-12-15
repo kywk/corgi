@@ -128,6 +128,7 @@ func eventually(t *testing.T, label string, ready func() bool) {
 }
 
 type harness struct {
+	cfg    gateway.Config
 	admin  api
 	public *httptest.Server
 	proxy  *gatewayProxy
@@ -181,7 +182,7 @@ func openHarness(t *testing.T, cfg gateway.Config, adminDir string, hosts ...gat
 	t.Cleanup(server.Close)
 	admin := api{client: server.Client(), base: server.URL, actor: "fixture-author"}
 	admin.client.Timeout = 3 * time.Second
-	return harness{admin: admin, public: public, proxy: newGatewayProxy(t, server.URL)}
+	return harness{cfg: cfg, admin: admin, public: public, proxy: newGatewayProxy(t, server.URL)}
 }
 
 func fixtureResourceHost(p project, nodeID, route string) gateway.AgentResourcePolicyHostApproval {

@@ -70,7 +70,9 @@ func TestGA15CostAlerts(t *testing.T) {
 	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(1))
 	h.assignAgent(t, p, agent)
 	h.publish(t, p, agent)
-	issued := admin.issueKey(t, "fixture-key", p)
+	issued := h.applicant(t, "fixture-key", p)
+	p.consumer = h.serviceKey(issued.Token)
+	h.assignDefault(t, p, agent)
 	node := registerGatewayFixtureNode(t, h, p, nodeID)
 	keys := readJSON[struct{ Items []workspaceKey }](t, admin.want(t, 200, "GET", governanceKeys, nil)).Items
 	if len(keys) != 1 || keys[0].LineageID != issued.Key.LineageID || keys[0].ID != issued.Key.ID {

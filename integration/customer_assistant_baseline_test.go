@@ -184,7 +184,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 			}
 		}
 		revision := publishCustomerTargets(t, h, p, company.ID, "")
-		p.consumer = h.serviceFor(t, p)
+		p.consumer = h.assignedService(t, p, company.ID)
 		p.requireAgentTarget(t, revision, company.ID)
 		if p.id == policyholder.id {
 			policyholder = p

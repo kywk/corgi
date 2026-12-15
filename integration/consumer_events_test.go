@@ -95,11 +95,11 @@ func ga10API(t *testing.T, ctx context.Context, base, method, path string, body 
 }
 
 type workspaceKey struct {
-	ID, Name, Status string
-	LineageID        string `json:"lineageId"`
-	WorkspaceID      string `json:"workspaceId"`
-	Revision         int64
-	Grants           []struct {
+	ID, Name, Status, AccessClient string
+	LineageID                      string `json:"lineageId"`
+	WorkspaceID                    string `json:"workspaceId"`
+	Revision                       int64
+	Grants                         []struct {
 		ProjectID string `json:"projectId"`
 		Enabled   bool
 	}

@@ -67,7 +67,7 @@ func TestWorkbenchAvailability(t *testing.T) {
 	admin := setup.admin
 	keys := workspaceKeys(workspace)
 	admin.want(t, 404, "POST", keys, admin.keyBody(t, "invalid-workspace", a, foreign))
-	shared := admin.issueKey(t, "shared", a, b)
+	shared := h.applicant(t, "shared", a, b)
 	keyPath := keys + "/" + shared.Key.LineageID
 	for _, path := range []string{keys, keyPath} {
 		if bytes.Contains(admin.want(t, 200, "GET", path, nil).body, []byte(shared.Token)) {
@@ -76,6 +76,10 @@ func TestWorkbenchAvailability(t *testing.T) {
 	}
 	a.consumer = h.serviceKey(shared.Token)
 	b.consumer = a.consumer
+	for _, target := range []string{x, y, "group:" + group} {
+		h.assignDefault(t, a, target)
+	}
+	h.assignDefault(t, b, x)
 	for ref, id := range map[string]string{"alpha": a.id, b.id: b.id, c.id: "", foreign.id: ""} {
 		result := readJSON[struct {
 			Projects []struct {
@@ -211,7 +215,7 @@ func TestWorkbenchAvailability(t *testing.T) {
 	toggle(y, true)
 	check(a, group, "group", true, true, "")
 	run(a, group, "recovered")
-	independent := admin.issueKey(t, "independent", a, b)
+	independent := h.applicant(t, "independent", a, b)
 	admin.want(t, 200, "PATCH", keyPath, object{"revision": admin.revision(t, workspace), "grants": grants(b.id)})
 	deny(y, "lost-grant", 404)
 	run(b, x, "retained")
@@ -220,6 +224,8 @@ func TestWorkbenchAvailability(t *testing.T) {
 	b.consumer.want(t, 401, "POST", b.httpPath(x)+"/message:send", noteMessage("revoked-b"))
 	a.consumer = h.serviceKey(independent.Token)
 	b.consumer = a.consumer
+	h.assignDefault(t, a, y)
+	h.assignDefault(t, b, x)
 	run(a, y, "new-lineage")
 	admin.want(t, 200, "PUT", projectPath(workspace, a.id)+"/status", object{"status": "archived", "reason": "fixture complete"})
 	deny(y, "archived", 404)

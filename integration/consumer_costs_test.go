@@ -23,8 +23,12 @@ func TestGA14CostLineage(t *testing.T) {
 	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
 	h.assignAgent(t, p, agent)
 	h.publish(t, p, agent)
-	first := admin.issueKey(t, "fixture-key", p)
-	second := admin.issueKey(t, "other-lineage", p)
+	first := h.applicant(t, "fixture-key", p)
+	second := h.applicant(t, "other-lineage", p)
+	for _, key := range []consumerEventKey{first, second} {
+		p.consumer = h.serviceKey(key.Token)
+		h.assignDefault(t, p, agent)
+	}
 	rotated := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", governanceKeys+"/"+first.Key.LineageID+"/rotate", object{"revision": admin.revision(t, p.workspace)}))
 	expect(t, "rotated Key lineage", rotated.Key.LineageID, first.Key.LineageID)
 	node := registerGatewayFixtureNode(t, h, p, nodeID)

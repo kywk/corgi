@@ -216,10 +216,22 @@ func (q *reviewRequest) trialRequest(p reviewPlan, id string, mounts []agentreso
 		return agentchat.Request{}, errRegistrationSize
 	}
 	if member.ResourcePolicy != nil {
-		manifest, err := checkAgentResourcePolicyEvaluationRuntime(member.ResourcePolicy, member.Resources)
-		if err != nil {
-			return agentchat.Request{}, err
+		// This runner exposes only local fixture handlers. A Gateway-only
+		// tool restriction is therefore enforceable without a worker.
+		policy := member.ResourcePolicy
+		if policy.Resolution.ResultMode != agentresources.HostReference || len(policy.Resolution.RequiredSteps) > 0 || member.Resources == nil || resourceManifestHasPackages(member.Resources) {
+			return agentchat.Request{}, errResourcePolicyResolutionRuntime
 		}
+		for _, capability := range policy.Resolution.RequiredHostCapabilities {
+			if capability != agentresources.LayeredLoad && capability != agentresources.GatewayToolsOnly {
+				return agentchat.Request{}, errResourcePolicyResolutionRuntime
+			}
+		}
+		verified, err := policy.WorkerManifest(member.Resources)
+		if err != nil || !verified.VerifyText() {
+			return agentchat.Request{}, errResourcePolicyResolutionRuntime
+		}
+		manifest := &verified
 		if len(mounts) > 0 {
 			layer := agentresources.InstructionLayer{Layer: agentresources.StandardInstructions}
 			for _, e := range mounts {

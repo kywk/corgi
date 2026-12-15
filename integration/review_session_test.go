@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"net"
+	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,12 @@ import (
 // named sessions. A host identity or bootstrap token is not a review session.
 func reviewSession(t *testing.T, cfg gateway.Config, ws string) api {
 	t.Helper()
+	login, closeReview := reviewDirectory(t, cfg, ws)
+	t.Cleanup(closeReview)
+	return login("reviewer")
+}
+
+func reviewDirectory(t *testing.T, cfg gateway.Config, ws string) (func(string) api, func()) {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	ca := t.TempDir() + "/directory.pem"
@@ -54,17 +61,20 @@ func reviewSession(t *testing.T, cfg gateway.Config, ws string) api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { app.Close() })
+
 	web := httptest.NewTLSServer(app.Handler())
-	t.Cleanup(web.Close)
-	client := web.Client()
-	client.Jar, err = cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := api{base: web.URL, client: client}
-	a.want(t, 200, "POST", "/v1/admin/session/ldap", object{"username": "reviewer", "password": password})
-	return a
+
+	return func(name string) api {
+		client := &http.Client{Transport: web.Client().Transport, Timeout: 5 * time.Second}
+		jar, err := cookiejar.New(nil)
+		client.Jar = jar
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := api{base: web.URL, client: client}
+		a.want(t, 200, "POST", "/v1/admin/session/ldap", object{"username": name, "password": password})
+		return a
+	}, func() { web.Close(); app.Close() }
 }
 
 // Only the three requests made by the test login are supported.
@@ -74,7 +84,7 @@ func directoryExchange(conn net.Conn, cfg *gateway.LDAPConfig, password string) 
 	octet := func(s string) *ber.Packet {
 		return ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, s, "")
 	}
-	const dn = "uid=reviewer,dc=example"
+	var dn string
 	for step, tag := range []ber.Tag{0, 3, 0} {
 		req, err := ber.ReadPacket(conn)
 		if err != nil || len(req.Children) < 2 {
@@ -96,8 +106,16 @@ func directoryExchange(conn net.Conn, cfg *gateway.LDAPConfig, password string) 
 			return err
 		}
 		if step == 1 {
+			if len(op.Children) < 7 || len(op.Children[6].Children) != 2 {
+				return
+			}
+			user := op.Children[6].Children[1].Data.String()
+			if user != "reviewer" && user != "second" {
+				return
+			}
+			dn = "uid=" + user + ",dc=example"
 			attrs := ber.NewSequence("")
-			for k, v := range map[string]string{"entryUUID": "review-fixture", "memberOf": "reviewers"} {
+			for k, v := range map[string]string{"entryUUID": "review-fixture-" + user, "memberOf": "reviewers"} {
 				attribute := ber.NewSequence("")
 				attribute.AppendChild(octet(k))
 				values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")

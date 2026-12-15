@@ -131,10 +131,13 @@ func TestCustomerAssistantAT28(t *testing.T) {
 		h.assignAgent(t, p, id)
 	}
 	revision := publishCustomerTargets(t, h, p, support, report)
-	p.consumer = h.serviceFor(t, p)
+	service := h.applicant(t, "product", p)
+	p.consumer = h.serviceKey(service.Token)
+	h.assignDefault(t, p, support)
+	h.assignDefault(t, p, report)
 	p.requireAgentTarget(t, revision, support)
 	p.requireAgentTarget(t, revision, report)
-	h.admin.want(t, 200, "PUT", projectPath(workspace, p.id)+"/consumers/product", object{"issuer": customerIssuer, "client_id": "product", "enabled": true,
+	h.admin.want(t, 200, "PUT", projectPath(workspace, p.id)+"/consumers/product", object{"accessClient": service.Key.AccessClient, "issuer": customerIssuer, "client_id": "product", "enabled": true,
 		"actions": []string{"discover", "invoke", "read", "resume", "cancel"}, "targets": []string{p.alias(support), p.alias(report)}})
 	node := registerGatewayFixtureNode(t, h, p, nodeID)
 	for _, mode := range []string{"service", "delegated"} {

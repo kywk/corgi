@@ -33,7 +33,7 @@ func TestA2(t *testing.T) {
 	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
 	h.assignAgent(t, primary, agentID)
 	revision := h.publish(t, primary, agentID)
-	primary.consumer = h.serviceFor(t, primary)
+	primary.consumer = h.assignedService(t, primary, agentID)
 	primary.requireAgentTarget(t, revision, agentID)
 	primaryDomain := newDomain(t, primary.id, api{}, false)
 	otherDomain := newDomain(t, other.id, api{}, false)
@@ -108,6 +108,8 @@ func TestA2(t *testing.T) {
 		revision := h.publishTargets(t, primary, object{
 			groupID: object{"strategy": "ordered", "agent_ids": []string{unavailableAgent, agentID}},
 		}, unavailableAgent, agentID)
+		h.assignDefault(t, primary, unavailableAgent)
+		h.assignDefault(t, primary, "group:"+groupID)
 		primary.requireAgentTarget(t, revision, groupID)
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
