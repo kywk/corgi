@@ -56,7 +56,7 @@ func numbers(v any) (any, int, error) {
 	switch x := v.(type) {
 	case crObject:
 		for k, item := range x {
-			if k == "<<" {
+			if k == "<<" || strings.ContainsRune(k, 0) {
 				return nil, 0, errManifest
 			}
 			n, d, e := numbers(item)
@@ -74,6 +74,10 @@ func numbers(v any) (any, int, error) {
 			}
 			x[i] = n
 			delta += d
+		}
+	case string:
+		if strings.ContainsRune(x, 0) || keyLeakSourceCredential.MatchString(x) || unsafeRegistration.MatchString(x) {
+			return nil, 0, errManifest
 		}
 	case json.Number:
 		s, e := decimal(x)
@@ -106,10 +110,13 @@ func normalizeItem(item crObject) ([]resourceKey, error) {
 		for i, r := range refs {
 			name, _ := r.(string)
 			if ref, ok := r.(crObject); ok {
-				name = ref["name"].(string)
+				name, _ = ref["name"].(string)
 				if len(ref) == 1 {
 					refs[i] = name
 				}
+			}
+			if !strings.Contains(name, ".") {
+				return nil, invalid("Invalid reference")
 			}
 			key := resourceKey{kind, name}
 			if seen[key] {
@@ -265,8 +272,9 @@ func registrationInput(r *http.Request, kind string) (crObject, error) {
 	if e != nil || !ok {
 		return nil, invalid("Invalid request object")
 	}
-	if _, _, e = numbers(m); e != nil {
-		return nil, invalid("Invalid numeric value")
+	_, delta, e := numbers(m)
+	if e != nil {
+		return nil, invalid("Invalid or prohibited value")
 	}
 	if ver, ok := m["protocolVersion"]; ok && ver != "1.0" {
 		return nil, errRegistrationVersion
@@ -300,7 +308,49 @@ func registrationInput(r *http.Request, kind string) (crObject, error) {
 	if schemas[kind].Validate(m) != nil {
 		return nil, invalid("Invalid " + kind + " fields")
 	}
+	if kind == "Register" {
+		if err := checkDeclarationSize(m, delta); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
+}
+
+// Reconstruct the local document without the wire-only index keys. Measure
+// both submitted and normalized forms, including hydrated resource bodies.
+func checkDeclarationSize(m crObject, delta int) error {
+	project := m["project"]
+	if project == nil {
+		project = m["ref"]
+	}
+	doc := crObject{"manifestVersion": "1.0", "project": project}
+	if id, ok := m["accessClient"]; ok {
+		doc["accessClient"] = id
+	}
+	for _, v := range array(m, "agents") {
+		doc["agents"] = append(array(doc, "agents"), without(v.(crObject), "requirementHash"))
+	}
+	for _, v := range array(m, "resources") {
+		r := v.(crObject)
+		name := regString(r, "name")
+		ns := namespaceOf(name)
+		doc["namespace"] = ns
+		def := without(r, "kind", "contentHash")
+		def["name"] = name[len(ns)+1:]
+		field := "skills"
+		if r["kind"] == "harness" {
+			field = "harnesses"
+		}
+		doc[field] = append(array(doc, field), def)
+	}
+	s, err := encodeManifest(doc, "", false, false)
+	if err != nil {
+		return invalid("Invalid declaration")
+	}
+	if len(s)+delta > manifestBytes {
+		return errRegistrationSize
+	}
+	return nil
 }
 
 var unsafeRegistration = regexp.MustCompile(`(?im)(^\s*#!|<script\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*\S+|\bBearer\s+[A-Za-z0-9_.-]{10,}|https?://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|\[::1\])|^\s*(?:import (?:os|subprocess)\b|from subprocess |function\s+\w+\s*\(|package main\b))`)
@@ -334,10 +384,7 @@ func checkRegistration(m crObject) error {
 	}
 	agents, indices := []any{}, []any{}
 	graph := map[resourceKey][]resourceKey{}
-	full := crObject{"manifestVersion": "1.0", "project": project}
-	if id, ok := m["accessClient"]; ok {
-		full["accessClient"] = id
-	}
+	var namespace string
 	for _, raw := range array(m, "agents") {
 		a := raw.(crObject)
 		key := resourceKey{"agent", regString(a, "name")}
@@ -358,21 +405,18 @@ func checkRegistration(m crObject) error {
 		}
 		agents = append(agents, demand)
 	}
-	if len(agents) > 0 {
-		full["agents"] = agents
-	}
 	for _, raw := range array(m, "resources") {
 		r := raw.(crObject)
 		k := resourceKey{regString(r, "kind"), regString(r, "name")}
 		ns := namespaceOf(k.name)
-		if prev, ok := full["namespace"]; ok && prev != ns {
+		if namespace != "" && namespace != ns {
 			return invalid("Expected one local namespace")
 		}
 		switch strings.SplitN(ns, ".", 2)[0] {
 		case "corgi", "platform", "system":
 			return invalid("Reserved namespace")
 		}
-		full["namespace"] = ns
+		namespace = ns
 		if _, ok := graph[k]; ok {
 			return invalid("Duplicate resource")
 		}
@@ -392,13 +436,6 @@ func checkRegistration(m crObject) error {
 				return errRegistrationHash
 			}
 		}
-		def := without(r, "kind", "contentHash")
-		def["name"] = k.name[len(ns)+1:]
-		field := "skills"
-		if k.kind == "harness" {
-			field = "harnesses"
-		}
-		full[field] = append(array(full, field), def)
 		indices = append(indices, regIndex(r))
 	}
 	if cyclic(graph) {
@@ -407,15 +444,9 @@ func checkRegistration(m crObject) error {
 	if regDigest(crObject{"manifestVersion": "1.0", "project": project, "agents": agents, "resources": indices}) != m["manifestHash"] {
 		return errRegistrationHash
 	}
-	compact, e := crCanonical(full, "", false)
-	if e != nil || strings.Contains(compact, `\u0000`) {
-		return invalid("Invalid manifest")
-	}
-	if len(compact) > manifestBytes {
-		return errRegistrationSize
-	}
-	return nil
+	return checkDeclarationSize(m, 0)
 }
+
 func compileOffline(doc any) (*jsonschema.Schema, error) {
 	const loc = "https://manifest.invalid/document"
 	c := jsonschema.NewCompiler()

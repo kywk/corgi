@@ -34,10 +34,10 @@ func regAction(kind string) string {
 func regProblem(code string) crObject {
 	action := "admin"
 	switch code {
-	case "invalid_request", "hash_mismatch", "access_client_mismatch", "version_mismatch", "binding_conflict":
+	case "rejected", "changes_requested", "invalid_request", "hash_mismatch", "access_client_mismatch", "version_mismatch", "binding_conflict":
 		action = "consumer"
 	}
-	return crObject{"code": code, "message": strings.ReplaceAll(code, "_", " "), "actionRequired": action, "retryable": false, "traceId": rand.Text()}
+	return crObject{"reasons": []string{code}, "code": code, "message": strings.ReplaceAll(code, "_", " "), "actionRequired": action, "retryable": false, "traceId": rand.Text()}
 }
 func regObject(b []byte) (crObject, error) {
 	var m crObject
@@ -113,16 +113,32 @@ func (op *operation) planRegistration(m crObject, submit bool) (registrationPlan
 		plan.candidates = append(plan.candidates, regCandidate{"agent", regString(d, "name"), regString(d, "requirementHash"), d})
 	}
 	addedNS := false
+	var exists, write, ref bool
 	for i, raw := range array(m, "resources") {
+		var err error
 		r := raw.(crObject)
 		kind, name := regString(r, "kind"), regString(r, "name")
 		ns := namespaceOf(name)
-		exists, write, ref, err := op.namespaceRights(ns)
+		if i == 0 {
+			exists, write, ref, err = op.namespaceRights(ns)
+		}
 		if err != nil {
 			return plan, err
 		}
 		allowed := a.hasConsumerAction(regAction(kind)) && (!exists || write)
 		if !allowed {
+			// Reference-only clients may use an approved declaration but cannot
+			// create a candidate, upload a body, or probe unpublished hashes.
+			if ref && r["content"] == nil && a.hasConsumerAction("requestAgent") {
+				err = op.hydrateResource(r, false, true)
+				if err == nil {
+					continue
+				}
+				if err != sql.ErrNoRows {
+					return plan, err
+				}
+			}
+
 			denied(i, "permission_denied")
 			continue
 		}
@@ -131,7 +147,7 @@ func (op *operation) planRegistration(m crObject, submit bool) (registrationPlan
 			if err == sql.ErrNoRows {
 				plan.missing = append(plan.missing, regIndex(r))
 				if submit {
-					denied(i, "missing_resource")
+					denied(i, "dependency_unavailable")
 				}
 				continue
 			}
@@ -162,7 +178,11 @@ func (op *operation) registrationWindow() error {
 	err := op.row(`WITH t AS MATERIALIZED (SELECT clock_timestamp() AS ts)
  SELECT count(*),coalesce(ceil(extract(epoch FROM min(created_at)+interval '60 seconds'-min(ts))),1)::int
  FROM gateway_registrations,t WHERE `+regScope+` AND created_at>ts-interval '60 seconds' AND created_at<=ts`, op.regArgs()...).Scan(&count, &wait)
-	if err == nil && count >= 60 {
+	limit := op.gateway.registrationsPerMinute
+	if limit == 0 {
+		limit = 60
+	}
+	if err == nil && count >= limit {
 		return &keyRateLimitError{strconv.Itoa(max(wait, 1))}
 	}
 	return err
@@ -190,6 +210,9 @@ func (op *operation) saveRegistration(m crObject, plan registrationPlan) (reply,
 			}
 		}
 		return op.registrationResult(id, 200, plan.problems)
+	}
+	if len(plan.candidates) == 0 && len(plan.missing) > 0 {
+		return reply{}, invalid("Missing resource content")
 	}
 	if len(plan.candidates) == 0 {
 		return reply{}, errRegistrationDenied

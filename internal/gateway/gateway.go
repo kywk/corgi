@@ -33,6 +33,9 @@ type Identity struct {
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
+	// RegistrationsPerMinute limits new applications per Client and Project. Zero selects 60.
+	RegistrationsPerMinute int
+
 	Connectors    *Connectors
 	PublicBaseURL string
 	Artifacts     *ArtifactConfig
@@ -77,6 +80,8 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
+	registrationsPerMinute int
+
 	connectors       *Connectors
 	connectorHandler http.Handler
 	publicBase       string
@@ -138,6 +143,9 @@ func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gatew
 func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool, clock func() time.Time) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
+	}
+	if cfg.RegistrationsPerMinute < 0 {
+		return nil, fmt.Errorf("invalid registration rate limit")
 	}
 	var evaluationScopes []Scope
 	for _, scope := range admin.EvaluationScopes {
@@ -221,6 +229,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	g := &Gateway{
+		registrationsPerMinute: cfg.RegistrationsPerMinute,
+
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, adminIdentity: admin.Identity,
 		remoteConfig: cfg.RemoteConfig, oauth: oauth, bootstrap: bootstrap, ldap: ldap,
