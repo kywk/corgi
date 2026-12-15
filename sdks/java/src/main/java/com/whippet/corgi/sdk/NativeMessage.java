@@ -12,13 +12,14 @@ final class NativeMessage {
     record Pin(Binding binding, String context) {}
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}");
     private final ProjectClient project;
-    private final Binding binding;
+    private final Binding binding, active;
     private final Map<String, Object> body = new LinkedHashMap<>();
     private String taskId, contextId;
 
-    NativeMessage(ProjectClient project, Binding binding, SendMessageRequest request, Manifest manifest) {
+    NativeMessage(ProjectClient project, Binding binding, Binding active, SendMessageRequest request, Manifest manifest) {
         this.project = project;
         this.binding = binding;
+        this.active = active;
         var msg = request.getMessage();
         if (request.getConfiguration() != null || request.getMetadata() != null || msg.getMetadata() != null
                 || msg.getRole() != null && !Message.ROLE_USER.equals(msg.getRole()) || msg.getParts().size() != 1)
@@ -50,16 +51,35 @@ final class NativeMessage {
 
     SendMessageResponse send(Duration timeout) {
         var client = project.client;
-        try {
-            var response = client.transport.sendBytes("POST", uri("send"), client.headers,
-                    client.transport.writeJson(body), timeout == null ? client.timeout : timeout, false);
-            var result = new SendMessageResponse();
-            result.setTask(decode(client.transport.readJson(response.body(), JsonNode.class)));
-            return result;
-        } catch (CorgiApiException e) {
-            project.reject(binding, e);
-            throw e;
+        var target = uri("send");
+        var payload = client.transport.writeJson(body);
+        var policy = client.transport.retryPolicy();
+        byte[] data;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                data = client.transport.sendBytes("POST", target, client.headers, payload,
+                        timeout == null ? client.timeout : timeout, false).body();
+                break;
+            } catch (CorgiApiException e) {
+                project.reject(binding, e);
+                if (attempt >= policy.getMaxAttempts() || !e.isRetryable()
+                        || e.getStatusCode() == 0 && !transientNetworkError(e)) throw e;
+                project.awaitRetry(binding, active, taskId != null, policy.delayForAttempt(attempt, e.getRetryAfter()));
+            }
         }
+        var result = new SendMessageResponse();
+        result.setTask(decode(client.transport.readJson(data, JsonNode.class)));
+        return result;
+    }
+
+    private static boolean transientNetworkError(Throwable error) {
+        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof javax.net.ssl.SSLException || cause instanceof java.net.ProtocolException
+                    || cause instanceof java.net.http.HttpTimeoutException) return false;
+            if (cause instanceof java.net.SocketException || cause instanceof java.io.EOFException
+                    || cause instanceof java.net.UnknownHostException) return true;
+        }
+        return false;
     }
 
     EventStream stream(Duration timeout) {

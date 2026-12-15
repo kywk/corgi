@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -24,6 +26,8 @@ class NativeMessagesTest {
     private volatile String actions = "\"discover\",\"invoke\",\"resume\"";
     private volatile String response = TASK;
     private volatile int status = 200;
+    private volatile boolean recover;
+    private final List<Long> arrivals = new CopyOnWriteArrayList<>();
 
     NativeMessagesTest() throws IOException {
         server.createContext("/", this::serve);
@@ -33,8 +37,12 @@ class NativeMessagesTest {
     @AfterEach void stop() { server.stop(0); }
 
     private CorgiClient connect() throws InterruptedException {
+        return connect(RetryPolicy.defaults());
+    }
+
+    private CorgiClient connect(RetryPolicy policy) throws InterruptedException {
         var options = new Corgi.Options("http://127.0.0.1:" + server.getAddress().getPort() + "/api",
-                "example", List.of("demo")).allowInsecureHttp(true);
+                "example", List.of("demo")).allowInsecureHttp(true).retryPolicy(policy);
         var client = Corgi.connect(options);
         assertTrue(client.project().waitUntilReady(Duration.ofSeconds(3)));
         return client;
@@ -57,6 +65,19 @@ class NativeMessagesTest {
                 ex.sendResponseHeaders(400, -1);
                 return;
             }
+            int code = hello ? 200 : status;
+            if (!hello && recover) {
+                arrivals.add(System.nanoTime());
+                if (arrivals.size() == 1) return; // Lose the response after receiving the POST.
+                if (arrivals.size() == 2 || arrivals.size() == 3) {
+                    boolean limited = arrivals.size() == 2;
+                    code = limited ? 429 : 502;
+                    ex.getResponseHeaders().set("Retry-After", limited ? "0" : "1");
+                    response = """
+                            {"error":{"code":"%s","retryable":true,"retryAfter":%d}}"""
+                            .formatted(limited ? "rate_limited" : "transport_error", limited ? 1 : 0);
+                } else response = TASK;
+            }
             String result = hello ? """
                     {"protocolVersion":"1.0","supported":["agent_bindings"],"negotiated":["agent_bindings"],
                      "workspace":{"id":"W","name":"Demo"},"apiKey":{"name":"K"},
@@ -67,7 +88,7 @@ class NativeMessagesTest {
                     """.formatted(ID, actions, revision, revision, revision) : response;
             byte[] data = result.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", type);
-            ex.sendResponseHeaders(hello ? 200 : status, data.length);
+            ex.sendResponseHeaders(code, data.length);
             ex.getResponseBody().write(data);
         }
     }
@@ -139,8 +160,78 @@ class NativeMessagesTest {
         }
     }
 
-    @Test void noReplayAndRevocationInvalidatesBinding() throws Exception {
+    @Test void retriesSamePayloadAndHonorsBothDelaySources() throws Exception {
         try (var client = connect()) {
+            recover = true;
+            var req = SendMessageRequest.ofData(Map.of("input", List.of(1, 2)));
+            req.getMessage().setContextId("c1");
+            assertEquals("t1", client.agent("reader").sendMessage(req).getTask().getId());
+            assertEquals(Collections.nCopies(4, BASE + "send"), paths);
+            UUID.fromString(bodies.get(0).path("messageId").asText());
+            assertEquals("c1", bodies.get(0).path("contextId").asText());
+            assertEquals(Collections.nCopies(4, bodies.get(0)), bodies);
+            for (int i = 2; i <= 3; i++)
+                assertTrue(arrivals.get(i) - arrivals.get(i - 1) >= TimeUnit.SECONDS.toNanos(1));
+        }
+    }
+
+    @Test void boundsRetriesAndNeverReplaysStreamOrPermanentErrors() throws Exception {
+        try (var client = connect(RetryPolicy.builder().initialDelay(Duration.ZERO).build())) {
+            var agent = client.agent("reader");
+            status = 504;
+            response = "{}";
+            var req = SendMessageRequest.ofText("x");
+            req.getMessage().setMessageId("fixed");
+            assertThrows(CorgiApiException.class, () -> agent.sendMessage(req));
+            assertEquals(Collections.nCopies(4, BASE + "send"), paths);
+            assertEquals("fixed", bodies.get(3).path("messageId").asText());
+            assertThrows(CorgiApiException.class, () -> agent.sendAndWait(req));
+            assertEquals(BASE + "stream", paths.get(4));
+            response = """
+                    {"error":{"code":"transport_error","retryable":false}}""";
+            assertFalse(assertThrows(CorgiApiException.class, () -> agent.send("x")).isRetryable());
+            status = 409;
+            response = """
+                    {"error":{"code":"idempotency_conflict","retryable":true}}""";
+            assertThrows(CorgiApiException.class, () -> agent.send("x"));
+            status = 503;
+            response = """
+                    {"error":{"code":"resource_revoked","retryable":true}}""";
+            assertThrows(CorgiApiException.class, () -> agent.send("x"));
+            assertFalse(agent.isAvailable());
+            assertEquals(8, paths.size());
+        }
+    }
+
+    @Test void interruptCloseAndBindingChangeStopBackoff() throws Exception {
+        status = 503;
+        response = """
+                {"error":{"code":"transport_error","retryAfter":60}}""";
+        for (String reason : List.of("interrupted", "closed", "version_mismatch")) {
+            paths.clear();
+            try (var client = connect()) {
+                var agent = client.agent("reader");
+                var send = new FutureTask<>(() -> assertThrows(CorgiApiException.class, () -> agent.send("x")));
+                var thread = new Thread(send);
+                thread.start();
+                try {
+                    while (paths.isEmpty() || thread.getState() != Thread.State.TIMED_WAITING) Thread.sleep(5);
+                    switch (reason) {
+                        case "interrupted" -> thread.interrupt();
+                        case "closed" -> client.close();
+                        default -> refresh(client);
+                    }
+                    assertEquals(reason, send.get(2, TimeUnit.SECONDS).getCode());
+                    assertEquals(List.of(BASE + "send"), paths);
+                } finally {
+                    thread.interrupt();
+                }
+            }
+        }
+    }
+
+    @Test void disabledRetriesAndRevocationInvalidatesBinding() throws Exception {
+        try (var client = connect(RetryPolicy.noRetry())) {
             var agent = client.agent("reader");
             status = 503;
             response = """

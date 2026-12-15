@@ -117,7 +117,7 @@ try (var client = Corgi.connect(options)) {
 - `send`、`sendMessage` 以 Workspace Key 呼叫 `POST /v1/projects/{正式 ID}/messages:send`。SDK 擷取同一份握手的 name、bindingId、bindingRevision，有 Manifest 時附 manifestHash。input 限單一文字或物件，不接受 A2A 組態、多段內容或單次權杖覆寫。省略 messageId 會產生 UUID。
 - `streamMessage` 使用 `messages:stream`，每筆 SSE data 是一個 Task。用 `getId()`、`getContextId()`、`getState()` 和 `getOutput()` 取得原生欄位。status 保留服務端字串。`sendAndWait` 讀到串流結束並回傳最後一筆 Task，空串流拋出 missing_task。關閉串流會停止讀取，關閉 Client 也會釋放原生串流。
 - 收到要求補件的任務時，在同一 Client 的同一專案與需求呼叫 `agent.resumeInput(task.getId(), task.getContextId(), data)`，data 為 Map。串流補件可在 request.getMessage() 設定原 taskId 和 contextId。兩者都需 resume 權限，使用原配給 ID 和版本。提供 contextId 但省略 taskId 會建立新工作，Gateway 重新驗證相容性。
-- 每個專案在記憶體各保留最近 10,000 筆任務和明確指定的訊息識別碼。重連或紀錄淘汰後，未知任務拒絕續行。相同 messageId 重送須維持主體、輸入、Context 和配給版，由 Gateway 最終驗證。SDK 不會自動重播業務請求，也不會改用發布別名。遇 version_mismatch 或 resource_revoked 時停止使用該版，確認管理決策後再送新工作。
+- 每個專案在記憶體各保留最近 10,000 筆任務和明確指定的訊息識別碼。重連或紀錄淘汰後，未知任務拒絕續行。相同 messageId 重送須維持主體、輸入、Context 和配給版，由 Gateway 最終驗證。SDK 不會改用發布別名。遇 version_mismatch 或 resource_revoked 時停止使用該版，確認管理決策後再送新工作。
 - CR3 的等待沿用握手可送件判斷。即使 ready 為 false，available 仍可能允許排隊。完整的立即執行等待和心跳留待 CR4。
 
 [可執行範例](examples/NativeMessages.java) 使用 DISCOVER，需 discover 和 invoke。從儲存庫根目錄執行，先從外部注入 CORGI_ENDPOINT 與 CORGI_API_KEY，將 demo、reader 換成已授權專案和需求。每次執行都會送出新工作。範例假設應用程式以 input_required 表示待補件，設定 CORGI_EXAMPLE_ANSWER 才會在 send 模式補送 answer。
@@ -131,7 +131,9 @@ java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java s
 
 ### 重試、取消與錯誤
 
-- `timeout` 預設每次請求 5 秒。握手和申請各最多嘗試 3 次，`maxAttempts(1)` 關閉重試。暫時傳輸錯誤及可重試的 429、502–504 使用相同身分與內容，退避預設 5、10 秒，與 Retry-After 及錯誤內的 retryAfter 秒數取最大值。可用 `backoff(start, cap)` 調整。一般讀取另用 `retryPolicy`。
+- `timeout` 預設每次請求 5 秒。握手和申請各最多嘗試 3 次，`maxAttempts(1)` 關閉重試。暫時傳輸錯誤及可重試的 429、502–504 使用相同身分與內容，退避預設 5、10 秒，與 Retry-After 及錯誤內的 retryAfter 秒數取最大值。可用 `backoff(start, cap)` 調整。一般讀取和原生非串流送件另用 `retryPolicy`。
+- `messages:send`（含補件）遇暫時網路中斷或可重試的 429、502–504，預設初次後最多再試 3 次。退避依序為 200、400、800 毫秒，每次與標頭 `Retry-After`、正文 `error.retryAfter` 秒數取最長。用 `options.retryPolicy(RetryPolicy.noRetry())` 可一併關閉送件與讀取重試。
+- 每次重試沿用原憑證、專案及完整請求本文，包含自動產生或指定的 messageId、Context、輸入、配給 ID 和版本。執行緒中斷、關閉 Client、權限失效、衝突、撤銷或退避期間換版都會停止重試。串流（含 `sendAndWait`）與取消操作不自動重送，握手或心跳更新也不會觸發重送。
 - `CorgiApiException` 提供 `getCategory()`、`getCode()`、`getMessage()`、`getReasons()`、`getActionRequired()`、`getTraceId()`、`isRetryable()`、`getRetryAfter()`（Duration）。可用 `getProblem()` 讀取原始結構化問題。
 - 中斷 plan、register 或等待的執行緒會拋出 InterruptedException。取消等待不會關閉 Client。關閉 Client 會取消背景請求、重試與訂閱，已建立的申請仍由 Gateway 保存。
 - CR3 暫以握手更新狀態，`interval` 預設 30 秒、`ttl` 預設 90 秒，`project.refresh()` 可要求更新。新版 availability 心跳、完整等待與換版見 [CR4 計畫](../../docs/requirements/consumer-registration/plan.md)。

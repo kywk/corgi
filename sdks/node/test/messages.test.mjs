@@ -14,7 +14,7 @@ const sse = (...rows) => new Response(": ping\r\n" +
   rows.map(row => "data: " + JSON.stringify(row) + "\r\n\r\n").join(""),
   { headers: { "content-type": "text/event-stream; charset=utf-8" } });
 
-async function setup(t, reply, { sdk = Corgi, configure = () => {}, manifest } = {}) {
+async function setup(t, reply, { sdk = Corgi, configure = () => {}, manifest, retryPolicy } = {}) {
   const h = structuredClone(wire.helloA.response);
   h.apiKey.expiresAt = null;
   const p = h.projects[0];
@@ -25,10 +25,10 @@ async function setup(t, reply, { sdk = Corgi, configure = () => {}, manifest } =
     observedAt: at, onlineValidUntil: until, statusValidUntil: until, reason: "capacity_busy" }];
   configure(p);
   const calls = [];
-  const client = sdk.connect({ endpoint, apiKey: "K", ref: p.slug, manifest, fetch: async (url, init) => {
+  const client = sdk.connect({ endpoint, apiKey: "K", ref: p.slug, manifest, retryPolicy, fetch: async (url, init) => {
     if (url === endpoint + "/v1/handshake") return Response.json(h);
     const body = JSON.parse(init.body);
-    calls.push({ url, ...init, body });
+    calls.push({ url, ...init, raw: init.body, body });
     return reply(body, calls.length);
   } });
   t.after(() => client.close());
@@ -117,18 +117,91 @@ test("no invoke, no resume or pending approval blocks the corresponding operatio
   assert.equal(calls.length, 1);
 });
 
-test("version failure and revocation invalidate the pin, transient errors never replay", async t => {
-  for (const [status, code] of [[409, "version_mismatch"], [403, "resource_revoked"], [503, "transport_error"]]) {
-    const { agent, calls } = await setup(t, () => Response.json({ error: {
-      code, traceId: "trace-demo", message: "failed", retryable: status === 503,
-    } }, { status }));
+const fast = { initialBackoffMs: 1, jitter: false };
+const problem = (status, code, retryable = true, retryAfter = 0, header = 0) =>
+  Response.json({ error: { code, traceId: "trace-demo", message: "failed", retryable, retryAfter } },
+    { status, headers: { "Retry-After": String(header) } });
+
+test("native send retries the exact request, including generated ID and continuation", async t => {
+  const input = { nested: { n: 1 } };
+  const { agent, calls } = await setup(t, (_, n) => {
+    if (n === 1) {
+      input.nested.n++;
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    }
+    if (n === 2) return new Response("", { status: 502 });
+    if (n === 3) return new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError("terminated")); },
+    }));
+    if (n === 5) return problem(504, "transport_error");
+    return Response.json(n === 4 ? task : done);
+  }, { retryPolicy: fast });
+  assert.deepEqual(await agent.sendMessage({ input, contextId: task.contextId }), { task });
+  assert.deepEqual(await agent.resumeInput(task.taskId, task.contextId, "more", { messageId: "second" }),
+    { task: done });
+  assert.equal(calls.length, 6);
+  assert.equal(calls[0].body.input.nested.n, 1);
+  assert.match(calls[0].body.messageId, /^[0-9a-f-]{36}$/);
+  assert.equal(calls[4].body.messageId, "second");
+  for (const [i, call] of calls.entries()) {
+    assert.equal(call.raw, calls[i < 4 ? 0 : 4].raw);
+    assert.equal(call.headers.Authorization, "Bearer K");
+    assert.equal(call.url, calls[0].url);
+  }
+});
+
+test("default and maximum three retries after first send, zero disables", async t => {
+  for (const [maxRetries, count] of [[undefined, 4], [9, 4], [0, 1]]) {
+    const { agent, calls } = await setup(t, () => problem(503, "transport_error"),
+      { retryPolicy: { ...fast, maxRetries } });
+    await assert.rejects(agent.send("new"), { code: "transport_error", traceId: "trace-demo" });
+    assert.equal(calls.length, count);
+  }
+});
+
+test("native 429 honors the longer server delay and abort interrupts backoff", async t => {
+  for (const [body, header] of [[1, 0], [0, 1]]) {
+    const { agent, calls } = await setup(t, (_, n) =>
+      n === 1 ? problem(429, "rate_limited", true, body, header) : Response.json(task),
+      { retryPolicy: fast });
+    const start = performance.now();
+    await agent.send("new");
+    assert.ok(performance.now() - start >= 950);
+    assert.equal(calls.length, 2);
+  }
+  const ctrl = new AbortController();
+  const { agent, calls } = await setup(t, () => problem(429, "rate_limited", true, 5));
+  const pending = agent.send("new", { signal: ctrl.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  ctrl.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(calls.length, 1);
+});
+
+test("no replay on rejection, conflict, revocation, explicit veto or streaming", async t => {
+  for (const [status, code] of [[409, "version_mismatch"], [403, "resource_revoked"],
+    [409, "idempotency_conflict"], [503, "binding_revoked"], [503, "transport_error"]]) {
+    const { agent, calls } = await setup(t, () => problem(status, code, code !== "transport_error"),
+      { retryPolicy: fast });
     await assert.rejects(agent.send("new"), { code, traceId: "trace-demo" });
-    if (status !== 503) {
+    if (code !== "transport_error" && code !== "idempotency_conflict") {
       assert.equal(agent.status().reason, code);
       await assert.rejects(agent.streamMessage({ input: "new" }).next(), AgentUnavailableError);
     }
     assert.equal(calls.length, 1);
   }
+  const { agent, calls } = await setup(t, () => problem(503, "transport_error"));
+  await assert.rejects(agent.sendAndWait({ input: "new" }), { code: "transport_error" });
+  assert.equal(calls.length, 1);
+});
+
+test("concurrent revocation blocks a pending retry", async t => {
+  const { agent, calls } = await setup(t, (_, n) => n === 1 ?
+    problem(503, "transport_error") : problem(403, "resource_revoked"), { retryPolicy: fast });
+  const pending = agent.send("first");
+  await assert.rejects(agent.send("other"), { code: "resource_revoked" });
+  await assert.rejects(pending, AgentUnavailableError);
+  assert.equal(calls.length, 2);
 });
 
 test("reject A2A envelopes, switched stream IDs and pre-cancelled calls without replay", async t => {

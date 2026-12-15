@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AdminScope } from './api';
 
 const adminPages = [
-  'overview', 'rudy', 'projects', 'tasks', 'workflows', 'costs',
+  'overview', 'rudy', 'projects', 'registrations', 'tasks', 'workflows', 'costs',
   'company-agents', 'agent-resources', 'release-inbox',
   'providers', 'nodes', 'api-keys', 'key-requests', 'key-reviews',
   'access', 'governance-settings', 'audit', 'event-subscriptions', 'key-leak-report', 'scope',
@@ -92,6 +92,7 @@ export function parseRoute(hash: string): AdminRoute {
     query.has(key) && (query.getAll(key).length !== 1 || !validId.test(query.get(key) ?? ''))) ||
     (page === 'projects' && id && query.has('project_id') && query.get('project_id') !== id);
   const invalidDetail =
+    (page === 'registrations' && (!project || Boolean(detail) || (id && !/^reg_[A-Za-z0-9_-]{1,124}$/.test(id)))) ||
     (page === 'projects' && (detail && (!id || !projectDetails.has(detail)))) ||
     (page === 'company-agents' && Boolean(detail && (detail !== 'evaluation' || !id))) ||
     (page === 'tasks' && Boolean(detail && (detail !== 'agent-configuration' || !id))) ||

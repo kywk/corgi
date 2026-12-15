@@ -24,6 +24,7 @@ import { KeyRequestsPage } from '../keys/key-requests';
 import { KeyReviewsPage } from '../keys/key-reviews';
 import { NodesPage, ProjectNodeAvailability } from '../nodes';
 import { ProjectPage, ProjectsPage } from '../projects/projects';
+import { RegistrationCenter } from '../registrations/center';
 import { ProvidersPage } from '../providers/providers';
 import { loginReturn, projectHref, useRoute } from '../routes';
 import type { AdminPage, AdminRoute } from '../routes';
@@ -216,6 +217,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
 
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
+    case 'registrations':
+      return projectScope && <RegistrationCenter request={request} scope={projectScope} session={session}
+        id={route.id} onAccessLost={onAccessLost} />;
     case 'api-keys': return <WorkspaceKeys key={JSON.stringify(scope)} client={client} scope={scope} session={session} />;
     case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
     case 'key-reviews': return <KeyReviewsPage request={request} session={session} scope={scope} onAccessLost={onAccessLost} />;

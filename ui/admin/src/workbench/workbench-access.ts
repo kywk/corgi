@@ -64,6 +64,9 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
       return canManageEventSubscriptions(session) && (!current || !scope.workspace_id);
     case 'key-leak-report':
       return hasScopedAction(session, scope, 'key.leak.report') && (!current || !scope.workspace_id);
+    case 'registrations':
+      return Boolean(scope.workspace_id && scope.project_id && session.actor.kind === 'human' &&
+        session.actor.id && workbenchAction(session, 'registration.read', scope));
     case 'api-keys': return canReadKeys(session, scope);
     case 'key-requests': return Boolean(scope.workspace_id && canOpenKeyRequests(session, scope));
     case 'key-reviews':

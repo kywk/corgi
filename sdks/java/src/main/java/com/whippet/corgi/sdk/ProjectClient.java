@@ -133,14 +133,10 @@ public final class ProjectClient {
     NativeMessage prepare(String name, SendMessageRequest request) {
         synchronized (client) {
             var p = root();
-            var project = p.status();
-            if (!project.available()) throw new ProjectUnavailableException(project);
             var msg = request.getMessage();
             boolean resume = msg.getTaskId() != null;
-            var status = p.current(name, resume ? "resume" : "invoke");
-            if (!status.available()) throw new AgentUnavailableException(status);
-            var agent = p.plan.project().agents().stream().filter(a -> name.equals(a.name())).findFirst().orElseThrow();
-            var binding = new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision());
+            var active = p.activeBinding(name, resume);
+            var binding = active;
             if (resume) {
                 var pin = p.tasks.get(msg.getTaskId());
                 if (pin == null || !pin.binding().name().equals(name) || !pin.context().equals(msg.getContextId()))
@@ -149,13 +145,45 @@ public final class ProjectClient {
                 if (p.rejected.containsKey(binding))
                     throw new CorgiApiException(0, p.rejected.get(binding), "Binding unavailable", null, false, null);
             }
-            var call = new NativeMessage(p, binding, request, p.spec.manifest());
+            var call = new NativeMessage(p, binding, active, request, p.spec.manifest());
             if (msg.getMessageId() != null) {
                 var previous = p.messages.putIfAbsent(msg.getMessageId(), binding);
                 if (previous != null && !previous.equals(binding))
                     throw new CorgiApiException(0, "version_mismatch", "Message binding changed", null, false, null);
             }
             return call;
+        }
+    }
+
+    private NativeMessage.Binding activeBinding(String name, boolean resume) {
+        var project = status();
+        if (!project.available()) throw new ProjectUnavailableException(project);
+        var status = current(name, resume ? "resume" : "invoke");
+        if (!status.available()) throw new AgentUnavailableException(status);
+        var agent = plan.project().agents().stream().filter(a -> name.equals(a.name())).findFirst().orElseThrow();
+        return new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision());
+    }
+
+    // A continuation can already be pinned to an older task version when the call starts.
+    void awaitRetry(NativeMessage.Binding binding, NativeMessage.Binding active, boolean resume, Duration delay) {
+        long start = System.nanoTime();
+        synchronized (client) {
+            while (true) {
+                if (Thread.currentThread().isInterrupted())
+                    throw new CorgiApiException(0, "interrupted", "Retry interrupted", null, false, null);
+                if (!active.equals(activeBinding(binding.name(), resume)))
+                    throw new CorgiApiException(0, "version_mismatch", "Binding changed during retry", null, false, null);
+                if (rejected.containsKey(binding))
+                    throw new CorgiApiException(0, rejected.get(binding), "Binding unavailable", null, false, null);
+                var remaining = delay.minusNanos(System.nanoTime() - start);
+                if (remaining.isNegative() || remaining.isZero()) return;
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(client, TimeUnit.NANOSECONDS.convert(remaining));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new CorgiApiException(0, "interrupted", "Retry interrupted", null, false, null, e);
+                }
+            }
         }
     }
 
