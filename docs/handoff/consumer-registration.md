@@ -1,8 +1,16 @@
 # 消費端註冊、配給與心跳交接
 
-**CR0 已放行，下一批 CR1。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
+**CR1 已放行，下一批 CR2。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
 
 設計基準 1adc20c，功能分支 feature/consumer-registration。CR00 由 c01ecfa、e38b1a7、2b6ab38 定版，CR01 為 23fbc7d，CR02 為 8a67d67。由最新包含這些提交的整合版本接手。先檢查 git status -sb、git log -1 --oneline 和 git ls-files --others --exclude-standard。保留現有工作樹變更。
+
+## CR1 放行紀錄
+
+整合基準 2581219。CR10 為 be22456、cbdf9be，CR11 為 c149414、193f710，管理路由 aa370c0，正文保留 555ec3d。Go、Java、Node 已交付離線 Manifest 與管理端，連線仍待 CR2 改版。
+
+- 通過 Flyway V1–V18 空庫 migrate、validate、範本複製，8 項儲存測試及 26 項 Gateway 驗證。使用隔離 GATEWAY_TEST_DATABASE_URL 執行 `go test -count=1 ./internal/gateway ./internal/testdb ./integration ./examples/embedded -run 'Test(CR11|AccessClient|Registration|PA12|PA21|PostgresPW06bModelRoutes|AgentTasksSchema|OpenChecksFlywayVersion|WorkspaceKeySamples)'` 通過。CR10 單獨核發的 500 已由 CR11 寫入修正，模型路由及專案游標均通過。
+- 通過 `go test ./contracts`、在 sdks/go 執行 `go test -count=1 -race ./...`、`mvn -f sdks/java/pom.xml test`、在 sdks/node 執行 `npm ci` 和 `npm test`（51 項）。握手身分欄位一律是 projects[].accessClient。舊樣本缺欄位的失敗已修正。AC10、AC11、AC15 只驗本批部分，未放行完整案例。
+- 未解失敗無。略過未改動的 UI、CLI、節點派工全量測試。待環境驗證為三語實際註冊、固定配給版本、撤銷與跨程序更新。CR20 先實作 Gateway 重算及去重，再接 CR21 路由，按 AC01、03、07 驗證。
 
 ## CR0 放行紀錄
 

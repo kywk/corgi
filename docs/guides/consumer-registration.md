@@ -1,6 +1,6 @@
 # 消費端設定與使用指南（目標版本）
 
-此頁供開發預覽，正式 SDK 尚未交付。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
+三語 SDK 已支援離線驗證與身分管理，連線、註冊及 CLI 範例仍供開發預覽。現在可用的方式見[消費端串接指南](consumer-integration.md)。下列方法與 CLI 由 CR0 凍結，CR6 以實際三語範例替換並驗收。
 
 ## 先選一條接入路徑
 
@@ -11,6 +11,10 @@
 | 僅有 Project 和探索權限 | 連線選項指定 projects，讀取可見配給 | 可見的 Agent 及實際能力 |
 
 請管理者提供 Gateway 位址、Access Client、Project 與最小權限 Key。將 CORGI_ENDPOINT 與 CORGI_API_KEY 從部署設定和祕密管理服務注入後端，勿寫入前端、Manifest、命令列或紀錄。正式匯出檔不可自行改成其他環境的配給。
+
+## 離線檢查
+
+先以 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) 的 validate 方法載入同一份設定。離線驗證不需 API Key。首次宣告樣本的 manifestHash 應為 `sha256:f7ea2b636c3507efc6e252bb0596673c3d885fe7f0a2d69905a03716dbcc7fae`。此摘要供比對，無法代替管理核准。
 
 ## 自行定義資源
 
