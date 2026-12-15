@@ -65,24 +65,6 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" sh ui/scripts/availability_liv
 
 入口建置設計系統和管理台，執行 `TestPostgresAvailabilityBrowser`。僅 LDAP 目錄採測試身分，瀏覽器透過同源 Gateway 建立工作階段，所有 API 都送到實際 handler。四個子測試都必須顯示 PASS。日誌只記錄版本、視窗寬度、欄位高度及案例結果，失敗時以 Python 行號定位，避免輸出憑證。
 
-本次驗證使用 PA34 遮罩清單修正 `5629017`。已整合該修正時直接使用上方入口。若只在本分支重現，改用以下命令，以 Go overlay 載入該提交的兩個後端檔案，設定只套用於此次執行。
-
-```sh
-mkdir -p ui/.venv/pa34
-for file in key_management.go scopes.go; do
-  git show "5629017:internal/gateway/$file" > "ui/.venv/pa34/$file" || exit 1
-done
-python3 - <<'PY_OVERLAY'
-import json
-from pathlib import Path
-directory = Path('ui/.venv/pa34').resolve()
-files = {str(Path('internal/gateway', name).resolve()): str(directory / name)
-         for name in ('key_management.go', 'scopes.go')}
-(directory / 'overlay.json').write_text(json.dumps({'Replace': files}))
-PY_OVERLAY
-PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" GOFLAGS="-overlay=$PWD/ui/.venv/pa34/overlay.json" sh ui/scripts/availability_live.sh
-```
-
 | 引擎 | 視窗寬度 | 核發表單四欄 | 篩選列四欄 | 結果 |
 | --- | --- | --- | --- | --- |
 | Chromium 159.0.8154.6 | 1440、390 px | 各 44 px | 各 44 px | 兩組通過 |

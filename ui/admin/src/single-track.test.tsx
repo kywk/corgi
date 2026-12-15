@@ -273,12 +273,12 @@ test('single-track UI components render without legacy role selectors or /workbe
         onAccessLost={() => {}}
       />,
     );
-    assert.match(projectHtml, /#api-keys\?workspace_id=ws-notes&amp;project_id=pr-notes/);
-    assert.match(projectHtml, /#projects\/pr-notes\/rehearsal\?workspace_id=ws-notes/);
+    assert.ok(projectHtml.includes(`href="#api-keys?workspace_id=${project.workspace_id}&amp;project_id=${project.id}"`));
+    assert.ok(projectHtml.includes(`href="#projects/${project.id}/rehearsal?workspace_id=${project.workspace_id}"`));
     assert.doesNotMatch(projectHtml, /#workbench/);
 
     const nodesHtml = renderToStaticMarkup(
-      <ProjectNodeAvailability embedded request={stubClient.request} scope={{ workspace_id: 'ws-notes', project_id: 'pr-notes' }} />,
+      <ProjectNodeAvailability embedded request={stubClient.request} scope={{ workspace_id: project.workspace_id, project_id: project.id }} />,
     );
     assert.match(nodesHtml, /節點席位/);
   } finally {

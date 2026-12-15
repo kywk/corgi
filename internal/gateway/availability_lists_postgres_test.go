@@ -47,6 +47,7 @@ func TestPA34ReadOnlyLists(t *testing.T) {
 		}
 	}
 	t.Run("projects", func(t *testing.T) {
+		checkFields(read("business", projects+"?view=menu", "projects")[0], "workspace_id", "id", "name", "slug")
 		rows := read("business", projects, "projects")
 		if len(rows) != 2 {
 			t.Fatal("expected both projects")

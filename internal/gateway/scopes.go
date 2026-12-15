@@ -41,6 +41,7 @@ type workspaceMenu struct {
 }
 
 type projectMenu struct {
+	Status      string  `json:"status,omitempty"`
 	Slug        *string `json:"slug"`
 	ID          string  `json:"id"`
 	WorkspaceID string  `json:"workspace_id"`
@@ -286,7 +287,7 @@ func (op *operation) pathProject(action string) (Project, error) {
 
 func listProjects(op *operation) (reply, error) {
 	workspaceID := op.request.PathValue("workspace_id")
-	if err := op.authorizeScope(workbenchSettingsRead, workspaceID, ""); err != nil {
+	if err := op.authorizeScope(projectListAction, workspaceID, ""); err != nil {
 		return reply{}, err
 	}
 	args := []any{workspaceID}
@@ -294,23 +295,19 @@ func listProjects(op *operation) (reply, error) {
 	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + filter + ` ORDER BY id`
 	menu := op.menuView()
 	if menu || len(op.assignmentsFor([]string{workbenchProjectWrite}, Scope{WorkspaceID: workspaceID})) == 0 {
-		type projectSummary struct {
-			projectMenu
-			Status string `json:"status,omitempty"`
-		}
 		rows, err := op.rows(`SELECT id,workspace_id,name,slug,status`+from, args...)
 		if err != nil {
 			return reply{}, err
 		}
-		items, err := collect(rows, func(row scanner) (projectSummary, error) {
-			var p projectSummary
+		items, err := collect(rows, func(row scanner) (projectMenu, error) {
+			var p projectMenu
 			err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Slug, &p.Status)
 			if menu {
 				p.Status = ""
 			}
 			return p, err
 		})
-		return respond(http.StatusOK, map[string][]projectSummary{"projects": items}), err
+		return respond(http.StatusOK, map[string][]projectMenu{"projects": items}), err
 	}
 	rows, err := op.rows(`SELECT `+projectFields+from, args...)
 	if err != nil {
