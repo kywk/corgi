@@ -26,17 +26,19 @@ def parse_utc(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-base, project_id, key_id, days = sys.argv[1:]
-keys_path = f"/v1/admin/workspaces/reports/projects/{project_id}/keys"
+base, workspace, project, key_id, lineage, days = sys.argv[1:]
+keys_path = f"/v1/admin/workspaces/{workspace}/api-keys"
 step = "open Keys at 390px"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"{base}/#projects/{project_id}/keys?workspace_id=reports")
+            page.goto(f"{base}/#api-keys?workspace_id={workspace}")
             page.wait_for_load_state("networkidle")
             old_row = page.get_by_role("row").filter(has=page.locator("th > code").filter(has_text=key_id))
+            original = page.request.get(f"{base}{keys_path}/{lineage}").json()
+            assert original["id"] == key_id and original["grants"][0]["projectId"] == project
             trigger = old_row.get_by_role("button", name="輪替 fixture-key")
             dialog = page.get_by_role("dialog", name="輪替 Key", exact=True)
             overlap = dialog.get_by_role("spinbutton", name="重疊期（天）", exact=True)
@@ -65,7 +67,7 @@ try:
             set_days(page, 91)
             expect(overlap).to_have_value("91")
             with page.expect_response(lambda res: res.request.method == "POST" and
-                                      res.url.endswith(f"{keys_path}/{key_id}/rotate")) as response:
+                                      res.url.endswith(f"{keys_path}/{lineage}/rotate")) as response:
                 page.keyboard.press("Enter")
             assert response.value.status == 400
             expect(dialog).to_be_visible()
@@ -82,28 +84,32 @@ try:
             page.keyboard.press("Tab")
             expect(confirm).to_be_focused()
             with page.expect_response(lambda res: res.request.method == "POST" and
-                                      res.url.endswith(f"{keys_path}/{key_id}/rotate")) as response:
+                                      res.url.endswith(f"{keys_path}/{lineage}/rotate")) as response:
                 page.keyboard.press("Enter")
             assert response.value.status == 201
-            assert response.value.request.post_data_json == {"overlap_days": int(days)}
+            assert response.value.request.post_data_json == {"overlapDays": int(days), "revision": original["revision"]}
 
-            step = "read the scheduled time and dismiss the one-time value"
+            step = "verify the successor and dismiss the one-time value"
             issued = page.get_by_role("heading", name="已核發 API Key", exact=True)
             expect(issued).to_be_focused()
-            assert page.locator(".admin-token-value").evaluate("node => node.textContent.length > 0")
-            keys = page.request.get(f"{base}{keys_path}").json()["keys"]
-            predecessor = next(key for key in keys if key["id"] == key_id)
-            successor = next(key for key in keys if key["supersedes_key_id"] == key_id)
-            assert parse_utc(predecessor["revoke_after"]) - parse_utc(successor["created_at"]) == timedelta(days=int(days))
-            scheduled = old_row.locator("dl > div").filter(has_text="預定撤銷").locator("time")
-            expect(scheduled).to_have_attribute("datetime", predecessor["revoke_after"])
+            assert response.value.headers.get("cache-control") == "no-store"
+            token = response.value.json()["token"]
+            assert token.startswith("corgi_test_") and page.locator(".admin-token-value").text_content() == token
+            listing = page.request.get(f"{base}{keys_path}")
+            assert token not in listing.text()
+            successor, = listing.json()["items"]
+            assert successor["id"] != key_id and successor["supersedesKeyId"] == key_id
+            assert successor["lineageId"] == lineage and successor["grants"] == original["grants"]
+            current = page.get_by_role("row").filter(has=page.get_by_text(successor["id"], exact=True))
+            expect(current.get_by_text(key_id, exact=True)).to_be_visible()
             expect(trigger).to_have_count(0)
             tab_to(page, page.get_by_role("button", name="關閉憑證", exact=True))
             page.keyboard.press("Enter")
             expect(issued).to_have_count(0)
             expect(page.get_by_role("heading", name="API Keys", exact=True)).to_be_focused()
             page.reload()
-            expect(scheduled).to_be_visible()
+            expect(current.get_by_text(key_id, exact=True)).to_be_visible()
+            assert token not in page.content()
             expect(issued).to_have_count(0)
         finally:
             browser.close()

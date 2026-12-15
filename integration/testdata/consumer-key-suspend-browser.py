@@ -26,8 +26,8 @@ def verify_width(page, table, dialog=None):
         assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
 
 
-base, project, key_id = sys.argv[1:]
-key_path = f"/v1/admin/workspaces/reports/projects/{project}/keys/{key_id}"
+base, workspace, project, key_id, lineage = sys.argv[1:]
+key_path = f"/v1/admin/workspaces/{workspace}/api-keys/{lineage}"
 step = "launch Chromium"
 try:
     with sync_playwright() as playwright:
@@ -36,10 +36,11 @@ try:
             for width in (1280, 390):
                 step = f"{width}px open Keys"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
+                page.goto(f"{base}/#api-keys?workspace_id={workspace}")
                 page.wait_for_load_state("networkidle")
                 table = page.get_by_role("region", name="已核發的 API Keys", exact=True)
                 row = table.get_by_role("row").filter(has=page.get_by_text(key_id, exact=True))
+                revision = page.request.get(base + key_path).json()["revision"]
                 pause = row.get_by_role("button", name="暫停 fixture-key", exact=True)
                 expect(row.get_by_text("有效", exact=True)).to_be_visible()
                 if width == 390:
@@ -50,6 +51,7 @@ try:
                 tab_to(page, pause)
                 page.keyboard.press("Enter")
                 dialog = page.get_by_role("dialog", name="暫停 Key", exact=True)
+                expect(dialog).to_contain_text(project)
                 reason = dialog.get_by_role("textbox", name="原因", exact=True)
                 expect(reason).to_be_focused()
                 page.keyboard.press("Escape")
@@ -73,7 +75,8 @@ try:
                                           response.request.method == "POST") as response:
                     page.keyboard.press("Enter")
                 assert response.value.status == 200
-                assert response.value.request.post_data_json == {"reason": suspension_reason}
+                assert response.value.request.post_data_json == {"reason": suspension_reason, "revision": revision}
+                assert response.value.json()["revision"] == revision + 1
                 expect(dialog).to_have_count(0)
                 expect(row.get_by_text("已暫停", exact=True)).to_be_visible()
                 expect(row.get_by_text(suspension_reason, exact=True)).to_be_visible()
@@ -91,7 +94,7 @@ try:
                                           response.request.method == "POST") as response:
                     page.keyboard.press("Enter")
                 assert response.value.status == 200
-                assert response.value.request.post_data_json == {"reason": recovery_reason}
+                assert response.value.request.post_data_json == {"reason": recovery_reason, "revision": revision + 1}
                 expect(dialog).to_have_count(0)
                 expect(row.get_by_text("有效", exact=True)).to_be_visible()
                 expect(row.get_by_text(suspension_reason, exact=True)).to_have_count(0)

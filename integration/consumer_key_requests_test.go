@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,8 +189,12 @@ func TestGA8KeyRequestBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	p := ga8Project(t, ctx, requester)
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-requests-browser.py", requester, reviewer, p.id, ga8RequestExample)
-	if output, err := command.CombinedOutput(); err != nil {
+	other := governanceProject(t, ctx, requester, "reports-secondary")
+	revision := strconv.FormatInt(governanceRevision(t, requester), 10)
+	command := exec.CommandContext(ctx, python, "-B", "testdata/consumer-key-requests-browser.py", requester, reviewer, p.id, other.id, revision, ga8RequestExample)
+	output, err := command.CombinedOutput()
+	if err != nil {
 		t.Fatalf("GA8 browser failed: %s", output)
 	}
+	t.Log(string(output))
 }

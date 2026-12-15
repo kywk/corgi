@@ -23,7 +23,7 @@ def cost_response(response, filters):
     return url.path == "/v1/admin/costs" and all(query.get(k) == [v] for k, v in expected.items())
 
 
-base, project, first, second = sys.argv[1:]
+base, project, first, second, original_id, rotated_id = sys.argv[1:]
 step = "launch"
 try:
     with sync_playwright() as playwright:
@@ -71,7 +71,9 @@ try:
                 expect(summary.get_by_text("TWD 250", exact=True)).to_be_visible()
                 details = page.get_by_role("table", name="逐筆成本明細")
                 expect(details.get_by_role("row")).to_have_count(3)
-                expect(details.get_by_text(f"Key ID {first}")).to_be_visible()
+                for key_id in (original_id, rotated_id):
+                    row = details.get_by_role("row").filter(has_text=f"Key ID {key_id}")
+                    expect(row.get_by_text(f"譜系 {first}", exact=True)).to_be_visible()
                 expect(lineage).to_have_value(first)
 
                 step = f"{width}px responsive layout"

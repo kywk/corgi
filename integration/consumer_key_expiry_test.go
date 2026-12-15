@@ -102,7 +102,7 @@ func TestGA5ConsumerKeyAdminBrowser(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "testdata/consumer-key-expiry-browser.py", h.admin.base, p.id,
+	cmd := exec.CommandContext(ctx, python, "testdata/consumer-key-expiry-browser.py", h.admin.base, p.workspace, p.id, key.ID,
 		key.LineageID, key.ExpiresAt.Format(time.RFC3339Nano))
 	output, err := cmd.CombinedOutput()
 	if err != nil {

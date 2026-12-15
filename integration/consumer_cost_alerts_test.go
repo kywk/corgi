@@ -214,7 +214,7 @@ func TestGA15CostAlerts(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-cost-alerts-browser.py",
-			base, projectID, first.LineageID, first.Name, settings.Period, settings.WarningMicros)
+			base, projectID, rotated.Key.ID, first.LineageID, first.Name, settings.Period, settings.WarningMicros)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("GA15 browser failed: %s", strings.TrimSpace(string(output)))
 		}

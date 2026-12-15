@@ -16,8 +16,8 @@ def tab_to(page, target):
     raise RuntimeError("target is outside the tab order")
 
 
-base, project, key, name, period, warning = sys.argv[1:]
-path = f"/v1/admin/workspaces/reports/projects/{project}/keys/{key}/cost-alerts/USD"
+base, project, key_id, lineage, name, period, warning = sys.argv[1:]
+path = f"/v1/admin/workspaces/reports/projects/{project}/api-keys/{lineage}/cost-alerts/USD"
 step = "launch"
 try:
     with sync_playwright() as playwright:
@@ -26,9 +26,9 @@ try:
             for width in (1440, 390):
                 step = f"{width}px open Key details"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
+                page.goto(f"{base}/#api-keys?workspace_id=reports&project_id={project}")
                 page.wait_for_load_state("networkidle")
-                row = page.get_by_role("row").filter(has=page.locator("th > code").filter(has_text=key))
+                row = page.get_by_role("row").filter(has=page.get_by_text(key_id, exact=True))
                 trigger = row.get_by_role("button", name=f"設定 {name} 的成本警示", exact=True)
                 expect(trigger).to_be_visible()
                 tab_to(page, trigger)
@@ -39,13 +39,18 @@ try:
                 amount = dialog.get_by_role("textbox", name="警示門檻（微單位）", exact=True)
                 save = dialog.get_by_role("button", name="儲存門檻", exact=True)
                 remove = dialog.get_by_role("button", name="移除門檻", exact=True)
+                scope = dialog.get_by_role("combobox", name="警示專案", exact=True)
+                expect(scope).to_be_focused()
+                expect(scope).to_have_value(project)
+                expect(dialog.get_by_text(lineage, exact=True)).to_be_visible()
+                page.keyboard.press("Tab")
                 expect(currency).to_be_focused()
                 expect(dialog.get_by_text("譜系 ID", exact=False)).to_be_visible()
                 assert page.evaluate("width => innerWidth === width && document.documentElement.scrollWidth <= width", width)
                 if width == 390:
                     box = dialog.bounding_box()
                     assert box["x"] >= 0 and box["x"] + box["width"] <= width
-                    for control in (trigger, currency, cycle, amount, save, remove):
+                    for control in (trigger, scope, currency, cycle, amount, save, remove):
                         assert control.bounding_box()["height"] >= 44
 
                 step = f"{width}px validate and submit with the keyboard"

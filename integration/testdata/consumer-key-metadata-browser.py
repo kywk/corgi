@@ -8,28 +8,7 @@ from traceback import extract_tb
 
 from playwright.sync_api import expect, sync_playwright
 
-
-def tab_to(page, target):
-    for _ in range(90):
-        if target.evaluate("node => node === document.activeElement"):
-            assert target.evaluate("node => node.matches(':focus-visible')")
-            return
-        page.keyboard.press("Tab")
-    raise RuntimeError("keyboard focus did not reach the expected control")
-
-
-def type_value(page, target, value):
-    tab_to(page, target)
-    page.keyboard.press("ControlOrMeta+A")
-    page.keyboard.insert_text(value)
-
-
-def metadata_fields(form):
-    return {
-        "owner_actor_id": form.get_by_role("textbox", name="負責人 ID", exact=True),
-        "owning_team": form.get_by_role("textbox", name="所屬團隊", exact=True),
-        "description": form.get_by_role("textbox", name="用途說明", exact=True),
-    }
+from consumer_key_form import configure_grants, tab_to, type_value
 
 
 def check_width(page):
@@ -40,17 +19,17 @@ def response_for(method, path):
     return lambda response: response.request.method == method and response.url.endswith(path)
 
 
-base, project_id, issue_path = sys.argv[1:]
-keys_path = f"/v1/admin/workspaces/reports/projects/{project_id}/keys"
+base, project, other, revision, issue_path = sys.argv[1:]
+keys_path = f"/v1/admin/workspaces/reports/api-keys"
 issue = json.loads(Path(issue_path).read_text())
 step = "open the Key list"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
-            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context = browser.new_context(timezone_id="UTC", viewport={"width": 390, "height": 844})
             page = context.new_page()
-            page.goto(f"{base}/#projects/{project_id}/keys?workspace_id=reports")
+            page.goto(f"{base}/#api-keys?workspace_id=reports")
             page.wait_for_load_state("networkidle")
             check_width(page)
 
@@ -62,32 +41,42 @@ try:
             expect(form.get_by_role("heading")).to_be_focused()
             name = form.get_by_role("textbox", name="名稱", exact=True)
             environment = form.get_by_role("combobox", name="環境", exact=True)
-            fields = metadata_fields(form)
-            for control in (environment, fields["owner_actor_id"], fields["owning_team"]):
+            fields = {
+                "owner": form.get_by_role("textbox", name="負責人 ID", exact=True),
+                "owningTeam": form.get_by_role("textbox", name="所屬團隊", exact=True),
+                "description": form.get_by_role("textbox", name="用途說明（選填）", exact=True),
+            }
+            expect(environment).to_have_value("non_prod")
+            submit = form.get_by_role("button", name="核發", exact=True)
+            expect(submit).to_be_disabled()
+            for control in (fields["owner"], fields["owningTeam"]):
                 assert control.evaluate("node => node.required && node.validity.valueMissing")
             type_value(page, name, issue["name"])
+            issue["revision"] = int(revision)
+            configure_grants(page, form, issue, (project, other))
+            tab_to(page, submit)
             page.keyboard.press("Enter")
-            expect(environment).to_be_focused()
-            assert environment.evaluate("node => node.validity.valueMissing")
+            expect(fields["owner"]).to_be_focused()
             check_width(page)
 
             step = "issue with the example metadata"
-            environment.select_option("non_prod")
-            expect(environment).to_have_value("non_prod")
             for field, control in fields.items():
                 type_value(page, control, issue[field])
-            submit = form.get_by_role("button", name="核發", exact=True)
             tab_to(page, submit)
             with page.expect_response(response_for("POST", keys_path)) as result:
                 page.keyboard.press("Enter")
             assert result.value.status == 201
-            assert all(result.value.request.post_data_json[field] == value for field, value in issue.items())
+            assert result.value.request.post_data_json == issue
+            assert result.value.headers.get("cache-control") == "no-store"
+            token = result.value.json()["token"]
             expect(page.get_by_role("heading", name="已核發 API Key", exact=True)).to_be_focused()
+            assert token.startswith("corgi_test_") and page.locator(".admin-token-value").text_content() == token
             tab_to(page, page.get_by_role("button", name="關閉憑證", exact=True))
             page.keyboard.press("Enter")
             issued = page.get_by_role("row").filter(has_text=issue["name"])
-            expect(issued.get_by_text(issue["owner_actor_id"], exact=True)).to_be_visible()
+            expect(issued.get_by_text(issue["owner"], exact=True)).to_be_visible()
             expect(issued.get_by_text("非正式環境", exact=True)).to_be_visible()
+            assert token not in page.content()
 
             step = "open governance settings and save a lifetime"
             tab_to(page, page.get_by_role("button", name="導覽", exact=True))
@@ -161,7 +150,7 @@ try:
         finally:
             browser.close()
 except Exception as error:
-    line = extract_tb(error.__traceback__)[0].lineno
+    line = [f.lineno for f in extract_tb(error.__traceback__) if "consumer" in f.filename]
     print(f"FAIL {step} ({type(error).__name__}, line {line})", file=sys.stderr)
     sys.exit(1)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -17,7 +18,9 @@ func TestGA6ConsumerKeyAdminBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	p := ga8Project(t, ctx, base)
-	command := exec.CommandContext(ctx, python, "testdata/consumer-key-metadata-browser.py", base, p.id,
+	other := governanceProject(t, ctx, base, "reports-secondary")
+	revision := strconv.FormatInt(governanceRevision(t, base), 10)
+	command := exec.CommandContext(ctx, python, "-B", "testdata/consumer-key-metadata-browser.py", base, p.id, other.id, revision,
 		"../examples/embedded/key-issue.json")
 	output, err := command.CombinedOutput()
 	if err != nil {
