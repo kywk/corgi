@@ -609,10 +609,10 @@ func TestAT32RevisionAndScope(t *testing.T) {
 			t.Fatal("accepted cross-project card")
 		}
 		path := "/v1/projects/" + ids["A"] + "/agents/x"
-		if _, err := x.DownloadArtifact(ctx, "https://gateway.example/v1/projects/"+ids["B"]+"/agents/x/http/artifacts/download"); err == nil {
+		if _, err := x.DownloadArtifact(ctx, "https://gateway.example/artifacts/download?project="+ids["B"]); err == nil {
 			t.Fatal("accepted cross-project artifact")
 		}
-		if _, err := x.DownloadArtifact(ctx, x.HTTPBaseURL()+"/artifacts/download?sig=demo"); err != nil {
+		if _, err := x.DownloadArtifact(ctx, "https://gateway.example/artifacts/download?project="+ids["A"]+"&sig=demo"); err != nil {
 			t.Fatal(err)
 		}
 		_, err := x.StreamMessage(ctx, SendMessageRequest{})
@@ -620,7 +620,7 @@ func TestAT32RevisionAndScope(t *testing.T) {
 		if !errors.As(err, &pe) || pe.Status.State != Suspended {
 			t.Fatal(err)
 		}
-		if !slices.Equal(paths, []string{path + "/.well-known/agent-card.json", path + "/http/artifacts/download?sig=demo", path + "/http/message:stream"}) {
+		if !slices.Equal(paths, []string{path + "/.well-known/agent-card.json", "/artifacts/download?project=" + ids["A"] + "&sig=demo", path + "/http/message:stream"}) {
 			t.Fatal(paths)
 		}
 	})

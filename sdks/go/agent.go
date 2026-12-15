@@ -412,7 +412,8 @@ func (a *AgentClient) DownloadArtifact(ctx context.Context, downloadURL string, 
 			return nil, err
 		}
 		path := validated.Scheme + "://" + validated.Host + validated.EscapedPath()
-		if path != a.HTTPBaseURL()+"/artifacts/download" && path != a.client.baseURL+"/artifacts/download" {
+		projects := validated.Query()["project"]
+		if path != a.client.baseURL+"/artifacts/download" || len(projects) != 1 || projects[0] != a.project.Status().ProjectID {
 			return nil, fmt.Errorf("corgi: unexpected artifact path")
 		}
 	}

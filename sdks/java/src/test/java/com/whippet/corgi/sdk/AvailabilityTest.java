@@ -437,6 +437,16 @@ class AvailabilityTest {
         assertThrows(IllegalArgumentException.class, () -> x.getTask("t", RequestOptions.withToken("other")));
         assertThrows(SecurityException.class, () -> x.downloadArtifact(
                 x.getHttpBaseUri().toString().replace(a, b) + "/artifacts/download"));
+        String signed = client.endpoint + "/artifacts/download?project=";
+        assertThrows(SecurityException.class, () -> x.downloadArtifact(signed + b));
+        assertThrows(SecurityException.class, () -> x.downloadArtifact(signed + a + "&project=" + b));
+        server.createContext("/artifacts/download", ex -> {
+            try (ex) {
+                ex.sendResponseHeaders(200, 1);
+                ex.getResponseBody().write(42);
+            }
+        });
+        assertArrayEquals(new byte[]{42}, x.downloadArtifact(signed + a).getData());
         assertEquals(2, calls.size());
     }
 }

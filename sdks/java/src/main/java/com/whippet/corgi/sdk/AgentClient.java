@@ -350,8 +350,22 @@ public final class AgentClient {
         URI trustedOrigin = getHttpBaseUri() != null ? getHttpBaseUri() : cardUri;
         URI target = UrlGuard.parseAndValidate(downloadUrl, transport.isAllowInsecureHttp());
         UrlGuard.validateSameOrigin(trustedOrigin, target, transport.isAllowInsecureHttp());
-        if (project != null && !target.getRawPath().equals(URI.create(agentBase()).getRawPath() + "/artifacts/download"))
-            throw new SecurityException("Artifact URL outside bound agent");
+        if (project != null) {
+            String expectedPath = URI.create(project.client.endpoint + "/artifacts/download").getRawPath();
+            String query = target.getRawQuery();
+            int matches = 0;
+            if (query != null) {
+                for (String item : query.split("&")) {
+                    String[] pair = item.split("=", 2);
+                    if (!java.net.URLDecoder.decode(pair[0], StandardCharsets.UTF_8).equals("project")) continue;
+                    if (pair.length != 2 || !pair[1].equals(project.id()))
+                        throw new SecurityException("Artifact URL outside bound project");
+                    matches++;
+                }
+            }
+            if (!expectedPath.equals(target.getRawPath()) || matches != 1)
+                throw new SecurityException("Invalid project artifact URL");
+        }
 
         Map<String, String> headers = new LinkedHashMap<>();
         applyBearerAuth(headers, effectiveOpts);

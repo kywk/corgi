@@ -128,3 +128,5 @@ try {
 - Key 路徑為 Workspace 下的 `/api-keys`。明細與動作用 lineage，提供 getKey、updateKey、rotateKey、suspendKey、resumeKey、revokeKey。更新省略 grants 則維持原設定，提供時整份替換，拒絕重複 Project。
 - 正式環境使用同一 Workspace 的 `/key-requests`。由申請人 createKeyRequest，覆核者 listKeyRequests 後 approveKeyRequest 或 rejectKeyRequest。申請人以 `await admin.claimKey(workspace, lineage, { revision })` 呼叫 `POST /api-keys/{lineage}/claim` 一次領取。
 - 專案使用 getProjectAvailability 與 setProjectAvailability。Agent 和 Group 使用上述 Publication 方法。Key 與開關寫入須提供目前 revision，收到 409 時重新查詢差異再決定是否更新。
+
+Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。

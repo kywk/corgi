@@ -393,6 +393,10 @@ test("AT-35 catalog, summary and existing tasks stay scoped while suspended", as
     nextCursor: "next",
   });
   await p.agent("x").getTask("old");
+  const download = "https://sdk.example.invalid/prefix/artifacts/download?project=";
+  await assert.rejects(p.agent("x").downloadArtifact(download + B));
+  await assert.rejects(p.agent("x").downloadArtifact(download + id + "&project=" + B));
+  await p.agent("x").downloadArtifact(download + id);
   assert.deepEqual(
     calls.slice(2).map((c) => c.path),
     [
@@ -400,6 +404,7 @@ test("AT-35 catalog, summary and existing tasks stay scoped while suspended", as
       "/v1/projects/" + id,
       "/v1/projects/" + id + "/agents?cursor=a%2Fb",
       "/v1/projects/" + id + "/agents/x/http/tasks/old",
+      "/artifacts/download?project=" + id,
     ],
   );
 });

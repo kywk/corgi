@@ -50,7 +50,7 @@ try (CorgiClient client = Corgi.connect(options);
 
 時間參數使用正值 `Duration`。背景檢查不疊加傳輸重試。429、502、503、504 或暫時網路失敗才重試安全操作，固定正式 ID 與 messageId。400、401、403、404、409、預算拒絕、串流與管理寫入不自動重送。恢復檢查不會補送遭拒業務。
 
-`sendMessage(SendMessageRequest.ofData(...))`、`sendAndWait`、`streamMessage`、`resumeInput` 受兩層狀態限制。暫停時原任務仍可依權限使用 `getTask`、`listTasks`、`subscribeTask`、`cancelTask` 和 `downloadArtifact`。名片須指向同一專案和別名的 HTTP 介面。簽章下載限定同源的 `/v1/projects/{id}/agents/{alias}/artifacts/download`，保留查詢參數。串流使用 try-with-resources 關閉。
+`sendMessage(SendMessageRequest.ofData(...))`、`sendAndWait`、`streamMessage`、`resumeInput` 受兩層狀態限制。暫停時原任務仍可依權限使用 `getTask`、`listTasks`、`subscribeTask`、`cancelTask` 和 `downloadArtifact`。名片須指向同一專案和別名的 HTTP 介面。串流使用 try-with-resources 關閉。
 
 ## 獨立標準 A2A 1.0
 
@@ -101,3 +101,5 @@ try {
 ## 驗證
 
 從儲存庫根目錄執行 `mvn -f sdks/java/pom.xml test`。JUnit 使用 loopback HTTP 伺服器和 [B0 樣本](../../integration/testdata/availability/cases.json) 驗證 AT-31、32、33、35，以及管理契約與標準 A2A。實際 Gateway 授權與跨語言整合另由 B4 驗收。
+
+Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。

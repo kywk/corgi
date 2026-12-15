@@ -172,6 +172,7 @@ export class Corgi {
     let b = this.#refs.get(ref);
     if (!b) {
       b = new Binding(ref, {
+        endpoint: this.#endpoint,
         timing: this.#timing,
         hello: (ref, signal) =>
           this.#request<Handshake>("/v1/handshake", signal, { projects: [ref] }),
@@ -316,6 +317,7 @@ function query(cursor?: string) {
 }
 
 interface Host {
+  endpoint: string;
   timing: Timing;
   hello: (ref: string, signal: AbortSignal) => Promise<Handshake>;
   bind: (b: Binding, h: Handshake) => void;
@@ -579,7 +581,15 @@ class Binding {
       async *subscribeTask(id: string, opts?: Options) {
         yield* get().subscribeTask(id, opts);
       },
-      downloadArtifact: async (url: string, opts?: Options) => get().downloadArtifact(url, opts),
+      downloadArtifact: async (url: string, opts?: Options) => {
+        const b = this.current;
+        const target = new URL(url);
+        const projects = target.searchParams.getAll("project");
+        if (target.pathname !== new URL(b.host.endpoint + "/artifacts/download").pathname ||
+            projects.length !== 1 || projects[0] !== b.id)
+          throw new TypeError("Invalid project artifact URL");
+        return get().downloadArtifact(url, opts);
+      },
     };
   }
 }
