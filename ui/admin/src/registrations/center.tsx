@@ -6,6 +6,7 @@ import type { AdminRequest, AdminSession } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
 import { scopedHref } from '../routes';
 import { workbenchAction } from '../workbench/workbench-auth';
+import { Observations } from './instances';
 import { ExportPanel } from './export';
 import { ReviewDetail } from './detail';
 import { blockers, elapsed, initial, kinds, listReviews, matches, needsMe, pending, reviewPath, states, views } from './reviews';
@@ -127,17 +128,26 @@ function ReviewList({ request, scope, session, filters, pages, position, change,
   const now = Date.parse(read.updatedAt ?? '');
   const rows = read.data?.registrations.filter(r => matches(r, filters, session.actor.id, now));
   const next = read.data?.nextCursor;
-  const empty = !cursor && !next && !read.data?.registrations.length && !filters.kind && !filters.status && !filters.accessClient;
+  const empty = filters.view !== 'enabled' && !cursor && !next && !read.data?.registrations.length && !filters.kind && !filters.status && !filters.accessClient;
   return <div ref={list} tabIndex={-1}>
     <Panel title={views[filters.view]} actions={<Button disabled={read.loading} onClick={read.reload}>重新整理</Button>}>
       {read.failure instanceof AdminError && read.failure.status === 404
         ? <Notice message="無法取得申請清單。請確認專案授權與 Gateway 服務版本。" retry={read.reload} />
         : <ReadFeedback resource={read} label="申請清單" />}
+      {filters.view === 'enabled' && !read.failure && rows && <>
+        <Observations request={request} session={session} scope={scope} client={filters.accessClient}
+          clients={[...new Set(rows.map(r => r.accessClient))]} />
+        {rows.some(r => r.items.some(i => i.kind === 'agent' && i.status === 'enabled')) && <div>
+          <h3>已啟用配給</h3>
+          <p>Agent 在線狀態未知 · 可否送件未知 · 能否立即執行未知</p>
+          <p className="ag-hint">請從 SDK 確認是否在線但忙碌或可排隊。查核最後送件時，請開啟申請，選擇需求後預覽影響與管理版本。</p>
+        </div>}
+      </>}
       {rows && <>
         <p role="status">第 {pages.length} 頁 · 本頁符合 {rows.length} 筆 · {new Date(now).toLocaleString('zh-TW')} 更新</p>
         {rows.length > 0 && <p className="ag-hint">申請未提供風險等級。請開啟詳情核對工具與權限。</p>}
         {rows.length ? <DataTable className="review-table" caption="註冊申請">
-          <thead><tr><th>消費端與申請</th><th>項目與狀態</th><th>相依與阻擋原因</th><th>提交至今</th></tr></thead>
+          <thead><tr><th>消費端與申請</th><th>項目與狀態</th><th>{filters.view === 'enabled' ? '配給版本與相依狀態' : '相依與阻擋原因'}</th><th>提交至今</th></tr></thead>
           <tbody>{rows.map(review => {
             const { registrationId, accessClient, items } = review;
             const reasons = blockers(review);
@@ -151,7 +161,10 @@ function ReviewList({ request, scope, session, filters, pages, position, change,
                 <div>{[...new Set(items.map(i => kinds[i.kind]))].join('、')}</div>
                 {[...new Set(items.map(i => i.status))].map(status => <StatusBadge key={status}>
                   {states[status]} {items.filter(i => i.status === status).length}</StatusBadge>)}</td>
-              <td>{items.some(i => needsMe(i, session.actor.id)) && <div><strong>需我處理</strong></div>}
+              <td>{filters.view === 'enabled' && items.filter(i => i.kind === 'agent' && i.status === 'enabled').map(i =>
+                <p key={i.itemId}><strong>{i.name}</strong> · {i.bindingId && i.bindingRevision
+                  ? i.bindingId + ' r' + i.bindingRevision : '未提供配給版本'}</p>)}
+                {items.some(i => needsMe(i, session.actor.id)) && <div><strong>需我處理</strong></div>}
                 {reasons.length ? reasons.join('、') : items.some(pending) ? '待檢視處理條件' : '未回報阻擋原因'}</td>
               <td>{ageText(elapsed(review, now))}</td>
             </tr>;
