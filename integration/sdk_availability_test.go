@@ -49,7 +49,7 @@ func newSDKFixture(t *testing.T) sdkFixture {
 	cfg.HeartbeatInterval, cfg.LeaseTTL = time.Minute, 3*time.Minute
 	setup := bootstrapHarness(t, cfg, workspace)
 	p := setup.createProject(t, workspace, "accounting", "default", []string{modelID}, nil)
-	// Integration branch: call setup.stop() here before opening the execution Gateway.
+	setup.stop()
 	h := openHarness(t, cfg, "", fixtureResourceHost(p, sdkWorker, "gateway"))
 	h.configureGatewayModel(t, workspace)
 	h.createAgent(t, sdkTarget, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
