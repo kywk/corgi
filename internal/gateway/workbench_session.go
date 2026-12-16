@@ -50,7 +50,7 @@ func (op *operation) adminSessionView() (adminSessionView, error) {
 		if len(view.Workspaces) == 0 || view.Workspaces[len(view.Workspaces)-1].ID != workspace {
 			view.Workspaces = append(view.Workspaces, sessionWorkspace{ID: workspace, ProjectIDs: []string{}})
 		}
-		if project != "" {
+		if project != "" && !op.revokedAction([]string{workbenchSettingsRead}, Scope{WorkspaceID: workspace, ProjectID: project}) {
 			w := &view.Workspaces[len(view.Workspaces)-1]
 			w.ProjectIDs = append(w.ProjectIDs, project)
 		}

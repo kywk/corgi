@@ -1,0 +1,855 @@
+{
+  "wire": {
+    "batch": {
+      "method": "POST",
+      "path": "/v1/projects/testing/subprojects/status-query",
+      "body": {
+        "externalProjectIds": [
+          "WS-001",
+          "hidden",
+          "WS-001"
+        ]
+      },
+      "http": 200,
+      "response": {
+        "results": [
+          {
+            "index": 0,
+            "subproject": {
+              "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+              "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+              "externalProjectId": "WS-001",
+              "name": "結帳流程測試",
+              "status": "PENDING_CONFIGURATION",
+              "revision": 1,
+              "configured": 0,
+              "available": 0,
+              "total": 2,
+              "permissions": {
+                "access": true,
+                "createSubproject": false,
+                "rename": false,
+                "archive": false
+              }
+            }
+          },
+          {
+            "index": 1,
+            "error": {
+              "code": "project_inaccessible",
+              "message": "Project inaccessible"
+            }
+          },
+          {
+            "index": 2,
+            "subproject": {
+              "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+              "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+              "externalProjectId": "WS-001",
+              "name": "結帳流程測試",
+              "status": "PENDING_CONFIGURATION",
+              "revision": 1,
+              "configured": 0,
+              "available": 0,
+              "total": 2,
+              "permissions": {
+                "access": true,
+                "createSubproject": false,
+                "rename": false,
+                "archive": false
+              }
+            }
+          }
+        ]
+      }
+    },
+    "rename": {
+      "method": "PATCH",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "body": {
+        "name": "更名",
+        "revision": 1
+      },
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "更名",
+        "status": "PENDING_CONFIGURATION",
+        "revision": 2,
+        "configured": 0,
+        "available": 0,
+        "total": 2,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": true,
+          "archive": true
+        }
+      }
+    },
+    "archive": {
+      "method": "POST",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1/archive",
+      "body": {
+        "revision": 2,
+        "reason": "完成"
+      },
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "更名",
+        "status": "ARCHIVED",
+        "revision": 3,
+        "configured": 0,
+        "available": 0,
+        "total": 2,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": false,
+          "archive": false
+        }
+      }
+    },
+    "stale": {
+      "method": "PATCH",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "body": {
+        "name": "更名",
+        "revision": 1
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "revision_conflict",
+          "message": "Revision conflict"
+        }
+      }
+    },
+    "independent": {
+      "method": "GET",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "client": "ac_audit",
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "結帳流程測試",
+        "status": "PENDING_CONFIGURATION",
+        "revision": 1,
+        "configured": 0,
+        "available": 0,
+        "total": 1,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": false,
+          "archive": false
+        },
+        "agents": [
+          {
+            "name": "reviewer",
+            "enabled": false,
+            "online": "unknown",
+            "available": false,
+            "ready": false,
+            "reason": "agent_not_configured",
+            "error": {
+              "code": "agent_not_configured",
+              "message": "Agent not configured",
+              "retryable": false,
+              "actionRequired": "admin",
+              "traceId": "example"
+            },
+            "observedAt": "2026-01-01T00:00:00Z",
+            "onlineValidUntil": "2026-01-01T00:00:10Z",
+            "statusValidUntil": "2026-01-01T00:00:10Z"
+          }
+        ]
+      }
+    },
+    "denied": {
+      "method": "GET",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "http": 404,
+      "response": {
+        "error": {
+          "code": "project_inaccessible",
+          "message": "Project inaccessible"
+        }
+      }
+    },
+    "adminRename": {
+      "method": "PATCH",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject",
+      "body": {
+        "name": "更名",
+        "revision": 1
+      },
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "更名",
+        "status": "PENDING_CONFIGURATION",
+        "revision": 2,
+        "configured": 0,
+        "available": 0,
+        "total": 2,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": true,
+          "archive": true
+        }
+      }
+    },
+    "renameForbidden": {
+      "method": "PATCH",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "body": {
+        "name": "更名",
+        "revision": 1
+      },
+      "http": 403,
+      "response": {
+        "error": {
+          "code": "forbidden",
+          "message": "Forbidden"
+        }
+      },
+      "client": "ac_audit"
+    },
+    "adminArchive": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject/archive",
+      "body": {
+        "revision": 2,
+        "reason": "完成"
+      },
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "更名",
+        "status": "ARCHIVED",
+        "revision": 3,
+        "configured": 0,
+        "available": 0,
+        "total": 2,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": false,
+          "archive": false
+        }
+      }
+    },
+    "archiveForbidden": {
+      "method": "POST",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1/archive",
+      "body": {
+        "revision": 2,
+        "reason": "完成"
+      },
+      "http": 403,
+      "response": {
+        "error": {
+          "code": "forbidden",
+          "message": "Forbidden"
+        }
+      }
+    },
+    "emptyQuery": {
+      "method": "POST",
+      "path": "/v1/projects/testing/subprojects/status-query",
+      "body": {
+        "externalProjectIds": []
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "renameInjection": {
+      "method": "PATCH",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "body": {
+        "name": "更名",
+        "revision": 1,
+        "enabled": true
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "grantCreate": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access",
+      "body": {
+        "sourceWorkspaceId": "demo",
+        "accessClient": "ac_audit",
+        "revision": 3,
+        "independent": true,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "reason": "核准查核"
+      },
+      "http": 200,
+      "response": {
+        "grantId": "019b4a2e-7c12-4000-8000-123456789aba",
+        "sourceWorkspaceId": "demo",
+        "accessClient": "ac_audit",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "derived": false,
+        "independent": true,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "revision": 1
+      }
+    },
+    "grantList": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access",
+      "http": 200,
+      "response": {
+        "grants": [
+          {
+            "grantId": "019b4a2e-7c12-4000-8000-123456789aba",
+            "sourceWorkspaceId": "demo",
+            "accessClient": "ac_audit",
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "derived": false,
+            "independent": true,
+            "denied": false,
+            "rename": false,
+            "archive": false,
+            "revision": 1
+          }
+        ]
+      }
+    },
+    "grantRevoke": {
+      "method": "PATCH",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access/019b4a2e-7c12-4000-8000-123456789aba",
+      "body": {
+        "revision": 1,
+        "independent": false,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "reason": "結束查核"
+      },
+      "http": 200,
+      "response": {
+        "grantId": "019b4a2e-7c12-4000-8000-123456789aba",
+        "sourceWorkspaceId": "demo",
+        "accessClient": "ac_audit",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "derived": false,
+        "independent": false,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "revision": 2
+      }
+    },
+    "grantStale": {
+      "method": "PATCH",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access/019b4a2e-7c12-4000-8000-123456789aba",
+      "body": {
+        "revision": 1,
+        "independent": false,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "reason": "結束查核"
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "revision_conflict",
+          "message": "Revision conflict"
+        }
+      }
+    },
+    "grantIncomplete": {
+      "method": "PATCH",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access/019b4a2e-7c12-4000-8000-123456789aba",
+      "body": {
+        "revision": 1,
+        "independent": false,
+        "denied": false,
+        "rename": false,
+        "reason": "結束查核"
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "grantCrossWorkspace": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/subproject-access",
+      "body": {
+        "sourceWorkspaceId": "other",
+        "accessClient": "ac_audit",
+        "revision": 3,
+        "independent": true,
+        "denied": false,
+        "rename": false,
+        "archive": false,
+        "reason": "核准查核"
+      },
+      "http": 404,
+      "response": {
+        "error": {
+          "code": "project_inaccessible",
+          "message": "Project inaccessible"
+        }
+      }
+    },
+    "impact": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/demo/projects/prj_019b4a2e-7c12-7000-8000-123456789ab0/subproject-access/impact?accessClient=ac_audit",
+      "http": 200,
+      "response": {
+        "results": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "derived": false,
+            "independent": true,
+            "denied": false
+          }
+        ]
+      }
+    },
+    "batchPreview": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/preview",
+      "body": {
+        "items": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "activate": true
+          },
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "activate": false
+          },
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "activate": true
+          }
+        ]
+      },
+      "http": 200,
+      "response": {
+        "batchId": "batch_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "results": [
+          {
+            "index": 0,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "result": {
+              "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+              "revision": 1,
+              "previewHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "bindings": [
+                {
+                  "name": "reviewer",
+                  "requirementId": "req_reviewer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": []
+                },
+                {
+                  "name": "writer",
+                  "requirementId": "req_writer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": [],
+                  "proposed": {
+                    "name": "writer",
+                    "publicationId": "pub_writer",
+                    "publicationRevision": 1,
+                    "enabled": true
+                  }
+                }
+              ],
+              "publications": [
+                {
+                  "publicationId": "pub_writer",
+                  "publicationRevision": 1,
+                  "alias": "compose",
+                  "agentId": "agent_writer",
+                  "providerId": "provider_local",
+                  "modelId": "writer_model"
+                }
+              ],
+              "activated": false
+            }
+          },
+          {
+            "index": 1,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+            "result": {
+              "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+              "revision": 1,
+              "previewHash": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+              "bindings": [
+                {
+                  "name": "reviewer",
+                  "requirementId": "req_reviewer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": []
+                },
+                {
+                  "name": "writer",
+                  "requirementId": "req_writer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": [],
+                  "proposed": {
+                    "name": "writer",
+                    "publicationId": "pub_writer",
+                    "publicationRevision": 1,
+                    "enabled": true
+                  }
+                }
+              ],
+              "publications": [
+                {
+                  "publicationId": "pub_writer",
+                  "publicationRevision": 1,
+                  "alias": "compose",
+                  "agentId": "agent_writer",
+                  "providerId": "provider_local",
+                  "modelId": "writer_model"
+                }
+              ],
+              "activated": false
+            }
+          },
+          {
+            "index": 2,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+            "result": {
+              "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+              "revision": 1,
+              "previewHash": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+              "bindings": [
+                {
+                  "name": "reviewer",
+                  "requirementId": "req_reviewer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": []
+                },
+                {
+                  "name": "writer",
+                  "requirementId": "req_writer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": [],
+                  "proposed": {
+                    "name": "writer",
+                    "publicationId": "pub_writer",
+                    "publicationRevision": 1,
+                    "enabled": true
+                  }
+                }
+              ],
+              "publications": [
+                {
+                  "publicationId": "pub_writer",
+                  "publicationRevision": 1,
+                  "alias": "compose",
+                  "agentId": "agent_writer",
+                  "providerId": "provider_local",
+                  "modelId": "writer_model"
+                }
+              ],
+              "activated": false
+            }
+          }
+        ]
+      }
+    },
+    "duplicateProject": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/preview",
+      "body": {
+        "items": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "activate": true
+          },
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "activate": true
+          }
+        ]
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "batchApply": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "items": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "previewHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "activate": true
+          },
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "previewHash": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "activate": false
+          },
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "previewHash": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "activate": true
+          }
+        ],
+        "batchId": "batch_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "http": 200,
+      "response": {
+        "batchId": "batch_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "results": [
+          {
+            "index": 0,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "result": {
+              "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+              "revision": 2,
+              "previewHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "bindings": [
+                {
+                  "name": "reviewer",
+                  "requirementId": "req_reviewer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": false,
+                  "missing": []
+                },
+                {
+                  "name": "writer",
+                  "requirementId": "req_writer",
+                  "requirementRevision": 1,
+                  "skills": [],
+                  "enabled": true,
+                  "missing": [],
+                  "publicationId": "pub_writer",
+                  "publicationRevision": 1,
+                  "bindingId": "bind_writer",
+                  "bindingRevision": 1
+                }
+              ],
+              "auditId": "42",
+              "publications": [
+                {
+                  "publicationId": "pub_writer",
+                  "publicationRevision": 1,
+                  "alias": "compose",
+                  "agentId": "agent_writer",
+                  "providerId": "provider_local",
+                  "modelId": "writer_model"
+                }
+              ],
+              "activated": true
+            }
+          },
+          {
+            "index": 1,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab2",
+            "error": {
+              "code": "project_inaccessible",
+              "message": "Project inaccessible"
+            }
+          },
+          {
+            "index": 2,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab3",
+            "error": {
+              "code": "revision_conflict",
+              "message": "Revision conflict"
+            }
+          }
+        ]
+      }
+    },
+    "missingBatchId": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "items": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "previewHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "activate": true
+          }
+        ]
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "applyReplay": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "batchId": "batch_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "items": [
+          {
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "revision": 1,
+            "bindings": [
+              {
+                "name": "writer",
+                "publicationId": "pub_writer",
+                "publicationRevision": 1,
+                "enabled": true
+              }
+            ],
+            "previewHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "activate": true
+          }
+        ]
+      },
+      "http": 200,
+      "response": {
+        "batchId": "batch_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "results": [
+          {
+            "index": 0,
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "error": {
+              "code": "revision_conflict",
+              "message": "Revision conflict"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

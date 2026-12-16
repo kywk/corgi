@@ -1,8 +1,8 @@
 # SP01 子專案目標契約（AC01）
 
-依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP2 增加同工作區握手、心跳、單案配置與執行，獨立授權與批次仍屬後續批次，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
+依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP3 已納入同工作區獨立授權、批查、更名、封存及批次配給，移轉尚未開放，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
 
-## 現行差異（ec6b2d6）
+## SP0 歷史差異（ec6b2d6）
 
 | 來源 | 現行約束 | 接入時須改動 |
 | --- | --- | --- |
@@ -34,21 +34,21 @@ P 為 `/v1/projects/{parent}/subprojects`，parent 為母案正式 ID 或 Slug�
 
 ## 管理端操作與作用域
 
-W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。具名會話逐動作、逐案驗權。異動帶 revision，回新版本與稽核關聯。清單與預覽遮蔽其他團隊明細。
+W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。具名會話逐動作、逐案驗權。異動帶 revision，依操作回摘要、授權或配給結果，伺服器保留稽核關聯。清單與預覽遮蔽其他團隊明細。
 
 | 操作 | 範圍及條件 |
 | --- | --- |
 | GET A/subprojects、PATCH A/subproject-policy | 母案管理清單、未封存數上限（預設 100，含已移轉）與各 Access Client 建立權 |
 | PATCH W/access-clients/{id}/subproject-policy | 來源管理員調整跨 Key、跨母案新增速率，預設 60 秒 10 筆 |
-| POST A/subproject-access、PATCH A/subproject-access/{grantId} | 子案現屬管理員以完整來源身分授權取得 grantId，管理獨立存取、拒絕、更名與封存 |
-| POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 同一現屬工作區，逐案預覽與確認，逐案重驗修訂、資源與權限。配置不自動啟用 |
-| POST A/transfers | 來源提出 targetWorkspaceId、reason。兼任者立即接受仍驗兩端 |
-| POST W/transfers/{id}/accept、reject、cancel | 目標接受或拒絕，來源取消，均附理由。接受切換歸屬並清配給、關閉更名及封存權 |
+| SP3 PATCH A/subproject、POST A/subproject/archive | 子案管理員以子案 revision 更名或封存，分別帶 name 或 reason，回建立格式摘要 |
+| SP3 GET、POST A/subproject-access、PATCH A/subproject-access/{grantId} | 子案列出授權。新增帶 sourceWorkspaceId、accessClient 及子案 revision，子案修訂加一。修改帶授權 revision，僅授權修訂加一。兩者必填 independent、denied、rename、archive 及 reason，回 Grant，關閉旗標撤權 |
+| SP3 GET A/subproject-access/impact?accessClient=… | 母案撤權預覽，逐案回 projectId、derived、independent、denied |
+| POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 保留單案。SP3 批次 items 限 1–100 個不重複子案，各列明示 activate，套用沿用 batchId 和逐列 previewHash。逐案重驗並獨立提交，回 index、projectId 及 result 或 error。只重新預覽失敗列 |
 | 既有 Project 啟停、封存、工作查詢 | 母案暫停阻擋所有子案新件。母案須待所有子案封存才可封存 |
 
 ## 拒絕與重試矩陣
 
-先驗憑證、可見範圍及單案明拒。衍生路徑須現有母案存取與子案關係，獨立路徑須完整單案授權。不得拼接動作與目標。撤建立權保留已建存取，撤母案存取切斷衍生路徑。移轉後原 Key 只映射到該子案，同名身分、其他專案與舊訂閱不延續。每次讀寫與送件重驗。
+先驗憑證、可見範圍及單案明拒。衍生路徑須現有母案存取與子案關係，獨立路徑須完整單案授權。不得拼接動作與目標。撤建立權保留已建存取，撤母案存取切斷衍生路徑。母授權關閉後，獨立路徑仍受來源原 Key 譜系的消費端動作與目標上限約束。SP3 不提供移轉或跨工作區授權。每次讀寫與送件重驗。
 
 | HTTP | error.code | 判斷及處理 |
 | --- | --- | --- |
@@ -69,6 +69,7 @@ W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。
 
 [cases.json](../integration/testdata/subproject/cases.json) 的 services 對應母案各身分核准需求。wire 是案例名對交換物件，每筆含 method、path、http、response，按需帶 body、headers、responseHeaders。split、client 只供測試選情境。各案例獨立，省略共通認證與 Content-Type。
 
+- [SP3 向量](../integration/testdata/subproject/sp3.json) 沿用批查、授權交集、明拒與生命週期案例。grantCreate 以子案修訂 3 新增授權，grantRevoke 使用授權修訂 1。batchPreview 後第二案失權、第三案修訂過期，batchApply 僅第一案成功，applyReplay 驗證成功列不能重送。詳見 [HTTP v1](http-v1.md)。
 - [SP2 向量](../integration/testdata/subproject/sp2.json) 以同一子案示範正式 ID 握手、混合可見範圍、單案預覽與套用、部分可用心跳及送件。管理拒絕案例各自假設修訂已變、資源不符、跨範圍或缺權。
 - createWorkspace、createProject 示範同母案、同身分的兩種切分。replay 沿用第一筆鍵。衝突案例以第一筆已建立為前提。
 - otherClient 尚未授權，independent 已獨立授權。detail 的 writer、reviewer 與第二服務的 reviewer、auditor 只交集 reviewer。denied 假設單案明拒。

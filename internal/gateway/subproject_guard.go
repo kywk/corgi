@@ -43,7 +43,8 @@ func (op *operation) subprojectResourceWrite(w string) bool {
 		// Platform policy owners grant the local catalog entry. Workspace
 		// administrators may customize only entries granted to this project.
 		return manage
-	case "availability", "publications/{alias}/availability":
+	case "subproject", "subproject/archive", "subproject-access", "subproject-access/{grantId}",
+		"availability", "publications/{alias}/availability":
 		return spAdminCanWrite(op, w)
 	}
 	return op.gate == workbenchPublish && manage &&

@@ -19,12 +19,19 @@ type spBindingRequest struct {
 	revision int64
 	changes  map[string]spBindingChange
 	hash     string
+	batchID  string
+	activate bool
 }
 
 var spPreviewHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-func spBindingDecode(r *http.Request, apply bool) (spBindingRequest, error) {
-	var in spBindingRequest
+type spBindingInput struct {
+	spBindingRequest
+	items []spBindingRequest
+}
+
+func spBindingDecode(r *http.Request, apply bool) (spBindingInput, error) {
+	var in spBindingInput
 	var raw json.RawMessage
 	if err := decode(r, &raw, false); err != nil {
 		return in, err
@@ -36,6 +43,20 @@ func spBindingDecode(r *http.Request, apply bool) (spBindingRequest, error) {
 		return in, invalid("Invalid binding fields")
 	}
 	obj, _ := tree.(crObject)
+	if r.URL.RawQuery != "" {
+		return in, invalid("Unexpected query parameters")
+	}
+	if _, batch := obj["items"]; batch {
+		in.items, err = spBindingBatchDecode(obj, apply)
+	} else {
+		in.spBindingRequest, err = spBindingItem(obj, apply)
+	}
+	return in, err
+}
+
+func spBindingItem(obj crObject, apply bool) (spBindingRequest, error) {
+	var in spBindingRequest
+	var err error
 	in.child = regString(obj, "projectId")
 	revision, _ := obj["revision"].(json.Number)
 	in.revision, err = revision.Int64()
@@ -44,7 +65,7 @@ func spBindingDecode(r *http.Request, apply bool) (spBindingRequest, error) {
 	}
 	rows := array(obj, "bindings")
 	invalidBody := invalid("Invalid subproject binding request")
-	if r.URL.RawQuery != "" || !consumerProjectID.MatchString(in.child) || in.revision < 1 || rows == nil || len(rows) > 100 {
+	if !consumerProjectID.MatchString(in.child) || in.revision < 1 || rows == nil || len(rows) > 100 {
 		return in, invalidBody
 	}
 	if apply {
@@ -85,12 +106,26 @@ func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if in.items != nil {
+		// The route dispatches the rows only after this transaction releases its lock.
+		op.event.Action = ""
+		return reply{body: spBindingBatch{items: in.items, actor: op.actor.Actor.ID}}, nil
+	}
+	return op.manageBindingItem(in.spBindingRequest, apply)
+}
+
+func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, error) {
+	w := op.event.WorkspaceID
 	if op.revokedAction(op.gate.actions(), Scope{WorkspaceID: w, ProjectID: in.child}) {
 		return reply{}, errProjectInaccessible
 	}
 	var client string
 	var revision int64
 	var activated, archived bool
+	parent, err := op.lockBindingSource(w, in.child, apply)
+	if err != nil {
+		return reply{}, err
+	}
 	err = op.row(`SELECT s.creator_access_client_id,s.revision,s.activated,
  s.archived_at IS NOT NULL OR p.status='archived' OR w.status<>'active'
  FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
@@ -103,11 +138,23 @@ func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
 		return reply{}, err
 	}
 	op.event.ProjectID = in.child
+	if in.batchID != "" && apply {
+		op.event.Reason += " parent=" + parent
+		op.event.PreviousRevision, op.event.Revision = revision, revision
+	}
 	if archived {
 		return reply{}, errState
 	}
 	if in.revision != revision {
 		return reply{}, errReviewConflict
+	}
+	if err := op.lockBindingAccess(w, in.child, client); err != nil {
+		return reply{}, err
+	}
+	if in.batchID != "" && apply {
+		if err := op.checkBindingRetry(in); err != nil {
+			return reply{}, err
+		}
 	}
 	items, err := op.subprojectBindings(w, in.child, client, []string{"*"})
 	if err != nil {
@@ -126,7 +173,7 @@ func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
 		change, selected := in.changes[b.Name]
 		id, on := b.PublicationID, b.configuredEnabled
 		if selected {
-			id, on = change.PublicationID, change.Enabled
+			id, on = change.PublicationID, in.enabled(change)
 			local := op.bindingScope(w, in.child, b.LocalClient)
 			plan, err := local.subprojectPlan(*b, id, change.PublicationRevision)
 			if err != nil {
@@ -152,6 +199,10 @@ func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
 	view := bindingView(items, in.changes)
 	hash := bindingPreviewHash(w, in.child, revision, activated, view, hashes)
 	out := crObject{"projectId": in.child, "revision": revision, "previewHash": hash, "bindings": view, "publications": publications}
+	if in.batchID != "" {
+		hash = crHash(reviewJSON([]any{hash, op.actor.Actor.ID, in.batchID, in.activate}))
+		out["previewHash"], out["activated"] = hash, activated
+	}
 	if !apply {
 		return respond(http.StatusOK, out), nil
 	}
@@ -161,13 +212,19 @@ func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
 	if blocked {
 		return reply{}, errState
 	}
-	if err = op.saveSubprojectBindings(in, items, plans, activated); err != nil {
+	reason := op.event.Reason
+	activated, err = op.saveSubprojectBindings(in, items, plans, activated)
+	if err != nil {
 		return reply{}, err
 	}
 	out["revision"] = revision + 1
 	out["bindings"] = bindingView(items, nil)
 	op.event.PreviousRevision, op.event.Revision = revision, revision+1
 	op.event.ResourceID, op.event.Reason = in.child, hash
+	if in.batchID != "" {
+		out["activated"] = activated
+		op.event.Reason = reason + " " + hash
+	}
 	if err = op.audit(op.event); err != nil {
 		return reply{}, err
 	}

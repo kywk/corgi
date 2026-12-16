@@ -52,7 +52,7 @@ func (g *Gateway) authorizeArtifact(ctx context.Context, owner artifact.Owner, r
 		if alias := ctx.Value(artifactAccessKey{}).(artifactAccess).alias; alias != "" && alias != b.alias {
 			return artifact.ErrDenied
 		}
-		current, err := op.effectivePublications(Scope{WorkspaceID: owner.Workspace, ProjectID: owner.Project}, b.alias)
+		current, err := op.reviewedPublications(Scope{WorkspaceID: owner.Workspace, ProjectID: owner.Project}, b.alias, p.parentProjectID != "")
 		if err != nil || len(current) != 1 || textSHA256(string(current[0].Contract.json())) != digest {
 			return artifact.ErrDenied
 		}

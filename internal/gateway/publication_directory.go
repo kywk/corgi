@@ -51,12 +51,18 @@ const eligiblePublicationMember = `EXISTS (SELECT FROM gateway_publication_membe
 // effectivePublications requires a previously authorized scope. An empty alias
 // lists all effective entries; a missing or out-of-scope alias yields no rows.
 func (op *operation) effectivePublications(s Scope, alias string) ([]EffectivePublication, error) {
+	return op.reviewedPublications(s, alias, false)
+}
+
+// Result delivery still checks the live contract and target grants. A
+// suspended or archived child only closes admission of new work.
+func (op *operation) reviewedPublications(s Scope, alias string, childResult bool) ([]EffectivePublication, error) {
 	rows, err := op.rows(`SELECT p.alias,p.tool_name,r.revision,
  t.kind,t.id,
  to_jsonb(c)-'workspace_id'-'project_id'
 `+publicationScope+`
- AND j.status='active' AND p.enabled AND COALESCE(sw.enabled,true) AND `+eligiblePublicationMember+`
- ORDER BY p.alias`, s.WorkspaceID, s.ProjectID, alias)
+ AND (j.status='active' OR ($4 AND j.is_subproject)) AND p.enabled AND COALESCE(sw.enabled,true) AND `+eligiblePublicationMember+`
+ ORDER BY p.alias`, s.WorkspaceID, s.ProjectID, alias, childResult)
 	if err != nil {
 		return nil, err
 	}

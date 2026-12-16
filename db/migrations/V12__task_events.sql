@@ -83,6 +83,10 @@ CREATE VIEW gateway_execution_binding_pins AS
     SELECT workspace_id, project_id, access_client_id, binding_id, binding_revision, task_id
     FROM gateway_task_binding_pins;
 
+-- V18 constrains this flag against the immutable task ownership snapshot.
+-- Only accepted child tasks may drain after archival.
+ALTER TABLE gateway_projects ADD COLUMN is_subproject boolean NOT NULL DEFAULT false;
+
 -- The queue and running attempts share the same closed set of allowed states.
 -- Disabled work may finish but cannot be issued again until re-enabled.
 CREATE VIEW gateway_execution_bindings AS
@@ -95,7 +99,7 @@ CREATE VIEW gateway_execution_bindings AS
         (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision)
     JOIN gateway_tasks t ON (t.workspace_id,t.project_id,t.id)=(p.workspace_id,p.project_id,p.task_id)
     JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
-    JOIN gateway_projects j ON j.workspace_id=w.id AND j.id=p.project_id AND j.status='active'
+    JOIN gateway_projects j ON j.workspace_id=w.id AND j.id=p.project_id AND (j.status='active' OR (j.status='archived' AND j.is_subproject))
         -- A live lease retains its approved version. Current policy is also
         -- enforced at each model, tool and resource boundary.
         AND b.policy_snapshot->'policyRevision'=to_jsonb(t.policy_version)

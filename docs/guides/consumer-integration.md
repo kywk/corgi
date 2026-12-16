@@ -170,7 +170,7 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 3. 同路徑 GET 加 `?externalProjectId=WS-001` 精確找回，或用 `status=PENDING_CONFIGURATION` 列出待配置案。每頁預設 50、最多 100，翻頁保留條件與身分並帶入回傳游標。詳情用 GET 加上 `/{childId}`。Go 精確查無結果回 `project_inaccessible`，Java 回 `Optional.empty()`，Node.js 回 `undefined`。
 4. 401 檢查憑證，403 檢查開權。404 不揭露錯母案、失權或不存在的差別。409 依錯誤碼檢查冪等鍵、同 ID 異名、狀態或額度，勿盲目重送。每母案預設 100 個未封存子案，每來源 Client 跨母案與 Key 最近 60 秒最多新增 10 個。429 按 `Retry-After` 秒數等候後沿用原鍵重試。
 
-關閉建立權仍能查詢已授權子案。撤回母案存取或單案明拒後即不可查。建立與列舉都不會啟動心跳。
+關閉建立權仍能查詢已授權子案。撤回母案存取會中斷衍生存取，單案明拒同時阻擋衍生及獨立存取。建立與列舉都不會啟動心跳。
 
 ## 使用同一把母案 Key 執行多個子案（SP2）
 
@@ -180,3 +180,13 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 4. 使用完畢以 Go `defer child.Close()`、Java try-with-resources 或 Node.js `finally` 中的 `close()` 釋放。最後一個參照釋放後停止該案心跳，伺服器仍保留配給。
 
 可用[三語實例](../../examples/subproject/README.md)核對同一筆結果，詳見 [HTTP v1](../../contracts/http-v1.md)。
+
+## 批查、更名與封存子案（SP3）
+
+同一工作區沿用 Workspace Key、HTTP v1 和握手 1.0。以下以母案 Slug `testing` 為例，`{childId}` 要換成摘要的正式 `id`。
+
+1. 送 `POST /v1/projects/testing/subprojects/status-query`，本文為 `{"externalProjectIds":["WS-001","hidden","WS-001"]}`。一次 1–100 筆，不會啟動心跳。即使 HTTP 200 也要逐列讀取 `results`。依零起算 `index` 對回原輸入，重複 ID 保留。成功取 `subproject` 摘要，不可見項僅有 `error.code=project_inaccessible` 與訊息。
+2. 更名與封存權預設關閉。建立者確認 `permissions.rename` 後，送 `PATCH /v1/projects/testing/subprojects/{childId}`，本文為 `{"name":"更名","revision":1}`。使用剛讀到的子案修訂。成功回最新摘要，外部 ID 不變。
+3. 確認 `permissions.archive` 及封存意圖後，送 `POST /v1/projects/testing/subprojects/{childId}/archive`，本文為 `{"reason":"完成","revision":2}`。成功回 `ARCHIVED` 摘要。封存不可逆，停止新件並保留歷史，原外部 ID 不能重用。
+
+403 表示可見但缺操作權。404 不區分錯母案、不存在、失權或明拒。409 `revision_conflict` 或逾時後先重讀，再決定是否提交。撤回母案存取後，具獨立授權者可用正式子案 ID 直接呼叫，仍受原 Key 譜系的動作與目標上限限制。其他身分僅能使用自身核准需求與繼承需求的交集。授權與批次配置由具名管理員操作，詳見[共用正反例](../../integration/testdata/subproject/sp3.json)。

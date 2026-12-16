@@ -44,6 +44,10 @@ func (op *operation) createCredentialClient(w, name string, grants []keyGrant) (
 // Attaching a credential gives access to shared registration state. Require
 // authority over the whole Client, even for a single-project credential.
 func (op *operation) checkCredentialClient(action, w, id string, grants []keyGrant) error {
+	return op.checkClientGrants(action, w, id, grants, false)
+}
+
+func (op *operation) checkClientGrants(action, w, id string, grants []keyGrant, rotation bool) error {
 	if err := op.authorizeScope(action, w, ""); err != nil {
 		return err
 	}
@@ -71,12 +75,33 @@ func (op *operation) checkCredentialClient(action, w, id string, grants []keyGra
 	}
 	for _, g := range grants {
 		ceiling, ok := byProject[g.ProjectID]
-		if !ok || g.Enabled && !ceiling.Enabled {
+		if !ok {
 			return errNotFound
 		}
-		if !subset(g.Actions, ceiling.Actions) || !slices.Contains(ceiling.Targets, "*") && !subset(g.Targets, ceiling.Targets) {
-			return errForbidden
+		within := subset(g.Actions, ceiling.Actions) && (slices.Contains(ceiling.Targets, "*") || subset(g.Targets, ceiling.Targets))
+		if within && (!g.Enabled || ceiling.Enabled) {
+			continue
 		}
+		// Rotation never rewrites the lineage. Only an existing independent
+		// mapping may keep its original ceiling when the parent is withdrawn.
+		if rotation && g.Enabled {
+			var independent bool
+			if err := op.row(`SELECT EXISTS(SELECT FROM gateway_subprojects s
+ JOIN gateway_subproject_access a ON (a.source_workspace_id,a.project_id)=(s.parent_workspace_id,s.project_id)
+ JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch,m.workspace_id)=
+ (a.source_workspace_id,a.access_client_id,a.project_id,s.epoch,s.workspace_id)
+ WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
+ AND a.access_client_id=$3 AND a.independent AND NOT a.denied FOR SHARE OF s,a,m)`, w, g.ProjectID, id).Scan(&independent); err != nil {
+				return err
+			}
+			if independent {
+				continue
+			}
+		}
+		if g.Enabled && !ceiling.Enabled {
+			return errNotFound
+		}
+		return errForbidden
 	}
 	return nil
 }

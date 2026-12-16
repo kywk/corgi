@@ -358,7 +358,9 @@ func (op *operation) expire() error {
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
-			WHEN w.status<>'active' OR p.status='archived'
+			-- Archiving a child closes admission. Already accepted work
+			-- retains its immutable epoch and all other policy checks.
+			WHEN w.status<>'active' OR (p.status='archived' AND NOT t.subproject_execution)
 				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR NOT (p.policy->'model_ids' ? COALESCE(t.agent_snapshot->>'model_id',NULLIF(t.model_id,'')))

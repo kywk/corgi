@@ -313,7 +313,7 @@ func (op *operation) resolveWorkbenchAttempt(scope Scope, target WorkbenchTarget
 			return WorkbenchAttemptConfiguration{}, err
 		}
 	}
-	p, _, err := op.workbenchReleaseProject(scope)
+	p, _, err := op.workbenchProjectForExecution(scope, !admittedAt.IsZero())
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
@@ -358,6 +358,10 @@ func getWorkbenchEffectiveResources(op *operation) (reply, error) {
 }
 
 func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error) {
+	return op.workbenchProjectForExecution(scope, false)
+}
+
+func (op *operation) workbenchProjectForExecution(scope Scope, admitted bool) (Project, int64, error) {
 	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return p, 0, err
@@ -374,7 +378,10 @@ func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error
 	// A child must be able to prepare its first publication before the
 	// independent binding approval activates it. Execution checks stay closed.
 	preparing := p.Status == projectSuspended && p.subproject && op.gate == workbenchPublish && op.subprojectResourceWrite(scope.WorkspaceID)
-	if (p.Status != projectActive && !preparing) || w.Status != workspaceActive {
+	// Only a previously admitted task carries a nonzero admission time
+	// and pinned revision. Publication and new dispatch still require a live project.
+	settling := admitted && p.subproject && p.Status == projectArchived
+	if (p.Status != projectActive && !preparing && !settling) || w.Status != workspaceActive {
 		return p, version, errPolicy
 	}
 	return p, version, nil

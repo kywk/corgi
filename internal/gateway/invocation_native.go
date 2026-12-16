@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/whippet/corgi/internal/protocol"
 )
+
+type childStreamPoll struct{}
 
 var (
 	nativeName    = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -197,7 +200,8 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 				return
 			case <-tick.C:
 			}
-			_, err = g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
+			poll := r.WithContext(context.WithValue(r.Context(), childStreamPoll{}, true))
+			_, err = g.execute(poll, gateConsumer, "", func(op *operation) (reply, error) {
 				if err := op.nativeScope(); err != nil {
 					return reply{}, err
 				}

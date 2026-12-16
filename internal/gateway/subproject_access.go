@@ -9,22 +9,23 @@ import (
 	"strings"
 )
 
+// Normalize missing scopes rejected by authorizeAdminPath before the handler.
+func (g *Gateway) subprojectAdminHandler(gate Gate, action string, handle endpoint) http.HandlerFunc {
+	return routeHandler(func(r *http.Request) (reply, error) {
+		out, err := g.execute(r, gate, action, handle)
+		if err == errNotFound {
+			return reply{}, errProjectInaccessible
+		}
+		return out, err
+	})
+}
+
 func (g *Gateway) subprojectAccessRoutes() {
 	const path = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/subproject-access"
-	// Normalize missing scopes rejected by authorizeAdminPath before the handler.
-	route := func(pattern string, gate Gate, action string, handle endpoint) {
-		g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-			out, err := g.execute(r, gate, action, handle)
-			if err == errNotFound {
-				return reply{}, errProjectInaccessible
-			}
-			return out, err
-		}))
-	}
-	route("GET "+path, workbenchSettingsRead, "", spAccessList)
-	route("GET "+path+"/impact", workbenchSettingsRead, "", spAccessImpact)
-	route("POST "+path, workbenchProjectWrite, "subproject.access.create", spAccessWrite)
-	route("PATCH "+path+"/{grantId}", workbenchProjectWrite, "subproject.access.update", spAccessWrite)
+	g.mux.HandleFunc("GET "+path, g.subprojectAdminHandler(workbenchSettingsRead, "", spAccessList))
+	g.mux.HandleFunc("GET "+path+"/impact", g.subprojectAdminHandler(workbenchSettingsRead, "", spAccessImpact))
+	g.mux.HandleFunc("POST "+path, g.subprojectAdminHandler(workbenchProjectWrite, "subproject.access.create", spAccessWrite))
+	g.mux.HandleFunc("PATCH "+path+"/{grantId}", g.subprojectAdminHandler(workbenchProjectWrite, "subproject.access.update", spAccessWrite))
 }
 
 type spAccessImpactItem struct {

@@ -42,6 +42,15 @@ SUBPROJECT_OPS = {
     (SP, "post"): "discover + createSubproject",
     (SP, "get"): "discover",
     (SP + "/{childId}", "get"): "discover",
+    (SP + "/status-query", "post"): "discover",
+    (SP + "/{childId}", "patch"): "discover + rename",
+    (SP + "/{childId}/archive", "post"): "discover + archive",
+    (ADMIN + "subproject", "patch"): "project.write",
+    (ADMIN + "subproject/archive", "post"): "project.write",
+    (ADMIN + "subproject-access", "get"): "settings.read",
+    (ADMIN + "subproject-access", "post"): "project.write",
+    (ADMIN + "subproject-access/{grantId}", "patch"): "project.write",
+    (ADMIN + "subproject-access/impact", "get"): "settings.read",
     (ADMIN + "subprojects", "get"): "settings.read",
     (ADMIN + "subproject-policy", "patch"): "project.write",
     (RATE, "patch"): "project.write",
@@ -211,6 +220,101 @@ class RegistrationTest(unittest.TestCase):
                     self.assertEqual(valid, case["http"] != 400)
                 response = op["responses"][str(case["http"])]
                 self.assertTrue(check(response["content"]["application/json"]["schema"], case["response"]))
+
+    def test_subproject_governance(self):
+        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp3.json").read_text())["wire"]
+        for name in ("batch", "rename", "archive", "stale", "independent", "denied"):
+            self.assertEqual(wire[name], WIRE[name])
+        for name, case in wire.items():
+            with self.subTest(name=name):
+                path, _, query = case["path"].partition("?")
+                method = case["method"].lower()
+                matches = []
+                for route, verb in SUBPROJECT_OPS:
+                    pattern = re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", route)
+                    match = re.fullmatch(pattern, path)
+                    if match and method == verb:
+                        matches.append((API["paths"][route][verb], match.groupdict()))
+                (op, params), = matches
+                if query:
+                    key, value = query.split("=")
+                    params[key] = value
+                for param in op["parameters"]:
+                    self.assertTrue(param["required"])
+                    Draft202012Validator({"components": API["components"], **param["schema"]},
+                                         format_checker=FormatChecker()).validate(params.pop(param["name"]))
+                self.assertFalse(params)
+                if "requestBody" in op:
+                    schema = op["requestBody"]["content"]["application/json"]["schema"]
+                    request = validator(schema["$ref"].split("/")[-1])
+                    if case["http"] == 400:
+                        self.assertFalse(request.is_valid(case["body"]))
+                    else:
+                        request.validate(case["body"])
+                response = op["responses"][str(case["http"])]["content"]["application/json"]["schema"]
+                validator(response["$ref"].split("/")[-1]).validate(case["response"])
+                if case["http"] == 404:
+                    self.assertEqual(case["response"], WIRE["missing"]["response"])
+
+        for action in ("rename", "archive"):
+            self.assertEqual(wire["admin" + action.title()]["response"], wire[action]["response"])
+        summary = wire["rename"]["response"]
+        for schema in ("SubprojectSummary", "SubprojectDetail", "AdminSubproject"):
+            permissions = SCHEMAS[schema]["properties"]["permissions"]
+            check = Draft202012Validator(permissions)
+            check.validate(summary["permissions"])
+            for field in ("rename", "archive"):
+                self.assertFalse(check.is_valid(summary["permissions"] | {field: 1}))
+            self.assertFalse(check.is_valid(summary["permissions"] | dict(createSubproject=True)))
+        self.reject("SubprojectStatusQuery", dict(externalProjectIds=["x"] * 101), dict(externalProjectIds=["/"]))
+        validator("SubprojectStatusQuery").validate(dict(externalProjectIds=["x"] * 100))
+        hidden = WIRE["missing"]["response"]
+        self.reject("SubprojectStatusRow", dict(index=0), dict(index=0, subproject=summary, **hidden))
+        grant = wire["grantCreate"]["response"]
+        self.assertEqual(wire["grantList"]["response"]["grants"], [grant])
+        self.assertEqual(wire["grantRevoke"]["body"]["revision"], grant["revision"])
+        self.assertEqual(wire["grantRevoke"]["response"], grant | dict(independent=False, revision=2))
+        for name, schema in (("grantCreate", "SubprojectGrantCreate"), ("grantRevoke", "SubprojectGrantUpdate"),
+                             ("rename", "SubprojectRenameRequest"), ("archive", "SubprojectArchiveRequest")):
+            body = wire[name]["body"]
+            self.reject(schema, body | dict(derived=True), body | dict(revision=0),
+                        *({k: v for k, v in body.items() if k != field} for field in body))
+
+    def test_subproject_binding_batch(self):
+        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp3.json").read_text())["wire"]
+        preview, apply = wire["batchPreview"], wire["batchApply"]
+        batch = preview["response"]["batchId"]
+        self.assertEqual(batch, apply["body"]["batchId"])
+        self.assertEqual(batch, apply["response"]["batchId"])
+        rows = apply["response"]["results"]
+        for i, (item, before, change, after) in enumerate(zip(
+                preview["body"]["items"], preview["response"]["results"], apply["body"]["items"], rows,
+                strict=True)):
+            result = before["result"]
+            self.assertEqual(result["revision"], item["revision"])
+            self.assertEqual(change, item | dict(previewHash=result["previewHash"]))
+            for row in (before, after):
+                self.assertEqual((row["index"], row["projectId"]), (i, item["projectId"]))
+                if "result" in row:
+                    self.assertEqual(row["result"]["projectId"], item["projectId"])
+        self.assertTrue(rows[0]["result"]["activated"])
+        self.assertEqual(rows[0]["result"]["revision"], apply["body"]["items"][0]["revision"] + 1)
+        self.assertEqual(rows[1]["error"], WIRE["missing"]["response"]["error"])
+        self.assertEqual(rows[2]["error"], WIRE["stale"]["response"]["error"])
+        self.assertEqual(wire["applyReplay"]["response"]["results"][0]["error"], rows[2]["error"])
+        self.reject("SubprojectBatchApplyRow", rows[0] | WIRE["missing"]["response"],
+                    dict(index=0, projectId=rows[0]["projectId"]))
+        for name, case in (("Preview", preview), ("Apply", apply)):
+            body = case["body"]
+            schema = "SubprojectBindings" + name + "RequestBody"
+            item = body["items"][0]
+            items = [item | dict(projectId=item["projectId"][:-4] + f"{i:04x}") for i in range(101)]
+            validator(schema).validate(body | dict(items=items[:100]))
+            self.reject(schema, body | dict(items=items), body | dict(items=[]), body | item,
+                        body | dict(items=[item | dict(activate=1)]),
+                        body | dict(items=[{k: v for k, v in item.items() if k != "activate"}]))
+        self.reject("SubprojectBatchApplyRequest", apply["body"] | dict(batchId="stale"),
+                    preview["body"] | dict(batchId=batch))
 
     def test_subproject_admin(self):
         overview = API["paths"][ADMIN + "subprojects"]["get"]

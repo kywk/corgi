@@ -142,6 +142,7 @@ func (g *Gateway) routes() {
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.subprojectAdminRoutes()
+	g.subprojectAccessRoutes()
 	g.subprojectRoutes()
 	g.remoteAgentRoutes()
 	g.upstreamMCPRoutes()

@@ -16,6 +16,12 @@ import (
 
 func (g *Gateway) subprojectRoutes() {
 	const path = "/v1/projects/{project}/subprojects"
+	const admin = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/subproject"
+	g.route("POST "+path+"/status-query", gateConsumer, "", consumerSubprojectStatuses)
+	g.route("PATCH "+path+"/{childId}", gateConsumer, "subproject.rename", changeSubproject)
+	g.route("POST "+path+"/{childId}/archive", gateConsumer, "subproject.archive", changeSubproject)
+	g.mux.HandleFunc("PATCH "+admin, g.subprojectAdminHandler(workbenchProjectWrite, "subproject.rename", changeSubproject))
+	g.mux.HandleFunc("POST "+admin+"/archive", g.subprojectAdminHandler(workbenchProjectWrite, "subproject.archive", changeSubproject))
 	g.route("GET "+path, gateConsumer, "", consumerSubprojectList)
 	g.route("GET "+path+"/{childId}", gateConsumer, "", consumerSubprojectDetail)
 	g.mux.HandleFunc("POST "+path, routeHandler(g.consumerSubprojectPost))
@@ -69,19 +75,29 @@ type consumerSubprojectInput struct {
 	external, name, key, hash string
 }
 
-func parseConsumerSubproject(r *http.Request) (consumerSubprojectInput, error) {
-	var in consumerSubprojectInput
+func subprojectBody(r *http.Request, fields int) (crObject, error) {
 	var raw json.RawMessage
 	if err := decode(r, &raw, false); err != nil {
-		return in, err
+		return nil, err
 	}
 	if r.URL.RawQuery != "" || !utf8.Valid(raw) || !pairedSurrogates(raw) {
-		return in, invalid("Invalid request")
+		return nil, invalid("Invalid request")
 	}
-	value, err := jsonTree(json.NewDecoder(bytes.NewReader(raw)), 0)
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	value, err := jsonTree(d, 0)
 	m, ok := value.(crObject)
-	if err != nil || !ok || len(m) != 2 {
-		return in, invalid("Invalid request")
+	if err != nil || !ok || len(m) != fields {
+		return nil, invalid("Invalid request")
+	}
+	return m, nil
+}
+
+func parseConsumerSubproject(r *http.Request) (consumerSubprojectInput, error) {
+	var in consumerSubprojectInput
+	m, err := subprojectBody(r, 2)
+	if err != nil {
+		return in, err
 	}
 	in.external, in.name = regString(m, "externalProjectId"), regString(m, "name")
 	if !consumerExternalProjectID.MatchString(in.external) || !validLabel(in.name, 256) {

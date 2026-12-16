@@ -1,5 +1,7 @@
 package gateway
 
+import "github.com/lib/pq"
+
 type consumerSubprojectSummary struct {
 	ID          string `json:"id"`
 	Parent      string `json:"parentProjectId"`
@@ -22,11 +24,13 @@ type consumerSubprojectSummary struct {
 type consumerSubprojectFilter struct {
 	id, external, status, after string
 	limit                       int
+	externalIDs                 []string
 }
 
 // Lock only visible current projections. A status filter depends on live
 // resource evidence, so scan in bounded pages until enough matches exist.
-const consumerSubprojectQuery = `SELECT s.project_id,s.external_id,p.name,s.revision
+const consumerSubprojectQuery = `SELECT s.project_id,s.external_id,p.name,s.revision,
+ a.can_rename AND s.creator_access_client_id=$3, a.can_archive
  FROM gateway_subprojects s
  JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id) AND p.is_subproject
@@ -34,6 +38,7 @@ const consumerSubprojectQuery = `SELECT s.project_id,s.external_id,p.name,s.revi
  WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
  AND NOT a.denied AND (a.derived OR a.independent)
  AND ($4='' OR s.project_id=$4) AND ($5='' OR s.external_id=$5) AND s.project_id>$6
+ AND ($8::text[] IS NULL OR s.external_id=ANY($8))
  ORDER BY s.project_id LIMIT $7 FOR SHARE OF s,a,p,e`
 
 func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]consumerSubprojectSummary, error) {
@@ -43,13 +48,13 @@ func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]cons
 	}
 	items := make([]consumerSubprojectSummary, 0, f.limit)
 	for {
-		rows, err := op.rows(consumerSubprojectQuery, op.regArgs(f.id, f.external, f.after, f.limit)...)
+		rows, err := op.rows(consumerSubprojectQuery, op.regArgs(f.id, f.external, f.after, f.limit, pq.Array(f.externalIDs))...)
 		if err != nil {
 			return nil, err
 		}
 		page, err := collect(rows, func(row scanner) (consumerSubprojectSummary, error) {
 			var s consumerSubprojectSummary
-			err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision)
+			err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision, &s.Permissions.Rename, &s.Permissions.Archive)
 			s.Parent = a.ProjectID
 			s.Permissions.Access = true
 			return s, err
@@ -65,7 +70,7 @@ func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]cons
 			if f.status != "" && f.status != snapshot.Status {
 				continue
 			}
-			s.Status, s.Total, s.Configured, s.Available = snapshot.Status, snapshot.Total, snapshot.Configured, snapshot.Available
+			s.setAvailability(snapshot)
 			if f.id != "" {
 				s.agents = snapshot.Agents
 			}
@@ -158,4 +163,52 @@ func consumerSubprojectList(op *operation) (reply, error) {
 		}
 	}
 	return respond(200, crObject{"subprojects": items, "nextCursor": next}), nil
+}
+
+func (s *consumerSubprojectSummary) setAvailability(snapshot subprojectSnapshot) {
+	s.Status, s.Total, s.Configured, s.Available = snapshot.Status, snapshot.Total, snapshot.Configured, snapshot.Available
+	if s.Status == "ARCHIVED" {
+		s.Permissions.Rename, s.Permissions.Archive = false, false
+	}
+}
+
+func consumerSubprojectStatuses(op *operation) (reply, error) {
+	if !op.actor.hasConsumerAction("discover") {
+		return reply{}, errForbidden
+	}
+	m, err := subprojectBody(op.request, 1)
+	if err != nil {
+		return reply{}, err
+	}
+	values := array(m, "externalProjectIds")
+	if len(values) < 1 || len(values) > 100 {
+		return reply{}, invalid("Expected 1 to 100 external project IDs")
+	}
+	ids := make([]string, len(values))
+	for i, v := range values {
+		ids[i], _ = v.(string)
+		if !consumerExternalProjectID.MatchString(ids[i]) {
+			return reply{}, invalid("Invalid external project ID")
+		}
+	}
+	// Read each visible child once, in lock order, without opening a session.
+	items, err := op.readConsumerSubprojects(consumerSubprojectFilter{externalIDs: ids, limit: len(ids)})
+	if err != nil {
+		return reply{}, err
+	}
+	visible := make(map[string]consumerSubprojectSummary, len(items))
+	for _, item := range items {
+		visible[item.External] = item
+	}
+	results := make([]crObject, len(ids))
+	for i, id := range ids {
+		row := crObject{"index": i}
+		if item, ok := visible[id]; ok {
+			row["subproject"] = item
+		} else {
+			row["error"] = errProjectInaccessible
+		}
+		results[i] = row
+	}
+	return respond(200, crObject{"results": results}), nil
 }

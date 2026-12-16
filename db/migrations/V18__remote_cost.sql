@@ -60,7 +60,6 @@ CREATE VIEW gateway_cost_budget_exposure AS
 ALTER TABLE gateway_projects
     ADD COLUMN subproject_limit bigint NOT NULL DEFAULT 100 CHECK (subproject_limit > 0),
     ADD COLUMN subproject_policy_revision bigint NOT NULL DEFAULT 1 CHECK (subproject_policy_revision > 0),
-    ADD COLUMN is_subproject boolean NOT NULL DEFAULT false,
     ADD UNIQUE (workspace_id, id, is_subproject);
 ALTER TABLE gateway_access_clients
     ADD COLUMN subproject_rate_limit bigint NOT NULL DEFAULT 10 CHECK (subproject_rate_limit > 0),
