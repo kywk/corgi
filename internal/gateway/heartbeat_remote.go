@@ -97,7 +97,7 @@ func (h remoteHealthProbe) sample(ctx context.Context) (string, time.Duration) {
 
 func (op *operation) remoteRuntimeEvidence(p Project, agentID string) (runtimeEvidence, error) {
 	e := runtimeEvidence{online: "unknown"}
-	if p.WorkspaceID != op.actor.WorkspaceID || p.ID != op.actor.ProjectID || p.checkCreation() != nil {
+	if p.WorkspaceID != op.actor.WorkspaceID || p.ID != op.actor.ProjectID || p.Status != projectActive {
 		return e, nil
 	}
 	var h remoteHealthProbe

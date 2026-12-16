@@ -95,7 +95,7 @@ func (op *operation) projectRuntimeStatus(x crObject) error {
 	if err != nil {
 		return err
 	}
-	if p.checkCreation() != nil {
+	if p.Status != projectActive {
 		runtimeDenied(x, "project_suspended")
 		return nil
 	}
