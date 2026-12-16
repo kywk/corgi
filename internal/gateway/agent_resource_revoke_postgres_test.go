@@ -16,6 +16,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
+	policy.MaxConcurrency = 2
 	f.project("alpha", policy, policy, fixtureQA)
 	consumer := f.key("alpha", fixtureQA).Token
 

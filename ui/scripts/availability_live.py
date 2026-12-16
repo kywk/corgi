@@ -96,11 +96,11 @@ def projects(browser, page):
     expect(page.locator('.availability-list li').filter(has_text='Agent upstream')).to_contain_text(
         '設定啟用／目前不可用，專案已停用')
     page.goto(ORIGIN + KEYS)
-    summary = page.locator('.key-summary summary')
+    summary = page.locator('.admin-keys-table .key-summary summary')
     expect(summary).to_have_text('專案C（另有 1 個受阻）')
     summary.press('Enter')
-    expect(page.locator('.key-summary li').filter(has_text=A)).to_contain_text('專案已停用')
-    expect(page.locator('.key-summary li').filter(has_text=C)).to_contain_text('可存取')
+    expect(page.locator('.admin-keys-table .key-summary li').filter(has_text=A)).to_contain_text('專案已停用')
+    expect(page.locator('.admin-keys-table .key-summary li').filter(has_text=C)).to_contain_text('可存取')
     page.goto(ORIGIN + PROJECT)
     toggle(page, '啟用 Project')
     page.reload()
@@ -136,7 +136,7 @@ def projects(browser, page):
 
 def masked_keys(browser, user, private_ids):
     reader = login(browser, user, KEYS)
-    expect(reader.locator('.key-summary summary')).to_have_count(2)
+    expect(reader.locator('.admin-keys-table .key-summary summary')).to_have_count(2)
     expect(reader.get_by_text('已遮罩', exact=True)).to_have_count(4)
     row = reader.locator('.admin-keys-table tr').filter(has_text='Changed')
     labels = row.get_by_text('已遮罩', exact=True)
@@ -237,7 +237,7 @@ def verify(browser):
     page.goto(ORIGIN + PROJECT)
     expect(button(page, '停用 Project')).to_be_visible()
     page.goto(ORIGIN + KEYS)
-    summary = page.locator('.key-summary summary')
+    summary = page.locator('.admin-keys-table .key-summary summary')
     expect(summary).to_contain_text('另 1 個')
     expect(page.locator('.admin-token-value')).to_have_count(0)
     search = page.get_by_role('searchbox', name='搜尋 Key 名稱')
@@ -252,7 +252,7 @@ def verify(browser):
     assert len(heights_filter) == 4 and len(set(heights_filter)) == 1 and heights_filter[0] >= 38
     summary.press('Enter')
     fits(page)
-    rows = page.locator('.key-summary li')
+    rows = page.locator('.admin-keys-table .key-summary li')
     expect(rows).to_have_count(3)
     for row in rows.all():
         expect(row).to_be_visible()
