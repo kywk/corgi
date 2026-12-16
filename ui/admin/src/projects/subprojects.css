@@ -1,0 +1,26 @@
+.subprojects { overflow-wrap: anywhere; }
+.subproject-client, .subproject-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.subproject-client, .subproject-row { padding-top: 16px; border-top: 1px solid var(--line); }
+.subproject-client > div { flex: 1 1 12rem; }
+.subproject-limit { align-items: end; }
+.subproject-limit .ag-field { flex: 1 1 10rem; max-width: 16rem; }
+.subproject-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+}
+.subproject-client > *, .subproject-filters > *, .subproject-limit > * { min-width: 0; }
+.subproject-row summary { cursor: pointer; min-height: 44px; }
+.subproject-row summary > * { margin-inline-end: 16px; }
+.subproject-row summary > span { display: inline-flex; }
+.subproject-row dl { margin-block: 12px 0; }
+@media (max-width: 760px) {
+  .subproject-row summary > code, .subproject-row summary > span:last-child { display: block; margin: 4px 0; }
+  .subproject-limit { width: 100%; }
+  .subproject-limit .ag-field { max-width: none; flex-basis: 100%; }
+}

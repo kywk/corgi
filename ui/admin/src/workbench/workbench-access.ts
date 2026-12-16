@@ -22,6 +22,11 @@ export function canWriteGovernanceSettings(session: AdminSession) {
   return workbenchAction(session, 'governance.settings.write');
 }
 
+export function canReadSubprojects(session: AdminSession, scope: AdminScope) {
+  return Boolean(scope.workspace_id && scope.project_id && session.actor.kind === 'human' &&
+    session.actor.id && workbenchAction(session, 'settings.read', scope));
+}
+
 export function canReadRehearsals(session: AdminSession, scope: AdminScope) {
   if (session.actor.kind !== 'human' || !scope.workspace_id || !scope.project_id) return false;
   return workbenchAction(session, 'evaluation.run', scope) || workbenchAction(session, 'roles.assign', scope);
@@ -94,6 +99,7 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
           case 'designer': return session.actor.kind === 'human' && has('agent.write');
           case 'agents': return has('agent.write', 'release.publish', 'settings.read', 'project.write', 'roles.assign');
           case 'agent-resources': return Boolean(resourceLibraryAccess(session, scope));
+          case 'subprojects': return canReadSubprojects(session, scope);
           case 'policy': return has('settings.read', 'project.write');
           case 'costs': return has('cost.read', 'budget.write');
           case 'tasks': return has('settings.read', 'statistics.read');
