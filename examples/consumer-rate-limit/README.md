@@ -16,6 +16,8 @@ if err != nil {
 defer resp.Body.Close()
 ~~~
 
+先為服務憑證所屬 Access Client、Project 與 summary 發布目標[指定唯一有效預設配給](../consumer-registration/README.md#標準協定與-worker)。403 或 409 時交由宿主檢查權限與配給版本，不重試或改派。
+
 Submit 以 A2A 1.0 等待模式呼叫 POST message:send。收到 HTTP 429 且 Retry-After 為有效的整數秒時，等待後原樣重送一次。取消或整體期限會中止等待。第二次仍限流或無法判讀等待時間時，呼叫端直接取得 429。
 
 HTTP 200 後檢查 task.status.state。只有 TASK_STATE_COMPLETED 才能依月報契約驗證 task.artifacts[].parts[].data.summary。其他狀態的查詢、補件與取消見[教室後端](../stem-demo/site/server.py)。

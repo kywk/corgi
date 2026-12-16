@@ -2,6 +2,8 @@
 
 學生網站只呼叫同源教室 API。Python 後端使用標準函式庫與服務 Bearer，依 [A2A 1.0 HTTP+JSON](../../docs/requirements/agent-gateway/downstream.md) 呼叫單一已核准的發布目標。請先確認 Gateway 已掛載該介面，並從 Agent Card 複製完整的 HTTP+JSON URL，保留部署前綴。
 
+先為服務 Key 所屬的 Access Client、教室 Project 與教學別名[指定唯一有效預設配給](../consumer-registration/README.md#標準協定與-worker)。更換獨立身分後須重新確認配給。三種送件模式皆使用標準 A2A 封包。
+
 ## 啟動網站
 
 使用 Python 3.10 以上版本。先將服務憑證放在僅後端可讀的 STEM_STATE_DIR/project.key。自訂 CA 才需設定 GATEWAY_CA_FILE。
@@ -78,7 +80,7 @@ outbound 清冊由服務宣告，不呼叫 `/sync`。若模型曾停用，重連
 
 1. 建立 `classroom` Workspace 及其下 Slug 為 `stem-demo` 的 Project。記下回傳的正式 ID，供節點、部署核准與 Worker 驗證使用。Project 的 limits 與 policy 允許能力 `stem.demo.qa`、資源池 `stem-demo-pool`、模型 ID `stem-tutor`，以 1 為並行上限並配置模型請求預算。
 2. 同步 OpenAI 相容 Provider，確認清冊有 `stem-tutor`，將該模型啟用於單一 `gateway` 路由，並將 Provider 授權給 `classroom`。公司 Agent `stem-demo-tutor` 綁定這組 Provider／模型，使用能力 `stem.demo.qa`、路由 `gateway`、每件 1 筆模型請求、免費及純文字 Harness。指示以繁體中文解答國高中數學、物理及化學，列出必要步驟與單位，條件不足時要求補充，婉拒非課程問題。將 Agent 分配到 `classroom`／`stem-demo`，由另一位具名管理者核准 Project 清冊後發布。 [Provider 設定](../../contracts/workbench-providers-v1.md) · [發布清冊](../../contracts/project-workbench-publication.md)
-3. 核發 `classroom` Workspace API Key，授予 `stem-demo` 內教學別名的 invoke、read、resume、cancel 權限。建立容量 1 的 managed Worker 節點 `stem-demo-model-worker`，路由為 `gateway`，資源池為 `stem-demo-pool`，`projects` 指向 `classroom`／`stem-demo`。在 Gateway 部署設定核准此節點於該 Project 使用 `layered_load` 和 `gateway_verified_finish`。分別保存節點憑證與消費端 Bearer API Key。
+3. 核發 `classroom` Workspace API Key，授予 `stem-demo` 內教學別名的 invoke、read、resume、cancel 權限，完成預設配給。建立容量 1 的 managed Worker 節點 `stem-demo-model-worker`，路由為 `gateway`，資源池為 `stem-demo-pool`，`projects` 填入 `classroom` 及步驟 1 取得的正式 Project ID。在 Gateway 部署設定核准此節點於該 Project 使用 `layered_load` 和 `gateway_verified_finish`。分別保存節點憑證與消費端 Bearer API Key。
 4. 設定上述網站環境變數並另外提供節點的 Gateway URL。使用系統 CA 時可省略 GATEWAY_CA_FILE。在 Bash 執行以下指令。每個節點身分只啟動一個程序。
 
 ~~~bash

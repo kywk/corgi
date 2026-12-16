@@ -6,6 +6,8 @@
 
 宿主保留 `document-handoff` 第 7 版定義。宿主提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。Workspace `alpha` 的 API Key 已授權 Slug 為 `reports-qa` 的專案（下文以 `{project}` 代表其 ID 或 Slug），父任務與兩個子任務都在此 Project 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
 
+請管理者為同一 Access Client、Project 下的父、摘要與草稿三個發布目標各自[指定唯一有效預設配給](../consumer-registration/README.md#標準協定與-worker)。啟動時 Gateway 固定三組配給版本，後續派工重新驗權。原版本失效回 409 時，先查原流程與配給狀態，勿改選最新版本重送。
+
 1. 宿主以 Bearer 傳送 Workspace API Key 或 OAuth 存取權杖。所有操作限同一 Workspace、Project、消費端與主體，並檢查父、摘要、草稿三個 Agent ID 的權限。啟動、派工與對帳需要 invoke，查詢需要 read，補件需要 resume，取消需要 cancel。呼叫 `POST /v1/projects/{project}/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
 
    ```sh

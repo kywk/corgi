@@ -6,7 +6,7 @@
 GET /v1/admin/costs?workspace_id=reports&project_id=prj_00000000-0000-4000-8000-000000000001&currency=TWD&group_by=key_lineage
 ```
 
-`entries` 的 `key_id` 識別送件的 Key，`key_lineage_id` 識別輪替前後共用的譜系。從明細或彙總取出 `key_lineage_id` 再查詢，即可取得該譜系的明細和總額。
+`entries` 的 `key_id` 識別送件的 Key，`key_lineage_id` 識別輪替前後共用的譜系。同一 Access Client 的獨立 Key 可共用配給，成本與流量仍分開計入各自譜系。從明細或彙總取出 `key_lineage_id` 再查詢，即可取得該譜系的明細和總額。
 
 ```http
 GET /v1/admin/costs?workspace_id=reports&project_id=prj_00000000-0000-4000-8000-000000000001&currency=TWD&key_lineage_id=key-sample-root

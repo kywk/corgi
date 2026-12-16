@@ -52,7 +52,7 @@ Worker 需申報並獲部署端依節點、Project 和模型路由核准 `layere
 
 [範例程式](cmd/web/main.go) 只監聽本機，透過標準 HTTP 呼叫核准的兩個 A2A HTTP+JSON 基底。瀏覽器或 curl 只使用產品帳密。請用合成資料，產品登入採 HTTP Basic，每次請求都要驗證。正式環境需改接產品登入、個資遮罩與權杖更新機制。
 
-先準備同一 Project 的兩個已核准別名與對應 Worker，契約見 [publishCustomerTargets](../../integration/customer_assistant_host_test.go)。兩者皆允許補件與取消，成功時交付 `answer` 的單一 JSON data part。
+這個 Web 範例另有報表任務。請為服務 Key 或委派 OAuth 所屬的每個 Access Client，在同一 Project 分別為 support 與 report [指定唯一有效預設配給](../consumer-registration/README.md#標準協定與-worker)。OAuth 還須符合原 Project、主體和 scope。準備兩個別名的對應 Worker，契約見 [publishCustomerTargets](../../integration/customer_assistant_host_test.go)。兩者皆允許補件與取消，成功時交付 `answer` 的單一 JSON data part。
 
 - 客服接收 `text` 和固定的 `feature_candidates: ["policy-documents"]`。需要補件時 Worker 回 `waiting_input`。後端依 CA-3 驗證成果，只接受文件匣連結、空卡片及指定的真人轉接回覆。產品收到 `handoff: "chatweb"` 後開啟自己的真人客服管道。
 - Whippet 類長任務先接收 `text`，Worker 回 `waiting_input` 等待對話擁有者核准。後端只在核准操作送出 `{"approved":true}`，Worker 續跑後交付 `{"report":"合成報告內容"}`。此流程只示範產品內確認，遇到 `TASK_STATE_AUTH_REQUIRED` 需另外走身分授權。
