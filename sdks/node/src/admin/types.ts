@@ -232,3 +232,39 @@ export interface SubprojectRateLimitUpdate extends Revision {
 export interface SubprojectPolicyResult extends Revision {
   auditId: string;
 }
+
+export interface SubprojectBindingInput {
+  name: string;
+  publicationId: string;
+  publicationRevision: number;
+  enabled: boolean;
+}
+
+export interface SubprojectBindingsRequest extends Revision {
+  projectId: string;
+  bindings: SubprojectBindingInput[];
+}
+
+export interface SubprojectBindingsResult extends Revision {
+  projectId: string;
+  previewHash: string;
+  publications: {
+    publicationId: string;
+    publicationRevision: number;
+    alias: string;
+    agentId: string;
+  }[];
+  bindings: {
+    name: string;
+    requirementId: string;
+    requirementRevision: number;
+    skills: string[];
+    enabled: boolean;
+    missing: string[];
+    proposed?: SubprojectBindingInput;
+    bindingId?: string;
+    bindingRevision?: number;
+    publicationId?: string;
+    publicationRevision?: number;
+  }[];
+}

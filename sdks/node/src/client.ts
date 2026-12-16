@@ -1,4 +1,4 @@
-import { subprojects, type SubprojectRequest } from "./subprojects.js";
+import { subprojects, type SubprojectRequest, type SubprojectDetail } from "./subprojects.js";
 export type { CreateSubprojectOptions, CreateSubprojectRequest, ListSubprojectsQuery,
   SubprojectStatus, SubprojectSummary, SubprojectDetail, SubprojectPage } from "./subprojects.js";
 import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
@@ -33,7 +33,7 @@ export {
   type EventType,
 } from "./status.js";
 
-export type { Profile, Options, ProjectSummary, ProjectOptions, RegistrationMode, Source, PlanResult,
+export type { SubprojectSelector, Profile, Options, ProjectSummary, ProjectOptions, RegistrationMode, Source, PlanResult,
   RegistrationResult, Registration, ProjectResult, AgentStatus, Problem, RegistrationItem,
   RegistrationState } from "./registration.js";
 import type { ProjectSummary } from "./registration.js";
@@ -121,7 +121,7 @@ export class Corgi {
   }
 
   project(ref?: string): ProjectClient {
-    const all = new Set(this.#refs.values());
+    const all = new Set([...this.#refs.values()].filter(b => b.persistent));
     const binding =
       ref === undefined && all.size === 1
         ? all.values().next().value
@@ -183,6 +183,13 @@ export class Corgi {
   }
 
   #open(d: Declaration): ProjectClient {
+    const binding = this.#track(d);
+    binding.persistent = true;
+    if (!binding.cache.project) queueMicrotask(() => binding.start());
+    return binding.handle;
+  }
+
+  #track(d: Declaration): Binding {
     const ref = d.ref;
     if (!this.#checkKey()) throw Error("Client closed or key invalid");
     let b = this.#refs.get(ref);
@@ -190,6 +197,16 @@ export class Corgi {
       b = new Binding(d, {
         endpoint: this.#endpoint,
         control: this.#control,
+        acquire: declaration => {
+          const child = this.#track(declaration);
+          child.users++;
+          return child;
+        },
+        release: child => {
+          if (--child.users || child.persistent) return;
+          for (const [key, value] of this.#refs) if (value === child) this.#refs.delete(key);
+          child.finish("CLOSED", "closed");
+        },
         subprojectRequest: ({ path, signal, body, key }) => executeHttpRequest({
           url: this.#endpoint + path, fetch: this.#transport(),
           method: body ? "POST" : "GET", body, subprojectCreate: !!body,
@@ -207,7 +224,7 @@ export class Corgi {
           method: "POST", body, signal, fetch: this.#transport(b),
           headers: { Authorization: "Bearer " + this.#options.apiKey,
             "Content-Type": "application/json", Accept: stream ? "text/event-stream" : "application/json" },
-          allowRetry: !stream, checkNativeSend, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
+          allowRetry: !stream && b.cache.project?.parentProjectId === null, checkNativeSend, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
           allowInsecureHttp: !!this.#options.allowInsecureHttp,
         }),
         agent: (b, alias) => this.#agent(b, alias),
@@ -226,10 +243,8 @@ export class Corgi {
         },
       });
       this.#refs.set(ref, b);
-      const binding = b;
-      queueMicrotask(() => binding.start());
-    } else if (b.cache.state === "UNAUTHORIZED" || !b.cache.project && b.cache.error) b.start();
-    return b.handle;
+    }
+    return b;
   }
 
   #bind(b: Binding, hello: PlanResult) {
@@ -245,7 +260,17 @@ export class Corgi {
     if (hello.errors[0]) throw problemError(hello.errors[0]);
     const p = hello.projects[0]!;
     if (b.id && p.id !== b.id) throw failure("project_inaccessible", "AuthorizationError");
+    const selector = b.declaration.subproject;
+    const parent = selector && this.#refs.get(selector.parent);
+    if (parent && (parent.id && parent.id !== p.parentProjectId ||
+        parent.cache.project && parent.cache.project.accessClient !== p.accessClient))
+      throw failure("identity_mismatch", "AuthorizationError");
     const other = this.#refs.get(p.id);
+    if (other?.cache.project && (other.cache.project.parentProjectId !== p.parentProjectId ||
+        other.cache.project.accessClient !== p.accessClient ||
+        selector && other.declaration.subproject &&
+        selector.externalProjectId !== other.declaration.subproject.externalProjectId))
+      throw failure("identity_mismatch", "AuthorizationError");
     const bySlug = p.slug ? this.#refs.get(p.slug) : undefined;
     for (const match of [other, bySlug]) {
       if (match && match !== b && (!compatible(match.declaration, b.declaration) ||
@@ -333,6 +358,8 @@ function query(cursor?: string) {
 interface Host {
   endpoint: string;
   control: Control;
+  acquire: (d: Declaration) => Binding;
+  release: (b: Binding) => void;
   subprojectRequest: SubprojectRequest;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
@@ -345,6 +372,8 @@ interface Host {
 }
 
 class Binding {
+  users = 0;
+  persistent = false;
   id?: string;
   cache: Cache;
   private readonly messages = new Messages();
@@ -372,7 +401,7 @@ class Binding {
   }
 
   start() {
-    if (this.host.check() && !this.redirect && !this.flight)
+    if (this.cache.state !== "CLOSED" && this.host.check() && !this.redirect && !this.flight)
       void this.refresh().catch(() => {});
   }
 
@@ -392,7 +421,7 @@ class Binding {
 
   async refresh(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
-    if (!this.host.check()) throw this.cache.error ?? new ProjectUnavailableError(this.status());
+    if (this.cache.state === "CLOSED" || !this.host.check()) throw this.cache.error ?? new ProjectUnavailableError(this.status());
     if (!this.flight) {
       const delay = this.earliest - performance.now();
       if (delay > 0) {
@@ -420,6 +449,8 @@ class Binding {
   async reload(input: ManifestInput, mode: ReloadMode = "when-approved", signal?: AbortSignal): Promise<Diff> {
     signal?.throwIfAborted();
     if (mode !== "when-approved" && mode !== "immediate") throw failure("invalid_mode", "ConfigurationError");
+    if (this.declaration.subproject || this.cache.project?.parentProjectId)
+      throw failure("permission_denied", "AuthorizationError");
     const current = this.declaration;
     const next = declare({ manifest: input, source: current.source === "hybrid" ? "hybrid" : "manifest",
       registration: current.mode, profile: current.profile, requireOnline: current.requireOnline });
@@ -429,6 +460,7 @@ class Binding {
     }
     this.guard();
     const project = this.cache.project!;
+    if (project.parentProjectId) throw failure("permission_denied", "AuthorizationError");
     const manifest = next.manifest!;
     if (next.ref !== project.id && next.ref !== project.slug)
       throw failure("project_inaccessible", "AuthorizationError");
@@ -576,6 +608,8 @@ class Binding {
 
   merge(other: Binding) {
     this.stop();
+    other.users += this.users;
+    other.persistent ||= this.persistent;
     this.redirect = other;
     for (const waiter of this.waiters) other.waiters.add(waiter);
     this.waiters.clear();
@@ -650,7 +684,7 @@ class Binding {
       if (err instanceof CorgiApiError) {
         if (["project_suspended", "access_client_mismatch"].includes(err.code)) {
           this.finish("UNAUTHORIZED", err.code, err);
-        } else if (["version_mismatch", "version_conflict", "binding_conflict", "binding_disabled",
+        } else if (["agent_not_configured", "version_mismatch", "version_conflict", "binding_conflict", "binding_disabled",
           "binding_revoked", "resource_revoked", "target_disabled", "dependency_unavailable",
           "permission_denied"].includes(err.code)) {
           if (!this.cache.deny(name, bindingId, bindingRevision, err.code)) throw err;
@@ -683,8 +717,12 @@ class Binding {
 
   readonly handle = {
     ...this.observable(),
-    ...subprojects(() => this.current.id ?? this.current.declaration.ref,
-      request => this.host.subprojectRequest(request)),
+    subprojectRef: (externalProjectId: string): SubprojectClient => childReference(this.current, this.host, externalProjectId),
+    ...subprojects(() => {
+      const b = this.current;
+      if (b.declaration.subproject || b.cache.project?.parentProjectId) throw failure("invalid_state");
+      return b.id ?? b.declaration.ref;
+    }, request => this.host.subprojectRequest(request)),
     reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
       this.current.reload(input, mode, signal),
     agent: (alias: string) => this.current.agent(alias),
@@ -765,6 +803,78 @@ class Binding {
       },
     };
   }
+}
+
+export interface SubprojectClient {
+  open(opts?: Call): Promise<void>;
+  status(opts?: Call): Promise<SubprojectDetail>;
+  refresh(opts?: Call): Promise<void>;
+  invoke(name: string, request: MessageRequest, opts?: Call): Promise<SendMessageResponse>;
+  close(): Promise<void>;
+}
+
+function childReference(parent: Binding, host: Host, externalProjectId: string): SubprojectClient {
+  const { ref, profile, requireOnline } = parent.declaration;
+  const declaration = declare({ subproject: { parent: ref, externalProjectId }, profile, requireOnline });
+  const lifetime = new AbortController();
+  let lease: Binding | undefined;
+
+  async function use<T>(opts: Call | undefined, action: (b: Binding, signal: AbortSignal) => Promise<T>,
+    agentName?: string, refresh = false): Promise<T> {
+    const signal = opts?.signal ? AbortSignal.any([lifetime.signal, opts.signal]) : lifetime.signal;
+    try {
+      signal.throwIfAborted();
+      if (!host.check()) throw parent.current.cache.error ?? failure("closed");
+      if (!parent.current.cache.project) await parent.current.refresh(signal);
+      signal.throwIfAborted();
+      const source = parent.current.cache.project;
+      if (!source || source.parentProjectId) throw failure("invalid_state");
+      lease ??= host.acquire(declaration);
+      const binding = lease.current;
+      if (refresh || !binding.cache.project) await binding.refresh(signal);
+      signal.throwIfAborted();
+      const child = binding.current;
+      const project = child.cache.project;
+      if (!project || project.parentProjectId !== source.id || project.accessClient !== source.accessClient)
+        throw failure("identity_mismatch", "AuthorizationError");
+      return await action(child, signal);
+    } catch (err) {
+      if (!(err instanceof CorgiApiError)) throw err;
+      throw new CorgiApiError({ ...err, message: err.message, cause: err, externalProjectId, agentName,
+        retryable: err.code === "agent_not_configured" ? false : err.retryable });
+    }
+  }
+
+  return {
+    open: opts => use(opts, async () => {}),
+    refresh: opts => use(opts, async () => {}, undefined, true),
+    status: opts => use(opts, async (child, signal) => {
+      // Availability lacks the six-state summary. Never install detail as heartbeat evidence.
+      let detail: SubprojectDetail;
+      try {
+        detail = await parent.handle.getSubproject(child.id!, { signal });
+      } catch (error) {
+        if (!signal.aborted && error instanceof CorgiApiError && [403, 404].includes(error.statusCode))
+          child.finish("UNAUTHORIZED", error.code, error);
+        throw error;
+      }
+      signal.throwIfAborted();
+      child.guard();
+      if (detail.externalProjectId !== externalProjectId) {
+        child.finish("UNAUTHORIZED", "identity_mismatch");
+        throw failure("identity_mismatch", "AuthorizationError");
+      }
+      return detail;
+    }),
+    invoke: (name, request, opts) => use(opts, (child, signal) =>
+      child.handle.agent(name).sendMessage(request, { signal }), name),
+    async close() {
+      if (lifetime.signal.aborted) return;
+      lifetime.abort(failure("closed"));
+      if (lease) host.release(lease.current);
+      lease = undefined;
+    },
+  };
 }
 
 export type ProjectClient = Binding["handle"];

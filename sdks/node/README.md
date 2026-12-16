@@ -146,7 +146,7 @@ if (await agent.waitUntilAvailable({ timeout: 15000 })) {
 - `send(input, { messageId?, signal? })` 和 `sendMessage({ input, messageId?, contextId?, taskId? }, { signal? })` 呼叫正式 Project ID 下的 `POST messages:send`。輸入為文字或 JSON 物件。SDK 固定握手的名稱和配給版本，已宣告需求另帶 manifestHash。省略 messageId 時產生 UUID。回傳 `SendMessageResponse` 的 task 是原生 `NativeTask`，含 taskId、contextId、字串 status 和選填 output。
 - `streamMessage({ input }, { signal? })` 呼叫 `POST messages:stream`。以 `for await (const event of ...)` 讀取每筆 `StreamEvent` 的 event.task。`sendAndWait` 讀到串流結束，回傳最後一筆 Task，可傳 timeoutMs。兩種訊息方法也接受 `SendMessageRequest` 中單一使用者 text 或 data part，不接受 A2A 專屬設定。
 - 續行需 resume 權限。使用同一 Client、Project 和 Agent，沿用原 taskId、contextId 和配給版本，新補件使用新 messageId。串流續行可直接傳 `{ input, taskId, contextId }`。SDK 在記憶體保留非終態任務的配給，未知任務、跨 Agent 或對話不符回 version_mismatch。重新連線後不會用新配給猜測原任務的版本。
-- `send`、`sendMessage` 和 `resumeInput` 遇暫時網路錯誤或可重試的 HTTP 429、502–504，初次送出後預設最多再試 3 次。每次沿用同一主體、專案、messageId、Context、taskId、完整輸入、配給 ID 與版本，由 Gateway 重新驗權。若結果仍未知，請保留原識別碼和完整請求，勿另建新工作。
+- 一般專案的 `send`、`sendMessage` 和 `resumeInput` 遇暫時網路錯誤或可重試的 HTTP 429、502–504，初次送出後預設最多再試 3 次。每次沿用同一主體、專案、messageId、Context、taskId、完整輸入、配給 ID 與版本，由 Gateway 重新驗權。若結果仍未知，請保留原識別碼和完整請求，勿另建新工作。
 - 在 `Corgi.connect` 設 `retryPolicy: { maxRetries: 0 }` 可關閉送件及一般讀取重試，與控制請求的 `maxAttempts` 分開。預設從 200 毫秒倍增退避並加入抖動，上限 5 秒。實際等待取退避、標頭 `Retry-After` 與正文 `error.retryAfter`（秒）三者最長值。
 - 取消、關閉 Client、衝突、撤銷、換版或心跳都不會觸發重送。串流與 `sendAndWait` 不自動重試。收到 `version_mismatch` 或 `resource_revoked` 會停用該配給的本機送件狀態，不改走別名或其他版本。既有任務查詢、訂閱、取消和下載仍由 Gateway 驗權。
 
@@ -242,7 +242,7 @@ try {
 
 Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。
 
-## SP1 子專案建立與查詢
+## 子專案建立與查詢
 
 母案可用正式 ID 或 Slug。所有操作沿用母案 Workspace API Key，需有 `discover`。建立另需管理員對來源 Access Client 和母案開權，預設關閉。母案握手的 `parentProjectId` 仍為 `null`，`permissions.createSubproject` 可為 `true`。Gateway 會逐次驗權。以下操作不啟動子案握手、心跳或送件。
 
@@ -272,6 +272,36 @@ try {
 - `subproject(externalProjectId)` 精確查詢，無可見項目回傳 `undefined`。`listSubprojects` 可帶 `externalProjectId`、`status`、`limit`（預設 50，最多 100）與 `cursor`，末頁 `nextCursor` 為 `null`。翻頁時保留篩選條件。`getSubproject` 只收子案正式 ID，回傳摘要及可見的 `agents`，未配給原因為 `agent_not_configured`。四個方法都可在第二個參數傳入 `signal`。
 - `CorgiApiError` 保留 `statusCode`、`code`、`retryable`、`retryAfterSeconds` 和請求中已知的 `externalProjectId`。400、401、403、404、409 不重試。詳情的錯母案、無權與不存在同回 404 `project_inaccessible`。409 的 `idempotency_conflict` 請核對原請求，`external_project_id_conflict` 請查現名，`subproject_limit_exceeded` 請聯絡管理員。
 
+### 同一把 Key 開啟多個子案
+
+`parent.subprojectRef(externalProjectId)` 只取得參照。首次呼叫 `open()`、`status()`、`refresh()` 或 `invoke()` 時，以 `{ subproject: { parent, externalProjectId }, source: "discover" }` 握手，核對母案正式 ID 與來源 Access Client。子案的 `parentProjectId` 是字串，`createSubproject` 固定為 false。已知正式 ID 也可用 `ref` 直接探索。子案不接受 Manifest 或需求寫入。
+
+以下程式放在上述 `client.close()` 前，兩個外部 ID 須已存在。服務重啟時可以直接選案。
+
+```js
+const children = ["WS-001", "WS-002"].map(id => parent.subprojectRef(id));
+try {
+  for (const child of children) {
+    const detail = await child.status();
+    if (!detail.agents.some(a => a.name === "writer" && a.available)) continue;
+    try {
+      const { task } = await child.invoke("writer", { input: { note_id: "welcome" } });
+      console.log(task.taskId);
+    } catch (error) {
+      if (error.code !== "agent_not_configured") throw error;
+      console.warn(error.externalProjectId, error.agentName, error.code);
+    }
+  }
+} finally {
+  await Promise.all(children.map(child => child.close()));
+}
+```
+
+- `status()` 讀取子案詳情，回傳 `configured`、`available`、`total`、逐項原因及六態之一，依序為 `ARCHIVED`、`SUSPENDED`、`AVAILABLE`、`PARTIALLY_AVAILABLE`、`PENDING_CONFIGURATION`、`UNAVAILABLE`。部分可用時仍須逐項確認。
+- 送件依握手與心跳的配給版本和證據期限判斷。管理員調整後可用 `await child.refresh()` 立即更新。預設每 10 秒以正式 ID 發出 GET availability，並行更新共用請求，304 不延長證據。每個方法可傳 `{ signal }`，取消單次等待不影響其他參照。
+- `invoke(name, request, options?)` 需要 `invoke` 權限，回傳與 `sendMessage` 相同的 `{ task }`。子案送件不自動重試，也不回退到母案。未配給時 `CorgiApiError` 含 `code="agent_not_configured"`、`externalProjectId`、`agentName` 和 `retryable=false`。本機阻擋時 `statusCode=0`，Gateway 拒絕時保留 HTTP 409。401 會清除同 Key 全部專案的快照。
+- 同一 Client 的參照共用正式子案排程，最後一個參照 `close()` 時停止。直接透過 `connect` 或 `projects.open` 開啟的專案會保留到 `client.close()`。關閉不會刪除伺服器配置。
+
 ### 管理子專案
 
 管理清單的選填欄位 `latestRejection` 只向可調整政策的工作區管理員提供最近一筆仍保留的建立拒絕時間 `at`（UTC）與錯誤碼 `code`。欄位省略時不能推定從未遭拒。
@@ -293,4 +323,25 @@ if (source) {
 
 管理清單不分頁，含 `activeCount`、`pendingCount`、`clients` 和 `subprojects`。母案未封存上限預設 100，可單獨修改，`accessClient` 與 `createSubproject` 必須成對。來源 Client 跨母案、跨 Key 最近 60 秒新增上限預設 10。兩種上限均為正整數，各自修訂從 1 起。兩種 PATCH 都回傳 `{ revision, auditId }`，不自動重送。遇 `revision_conflict` 先重讀確認。
 
-從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [SP1 共用向量](../../integration/testdata/subproject/cases.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP1 OpenAPI 的契約目錄絕對路徑。
+### 預覽與套用子案配給
+
+具名的現屬工作區管理員需有 `binding.manage`。以空陣列預覽，可讀取需求、缺件及可選的當地發布版本 `publications`。由管理員選定發布後，使用同一份輸入及預覽雜湊確認。需求名不可重複，最多 100 項，逐項明確指定 `enabled`。首次啟用會啟動待配置子案。
+
+```js
+const query = { projectId: child.id, revision: child.revision, bindings: [] };
+const choices = await admin.previewSubprojectBindings(workspaceId, query);
+const selected = choices.publications.find(p => p.publicationId === selectedPublicationId);
+if (selected) {
+  const request = { ...query, bindings: [{ name: "writer", enabled: true,
+    publicationId: selected.publicationId, publicationRevision: selected.publicationRevision }] };
+  const preview = await admin.previewSubprojectBindings(workspaceId, request);
+  // 管理員確認預覽內容後才送出
+  const result = await admin.applySubprojectBindings(workspaceId,
+    { ...request, previewHash: preview.previewHash });
+  console.log(result.revision, result.auditId);
+}
+```
+
+預覽不寫入。套用不自動重送。409 `revision_conflict` 需重新讀取並預覽，`invalid_state` 先處理需求或資源問題。
+
+從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [建立與握手樣本](../../integration/testdata/subproject/cases.json)及 [SP2 共用樣本](../../integration/testdata/subproject/sp2.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP2 OpenAPI 的契約目錄絕對路徑。

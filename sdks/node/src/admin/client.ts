@@ -11,6 +11,8 @@ import type { FetchLike } from "../types.js";
 import type {
   AccessClientList,
   AdminSubprojectList,
+  SubprojectBindingsRequest,
+  SubprojectBindingsResult,
   SubprojectPolicyUpdate,
   SubprojectRateLimitUpdate,
   SubprojectPolicyResult,
@@ -70,6 +72,21 @@ function extractSessionCookie(headers: Headers): string | undefined {
 
 function positive(value: number) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+function bindingRequest({ projectId, revision, bindings }: SubprojectBindingsRequest) {
+  if (!positive(revision) || typeof projectId !== "string" || !projectId.trim() ||
+      !Array.isArray(bindings) || bindings.length > 100)
+    throw TypeError("Invalid subproject bindings");
+  const names = new Set<string>();
+  const rows = bindings.map(({ name, publicationId, publicationRevision, enabled }) => {
+    if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || names.has(name) ||
+        typeof publicationId !== "string" || !publicationId.trim() || !positive(publicationRevision) ||
+        typeof enabled !== "boolean") throw TypeError("Invalid subproject binding");
+    names.add(name);
+    return { name, publicationId, publicationRevision, enabled };
+  });
+  return { projectId, revision, bindings: rows };
 }
 
 function segment(value: string) {
@@ -306,6 +323,21 @@ export class CorgiAdminClient {
   listSubprojects(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
     return this.#workspace<AdminSubprojectList>(workspaceId, "GET",
       `/projects/${segment(projectId)}/subprojects`, undefined, opts);
+  }
+
+  previewSubprojectBindings(workspaceId: string, req: SubprojectBindingsRequest, opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectBindingsResult>(workspaceId, "POST",
+      "/subproject-bindings/preview", bindingRequest(req), opts);
+  }
+
+  applySubprojectBindings(workspaceId: string, req: SubprojectBindingsRequest & { previewHash: string },
+    opts?: AdminRequestOptions) {
+    const body = bindingRequest(req);
+    if (!body.bindings.length || typeof req.previewHash !== "string" || !/^sha256:[0-9a-f]{64}$/.test(req.previewHash))
+      throw TypeError("Invalid subproject binding confirmation");
+    const confirmed = { ...body, previewHash: req.previewHash };
+    return this.#workspace<SubprojectBindingsResult & { auditId: string }>(workspaceId, "POST",
+      "/subproject-bindings/apply", confirmed, opts);
   }
 
   updateSubprojectPolicy(workspaceId: string, projectId: string, req: SubprojectPolicyUpdate,

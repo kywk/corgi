@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const contracts = resolve(rootDir, "../../contracts");
+const contracts = process.env.CORGI_CONTRACTS_DIR || resolve(rootDir, "../../contracts");
 const checkOnly = process.argv.includes("--check");
 
 function findTsc() {
