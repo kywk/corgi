@@ -1,6 +1,6 @@
-# HTTP 與 SDK 契約提案
+# HTTP 與 SDK 目標契約
 
-**尚未實作。** SP0 以共用樣本定稿，各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
+**尚未開放。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
 
 ## 消費端
 
@@ -32,7 +32,7 @@ P = `/v1/projects/{parent}/subprojects`，parent 是母案正式 ID 或 Slug。C
 }
 ```
 
-握手仍用 POST /v1/handshake，支援母案參照加 externalProjectId 的結構化選擇器，與直接指定 Project 互斥。摘要與握手放寬 parentProjectId 的固定 null 及 createSubproject 的固定 false，僅可建立的母案回 true。保留原 Access Client 身分。消費端毋須傳目標 Workspace。握手後沿用正式子案 ID 的 availability、送件及任務路由，經[授權解析](governance.md)重驗。狀態詳細項含需求名、可用性、原因、配給版本與證據期限。子案禁止藉註冊寫入需求。
+握手仍用 POST /v1/handshake，每一項的 `subproject` 包含 `parent` 與 `externalProjectId`，與直接指定 Project 的 `ref` 互斥。摘要與握手放寬 parentProjectId 的固定 null 及 createSubproject 的固定 false，僅可建立的母案回 true。保留原 Access Client 身分。消費端毋須傳目標 Workspace。握手後沿用正式子案 ID 的 availability、送件及任務路由，經[授權解析](governance.md)重驗。狀態詳細項含需求名、可用性、原因、配給版本與證據期限。子案禁止藉註冊寫入需求。
 
 ## 管理端
 

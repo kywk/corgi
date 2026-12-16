@@ -40,7 +40,7 @@ rg -ic 'references gateway_projects\b' db/migrations
 - V14 的 gateway_active_push、push_config、push_delivery 綁定目的地、任務、發布與憑證。切換時取消舊訂閱，拒絕待投遞事件改送新地址。heartbeat_http 的 ETag 已含 regArgs、Key、操作、目標、實例、Manifest 與快照，須再涵蓋來源授權修訂、母子案、epoch、需求及配給版本。過期條件請求不可沿用 304。
 - V15 工具核准、V16 run binding pins 依原配給和主體。V17 Connector 依路由及 generation，無直接 Project FK，禁止舊呼叫改接新路由。V18 remote_costs 與 V1 task_charges 由 task_id 回查，保留終態結算及去重，禁止按目前持有人重新歸帳。
 
-### 原 Key 到目標 consumer 的橋接提案（待 SP01／SP11 核對）
+### 原 Key 到目標 consumer 的映射（SP01／SP02 定案，SP11 建立約束）
 
 1. 保留來源 Key、譜系及母案 consumer。依來源 Workspace、Access Client、母案完整鍵與 child_id 驗證關係，重驗操作與目標，單案明拒優先。獨立授權另驗完整路徑。
 2. 以來源 Workspace、Access Client、child_id、epoch 明確對應目標 Workspace、Project 及當地專用 Access Client／consumer。當地主體無 Key、無 OAuth 登入，另設用途限制。按此主體建 principal、context 和當地發布配給。禁止同名推導或複製憑證。
@@ -61,4 +61,4 @@ env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectAC01Storage
 | SourceAndEpoch | 實表同名 Client、譜系、兩地同 ID 投影。查詢內模擬來源映射及 A1 → B2 → A3，拒絕同名外域 Key、其他案、撤母授權與舊 epoch |
 | TaskAndArtifactFK | 使用 **internal job**，consumer_id、principal、發布及 context 均空，各地用當地 Key。改寫投影或任務歸屬應得 23514，跨域 Key 或附件應得 23503。實表檢查舊件晚完成的結果、事件及物件，任務對 epoch 的關係為查詢內測資 |
 
-SP02 以 Go 1.27.5 編譯，主代理另回報三項 DB 試驗通過。未實作持久化歷程、橋接交易、正式 consumer 送件或跨域結果授權。上述試驗不涵蓋 HTTP、三語契約、並行切換、推播與實際收據對帳，不能據此放行 SP1。
+三項試驗與既有 TestAgentTasksSchema 結果見[驗證紀錄](verification.md)。後者另證實無當地 Key 的 consumer 任務可綁定當地 principal、context 及發布版本。未實作持久化歷程、橋接交易、正式 consumer 送件或跨域結果授權。上述試驗不涵蓋 HTTP、三語契約、並行切換、推播與實際收據對帳，不能據此放行 SP1。
