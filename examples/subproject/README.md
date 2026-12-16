@@ -34,3 +34,15 @@ CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^Tes
 範例的 `CORGI_SP3_LIVE=1` 分支先批查重複及不可見項，再以獨立管理用戶端查詢建立者授權、開放更名及封存。消費端更名後，管理端預覽並確認兩案的 writer 配給與啟用。最後消費端封存第一案並重查，成功印出 `SP3_OK` 與兩個正式 ID。批查不新增心跳。管理會話與消費端 Key 只在隔離測試程序同時提供，正式服務請分開保管。
 
 單案或批次每列省略 `accessClient` 時，配置對象為建立者。選擇別的來源須先建立獨立授權，再對其共同需求另行預覽及確認。不要把建立者的配給 ID 交給另一個來源。部分成功時，只為失敗列重新取得版本及預覽。
+
+## 跨工作區沿用原連線（SP4）
+
+在[整合測試環境](../../integration/README.md)執行下列指令。測試依序啟動 Go、Java、Node.js 範例，設定 CORGI_SP4_LIVE=1 並協調各階段。管理員在獨立流程執行移轉與重配。
+
+```sh
+CORGI_TEST_LIVE_SDK=1 go test -v -count=1 ./integration -run '^TestSubprojectLiveTransfer$'
+```
+
+服務使用原母案 Key、母案與外部 ID。Gateway 驗證來源身分並依持有期間解析執行身分。待決期間由 A 管理。B 接受後可查狀態，舊配給送件回 409 agent_not_configured。B 核准並啟用後以原連線呼叫，移回 A 時再次等待當地啟用。不得自動重送業務請求。
+
+以原任務 ID 取得歷史結果，保留原持有期間的費用。撤權或明拒後停止查詢與下載。清單與批查不開心跳，使用完畢釋放最後一個參照。詳見[消費端指南](../../docs/guides/consumer-integration.md)。

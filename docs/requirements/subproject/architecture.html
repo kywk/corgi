@@ -49,7 +49,7 @@ h1{font-size:clamp(23px,3vw,30px)}
 p{color:var(--muted)}
 h2{font-size:18px}
 section{margin-top:20px;background:white;border:1px solid var(--line);border-radius:var(--radius-lg);overflow:hidden}
-nav{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
+nav{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
 button{background:white;border:none;font:inherit;color:var(--muted);padding:14px 4px;cursor:pointer;border-bottom:3px solid transparent}
 button:hover{background:var(--ground)}
 button[aria-pressed=true]{font-weight:600;color:var(--blue);background:var(--subtle);border-color:var(--blue)}
@@ -64,7 +64,7 @@ button:focus-visible{outline:3px solid var(--focus);outline-offset:-4px}
 #tree .leaf text{font-size:15px}
 aside{padding:16px 24px;background:var(--ground);border-top:1px solid var(--line)}
 article{margin:26px 0 0}
-ol{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:0;list-style:none;margin:12px 0}
+ol{display:grid;grid-template-columns:repeat(5,1fr);gap:20px;padding:0;list-style:none;margin:12px 0}
 li{border-top:2px solid var(--line);padding-top:10px}
 li strong{color:var(--blue)}
 li p{font-size:14px;margin-top:4px}
@@ -90,6 +90,7 @@ li p{font-size:14px;margin-top:4px}
 <button aria-pressed="false">02　部分啟用</button>
 <button aria-pressed="false">03　移轉生效</button>
 <button aria-pressed="false">04　重新配給</button>
+<button aria-pressed="false">05　移回來源</button>
 </nav>
 <svg id="tree" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="母子專案與 Agent 配給"></svg>
 <aside aria-live="polite"><h2 id="phase"></h2><p id="note"></p></aside>
@@ -101,6 +102,7 @@ li p{font-size:14px;margin-top:4px}
 <li><strong>02　來源管理員啟用</strong><p>只啟用撰寫。審查仍不可送件，也不會改用母案資源。</p></li>
 <li><strong>03　雙方同意移轉</strong><p>舊任務留在 A 完成及結算。新件停收，更名與封存權關閉。</p></li>
 <li><strong>04　目標管理員重配</strong><p>在 B 重新配置並啟用兩項需求。原 Key 恢復送件，新費用歸 B。</p></li>
+<li><strong>05　移回 A3</strong><p>重建執行身分。A1 配給不復活，B2 任務仍歸 B。</p></li>
 </ol>
 </article>
 <noscript>請啟用瀏覽器 JavaScript 顯示互動樹狀圖。</noscript>
@@ -110,14 +112,15 @@ const phases=[
  ['待配置','建立後可查詢狀態。所有 Agent 均未配給，不建立任務或產生推論費用。'],
  ['部分可用','工作區 A 已啟用撰寫，審查仍待配置。已接受的工作按 A 的配給與費率執行。'],
  ['移轉後待配置','工作區 B 接受移轉。原 Key 可查詢，但新件必須等 B 的管理員重新啟用。'],
- ['全部可用','同一把母案 Key 與 WS-001 繼續使用。新任務由工作區 B 承接，平臺毋須回填憑證。']
+ ['全部可用','同一把母案 Key 與 WS-001 繼續使用。新任務由工作區 B 承接，平臺毋須回填憑證。'],
+ ['移回後待配置','工作區 A 進入第 3 期。舊配置不再生效，須再次核准與啟用。']
 ]
 const tree=document.querySelector('#tree'), buttons=[...document.querySelectorAll('button')]
 const mobile=matchMedia('(max-width: 760px)')
 let step=0
 function draw(){
  const small=mobile.matches, w=small?360:960
- const group=step<2?'A':'B', state=phases[step][0]
+ const group=(step<2||step===4)?'A':'B', state=phases[step][0]
  const labels=['結帳測試','登入測試']
  const agents=['撰寫','審查']
  const ink='var(--muted)'

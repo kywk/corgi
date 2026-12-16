@@ -2,7 +2,7 @@
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉與重配四個階段。
 
-**SP3 已放行，下一批 SP4 從 SP41 開始。** 先讀[驗證與限制](verification.md)、[操作矩陣](../../../contracts/subproject-sp0.md)與[資料約束](data-model.md)。 本包承接 PA51。先讀 [Q1–Q41](spec.md)、[流程圖](architecture.md)、[現況差異](inventory.md)，再按[批次](plan.md)領取[任務](tasks.md)。設計依據為 [ADR-0013](../../adr/0013-subproject-agent-approval.md) 與 [ADR-0014](../../adr/0014-subproject-parent-key.md)。
+**SP4 已放行，下一批 SP5 從 SP51 開始。** 先讀[驗證與限制](verification.md)、[操作矩陣](../../../contracts/subproject-sp0.md)與[資料約束](data-model.md)。 本包承接 PA51。先讀 [Q1–Q41](spec.md)、[流程圖](architecture.md)、[現況差異](inventory.md)，再按[批次](plan.md)領取[任務](tasks.md)。設計依據為 [ADR-0013](../../adr/0013-subproject-agent-approval.md) 與 [ADR-0014](../../adr/0014-subproject-parent-key.md)。
 
 | 工作 | 先讀 | 首項交付 |
 | --- | --- | --- |
@@ -14,8 +14,11 @@
 
 開工前讀 [AGENTS.md](../../../AGENTS.md)，核對分支、工作樹及各路徑所有權。SP01 與 SP02 已確認[來源身分與歷史查詢方案](inventory.md)。SP11 已建立歸屬與區間約束。SP21–23 已完成同工作區單案核准與執行。SP31、SP32 已通過 AC10–13。實機入口與紀錄依專案規則留在私人目錄。
 
-## SP4 進場條件
+## SP5 進場條件
 
-- SP41 依賴已放行的 SP32。從同工作區的完整來源身分、Key lineage、逐 Key 限制、獨立授權與優先明拒開始。先定義兩端管理權與同意紀錄，禁止依同名 Access Client 重新綁定。在同一交易重驗雙方權限、歸屬和修訂，切換歸屬區間與當地映射，停用舊配置，目標端重新核准。移轉時更名與封存權重設為關閉。
-- SP42 依賴 SP41。以接受交易為界，交錯兩個 Gateway 的送件和移轉。舊任務、對話、附件、預留、費用與收據留在原歸屬。查詢重驗原主體及現有讀權，目標端不得取得舊資料。
-- SP43 依賴 SP41，正式串接 SP42。後臺驗雙方同意、拒絕及取消。三語沿用原 Key 與連線，清除失效映射與快照，丟棄遲到回應，重新驗權及取得目標端配給後才可送件。AC14–16 尚待實際跨區驗證。
+[AC01–16 已通過隔離環境驗收](verification.md)。HTTP v1、兩份 OpenAPI 3.1.0、握手 1.0 與 Flyway V18 維持原版本。測試庫須依本版初始結構重建。
+
+- SP41 完成雙方同意、單一歸屬區間與當地映射。來源 Key 不換區。移回仍須重新配置，見[延續矩陣](governance.md)。
+- SP42 以接受交易固定歸屬與費率。歷史任務、附件、費用及收據留在各期，查閱須具原身分及現行讀權。
+- SP43 完成兩端後臺及三語原連線更新。SP51 依賴 SP43，負責 AC17 與 AC01–16 回歸。在正式部署環境驗證具名身分及撤權、節點連線、實際供應商、附件儲存與收據。Go、Java、Node.js 各以單一服務設定完成建立、等待配置、部分啟用、呼叫、移轉、目標重配、恢復執行及封存。
+- SP52 依賴 SP51，整理可重現範例、指南、證據與交接。SP61 依賴 SP52。母子共用預算、跨案彙總報表尚未開放。

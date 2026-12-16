@@ -40,7 +40,7 @@ env -u GOROOT go test -count=1 -v ./contracts -run SubprojectAC01
 env -u GOROOT go test -count=1 -v ./integration -run '^Test(AC01ProjectBoundary|SubprojectAC01Storage)$'
 ```
 
-第一項比對 HTTP 文件、schema 與合成向量。第二項經 Gateway 驗證一般建立拒絕注入、同 Slug 跨域隔離，並另以 SQL 驗證現行外鍵。移轉歷程僅在查詢內模擬。三語入口與結果見[放行紀錄](../docs/requirements/subproject/verification.md)。
+第一項比對 HTTP 文件、schema 與合成向量。第二項經 Gateway 驗證一般建立拒絕注入、同 Slug 跨域隔離，並另以 SQL 驗證現行外鍵。SP0 的移轉歷程僅在查詢內模擬，SP4 另以實際 API 切換。三語入口與結果見[放行紀錄](../docs/requirements/subproject/verification.md)。
 
 ## 消費端註冊與生命週期
 
@@ -227,3 +227,19 @@ done
 ```
 
 AC10 驗證獨立來源、輪替、逐 Key 上限、批查同形拒絕、撤權與配給隔離。AC11 在領件及排隊中封存，核對歷史附件和收據。AC12 在兩種寬度測試具名管理、撤權與批次操作。AC13 先預覽 20 案，再撤銷一案權限、變更另一案配給，逐列核對 18 成功與 2 拒絕、稽核及重試。三語流程見[範例](../examples/subproject/README.md)，正反例見[共用測資](testdata/subproject/sp3.json)。
+
+## SP4 跨工作區移轉
+
+準備空庫 Flyway V18 範本、節點、三語建置工具與已建置後臺。依序執行測試，避免同時重建 Node.js dist 目錄。GATEWAY_TEST_BROWSER_PYTHON 須指向具 Playwright 的 Python。
+
+```sh
+go test -count=1 -v ./internal/testdb
+go test -count=1 -v ./internal/gateway -run 'SP4'
+go test -count=1 -v ./integration -run '^TestSP4'
+CORGI_TEST_LIVE_SDK=1 go test -count=1 -v ./integration -run '^TestSubprojectLiveTransfer$'
+for browser in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER="$browser" go test -timeout=15m -count=1 -v ./integration -run '^TestSubprojectBrowserTransfers$' || exit 1
+done
+```
+
+[共用測資](testdata/subproject/sp4.json)供契約檢查。AC16 的兩個 Gateway 共用同一資料庫。第三連線鎖住子案，以 pg_blocking_pids 核對等待順序才釋放。分別驗送件先與移轉先，核對 A1、B2 任務及移回 A3 後的帳務。串流案例另驗已有預留的工作跨移轉結案。詳細結果見[驗證紀錄](../docs/requirements/subproject/verification.md)。

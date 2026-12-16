@@ -1,6 +1,6 @@
 # HTTP 與 SDK 目標契約
 
-**SP3 已開放同工作區治理與批次配置。移轉路由為 SP4 設計。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
+**SP4 已開放跨工作區移轉與重配。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
 
 ## 消費端
 
@@ -48,8 +48,10 @@ W = `/v1/admin/workspaces/{workspace_id}`，A = `W/projects/{project_id}`。依�
 | POST A/subproject-access | 以可管理的來源身分參照另授單案存取，回傳 grantId。不得以其他 Workspace 的身分名稱直接綁定 |
 | PATCH A/subproject-access/{grantId} | 子案獨立授權、單案拒絕、更名及封存權。grantId 對應完整來源身分 |
 | POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 同一所屬工作區內逐案預覽、確認、提交，單案或批次 items 可指定 accessClient，省略採建立者。批次需明示 activate，依 batchId 與各列 previewHash 確認 |
-| POST A/transfers | 來源提交 targetWorkspaceId、reason。雙方兼任可指定立即接受，仍驗兩端 |
-| POST W/transfers/{id}/accept、reject、cancel | 目標接受或拒絕、來源取消，決定需理由。衝突重新載入 |
+| GET W/transfers | 本端移轉清單，歷史申請不授予當期管理權 |
+| GET A/transfers | 當期子案的目標 ID、兼任範圍、epoch、revision、需求及執行中任務數 |
+| POST A/transfers | 來源帶 Idempotency-Key，提交 targetWorkspaceId、reason、epoch、revision、acceptImmediately。立即接受仍驗兩端 |
+| POST W/transfers/{transferId}/accept、reject、cancel | 目標接受或拒絕、來源取消，決定帶申請的 epoch、revision 及 reason。409 revision_conflict 時重新載入 |
 
 啟停、封存與工作查詢沿用既有 Project 管理路由並補母子檢查。所有管理回應依角色遮蔽其他團隊的身分與資源明細。
 
@@ -66,4 +68,4 @@ W = `/v1/admin/workspaces/{workspace_id}`，A = `W/projects/{project_id}`。依�
 | 409 agent_not_configured | SDK 附 externalProjectId、需求名、retryable=false，無任務副作用 |
 | 429 rate_limited | Retry-After 整數秒，等待後沿用原建立鍵 |
 
-逾時未知結果僅建立可用原鍵重試，送件不因狀態變更自動重播。沿用 A2A 與 MCP 既有錯誤外框映射，不得走另一入口規避拒絕。
+建立及移轉申請逾時可用原鍵與原內容重試。原決定人重送相同決定、版本與理由可取回原結果，送件不因狀態變更自動重播。沿用 A2A 與 MCP 既有錯誤外框映射，不得走另一入口規避拒絕。

@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-SP0–SP3 已通過 [AC01–13](acceptance.md)。已開放同工作區授權治理、生命週期與批次配置。SP4–SP6 及 AC14–18 待驗。
+SP0–SP4 已通過 [AC01–16](acceptance.md)。已開放跨工作區移轉、目標重配與原 Key 恢復執行。SP5–SP6 及 AC17–18 待驗。
 
 ## 環境
 
@@ -28,9 +28,9 @@ npm run build --prefix ui
 | --- | --- | --- |
 | SP0 | 契約差異、資料關聯試驗、共用向量 | 2026-12-16 通過 AC01 |
 | SP1 | 空庫、拒絕、三語接真實 Gateway、零派工 | 2026-12-16 通過 AC02–05 |
-| SP2 | 同工作區執行、心跳、派工與預留 | 可由 SP21 開始 |
+| SP2 | 同工作區執行、心跳、派工與預留 | AC06–09 通過 |
 | SP3 | 治理、雙瀏覽器、逐案交易與歷史結算 | AC10–13 通過 |
-| SP4 | 跨域、移轉競態、歷史歸屬 | 待開始 |
+| SP4 | 跨域、移轉競態、歷史歸屬 | AC14–16 通過 |
 | SP5 | 完整情境、限制、交接 | 待開始 |
 | SP6 | 預算競爭與彙總對帳 | 待開始 |
 
@@ -190,4 +190,58 @@ go vet ./integration ./internal/gateway
 - Java 實際呼叫使用正式 ID，初次測試只計 Slug。合併兩種識別後仍嚴格檢查呼叫數與零額外心跳。治理瀏覽器首輪發現撤權回 403，改為同形 404。修正角色測資範圍、鍵盤焦點與換頁時的回應讀取，避免並跑耗盡 DB 連線，逐引擎重驗。
 - Gateway 首輪 393 通過，EA7 等待導覽逾時，5 項 Rudy 未設測試旗標而略過。完成 UI 建置、補齊旗標後重跑六項全過。最後再驗 AC10、AC11、AC13、授權、配給及契約，包含新增的並行控制。
 
-**放行至 SP3。** [SP41 可進場](kickoff.md)。實際跨工作區移轉、歷史對帳與連線切換由 SP41–43 驗證，部署環境驗收由 SP51 負責。未開放跨區移轉或 SP6 共用預算與彙總報表。
+**放行至 SP3。** 當時 SP41 可進場。實際跨工作區移轉、歷史對帳與連線切換由 SP41–43 驗證，部署環境驗收由 SP51 負責。未開放跨區移轉或 SP6 共用預算與彙總報表。
+
+## SP4 放行紀錄（2026-12-16）
+
+SP41–43 程式與測試範圍為 45eeca0..4aba893。沿用 HTTP v1、兩份 OpenAPI 3.1.0、握手 1.0 及 Flyway V18。調整 V12、V18 初始結構，以 PostgreSQL 17 空庫 migrate、validate 通過 18 版。未使用升級重播或回填。
+
+| 驗證範圍 | 通過 |
+| --- | ---: |
+| Gateway | 418 |
+| Integration | 69 |
+| DB 約束 | 5 |
+| Go SDK race | 74 |
+| Java SDK | 101 |
+| Node.js SDK | 99 |
+| UI | 142 |
+| Go 契約及嵌入 | 42 |
+| Python 契約 | 22 |
+| 合計 | 972 |
+
+最終失敗 0、略過 0。Go 按頂層案例去重，分開執行的瀏覽器及修正後重驗只計一次。另有 23 個 Go 套件通過，15 個套件無測試檔，不計入總數。兩份 OpenAPI 完整驗證、Go vet、UI 正式建置通過。Vite 提醒部分分包較大。
+
+### 正式驗收與邊界
+
+- AC14 以 PostgreSQL 實際驗證雙方具名授權、兼任、拒絕、取消、失權、過期重提、決定與封存競態、重送及 Slug 衝突回滾。A1 → B2 → A3 每次僅一個有效區間，正式 ID、外部 ID 及母子關係保留。新持有端必須重配。
+- AC15 驗原 Key、受限 Key、獨立來源、同名不同來源、明拒、撤權、輪替，核對舊預覽與批次確認失效。三語各自保留一條原連線，將 A1 實際心跳 HTTP 200 延至 B2 才交付。待配置時拒送，B2 及 A3 重配後各自恢復。304 與亂序回應另由 SDK 可控測試驗證。
+- Chromium、WebKit 各驗 1440px、390px，涵蓋來源、目標、兼任、唯讀與無權角色，含鍵盤、重載、深連結、返回、撤權後回應及 DOM、拒絕、取消、接受、重配與移回。離線圖另驗五個階段。
+- AC16 以兩個 Gateway 及同一 PostgreSQL 的阻塞關係控制提交順序。送件先時，A1 排隊任務在 B2 新件後完成。移轉先時，舊快照 409 且無副作用。兩種順序各有 4 件、4 次派工、4 次執行嘗試。成功 2 件，失敗與取消各 1 件。A1 扣 1,000、B2 扣 500，兩張收據合計 1,500，母案無額外扣款。重送領件、完成及重試未重扣。移回後歷史外鍵與費用仍正確。
+- 費率及歸屬在接受時固定，模型額度沿用領件預留。另以執行中串流驗移轉前後同一筆預留，完成歸零。原主體讀取歷史結果仍需現行讀權，目標不可藉持有權讀舊資料。驗證包含事件、簽名下載、舊對話拒接與撤權後拒讀。
+
+### 重現與首輪差異
+
+依[整合環境](../../../integration/README.md)啟用 CORGI_TEST_LIVE_SDK=1 與瀏覽器。大型套件分開跑，瀏覽器另分引擎執行。保留首次結果，再按名稱合併修正後的案例。
+
+```sh
+scripts/flyway.sh migrate
+scripts/flyway.sh validate
+go test -count=1 -v ./internal/testdb
+go test -count=1 -timeout=35m -v ./internal/gateway
+go test -count=1 -timeout=35m -v ./integration -skip '^TestSubprojectBrowser'
+for browser in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER="$browser" go test -count=1 -timeout=15m -v ./integration -run '^TestSubprojectBrowser' || exit 1
+done
+(cd sdks/go && go test -race -count=1 -v ./...)
+mvn -o -f sdks/java/pom.xml test
+npm test --prefix sdks/node
+npm test --prefix ui
+npm run build --prefix ui
+go test -count=1 -v ./contracts ./examples/embedded
+python -B -m unittest discover -v -s contracts -p 'test_*.py'
+go vet ./...
+```
+
+首輪發現共用觸發器引用不存在的欄位、路由佔位與契約不一致、移出後派工、附件與結案重送被拒。修正表別檢查、顯式路由與已接受任務的歷史區間驗證，再以新範本驗收。測試環境另修正節點核准、計量標頭、獨立來源需求、具名目錄與頁面重載。WebKit 首輪驗收期間供應商心跳到期，改由測試供應商續報。兩個 Node.js 流程同時重建 dist 發生檔案衝突，改依序執行三語移轉與治理流程，全部通過。
+
+**放行至 SP4。** 測試使用隔離 Gateway、測試節點與可控供應商。[SP51](kickoff.md) 仍須驗正式部署與實際上游完整情境。未開放 SP6 共用預算與彙總報表。
