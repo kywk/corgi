@@ -184,6 +184,8 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/event-stream")
 		tick := time.NewTicker(300 * time.Millisecond)
 		defer tick.Stop()
+		// Polling and the separate terminal artifact read both recheck read access.
+		r = r.WithContext(context.WithValue(r.Context(), childStreamPoll{}, true))
 		var version int64
 		for {
 			if task.Version != version {
@@ -200,8 +202,7 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 				return
 			case <-tick.C:
 			}
-			poll := r.WithContext(context.WithValue(r.Context(), childStreamPoll{}, true))
-			_, err = g.execute(poll, gateConsumer, "", func(op *operation) (reply, error) {
+			_, err = g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
 				if err := op.nativeScope(); err != nil {
 					return reply{}, err
 				}

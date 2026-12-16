@@ -140,6 +140,13 @@ func (s *protocolService) Resolve(ctx context.Context, q protocol.Target) (out p
 			}
 			pub, e = op.resolveInvocation(invocationMessage{Alias: alias, TaskID: q.TaskID}, q.Action, prior)
 		case "read", "cancel":
+			if q.Action == "read" && op.actor.parentProjectID != "" {
+				reader, err := op.taskReader(op.actor, alias, q.TaskID)
+				if err != nil {
+					return err
+				}
+				op.actor = reader
+			}
 			pub, e = op.acceptedPublication(alias, q.TaskID, q.Action)
 		default:
 			return errForbidden
@@ -168,7 +175,8 @@ func taskFields(t *protocol.Task) []any {
 	return []any{&t.ID, &t.ContextID, &t.Alias, &t.Status, &t.Reason, &t.CreatedAt, &t.UpdatedAt, &t.Version}
 }
 func (op *operation) protocolTask(alias, id, action string) (t protocol.Task, err error) {
-	err = op.row("SELECT "+protocolTaskColumns+protocolTaskFrom+" AND t.id=$6", append(protocolArgs(op.actor, alias), id)...).Scan(taskFields(&t)...)
+	from, args := op.actor.taskQuery(alias, action)
+	err = op.row("SELECT "+protocolTaskColumns+from+" AND t.id=$6", append(args, id)...).Scan(taskFields(&t)...)
 	if err != nil {
 		return t, missing(err)
 	}
@@ -229,7 +237,7 @@ func (op *operation) sendInvocation(m invocationMessage) (protocol.Task, error) 
 func (s *protocolService) Get(ctx context.Context, alias, id string, results bool) (t protocol.Task, err error) {
 	err = s.run(ctx, "", func(op *operation) error { var e error; t, e = op.protocolTask(alias, id, "read"); return e })
 	if err == nil && results && t.Status == "succeeded" {
-		access, owner, e := s.g.artifactRequest(s.r.WithContext(ctx), t.Alias)
+		access, owner, e := s.g.taskArtifactRequest(s.r.WithContext(ctx), t.Alias, t.ID)
 		if e != nil {
 			return protocol.Task{}, protocol.ErrDenied
 		}
@@ -298,7 +306,8 @@ func (s *protocolService) List(ctx context.Context, q protocol.Query) (page prot
 		if !op.actor.allows("read", q.Alias) {
 			return errNotFound
 		}
-		args := append(protocolArgs(op.actor, q.Alias), q.ContextID, q.Status, q.Since.UTC())
+		from, args := op.actor.taskQuery(q.Alias, "read")
+		args = append(args, q.ContextID, q.Status, q.Since.UTC())
 		binding := base64.RawURLEncoding.EncodeToString(jsonHash(args))
 		offset := 0
 		if q.Cursor != "" {
@@ -314,7 +323,7 @@ func (s *protocolService) List(ctx context.Context, q protocol.Query) (page prot
 				return invalid("Invalid page token")
 			}
 		}
-		rows, e := op.rows("SELECT "+protocolTaskColumns+",count(*) OVER()"+protocolTaskFrom+`
+		rows, e := op.rows("SELECT "+protocolTaskColumns+",count(*) OVER()"+from+`
  AND ($6='' OR t.a2a_context_id=$6) AND ($7='' OR t.status=$7 OR ($7='running' AND t.status='cancelling')) AND t.updated_at >= $8
  ORDER BY t.updated_at DESC,t.id DESC LIMIT $9 OFFSET $10`, append(args, q.Limit, offset)...)
 		if e != nil {

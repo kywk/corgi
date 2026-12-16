@@ -10,7 +10,7 @@ import (
 	"github.com/whippet/corgi/internal/artifact"
 )
 
-type artifactAccess struct{ token, alias, project string }
+type artifactAccess struct{ token, alias, project, task string }
 type artifactAccessKey struct{}
 
 func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, principal, artifact.Owner) error) (artifact.Owner, error) {
@@ -27,6 +27,10 @@ func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, p
 	request.SetPathValue("project", access.project)
 	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g, request: request}
 	p, err := op.resolveConsumer(access.token)
+	if err != nil {
+		return artifact.Owner{}, artifact.ErrDenied
+	}
+	p, err = op.taskReader(p, access.alias, access.task)
 	if err != nil {
 		return artifact.Owner{}, artifact.ErrDenied
 	}
@@ -52,9 +56,13 @@ func (g *Gateway) authorizeArtifact(ctx context.Context, owner artifact.Owner, r
 		if alias := ctx.Value(artifactAccessKey{}).(artifactAccess).alias; alias != "" && alias != b.alias {
 			return artifact.ErrDenied
 		}
-		current, err := op.reviewedPublications(Scope{WorkspaceID: owner.Workspace, ProjectID: owner.Project}, b.alias, p.parentProjectID != "")
-		if err != nil || len(current) != 1 || textSHA256(string(current[0].Contract.json())) != digest {
-			return artifact.ErrDenied
+		// A closed epoch has no live release. Its immutable contract above
+		// remains authoritative even after the same alias is published again.
+		if !b.closedEpoch {
+			current, err := op.reviewedPublications(Scope{WorkspaceID: owner.Workspace, ProjectID: owner.Project}, b.alias, p.parentProjectID != "")
+			if err != nil || len(current) != 1 || textSHA256(string(current[0].Contract.json())) != digest {
+				return artifact.ErrDenied
+			}
 		}
 		for _, part := range parts {
 			if !artifactMediaAllowed(b.contract, part.Kind, part.MediaType) {
@@ -67,11 +75,15 @@ func (g *Gateway) authorizeArtifact(ctx context.Context, owner artifact.Owner, r
 }
 
 func (g *Gateway) artifactRequest(r *http.Request, alias string) (context.Context, artifact.Owner, error) {
+	return g.taskArtifactRequest(r, alias, r.URL.Query().Get("task"))
+}
+
+func (g *Gateway) taskArtifactRequest(r *http.Request, alias, task string) (context.Context, artifact.Owner, error) {
 	token, ok := bearerToken(r)
 	if !ok || len(r.Header.Values("Authorization")) != 1 || g.artifacts == nil {
 		return nil, artifact.Owner{}, artifact.ErrDenied
 	}
-	ctx := context.WithValue(r.Context(), artifactAccessKey{}, artifactAccess{token, alias, r.PathValue("project")})
+	ctx := context.WithValue(r.Context(), artifactAccessKey{}, artifactAccess{token, alias, r.PathValue("project"), task})
 	owner, err := g.artifactIdentity(ctx, nil)
 	return ctx, owner, err
 }
@@ -82,7 +94,7 @@ func (g *Gateway) DeliverArtifacts(r *http.Request, alias, task string, send fun
 	if !publicationAlias.MatchString(alias) || task == "" || send == nil {
 		return artifact.ErrInvalid
 	}
-	ctx, owner, err := g.artifactRequest(r, alias)
+	ctx, owner, err := g.taskArtifactRequest(r, alias, task)
 	if err != nil {
 		return err
 	}
