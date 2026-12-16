@@ -85,6 +85,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var instanceRetention time.Duration
+	if raw := os.Getenv("GATEWAY_INSTANCE_RETENTION"); raw != "" {
+		instanceRetention, err = time.ParseDuration(raw)
+		if err != nil || instanceRetention <= 0 {
+			return errors.New("GATEWAY_INSTANCE_RETENTION requires a positive duration such as 24h")
+		}
+	}
 	openGateway := gateway.OpenWithAdmin
 	otlp := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
 	if monitor != nil || otlp != "" {
@@ -103,7 +110,8 @@ func run() error {
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
 		PublicBaseURL: os.Getenv("GATEWAY_PUBLIC_BASE_URL"), Artifacts: storage,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), OAuth: oauth, RemoteConfig: remote, Connectors: routes,
-		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
+		InstanceRetention: instanceRetention,
+		Sessions:          sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
 	if err != nil {
 		return err

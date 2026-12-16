@@ -152,3 +152,13 @@ mcp_request tools/call '{"name":"notes_summary","arguments":{"text":"週五完�
 撤權測試先保存名片 URL、工具名與測試任務 ID。用另一個消費端及不同委派使用者嘗試讀取、補件、取消，確認無法跨主體存取。再將 OAuth 綁定完整設定的 `enabled` 改為 `false` 後 PUT，確認舊權杖不能探索或呼叫。另以同一 Key 在兩個專案呼叫同名目標，確認不能跨專案取件。先撤一列授權，驗證另一專案可用，再驗 Key 撤銷及[來源撤權](agent-publication.md#變更與撤權演練)，核對沒有未授權的新派工。
 
 可執行範例見 [Python 教室後端](../../examples/stem-demo/README.md)、[Go 內嵌宿主](../../examples/embedded/README.md)、[客服護欄](../../examples/customer-assistant/README.md)、[Key 限流](../../examples/consumer-rate-limit/README.md)與[成本](../../examples/consumer-costs/README.md)。
+
+## CR40 執行個體觀測
+
+串接 [Availability 心跳](../requirements/consumer-registration/heartbeat.md)時，每個程序可產生一個隨機 UUID，透過 `Corgi-Instance-Id` 回報。其餘五個觀測標頭選填。省略 ID 就不建立個體紀錄。重複或格式不符的觀測標頭會收到 HTTP 400。請勿帶入主機名稱、私人路徑或機密。
+
+具 `instance.read` 權限的具名管理會話可呼叫 `GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/access-clients/{accessClient}/instances`。每頁預設 50 筆，可用 `limit` 指定 1 至 200 筆。續頁時保持相同會話、範圍與頁大小，將 `nextCursor` 作為 `cursor` 傳回。
+
+`onlineCount` 統計整個查詢範圍內最近成功心跳未滿 90 秒的不同 ID。`lastSeen` 只代表心跳。實際送件依建立任務時記錄的 Client、配給版本和時間判定。空清單代表沒有有效觀測，無法據此推斷 Agent 離線或禁止送件。
+
+Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（例如 `12h`，下限 `90s`），嵌入式服務使用 `Config.InstanceRetention`。到期即從查詢排除，每小時清理一次。

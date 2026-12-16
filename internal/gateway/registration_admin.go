@@ -25,6 +25,7 @@ type reviewRequest struct {
 func (g *Gateway) registrationAdminRoutes() {
 	const root = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
 	const reg = "/registrations/{registrationId}"
+	g.mux.HandleFunc("GET "+root+"/access-clients/{accessClient}/instances", g.reviewHandler("instance.read", "", (*reviewRequest).instances))
 	g.mux.HandleFunc("GET "+root+"/registrations", g.reviewHandler("registration.read", "", (*reviewRequest).queue))
 	g.mux.HandleFunc("GET "+root+reg, g.reviewHandler("registration.read", "", (*reviewRequest).detail))
 	g.mux.HandleFunc("POST "+root+reg+"/preview", g.reviewHandler("registration.preview", "Preview", (*reviewRequest).preview))
