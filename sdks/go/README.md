@@ -173,6 +173,36 @@ fmt.Println(task.ID, task.Status.State, task.Output)
 - `ResumeInput` 產生新的 messageId。也可以在兩種送件的 `Message` 同時指定原 `TaskID` 與 `ContextID`。SDK 在同一連線、同一專案記住未完成任務的配給，換版後續行仍帶原摘要和配給版本，找不到原任務、證據過期或原版失效時拒絕續行。跨連線不保留。Gateway 每次重新驗權。
 - 未指定 `MessageID` 時自動產生 UUID。一般送件暫時失敗預設最多重試三次，固定內容、身分與版本，取標頭和正文的較長等待時間。可設 `RetryPolicy: &corgi.RetryPolicy{DisableRetries: true}`。版本衝突或撤銷不換版重送。以 `errors.As` 讀取 `*corgi.SDKError`，HTTP 失敗也可用 `corgi.IsAPIError`。
 
+## 子專案建立與查詢（SP1）
+
+使用有 `discover` 的母案 Key。建立另需管理員對該母案的來源 Access Client 開權，預設關閉。母案握手的 `ParentProjectID` 仍為 nil，`Permissions.CreateSubproject` 可為 true。Gateway 每次重新驗權。已用 `Connect` 選案時，直接用 `p.Subprojects()` 共用母案連線。只做建立與查詢時，以下入口不啟動握手或心跳。SP1 不提供子案握手或送件。
+
+```go
+children, err := corgi.NewSubprojectClient(ctx, corgi.Options{
+    Endpoint: os.Getenv("CORGI_ENDPOINT"), APIKey: os.Getenv("CORGI_API_KEY"),
+    Projects: []string{"testing"}, // 母案 Slug 或正式 ID
+})
+if err != nil { return err }
+req := corgi.CreateSubprojectRequest{
+    ExternalProjectID: "WS-001", Name: "結帳流程測試",
+    IdempotencyKey: "create-1", // 使用已保存的本次操作識別碼
+}
+created, err := children.CreateSubproject(ctx, req)
+if err != nil { return err }
+found, err := children.Subproject(ctx, req.ExternalProjectID)
+if err != nil { return err }
+detail, err := children.GetSubproject(ctx, found.ID)
+if err != nil { return err }
+fmt.Println(created.ID, detail.Status, detail.Configured, detail.Total)
+```
+
+- 外部 ID 區分大小寫，完整符合 `[A-Za-z0-9_.-]{1,128}`，含 `.` 和 `..`。名稱限 256 個 UTF-8 位元組。新建 201 與重送 200 都回摘要。新案為 `PENDING_CONFIGURATION`，詳情的 `Agents` 只含可見需求，未配置時查看 `Reason` 和 `Error`。
+- `ListSubprojects(ctx, corgi.ListSubprojectsQuery{Status: "PENDING_CONFIGURATION", Limit: 50})` 支援 `ExternalProjectID` 精確篩選。預設 50、上限 100，下一頁保持相同篩選並把 `*page.NextCursor` 傳給 `Cursor`，nil 表示末頁。`Subproject` 查無可見項目回 `project_inaccessible`，`GetSubproject` 只收正式子案 ID。
+- 省略冪等鍵時每次建立呼叫產生一個 UUID。自動重試沿用原鍵與本文，暫時斷線、429 和 502–504 依 `RetryPolicy` 預設最多重試 3 次，遵守 `Retry-After`。用 context 設定整體期限。跨呼叫或重啟需自行保存原鍵與請求，結果未知時先用原外部 ID 查詢。不要改用新 ID。
+- 用 `errors.As` 讀取 `*corgi.SDKError` 的 `Code`、已知的 `ExternalProjectID`、`Retryable` 和 `RetryAfter`（秒），HTTP 錯誤另可用 `corgi.IsAPIError`。403 檢查建立權，404 不區分失權和不存在。409 的 `idempotency_conflict`、`external_project_id_conflict`、`invalid_state` 或 `subproject_limit_exceeded` 均不自動重試。
+
+從儲存庫根目錄注入 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT`、`CORGI_EXTERNAL_ID` 後執行 `bash examples/subproject/go/run.sh`。[範例](../../examples/subproject/go/main.go)只允許 HTTPS 或測試用 loopback HTTP。選一個新的外部 ID，建立、重送、精確查詢與詳情須回同一個待配置子案，成功只印出正式 ID。
+
 ## 獨立標準 A2A
 
 使用 `NewClient` 加上完整名片或 HTTP+JSON 網址，不經 Corgi 握手。可用 `StaticTokenProvider` 或 `NewOAuthClientCredentialsProvider`，也可用 `WithToken` 傳入單次委派權杖。此模式不追蹤 Gateway 的可用性。直連及名片中的介面網址不得指向 Corgi 專案的發布別名路由。
@@ -327,6 +357,29 @@ func issue(ctx context.Context, workspaceID, projectID, ownerID, password string
 - 待交接的 Key 由具 `key.issue` 的接手人以自己的身分呼叫 `POST /api-keys/{lineage}/claim`，帶最新 Workspace `revision`。例如 `key, err := successor.ClaimKey(ctx, workspaceID, lineageID, admin.ClaimKeyRequest{Revision: revision, OwningTeam: "ops"})`，成功後核對 `key.Owner`。省略 `OwningTeam`會保留原團隊。成功回 200，僅回傳更新後的 Key，不含 token。
 - `RotateKey`、`SuspendKey`、`ResumeKey`、`RevokeKey` 都以譜系操作，影響該 Key 的所有專案。撤銷不可逆。
 - `GetProjectAvailability` 與 `GetPublicationAvailability` 讀取開關和 revision。寫入用 `SetProjectAvailability(ctx, workspaceID, projectID, enabled, revision)` 或 `SetPublicationAvailability(ctx, workspaceID, projectID, alias, enabled, revision)`。遇 409 重讀差異，不自動覆寫。
+
+### 子專案管理
+
+具 `settings.read` 的管理者以 `adminClient.ListSubprojects(ctx, workspaceID, projectID)` 一次取得母案上限、未封存與待配置數量、Client 政策及子案清單。`LastUsedAt` 可為 nil。寫入限有 `project.write` 的工作區管理員。修訂從 1 開始，兩種更新都回 `Revision` 與 `AuditID`。遇 409 請重讀並核對差異。
+
+```go
+overview, err := adminClient.ListSubprojects(ctx, workspaceID, projectID)
+if err != nil { return err }
+for _, policy := range overview.Clients {
+    if policy.AccessClient != selectedID { continue }
+    allow := true
+    _, err = adminClient.UpdateSubprojectPolicy(ctx, workspaceID, projectID,
+        admin.UpdateSubprojectPolicyRequest{
+            Revision: overview.Revision, AccessClient: selectedID, CreateSubproject: &allow,
+        })
+    if err != nil { return err }
+    _, err = adminClient.UpdateAccessClientSubprojectPolicy(ctx, workspaceID, selectedID,
+        admin.UpdateAccessClientSubprojectPolicyRequest{Revision: policy.Revision, RateLimit: 12})
+    if err != nil { return err }
+}
+```
+
+母案 `Limit` 預設 100，可單獨傳入正整數指標，或與成對的 `AccessClient`、`CreateSubproject` 一起更新。撤權傳入指向 false 的指標。來源 Client 的 `RateLimit` 為正整數，預設跨母案及 Key 合計每 60 秒新增 10 案。
 
 ## 驗證
 
