@@ -54,12 +54,15 @@ type Connection struct {
 	changed            chan struct{}
 	instance           string
 	aggregate          State
+	childRead          uint64 // Request order across aliases, guarded by mu.
 }
 
 type Project struct {
 	c                     *Connection
 	id                    string
 	canonical             *Project
+	childRevision         int64 // Detail revision is independent of availability revision.
+	childRead             uint64
 	leases                int  // Open subproject handles, protected by c.mu.
 	persistent            bool // Also opened directly for the connection lifetime.
 	state                 Status
@@ -280,6 +283,7 @@ func (p *Project) stop(state State, reason string) {
 		p.timer.Stop()
 	}
 	p.flight = nil
+	p.tag = ""
 	p.disconnect = time.Time{}
 	p.cancel()
 	conn := state

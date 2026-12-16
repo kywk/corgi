@@ -19,3 +19,19 @@
 程式批查兩案、隱藏及重複項，對第一案的衍生授權開放更名與封存。消費端更名為 Reviewed 後，管理端以兩案各自修訂 2 與 1 預覽並啟用 writer。消費端再以修訂 3 封存第一案，批查確認第二案未封存。成功只輸出 `SP3_OK <第一案正式ID> <第二案正式ID>`。任何斷言失敗都以非零狀態結束。
 
 在 `sdks/go` 執行 `env -u GOROOT go test ../../examples/subproject/go/*.go` 可用模擬 HTTP 伺服器檢查 SP3 流程。
+
+## SP4 跨工作區往返
+
+設定 `CORGI_SP4_LIVE=1` 後執行同一個腳本。沿用四個消費端環境變數，指定 A 工作區已部分啟用 writer 的子案。管理端由外部控制，範例全程只開啟一次，使用同一母案 Key。每次收到輸出後再依序執行下一列操作，指令以換行結束。
+
+| 外部操作 | stdin | stdout |
+| --- | --- | --- |
+| 啟動並送出第一件 | 無 | `SP4_A1 <childId> <taskId>` |
+| A 申請移轉，B 尚未決定 | `PENDING` | `SP4_PENDING` |
+| B 接受，驗證待配置及拒送 | `B2` | `SP4_B2` |
+| B 重配並啟用 writer | `ENABLE` | `SP4_SENT <taskId>` |
+| 移回 A，再次驗證待配置及拒送 | `A3` | `SP4_A3` |
+| A 重新配給並啟用 writer | `ENABLE` | `SP4_RETURN <taskId>` |
+| 釋放參照並結束 | `CLOSE` | `SP4_CLOSED` |
+
+在 `sdks/go` 執行 `env -u GOROOT go test -race ../../examples/subproject/go/*.go` 可用模擬 HTTP 伺服器驗證 SP3、SP4。

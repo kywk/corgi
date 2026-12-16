@@ -165,7 +165,7 @@ func (m *nativeMessage) decode(p *Project, raw []byte) (*Task, error) {
 	m.TaskID, m.ContextID = out.TaskID, out.ContextID
 	if out.Status.IsTerminal() || slices.Contains([]string{"completed", "failed", "canceled", "rejected"}, strings.ToLower(string(out.Status))) {
 		delete(p.tasks, out.TaskID)
-	} else {
+	} else if st := p.targets[m.Name]; !m.subproject || st.BindingID == m.BindingID && st.BindingRevision == m.BindingRevision {
 		if p.tasks == nil {
 			p.tasks = make(map[string]taskPin)
 		}

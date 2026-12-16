@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -110,5 +112,91 @@ func TestSubprojectLiveSP3(t *testing.T) {
 	result, err := run(ctx)
 	if err != nil || result != "SP3_OK "+a+" "+b {
 		t.Fatal(result, err)
+	}
+}
+
+func TestSubprojectLiveSP4(t *testing.T) {
+	var hello corgi.PlanResult
+	var detail corgi.SubprojectDetail
+	for file, dst := range map[string]any{"cases": &hello, "sp2": &detail} {
+		data, err := os.ReadFile("../../../integration/testdata/subproject/" + file + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cases struct {
+			Wire map[string]struct{ Response json.RawMessage }
+		}
+		if err = json.Unmarshal(data, &cases); err != nil {
+			t.Fatal(err)
+		}
+		key := "partialDetail"
+		if file == "cases" {
+			key = "childHello"
+		}
+		if err = json.Unmarshal(cases.Wire[key].Response, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &hello.Projects[0]
+	p.Agents, p.Available, p.Revision = detail.Agents, true, detail.Revision
+	originalWriter := detail.Agents[1]
+	var opens, reads, beats, sends int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", "Thu, 01 Jan 2026 00:00:00 GMT")
+		if r.Header.Get("Authorization") != "Bearer example" {
+			t.Error("credential changed")
+		}
+		enc := json.NewEncoder(w)
+		switch r.URL.Path {
+		case "/v1/handshake":
+			opens++
+			enc.Encode(hello)
+		case "/v1/projects/testing/subprojects/" + detail.ID:
+			reads++
+			enc.Encode(detail)
+		case "/v1/projects/" + detail.ID + "/availability":
+			beats++
+			if beats >= 2 {
+				detail.Revision++
+				if beats%2 == 0 {
+					detail.Agents[1] = detail.Agents[0]
+					detail.Agents[1].Name = "writer"
+					detail.Status, detail.Configured, detail.Available = "PENDING_CONFIGURATION", 0, 0
+				} else {
+					writer := originalWriter
+					writer.BindingID = fmt.Sprintf("bind_writer_%d", beats)
+					detail.Agents[1] = writer
+					detail.Status, detail.Configured, detail.Available = "PARTIALLY_AVAILABLE", 1, 1
+				}
+			}
+			w.Header().Set("ETag", fmt.Sprintf(`"beat%d"`, beats))
+			enc.Encode(corgi.ProjectResult{ID: p.ID, AccessClient: p.AccessClient, Revision: detail.Revision, Available: detail.Available > 0, Agents: detail.Agents})
+		case "/v1/projects/" + detail.ID + "/messages:send":
+			var message struct{ Name, BindingID string }
+			if json.NewDecoder(r.Body).Decode(&message) != nil || message.Name != "writer" || message.BindingID != detail.Agents[1].BindingID || detail.Available == 0 {
+				t.Error("invalid invocation")
+			}
+			sends++
+			fmt.Fprintf(w, `{"taskId":"task_%d","contextId":"ctx","status":"queued"}`, sends)
+		default:
+			t.Error("unexpected endpoint", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, err := corgi.NewSubprojectClient(ctx, corgi.Options{Endpoint: srv.URL, AllowInsecureHTTP: true, APIKey: "example", Projects: []string{"testing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	in := strings.NewReader("PENDING\nB2\nENABLE\nA3\nENABLE\nCLOSE\n")
+	if err = liveSP4(ctx, c, "WS-001", in, &out); err != nil {
+		t.Fatal(err, out.String())
+	}
+	want := "SP4_A1 " + detail.ID + " task_1\nSP4_PENDING\nSP4_B2\nSP4_SENT task_2\nSP4_A3\nSP4_RETURN task_3\nSP4_CLOSED\n"
+	if out.String() != want || opens != 1 || sends != 3 || beats != 5 || reads != 6 {
+		t.Fatal(out.String(), opens, sends, beats, reads)
 	}
 }

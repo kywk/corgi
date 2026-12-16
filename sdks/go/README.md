@@ -248,6 +248,10 @@ for _, agent := range snapshot.Agents {
 - 送件使用握手與心跳取得的配給。管理員變更後可用 `child.Refresh(ctx)` 主動更新，與進行中的心跳合併。同一連線同一正式 ID 共用排程，預設約 10 秒一次。304 不延長證據。最後一個參照關閉即停止追蹤，伺服器設定保留。取消 `NewSubprojectClient` 的 context 可一併停止全部子案。
 - 送件仍會重新驗權。子案送件不自動重試，也不改送母案。未配給時 `SDKError.Code` 為 `agent_not_configured`，保留 `ExternalProjectID`、`AgentName` 和 `Retryable=false`。`HTTPStatus` 在本地拒絕時為 0，Gateway 拒絕未配給時為 409。401 會讓同一連線的所有專案失效。
 
+移轉待決期間仍可使用原配給。接受後沿用原 Key、外部 ID 及已開啟的 `child`，依序呼叫 `child.Refresh(ctx)` 和 `child.Status(ctx)`。待配置時停止送件，當地重配啟用後再刷新，確認需求可用才以 `Invoke` 送新件。移回來源也須重配。舊任務依原主體和目前讀權查詢，勿沿用舊對話或訂閱。詳見 [SP4 範例](../../examples/subproject/go/README.md#sp4-跨工作區往返)。
+
+舊查詢晚到可能回 `stale_snapshot`，失效的心跳可能回 `context.Canceled`。仍需要狀態且呼叫端尚未取消時可重新查詢。明拒與撤權優先，輪替時關閉舊參照並以新 Key 建立 Client。
+
 整合測試另設 `CORGI_SP2_LIVE=1`。範例建立原外部 ID 及加上 `-B` 的兩案，印出 `SP2_CREATED`。測試端為兩案各自啟用 writer 後輸入 `ENABLED`。範例檢查 reviewer 未配置、兩案各送一次 writer，印出 `SP2_SENT` 與任務 ID。輸入 `CLOSE` 釋放心跳，看到 `SP2_CLOSED` 後輸入 `EXIT`。
 
 ## 獨立標準 A2A
@@ -429,6 +433,31 @@ for _, policy := range overview.Clients {
 ```
 
 母案 `Limit` 預設 100，可單獨傳入正整數指標，或與成對的 `AccessClient`、`CreateSubproject` 一起更新。撤權傳入指向 false 的指標。來源 Client 的 `RateLimit` 為正整數，預設跨母案及 Key 合計每 60 秒新增 10 案。
+
+### 跨工作區移轉子案
+
+以下方法使用 `admin.Client` 與具名 Workspace 管理員的登入工作階段。兩端各自驗證 `project.write`。來源管理員以當期子案 ID 預覽，從 `Targets` 選擇目標。每次新申請提供唯一的 `IdempotencyKey`，只在相同內容重送時沿用。預設 `AcceptImmediately=false`，兼任管理員可對 `CanAcceptImmediately` 中的目標設為 true。
+
+```go
+preview, err := source.PreviewSubprojectTransfer(ctx, from, childID)
+if err != nil { return err }
+move, err := source.RequestSubprojectTransfer(ctx, from, childID, admin.SubprojectTransferRequest{
+    TargetWorkspaceID: to, Reason: "交由營運團隊管理", IdempotencyKey: requestID,
+    Epoch: preview.Epoch, Revision: preview.Revision,
+})
+if err != nil { return err }
+
+// 目標管理員確認申請後，用申請當刻的版本決定。
+decision := admin.SubprojectTransferDecision{
+    Epoch: move.Epoch, Revision: move.Revision, Reason: "確認接管",
+}
+accepted, err := target.AcceptSubprojectTransfer(ctx, to, move.TransferID, decision)
+if err != nil { return err }
+```
+
+目標可改用 `RejectSubprojectTransfer`，來源可用 `CancelSubprojectTransfer`，兩者同樣傳入本端工作區、移轉 ID 和附理由的決定。相同人、決定、理由與版本可重取原結果。兩端以 `ListSubprojectTransfers(ctx, workspaceID)` 讀取 `Transfers`，狀態為 pending、accepted、rejected 或 cancelled。目標以 accepted 紀錄的 `ProjectID` 在當地重新預覽及配給。移轉紀錄不授予當期管理權。
+
+缺少冪等鍵、空白理由或非正版本會在本機拒絕。伺服器錯誤用 `corgi.IsAPIError(err)` 讀取。409 的 `revision_conflict` 需重新預覽，`idempotency_conflict` 需核對原申請內容，`invalid_state` 先查待決紀錄。401 重新登入，403 核對管理權，404 `project_inaccessible` 核對當期工作區與決定方。
 
 ### 預覽與套用子案配給
 

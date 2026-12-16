@@ -179,6 +179,7 @@ func (s SubprojectClient) ListSubprojects(ctx context.Context, q ListSubprojects
 	if len(params) > 0 {
 		suffix = "?" + params.Encode()
 	}
+	read := s.beginRead()
 	var page SubprojectPage
 	if err := s.request(ctx, "GET", suffix, q.ExternalProjectID, nil, &page); err != nil {
 		return nil, err
@@ -191,8 +192,13 @@ func (s SubprojectClient) ListSubprojects(ctx context.Context, q ListSubprojects
 			return nil, badSubproject(q.ExternalProjectID)
 		}
 	}
+	if len(page.Subprojects) == 0 && q.ExternalProjectID != "" && q.Status == "" && q.Cursor == "" {
+		s.denyExternal(read, q.ExternalProjectID)
+	}
 	for _, item := range page.Subprojects {
-		s.observe(item)
+		if err := s.observe(read, item, nil); err != nil {
+			return nil, err
+		}
 	}
 	return &page, nil
 }
@@ -208,7 +214,6 @@ func (s SubprojectClient) Subproject(ctx context.Context, external string) (*Sub
 		return nil, err
 	}
 	if len(page.Subprojects) == 0 {
-		s.denyExternal(external)
 		return nil, &SDKError{Category: "AuthorizationError", Code: "project_inaccessible", Message: "project inaccessible", ExternalProjectID: external}
 	}
 	if len(page.Subprojects) != 1 || page.NextCursor != nil {
@@ -221,9 +226,10 @@ func (s SubprojectClient) GetSubproject(ctx context.Context, id string) (*Subpro
 	if !isProjectID(id) {
 		return nil, configError("invalid_request", "internal subproject ID required")
 	}
+	read := s.beginRead()
 	var detail SubprojectDetail
 	if err := s.request(ctx, "GET", "/"+id, "", nil, &detail); err != nil {
-		s.rejectChild(id, err)
+		s.rejectChild(read, id, err, true)
 		return nil, err
 	}
 	if detail.ID != id || !s.matches(detail.SubprojectSummary, "") || detail.Agents == nil {
@@ -234,7 +240,9 @@ func (s SubprojectClient) GetSubproject(ctx context.Context, id string) (*Subpro
 			a.Error.ExternalProjectID, a.Error.AgentName = detail.ExternalProjectID, a.Name
 		}
 	}
-	s.observe(detail.SubprojectSummary)
+	if err := s.observe(read, detail.SubprojectSummary, detail.Agents); err != nil {
+		return nil, err
+	}
 	return &detail, nil
 }
 
@@ -258,6 +266,7 @@ func (s SubprojectClient) SubprojectStatuses(ctx context.Context, ids []string) 
 			return nil, configError("invalid_request", "invalid external project ID")
 		}
 	}
+	read := s.beginRead()
 	var out struct{ Results []SubprojectStatusResult }
 	if err := s.request(ctx, "POST", "/status-query", "", map[string][]string{"externalProjectIds": ids}, &out); err != nil {
 		return nil, err
@@ -281,9 +290,11 @@ func (s SubprojectClient) SubprojectStatuses(ctx context.Context, ids []string) 
 	}
 	for i, r := range out.Results {
 		if r.Error != nil {
-			s.denyExternal(ids[i])
+			s.denyExternal(read, ids[i])
 		} else {
-			s.observe(*r.Subproject)
+			if err := s.observe(read, *r.Subproject, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out.Results, nil
@@ -307,14 +318,16 @@ func (s SubprojectClient) changeChild(ctx context.Context, id string, revision i
 	if !isProjectID(id) || revision < 1 {
 		return nil, configError("invalid_request", "invalid subproject ID or revision")
 	}
+	read := s.beginRead()
 	var item SubprojectSummary
 	if err := s.request(ctx, method, "/"+id+suffix, "", body, &item); err != nil {
-		s.rejectChild(id, err)
+		s.rejectChild(read, id, err, false)
 		return nil, err
 	}
 	if item.ID != id || !s.matches(item, "") || suffix == "/archive" && item.Status != "ARCHIVED" {
 		return nil, badSubproject("")
 	}
-	s.observe(item)
+	// A later read can supersede the snapshot without undoing the write.
+	_ = s.observe(read, item, nil)
 	return &item, nil
 }

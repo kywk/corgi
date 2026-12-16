@@ -72,6 +72,8 @@ func (p *Project) launchWith(caller context.Context) *flight {
 	initial := p.result == nil || p.loading
 	verifyOnly := p.verifyReload
 	epoch := p.epoch
+	p.c.childRead++
+	read := p.c.childRead
 	go func() {
 		defer close(f.done)
 		var item ProjectResult
@@ -147,6 +149,9 @@ func (p *Project) launchWith(caller context.Context) *flight {
 				if err == nil {
 					if view == p.current {
 						p.tag = nextTag
+						if p.result.ParentProjectID != nil {
+							p.childRead = max(p.childRead, read)
+						}
 					}
 					for _, s := range p.targets {
 						if s.valid.IsZero() || s.health.IsZero() {
@@ -339,6 +344,14 @@ func (p *Project) publish(item ProjectResult, view *projection, clock timing, in
 		view.statuses[a.Name] = st
 	}
 	targets := p.combine()
+	if item.ParentProjectID != nil {
+		// A task remains readable, but its former binding cannot resume it.
+		for id, pin := range p.tasks {
+			if st := targets[pin.name]; st.BindingID != pin.bindingID || st.BindingRevision != pin.revision {
+				delete(p.tasks, id)
+			}
+		}
+	}
 	for name, st := range targets {
 		targets[name] = st.at(time.Now())
 	}
