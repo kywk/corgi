@@ -96,7 +96,13 @@ CREATE VIEW gateway_execution_bindings AS
     JOIN gateway_tasks t ON (t.workspace_id,t.project_id,t.id)=(p.workspace_id,p.project_id,p.task_id)
     JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
     JOIN gateway_projects j ON j.workspace_id=w.id AND j.id=p.project_id AND j.status='active'
-        AND b.policy_snapshot->'policyRevision'=to_jsonb(j.policy_version)
+        -- A live lease retains its approved version. Current policy is also
+        -- enforced at each model, tool and resource boundary.
+        AND b.policy_snapshot->'policyRevision'=to_jsonb(t.policy_version)
+        AND (t.status='running' OR t.policy_version=j.policy_version OR EXISTS (
+            SELECT FROM gateway_policy_versions v
+            WHERE (v.workspace_id,v.project_id,v.version)=(t.workspace_id,t.project_id,t.policy_version)
+              AND v.policy-'model_request_budget'-'max_concurrency'=j.policy-'model_request_budget'-'max_concurrency'))
         AND coalesce(b.policy_snapshot->>'capability',t.capability)=t.capability
     JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id) =
         (p.workspace_id,p.project_id,b.publication_id) AND pub.enabled

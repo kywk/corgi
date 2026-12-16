@@ -60,6 +60,9 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	}
 	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
 	if err == nil {
+		// Candidate resolution already checks live policy. Compare its contents
+		// against the version pinned at admission, including the tool ceiling.
+		active.Snapshot.PolicyVersion = t.PolicyVersion
 		err = op.applyInvocationBinding(t.ID, &active.WorkbenchAttemptConfiguration)
 	}
 	if workbenchCandidateDenied(err) {
