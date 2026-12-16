@@ -41,7 +41,7 @@ func (op *operation) workbenchConsumerEpoch(t taskState, d workbenchDispatchStat
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(cp.actions)
  AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets)))))
  AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
- AND t.principal_id=t.user_id AND t.publication_revision=$4 AND b.id=$5 AND p.policy->'capabilities' ? t.capability))
+ AND t.principal_id=t.user_id AND t.publication_revision=$4 AND b.id=$5 AND (closed.epoch IS NOT NULL OR p.policy->'capabilities' ? t.capability)))
  FOR SHARE OF p`, t.ID, t.WorkspaceID, t.ProjectID, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&closed)
 	if err == sql.ErrNoRows {
 		return false, errPolicy

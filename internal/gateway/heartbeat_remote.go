@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"net/http"
@@ -107,13 +108,13 @@ func (op *operation) remoteRuntimeEvidence(p Project, agentID string) (runtimeEv
 	var key schedulingKeyLimit
 	key.lineageID = op.actor.keyLineageID
 	err := h.scan(op.row(`SELECT `+remoteHealthFields+`,h.state,h.sampled_at,h.valid_until,h.last_online_at,
- coalesce((SELECT max_concurrency FROM gateway_key_lineages WHERE workspace_id=$1 AND lineage_id=$4),0)`+remoteHealthRoute+`
+ coalesce((SELECT max_concurrency FROM gateway_key_lineages WHERE workspace_id=$5 AND lineage_id=$4),0)`+remoteHealthRoute+`
  JOIN gateway_remote_health h ON (h.agent_id,h.revision)=(v.agent_id,v.revision) AND h.sampled_at IS NOT NULL
  JOIN gateway_agent_grants g ON g.agent_id=a.id AND g.enabled AND g.workspace_id=$1
  JOIN gateway_project_agents x ON (x.workspace_id,x.project_id,x.agent_id,x.remote_revision)=($1,$2,v.agent_id,v.revision)
  JOIN gateway_workspaces w ON w.id=x.workspace_id AND w.status='active'
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(w.id,x.project_id) AND p.status='active'
- WHERE a.id=$3 AND p.policy->'capabilities' ? a.capability`, p.WorkspaceID, p.ID, agentID, key.lineageID), &state, &sampled, &until, &last, &key.limit)
+ WHERE a.id=$3 AND p.policy->'capabilities' ? a.capability`, p.WorkspaceID, p.ID, agentID, key.lineageID, cmp.Or(op.actor.sourceWorkspaceID, p.WorkspaceID)), &state, &sampled, &until, &last, &key.limit)
 	if err == sql.ErrNoRows {
 		return e, nil
 	}

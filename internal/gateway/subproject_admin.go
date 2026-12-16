@@ -18,10 +18,10 @@ func (g *Gateway) subprojectAdminRoutes() {
 	g.mux.HandleFunc("GET "+parent+"/transfers", g.spTransferHandler("", spTransferPreview))
 	// Authorize the Workspace first. An immediate acceptance can be retried
 	// after the child has already left this Workspace's management scope.
-	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{childId}/transfers", g.spTransferHandler("request", spTransferRequest))
-	for action, status := range map[string]string{"accept": "accepted", "reject": "rejected", "cancel": "cancelled"} {
-		g.mux.HandleFunc("POST "+transfers+"/{transferId}/"+action, g.spTransferHandler(action, spTransferDecision(status)))
-	}
+	g.mux.HandleFunc("POST "+parent+"/transfers", g.spTransferHandler("request", spTransferRequest))
+	g.mux.HandleFunc("POST "+transfers+"/{transferId}/accept", g.spTransferHandler("accept", spTransferDecision("accepted")))
+	g.mux.HandleFunc("POST "+transfers+"/{transferId}/reject", g.spTransferHandler("reject", spTransferDecision("rejected")))
+	g.mux.HandleFunc("POST "+transfers+"/{transferId}/cancel", g.spTransferHandler("cancel", spTransferDecision("cancelled")))
 	g.route("GET "+parent+"/subprojects", workbenchSettingsRead, "", spAdminList)
 	g.route("PATCH "+parent+"/subproject-policy", workbenchProjectWrite, "subproject.policy.update", spAdminPatch)
 	g.route("PATCH "+accessClientsPath+"/{id}/subproject-policy", workbenchProjectWrite, "subproject.rate.update", spAdminPatch)

@@ -772,18 +772,18 @@ func claimTask(op *operation) (reply, error) {
 const claimCandidatePageSize = 64
 
 type claimCandidate struct {
-	id, projectID, workspaceID, modelID string
-	modelRequests, queueOrder           int64
-	resources                           resourceSchedulingRequirements
-	keyLimit                            schedulingKeyLimit
-	workbench                           bool
+	id, projectID, workspaceID, modelID      string
+	modelRequests, queueOrder, policyVersion int64
+	resources                                resourceSchedulingRequirements
+	keyLimit                                 schedulingKeyLimit
+	workbench                                bool
 }
 
 func scanClaimCandidate(row scanner) (claimCandidate, error) {
 	var c claimCandidate
 	var manifest, policy []byte
 	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.modelRequests, &c.queueOrder, &manifest, &policy,
-		&c.workbench, &c.keyLimit.lineageID, &c.keyLimit.limit)
+		&c.workbench, &c.policyVersion, &c.keyLimit.lineageID, &c.keyLimit.limit)
 	if err == nil {
 		err = c.resources.scan(manifest, policy)
 	}
@@ -796,14 +796,18 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 		workerModel = worker.model
 	}
 	// The transaction's scheduling lock keeps these values valid across pages.
-	projects := make(map[Scope]*schedulingProject)
+	type schedulingScope struct {
+		Scope
+		policy int64
+	}
+	projects := make(map[schedulingScope]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
-			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
+			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, CASE WHEN closed.epoch IS NOT NULL THEN t.policy_version ELSE 0 END, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
-			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
+			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+closedTaskEpochJoin+schedulingKeyLimitJoin+`
 			WHERE `+managedQueue+` AND `+managedDispatchableBinding+` AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
@@ -844,10 +848,10 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
-			scope := Scope{WorkspaceID: c.workspaceID, ProjectID: c.projectID}
+			scope := schedulingScope{Scope: Scope{WorkspaceID: c.workspaceID, ProjectID: c.projectID}, policy: c.policyVersion}
 			view := projects[scope]
 			if view == nil {
-				p, err := op.project(c.workspaceID, c.projectID)
+				p, err := op.taskProject(c.workspaceID, c.projectID, c.id)
 				if err != nil {
 					return "", 0, err
 				}

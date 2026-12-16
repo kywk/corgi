@@ -54,7 +54,7 @@ func (op *operation) checkModelBudget(a attemptState, workspaceID, projectID str
 		return errBudget
 	}
 	// The current policy can lower the budget while attempts hold reservations.
-	p, err := op.project(workspaceID, projectID)
+	p, err := op.taskProject(workspaceID, projectID, a.TaskID)
 	if err != nil {
 		return err
 	}

@@ -162,6 +162,11 @@ func (op *operation) authorizeAdminPath() error {
 		return nil
 	}
 	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}
+	// Only a scoped receipt can outlive the current projection. The transfer
+	// handler independently checks the named admin, project denial and owner.
+	if op.request.Pattern == "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/transfers" {
+		scope.ProjectID = ""
+	}
 	if scope == (Scope{}) {
 		return nil
 	}

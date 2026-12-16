@@ -41,11 +41,8 @@ func (g *Gateway) spTransferHandler(action string, handle endpoint) http.Handler
 	return routeHandler(func(r *http.Request) (reply, error) {
 		out, err := g.execute(r, workbenchProjectWrite, action, func(op *operation) (reply, error) {
 			w, p := r.PathValue("workspace_id"), r.PathValue("project_id")
-			if id := r.PathValue("childId"); id != "" {
-				p = id
-				if !consumerProjectID.MatchString(p) {
-					return reply{}, errProjectInaccessible
-				}
+			if p != "" && !consumerProjectID.MatchString(p) {
+				return reply{}, errProjectInaccessible
 			}
 			if !op.canManageTransfer(w, p) {
 				return reply{}, errForbidden

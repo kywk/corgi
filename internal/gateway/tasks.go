@@ -70,6 +70,26 @@ const closedTaskEpochJoin = ` LEFT JOIN gateway_subproject_epochs closed ON
  (closed.project_id,closed.epoch,closed.workspace_id)=(t.project_id,t.subproject_epoch,t.workspace_id)
  AND closed.ended_at IS NOT NULL `
 
+// A return transfer resets the local policy, even while earlier work still
+// owns reservations. Keep the live counters, but enforce the policy pinned
+// at acceptance for tasks whose ownership interval has ended.
+func (op *operation) taskProject(workspace, project, task string) (Project, error) {
+	p, err := op.project(workspace, project)
+	if err != nil || !p.subproject {
+		return p, err
+	}
+	var raw []byte
+	err = op.row(`SELECT v.version,v.policy FROM gateway_tasks t `+closedTaskEpochJoin+`
+ JOIN gateway_policy_versions v ON (v.workspace_id,v.project_id,v.version)=
+ (t.workspace_id,t.project_id,CASE WHEN closed.epoch IS NULL THEN $4 ELSE t.policy_version END)
+ WHERE (t.workspace_id,t.project_id,t.id)=($1,$2,$3)`, workspace, project, task, p.PolicyVersion).Scan(&p.PolicyVersion, &raw)
+	if err != nil {
+		return p, err
+	}
+	p.Policy = Policy{}
+	return p, json.Unmarshal(raw, &p.Policy)
+}
+
 // Managed external routes use an empty model ID. A NULL model has no worker route.
 const managedQueue = `t.status='queued' AND t.model_id IS NOT NULL
 	AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending`
@@ -359,7 +379,7 @@ func (op *operation) expire() error {
 	// Revoking the submitting Key stops its work. Credential expiry applies to
 	// later authentication, so in-flight attempts can still finish.
 	err = op.row(`WITH checked AS (
-		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
+		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,effective.version AS decision_version,CASE
 			WHEN t.reason_code<>'resource_policy_emergency_disabled' AND `+taskResourcePolicyEmergency+`
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
@@ -368,8 +388,8 @@ func (op *operation) expire() error {
 			-- retains its immutable epoch and all other policy checks.
 			WHEN w.status<>'active' OR (p.status='archived' AND NOT t.subproject_execution)
 				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
-					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
-					OR NOT (p.policy->'model_ids' ? COALESCE(t.agent_snapshot->>'model_id',NULLIF(t.model_id,'')))
+					NOT (effective.policy->'capabilities' ? t.capability) OR NOT (effective.policy->'tools' ?& t.tools)
+					OR NOT (effective.policy->'model_ids' ? COALESCE(t.agent_snapshot->>'model_id',NULLIF(t.model_id,'')))
 					OR (d.task_id IS NULL AND t.model_id<>'' AND NOT EXISTS (
 						SELECT 1 FROM gateway_provider_grants g
 						JOIN gateway_providers pr ON pr.id=g.provider_id
@@ -386,7 +406,7 @@ func (op *operation) expire() error {
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=n.id
 					AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
-				OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR NOT (effective.policy->'resource_pools' ? n.pool_id)
 				OR (n.model_route='external' AND EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard'))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
@@ -413,7 +433,10 @@ func (op *operation) expire() error {
 		JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
 		JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 		JOIN gateway_workspaces w ON w.id=t.workspace_id
-		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
+		`+closedTaskEpochJoin+`
+        CROSS JOIN LATERAL (SELECT CASE WHEN closed.epoch IS NULL THEN p.policy ELSE v.policy END AS policy,
+            CASE WHEN closed.epoch IS NULL THEN p.policy_version ELSE v.version END AS version) effective
+        LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		LEFT JOIN gateway_dispatch_attempts da ON da.attempt_id=a.id
