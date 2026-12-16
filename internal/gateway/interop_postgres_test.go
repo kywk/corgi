@@ -20,6 +20,7 @@ import (
 
 	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/modelmeter"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 const interopDir = "../../integration/agent-gateway/interop"
@@ -63,6 +64,7 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	policy := basicPolicy()
 	policy.Capabilities = []string{"echo"}
 	policy.ModelRequestBudget = 32
+	policy.MaxConcurrency = 8
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
 	contract, managed := managedInteropEcho(t, f, scope)
 	path := pw07PublicationPath(scope)
@@ -73,6 +75,14 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	f.want(200, "PUT", consumers+"web", f.workspaceAdmin(scope.WorkspaceID), "", grant)
 	grant.ClientID = "agent"
 	f.want(200, "PUT", consumers+"agent", f.workspaceAdmin(scope.WorkspaceID), "", grant)
+	// A newly published implementation never inherits execution approval.
+	approve := func(rev int64) {
+		releaseExec(t, f.app.db, `UPDATE gateway_binding_revisions SET is_default=false WHERE workspace_id=$1 AND project_id=$2 AND is_default`, scope.WorkspaceID, scope.ProjectID)
+		for _, client := range []string{"web", "agent"} {
+			approvedBinding(t, f.app, testdb.BindingTarget{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, ConsumerID: client, Alias: "echo", Name: fmt.Sprintf("echo-v%d", rev)})
+		}
+	}
+	approve(revision)
 	worker := registerInteropWorker(t, f, scope)
 
 	env := append(os.Environ(), "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
@@ -84,6 +94,7 @@ func TestPostgresAgentGatewayInterop(t *testing.T) {
 	for _, remote := range remotes {
 		pin := registerInteropRemote(t, f, scope, remote, contract)
 		revision = publishInteropEcho(t, f, path, revision, contract, remote.id, pin)
+		approve(revision)
 		runInteropClients(t, env, nil)
 		got := checkInteropRound(t, f, path, revision, remote.id)
 		checkInteropEntry(t, entry, got)
