@@ -97,7 +97,7 @@ func TestRegistrationControl(t *testing.T) {
 			synctest.Wait()
 			p := c.Project(ids["A"])
 			result, err := p.Result()
-			if err != nil || !p.IsAvailable() || posts != 2 || len(result.Agents) != 2 || result.Agents[1].Error.TraceID != "trace1" {
+			if err != nil || p.IsAvailable() || p.Status().State != Available || posts != 2 || len(result.Agents) != 2 || result.Agents[1].Error.TraceID != "trace1" {
 				t.Fatal(result, err)
 			}
 			result.Agents[1].Error.Code = "mutated"
@@ -120,8 +120,8 @@ func TestRegistrationControl(t *testing.T) {
 			if _, err = a.StreamMessage(ctx, SendMessageRequest{}); err == nil {
 				t.Fatal("stream allowed")
 			}
-			time.Sleep(time.Minute)
 			c.Close()
+			time.Sleep(time.Minute)
 		}
 		var sdk *SDKError
 		if _, err = Register(ctx, o); !errors.As(err, &sdk) || sdk.Category != "ConfigurationError" || hellos != 4 || posts != 2 {

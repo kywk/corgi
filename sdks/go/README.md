@@ -1,6 +1,6 @@
 # Corgi Go SDK
 
-支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送，以及 CR3 固定配給版本送件。CR4 才提供新版[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)與熱換版。
+支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送，固定配給版本送件及[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)。需要支援 CR4 契約的 Gateway。
 
 Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
 
@@ -99,7 +99,7 @@ defer client.Close()
 p := client.Project("accounting") // corgi.yaml 的 project
 wait, cancel := context.WithTimeout(ctx, 10*time.Second)
 defer cancel()
-if err := p.WaitUntilReady(wait); err != nil { return err }
+if err := p.Agent("invoice-reviewer").WaitUntilAvailable(wait); err != nil { return err }
 snapshot, err := p.Result()
 if err != nil { return err }
 for _, a := range snapshot.Agents {
@@ -118,9 +118,21 @@ for _, a := range snapshot.Agents {
 ### 狀態與執行限制
 
 - `Project(ref)` 只查本機，未設定回 nil。單專案可用 `Project("")` 或 `client.Agent(name)`，多專案必須明選。ID 與 Slug 解析為相同專案後共用狀態。`client.Projects().Open(ctx, ref)` 可加入探索專案或重驗被拒絕的專案。
-- `p.Result()` 取得握手和申請結果副本。`p.WaitUntilReady(ctx)` 在本批只等待專案，個別需求仍須檢查 `p.Agent(name).Status()`。等待逾時只取消等待。空專案、未配給、待審與拒絕都不能透過別名送件、串流或補件。
-- 三種來源都以握手回傳的需求名稱和配給為準。只有已啟用、可送件（`available: true`）、具備有效 `bindingId` 和 `bindingRevision` 的需求才能送出。可排隊時不必等到 `ready: true`。不查發布別名來推論可用性。快照預設最多 90 秒，若 `statusValidUntil` 較早則以它為準。這批沒有定期更新，`RefreshInterval` 暫不生效。快照失效或審核完成後須重新連線。
-- `Status()` 與 `IsAvailable()` 不發 HTTP。`Subscribe` 回傳取消訂閱函式。收到 401 或憑證過期時整條連線失效。呼叫 `Close()` 或取消 Connect 的 ctx 會停止背景請求並釋放等待者。拒絕單次覆寫憑證、重新導向及跨專案下載。預設要求 HTTPS，僅本機測試可開啟 `AllowInsecureHTTP`。
+- `p.Result()` 回傳最近一次比對、同步與申請結果的副本。要判定當下能否送件，讀取 `agent.Status()`。它會套用本機期限、專案狀態和派工限制。`Info()`、`Capabilities()` 都回傳副本。
+- Client、Project、Agent 均提供 `WaitUntilAvailable(ctx)` 和 `WaitUntilReady(ctx)`。前者可接受排隊，後者等待立即執行。整體等待只納入 Manifest 必要項目，無必要項目時仍等專案握手完成。探索模式請直接等待指定 Agent。逾時或取消只結束該次等待，從 `Status().UnavailableAgents`、`UnreadyAgents` 查看未達標清單。拒絕或失權可用 `errors.As` 讀取 SDKError。
+- `IsOnline()` 只在 online 回真。忙碌仍可能在線且可送件。離線或 unknown 只有 Gateway 明示 allowQueue 且 available 才可送件。設 `RequireOnline: true` 可禁止離線排隊。送件與串流每次都確認身分和有效配給，遇版本衝突先阻擋該需求，等重新同步。
+- `HeartbeatProfile` 可設在 Options 或個別 ProjectOptions。預設 standard 10 秒，realtime 5 秒，background 30 秒。每個正式 Project 共用一次請求，探索用 GET 和 ETag，有宣告用 POST 精查。主動 `Refresh(ctx)` 與背景請求共用，取消等待不終止其他使用者的同步。每次最多 5 秒，失敗從 5 秒倍增至 60 秒，間隔抖動 ±10%，遵循服務端下限與 Retry-After。
+- `client.Status().State` 和 `p.Status().Connection` 顯示連線狀態。失敗先轉 Degraded，標準模式 30 秒無成功回應轉 Disconnected，background 預設 39 秒。在線證據最多 30 秒，可用性最多 90 秒，會扣除往返時間，304 不延長證據。失聯時轉 unknown 不會觸發 offline。401 或 Key 到期會讓全部專案失效。
+- 預設不回報個體。可設 `ReportInstance: true`，每程序共用隨機 UUID，附 SDK 語言、版本和適用的 Manifest 摘要。選填 AppName、AppVersion 限 1–64 個 ASCII 英數、點、底線或連字號。
+- `client.Subscribe(fn)` 依變化送出 connectionChanged、projectStatusChanged、agentStatusChanged、registrationChanged、bindingChanged。Agent 可訂閱 statusChanged、online、offline、available、unavailable。每個訂閱依序非同步處理，取消訂閱會丟棄未處理事件。服務結束呼叫 Close 或取消 Connect 的 ctx，停止心跳並釋放等待者。
+
+```go
+off := p.Agent("invoice-reviewer").Subscribe(func(e corgi.StatusEvent) {
+    fmt.Println(e.Type, e.Before.Online, e.After.Online, e.Reason)
+})
+defer off()
+if err := p.Refresh(ctx); err != nil { return err }
+```
 
 ### 原生送件、串流與續行
 

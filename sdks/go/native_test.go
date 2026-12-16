@@ -124,6 +124,14 @@ func TestNativeRejection(t *testing.T) {
 			if r.URL.Path == "/v1/handshake" {
 				return response(200, string(wire["helloA"].Response))
 			}
+			if r.Method == "GET" {
+				if calls == 1 {
+					var h PlanResult
+					json.Unmarshal(wire["helloA"].Response, &h)
+					return snapshotResponse(h.Projects[0], "updated")
+				}
+				return response(503, "")
+			}
 			calls++
 			if calls == 1 {
 				return response(409, `{"error":{"code":"version_conflict","traceId":"tr"}}`)
@@ -136,6 +144,9 @@ func TestNativeRejection(t *testing.T) {
 		var e *SDKError
 		if err := send(a, "one"); !errors.As(err, &e) || e.TraceID != "tr" || e.Category != "VersionConflictError" {
 			t.Fatal(err)
+		}
+		if a.IsAvailable() || calls != 1 || a.Refresh(context.Background()) != nil {
+			t.Fatal(a.Status(), calls)
 		}
 		if send(a, "two") == nil || a.IsAvailable() || send(a, "three") == nil || calls != 2 {
 			t.Fatal(a.Status(), calls)

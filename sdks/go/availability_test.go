@@ -28,7 +28,7 @@ type transportFunc func(*http.Request) *http.Response
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r), nil }
 func response(code int, body string) *http.Response {
-	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Date": {time.Now().UTC().Format(http.TimeFormat)}}}
 }
 
 func fixture(t *testing.T) (map[string]exchange, map[string]string) {
@@ -75,7 +75,7 @@ func boundFixture(t *testing.T) (map[string]exchange, map[string]string) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"x", "y", "g"} {
-			h.Projects[0].Agents = append(h.Projects[0].Agents, AgentStatus{Name: name, BindingID: "bind_" + name, BindingRevision: 1, Enabled: true, Available: true, Ready: true, Online: "online", Registration: "enabled", StatusValidUntil: time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)})
+			h.Projects[0].Agents = append(h.Projects[0].Agents, AgentStatus{Name: name, BindingID: "bind_" + name, BindingRevision: 1, Enabled: true, Available: true, Ready: true, Online: "online", Registration: "enabled", ObservedAt: time.Unix(946684800, 0), OnlineValidUntil: time.Unix(946684830, 0), StatusValidUntil: time.Unix(946684890, 0)})
 		}
 		w.Response, _ = json.Marshal(h)
 		wire[key] = w
@@ -266,7 +266,7 @@ func TestAT31ReopenAndSharedKey(t *testing.T) {
 		if send(a.Agent("x"), "denied") == nil || a.Status().State != Unauthorized || !b.IsAvailable() {
 			t.Fatal(a.Status(), b.Status())
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(time.Second)
 		if aHellos.Load() != 1 {
 			t.Fatal("automatic reauthorization")
 		}
@@ -294,7 +294,7 @@ func TestAT35ConcurrentBindings(t *testing.T) {
 				return response(200, string(wire["helloA"].Response))
 			}
 			polls.Add(1)
-			return response(200, string(wire["A1"].Response))
+			return response(503, "")
 		})
 		defer c.Close()
 		a, b := c.Project("demo-a"), c.Project(ids["A"])
@@ -333,7 +333,7 @@ func TestAT32CredentialExpiry(t *testing.T) {
 			if r.Method == "POST" {
 				return response(200, strings.Replace(string(wire["helloA"].Response), "2027-12-31T23:59:59Z", expires, 1))
 			}
-			return response(200, string(wire["A1"].Response))
+			return response(503, "")
 		})
 		defer c.Close()
 		synctest.Wait()

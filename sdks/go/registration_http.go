@@ -27,6 +27,8 @@ func (e *SDKError) classify(fallback string) {
 		e.Category = "TransportError"
 	case "pending_review", "changes_requested", "rejected":
 		e.Category = "ApprovalRequiredError"
+	case "agent_offline", "online_unknown":
+		e.Category = "AgentOfflineError"
 	case "unassigned", "dependency_unavailable", "runtime_unavailable", "binding_disabled", "resource_revoked":
 		e.Category = "AgentUnavailableError"
 	}
@@ -80,7 +82,8 @@ func (c *Connection) post(ctx context.Context, path string, body []byte, out any
 			return &SDKError{Category: "AuthenticationError", Code: "key_invalid", Message: "invalid credential"}
 		}
 		check, cancel := context.WithTimeout(ctx, c.opts.CheckTimeout)
-		data, _, err := c.client.doBuffered(check, http.MethodPost, c.client.baseURL+path, body, headers, false, callOptions{})
+		start := time.Now()
+		data, header, err := c.client.doBuffered(check, http.MethodPost, c.client.baseURL+path, body, headers, false, callOptions{})
 		if check.Err() != nil {
 			err = check.Err()
 		}
@@ -89,6 +92,9 @@ func (c *Connection) post(ctx context.Context, path string, body []byte, out any
 			return ctx.Err()
 		}
 		if err == nil {
+			if h, ok := out.(*PlanResult); ok {
+				h.timing = newTiming(start, header)
+			}
 			decoder := json.NewDecoder(bytes.NewReader(data))
 			decoder.UseNumber()
 			if _, err := jsonTree(decoder, 0); err != nil || !utf8.Valid(data) || json.Unmarshal(data, out) != nil || !pairedSurrogates(data) {
@@ -101,7 +107,7 @@ func (c *Connection) post(ctx context.Context, path string, body []byte, out any
 			return problem
 		}
 		wait := min(time.Duration(float64(delay)*(0.9+0.2*rand.Float64())), c.opts.MaxBackoff)
-		if err = sleepWithContext(ctx, max(wait, time.Duration(problem.RetryAfter)*time.Second)); err != nil {
+		if err = sleepWithContext(ctx, max(wait, seconds(problem.RetryAfter))); err != nil {
 			return err
 		}
 		delay = min(2*delay, c.opts.MaxBackoff)

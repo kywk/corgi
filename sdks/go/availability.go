@@ -1,12 +1,10 @@
 package corgi
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"regexp"
 	"slices"
-	"time"
 )
 
 type ProjectInfo struct {
@@ -21,95 +19,6 @@ type ProjectPage struct {
 }
 
 var invalidResponse = errors.New("corgi: invalid availability response")
-
-func (p *Project) handshake(ctx context.Context) {
-	c := p.c
-	c.mu.Lock()
-	d := p.declaration
-	c.mu.Unlock()
-	h, err := c.compare(ctx, d)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	if err != nil {
-		p.controlFailure(err)
-		return
-	}
-	item := h.Projects[0]
-	if p.id != "" && p.id != item.ID {
-		p.controlFailure(invalidHandshake())
-		return
-	}
-	if other := c.refs[item.ID]; other != nil && other != p {
-		if d.source != other.declaration.source || d.manifest.ManifestHash != other.declaration.manifest.ManifestHash || d.mode != other.declaration.mode {
-			p.controlFailure(versionConflict())
-			return
-		}
-		if other.id == item.ID {
-			p.mergeInto(other)
-			return
-		}
-		other.mergeInto(p)
-	}
-	p.id = item.ID
-	c.refs[item.ID] = p
-	if item.Slug != nil && c.refs[*item.Slug] == nil {
-		c.refs[*item.Slug] = p
-	}
-	p.discover = slices.Contains(item.Permissions.Actions, "discover")
-	if d.source != "discover" {
-		c.mu.Unlock()
-		err = c.submit(ctx, d, &item, false)
-		c.mu.Lock()
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			if !errors.As(err, &p.problem) || p.problem.Category == "AuthenticationError" {
-				p.controlFailure(err)
-				return
-			}
-			item.Errors = append(item.Errors, *p.problem)
-		}
-	}
-	p.result = &item
-	state := Status{ProjectID: p.id, State: Available, Enabled: item.Available, Revision: item.Revision}
-	if !item.Available {
-		state.State = Unavailable
-		state.Reason = "project_unavailable"
-	}
-	targets := map[string]Status{}
-	now := time.Now()
-	for _, a := range item.Agents {
-		st := Status{
-			ProjectID: p.id, Alias: a.Name, Kind: "agent", State: Unavailable,
-			Enabled: a.Enabled, Reason: a.Reason, Revision: item.Revision,
-			Registration: a.Registration, BindingID: a.BindingID, BindingRevision: a.BindingRevision,
-		}
-		if a.Available && a.Enabled && a.Error == nil && !a.PendingApproval &&
-			(a.Reason == "" || a.Reason == "capacity_busy") && (a.Registration == "" || a.Registration == "enabled") {
-			st.ObservedAt = now
-			if !a.ObservedAt.IsZero() && a.ObservedAt.Before(now) {
-				st.ObservedAt = a.ObservedAt
-			}
-			st.ValidUntil = a.StatusValidUntil
-			if slices.Contains(item.Permissions.Actions, "invoke") || slices.Contains(item.Permissions.Actions, "resume") {
-				st.State = Available
-			} else {
-				st.Reason = "permission_denied"
-			}
-		} else if st.Reason == "" {
-			st.Reason = a.Registration
-			if st.Reason == "" || st.Reason == "enabled" {
-				st.Reason = "unassigned"
-			}
-		}
-		targets[a.Name] = st
-	}
-	p.transition(state, targets)
-}
 
 func (p *Project) controlFailure(err error) {
 	if !errors.As(err, &p.problem) {
@@ -133,7 +42,7 @@ func (p *Project) mergeInto(other *Project) {
 		p.expiry.Stop()
 	}
 	p.canonical = other
-	close(p.changed)
+	p.c.signal()
 	for ref, v := range p.c.refs {
 		if v == p {
 			p.c.refs[ref] = other
@@ -164,13 +73,13 @@ func (p *Project) reject(e *APIError, alias string) bool {
 		next.State = Suspended
 		next.Enabled = false
 		next.Reason = e.Code
-		p.transition(next, p.targets)
-	case alias != "" && (e.Code == "resource_revoked" || e.Code == "binding_disabled" || e.StatusCode == 403 && (e.Code == "target_disabled" || e.Code == "action_denied") || e.StatusCode == 404 && e.Code == "target_inaccessible"):
+		p.transition(next, nil)
+	case alias != "" && (slices.Contains([]string{"resource_revoked", "binding_disabled", "permission_denied", "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "unassigned"}, e.Code) || e.StatusCode == 403 && (e.Code == "target_disabled" || e.Code == "action_denied") || e.StatusCode == 404 && e.Code == "target_inaccessible"):
 		targets := maps.Clone(p.targets)
 		s := effective(p.state, targets[alias], alias)
-		s.State = Unavailable
-		s.Reason = e.Code
-		if e.Code == "target_disabled" {
+		s.block(e.Code)
+		s.Online = "unknown"
+		if e.Code == "target_disabled" || e.Code == "resource_revoked" || e.Code == "binding_disabled" {
 			s.Enabled = false
 		}
 		targets[alias] = s
@@ -179,5 +88,7 @@ func (p *Project) reject(e *APIError, alias string) bool {
 		return false
 	}
 
+	p.epoch++
+	p.tag = ""
 	return true
 }

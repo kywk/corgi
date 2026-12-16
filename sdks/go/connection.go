@@ -22,7 +22,10 @@ type Options struct {
 	HTTPClient           *http.Client
 	AllowInsecureHTTP    bool
 	RetryPolicy          *RetryPolicy
-	RefreshInterval      time.Duration // Reserved for heartbeat. CR3 only uses the handshake.
+	HeartbeatProfile     string
+	AppName, AppVersion  string
+	ReportInstance       bool
+	RequireOnline        bool
 	CheckTimeout         time.Duration
 	SnapshotTTL          time.Duration
 	InitialBackoff       time.Duration
@@ -48,24 +51,35 @@ type Connection struct {
 	expires            time.Time
 	invalid, closed    bool
 	listeners          map[*listener]bool
+	changed            chan struct{}
+	instance           string
+	aggregate          State
 }
 
 type Project struct {
-	c           *Connection
-	id          string
-	canonical   *Project
-	state       Status
-	discover    bool
-	declaration declaration
-	result      *ProjectResult
-	problem     *SDKError
-	targets     map[string]Status
-	known       map[string]bool
-	changed     chan struct{}
-	cancel      context.CancelFunc
-	expiry      *time.Timer
-	nextExpiry  time.Time
-	tasks       map[string]taskPin
+	c                     *Connection
+	id                    string
+	canonical             *Project
+	state                 Status
+	discover              bool
+	declaration           declaration
+	result                *ProjectResult
+	problem               *SDKError
+	targets               map[string]Status
+	known                 map[string]bool
+	ctx                   context.Context
+	timer                 *time.Timer
+	flight                *flight
+	tag                   string
+	minimum, backoff      time.Duration
+	notBefore, disconnect time.Time
+	epoch                 uint64
+	accessClient          string
+
+	cancel     context.CancelFunc
+	expiry     *time.Timer
+	nextExpiry time.Time
+	tasks      map[string]taskPin
 }
 
 // Connect validates local settings and starts independent background checks.
@@ -102,7 +116,7 @@ func prepare(ctx context.Context, o Options, explicit bool) (*Connection, []decl
 	if u.Scheme == "http" && u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
 		return nil, nil, configError("invalid_request", "corgi: test HTTP requires a loopback endpoint")
 	}
-	for d, seconds := range map[*time.Duration]int{&o.RefreshInterval: 30, &o.CheckTimeout: 5, &o.SnapshotTTL: 90, &o.InitialBackoff: 5, &o.MaxBackoff: 60} {
+	for d, seconds := range map[*time.Duration]int{&o.CheckTimeout: 5, &o.SnapshotTTL: 90, &o.InitialBackoff: 5, &o.MaxBackoff: 60} {
 		if *d < 0 {
 			return nil, nil, configError("invalid_request", "corgi: negative interval")
 		}
@@ -110,7 +124,15 @@ func prepare(ctx context.Context, o Options, explicit bool) (*Connection, []decl
 			*d = time.Duration(seconds) * time.Second
 		}
 	}
-	if o.InitialBackoff > o.MaxBackoff {
+	if profile(o.HeartbeatProfile) == 0 {
+		return nil, nil, configError("invalid_request", "unknown heartbeat profile")
+	}
+	for _, v := range []string{o.AppName, o.AppVersion} {
+		if v != "" && !appLabel.MatchString(v) {
+			return nil, nil, configError("invalid_request", "invalid application label")
+		}
+	}
+	if o.CheckTimeout > 5*time.Second || o.SnapshotTTL > 90*time.Second || o.MaxBackoff > 60*time.Second || o.InitialBackoff > o.MaxBackoff {
 		return nil, nil, configError("invalid_request", "corgi: invalid backoff range")
 	}
 	if err := ctx.Err(); err != nil {
@@ -122,24 +144,35 @@ func prepare(ctx context.Context, o Options, explicit bool) (*Connection, []decl
 	}
 	client.httpClient.CheckRedirect = disallowRedirect
 	ctx, cancel := context.WithCancel(ctx)
-	c := &Connection{client: client, ctx: ctx, cancel: cancel, opts: o, refs: map[string]*Project{}, listeners: map[*listener]bool{}}
+	c := &Connection{changed: make(chan struct{}), aggregate: Initializing, client: client, ctx: ctx, cancel: cancel, opts: o, refs: map[string]*Project{}, listeners: map[*listener]bool{}}
+	if o.ReportInstance {
+		c.instance, err = processInstance()
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+	}
 	return c, ds, nil
 }
 
 func (c *Connection) start(d declaration, p *Project) *Project {
 	ref := d.ref
 	if p == nil {
-		p = &Project{c: c, state: Status{State: Initializing}, known: map[string]bool{}, targets: map[string]Status{}, changed: make(chan struct{})}
+		p = &Project{c: c, state: Status{State: Initializing}, known: map[string]bool{}, targets: map[string]Status{}}
 		c.refs[ref] = p
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
-	p.cancel = cancel
+	p.ctx, p.cancel = ctx, cancel
+	p.epoch++
+	p.tag = ""
+	p.disconnect = time.Time{}
+	p.backoff = 0
 	p.declaration = d
 	p.problem = nil
 	p.result = nil
 	p.discover = false
-	p.transition(Status{State: Handshaking, ProjectID: p.id, Revision: p.state.Revision}, map[string]Status{})
-	go p.handshake(ctx)
+	p.transition(Status{Connection: Initializing, State: Handshaking, ProjectID: p.id, Revision: p.state.Revision}, map[string]Status{})
+	p.launch()
 	return p
 }
 
@@ -181,7 +214,7 @@ func (ps Projects) Open(ctx context.Context, ref string) (*Project, error) {
 	}
 	p := c.refs[ref]
 	if p == nil || p.state.State == Unauthorized {
-		d := declaration{ref: ref, source: "discover", mode: "auto"}
+		d := declaration{ref: ref, source: "discover", mode: "auto", period: profile(c.opts.HeartbeatProfile)}
 		if p != nil {
 			d = p.declaration
 		}
@@ -225,8 +258,18 @@ func (p *Project) root() *Project {
 }
 func (p *Project) stop(state State, reason string) {
 	p.result = nil
+	p.epoch++
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	p.flight = nil
+	p.disconnect = time.Time{}
 	p.cancel()
-	p.transition(Status{ProjectID: p.id, State: state, Reason: reason, Revision: p.state.Revision}, map[string]Status{})
+	conn := state
+	if state != Closed && state != Unauthorized {
+		conn = Disconnected
+	}
+	p.transition(Status{Connection: conn, ProjectID: p.id, State: state, Reason: reason, Revision: p.state.Revision}, map[string]Status{})
 }
 func (c *Connection) expireKey() {
 	if !c.expires.IsZero() && !time.Now().Before(c.expires) {
