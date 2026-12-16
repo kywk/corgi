@@ -2,6 +2,18 @@
 
 驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
 
+## 子專案 SP51 單案生命週期
+
+依下方整合環境設定隔離資料庫，準備三語工具鏈。從儲存庫根目錄執行
+
+```sh
+CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectLiveLifecycle$'
+```
+
+[測試](sp5_sdk_test.go)依序啟動 [Go、Java 與 Node.js 範例](../examples/subproject/README.md)。每語建立全新子案，管理員在範例程序外分別提出與接受移轉。確認雙方各有申請與接受稽核，沿用原參照與母案 Key，兩筆 writer 任務各派工及執行一次。未啟用的 reviewer、移轉後待配給的 writer 與封存後的呼叫不得發出送件請求。Node.js 於修訂變更時在原參照重新握手，測試分別記錄移轉前及總握手次數。另直接送舊快照驗證 409 及零副作用。
+
+逐案核對領件預留、結案釋放、兩期收據與結案重播。來源 1,000、目標 500，合計 1,500 個最小貨幣單位。封存後同一把 Key 讀兩筆歷史均回 200，明拒後均回 404。此處使用測試節點與可控供應商。正式部署仍須依[驗收矩陣](../docs/requirements/subproject/acceptance.md)另取 AC17 證據。
+
 ## 子專案 SP2（AC06–09）
 
 先依下方說明設定隔離的 `GATEWAY_TEST_DATABASE_URL` 與當批 Flyway V18 範本，準備 Go、JDK 21、Maven、Node.js 與 npm。在儲存庫根目錄執行以下指令。

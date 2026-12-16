@@ -205,3 +205,5 @@ Go、Java、Node.js 都沿用原 Client、母案 Key、連線及外部 ID。HTTP
 2. 沿用預設約 10 秒心跳或主動更新。以正式子案 ID 查 availability，修訂單調增加，清除失效映射、快照與 ETag，丟棄晚到的舊回應。304 不延長證據。未配給時可查不可送，收到 `agent_not_configured` 保留外部 ID 與需求名，`retryable=false`，不排隊、不改送母案、不自動重播。
 3. 目標管理員由 `GET /v1/admin/workspaces/{workspace_id}/transfers` 取得 accepted 的 projectId，重新預覽、配給並啟用。確認新快照中該需求可用後再送新件。移回原工作區也須重配。原 Key 的逐鍵限制、衍生與獨立授權條件及優先明拒仍有效，目標同名 Access Client 或其他專案不會取得存取權。
 4. 移轉前已接受的任務沿用原任務 ID 查詢，僅原主體仍有讀權時可讀取結果及附件。撤權後停止查詢。費用按任務接受時的工作區入帳，晚完成或收據重送都不會轉帳或重扣。見[移轉與對帳範例](../../integration/testdata/subproject/sp4.json)。
+
+[三語單案範例](../../examples/subproject/README.md)提供選用的 `CORGI_SP5_LIVE=1` 驗收流程。封存後，原連線停止送件。範例使用原端點、正式子案 ID 和原 Key 讀取 writer 的 A2A 任務，逐筆核對 ID。管理員明拒該身分後，兩次歷史查詢都應回 404，請勿以另一個身分重試。此旗標只供範例使用，SDK 呼叫方式、預設值和錯誤處理維持不變。

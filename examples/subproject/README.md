@@ -46,3 +46,9 @@ CORGI_TEST_LIVE_SDK=1 go test -v -count=1 ./integration -run '^TestSubprojectLiv
 服務使用原母案 Key、母案與外部 ID。Gateway 驗證來源身分並依持有期間解析執行身分。待決期間由 A 管理。B 接受後可查狀態，舊配給送件回 409 agent_not_configured。B 核准並啟用後以原連線呼叫，移回 A 時再次等待當地啟用。不得自動重送業務請求。
 
 以原任務 ID 取得歷史結果，保留原持有期間的費用。撤權或明拒後停止查詢與下載。清單與批查不開心跳，使用完畢釋放最後一個參照。詳見[消費端指南](../../docs/guides/consumer-integration.md)。
+
+## 單一服務從建立到撤權（SP51）
+
+先按[整合入口](../../integration/README.md)執行隔離回歸。手動驗證時，每語準備不同的全新外部 ID。原母案 Key 需有 discover、invoke、read，母案已核准 writer、reviewer，兩端的 writer 都能接收 `{"note_id":"welcome"}`。只開啟 `CORGI_SP5_LIVE=1`，管理員使用獨立具名會話。互動指令見 [Go](go/README.md)、[Java](java/README.md)、[Node.js](node/README.md)。
+
+**這個流程會送出兩筆任務、永久封存子案，並明拒來源身分。** 只使用專供驗收的資料。每次收到任務 ID，須先確認實際執行、附件與收據，再移轉或封存。請保留原程序及原 Key，移轉後不可重送前一筆業務請求。最後的 `SP5_OK` 只代表消費端檢查通過。實際執行次數與扣款仍需依任務及稽核紀錄核對。
