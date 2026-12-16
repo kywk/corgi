@@ -50,3 +50,9 @@ func (op *operation) subprojectResourceWrite(w string) bool {
 	return op.gate == workbenchPublish && manage &&
 		(strings.HasPrefix(path, "agents/{agent_id}/drafts") || strings.HasPrefix(path, "publication/drafts"))
 }
+
+// The destination may not have a local projection yet. Check the exact
+// Workspace role and project revocations without requiring that projection.
+func (op *operation) canManageTransfer(w, p string) bool {
+	return spAdminCanWrite(op, w) && !op.revokedAction(op.gate.actions(), Scope{WorkspaceID: w, ProjectID: p})
+}

@@ -46,9 +46,11 @@ func TestSP4TransferAC14Consent(t *testing.T) {
 			actor = "source"
 		}
 		const audit = `SELECT count(*) FROM gateway_audit a WHERE outcome='ok' AND actor_id=$1
- AND strpos(reason,$2)>0 AND strpos(to_jsonb(a)::text,$3)>0`
-		f.count(1, audit, "source", v["reason"], f.child)
-		f.count(1, audit, actor, out["decisionReason"], f.child)
+ AND strpos(reason,$2)>0 AND project_id=$3 AND workspace_id=$4 AND resource_id=$5`
+		for _, w := range []string{"team", "dest"} {
+			f.count(1, audit, "source", v["reason"], f.child, w, v["transferId"])
+			f.count(1, audit, actor, out["decisionReason"], f.child, w, v["transferId"])
+		}
 		if tc.action == "accept" {
 			f.epoch("dest", 2)
 		} else {

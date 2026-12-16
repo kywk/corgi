@@ -158,17 +158,34 @@ func openHarness(t *testing.T, cfg gateway.Config, adminDir string, hosts ...gat
 		cfg.LeaseTTL = 5 * time.Second
 	}
 	public := publicServer(t, &cfg)
-	adminConfig := gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts, Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
+	lookup := func(_ context.Context, actor string) (gateway.AdminIdentity, error) {
+		identity := gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: actor}}
+		addAdmin := func(w string) {
+			identity.Assignments = append(identity.Assignments, gateway.RoleAssignment{
+				ID: actor + "-" + w, Role: "workspace admin", Scope: gateway.Scope{WorkspaceID: w},
+			})
+		}
+		switch actor {
+		case "fixture-author", "fixture-reviewer":
+			identity.Assignments = []gateway.RoleAssignment{{ID: actor, Role: "superadmin"}}
+		case "fixture-source":
+			addAdmin(workspace)
+		case "fixture-target":
+			addAdmin(otherWorkspace)
+		case "fixture-both":
+			addAdmin(workspace)
+			addAdmin(otherWorkspace)
+		default:
+			return gateway.AdminIdentity{}, nil
+		}
+		return identity, nil
+	}
+	adminConfig := gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts, LookupIdentity: lookup, Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
 		actor := r.Header.Get("X-Integration-Actor")
 		if actor == "" && adminDir != "" && strings.HasPrefix(r.URL.Path, "/v1/admin/") {
 			actor = "fixture-author"
 		}
-		switch actor {
-		case "fixture-author", "fixture-reviewer":
-			return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: actor},
-				Assignments: []gateway.RoleAssignment{{ID: actor, Role: "superadmin"}}}, nil
-		}
-		return gateway.AdminIdentity{}, nil
+		return lookup(r.Context(), actor)
 	}}
 	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(context.Background()), cfg, adminConfig)
 	if err != nil {

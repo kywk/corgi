@@ -40,7 +40,7 @@ func newSP4Fixture(t *testing.T) *sp4Fixture {
 		t.Fatal(err)
 	}
 	open := func() *Gateway {
-		app := openEnterprise(t, base.config, AdminConfig{})
+		app := openEnterprise(t, base.config, AdminConfig{AgentResourcePolicyHostApprovals: base.withResourceHosts(routeNodeDirect, []Scope{c}, "worker").resourceHosts})
 		app.ldap = &ldapLogin{issuer: "fixture", configID: "sp4"}
 		return app
 	}

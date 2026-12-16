@@ -13,6 +13,15 @@ func (g *Gateway) subprojectAdminRoutes() {
 	g.mux.HandleFunc("POST "+bindings+"/preview", g.spBindingHandler("", spBindingPreview))
 	g.mux.HandleFunc("POST "+bindings+"/apply", g.spBindingHandler("subproject.bindings.apply", spBindingApply))
 	const parent = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
+	const transfers = "/v1/admin/workspaces/{workspace_id}/transfers"
+	g.mux.HandleFunc("GET "+transfers, g.spTransferHandler("", spTransferList))
+	g.mux.HandleFunc("GET "+parent+"/transfers", g.spTransferHandler("", spTransferPreview))
+	// Authorize the Workspace first. An immediate acceptance can be retried
+	// after the child has already left this Workspace's management scope.
+	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{childId}/transfers", g.spTransferHandler("request", spTransferRequest))
+	for action, status := range map[string]string{"accept": "accepted", "reject": "rejected", "cancel": "cancelled"} {
+		g.mux.HandleFunc("POST "+transfers+"/{transferId}/"+action, g.spTransferHandler(action, spTransferDecision(status)))
+	}
 	g.route("GET "+parent+"/subprojects", workbenchSettingsRead, "", spAdminList)
 	g.route("PATCH "+parent+"/subproject-policy", workbenchProjectWrite, "subproject.policy.update", spAdminPatch)
 	g.route("PATCH "+accessClientsPath+"/{id}/subproject-policy", workbenchProjectWrite, "subproject.rate.update", spAdminPatch)
@@ -73,7 +82,7 @@ func spAdminCanWrite(op *operation, w string) bool {
 		return false
 	}
 	for _, a := range op.assignmentsFor(op.gate.actions(), Scope{WorkspaceID: w}) {
-		if a.Role == workbenchWorkspaceAdmin && a.Scope.WorkspaceID == w {
+		if a.Role == workbenchWorkspaceAdmin && a.Scope.WorkspaceID == w && a.RevokedAt == nil {
 			return true
 		}
 	}
