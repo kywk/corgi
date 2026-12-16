@@ -2,9 +2,23 @@
 
 驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
 
+## 子專案 SP1（AC02–05）
+
+先依下方步驟建立 Flyway V18 空庫範本並設定測試連線。準備 Go、Java、Maven、Node.js 及 UI 的 Playwright Chromium。在儲存庫根目錄執行下列命令。
+
+```sh
+export CORGI_TEST_LIVE_SDK=1
+export GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python"
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers"
+env -u GOROOT go test -count=1 -v ./internal/testdb ./internal/gateway ./integration -run 'Subproject|SpAdmin|SP12'
+ui/.venv/bin/python -B ui/scripts/subprojects.py
+```
+
+AC02 驗關係與唯一性。AC03、05 驗管理開權、跨範圍拒絕、零執行副作用、[三語範例](../examples/subproject/README.md)同案及實際後臺。AC04 以雙實例驗重送、重啟、速率及末位競爭。最後一行另驗模擬權限與衝突。請確認 LiveSDK 與 Browser 都有命中，未裝環境的略過不能列入通過。
+
 ## 子專案 SP0（AC01）
 
-[目標向量](testdata/subproject/cases.json)描述尚未開放的操作。[現行握手](testdata/subproject/handshake.json)由兩份 OpenAPI、Go、Java、Node.js 與 Gateway 共用。從根目錄執行以下指令，第二項需設定上述測試庫。
+[目標向量](testdata/subproject/cases.json)涵蓋各批目標操作。[現行握手](testdata/subproject/handshake.json)由兩份 OpenAPI、Go、Java、Node.js 與 Gateway 共用。從根目錄執行以下指令，第二項需設定上述測試庫。
 
 ```sh
 env -u GOROOT go test -count=1 -v ./contracts -run SubprojectAC01

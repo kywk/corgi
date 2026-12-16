@@ -1,6 +1,6 @@
 # SP01 子專案目標契約（AC01）
 
-依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下操作尚未開放。SP1 起按批次更新正式契約及測試。SP02 另驗證歷史 FK 與跨工作區解析。
+依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP1 已開放建立、查詢與政策管理，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
 
 ## 現行差異（ec6b2d6）
 

@@ -4,7 +4,7 @@
 
 ## 穩定身分與歷史歸屬
 
-現行 gateway_projects 採 (workspace_id, id) 複合主鍵，任務、推播及收據有依賴。採穩定子案身分加版本化歸屬，避免移轉時改寫歷史外鍵。下表為邏輯模型，實作由 SP11 核對實體表名及 FK。
+現行 gateway_projects 採 (workspace_id, id) 複合主鍵，任務、推播及收據有依賴。採穩定子案身分加版本化歸屬，避免移轉時改寫歷史外鍵。SP11 在 V18 定義 gateway_subprojects、gateway_subproject_epochs、gateway_subproject_access、gateway_subproject_idempotency、gateway_subproject_mappings，並以 gateway_projects.is_subproject 隔離一般執行入口。下表含後續批次的邏輯模型，SP21 須補足接受交易與費用來源後才能開放送件。
 
 | 紀錄 | 識別與約束 | 寫入責任 |
 | --- | --- | --- |

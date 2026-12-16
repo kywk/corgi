@@ -1,9 +1,11 @@
 package integration
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/whippet/corgi/internal/gateway"
+	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 type spControlCase struct {
@@ -494,6 +497,28 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 		return c
 	}
 	before := snapshot()
+	t.Run("SDK", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		conn, err := corgi.Connect(ctx, corgi.Options{Endpoint: a.base, APIKey: a.token, Projects: []string{id}, AllowInsecureHTTP: strings.HasPrefix(a.base, "http://"), HTTPClient: a.client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		child := conn.Project(id)
+		if err := child.WaitForHandshake(ctx); err == nil || ctx.Err() != nil {
+			t.Fatalf("expected child handshake denial, got %v", err)
+		}
+		task, err := child.Agent("writer").SendMessage(ctx, corgi.SendMessageRequest{Message: corgi.Message{Role: "ROLE_USER", Parts: []corgi.Part{corgi.NewTextPart("denied")}}})
+		var blocked *corgi.ProjectUnavailableError
+		var unavailable *corgi.AgentUnavailableError
+		if task != nil || (!errors.As(err, &blocked) && !errors.As(err, &unavailable)) {
+			t.Fatalf("expected SDK refusal, got %T %v", err, err)
+		}
+		if after := snapshot(); after != before {
+			t.Fatalf("SDK side effects: before %+v, after %+v", before, after)
+		}
+	})
 	base := "/v1/projects/" + id
 	hello := object{"protocolVersion": "1.0", "capabilities": object{"required": []string{"agent_bindings"}, "optional": []string{}}, "projects": []object{{"ref": id, "manifestVersion": "1.0", "source": "discover"}}}
 	out := readJSON[struct{ Projects, Errors []object }](t, a.want(t, 200, "POST", "/v1/handshake", hello))

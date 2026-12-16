@@ -162,3 +162,12 @@ mcp_request tools/call '{"name":"notes_summary","arguments":{"text":"週五完�
 `onlineCount` 統計整個查詢範圍內最近成功心跳未滿 90 秒的不同 ID。`lastSeen` 只代表心跳。實際送件依建立任務時記錄的 Client、配給版本和時間判定。空清單代表沒有有效觀測，無法據此推斷 Agent 離線或禁止送件。
 
 Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（例如 `12h`，下限 `90s`），嵌入式服務使用 `Config.InstanceRetention`。到期即從查詢排除，每小時清理一次。
+
+## 以母案建立待配置子案（SP1）
+
+1. 在工作區內選母案正式 ID 或 Slug，沿用有 `discover` 的 Workspace Key。具名工作區管理員須先在母案的子專案頁對來源 Access Client 開權。母案握手的 `permissions.createSubproject` 反映當下權限，預設關閉。每次請求重新驗權。
+2. 對 `/v1/projects/{project}/subprojects` 送 POST，帶唯一的 `Idempotency-Key`，本文只傳 `{"externalProjectId":"WS-001","name":"結帳流程測試"}`。外部 ID 在母案內區分大小寫，須符合 `[A-Za-z0-9_.-]{1,128}`，名稱最多 256 個 UTF-8 位元組。新建回 201，同一可見子案重送回 200。逾時後保留原鍵與內容。
+3. 同路徑 GET 加 `?externalProjectId=WS-001` 精確找回，或用 `status=PENDING_CONFIGURATION` 列出待配置案。每頁預設 50、最多 100，翻頁保留條件與身分並帶入回傳游標。詳情用 GET 加上 `/{childId}`。Go 精確查無結果回 `project_inaccessible`，Java 回 `Optional.empty()`，Node.js 回 `undefined`。
+4. 401 檢查憑證，403 檢查開權。404 不揭露錯母案、失權或不存在的差別。409 依錯誤碼檢查冪等鍵、同 ID 異名、狀態或額度，勿盲目重送。每母案預設 100 個未封存子案，每來源 Client 跨母案與 Key 最近 60 秒最多新增 10 個。429 按 `Retry-After` 秒數等候後沿用原鍵重試。
+
+關閉建立權仍能查詢已授權子案。撤回母案存取或單案明拒後即不可查。子案沒有可執行配給，不能直接握手、啟動心跳或送件。可用[三語實例](../../examples/subproject/README.md)核對同一筆結果，詳見 [HTTP v1](../../contracts/http-v1.md)。

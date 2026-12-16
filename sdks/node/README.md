@@ -274,6 +274,8 @@ try {
 
 ### 管理子專案
 
+管理清單的選填欄位 `latestRejection` 只向可調整政策的工作區管理員提供最近一筆仍保留的建立拒絕時間 `at`（UTC）與錯誤碼 `code`。欄位省略時不能推定從未遭拒。
+
 使用 `@whippet/corgi-sdk/admin` 的 `CorgiAdminClient` 和管理員憑證。讀取需 `settings.read`，寫入限有 `project.write` 的工作區管理員。
 
 ```js

@@ -1,6 +1,6 @@
 # HTTP 與 SDK 目標契約
 
-**尚未開放。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
+**SP1 已開放母案建立、清單、詳情與管理政策，後續操作待各批放行。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
 
 ## 消費端
 

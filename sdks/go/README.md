@@ -360,6 +360,8 @@ func issue(ctx context.Context, workspaceID, projectID, ownerID, password string
 
 ### 子專案管理
 
+管理清單的選填欄位 `latestRejection` 只向可調整政策的工作區管理員提供最近一筆仍保留的建立拒絕時間 `at`（UTC）與錯誤碼 `code`。欄位省略時不能推定從未遭拒。
+
 具 `settings.read` 的管理者以 `adminClient.ListSubprojects(ctx, workspaceID, projectID)` 一次取得母案上限、未封存與待配置數量、Client 政策及子案清單。`LastUsedAt` 可為 nil。寫入限有 `project.write` 的工作區管理員。修訂從 1 開始，兩種更新都回 `Revision` 與 `AuditID`。遇 409 請重讀並核對差異。
 
 ```go
