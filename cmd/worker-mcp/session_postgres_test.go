@@ -27,15 +27,18 @@ import (
 
 // A real worker-mcp process against a real Gateway and PostgreSQL.
 type liveGateway struct {
-	t         *testing.T
-	url       string
-	binary    string
-	results   string
-	db        *sql.DB
-	admin     string
-	projectID string
-	keyID     string
-	lineage   string
+	t          *testing.T
+	url        string
+	binary     string
+	results    string
+	db         *sql.DB
+	admin      string
+	projectID  string
+	keyID      string
+	lineage    string
+	consumerID string
+	clientID   string
+	pins       map[string]liveBinding
 
 	mu     sync.Mutex
 	seen   map[string]int // "METHOD last-path-segment"
@@ -160,12 +163,22 @@ func (g *liveGateway) seedProject(config gateway.Config) {
 	g.projectID = project["id"].(string)
 	key := create(w+"/api-keys", map[string]any{
 		"name": "fixture", "environment": "non_prod", "owner": "fixture-owner", "owningTeam": "fixture-team", "revision": project["revision"],
-		"grants": []map[string]any{{"projectId": g.projectID, "enabled": true, "actions": []string{"invoke", "read"}, "targets": []string{"notes"}}},
+		"grants": []map[string]any{{"projectId": g.projectID, "enabled": true, "actions": []string{"invoke", "read"},
+			"targets": []string{"summary", "summary-" + liveClaude, "summary-" + liveCodex, "codex-only", "codex-summary", "summary-codex"}}},
 	})["key"].(map[string]any)
 	if key["maskedKey"] == "" || key["maskedKey"] == nil || key["expiresAt"] == nil || key["revision"] == nil {
 		g.t.Fatal("missing key metadata")
 	}
 	g.keyID, g.lineage = key["id"].(string), key["lineageId"].(string)
+	g.pins = make(map[string]liveBinding)
+	err = g.db.QueryRow(`WITH consumer AS (
+		SELECT id, access_client_id FROM gateway_consumers WHERE workspace_id=$1 AND project_id=$2 AND lineage_id=$3
+	), principal AS (
+		INSERT INTO gateway_principals SELECT $1,$2,id,'alice','service','service',id FROM consumer
+	) SELECT id, access_client_id FROM consumer`, liveWorkspace, g.projectID, g.lineage).Scan(&g.consumerID, &g.clientID)
+	if err != nil {
+		g.t.Fatal(err)
+	}
 }
 
 func (g *liveGateway) api(want int, method, path, token string, body any) map[string]any {
@@ -198,14 +211,80 @@ func (g *liveGateway) submit(key string) string {
 	return g.submitTo("summary", key, liveClaude)
 }
 
-// Seed queued work at the scheduler boundary. These tests drive the real
-// node API independently of the consumer submission and publication fixtures.
+type liveBinding struct {
+	pin   testdb.BindingPin
+	model string
+}
+
+// Publish one managed member per alias. Repeated submissions share the
+// approved revision, while each queued task gets its own immutable run pin.
+func (g *liveGateway) publish(snapshot gateway.CompanyAgentSnapshot) testdb.BindingPin {
+	g.t.Helper()
+	agent := snapshot.AgentID
+	if binding, ok := g.pins[agent]; ok {
+		if binding.model != snapshot.ModelID {
+			g.t.Fatalf("agent %s already published for model %s", agent, binding.model)
+		}
+		return binding.pin
+	}
+	tx, err := g.db.Begin()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer tx.Rollback()
+	exec := func(query string, args ...any) {
+		g.t.Helper()
+		if _, err := tx.Exec(query, args...); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO gateway_company_agents (id, name, enabled, capability, provider_id, model_id, model_route,
+		model_requests, tools, harness, skills, pricing_kind, price_amount_minor, price_currency)
+		VALUES ($1,$1,true,'notes.summarize',$2,$3,'external',0,'{}','','{}','free',0,'')`, agent, liveProvider, snapshot.ModelID)
+	exec(`INSERT INTO gateway_agent_grants (workspace_id,agent_id,enabled,revision,reason)
+		VALUES ($1,$2,true,1,'fixture')`, liveWorkspace, agent)
+	exec(`INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization,company_revision)
+		VALUES ($1,$2,$3,$4,$5,false,1)`, liveWorkspace, g.projectID, agent, liveProvider, snapshot.ModelID)
+	pub := "agent:" + agent
+	scope := []any{liveWorkspace, g.projectID, pub}
+	exec(`INSERT INTO gateway_contracts VALUES ($1,$2,$3)`, scope...)
+	exec(`INSERT INTO gateway_contract_versions VALUES ($1,$2,$3,1,'{"type":"object"}','{"type":"object"}',
+		'{"capability":"notes.summarize"}','{"cancel":true,"input_required":true,"streaming":false,"multi_turn":true}',
+		'none','required',60,'{"mode":"metadata_only"}')`, scope...)
+	exec(`INSERT INTO gateway_publications VALUES ($1,$2,$3,$4,$4,false,NULL)`, append(scope, agent)...)
+	exec(`INSERT INTO gateway_publication_revisions(workspace_id,project_id,publication_id,revision,contract_id,contract_version,agent_id,strategy,member_count)
+		VALUES ($1,$2,$3,1,$3,1,$4,'ordered',1)`, append(scope, agent)...)
+	exec(`INSERT INTO gateway_publication_members VALUES ($1,$2,$3,1,$4,1,'managed',1,1,NULL)`, append(scope, agent)...)
+	exec(`UPDATE gateway_publications SET enabled=true,current_revision=1 WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, scope...)
+	if err := tx.Commit(); err != nil {
+		g.t.Fatal(err)
+	}
+	pin := testdb.ApproveBinding(g.t, g.db, testdb.BindingTarget{
+		WorkspaceID: liveWorkspace, ProjectID: g.projectID, LineageID: g.lineage, Alias: agent,
+		ManagedSnapshot: func(_ *sql.Tx, publication string, revision int64, member string) (any, error) {
+			if publication != pub || revision != 1 || member != agent {
+				return nil, errors.New("unexpected managed publication member")
+			}
+			return snapshot, nil
+		},
+	})
+	if _, err := g.db.Exec(`INSERT INTO gateway_linear_definitions VALUES ($1,$2,$3,1,jsonb_build_object(
+		'workspace_id',$1::text,'project_id',$2::text,'definition_id',$3::text,'revision',1,'published_version',1,
+		'graph',jsonb_build_object('model_request_limit',0,'nodes',jsonb_build_array(
+		'{"id":"start","kind":"start","output":"json"}'::jsonb,
+		jsonb_build_object('id','work','kind','target','target',jsonb_build_object('type','agent','id',$4::text),
+		'publication_revision',1,'input','json','output','result_ref','timeout_seconds',60),
+		'{"id":"end","kind":"end","input":"result_ref"}'::jsonb),
+		'edges','[{"from":"start","to":"work"},{"from":"work","to":"end"}]'::jsonb)), '{}')`, liveWorkspace, g.projectID, pin.ID, agent); err != nil {
+		g.t.Fatal(err)
+	}
+	g.pins[agent] = liveBinding{pin: pin, model: snapshot.ModelID}
+	return pin
+}
+
 func (g *liveGateway) submitTo(agent, key, model string) string {
 	g.t.Helper()
 	id := "task-" + key
-	snapshot := map[string]any{"agent_id": agent, "agent_revision": 1,
-		"assignment_revision": 1, "capability": "notes.summarize", "model_route": "external",
-		"provider_id": liveProvider, "model_id": model}
 	pinned := agentresources.Manifest{
 		ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
 		AgentRevision: 1, AssignmentRevision: 1, Entries: []agentresources.Entry{},
@@ -230,34 +309,31 @@ func (g *liveGateway) submitTo(agent, key, model string) string {
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	snapshot["agent_resources"], snapshot["agent_resource_policy"] = pinned, policy
+	snapshot := gateway.CompanyAgentSnapshot{AgentID: agent, AgentRevision: 1, AssignmentRevision: 1, PolicyVersion: 1,
+		Capability: "notes.summarize", ModelRoute: "external", ProviderID: liveProvider, ModelID: model,
+		Tools: []string{}, Skills: []string{}, Pricing: gateway.AgentPricing{Kind: "free"}, Resources: &pinned, ResourcePolicy: &policy}
+	pin := g.publish(snapshot)
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	// The catalog trigger must publish its revision before the assignment can pin it.
-	_, err = g.db.Exec(`INSERT INTO gateway_company_agents (id, name, enabled, capability, provider_id, model_id, model_route,
-			model_requests, tools, harness, skills, pricing_kind, price_amount_minor, price_currency)
-		VALUES ($1, $1, true, 'notes.summarize', $2, $3, 'external', 0, '{}', '', '{}', 'free', 0, '')
-		ON CONFLICT DO NOTHING`, agent, liveProvider, model)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	_, err = g.db.Exec(`WITH grants AS (
-		INSERT INTO gateway_agent_grants (workspace_id, agent_id, enabled, revision, reason)
-		VALUES ($2, $6, true, 1, 'fixture')
-		ON CONFLICT DO NOTHING
-	), assigned AS (
-		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, provider_id, model_id, allow_project_customization, company_revision)
-		VALUES ($2, $3, $6, $8, $9, false, 1)
-		ON CONFLICT DO NOTHING
-	), task AS (
+	// As in Gateway's scheduler fixtures, attach the linear run and pin
+	// atomically so no node can claim work before its authorization exists.
+	_, err = g.db.Exec(`WITH task AS (
 		INSERT INTO gateway_tasks (id, workspace_id, project_id, user_id, capability, tools,
 			model_id, model_requests, input, background, policy_version, status, idempotency_key,
 			request_hash, created_at, updated_at, agent_id, agent_snapshot, key_id, key_lineage_id)
 		VALUES ($1, $2, $3, 'alice', 'notes.summarize', '{}', '', 0, $4, '', 1, 'queued', $1,
 			$5, now(), now(), $6, $7::jsonb, $10, $11)
-		RETURNING id, workspace_id, project_id
+		RETURNING id, workspace_id, project_id, user_id, request_hash, input, key_lineage_id
+	), run AS (
+		INSERT INTO gateway_linear_runs(id,workspace_id,project_id,definition_id,version,user_id,consumer_id,start_key,start_hash,input,state)
+		SELECT 'run-'||id,workspace_id,project_id,$12,1,user_id,$13,id,request_hash,input,
+		jsonb_build_object('run_id','run-'||id,'definition_id',$12::text,'version',1,'status','running','node_id','work','task_id',id) FROM task
+	), pin AS (
+		INSERT INTO gateway_run_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,lineage_id,
+		run_kind,run_id,node_id,binding_id,binding_revision,task_id)
+		SELECT workspace_id,project_id,$14,$13,user_id,key_lineage_id,'linear','run-'||id,'work',$12,$15,id FROM task
 	), binding AS (
 		INSERT INTO gateway_task_model_bindings (task_id, provider_id, model_id)
 		SELECT id, $8, $9 FROM task
@@ -265,7 +341,7 @@ func (g *liveGateway) submitTo(agent, key, model string) string {
 	SELECT pg_notify('corgi_session', json_build_object('k', 'node', 'i', n.node_id, 'r', 'work')::text)
 	FROM task JOIN gateway_node_projects n USING (workspace_id, project_id)`,
 		id, liveWorkspace, g.projectID, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw),
-		liveProvider, model, g.keyID, g.lineage)
+		liveProvider, model, g.keyID, g.lineage, pin.ID, g.consumerID, g.clientID, pin.Revision)
 	if err != nil {
 		g.t.Fatal(err)
 	}
