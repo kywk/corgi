@@ -21,6 +21,8 @@ type BindingTarget struct {
 	LineageID, ConsumerID  string
 	Alias, Name            string
 	RequiredTools          []string
+	// Offline business fixtures submit before workers start. Health tests opt into the production default.
+	RequireOnline bool
 	// Resolve the effective managed configuration at the selected publication.
 	ManagedSnapshot func(tx *sql.Tx, publicationID string, revision int64, agentID string) (any, error)
 }
@@ -111,7 +113,11 @@ func ApproveBinding(t testing.TB, db *sql.DB, target BindingTarget) BindingPin {
 		t.Fatal(err)
 	}
 	grants := map[string]int64{}
-	policy := object{"policyRevision": policyRevision, "requiredTools": tools, "resourceHashes": empty,
+	dispatch := "allow-queue"
+	if target.RequireOnline {
+		dispatch = "require-online"
+	}
+	policy := object{"dispatchPolicy": dispatch, "policyRevision": policyRevision, "requiredTools": tools, "resourceHashes": empty,
 		"governance": object{"Enabled": enabled, "GlobalVersion": global, "ProjectVersion": local}, "grants": grants}
 	var managed pq.StringArray
 	var versions pq.Int64Array
@@ -164,8 +170,8 @@ func ApproveBinding(t testing.TB, db *sql.DB, target BindingTarget) BindingPin {
 	exec(`INSERT INTO gateway_agent_bindings VALUES ($1,$2,$3,$4,$5)`, pin.ID, requirement)
 	exec(`INSERT INTO gateway_binding_revisions
  (workspace_id,project_id,access_client_id,binding_id,requirement_id,requirement_revision,
- publication_id,publication_revision,candidate_hash,contract_snapshot,policy_snapshot,status)
- VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,'reviewing')`, pin.ID, requirement, pub, revision, digest, contract, encode(policy))
+ publication_id,publication_revision,candidate_hash,contract_snapshot,policy_snapshot,dispatch_policy,status)
+ VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,'reviewing')`, pin.ID, requirement, pub, revision, digest, contract, encode(policy), dispatch)
 
 	// Preserve routing order independently of the sorted set used for hashing.
 	res, err := tx.Exec(`INSERT INTO gateway_binding_members

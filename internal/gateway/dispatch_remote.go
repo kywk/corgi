@@ -160,6 +160,9 @@ func (j remoteJob) canSwitch(r RemoteReport) bool {
 // The task lock serializes message selection with resume/cancel. A committed
 // in-flight operation is never eligible for another send, even after a crash.
 func (j *remoteJob) claim(op *operation) (bool, error) {
+	if err := op.expireBindingQueue(); err != nil {
+		return false, err
+	}
 	var cfg remoteSettings
 	var evidence []byte
 	var seq int64

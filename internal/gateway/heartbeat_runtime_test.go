@@ -11,7 +11,7 @@ import (
 	"github.com/whippet/corgi/internal/testdb"
 )
 
-func TestCR40Evidence(t *testing.T) {
+func TestCR40RuntimeEvidence(t *testing.T) {
 	start := time.Unix(100, 0)
 	for _, ttl := range []time.Duration{12 * time.Second, time.Minute} {
 		op := operation{gateway: &Gateway{leaseTTL: ttl}}
@@ -48,9 +48,10 @@ func TestCR40Evidence(t *testing.T) {
 
 func TestCR40AC08(t *testing.T) {
 	f, g, s, other := invocationFixture(t)
+	releaseExec(t, g.db, `UPDATE gateway_projects SET policy=policy||'{"max_concurrency":1}'::jsonb WHERE id=$1`, s.ProjectID)
 	key := invocationKey(t, f, s, other)
 	for _, alias := range []string{"direct", "mixed", "upstream"} {
-		approvedBinding(t, f.app, testdb.BindingTarget{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, LineageID: key.Key.LineageID, Alias: alias})
+		approvedBinding(t, f.app, testdb.BindingTarget{RequireOnline: true, WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, LineageID: key.Key.LineageID, Alias: alias})
 	}
 	f.app.stop()
 	f.app.background.Wait()
@@ -92,6 +93,15 @@ func TestCR40AC08(t *testing.T) {
 		}
 	}
 	check(read()["direct"], true, "unknown", false, false, false)
+	sendBlocked := func(id string) {
+		t.Helper()
+		_, err := pa22Service(f.app, key, s).Send(t.Context(), protocol.Message{Alias: "direct", MessageID: id, Input: []byte(`{"text":"hello"}`)})
+		var n int
+		if err == nil || db.QueryRow("SELECT count(*) FROM gateway_messages WHERE message_id=$1", id).Scan(&n) != nil || n != 0 {
+			t.Fatalf("unexpected admission: %v, %d", err, n)
+		}
+	}
+	sendBlocked("offline")
 	report := crObject{"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"work"},
 		"ready_models":                []ProjectReadyModels{{NodeProject: project, ModelIDs: []string{"assist"}}},
 		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes)}
@@ -136,6 +146,7 @@ func TestCR40AC08(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sendBlocked("full")
 	full := read()
 	check(full["direct"], true, "online", false, false, false)
 	check(full["mixed"], true, "online", false, false, false)
@@ -176,4 +187,50 @@ func TestCR40Inference(t *testing.T) {
 	check("online", false)
 	releaseExec(t, s.db, `UPDATE gateway_model_provider_sessions SET last_seen_at=now()-interval '30 seconds'`)
 	check("unknown", false)
+}
+
+func TestCR40QueueDeadline(t *testing.T) {
+	f, g, s, _ := invocationFixture(t)
+	key := invocationKey(t, f, s)
+	approveInvocation(t, g, key, s, "direct")
+	svc := pa22Service(g, key, s)
+	msg := protocol.Message{Alias: "direct", MessageID: "deadline", Input: []byte(`{"text":"hello"}`)}
+	task, err := svc.Send(t.Context(), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.evaluationTx(t.Context(), func(op *operation) error {
+		var deadline time.Time
+		if err := op.row(`SELECT m.created_at+c.timeout_seconds*interval '1 second' FROM gateway_messages m
+ JOIN gateway_task_binding_pins b ON b.task_id=m.task_id
+ JOIN gateway_publication_revisions r ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=
+ (b.workspace_id,b.project_id,b.publication_id,b.publication_revision)
+ JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=
+ (r.workspace_id,r.project_id,r.contract_id,r.contract_version) WHERE m.task_id=$1`, task.ID).Scan(&deadline); err != nil {
+			return err
+		}
+		for _, step := range []struct {
+			at   time.Time
+			want string
+		}{{deadline.Add(-time.Microsecond), "queued"}, {deadline, "failed"}} {
+			op.now = step.at
+			if err := op.expireBindingQueue(); err != nil {
+				return err
+			}
+			current, err := op.task(task.ID)
+			if err != nil {
+				return err
+			}
+			if current.Status != step.want || step.want == "failed" && current.ReasonCode != "queue_timeout" {
+				t.Errorf("queue deadline: %s %s", current.Status, current.ReasonCode)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := svc.Send(t.Context(), msg)
+	if err != nil || replay.ID != task.ID {
+		t.Fatal("expired delivery must not create another task", err)
+	}
 }

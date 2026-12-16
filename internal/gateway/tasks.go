@@ -341,6 +341,9 @@ func (op *operation) projectOccupied(scope Scope) (int, error) {
 }
 
 func (op *operation) expire() error {
+	if err := op.expireBindingQueue(); err != nil {
+		return err
+	}
 	incompatible, err := op.incompatibleResourcePolicyLeases()
 	if err != nil {
 		return err

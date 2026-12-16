@@ -67,7 +67,7 @@ func (op *operation) resolveInvocation(m invocationMessage, action, prior string
 	var raw []byte
 	var status string
 	var count int
-	err = op.row(`SELECT b.binding_id,b.revision,b.publication_revision,b.status,to_jsonb(c)-'workspace_id'-'project_id',
+	err = op.row(`SELECT b.binding_id,b.revision,b.publication_revision,b.dispatch_policy,b.status,to_jsonb(c)-'workspace_id'-'project_id',
  ARRAY(SELECT bm.agent_id FROM gateway_binding_members bm JOIN gateway_publication_members live
  ON (live.workspace_id,live.project_id,live.publication_id,live.revision,live.agent_id)=(bm.workspace_id,bm.project_id,bm.publication_id,$7,bm.agent_id)
  WHERE (bm.workspace_id,bm.project_id,bm.access_client_id,bm.binding_id,bm.binding_revision)=
@@ -79,7 +79,7 @@ func (op *operation) resolveInvocation(m invocationMessage, action, prior string
  JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=(r.workspace_id,r.project_id,r.contract_id,r.contract_version)
  WHERE b.workspace_id=$1 AND b.project_id=$2 AND b.access_client_id=$3 AND b.publication_id=$4
  AND CASE WHEN $5='' THEN b.is_default AND b.status='enabled' ELSE b.binding_id=$5 AND b.revision=$6 END
- FOR SHARE OF b`, op.regArgs(pub.id, pin.ID, pin.Revision, pub.Revision)...).Scan(&pub.pin.ID, &pub.pin.Revision, &pub.Revision, &status, &raw, pq.Array(&pub.members), &count)
+ FOR SHARE OF b`, op.regArgs(pub.id, pin.ID, pin.Revision, pub.Revision)...).Scan(&pub.pin.ID, &pub.pin.Revision, &pub.Revision, &pub.dispatchPolicy, &status, &raw, pq.Array(&pub.members), &count)
 	if err == sql.ErrNoRows {
 		if pin.ID != "" {
 			return pub, errBindingRevision

@@ -121,9 +121,14 @@ func TestCR32ReviewedResource(t *testing.T) {
 	}
 	releaseExec(t, f.g.db, `INSERT INTO gateway_release_revisions(workspace_id,project_id,agent_id,revision,published_at,change_reason_code,settings)
  VALUES('one',$1,$2,1,now(),'publish',$3)`, projectA, workbenchPublicationSubject, reviewJSON(settings))
-	releaseExec(t, f.g.db, `UPDATE gateway_projects SET policy=policy||'{"model_request_budget":10}'::jsonb WHERE id=$1`, projectA)
+	releaseExec(t, f.g.db, `UPDATE gateway_projects SET policy=policy||'{"model_request_budget":10,"max_concurrency":1}'::jsonb WHERE id=$1`, projectA)
 	releaseExec(t, f.g.db, "INSERT INTO gateway_policy_versions SELECT workspace_id,id,policy_version,limits,policy FROM gateway_projects WHERE id=$1", projectA)
 	items, _ := f.prepare()
+	for _, raw := range items {
+		if item := raw.(crObject); item["candidateId"] == "group:team" {
+			item["dispatchPolicy"] = "allow-queue"
+		}
+	}
 	f.call("reviewer", f.path+"/decisions", f.batch("approve", items), 200)
 	var id, hash string
 	if err := f.g.db.QueryRow("SELECT binding_id,manifest_hash FROM gateway_binding_revisions CROSS JOIN gateway_client_manifests WHERE status='enabled'").Scan(&id, &hash); err != nil {

@@ -94,6 +94,7 @@ func (h harness) assignDefault(t *testing.T, p project, target string, tools ...
 	}
 	s["expectedRevision"] = item.Revision + 2
 	s["evidenceId"] = ev.EvidenceID
+	s["dispatchPolicy"] = "allow-queue" // These scenarios submit before the worker registers.
 	s["action"] = "approve_and_enable"
 	s["reason"] = "verified test publication"
 	type receipt struct {

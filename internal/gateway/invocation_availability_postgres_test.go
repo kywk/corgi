@@ -23,6 +23,7 @@ func invocationProject(t *testing.T, f fixture, slug string) Scope {
 	t.Helper()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 32
+	policy.MaxConcurrency = 8
 	p := unpack[Project](t, f.releaseWant(201, "POST", "/admin/workspaces/team/projects", policyTestAuthor, map[string]any{"name": slug, "slug": slug, "policy": policy, "limits": policy}))
 	return Scope{WorkspaceID: "team", ProjectID: p.ID}
 }

@@ -22,10 +22,11 @@ type invocationMessage struct {
 
 type invocationPublication struct {
 	EffectivePublication
-	scope   Scope
-	id      string
-	pin     reviewPin
-	members []string
+	scope          Scope
+	id             string
+	pin            reviewPin
+	members        []string
+	dispatchPolicy string
 }
 
 func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
@@ -129,9 +130,9 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 		return "", err
 	}
 	// The new or locked task serializes sequence allocation across different message IDs.
-	_, err = op.exec(`INSERT INTO gateway_messages(workspace_id,project_id,consumer_id,principal_id,publication_id,message_id,task_id,seq,action,request_hash)
- VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(seq),0)+1 FROM gateway_messages WHERE task_id=$7),$8,$9)`,
-		a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID, id, m.Action, hash)
+	_, err = op.exec(`INSERT INTO gateway_messages(workspace_id,project_id,consumer_id,principal_id,publication_id,message_id,task_id,seq,action,request_hash,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT coalesce(max(seq),0)+1 FROM gateway_messages WHERE task_id=$7),$8,$9,$10)`,
+		a.WorkspaceID, a.ProjectID, a.consumerID, a.principalID, pub.id, m.MessageID, id, m.Action, hash, op.now)
 	if err != nil {
 		return "", err
 	}
@@ -190,6 +191,9 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	}
 	member, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{}, false)
 	if err != nil {
+		return "", err
+	}
+	if err := op.admitBinding(p, pub); err != nil {
 		return "", err
 	}
 	id, err := randomID("task-")
@@ -375,6 +379,10 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	}
 	member, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt, false)
 	if err != nil {
+		return err
+	}
+	pub.members = []string{t.AgentID}
+	if err := op.admitBinding(p, pub); err != nil {
 		return err
 	}
 	if member.remote != t.remote {
