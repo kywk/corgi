@@ -512,8 +512,9 @@ class Binding {
           this.failures = 0;
           return;
         }
-        const tag = cache.valid ? cache.etag : undefined;
-        const next = await this.host.control.poll(this.declaration, p, tag, signal);
+        const view = cache.nextPoll();
+        const tag = view.valid ? view.etag : undefined;
+        const next = await this.host.control.poll(view.declaration, p, tag, signal);
         signal.throwIfAborted();
         if (!next) {
           if (!cache.valid || !tag || tag !== cache.etag) throw failure("expired_snapshot");
@@ -521,10 +522,11 @@ class Binding {
         } else {
           const { data, base, etag } = next;
           if (data.revision < p.revision || data.revision === p.revision && data.agents.some(a => {
-            const prev = p.agents.find(r => r.name === a.name);
+            const prev = view.project!.agents.find(r => r.name === a.name);
             return prev && Date.parse(prev.observedAt) > Date.parse(a.observedAt);
           })) throw failure("stale_snapshot");
-          cache.install({ ...p, ...data }, base, next.start, etag);
+          if (view === cache) cache.install({ ...p, ...data }, base, next.start, etag);
+          else cache.installRetained(view, { ...p, ...data }, base, next.start);
         }
       }
       this.failures = 0;

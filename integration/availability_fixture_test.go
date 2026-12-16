@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fixtureTransport func(*http.Request) *http.Response
@@ -58,4 +60,71 @@ func TestAvailabilityFixture(t *testing.T) {
 	p.consumer.token = h.admin.issueKey(t, "sample", p).Token
 	expect(t, "task", p.submit(t, "msg", "summary"), "one")
 	expect(t, "calls", calls, 4)
+}
+
+func TestAvailabilitySnapshotFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/availability/cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Wire map[string]struct{ Response availabilitySnapshot }
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	a, b, paused := cases.Wire["A1"].Response, cases.Wire["B1"].Response, cases.Wire["query"].Response
+	for _, s := range []availabilitySnapshot{a, b, paused} {
+		if s.ID == "" || s.AccessClient == "" || len(s.Agents) != 1 || s.Agents[0].BindingID == "" || s.Agents[0].BindingRevision < 1 {
+			t.Fatal("missing scoped binding")
+		}
+		expect(t, "same Access Client", s.AccessClient, a.AccessClient)
+		expect(t, "same requirement", s.Agents[0].Name, a.Agents[0].Name)
+	}
+	if a.ID == b.ID || a.Agents[0].BindingID == b.Agents[0].BindingID {
+		t.Fatal("expected independent project bindings")
+	}
+	if !a.Available || !b.Available || paused.Available {
+		t.Fatal("unexpected project state")
+	}
+	expect(t, "paused project", paused.ID, a.ID)
+	expect(t, "paused binding", paused.Agents[0].BindingID, a.Agents[0].BindingID)
+	expect(t, "paused version", paused.Agents[0].BindingRevision, a.Agents[0].BindingRevision)
+	a.Agents[0].check(t, "")
+	b.Agents[0].check(t, "")
+	paused.Agents[0].check(t, "project_suspended")
+}
+
+type availabilitySnapshot struct {
+	ID, AccessClient string
+	Available        bool
+	Revision         int64
+	Agents           []availabilityAgent
+}
+
+type availabilityAgent struct {
+	Name, BindingID, Online, Reason                string
+	BindingRevision                                int64
+	Enabled, Available, Ready                      bool
+	Error                                          *struct{ Code string }
+	ObservedAt, OnlineValidUntil, StatusValidUntil time.Time
+}
+
+func (a availabilityAgent) check(t *testing.T, reason string) {
+	t.Helper()
+	// Project and publication switches do not disable the reviewed binding.
+	expect(t, a.Name+" binding enabled", a.Enabled, true)
+	expect(t, a.Name+" available", a.Available, reason == "")
+	expect(t, a.Name+" reason", a.Reason, reason)
+	if a.ObservedAt.IsZero() || a.OnlineValidUntil.IsZero() || !a.StatusValidUntil.After(a.ObservedAt) ||
+		a.StatusValidUntil.Sub(a.ObservedAt) > 90*time.Second || a.OnlineValidUntil.Sub(a.ObservedAt) > 30*time.Second {
+		t.Fatalf("%s invalid status deadlines", a.Name)
+	}
+	if reason != "" {
+		if a.Ready || a.Error == nil || a.Error.Code != reason {
+			t.Fatalf("%s invalid denial for %s", a.Name, reason)
+		}
+	} else if a.Online != "online" || !a.Ready || a.Error != nil {
+		t.Fatalf("%s expected a ready worker", a.Name)
+	}
 }

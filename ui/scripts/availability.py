@@ -1,6 +1,5 @@
-"""AT-34. Run against the built management UI and B0 synthetic HTTP snapshots."""
+"""AT-34. Run against the built management UI and synthetic management responses."""
 from argparse import ArgumentParser
-from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 from urllib.parse import urlsplit
@@ -30,6 +29,7 @@ class Gateway(Contract):
         self.key_revision = 10
         self.actor_id = 'operator'
         self.version = 1
+        self.switches = {}
         self.secret = str(uuid4())
         self.conflict = True
         self.writes = []
@@ -105,6 +105,7 @@ class Gateway(Contract):
             if self.conflict:
                 self.conflict = False
                 return route.fulfill(status=409, json={'error': {'code': 'version_conflict'}})
+            self.switches[path] = body['enabled']
             self.version += 1
             return route.fulfill(json=step['response'])
         if path == BASE + '/api-keys':
@@ -121,18 +122,22 @@ class Gateway(Contract):
             if path == prefix:
                 return route.fulfill(json=project)
             if path.startswith(prefix + '/') and path.endswith('/availability'):
-                snap = deepcopy(WIRE[f'A{self.version}' if project['id'] == A else 'B1']['response'])
-                row = dict(projectId=project['id'], revision=snap['revision'],
-                           status='active' if snap['project']['enabled'] else 'suspended')
-                if path == prefix + '/availability':
-                    return route.fulfill(json={**row, **snap['project'],
-                                               'affectedAliases': [t['alias'] for t in snap['targets']]})
+                project_path = prefix + '/availability'
+                active = self.switches.get(project_path, True)
+                row = dict(projectId=project['id'], revision=self.version,
+                           status='active' if active else 'suspended')
+                aliases = next(p['aliases'] for p in DATA['projects'].values() if p['id'] == project['id'])
+                if path == project_path:
+                    return route.fulfill(json=dict(row, enabled=active, affectedAliases=aliases))
                 alias = path.split('/')[-2]
-                target = next(t for t in snap['targets'] if t['alias'] == alias)
+                assert alias in aliases
+                group = DATA['group']
                 affected = [alias]
-                if project['id'] == A and alias in DATA['group']['members']:
-                    affected.append(DATA['group']['alias'])
-                return route.fulfill(json={**row, **target, 'affectedAliases': affected})
+                if project['id'] == A and alias in group['members']:
+                    affected.append(group['alias'])
+                kind = 'group' if alias == group['alias'] else 'agent'
+                return route.fulfill(json=dict(row, alias=alias, kind=kind, targetId=alias,
+                                               enabled=self.switches.get(path, True), affectedAliases=affected))
         if path.endswith('/publication/revisions'):
             return route.fulfill(json={'revisions': []})
         if path.endswith('/publication/drafts'):
