@@ -288,6 +288,11 @@ func (op *operation) handshakeAgents(m crObject, active bool) ([]crObject, error
 			}
 		}
 	}
+	for _, x := range out {
+		if err := op.projectRuntimeStatus(x); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
