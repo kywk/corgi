@@ -553,7 +553,7 @@ func (h harness) configureDirectModel(t *testing.T, workspaces ...string) {
 	}
 }
 
-func (h harness) externalProvider(t *testing.T, ws, provider string, models ...string) {
+func (h harness) externalProvider(t *testing.T, ws, provider string, models ...string) func() {
 	t.Helper()
 	path := providersPath + "/" + provider
 	h.admin.want(t, 200, "PUT", path, object{
@@ -562,12 +562,15 @@ func (h harness) externalProvider(t *testing.T, ws, provider string, models ...s
 	caller := h.admin
 	caller.actor = ""
 	caller.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", path+"/credentials", nil)).Token
-	caller.want(t, 200, "POST", "/v1/model-providers/"+provider+"/sessions", object{
+	opened := readJSON[gateway.SessionOpenedProvider](t, caller.want(t, 200, "POST", "/v1/model-providers/"+provider+"/sessions", object{
 		"protocol_version": 1, "client_name": "integration", "client_version": "1",
 		"transport_fallbacks": 0, "manager_id": provider, "revision": 1, "models": models,
 		"max_workers": 1, "busy_workers": 0,
-	})
+	}))
 	h.grantProvider(t, ws, provider)
+	return func() {
+		caller.want(t, 200, "POST", opened.Transports.LongPoll, object{"revision": 1, "max_workers": 1, "busy_workers": 0, "free_slots": 1, "wait_seconds": 1})
+	}
 }
 
 func workspaceKeys(ws string) string { return "/v1/admin/workspaces/" + ws + "/api-keys" }

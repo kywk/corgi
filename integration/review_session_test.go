@@ -19,14 +19,14 @@ import (
 
 // Supply a loopback directory so the real Gateway issues and revalidates
 // named sessions. A host identity or bootstrap token is not a review session.
-func reviewSession(t *testing.T, cfg gateway.Config, ws string) api {
+func reviewSession(t *testing.T, cfg gateway.Config, ws string, hosts ...gateway.AgentResourcePolicyHostApproval) api {
 	t.Helper()
-	login, closeReview := reviewDirectory(t, cfg, ws)
+	login, closeReview := reviewDirectory(t, cfg, ws, hosts...)
 	t.Cleanup(closeReview)
 	return login("reviewer")
 }
 
-func reviewDirectory(t *testing.T, cfg gateway.Config, ws string) (func(string) api, func()) {
+func reviewDirectory(t *testing.T, cfg gateway.Config, ws string, hosts ...gateway.AgentResourcePolicyHostApproval) (func(string) api, func()) {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	ca := t.TempDir() + "/directory.pem"
@@ -57,7 +57,7 @@ func reviewDirectory(t *testing.T, cfg gateway.Config, ws string) (func(string) 
 	if _, err = db.Exec("INSERT INTO gateway_role_assignments(id,role,issuer,group_id,workspace_id) VALUES($1,'workspace admin',$2,'reviewers',$3)", "review-"+rand.Text(), directory.URL, ws); err != nil {
 		t.Fatal(err)
 	}
-	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(t.Context()), cfg, gateway.AdminConfig{LDAP: directory})
+	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(t.Context()), cfg, gateway.AdminConfig{LDAP: directory, AgentResourcePolicyHostApprovals: hosts})
 	if err != nil {
 		t.Fatal(err)
 	}

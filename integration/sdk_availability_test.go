@@ -28,6 +28,7 @@ const sdkWorker = "worker-review"
 const sdkTarget = "reporting"
 
 type sdkFixture struct {
+	renewProvider            func()
 	h                        harness
 	p                        project
 	reviewer, caller, worker api
@@ -51,7 +52,7 @@ func newSDKFixture(t *testing.T) sdkFixture {
 	p := setup.createProject(t, workspace, "accounting", "default", []string{modelID}, nil)
 	setup.stop()
 	h := openHarness(t, cfg, "", fixtureResourceHost(p, sdkWorker, "gateway"))
-	h.configureGatewayModel(t, workspace)
+	renewProvider := h.externalProvider(t, workspace, gatewayProviderID, modelID)
 	h.createAgent(t, sdkTarget, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
 	h.assignAgent(t, p, sdkTarget)
 	h.publish(t, p, sdkTarget)
@@ -59,7 +60,7 @@ func newSDKFixture(t *testing.T) sdkFixture {
 	body := h.admin.keyBody(t, "registration", p)
 	body["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "invoke", "read"}, "targets": []string{sdkTarget}}}
 	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(workspace), body))
-	return sdkFixture{h, p, reviewSession(t, cfg, workspace), h.serviceKey(key.Token), worker, key.Token}
+	return sdkFixture{renewProvider, h, p, reviewSession(t, cfg, workspace, fixtureResourceHost(p, sdkWorker, "gateway")), h.serviceKey(key.Token), worker, key.Token}
 }
 
 type sdkDeclaration struct {
@@ -384,6 +385,7 @@ func runSDKAvailability(t *testing.T, lang string) {
 	defer db.Close()
 	renew := func() {
 		t.Helper()
+		f.renewProvider()
 		f.worker.want(t, 200, "POST", "/v1/nodes/"+sdkWorker+"/register", gatewayFixtureRegistration())
 	}
 	send := func(p *sdkProbe, name string, pin sdkPin) string {
