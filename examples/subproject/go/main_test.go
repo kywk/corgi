@@ -104,6 +104,7 @@ func TestSubprojectLiveSP3(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Setenv("CORGI_SP5_LIVE", "")
 	for k, v := range map[string]string{"SP3_LIVE": "1", "ENDPOINT": server.URL, "ADMIN_ENDPOINT": server.URL, "API_KEY": "consumer-test", "ADMIN_TOKEN": "admin-test", "WORKSPACE": "demo", "PARENT": "testing", "EXTERNAL_ID": "demo", "PUBLICATION_A": "pubA", "PUBLICATION_B": "pubB", "REVISION_A": "3", "REVISION_B": "4"} {
 		t.Setenv("CORGI_"+k, v)
 	}
@@ -115,7 +116,8 @@ func TestSubprojectLiveSP3(t *testing.T) {
 	}
 }
 
-func TestSubprojectLiveSP4(t *testing.T) {
+func subprojectFixtures(t *testing.T) (corgi.PlanResult, corgi.SubprojectDetail) {
+	t.Helper()
 	var hello corgi.PlanResult
 	var detail corgi.SubprojectDetail
 	for file, dst := range map[string]any{"cases": &hello, "sp2": &detail} {
@@ -139,6 +141,12 @@ func TestSubprojectLiveSP4(t *testing.T) {
 	}
 	p := &hello.Projects[0]
 	p.Agents, p.Available, p.Revision = detail.Agents, true, detail.Revision
+	return hello, detail
+}
+
+func TestSubprojectLiveSP4(t *testing.T) {
+	hello, detail := subprojectFixtures(t)
+	p := &hello.Projects[0]
 	originalWriter := detail.Agents[1]
 	var opens, reads, beats, sends int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -198,5 +206,114 @@ func TestSubprojectLiveSP4(t *testing.T) {
 	want := "SP4_A1 " + detail.ID + " task_1\nSP4_PENDING\nSP4_B2\nSP4_SENT task_2\nSP4_A3\nSP4_RETURN task_3\nSP4_CLOSED\n"
 	if out.String() != want || opens != 1 || sends != 3 || beats != 5 || reads != 6 {
 		t.Fatal(out.String(), opens, sends, beats, reads)
+	}
+}
+
+func TestSubprojectLiveSP5(t *testing.T) {
+	for _, scenario := range []string{"success", "wrong history", "still readable", "wrong command"} {
+		t.Run(scenario, func(t *testing.T) {
+			hello, detail := subprojectFixtures(t)
+			p := hello.Projects[0]
+			const base = "/v1/projects/testing/subprojects"
+			child := "/v1/projects/" + detail.ID
+			history := child + "/agents/writer/http/tasks/"
+			writer := detail.Agents[1]
+			var creates, opens, reads, beats, sends int
+			var ids []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Date", "Thu, 01 Jan 2026 00:00:00 GMT")
+				if r.Header.Get("Authorization") != "Bearer example" {
+					t.Error("credential changed")
+				}
+				enc := json.NewEncoder(w)
+				switch r.Method + " " + r.URL.Path {
+				case "POST " + base:
+					creates++
+					initial := detail.SubprojectSummary
+					initial.Status, initial.Revision, initial.Available, initial.Configured = "PENDING_CONFIGURATION", 1, 0, 0
+					enc.Encode(initial)
+				case "POST /v1/handshake":
+					opens++
+					enc.Encode(hello)
+				case "GET " + base + "/" + detail.ID:
+					reads++
+					if reads == 4 {
+						detail.Revision++
+						detail.Status = "ARCHIVED"
+					}
+					enc.Encode(detail)
+				case "GET " + child + "/availability":
+					beats++
+					detail.Revision++
+					if beats == 1 {
+						detail.Agents[1] = detail.Agents[0]
+						detail.Agents[1].Name = "writer"
+						detail.Status, detail.Configured, detail.Available = "PENDING_CONFIGURATION", 0, 0
+					} else {
+						writer.BindingID = "bind_target"
+						detail.Agents[1] = writer
+						detail.Status, detail.Configured, detail.Available = "PARTIALLY_AVAILABLE", 1, 1
+					}
+					w.Header().Set("ETag", fmt.Sprintf(`"beat%d"`, beats))
+					enc.Encode(corgi.ProjectResult{ID: p.ID, AccessClient: p.AccessClient, Revision: detail.Revision, Available: detail.Available > 0, Agents: detail.Agents})
+				case "POST " + child + "/messages:send":
+					var msg struct{ Name, BindingID string }
+					if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Name != "writer" || msg.BindingID != writer.BindingID || reads != 1 && reads != 3 {
+						t.Error("unexpected send")
+					}
+					sends++
+					fmt.Fprintf(w, `{"taskId":"task_%d","contextId":"ctx","status":"queued"}`, sends)
+				case "GET " + history + "task_1", "GET " + history + "task_2":
+					if reads != 4 || r.Header.Get("A2A-Version") != "1.0" {
+						t.Error("unexpected history request")
+					}
+					id := strings.TrimPrefix(r.URL.Path, history)
+					ids = append(ids, id)
+					if len(ids) > 2 && !(scenario == "still readable" && len(ids) == 4) {
+						w.WriteHeader(404)
+						return
+					}
+					if scenario == "wrong history" && len(ids) == 2 {
+						id = "task_1"
+					}
+					enc.Encode(map[string]string{"id": id})
+				default:
+					t.Error("unexpected request", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			opts := corgi.Options{Endpoint: srv.URL, AllowInsecureHTTP: true, APIKey: "example", Projects: []string{"testing"}}
+			var out strings.Builder
+			commands := "ENABLED\nMOVED\nRECONFIGURED\nARCHIVED\nREVOKED\n"
+			if scenario == "wrong command" {
+				commands = "MOVED\n"
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := liveSP5(ctx, opts, "WS-001", strings.NewReader(commands), &out)
+			srv.Close()
+			want := "SP5_CREATED " + detail.ID + "\n"
+			if creates != 1 {
+				t.Fatal(creates)
+			}
+			if scenario == "wrong command" {
+				if err == nil || opens != 0 || out.String() != want {
+					t.Fatal(err, opens, out.String())
+				}
+				return
+			}
+			want += "SP5_A1 task_1\nSP5_PENDING\nSP5_B2 task_2\n"
+			historyIDs := "task_1,task_2"
+			if scenario != "wrong history" {
+				want += "SP5_ARCHIVED\n"
+				historyIDs += ",task_1,task_2"
+			}
+			if scenario == "success" {
+				want += "SP5_OK\n"
+			}
+			if (err == nil) != (scenario == "success") || out.String() != want || opens != 1 || sends != 2 || beats != 2 || reads != 4 || strings.Join(ids, ",") != historyIDs {
+				t.Fatal(err, out.String(), opens, sends, beats, reads, ids)
+			}
+		})
 	}
 }
