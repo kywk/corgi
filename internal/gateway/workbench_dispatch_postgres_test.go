@@ -157,13 +157,21 @@ func pw06Enqueue(ctx context.Context, g *Gateway, token string, request Workbenc
 			return err
 		}
 		id, err = op.enqueueWorkbenchTask(p, request)
-		return err
+		if err != nil {
+			return err
+		}
+		d, err := op.workbenchDispatchState(id)
+		if err != nil {
+			return err
+		}
+		return bindFixtureTask(op, id, request.Target, d.Revision)
 	})
 	return id, err
 }
 
 func pw06Submit(t *testing.T, g *Gateway, token string, request WorkbenchTaskSubmission) string {
 	t.Helper()
+	prepareDispatchBinding(t, g, token, request)
 	id, err := pw06Enqueue(t.Context(), g, token, request)
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +217,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			direct := source.fixture.Submissions["direct-not-sent"].Request
 			group := source.fixture.Submissions["group-fallback"].Request
 
+			prepareDispatchBinding(t, queue, key.Token, direct)
 			type submissionResult struct {
 				id  string
 				err error
@@ -235,6 +244,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			changed.Target.Type = "group"
 			pw06Denied(t, queue, key.Token, changed, "idempotency_conflict")
 			group.Target.ID = "balanced"
+			prepareDispatchBinding(t, queue, key.Token, group)
 			start = make(chan struct{})
 			for i := range 3 {
 				submission := group
