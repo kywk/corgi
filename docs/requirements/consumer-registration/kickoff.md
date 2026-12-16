@@ -2,7 +2,7 @@
 
 [最新交接與驗證狀態](../../handoff/consumer-registration.md) · [下一位 Agent 接手提示](pm-prompt.md)
 
-**進度**　Q1–Q74 已確認。CR2 已放行，下一批為 CR3。已交付初始結構、管理身分及三語握手與註冊。使用中的介面仍查 [HTTP v1](../../../contracts/http-v1.md) 與 [OpenAPI](../../../contracts/openapi-v1.json)。
+**進度**　Q1–Q74 已確認。CR3 已放行，CR4 整合心跳與三語 SDK。已交付審核、啟用、指定版本執行及撤銷。使用中的介面仍查 [HTTP v1](../../../contracts/http-v1.md) 與 [OpenAPI](../../../contracts/openapi-v1.json)。
 
 ## 閱讀順序
 

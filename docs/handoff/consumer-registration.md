@@ -1,8 +1,16 @@
 # 消費端註冊、配給與心跳交接
 
-**CR2 已放行，下一批 CR3。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
+**CR3 已放行，CR4 心跳與三語生命週期整合中。** [計畫](../requirements/consumer-registration/plan.md) · [任務](../requirements/consumer-registration/tasks.md) · [驗收](../requirements/consumer-registration/acceptance.md)
 
 設計基準 1adc20c，功能分支 feature/consumer-registration。CR00 由 c01ecfa、e38b1a7、2b6ab38 定版，CR01 為 23fbc7d，CR02 為 8a67d67。由最新包含這些提交的整合版本接手。先檢查 git status -sb、git log -1 --oneline 和 git ls-files --others --exclude-standard。保留現有工作樹變更。
+
+## CR3 放行紀錄
+
+整合基準 d079715。候選與版本閉包 38261af，具名審核、試跑、啟用及匯出 603f603，執行驗權 eaef81d。配給與工具權限依任務固定，送件、領件、工具、工作流及重試均重新檢查授權。管理員核准的派工政策及暫停後備援見 b024488。工作台先合併精靈、審核及歷程，待 CR5 驗收完整操作。
+
+- 通過空庫 Flyway migrate、validate、TestCR20/30/31/32 系列、TestBindingRequiredAcrossProtocols、TestRegistrationPartialActivation、三語 TLS 實連與匯出檔重驗、protocol 全套、contracts、testdb、embedded 範例及 16 項 Python 契約。三語送件與串流通過 Go race、Java Maven、Node.js 57 項。管理台元件及型別檢查通過。
+- 首輪 Gateway 有 63 項失敗，修正缺少配給的測試資料與授權後，第二輪剩 9 項及客服整合 1 項。逐項修正後重跑全數通過，包括 D7、EA3、EA6、PW10、AT17、Manager、直連計費、Key 並行、工作流目標隔離與客服基線。A2 和 A4 以真節點程式驗證。權限不足與不可見目標分別回 403、404。整批全量重跑留在 CR6。
+- AC04–06、11–14 僅認列 Gateway 部分。未開啟瀏覽器環境的測試略過，CR5 補真實瀏覽器。CR4 以固定配給整合狀態取樣、送件限制、個體觀測與跨語重載，待驗 AC03、06–10、15、18。
 
 ## CR2 放行紀錄
 
