@@ -54,14 +54,14 @@ func (v spControlCase) post(t *testing.T, a api, path string, status int, code s
 }
 
 // Use the same role resolver as the workbench, with scoped human identities.
-func spControlAdmins(t *testing.T, cfg gateway.Config) func(string) api {
+func spControlAdmins(t *testing.T, cfg gateway.Config, hosts ...gateway.AgentResourcePolicyHostApproval) func(string) api {
 	roles := map[string]gateway.RoleAssignment{
 		"owner":   {Role: "workspace admin", Scope: gateway.Scope{WorkspaceID: workspace}},
 		"reader":  {Role: "business manager", Scope: gateway.Scope{WorkspaceID: workspace}},
 		"manager": {Role: "workspace manager", Scope: gateway.Scope{WorkspaceID: workspace}},
 		"outside": {Role: "workspace admin", Scope: gateway.Scope{WorkspaceID: otherWorkspace}},
 	}
-	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(t.Context()), cfg, gateway.AdminConfig{Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
+	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(t.Context()), cfg, gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts, Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
 		id := r.Header.Get("X-Integration-Actor")
 		role, ok := roles[id]
 		if !ok {

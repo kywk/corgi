@@ -329,7 +329,7 @@ func TestSubprojectAC08RevocationRace(t *testing.T) {
 	writer := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
 	// Race the same message on two Gateway instances. Both successful
 	// responses must identify one accepted task and one eventual charge.
-	peer := openHarness(t, f.h.cfg, "").serviceKey(f.token)
+	peer := openHarness(t, f.h.cfg, "", f.hosts...).serviceKey(f.token)
 	type outcome struct {
 		response
 		err error

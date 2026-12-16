@@ -2,9 +2,14 @@ package integration
 
 import (
 	"database/sql"
-
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/gateway"
 )
 
 const (
@@ -21,6 +26,8 @@ type spExecutionFixture struct {
 	token, lineage       string
 	workers              map[string]api
 	renewProvider        func()
+	hosts                []gateway.AgentResourcePolicyHostApproval
+	backend              atomic.Pointer[url.URL]
 }
 
 func newSPExecutionFixture(t *testing.T) *spExecutionFixture {
@@ -55,15 +62,33 @@ func newSPExecutionFixture(t *testing.T) *spExecutionFixture {
 	}
 	k := issue(spSource)
 	f.token, f.lineage = k.Token, k.Key.LineageID
-	f.caller = h.serviceKey(k.Token)
+	// SDK probes retain the original URL and counters as immutable host
+	// approvals change. Direct fixture traffic bypasses only the counters.
+	f.hosts = []gateway.AgentResourcePolicyHostApproval{fixtureResourceHost(p, "parent-worker", "gateway")}
+	f.route(t, h)
+	endpoint := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(f.backend.Load()) }})
+	t.Cleanup(endpoint.Close)
+	endpoint.Client().Timeout = 3 * time.Second
+	f.h.proxy = newGatewayProxy(t, endpoint.URL)
+	f.caller = api{base: endpoint.URL, client: endpoint.Client(), token: k.Token}
 	f.parent.consumer = f.caller
-	f.other = h.serviceKey(issue("ac_audit").Token)
+	f.other = f.caller
+	f.other.token = issue("ac_audit").Token
 	h.assignDefault(t, f.parent, "writer")
 	h.assignDefault(t, f.parent, "reviewer")
 	p.consumer = f.other
 	h.assignDefault(t, p, "auditor")
 	f.owner.want(t, 200, "PATCH", projectPath(workspace, p.id)+"/subproject-policy", object{"revision": 1, "accessClient": spSource, "createSubproject": true})
 	return f
+}
+
+func (f *spExecutionFixture) route(t *testing.T, h harness) {
+	t.Helper()
+	target, err := url.Parse(h.admin.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.backend.Store(target)
 }
 
 func (f *spExecutionFixture) child(id string) project {
@@ -98,14 +123,20 @@ func (f *spExecutionFixture) prepare(t *testing.T, p project, alias string) {
 		return
 	}
 	node := spWorker(p)
-	h := openHarness(t, f.h.cfg, "", fixtureResourceHost(p, node, "gateway"))
+	f.hosts = append(f.hosts, fixtureResourceHost(p, node, "gateway"))
+	h := openHarness(t, f.h.cfg, "", f.hosts...)
 	policy := fixturePolicy(p.pool, []string{modelID}, nil)
 	h.admin.want(t, 200, "PUT", projectPath(workspace, p.id)+"/policy", object{"expected_version": 1, "limits": policy, "policy": policy})
 	for _, id := range []string{"writer", "reviewer", "alternate"} {
 		h.assignAgent(t, p, id)
 	}
 	h.publishTargets(t, p, object{"team": object{"strategy": "ordered", "agent_ids": []string{"writer", "reviewer"}}}, "writer", "reviewer", "alternate")
-	f.workers[p.id] = registerGatewayFixtureNode(t, h, p, node)
+	worker := registerGatewayFixtureNode(t, h, p, node)
+	// Finish and fetch artifacts on the same backend after another child is added.
+	worker.base, worker.client = f.caller.base, f.caller.client
+	f.workers[p.id] = worker
+	f.owner = spControlAdmins(t, h.cfg, f.hosts...)("owner")
+	f.route(t, h)
 }
 
 func (f *spExecutionFixture) proposal(t *testing.T, p project, name, alias string, enabled bool) object {
