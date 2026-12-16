@@ -24,7 +24,7 @@ func validPushURL(raw string) bool {
 // must already have resolved the effective publication.
 func (op *operation) pushAvailable(alias string) (bool, error) {
 	p := op.actor
-	if !p.allows("read", alias) {
+	if p.parentProjectID != "" || !p.allows("read", alias) {
 		return false, nil
 	}
 	rows, err := op.rows(`SELECT d.url FROM gateway_push_destinations d
@@ -58,7 +58,7 @@ func (op *operation) protocolPush(alias, id, action string, cfg protocol.PushCon
 	if !slices.Contains(p.consumerActions, "read") {
 		return nil, protocol.ErrDenied
 	}
-	if !p.allows("read", alias) {
+	if p.parentProjectID != "" || !p.allows("read", alias) {
 		return nil, protocol.ErrMissing
 	}
 	switch action {

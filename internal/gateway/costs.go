@@ -215,7 +215,8 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 	allowed := op.costScopeFilter(&args, "t.workspace_id", "t.project_id")
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status,
-			t.key_id,t.key_lineage_id,t.consumer_id,t.principal_id,t.publication_id,t.publication_revision FROM gateway_tasks t
+			coalesce(t.source_key_id,t.key_id) AS key_id,coalesce(t.source_lineage_id,t.key_lineage_id) AS key_lineage_id,
+            t.consumer_id,t.principal_id,t.publication_id,t.publication_revision FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
 		AND ` + allowed + costEntries + `, attributed AS (
 		SELECT e.*,t.consumer_id,t.principal_id,t.publication_id,t.publication_revision,

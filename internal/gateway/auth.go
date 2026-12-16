@@ -20,6 +20,9 @@ const (
 )
 
 type principal struct {
+	sourceWorkspaceID, parentProjectID, sourceConsumerID, localAccessClientID string
+	subprojectEpoch, subprojectAccessRevision                                 int64
+	parentSuspended, childActivated                                           bool
 	Identity
 	AdminIdentity
 	actionRevocations                      []actionRevocation

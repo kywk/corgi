@@ -145,7 +145,7 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 		return modelLedgerEntry{}, false, err
 	}
 	ref := opts.ref
-	price, err := op.modelPrice(ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey)
+	price, err := op.taskModelPrice(t.ID, ref, a.ModelVersion, a.ModelRoute, key.RouteKey)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}

@@ -68,6 +68,8 @@ func TestAgentTasksSchema(t *testing.T) {
         id,consumer_id,principal_id,publication_id,publication_revision,a2a_context_id)
         VALUES ('w',` + projectA + `,'actor','summary','{}',0,'','',1,'queued','same','hash',now(),now(),`
 	run(ok, task+`'internal',NULL,NULL,NULL,NULL,NULL)`)
+	run(check, `UPDATE gateway_tasks SET source_key_id='forged' WHERE id='internal'`)
+	run(check, `UPDATE gateway_tasks SET subproject_prices='{}' WHERE id='internal'`)
 	run(check, task+`'partial','c','u',NULL,NULL,'ctx')`)
 	run(fk, task+`'wrong','c','v','pub',1,'ctx')`)
 	run(fk, task+`'missing','c','u','pub',3,'ctx')`)

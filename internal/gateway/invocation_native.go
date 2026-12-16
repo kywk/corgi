@@ -154,7 +154,7 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 		var task protocol.Task
 		permission := "invoke"
 		_, err := g.execute(r, gateConsumer, "task.create", func(op *operation) (reply, error) {
-			if err := op.registrationScope(nil); err != nil {
+			if err := op.nativeScope(); err != nil {
 				return reply{}, err
 			}
 			m, err := nativeMessage(r)
@@ -198,8 +198,11 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 			case <-tick.C:
 			}
 			_, err = g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
-				if err := op.registrationScope(nil); err != nil {
+				if err := op.nativeScope(); err != nil {
 					return reply{}, err
+				}
+				if op.actor.parentProjectID != "" {
+					permission = "read"
 				}
 				next, e := op.protocolTask(task.Alias, task.ID, permission)
 				if e == nil {
@@ -212,4 +215,13 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 			}
 		}
 	}
+}
+
+// Initial suspension represents an empty configuration. Resolve the name
+// before checking the child switch. Stream polling only needs current read access.
+func (op *operation) nativeScope() error {
+	if op.actor.parentProjectID != "" {
+		return nil
+	}
+	return op.registrationScope(nil)
 }

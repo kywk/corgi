@@ -19,7 +19,7 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	if j.attempt != "" {
 		action = "resume"
 	}
-	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.key_lineage_id,''),coalesce(l.max_concurrency,0),
+	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.source_lineage_id,t.key_lineage_id,''),coalesce(l.max_concurrency,0),
  a.pricing_kind,a.price_amount_minor,a.price_currency
  FROM gateway_tasks t
  JOIN gateway_workspaces w ON w.id=t.workspace_id AND w.status='active'
@@ -32,14 +32,14 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
  JOIN gateway_project_agents x ON x.workspace_id=w.id AND x.project_id=p.id AND x.agent_id=a.id AND x.remote_revision=$3
  JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision,m.agent_id,m.remote_revision)=
  (w.id,p.id,b.id,t.publication_revision,x.agent_id,x.remote_revision)
- LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(t.workspace_id,t.key_lineage_id,t.key_id)
+ LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(t.workspace_id,coalesce(t.source_lineage_id,t.key_lineage_id),coalesce(t.source_key_id,t.key_id))
  LEFT JOIN gateway_key_lineages l ON (l.workspace_id,l.lineage_id)=(k.workspace_id,k.lineage_id)
  WHERE t.id=$1 AND t.principal_id=t.user_id
  AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
  SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
  AND h.revision>m.assignment_revision AND h.settings IS NULL)
  AND $4=ANY(cp.actions) AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets))
- AND ((k.id IS NOT NULL AND l.lineage_id=c.lineage_id) OR
+ AND ((t.subproject_execution AND c.enabled AND k.id IS NOT NULL) OR (k.id IS NOT NULL AND l.lineage_id=c.lineage_id) OR
  (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND $4=ANY(c.actions)
  AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND EXISTS
  (SELECT FROM gateway_oauth_clients o WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)))
@@ -81,7 +81,7 @@ func (op *operation) remoteCapacityBlocker(project Project, key schedulingKeyLim
 	var remote int
 	var lineage int64
 	err = op.row(`SELECT count(*) FILTER (WHERE a.kind='remote'),
- count(*) FILTER (WHERE t.key_lineage_id=$3)
+ count(*) FILTER (WHERE coalesce(t.source_lineage_id,t.key_lineage_id)=$3)
  FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
  WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL AND a.id<>$4`, project.WorkspaceID, project.ID, key.lineageID, except).Scan(&remote, &lineage)
 	if err != nil {
