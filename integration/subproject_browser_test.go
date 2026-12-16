@@ -50,6 +50,11 @@ func TestSubprojectBrowser(t *testing.T) {
 
 func subprojectBrowser(t *testing.T, python string, session, cfg object) func(string) {
 	t.Helper()
+	return runSubprojectScript(t, python, "subproject.py", session, cfg)
+}
+
+func runSubprojectScript(t *testing.T, python, script string, session, cfg object) func(string) {
+	t.Helper()
 	cfg["session"], cfg["workspace"] = session, workspace
 	input, err := json.Marshal(cfg)
 	if err != nil {
@@ -59,7 +64,7 @@ func subprojectBrowser(t *testing.T, python string, session, cfg object) func(st
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, python, "-I", "-B", "../ui/scripts/subproject.py", phase)
+		cmd := exec.CommandContext(ctx, python, "-I", "-B", "../ui/scripts/"+script, phase)
 		cmd.Stdin = bytes.NewReader(input)
 		cmd.Env = append(os.Environ(), "GATEWAY_TEST_DATABASE_URL=", "FLYWAY_PASSWORD=")
 		if out, err := cmd.CombinedOutput(); err != nil {
