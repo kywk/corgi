@@ -13,9 +13,10 @@ import (
 )
 
 type artifactBinding struct {
-	owner    artifact.Owner
-	alias    string
-	contract PublicationContract
+	owner       artifact.Owner
+	closedEpoch bool
+	alias       string
+	contract    PublicationContract
 }
 
 // Only immutable publication revisions determine the schema and retention.
@@ -24,7 +25,7 @@ type artifactBinding struct {
 func loadArtifactBinding(ctx context.Context, q rowQuerier, ref artifact.Ref, writing bool) (artifactBinding, error) {
 	var b artifactBinding
 	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT t.workspace_id,t.project_id,t.consumer_id,t.principal_id,p.alias,
+	err := q.QueryRowContext(ctx, `SELECT t.workspace_id,t.project_id,t.consumer_id,t.principal_id,p.alias,closed.epoch IS NOT NULL,
  to_jsonb(c)-'workspace_id'-'project_id'
  FROM gateway_tasks t
  JOIN gateway_publications p ON (p.workspace_id,p.project_id,p.id)=(t.workspace_id,t.project_id,t.publication_id)
@@ -32,14 +33,16 @@ func loadArtifactBinding(ctx context.Context, q rowQuerier, ref artifact.Ref, wr
  (t.workspace_id,t.project_id,t.publication_id,t.publication_revision)
  JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=
  (r.workspace_id,r.project_id,r.contract_id,r.contract_version)
- WHERE t.id=$1 AND p.enabled AND t.payload_purged_at IS NULL
+ LEFT JOIN gateway_subproject_epochs closed ON (closed.workspace_id,closed.project_id,closed.epoch)=
+ (t.workspace_id,t.project_id,t.subproject_epoch) AND closed.ended_at IS NOT NULL
+ WHERE t.id=$1 AND (p.enabled OR closed.epoch IS NOT NULL) AND t.payload_purged_at IS NULL
  AND NOT `+taskResourcePolicyEmergency+` AND NOT `+taskPinnedResourceRevoked+`
  AND CASE WHEN $2 THEN t.status='running' AND t.cancel_requested_at IS NULL
  ELSE t.status='succeeded' AND EXISTS (SELECT FROM gateway_artifacts a
  WHERE a.task_id=t.id AND a.artifact_id=$3 AND a.purged_at IS NULL
  AND (a.expires_at IS NULL OR a.expires_at>clock_timestamp())
  AND a.retention=CASE c.retention->>'mode' WHEN 'metadata_only' THEN 'metadata' ELSE c.retention->>'mode' END)
- END`, ref.Task, writing, ref.Artifact).Scan(&b.owner.Workspace, &b.owner.Project, &b.owner.Consumer, &b.owner.Principal, &b.alias, &raw)
+ END`, ref.Task, writing, ref.Artifact).Scan(&b.owner.Workspace, &b.owner.Project, &b.owner.Consumer, &b.owner.Principal, &b.alias, &b.closedEpoch, &raw)
 	if err != nil {
 		return b, err
 	}

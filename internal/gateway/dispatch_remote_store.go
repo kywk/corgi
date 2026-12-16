@@ -21,24 +21,26 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	}
 	err := op.row(`SELECT t.workspace_id,t.project_id,coalesce(t.source_lineage_id,t.key_lineage_id,''),coalesce(l.max_concurrency,0),
  a.pricing_kind,a.price_amount_minor,a.price_currency
- FROM gateway_tasks t
- JOIN gateway_workspaces w ON w.id=t.workspace_id AND w.status='active'
+ FROM gateway_tasks t `+closedTaskEpochJoin+` JOIN gateway_workspaces w ON w.id=t.workspace_id AND w.status='active'
  JOIN gateway_projects p ON p.workspace_id=w.id AND p.id=t.project_id
- JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id) AND b.enabled
+ JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id)
  JOIN gateway_consumers c ON c.workspace_id=w.id AND c.project_id=p.id AND c.id=t.consumer_id
- `+activeClientJoin+` JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
+ JOIN gateway_access_clients ac ON (ac.workspace_id,ac.id)=(c.workspace_id,c.access_client_id)
+ JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.access_client_id,cp.project_id)=(c.workspace_id,c.access_client_id,c.project_id)
+ JOIN gateway_agent_grants g ON g.workspace_id=w.id AND g.agent_id=$2 AND g.enabled
  JOIN gateway_company_agents a ON a.id=g.agent_id AND a.enabled AND a.deleted_at IS NULL AND a.capability=t.capability
  JOIN gateway_remote_agents r ON r.agent_id=a.id AND r.approved_revision=$3 AND NOT r.incompatible AND r.health='healthy'
  JOIN gateway_project_agents x ON x.workspace_id=w.id AND x.project_id=p.id AND x.agent_id=a.id AND x.remote_revision=$3
  JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision,m.agent_id,m.remote_revision)=
  (w.id,p.id,b.id,t.publication_revision,x.agent_id,x.remote_revision)
- LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(t.workspace_id,coalesce(t.source_lineage_id,t.key_lineage_id),coalesce(t.source_key_id,t.key_id))
+ LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(coalesce(t.source_workspace_id,t.workspace_id),coalesce(t.source_lineage_id,t.key_lineage_id),coalesce(t.source_key_id,t.key_id))
  LEFT JOIN gateway_key_lineages l ON (l.workspace_id,l.lineage_id)=(k.workspace_id,k.lineage_id)
  WHERE t.id=$1 AND t.principal_id=t.user_id
  AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
  SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
  AND h.revision>m.assignment_revision AND h.settings IS NULL)
- AND $4=ANY(cp.actions) AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets))
+ AND (closed.epoch IS NOT NULL OR (b.enabled AND ac.enabled AND cp.enabled
+ AND $4=ANY(cp.actions) AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets))))
  AND ((t.subproject_execution AND c.enabled AND k.id IS NOT NULL) OR (k.id IS NOT NULL AND l.lineage_id=c.lineage_id) OR
  (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND $4=ANY(c.actions)
  AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets)) AND EXISTS

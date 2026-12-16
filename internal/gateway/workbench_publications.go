@@ -357,6 +357,36 @@ func getWorkbenchEffectiveResources(op *operation) (reply, error) {
 	}{target.Scope, config.PublicationRevision, config.Target, s.AgentID, s.AgentRevision, s.AssignmentRevision, manifest, s.ResourcePolicy}), nil
 }
 
+// A transferred child has exactly one approved Agent. Rebuild that
+// candidate from its pinned release without consulting the next epoch's
+// catalog. Live workspace, grant, provider and resource checks still apply.
+func (op *operation) acceptedCandidate(t taskState, d workbenchDispatchState, closed bool) (workbenchCandidate, error) {
+	if !closed {
+		return op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	}
+	if d.Target.Type != "agent" || d.Target.ID != t.AgentID || d.Revision <= 0 || t.CreatedAt.IsZero() || op.gateway.workbenchDispatch == nil {
+		return workbenchCandidate{}, errPolicy
+	}
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
+	if err != nil {
+		return workbenchCandidate{}, err
+	}
+	if !p.subproject {
+		return workbenchCandidate{}, errPolicy
+	}
+	p.PolicyVersion = t.PolicyVersion
+	rev, settings, err := op.workbenchPublishedSettings(d.Scope, d.Revision)
+	if err != nil {
+		return workbenchCandidate{}, err
+	}
+	config, err := op.workbenchConfiguration(p, d.Scope, settings, rev, d.Target, t.AgentID, t.CreatedAt)
+	if err != nil {
+		return workbenchCandidate{}, err
+	}
+	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, config.Snapshot)
+	return workbenchCandidate{WorkbenchAttemptConfiguration: config, Model: model}, err
+}
+
 func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error) {
 	return op.workbenchProjectForExecution(scope, false)
 }
