@@ -29,7 +29,7 @@ func spRead(t *testing.T) spCases {
 	return data
 }
 
-// AC01 核對 HTTP v1 範例、母子案握手與 SP2 公開操作。
+// AC01 核對 HTTP v1 範例、母子案握手與 SP3 公開操作。
 func TestSubprojectAC01Published(t *testing.T) {
 	doc, err := os.ReadFile("http-v1.md")
 	if err != nil {
@@ -81,12 +81,19 @@ func TestSubprojectAC01Published(t *testing.T) {
 			const w = "/v1/admin/workspaces/{workspace_id}"
 			const a = w + "/projects/{project_id}"
 			wantRoutes := map[string][]string{
-				p:                                  {"get", "post"},
-				w + "/subproject-bindings/preview": {"post"},
-				w + "/subproject-bindings/apply":   {"post"},
-				p + "/{childId}":                   {"get"},
-				a + "/subprojects":                 {"get"},
-				a + "/subproject-policy":           {"patch"},
+				p:                                            {"get", "post"},
+				w + "/subproject-bindings/preview":           {"post"},
+				w + "/subproject-bindings/apply":             {"post"},
+				p + "/{childId}":                             {"get", "patch"},
+				p + "/{childId}/archive":                     {"post"},
+				p + "/status-query":                          {"post"},
+				a + "/subproject":                            {"patch"},
+				a + "/subproject/archive":                    {"post"},
+				a + "/subproject-access":                     {"get", "post"},
+				a + "/subproject-access/{grantId}":           {"patch"},
+				a + "/subproject-access/impact":              {"get"},
+				a + "/subprojects":                           {"get"},
+				a + "/subproject-policy":                     {"patch"},
 				w + "/access-clients/{id}/subproject-policy": {"patch"},
 			}
 			for path, methods := range wantRoutes {
@@ -97,7 +104,7 @@ func TestSubprojectAC01Published(t *testing.T) {
 				}
 			}
 			for path, item := range api.Paths {
-				if strings.Contains(path, "/subproject") {
+				if strings.Contains(path, "/subproject") || strings.Contains(path, "/transfers") {
 					for method := range item {
 						if method != "parameters" && !slices.Contains(wantRoutes[path], method) {
 							t.Errorf("unexpected public operation %s %s", method, path)

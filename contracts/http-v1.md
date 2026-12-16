@@ -90,7 +90,7 @@ enabled 表示配給啟用，online 區分 online、offline、unknown。availabl
 
 ### 子專案建立與查詢（SP1）
 
-沿用母案 Workspace API Key，三個操作都須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP2 僅支援同一工作區的衍生存取，尚未開放獨立授權、批查、更名、封存與移轉。
+沿用母案 Workspace API Key，建立及清單須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP3 限同一工作區，支援獨立授權，不開放移轉。
 
 | 操作 | 請求與回應 |
 | --- | --- |
@@ -113,6 +113,20 @@ enabled 表示配給啟用，online 區分 online、offline、unknown。availabl
 先驗權，再依來源 Access Client、母案及冪等鍵查重。同鍵異內容回 409 `idempotency_conflict`。新鍵同外部 ID 比對現名，異名回 409 `external_project_id_conflict`。重播回現況，不重設配置、不重扣額度。封存後重建或建立孫案回 409 `invalid_state`。查重後才計額，達母案上限回 409 `subproject_limit_exceeded`，超過新增速率回 429 `rate_limited`。依 `Retry-After` 整數秒等待，逾時結果未知或限流後均沿用原鍵重試。
 
 漏填、未知欄位、無效名稱、外部 ID 或游標回 400 `invalid_request`。無效或暫停憑證回 401 `unauthenticated` 或 `credential_suspended`。可見但缺操作權回 403 `forbidden`。錯母案、查無、其他未授權身分與單案明拒一律回 404 `{"error":{"code":"project_inaccessible","message":"Project inaccessible"}}`，清單直接排除。
+
+### 子案批查、更名與封存（SP3）
+
+P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Workspace Key，每次驗 `discover` 與對應的子案權限。這些操作不啟動心跳。
+
+| 操作 | 必填本文與結果 |
+| --- | --- |
+| `POST P/status-query` | `{"externalProjectIds":["WS-001","hidden","WS-001"]}`。1–100 筆，允許重複。200 回 `results`，依輸入順序逐列提供零起算 `index` 和 `subproject` 摘要或 `error`，兩者互斥。不可見列只回 `{"index":1,"error":{"code":"project_inaccessible","message":"Project inaccessible"}}` |
+| `PATCH C` | `{"name":"更名","revision":1}`。限有 `rename` 權的建立者修改顯示名稱。重播原建立請求不覆蓋現名 |
+| `POST C/archive` | `{"reason":"完成","revision":2}`。另需 `archive` 權。封存不可逆，停止新件、釋出名額，保留外部 ID、既有任務與費用歸屬。重複封存不重複寫入 |
+
+更名與封存權預設關閉。兩者成功均回 200 與建立時相同格式的最新摘要。子案的 `permissions.createSubproject` 固定為 false，`rename`、`archive` 回目前有效的布林值。修訂過期回 409 `revision_conflict`，先重讀再確認。非法狀態回 409 `invalid_state`。
+
+獨立授權可用正式子案 ID 直接存取，不授予母案清單權。撤回母案存取會中止衍生路徑。獨立路徑仍受原 Key 譜系保留的消費端動作及目標上限約束，輪替不擴權。每條路徑須獨自滿足本次動作與目標，不得拼接。憑證或來源身分停用、失效及單案明拒優先。其他身分只可見自身核准需求與建立者繼承集合的交集，摘要計數、詳情、握手及執行均不可洩漏私有需求。
 
 ### 子專案握手、心跳與執行（SP2）
 
@@ -345,9 +359,24 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 `limit`、`rateLimit` 為正整數。母案及各 Client 修訂從 1 起算。兩個 PATCH 成功均回 200，包含新 `revision` 與字串 `auditId`。修訂過期回 409 `revision_conflict`，先重讀清單再確認變更。
 
+### 子案治理（SP3）
+
+使用同工作區具名管理會話。下表 A 除 impact 外均指子案。讀取需 `settings.read`，異動需 `project.write`。本文所列欄位均必填。不可見或跨範圍回同形 404 `project_inaccessible`，修訂過期回 409 `revision_conflict`。
+
+| 操作 | 本文及 200 回應 |
+| --- | --- |
+| `PATCH A/subproject` | `{name,revision}`，回最新子案摘要 |
+| `POST A/subproject/archive` | `{reason,revision}`，回封存摘要。母案須待全部子案封存才可封存 |
+| `GET A/subproject-access` | 回 `{grants:[Grant]}` |
+| `POST A/subproject-access` | `{sourceWorkspaceId,accessClient,revision,independent,denied,rename,archive,reason}`。核對子案修訂，成功使子案修訂加一，回 Grant |
+| `PATCH A/subproject-access/{grantId}` | `{revision,independent,denied,rename,archive,reason}`。核對授權修訂，成功只增加授權修訂，回 Grant。撤銷時關閉相應旗標 |
+| `GET A/subproject-access/impact?accessClient=ac_audit` | A 指母案，必填來源 Access Client。預覽撤回母案存取的影響，回 `{results:[{projectId,derived,independent,denied}]}` |
+
+Grant 為 `{grantId,sourceWorkspaceId,accessClient,projectId,derived,independent,denied,rename,archive,revision}`。伺服器產生唯一 UUID 字串 `grantId`，固定來源工作區、Access Client 與正式子案 ID。`derived` 唯讀，`independent` 授予獨立存取，`denied` 優先於兩種允許。`rename` 仍限建立者，`archive` 另行授予。關閉獨立授權不會關閉衍生存取。
+
 ### 單一子案配給（SP2）
 
-以下兩個 POST 都限具 `binding.manage` 的現屬工作區具名管理員。一次處理一個子案。
+以下兩個 POST 都限具 `binding.manage` 的現屬工作區具名管理員。單案本文如下，批次格式見下一節。
 
 | 操作 | 契約 |
 | --- | --- |
@@ -357,6 +386,15 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 兩者成功均回 200，含 projectId、revision、previewHash、publications 與 bindings。publications 只列當地已啟用發布的 publicationId、publicationRevision、alias、agentId。受管 Agent 同時列出該發布固定的 providerId 與 modelId。SP2 不接受 Group 作為配給目標。bindings 列出全部需求的 name、requirementId、requirementRevision、skills、enabled、missing。已配置項另含 bindingId、bindingRevision、publicationId、publicationRevision。預覽指定列另含 proposed。詳見[單案預覽、確認與送件範例](../integration/testdata/subproject/sp2.json)。
 
 格式錯誤回 400 `invalid_request`，未登入回 401 `unauthenticated`，缺權回 403 `forbidden`，不可見回 404 `project_inaccessible`。未知需求、同一發布同時啟用於多項需求或套用時資源不符回 409 `invalid_state`。修訂或預覽雜湊過期回 409 `revision_conflict`，重新預覽後再確認。錯誤物件只含 code、message。
+
+### 批次子案配給（SP3）
+
+沿用上述兩個 POST、具名會話與 `binding.manage`。以頂層 `items` 區分批次與單案，兩種本文互斥。同一工作區一次 1–100 案，依 `projectId` 去重檢查，重複即整批回 400 `invalid_request`。每列沿用對應單案本文並必填布林 `activate`。
+
+1. 預覽送 `{items}`，不寫入。成功列 `result.revision` 為目前子案修訂。伺服器產生 `batchId`（`batch_` 加 43 個 base64url 字元），逐案以 `previewHash` 綁定操作者、批次 ID、子案、啟用選擇、配給與修訂。
+2. 套用送 `{batchId,items}`，沿用預覽的批次 ID，各列附原 `previewHash`。`activate=false` 將選取配給存為停用，true 才依逐項 `enabled` 啟用。未選配給與手動暫停維持原狀。
+3. 兩者均回 200 `{batchId,results}`。每列依序帶零起算 `index`、`projectId`，以及 `result` 或 `error` 兩者之一。成功的 `result` 為對應單案回應加布林 `activated`（目前儲存的啟用旗標）。套用成功修訂加一，含逐案 `auditId`。失敗只帶 `error:{code,message}`，失權同形 `project_inaccessible`。
+4. 套用逐案獨立交易，依來源、母案、子案、授權、資源順序鎖定，同類依完整鍵排序，再驗權、修訂與資源。逐案全成或全敗，稽核 `reason` 含 `batchId`。重送已成功列遭 `revision_conflict` 拒絕。只對失敗列重新預覽、確認並提交。見[共用正反例](../integration/testdata/subproject/sp3.json)。
 
 ### 範圍資源
 
