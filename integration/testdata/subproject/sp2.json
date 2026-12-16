@@ -276,7 +276,9 @@
             "publicationId": "pub_writer",
             "publicationRevision": 1,
             "alias": "compose",
-            "agentId": "agent_writer"
+            "agentId": "agent_writer",
+            "providerId": "provider_local",
+            "modelId": "writer_model"
           }
         ]
       }
@@ -330,7 +332,9 @@
             "publicationId": "pub_writer",
             "publicationRevision": 1,
             "alias": "compose",
-            "agentId": "agent_writer"
+            "agentId": "agent_writer",
+            "providerId": "provider_local",
+            "modelId": "writer_model"
           }
         ]
       }

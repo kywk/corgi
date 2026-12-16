@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"testing"
 
+	"github.com/lib/pq"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -95,6 +97,9 @@ func TestSubprojectAC06Execution(t *testing.T) {
 	f := newSPExecutionFixture(t)
 	a, b := f.create(t, "team-a"), f.create(t, "team-b")
 	f.enable(t, a, "writer")
+	// A Group must not be approved as an Agent, even by a direct admin call.
+	group := f.preview(t, a, f.proposal(t, a, "writer", "team", true))
+	wantError(t, f.owner, 409, "invalid_state", "POST", spBindingPath+"/apply", group)
 	f.prepare(t, b, "alternate")
 	f.configure(t, b, "writer", "alternate", true)
 	pins := make([]availabilityAgent, 2)
@@ -128,6 +133,16 @@ func TestSubprojectAC06Execution(t *testing.T) {
 		assertTaskCharge(t, f.h.admin, id, 1, (i+1)*priceMinor, priceCurrency)
 	}
 	a.checkState(t, "writer", ids[0], "TASK_STATE_COMPLETED")
+	for _, statement := range []string{
+		"UPDATE gateway_tasks SET subproject_access_revision=subproject_access_revision+1 WHERE id=$1",
+		"UPDATE gateway_tasks SET subproject_prices='{}' WHERE id=$1",
+	} {
+		_, err := f.db.ExecContext(t.Context(), statement, ids[0])
+		var pg *pq.Error
+		if !errors.As(err, &pg) || pg.Code != "23514" {
+			t.Fatalf("accepted task source must remain immutable: %v", err)
+		}
+	}
 	// Replaying the accepted ID via SSE returns its terminal state without
 	// creating a second dispatch or charge.
 	stream := f.caller.want(t, 200, "POST", spRoot(a)+"/messages:stream", spMessage(pins[0], "same-message"))
@@ -138,6 +153,7 @@ func TestSubprojectAC06Execution(t *testing.T) {
 	}
 	f.checkCounts(t, a, spExecutionCounts{Tasks: 1, Dispatches: 1, Receipts: 1})
 	// Use the same well-formed A2A message as the pending-child denial.
+	f.renew(t)
 	live := a.submit(t, "direct", "writer")
 	f.finish(t, a, live)
 	wantError(t, f.caller, 404, "project_inaccessible", "GET", spRoot(a)+"/agents", nil)

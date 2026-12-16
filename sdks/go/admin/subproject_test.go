@@ -133,7 +133,7 @@ func TestSubprojectBindings(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || out.ProjectID != req.ProjectID || len(out.Bindings) != 2 || out.PreviewHash == "" || len(out.Publications) != 1 || out.Publications[0].Alias != "compose" {
+			if err != nil || out.ProjectID != req.ProjectID || len(out.Bindings) != 2 || out.PreviewHash == "" || len(out.Publications) != 1 || out.Publications[0].Alias != "compose" || out.Publications[0].ProviderID != "provider_local" || out.Publications[0].ModelID != "writer_model" {
 				t.Fatal(out, err)
 			}
 			writer := out.Bindings[1]

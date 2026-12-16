@@ -27,6 +27,10 @@ func reviewSession(t *testing.T, cfg gateway.Config, ws string, hosts ...gateway
 }
 
 func reviewDirectory(t *testing.T, cfg gateway.Config, ws string, hosts ...gateway.AgentResourcePolicyHostApproval) (func(string) api, func()) {
+	return reviewDirectoryRole(t, cfg, ws, "workspace admin", hosts...)
+}
+
+func reviewDirectoryRole(t *testing.T, cfg gateway.Config, ws, role string, hosts ...gateway.AgentResourcePolicyHostApproval) (func(string) api, func()) {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	ca := t.TempDir() + "/directory.pem"
@@ -54,7 +58,7 @@ func reviewDirectory(t *testing.T, cfg gateway.Config, ws string, hosts ...gatew
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec("INSERT INTO gateway_role_assignments(id,role,issuer,group_id,workspace_id) VALUES($1,'workspace admin',$2,'reviewers',$3)", "review-"+rand.Text(), directory.URL, ws); err != nil {
+	if _, err = db.Exec("INSERT INTO gateway_role_assignments(id,role,issuer,group_id,workspace_id) VALUES($1,$4,$2,'reviewers',$3)", "review-"+rand.Text(), directory.URL, ws, role); err != nil {
 		t.Fatal(err)
 	}
 	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(t.Context()), cfg, gateway.AdminConfig{LDAP: directory, AgentResourcePolicyHostApprovals: hosts})

@@ -86,18 +86,12 @@ func TestSubprojectBrowserBindings(t *testing.T) {
 		t.Helper()
 		session := registrationBrowserSession(t, login(actor), path)
 		subprojectBrowser(t, python, session, object{
-			"project": f.parent.id, "child": child.id,
+			"project": f.parent.id, "child": child.id, "provider": gatewayProviderID, "model": modelID,
 			"writer": f.proposal(t, child, "writer", "writer", true),
 		})(phase)
 	}
 	run("reviewer", "configure")
-	result, err := f.db.ExecContext(t.Context(), `UPDATE gateway_role_assignments SET role='business manager'
- WHERE workspace_id=$1 AND group_id='reviewers' AND role='workspace admin'`, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		t.Fatal("expected one directory grant")
-	}
+	login, closeReader := reviewDirectoryRole(t, f.h.cfg, workspace, "business manager", f.hosts...)
+	defer closeReader()
 	run("second", "readonly")
 }

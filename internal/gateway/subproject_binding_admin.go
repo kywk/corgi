@@ -206,17 +206,26 @@ func bindingView(items []subprojectBinding, changes map[string]spBindingChange) 
 }
 
 func (op *operation) bindingPublications(w, child string) ([]crObject, error) {
-	rows, err := op.rows(`SELECT p.id,p.current_revision,p.alias,coalesce(r.agent_id,r.group_id)
+	rows, err := op.rows(`SELECT p.id,p.current_revision,p.alias,r.agent_id,
+ coalesce(c.settings->>'provider_id',''),coalesce(c.settings->>'model_id','')
  FROM gateway_publications p JOIN gateway_publication_revisions r ON
  (r.workspace_id,r.project_id,r.publication_id,r.revision)=(p.workspace_id,p.project_id,p.id,p.current_revision)
+ JOIN gateway_publication_members m ON (m.workspace_id,m.project_id,m.publication_id,m.revision,m.agent_id)=
+ (r.workspace_id,r.project_id,r.publication_id,r.revision,r.agent_id)
+ LEFT JOIN gateway_release_revisions c ON c.workspace_id IS NULL AND c.project_id IS NULL
+ AND c.agent_id=m.agent_id AND c.revision=m.company_revision
  WHERE p.workspace_id=$1 AND p.project_id=$2 AND p.enabled ORDER BY p.alias`, w, child)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (crObject, error) {
-		var id, alias, target string
+		var id, alias, target, provider, model string
 		var rev int64
-		err := row.Scan(&id, &rev, &alias, &target)
-		return crObject{"publicationId": id, "publicationRevision": rev, "alias": alias, "agentId": target}, err
+		err := row.Scan(&id, &rev, &alias, &target, &provider, &model)
+		item := crObject{"publicationId": id, "publicationRevision": rev, "alias": alias, "agentId": target}
+		if provider != "" && model != "" {
+			item["providerId"], item["modelId"] = provider, model
+		}
+		return item, err
 	})
 }

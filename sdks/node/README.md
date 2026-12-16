@@ -345,3 +345,5 @@ if (selected) {
 預覽不寫入。套用不自動重送。409 `revision_conflict` 需重新讀取並預覽，`invalid_state` 先處理需求或資源問題。
 
 從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [建立與握手樣本](../../integration/testdata/subproject/cases.json)及 [SP2 共用樣本](../../integration/testdata/subproject/sp2.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP2 OpenAPI 的契約目錄絕對路徑。
+
+單案配給的 `publications` 只列當地 Agent。受管 Agent 隨發布版本回傳 `providerId` 和 `modelId`，供管理員在核准前核對。Group 不可作為子案配給目標。

@@ -297,6 +297,8 @@ class SubprojectExecutionTest {
         assertEquals(sp2.at("/apply/response/auditId").asText(), applied.auditId());
         assertEquals(preview.previewHash(), applied.previewHash());
         assertEquals("pub_writer", preview.publications().get(0).publicationId());
+        assertEquals("provider_local", preview.publications().get(0).providerId());
+        assertEquals("writer_model", preview.publications().get(0).modelId());
         assertTrue(applied.bindings().get(1).enabled());
         assertThrows(IllegalArgumentException.class, () -> admin.applySubprojectBindings("demo", plan, ""));
     }

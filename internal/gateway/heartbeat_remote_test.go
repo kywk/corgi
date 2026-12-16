@@ -79,7 +79,7 @@ func TestCR40RemoteHealthPostgres(t *testing.T) {
 	})}
 	g.remoteConfig = RemoteConfig{card: target}
 	ctx := t.Context()
-	p := Project{WorkspaceID: "w", ID: projectA, Policy: Policy{MaxConcurrency: 1}}
+	p := Project{WorkspaceID: "w", ID: projectA, projectStatusFields: projectStatusFields{Status: projectActive}, Policy: Policy{MaxConcurrency: 1}}
 	check := func(project Project, id, online string, ready bool, last, until time.Time) {
 		t.Helper()
 		tx, now, err := g.beginTransaction(ctx, false)

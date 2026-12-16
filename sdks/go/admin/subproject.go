@@ -106,6 +106,8 @@ type SubprojectPublication struct {
 	PublicationRevision int64  `json:"publicationRevision"`
 	Alias               string `json:"alias"`
 	AgentID             string `json:"agentId"`
+	ProviderID          string `json:"providerId,omitempty"`
+	ModelID             string `json:"modelId,omitempty"`
 }
 
 type SubprojectBindingsResult struct {

@@ -1,5 +1,6 @@
 """SP13 and SP22 run with named directory accounts and a live Gateway."""
 import json
+import os
 import re
 import sys
 
@@ -83,6 +84,7 @@ def bindings(page, cfg, phase):
     preview = dialog.get_by_role("button", name="預覽異動")
     approve = dialog.get_by_role("button", name="確認核准")
     expect(dialog.get_by_label("reviewer 當地發布")).to_have_value("")
+    expect(writer).to_contain_text(cfg["provider"] + " / " + cfg["model"])
     writer.select_option(cfg["writer"]["publicationId"])
     expect(enabled).not_to_be_checked()
     preview.press("Enter")
@@ -129,6 +131,7 @@ def bindings(page, cfg, phase):
 
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch()
+    engine = os.environ.get("CORGI_SUBPROJECT_BROWSER", "chromium")
+    browser = {"chromium": playwright.chromium, "webkit": playwright.webkit}[engine].launch()
     check(browser, json.load(sys.stdin), sys.argv[1])
     browser.close()

@@ -440,6 +440,8 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
 	snapshot.Tools = []string{"records.read"}
 	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "shared-node")
+	// This case exercises scope checks and rotation across many round trips.
+	f.config.LeaseTTL = 30 * time.Second
 	f.base = f.start()
 	aPolicy, bPolicy := basicPolicy(), basicPolicy()
 	aPolicy.ModelRequestBudget = 10

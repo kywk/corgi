@@ -2,7 +2,7 @@ import { AdminError, json, type AdminRequest } from '../api';
 import type { Subproject } from './subproject-policy';
 
 type Pin = { publicationId: string; publicationRevision: number };
-export type Publication = Pin & { alias: string; agentId: string };
+export type Publication = Pin & { alias: string; agentId: string; providerId?: string; modelId?: string };
 export type Proposal = Pin & { name: string; enabled: boolean };
 export type Requirement = Partial<Pin> & {
   name: string; requirementId: string; requirementRevision: number; skills: string[];

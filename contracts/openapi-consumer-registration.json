@@ -1116,8 +1116,11 @@
           "publicationId": {"$ref": "#/components/schemas/Identifier"},
           "publicationRevision": {"$ref": "#/components/schemas/Revision"},
           "alias": {"type": "string", "minLength": 1},
-          "agentId": {"type": "string", "minLength": 1}
-        }
+          "agentId": {"type": "string", "minLength": 1},
+          "providerId": {"type": "string", "minLength": 1},
+          "modelId": {"type": "string", "minLength": 1}
+        },
+        "dependentRequired": {"providerId": ["modelId"], "modelId": ["providerId"]}
       },
       "SubprojectBindingChange": {
         "type": "object",

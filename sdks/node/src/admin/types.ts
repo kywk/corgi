@@ -253,6 +253,8 @@ export interface SubprojectBindingsResult extends Revision {
     publicationRevision: number;
     alias: string;
     agentId: string;
+    providerId?: string;
+    modelId?: string;
   }[];
   bindings: {
     name: string;

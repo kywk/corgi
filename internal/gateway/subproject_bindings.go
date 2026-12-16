@@ -117,7 +117,9 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 	p := reviewPlan{Requirement: b.sourceID, RequirementRevision: b.RequirementRevision,
 		Item: regItem{resourceKey: resourceKey{"agent", b.Name}, hash: b.hash, declaration: without(b.declaration, "bindingId", "bindingRevision")}}
 	var enabled bool
-	err := op.row(`SELECT enabled FROM gateway_publications WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND current_revision=$4 FOR SHARE`, op.actor.WorkspaceID, op.actor.ProjectID, id, rev).Scan(&enabled)
+	err := op.row(`SELECT p.enabled FROM gateway_publications p JOIN gateway_publication_revisions r
+ ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=(p.workspace_id,p.project_id,p.id,p.current_revision)
+ WHERE p.workspace_id=$1 AND p.project_id=$2 AND p.id=$3 AND p.current_revision=$4 AND r.agent_id IS NOT NULL FOR SHARE OF p`, op.actor.WorkspaceID, op.actor.ProjectID, id, rev).Scan(&enabled)
 	if err != nil && err != sql.ErrNoRows {
 		return p, err
 	}

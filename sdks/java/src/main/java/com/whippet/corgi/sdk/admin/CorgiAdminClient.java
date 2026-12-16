@@ -257,7 +257,8 @@ public final class CorgiAdminClient {
         }
     }
 
-    public record LocalPublication(String publicationId, long publicationRevision, String alias, String agentId) {}
+    public record LocalPublication(String publicationId, long publicationRevision, String alias, String agentId,
+                                   String providerId, String modelId) {}
 
     public record BindingResult(String projectId, long revision, String previewHash,
                                 List<BindingView> bindings, List<LocalPublication> publications, String auditId) {

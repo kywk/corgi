@@ -354,7 +354,7 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 | `W/subproject-bindings/preview` | 傳正式子案 `projectId`、子案 `revision`、`bindings` 陣列。空陣列只查詢，最多 100 項。需求名不得重複。每項必填需求 `name`、當地 `publicationId`、`publicationRevision` 與布林 `enabled`。預覽不寫入 |
 | `W/subproject-bindings/apply` | 原樣送回非空預覽請求並附 `previewHash`。重新驗權、版本與資源，成功回新修訂與 `auditId`。僅明確傳 true 才啟用，首次啟用使初建子案生效，之後不自動解除手動暫停 |
 
-兩者成功均回 200，含 projectId、revision、previewHash、publications 與 bindings。publications 只列當地已啟用發布的 publicationId、publicationRevision、alias、agentId（群組填群組 ID）。bindings 列出全部需求的 name、requirementId、requirementRevision、skills、enabled、missing。已配置項另含 bindingId、bindingRevision、publicationId、publicationRevision。預覽指定列另含 proposed。詳見[單案預覽、確認與送件範例](../integration/testdata/subproject/sp2.json)。
+兩者成功均回 200，含 projectId、revision、previewHash、publications 與 bindings。publications 只列當地已啟用發布的 publicationId、publicationRevision、alias、agentId。受管 Agent 同時列出該發布固定的 providerId 與 modelId。SP2 不接受 Group 作為配給目標。bindings 列出全部需求的 name、requirementId、requirementRevision、skills、enabled、missing。已配置項另含 bindingId、bindingRevision、publicationId、publicationRevision。預覽指定列另含 proposed。詳見[單案預覽、確認與送件範例](../integration/testdata/subproject/sp2.json)。
 
 格式錯誤回 400 `invalid_request`，未登入回 401 `unauthenticated`，缺權回 403 `forbidden`，不可見回 404 `project_inaccessible`。未知需求、同一發布同時啟用於多項需求或套用時資源不符回 409 `invalid_state`。修訂或預覽雜湊過期回 409 `revision_conflict`，重新預覽後再確認。錯誤物件只含 code、message。
 

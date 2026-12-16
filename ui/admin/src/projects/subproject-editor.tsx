@@ -11,7 +11,8 @@ import {
 } from './subproject-bindings';
 
 function publicationLabel(item: Publication) {
-  return `${item.alias} · ${item.agentId} · ${item.publicationId} v${item.publicationRevision}`;
+  const model = item.providerId && item.modelId ? ` · ${item.providerId} / ${item.modelId}` : '';
+  return `${item.alias} · ${item.agentId}${model} · ${item.publicationId} v${item.publicationRevision}`;
 }
 
 function current(row: Requirement) {
@@ -135,7 +136,7 @@ export function SubprojectEditor({ request, child, canToggle, close, reload, onA
                 <Field label={row.name + ' 當地發布'}>{control =>
                   <select {...control} disabled={busy} value={selected?.publicationId ?? ''}
                     onChange={event => edit(row, data.publications.find(item => item.publicationId === event.currentTarget.value))}>
-                    <option value="" disabled>{row.publicationId ? '請重新選擇版本' : '選擇 Agent 或 Group'}</option>
+                    <option value="" disabled>{row.publicationId ? '請重新選擇版本' : '選擇 Agent'}</option>
                     {data.publications.map(item => <option key={item.publicationId} value={item.publicationId}>
                       {publicationLabel(item)}</option>)}
                   </select>}</Field>

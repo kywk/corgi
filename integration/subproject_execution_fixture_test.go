@@ -126,6 +126,8 @@ func (f *spExecutionFixture) prepare(t *testing.T, p project, alias string) {
 	f.hosts = append(f.hosts, fixtureResourceHost(p, node, "gateway"))
 	h := openHarness(t, f.h.cfg, "", f.hosts...)
 	policy := fixturePolicy(p.pool, []string{modelID}, nil)
+	// Keep one slot available while the removed requirement has queued work.
+	policy["max_concurrency"] = 2
 	h.admin.want(t, 200, "PUT", projectPath(workspace, p.id)+"/policy", object{"expected_version": 1, "limits": policy, "policy": policy})
 	for _, id := range []string{"writer", "reviewer", "alternate"} {
 		h.assignAgent(t, p, id)
@@ -137,6 +139,7 @@ func (f *spExecutionFixture) prepare(t *testing.T, p project, alias string) {
 	f.workers[p.id] = worker
 	f.owner = spControlAdmins(t, h.cfg, f.hosts...)("owner")
 	f.route(t, h)
+	f.h.admin = h.admin
 }
 
 func (f *spExecutionFixture) proposal(t *testing.T, p project, name, alias string, enabled bool) object {
