@@ -300,15 +300,6 @@ func (q *reviewRequest) evidence(i regItem, s crObject, activating bool) (review
 	if snap == nil || reviewJSON(current) != reviewJSON(ev.cases) {
 		return ev, empty, errReviewEvidence
 	}
-	if !activating && reviewNumber(snap, "itemRevision") != i.revision {
-		var prior bool
-		if err := q.row("SELECT EXISTS(SELECT FROM gateway_registration_decisions WHERE "+regScope+" AND registration_id=$4 AND item_id=$5 AND action='approve' AND outcome->>'evidenceId'=$6 AND expected_revision=$7)", q.regArgs(q.reg, i.id, ev.id, i.revision-1)...).Scan(&prior); err != nil {
-			return ev, empty, err
-		}
-		if !prior {
-			return ev, empty, errReviewEvidence
-		}
-	}
 	if s["candidateId"] != nil && (s["candidateId"] != snap["candidateId"] || reviewNumber(s, "candidateRevision") != reviewNumber(snap, "candidateRevision")) {
 		return ev, empty, errReviewConflict
 	}
@@ -319,6 +310,19 @@ func (q *reviewRequest) evidence(i regItem, s crObject, activating bool) (review
 	p := plans[0]
 	if len(p.Missing) > 0 || p.hash() != snap["hash"] || p.Dual != snap["dual"] {
 		return ev, empty, errReviewEvidence
+	}
+	// Trial evidence covers the candidate. Both reviewers must approve the same final policy.
+	if !activating && i.kind == "agent" && s["dispatchPolicy"] != nil {
+		p.Policy["dispatchPolicy"] = s["dispatchPolicy"]
+	}
+	if !activating && reviewNumber(snap, "itemRevision") != i.revision {
+		var prior bool
+		if err := q.row("SELECT EXISTS(SELECT FROM gateway_registration_decisions WHERE "+regScope+" AND registration_id=$4 AND item_id=$5 AND action='approve' AND outcome->>'evidenceId'=$6 AND expected_revision=$7 AND outcome->>'hash'=$8)", q.regArgs(q.reg, i.id, ev.id, i.revision-1, p.hash())...).Scan(&prior); err != nil {
+			return ev, empty, err
+		}
+		if !prior {
+			return ev, empty, errReviewEvidence
+		}
 	}
 	proof, _ := ev.result[i.id].(crObject)
 	if proof["passed"] != true {

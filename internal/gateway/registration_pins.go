@@ -31,8 +31,8 @@ func (op *operation) freezeBinding(p reviewPlan) (reviewPin, error) {
 	if err != nil {
 		return pin, err
 	}
-	err = op.row(`INSERT INTO gateway_binding_revisions(workspace_id,project_id,access_client_id,binding_id,revision,requirement_id,requirement_revision,publication_id,publication_revision,candidate_hash,contract_snapshot,policy_snapshot,status)
- SELECT $1,$2,$3,$4,coalesce(max(revision),0)+1,$5,$6,$7,$8,$9,$10,$11,'reviewing' FROM gateway_binding_revisions WHERE `+regScope+" AND binding_id=$4 RETURNING revision", op.regArgs(pin.ID, p.Requirement, p.RequirementRevision, p.ID, p.Revision, p.hash(), reviewJSON(p.Contract), reviewJSON(p.Policy))...).Scan(&pin.Revision)
+	err = op.row(`INSERT INTO gateway_binding_revisions(workspace_id,project_id,access_client_id,binding_id,revision,requirement_id,requirement_revision,publication_id,publication_revision,candidate_hash,contract_snapshot,policy_snapshot,dispatch_policy,status)
+ SELECT $1,$2,$3,$4,coalesce(max(revision),0)+1,$5,$6,$7,$8,$9,$10,$11,$12,'reviewing' FROM gateway_binding_revisions WHERE `+regScope+" AND binding_id=$4 RETURNING revision", op.regArgs(pin.ID, p.Requirement, p.RequirementRevision, p.ID, p.Revision, p.hash(), reviewJSON(p.Contract), reviewJSON(p.Policy), p.Policy["dispatchPolicy"])...).Scan(&pin.Revision)
 	if err != nil {
 		return pin, err
 	}

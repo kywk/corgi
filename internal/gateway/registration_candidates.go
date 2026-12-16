@@ -96,6 +96,7 @@ func (op *operation) reviewPlans(item regItem, items []regItem) ([]reviewPlan, e
 	if err != nil {
 		return nil, err
 	}
+	p.Policy["dispatchPolicy"] = "require-online"
 	plans, err := op.publicationPlans(p, project)
 	if err != nil {
 		return nil, err

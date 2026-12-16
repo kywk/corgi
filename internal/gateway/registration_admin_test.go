@@ -222,12 +222,58 @@ func TestCR31DualReview(t *testing.T) {
 	}
 	s["expectedRevision"] = v["revision"]
 	submit("reviewer", "again", 403)
+	s["dispatchPolicy"] = "allow-queue"
+	submit("other", "expanded", 409)
+	s["dispatchPolicy"] = "require-online"
 	v = submit("other", "second", 200)
 	if v["status"] != "approved" {
 		t.Fatal(v)
 	}
 	f.call("other", crAdmin+"/bindings/"+regString(v, "bindingId")+"/actions", crObject{"operationId": "enable", "expectedRevision": 1, "action": "enable", "reason": "checked", "evidenceId": ev}, 200)
 }
+func TestCR31DispatchPolicy(t *testing.T) {
+	f := newReviewFixture(t, false)
+	items, ev := f.prepare()
+	s := items[0].(crObject)
+	submit := func(id string, status int) crObject {
+		return f.call("reviewer", f.path+"/decisions", f.batch(id, items), status)
+	}
+	s["dispatchPolicy"] = "unknown"
+	submit("invalid", 400)
+	s["dispatchPolicy"] = "allow-queue"
+	s["action"] = "reject"
+	submit("reject", 400)
+	s["action"] = "approve_and_enable"
+	v := array(submit("queue", 200), "items")[0].(crObject)
+	var ok bool
+	err := f.g.db.QueryRow(`SELECT b.dispatch_policy='allow-queue'
+ AND b.policy_snapshot->>'dispatchPolicy'=b.dispatch_policy
+ AND b.candidate_hash=d.outcome->>'hash'
+ AND b.candidate_hash<>t.snapshots->d.item_id->>'hash'
+ FROM gateway_binding_revisions b JOIN gateway_registration_decisions d
+ ON d.outcome->>'bindingId'=b.binding_id AND d.action='approve'
+ JOIN gateway_registration_trials t ON t.evidence_id=$2
+ WHERE b.binding_id=$1 AND b.status='enabled'`, v["bindingId"], ev).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("dispatch policy or hash mismatch", err)
+	}
+	path := crAdmin + "/bindings/" + regString(v, "bindingId") + "/actions"
+	for _, action := range []string{"disable", "enable"} {
+		body := crObject{"operationId": action, "expectedRevision": 1, "action": action, "reason": "checked"}
+		if action == "enable" {
+			body["evidenceId"] = ev
+		}
+		f.call("other", path, body, 200)
+	}
+	for _, raw := range array(f.call("other", f.path, nil, 200), "history") {
+		event := raw.(crObject)
+		if event["action"] == "approve" && event["dispatchPolicy"] == "allow-queue" {
+			return
+		}
+	}
+	t.Fatal("missing dispatch policy in review history")
+}
+
 func TestCR31RejectionAndScope(t *testing.T) {
 	f := newReviewFixture(t, false)
 	keyCall(t, f.g, "alice", "GET", f.path, "", 403)
