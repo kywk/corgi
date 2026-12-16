@@ -29,7 +29,7 @@ func spRead(t *testing.T) spCases {
 	return data
 }
 
-// AC01 以 HTTP v1 的實際 discover 範例檢查兩份已發布契約。
+// AC01 核對 HTTP v1 範例、母案握手與 SP1 公開操作。
 func TestSubprojectAC01Published(t *testing.T) {
 	doc, err := os.ReadFile("http-v1.md")
 	if err != nil {
@@ -41,8 +41,15 @@ func TestSubprojectAC01Published(t *testing.T) {
 		Method: "POST", Path: "/v1/handshake", HTTP: 200,
 		Body: shared.Request, Response: shared.Response,
 	}
-	// Compare parsed JSON so documentation whitespace and field order are immaterial.
-	for label, raw := range map[string]json.RawMessage{"request": shared.Request, "response": shared.Response} {
+	var cases struct {
+		Wire map[string]availabilityExchange
+	}
+	readJSON(t, "../integration/testdata/subproject/cases.json", &cases)
+	create := cases.Wire["createWorkspace"]
+	for label, raw := range map[string]json.RawMessage{
+		"handshake request": shared.Request, "handshake response": shared.Response,
+		"create request": create.Body, "create response": create.Response,
+	} {
 		var want map[string]any
 		if err := json.Unmarshal(raw, &want); err != nil {
 			t.Fatal(err)
@@ -57,7 +64,7 @@ func TestSubprojectAC01Published(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("shared handshake %s differs from HTTP v1", label)
+			t.Errorf("shared %s differs from HTTP v1", label)
 		}
 	}
 	for _, spec := range []struct{ file, request, result string }{
@@ -68,9 +75,30 @@ func TestSubprojectAC01Published(t *testing.T) {
 			var api policyOpenAPI
 			readJSON(t, spec.file, &api)
 			checkAvailabilityExchange(t, api, sample)
-			for path := range api.Paths {
+			const p = "/v1/projects/{project}/subprojects"
+			const w = "/v1/admin/workspaces/{workspace_id}"
+			const a = w + "/projects/{project_id}"
+			wantRoutes := map[string][]string{
+				p:                        {"get", "post"},
+				p + "/{childId}":         {"get"},
+				a + "/subprojects":       {"get"},
+				a + "/subproject-policy": {"patch"},
+				w + "/access-clients/{id}/subproject-policy": {"patch"},
+			}
+			for path, methods := range wantRoutes {
+				for _, method := range methods {
+					if api.Paths[path][method] == nil {
+						t.Errorf("missing SP1 operation %s %s", method, path)
+					}
+				}
+			}
+			for path, item := range api.Paths {
 				if strings.Contains(path, "/subproject") {
-					t.Errorf("unexpected public route %s", path)
+					for method := range item {
+						if method != "parameters" && !slices.Contains(wantRoutes[path], method) {
+							t.Errorf("unexpected public operation %s %s", method, path)
+						}
+					}
 				}
 			}
 			schemas := api.Components.Schemas
@@ -81,9 +109,7 @@ func TestSubprojectAC01Published(t *testing.T) {
 			if _, ok := selector.Properties["subproject"]; ok {
 				t.Fatal("selector already published")
 			}
-			if string(schemas[spec.result].Properties["permissions"].Properties["createSubproject"].Const) != "false" {
-				t.Fatal("check creation permission")
-			}
+			checkAvailabilityExchange(t, api, cases.Wire["parentHello"])
 			var types struct {
 				Components struct {
 					Schemas map[string]struct {
