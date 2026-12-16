@@ -128,17 +128,19 @@ func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, 
 		return reply{}, errProjectInaccessible
 	}
 	var client string
-	var revision int64
+	var revision, epoch int64
 	var activated, archived bool
 	parent, err := op.lockBindingSource(w, in.child, apply)
 	if err != nil {
 		return reply{}, err
 	}
-	err = op.row(`SELECT s.creator_access_client_id,s.revision,s.activated,
+	err = op.row(`SELECT s.creator_access_client_id,s.revision,s.epoch,s.activated,
  s.archived_at IS NOT NULL OR p.status='archived' OR w.status<>'active'
  FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1 FOR UPDATE OF s,p`, w, in.child).Scan(&client, &revision, &activated, &archived)
+ JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id)
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND e.ended_at IS NULL AND p.is_subproject
+ FOR UPDATE OF s,p`, w, in.child).Scan(&client, &revision, &epoch, &activated, &archived)
 	if err == sql.ErrNoRows {
 		return reply{}, errProjectInaccessible
 	}
@@ -211,7 +213,7 @@ func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, 
 	}
 	view := bindingView(items, in.changes)
 	hash := bindingPreviewHash(w, in.child, revision, activated, view, hashes)
-	hash = crHash(reviewJSON([]any{hash, client, grantRevision}))
+	hash = crHash(reviewJSON([]any{hash, epoch, client, grantRevision}))
 	out := crObject{"projectId": in.child, "revision": revision, "previewHash": hash, "bindings": view, "publications": publications}
 	if in.batchID != "" {
 		hash = crHash(reviewJSON([]any{hash, op.actor.Actor.ID, in.batchID, in.activate}))
