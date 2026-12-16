@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"database/sql"
-	"slices"
 )
 
 // The external ID is scoped by the source workspace and parent. Resolving
@@ -13,8 +12,11 @@ func (op *operation) handshakeSubproject(m, selector crObject) (crObject, error)
 		parent, slug := projectRef(selector["parent"])
 		err := op.row(`SELECT s.project_id FROM gateway_subprojects s
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.parent_workspace_id,s.parent_project_id)
- WHERE s.parent_workspace_id=$1 AND ($2='' OR p.id=$2) AND ($3='' OR p.slug=$3)
- AND s.external_id=$4 FOR SHARE OF p`, op.actor.WorkspaceID, parent, slug, selector["externalProjectId"]).Scan(&child)
+ JOIN gateway_consumers c ON (c.workspace_id,c.project_id)=(p.workspace_id,p.id) `+activeClientJoin+`
+ WHERE c.lineage_id=$5 AND c.access_client_id=$6 AND c.enabled AND p.status<>'archived'
+ AND 'discover'=ANY(`+effectiveActions+`)
+ AND s.parent_workspace_id=$1 AND ($2='' OR p.id=$2) AND ($3='' OR p.slug=$3)
+ AND s.external_id=$4 FOR SHARE OF c,cp,p`, op.actor.WorkspaceID, parent, slug, selector["externalProjectId"], op.actor.keyLineageID, op.actor.accessClientID).Scan(&child)
 		if err == sql.ErrNoRows {
 			return nil, errProjectInaccessible
 		}
@@ -35,7 +37,6 @@ func (op *operation) handshakeSubproject(m, selector crObject) (crObject, error)
 	if !a.hasConsumerAction("discover") {
 		return nil, errRegistrationDenied
 	}
-	a.consumerActions = slices.DeleteFunc(a.consumerActions, registrationAction)
 	op.actor = a // handshakeProject restores the original key between items.
 	s, err := op.subprojectAvailability(a.WorkspaceID, child, a.accessClientID, a.consumerTargets)
 	if err != nil {

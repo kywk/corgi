@@ -89,7 +89,12 @@ func (op *operation) changeProjectStatus(p *Project, status, reason string) erro
 	p.Status, p.StatusReason, p.StatusChangedAt = status, &reason, &op.now
 	if status == projectArchived {
 		// Leave credentials and accepted work intact, including sibling grants.
-		if _, err := op.exec(`UPDATE gateway_consumers SET enabled=false,create_subproject=false WHERE workspace_id=$1 AND project_id=$2 AND enabled`, p.WorkspaceID, p.ID); err != nil {
+		if _, err := op.exec(`UPDATE gateway_consumers c SET create_subproject=false,
+ enabled=EXISTS (SELECT FROM gateway_subproject_mappings m JOIN gateway_subprojects s USING(project_id)
+ WHERE (m.workspace_id,m.consumer_id)=(c.workspace_id,c.id) OR
+ (s.parent_workspace_id,s.parent_project_id,m.access_client_id)=(c.workspace_id,c.project_id,c.access_client_id)
+ AND c.lineage_id IS NOT NULL)
+ WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.enabled`, p.WorkspaceID, p.ID); err != nil {
 			return err
 		}
 	}

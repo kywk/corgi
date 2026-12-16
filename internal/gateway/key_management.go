@@ -238,7 +238,7 @@ func (op *operation) saveKey(k ProjectKey, expiry *time.Time) (reply, error) {
 		if err := op.replaceGrants(k); err != nil {
 			return reply{}, err
 		}
-	} else if err := op.checkCredentialClient(workbenchKeyIssue, k.WorkspaceID, k.AccessClient, k.Grants); err != nil {
+	} else if err := op.checkClientGrants(workbenchKeyIssue, k.WorkspaceID, k.AccessClient, k.Grants, true); err != nil {
 		return reply{}, err
 	}
 	token, err := workspaceToken(k.Environment)

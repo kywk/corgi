@@ -22,6 +22,8 @@ type subprojectBinding struct {
 	missing                               []string
 }
 
+// The creator defines the set of names. Every declaration, version, pin
+// and local consumer comes from the requesting client's own approval.
 const inheritedBindings = `SELECT r.name,m.local_access_client_id,h.inherited_id,h.revision,
  h.requirement_id,c.id,c.behavior_hash,c.declaration,
  coalesce(b.binding_id,''),coalesce(b.revision,0),coalesce(b.publication_id,''),coalesce(b.publication_revision,0),
@@ -30,9 +32,9 @@ const inheritedBindings = `SELECT r.name,m.local_access_client_id,h.inherited_id
  FROM gateway_subprojects s
  JOIN gateway_subproject_epochs e ON (e.project_id,e.workspace_id,e.epoch)=(s.project_id,s.workspace_id,s.epoch) AND e.ended_at IS NULL
  JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch)=
- (s.parent_workspace_id,s.creator_access_client_id,s.project_id,s.epoch)
+ (s.parent_workspace_id,$3,s.project_id,s.epoch)
  JOIN gateway_inherited_requirements h ON (h.workspace_id,h.project_id,h.access_client_id)=
- (s.parent_workspace_id,s.parent_project_id,s.creator_access_client_id) AND NOT h.removed
+ (s.parent_workspace_id,s.parent_project_id,$3) AND NOT h.removed
  JOIN gateway_agent_requirements r ON (r.workspace_id,r.project_id,r.access_client_id,r.id)=
  (h.workspace_id,h.project_id,h.access_client_id,h.requirement_id)
  JOIN gateway_requirement_revisions v ON (v.workspace_id,v.project_id,v.access_client_id,v.requirement_id,v.revision)=
@@ -47,7 +49,19 @@ const inheritedBindings = `SELECT r.name,m.local_access_client_id,h.inherited_id
  LEFT JOIN gateway_binding_revisions b ON (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)=
  (s.workspace_id,s.project_id,m.local_access_client_id,pin.binding_id,pin.binding_revision)
  LEFT JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id)=(b.workspace_id,b.project_id,b.publication_id)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.creator_access_client_id=$3 AND s.parent_workspace_id=$1
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1
+ AND (s.creator_access_client_id=$3 OR EXISTS (
+ SELECT FROM gateway_inherited_requirements origin
+ JOIN gateway_agent_requirements req ON (req.workspace_id,req.project_id,req.access_client_id,req.id)=
+ (origin.workspace_id,origin.project_id,origin.access_client_id,origin.requirement_id)
+ JOIN gateway_requirement_revisions rev ON (rev.workspace_id,rev.project_id,rev.access_client_id,rev.requirement_id,rev.revision)=
+ (origin.workspace_id,origin.project_id,origin.access_client_id,origin.requirement_id,origin.revision)
+ JOIN gateway_registration_candidates approved ON (approved.workspace_id,approved.project_id,approved.access_client_id,approved.id,approved.behavior_hash)=
+ (rev.workspace_id,rev.project_id,rev.access_client_id,rev.candidate_id,rev.requirement_hash)
+ WHERE (origin.workspace_id,origin.project_id,origin.access_client_id)=
+ (s.parent_workspace_id,s.parent_project_id,s.creator_access_client_id)
+ AND NOT origin.removed AND req.name=r.name AND approved.full_name=req.name AND approved.kind='agent'
+ AND approved.status IN ('approved','enabled','disabled') FOR SHARE OF origin,approved))
  AND c.kind='agent' AND c.full_name=r.name AND c.status IN ('approved','enabled','disabled')
  AND ('*'=ANY($4::text[]) OR ((pub.alias IS NULL OR pub.alias=ANY($4::text[])) AND EXISTS (
  SELECT FROM gateway_binding_revisions src JOIN gateway_publications p
@@ -176,11 +190,13 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 func (op *operation) parentResourcesMatch(b subprojectBinding, hashes []string) (bool, error) {
 	var approved []string
 	err := op.row(`SELECT ARRAY(SELECT jsonb_array_elements_text(src.policy_snapshot->'resourceHashes'))
- FROM gateway_subprojects s JOIN gateway_binding_revisions src ON
- (src.workspace_id,src.project_id,src.access_client_id)=(s.parent_workspace_id,s.parent_project_id,s.creator_access_client_id)
+ FROM gateway_subprojects s JOIN gateway_subproject_mappings m
+ ON (m.workspace_id,m.project_id,m.epoch,m.local_access_client_id)=(s.workspace_id,s.project_id,s.epoch,$5)
+ JOIN gateway_binding_revisions src ON
+ (src.workspace_id,src.project_id,src.access_client_id)=(s.parent_workspace_id,s.parent_project_id,m.access_client_id)
  WHERE s.workspace_id=$1 AND s.project_id=$2 AND src.requirement_id=$3 AND src.requirement_revision=$4
  AND src.status IN ('approved','enabled','disabled','revoked','retired')
- ORDER BY src.created_at DESC,src.revision DESC LIMIT 1 FOR SHARE OF src`, op.actor.WorkspaceID, op.actor.ProjectID, b.sourceID, b.RequirementRevision).Scan(pq.Array(&approved))
+ ORDER BY src.created_at DESC,src.revision DESC LIMIT 1 FOR SHARE OF src`, op.actor.WorkspaceID, op.actor.ProjectID, b.sourceID, b.RequirementRevision, b.LocalClient).Scan(pq.Array(&approved))
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
