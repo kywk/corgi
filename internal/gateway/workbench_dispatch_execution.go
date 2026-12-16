@@ -104,6 +104,19 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 		}
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
+	// A paused fallback retains the failed candidate until the publication
+	// is enabled again. Never retry that member or advance twice.
+	if t.Attempt != nil && d.Target.Type == "group" && t.ResumeInput == nil && t.PriorResultRef == "" {
+		var pending bool
+		if err := op.row(`SELECT EXISTS (SELECT FROM gateway_dispatch_attempts
+			WHERE task_id=$1 AND attempt_id=$2 AND candidate_index=$3 AND outcome='not_sent')`,
+			t.ID, t.Attempt.ID, d.Index).Scan(&pending); err != nil {
+			return t, false, err
+		}
+		if pending {
+			return op.advanceQueuedWorkbenchCandidate(t, d, nil)
+		}
+	}
 	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
 	if err == nil {
 		err = op.applyInvocationBinding(t.ID, &active.WorkbenchAttemptConfiguration)
@@ -120,7 +133,11 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 	if t.ResumeInput != nil || t.PriorResultRef != "" {
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
-	next, err := op.advanceWorkbenchCandidate(t, d, 0, []workbenchSkippedAgent{{t.AgentID, err.Error()}})
+	return op.advanceQueuedWorkbenchCandidate(t, d, []workbenchSkippedAgent{{t.AgentID, err.Error()}})
+}
+
+func (op *operation) advanceQueuedWorkbenchCandidate(t taskState, d workbenchDispatchState, skipped []workbenchSkippedAgent) (taskState, bool, error) {
+	next, err := op.advanceWorkbenchCandidate(t, d, 0, skipped)
 	if err != nil {
 		return t, false, err
 	}
@@ -287,6 +304,18 @@ func (op *operation) finishWorkbenchDispatch(a attemptState, t *taskState, c wor
 			return nil
 		}
 		return err
+	}
+	// Disabled Groups have no execution binding rows. Defer selection until
+	// the queue gate reopens so a pause cannot consume the remaining members.
+	if d.Index+1 < len(d.CandidateIDs) {
+		_, settings, err := op.workbenchPublishedSettings(d.Scope, 0)
+		if err != nil && err != errNotFound {
+			return err
+		}
+		if err == nil && settings.Groups[d.Target.ID].Disabled {
+			t.Status, t.ReasonCode = "queued", ""
+			return nil
+		}
 	}
 	advanced, err := op.advanceWorkbenchCandidate(*t, d, a.Reserved, nil)
 	if err == nil && advanced {
