@@ -3,6 +3,7 @@ import { Button, EmptyState, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminRequest } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
+import { LastSubmission } from './instances';
 import { allowedActions, History, ImpactSummary, Management } from './management';
 import { Batch, BatchTrial, Decisions } from './decisions';
 import type { Workflow } from './workflow';
@@ -157,6 +158,8 @@ function Controls({ request, path, item, onAccessLost, flow, review }: {
             onClick={() => choose({ ...c, missing: c.missing ?? [], permissions: c.permissions ?? [] })}>選取 {c.candidateId} r{c.candidateRevision}</Button>}
           {!ready && <><br />缺口 · {c.missing.join('、')}</>}</p>)}</div>;
     })}
+    {flow && impact && item.kind === 'agent' && item.bindingId &&
+      <LastSubmission key={item.itemId} flow={flow} item={item} client={review.accessClient} impact={impact} />}
     {flow && impact && <details><summary>影響範圍</summary><ImpactSummary flow={flow} impact={impact} /></details>}
     {flow && <Management flow={flow} preview={read.data} item={item} client={review.accessClient} />}
     </>)}

@@ -46,3 +46,6 @@
 .registration-center .admin-check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .registration-center .button[aria-pressed="true"] { border-color: var(--blue); background: var(--subtle); }
 .registration-center textarea { width: 100%; min-height: 5rem; resize: vertical; }
+.registration-center .instance-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); column-gap: 16px; align-items: start; }
+.registration-center .instance-list summary { min-height: 44px; }
+.registration-center .instance-list code { white-space: normal; overflow-wrap: anywhere; }

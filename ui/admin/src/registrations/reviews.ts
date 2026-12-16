@@ -54,7 +54,8 @@ export function reviewPath(scope: Scope, id?: string) {
 
 export function listReviews(request: AdminRequest, scope: Scope, filters: Filters, cursor: string, signal: AbortSignal) {
   const params = new URLSearchParams({ limit: '50' });
-  const { kind, status, accessClient } = filters;
+  const { kind, accessClient } = filters;
+  const status = filters.status || (filters.view === 'enabled' ? 'enabled' : '');
   for (const [key, value] of Object.entries({ kind, status, accessClient, cursor })) {
     if (value) params.set(key, value);
   }
