@@ -97,6 +97,8 @@ try {
 
 ## CI/CD 與正式環境
 
+在儲存庫根目錄執行 `go build -o corgi ./cmd/corgi`，將產生的執行檔放進 CI 的 PATH。參考[命令列指南](../../cmd/corgi/README.md)設定 CORGI_ENDPOINT 與 CORGI_API_KEY。驗證時可以省略憑證。線上操作限定 HTTPS，請由機密管理服務注入 Key，不要把 Key 放入命令列或 Manifest。
+
 用註冊專用 Key 在設定檔所在目錄依序執行下列目標命令。先檢視 plan，再決定提交。正式服務使用同一 Access Client 下僅有執行所需權限的 Key，改設 registration 為 verify-only。
 
 ```sh

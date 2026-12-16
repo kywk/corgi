@@ -7,7 +7,17 @@
 !internal/**
 !runtime/
 !runtime/**
+!sdks/
+!sdks/go/
+!sdks/go/go.mod
+!sdks/go/go.sum
+!sdks/go/*.go
+!sdks/go/consumer-manifest.schema.json
+sdks/go/*_test.go
 !cmd/
+!cmd/corgi/
+!cmd/corgi/*.go
+cmd/corgi/*_test.go
 !cmd/consumer-key-idle-report/
 !cmd/consumer-key-idle-report/**
 !cmd/node/

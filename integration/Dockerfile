@@ -1,7 +1,10 @@
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY sdks/go/go.mod sdks/go/go.sum ./sdks/go/
 RUN go mod download
+COPY sdks/go/ ./sdks/go/
+COPY cmd/corgi/ cmd/corgi/
 COPY db/ db/
 COPY internal/ internal/
 COPY runtime/ runtime/
@@ -16,7 +19,7 @@ COPY examples/embedded/ examples/embedded/
 COPY examples/event-receiver/ examples/event-receiver/
 COPY integration/ integration/
 RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -o /out/ \
-      ./cmd/consumer-key-idle-report ./cmd/node ./cmd/worker-mcp \
+      ./cmd/corgi ./cmd/consumer-key-idle-report ./cmd/node ./cmd/worker-mcp \
     && CGO_ENABLED=0 go test -mod=readonly -c -o /out/acceptance ./integration
 
 FROM debian:bookworm-slim

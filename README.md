@@ -80,6 +80,8 @@ Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./inte
 
 [消費端設定與使用指南](docs/guides/consumer-registration.md)涵蓋 Manifest、審核、指定版本送件與心跳。預設每 10 秒更新。等待可送件使用 Available，等待當下具執行容量使用 Ready。詳見[實連驗證](integration/README.md#消費端註冊與生命週期)。
 
+命令列使用 [corgi](cmd/corgi/README.md) 驗證、比對、提交 Manifest 或等待指定 Agent。工作台實例觀測可用 `GATEWAY_INSTANCE_RETENTION` 調整保留時間，預設 24h、最短 90s。
+
 三語消費端 SDK 可各自獨立驗證：`cd sdks/go && go test -race ./...`、`cd sdks/node && npm run typecheck && npm test`、`cd sdks/java && mvn test`。
 
 ## 同源管理台與節點
