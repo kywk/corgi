@@ -125,5 +125,38 @@ func (q *reviewRequest) export() (crObject, error) {
 	if schemas["ExportResult"].Validate(obj) != nil {
 		return nil, errReviewConflict
 	}
+	// A pinned export can be used without a registration POST. Reproduce the
+	// SDK projection here so invocation can still require an exact manifest.
+	demands := []any{}
+	for _, raw := range array(obj, "agents") {
+		a := raw.(crObject)
+		a["required"] = true
+		if _, err := normalizeItem(a); err != nil {
+			return nil, err
+		}
+		demands = append(demands, without(a))
+		a["requirementHash"] = regDigest(a)
+	}
+	indexes := []any{}
+	for _, kind := range []string{"skill", "harness"} {
+		field := "skills"
+		if kind == "harness" {
+			field = "harnesses"
+		}
+		for _, raw := range array(obj, field) {
+			r := raw.(crObject)
+			if _, err := normalizeItem(r); err != nil {
+				return nil, err
+			}
+			indexes = append(indexes, crObject{"kind": kind, "name": regString(obj, "namespace") + "." + regString(r, "name"), "contentHash": regDigest(without(r, "name", "version"))})
+		}
+	}
+	index := crObject{"manifestVersion": "1.0", "project": project, "agents": demands, "resources": indexes}
+	index["manifestHash"] = regDigest(index)
+	index["agents"] = obj["agents"]
+	index["accessClient"] = client
+	if err := q.saveManifestIndex(index); err != nil {
+		return nil, err
+	}
 	return out, nil
 }

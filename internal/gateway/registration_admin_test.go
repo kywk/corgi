@@ -450,3 +450,23 @@ func TestCR31ConcurrentVersions(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+func TestCR31ExpiredEvidence(t *testing.T) {
+	f := newReviewFixture(t, true)
+	items, evidence := f.prepare()
+	// Preserve the immutable trial and vary only the validity window.
+	releaseExec(t, f.g.db, `INSERT INTO gateway_registration_trials
+ (workspace_id,project_id,access_client_id,registration_id,id,evidence_id,actor_id,snapshots,case_versions,result,created_at,expires_at)
+ SELECT workspace_id,project_id,access_client_id,registration_id,'trial_expired','ev_expired',actor_id,snapshots,case_versions,result,
+ clock_timestamp()-interval '25 hours',clock_timestamp()-interval '1 hour'
+ FROM gateway_registration_trials WHERE evidence_id=$1`, evidence)
+	f.call("reviewer", f.path+"/trials/trial_expired", nil, 200)
+	item := items[0].(crObject)
+	item["evidenceId"] = "ev_expired"
+	out := f.call("reviewer", f.path+"/decisions", f.batch("expired", items[:1]), 409)
+	if !strings.Contains(crWire(out), "evidence_expired") {
+		t.Fatal(out)
+	}
+	item["evidenceId"] = evidence
+	f.call("reviewer", f.path+"/decisions", f.batch("valid", items), 200)
+}

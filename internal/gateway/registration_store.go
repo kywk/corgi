@@ -223,23 +223,7 @@ func (op *operation) saveRegistration(m crObject, plan registrationPlan) (reply,
 		return reply{}, err
 	}
 	if m["manifestHash"] != nil {
-		index := maps.Clone(m)
-		resources := []any{}
-		for _, v := range array(m, "resources") {
-			r := v.(crObject)
-			idx := regIndex(r)
-			if r["version"] != nil {
-				idx["version"] = r["version"]
-			}
-			resources = append(resources, idx)
-		}
-		index["resources"] = resources
-		b, err := json.Marshal(index)
-		if err != nil {
-			return reply{}, err
-		}
-		if _, err = op.exec(`INSERT INTO gateway_client_manifests(workspace_id,project_id,access_client_id,manifest_hash,manifest_index)
- VALUES($1,$2,$3,$4,$5)`, op.regArgs(m["manifestHash"], string(b))...); err != nil {
+		if err := op.saveManifestIndex(m); err != nil {
 			return reply{}, err
 		}
 	}
@@ -355,4 +339,29 @@ func (op *operation) saveRegistrationItem(reg string, c regCandidate) error {
 	_, err = op.exec(`INSERT INTO gateway_registration_items(workspace_id,project_id,access_client_id,registration_id,id,candidate_id,status)
  VALUES($1,$2,$3,$4,$5,$6,$7)`, op.regArgs(reg, "item_"+rand.Text(), id, state)...)
 	return err
+}
+
+// Both registration and authorized export establish immutable invocation
+// indexes. Keep resource bodies out of the index even on repeated exports.
+func (op *operation) saveManifestIndex(m crObject) error {
+	index := maps.Clone(m)
+	resources := []any{}
+	for _, v := range array(m, "resources") {
+		r := v.(crObject)
+		idx := regIndex(r)
+		if r["version"] != nil {
+			idx["version"] = r["version"]
+		}
+		resources = append(resources, idx)
+	}
+	index["resources"] = resources
+	b, err := json.Marshal(index)
+	if err != nil {
+		return err
+	}
+	if _, err = op.exec(`INSERT INTO gateway_client_manifests(workspace_id,project_id,access_client_id,manifest_hash,manifest_index)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, op.regArgs(m["manifestHash"], string(b))...); err != nil {
+		return err
+	}
+	return nil
 }

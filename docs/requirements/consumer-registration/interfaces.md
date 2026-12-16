@@ -1,6 +1,6 @@
 # 消費端註冊與配給 HTTP 目標契約
 
-[獨立 OpenAPI 3.1](../../../contracts/openapi-consumer-registration.json) 收錄完整目標。[現行 HTTP](../../../contracts/http-v1.md) 與 [OpenAPI v1](../../../contracts/openapi-v1.json) 以實作為準。CR2 已改用物件陣列握手，支援補送、進度、配給清單與退役申請。三語 SDK 不透過發布別名執行待審需求。原生送件與配給驗權由 CR3 提供，心跳由 CR4 接續。
+[獨立 OpenAPI 3.1](../../../contracts/openapi-consumer-registration.json) 收錄完整目標。[現行 HTTP](../../../contracts/http-v1.md) 與 [OpenAPI v1](../../../contracts/openapi-v1.json) 以實作為準。CR2 已改用物件陣列握手，支援補送、進度、配給清單與退役申請。三語 SDK 不透過發布別名執行待審需求。原生送件與配給驗權由 CR3 提供，CR4 提供條件式心跳。管理端匯出時依同一正規化規則寫入 Client 範圍內的不可變索引，送件仍須驗證摘要、配給版本與當下權限。
 
 ## 共通規則
 
@@ -79,6 +79,7 @@ Agent 的 approve、approve_and_enable 可指定 dispatchPolicy，預設 require
 清單省略歷程與正文。詳情以 Workspace、Project、Access Client 和申請 ID 限定範圍。提交時間取 `submittedAt`，`Review.history` 由早到晚列出已保存的項目決策和對應版本的管理操作。每筆含 `itemId`、`createdAt`、`actorId`、`action`、`target` 和 `revision`。item 使用決策前的項目版，binding 和 resource 使用實際管理版。合併核准與啟用分列一次，不回傳理由、群組、原始結果或操作請求。
 
 - `ReviewItem.isDefault` 表示這個配給版是否為標準協定預設。可查到配給版時，若同一 Client 與發布目標已有預設，`defaultBinding` 提供其 ID 與版號。未指定則省略，不能推定最新版。
+- `runtime` 依 Client、Project、配給版本彙整 enabled、online、available、ready 與 observedAt。reason、lastSubmittedAt、instanceCount 為選填，缺少觀測權時不揭露個體或送件活動。
 - `diff` 對照同一 Client、同類同名、建立時間較早且仍啟用的最近候選，列出摘要、異動欄位與標籤衝突。無基準時標示新增。僅具 `resource.export` 者可取得仍保存的 `content`、`previousContent` 與需求輸入輸出契約。正文只以純文字顯示。
 - `registration.test` 才能讀取 `Review.trials`（新到舊）與證據 ID。建立、查詢試跑與詳情共用 `Evidence`。每筆有操作者、時間與 `results`，逐項列試跑時的項目、候選及政策版、`passed`、已驗證的案例紀錄數 `verifiedCases` 和缺少證據的必要案例組數 `missingSuites`。不揭露案例內容、成員、工具參數、輸入輸出或執行紀錄。
 - 整批通過才核發 `evidenceId` 與 `expiresAt`。歷程保留過期和失敗結果。項目的 `evidenceId` 與 `evidenceExpiresAt` 僅提示最近一次試跑的可用證據，失敗、過期或政策版不符時不回退舊證據。決策時仍依治理條件重驗。

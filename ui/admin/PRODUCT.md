@@ -1,5 +1,7 @@
 # Corgi 專案工作台
 
+專案的註冊審核中心讓管理者按 Access Client 比對需求、版本差異及相依資源。Mapping 建議僅供選擇，試跑證據、決策與啟用各自留存。遇到撤銷或版本衝突時，依[審核與交付設定](../../docs/guides/consumer-registration.md#審核與交付設定)核對影響。
+
 <!-- impeccable:product-schema 1 -->
 
 ## Platform

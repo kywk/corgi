@@ -1372,6 +1372,51 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "runtime": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "online": {
+                "type": "string",
+                "enum": [
+                  "online",
+                  "offline",
+                  "unknown"
+                ]
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "observedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "lastSubmittedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "instanceCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "enabled",
+              "online",
+              "available",
+              "ready",
+              "observedAt"
+            ]
+          },
           "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
           "kind": {"type": "string", "enum": ["agent", "skill", "harness", "namespace", "retirement"]},
           "name": {"type": "string", "minLength": 1},
