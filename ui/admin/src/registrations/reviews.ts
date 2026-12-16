@@ -12,6 +12,10 @@ type Action = 'admin' | 'consumer' | 'none';
 type Pin = { bindingId: string; bindingRevision: number };
 export type Item = Partial<Pin> & {
   itemId: string; kind: keyof typeof kinds; name: string; revision: number; status: keyof typeof states;
+  runtime?: {
+    enabled: boolean; online: 'online' | 'offline' | 'unknown'; available: boolean; ready: boolean;
+    observedAt: string; reason?: string; lastSubmittedAt?: string; instanceCount?: number;
+  };
   actionRequired?: Action; assignee?: string; suggestion?: string; dependencies?: string[];
   isDefault?: boolean; defaultBinding?: Pin; previousContent?: string; evidenceExpiresAt?: string;
   content?: string; contentHash?: string; diff?: string[]; evidenceId?: string;

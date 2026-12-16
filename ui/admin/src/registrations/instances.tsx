@@ -1,12 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
-import { AdminError, adminResources } from '../api';
-import type { AdminRequest, AdminSession, GatewayTask } from '../api';
+import { AdminError } from '../api';
+import type { AdminRequest, AdminSession } from '../api';
 import { ReadFeedback, useAdminRead } from '../components';
-import { scopedHref } from '../routes';
 import { workbenchAction } from '../workbench/workbench-auth';
-import type { Impact, Item, Scope } from './reviews';
-import type { Workflow } from './workflow';
+import type { Item, Scope } from './reviews';
 
 type Instance = {
   instanceId: string; lastSeen: string; expiresAt: string;
@@ -108,47 +106,23 @@ function InstancePages({ request, scope, client }: Props) {
   </div>;
 }
 
-export function latestVisibleTask(scope: Scope, tasks: GatewayTask[], related: string[]) {
-  const ids = new Set(related);
-  return tasks.find(t => t.workspace_id === scope.workspace_id && t.project_id === scope.project_id && ids.has(t.task_id));
-}
+const reasons: Record<string, string> = {
+  permission_denied: '消費端未獲授權', binding_disabled: '配給未啟用', project_suspended: '專案已暫停',
+  dependency_unavailable: '相依資源無法使用', runtime_unavailable: '執行環境或佇列目前無法收件',
+};
 
-// Preview can span multiple revisions. Only attribute tasks when the pin is unambiguous.
-export function LastSubmission({ item, impact, client, flow }: {
-  item: Item; impact: Impact; client: string; flow: Workflow;
-}) {
-  const [cursor, search] = useState<string>();
-  const { request, scope, can } = flow;
-  const settings = can('settings.read');
-  const allowed = settings || can('statistics.read');
-  const pin = impact.bindings[0];
-  const exact = impact.bindings.length === 1 && pin.bindingId === item.bindingId && pin.bindingRevision === item.bindingRevision &&
-    impact.clients?.length === 1 && impact.clients[0] === client;
-  const read = useAdminRead(useCallback(async (signal: AbortSignal) => {
-    // Gateway lists newest first. Stop at the first match and discard unrelated tasks.
-    const page = await adminResources(request).tasks({
-      workspace: scope.workspace_id, project: scope.project_id, view: settings ? undefined : 'statistics',
-      status: '', query: '', limit: 100, cursor,
-    }, signal);
-    const match = latestVisibleTask(scope, page.tasks, impact.tasks ?? []);
-    return { match, next: page.next_cursor };
-  }, [request, scope, settings, cursor, impact]), undefined, cursor !== undefined && allowed && exact);
-  if (!allowed) return <p>最後送件 · 未獲任務查詢權限。</p>;
-  if (!exact) return <p>最後送件 · 無法從預覽確認單一配給版本，請逐筆核對關聯任務。</p>;
-  if (!impact.tasks?.length) return <p>最後送件 · 預覽中沒有關聯任務。</p>;
-  const { match, next } = read.data ?? {};
-  return <section>
-    <h4>最後送件 · {pin.bindingId} r{pin.bindingRevision}</h4>
-    <p>依本次預覽的關聯任務建立時間查核，心跳不計入送件。</p>
-    <Button aria-disabled={read.loading} onClick={() => {
-      if (read.loading) return;
-      if (!match && next && !read.failure) search(next);
-      else if (cursor === '') read.reload();
-      else search('');
-    }}>{!match && next && !read.failure ? '繼續查詢較早任務' : '查詢最後送件'}</Button>
-    <ReadFeedback resource={read} label="關聯任務" />
-    <div role="status">{!read.failure && !read.loading && read.data && (match ?
-      <a href={scopedHref('tasks', scope, match.task_id)}>{timestamp(match.created_at)} · {match.task_id}</a> :
-      next ? '本頁尚未比對到關聯任務。' : '沒有可見的關聯任務，送件時間未知。')}</div>
-  </section>;
+export function BindingRuntime({ item, allowed }: { item: Item; allowed: boolean }) {
+  if (!allowed || item.kind !== 'agent' || !item.bindingId || !item.bindingRevision) return null;
+  const r = item.runtime;
+  if (!r) return <p>狀態未知 · 最後送件未知 · 版本個體數未知</p>;
+  const online = r.online === 'unknown' ? '狀態未知' : r.online === 'offline' ? '離線' :
+    r.reason === 'capacity_busy' ? '在線但忙碌' : '在線';
+  return <div>
+    <div>{r.enabled ? '配給已啟用' : '配給未啟用'} · Agent {online}</div>
+    <div>{r.available ? r.ready ? '可送件' : '可送件（可排隊）' : '不可送件'} · {r.ready ? '可立即執行' : '無法立即執行'}</div>
+    {r.reason && reasons[r.reason] && <div>{reasons[r.reason]}</div>}
+    <div>最近觀測 · {timestamp(r.observedAt)}</div>
+    <div>最後送件 · {r.lastSubmittedAt ? timestamp(r.lastSubmittedAt) : '未知'}</div>
+    <div>近 90 秒可確認使用此版本的個體數 · {r.instanceCount ?? '未知'}</div>
+  </div>;
 }

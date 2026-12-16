@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AdminRequest, AdminSession, GatewayTask } from '../api';
-import { InstanceResults, LastSubmission, Observations, latestVisibleTask, listInstances } from './instances';
+import type { AdminRequest, AdminSession } from '../api';
+import { BindingRuntime, InstanceResults, Observations, listInstances } from './instances';
 import { initial, listReviews } from './reviews';
-import type { Workflow } from './workflow';
+import type { Item } from './reviews';
 
 const scope = { workspace_id: 'sample', project_id: 'demo' };
 const client = 'ac_demo';
@@ -66,18 +66,21 @@ test('未回報個體與續頁到期提供不同下一步', () => {
   assert.doesNotMatch(render(2), /尚未收到服務回報/);
 });
 
-test('實際送件限有任務權限且預覽唯一對應的 Client 和配給版本，依新到舊比對', () => {
-  const pin = { bindingId: 'bind_demo', bindingRevision: 2 };
-  const render = (allowed: boolean, bindings = [pin], clients = [client]) => renderToStaticMarkup(
-    <LastSubmission flow={{ can: () => allowed, scope } as unknown as Workflow} client={client}
-      item={{ ...pin, itemId: 'item_a', name: 'reader', kind: 'agent', revision: 4, status: 'enabled' }}
-      impact={{ bindings, clients, tasks: ['one', 'two'] }} />);
-  assert.match(render(true), /查詢最後送件/);
-  assert.match(render(false), /未獲任務查詢權限/);
-  assert.match(render(true, [pin, { ...pin, bindingRevision: 1 }]), /無法從預覽確認/);
-  assert.match(render(true, [pin], ['ac_other']), /無法從預覽確認/);
-  const tasks = [{ ...scope, task_id: 'other' }, { ...scope, project_id: 'other', task_id: 'one' },
-    { ...scope, task_id: 'two', created_at: updated }, { ...scope, task_id: 'one' }] as GatewayTask[];
-  assert.equal(latestVisibleTask(scope, tasks, ['one', 'two'])?.created_at, updated);
-  assert.equal(latestVisibleTask(scope, tasks, ['missing']), undefined);
+test('固定版本顯示四態、觀測、實際送件與個體數，未授權時隱藏', () => {
+  const item: Item = { bindingId: 'bind_demo', bindingRevision: 2, itemId: 'item_a', name: 'read',
+    kind: 'agent', revision: 4, status: 'enabled' };
+  const render = (runtime?: Item['runtime'], allowed = true) => renderToStaticMarkup(
+    <BindingRuntime item={{ ...item, runtime }} allowed={allowed} />);
+  const busy = { enabled: true, online: 'online' as const, available: true, ready: false,
+    reason: 'capacity_busy', observedAt: updated, lastSubmittedAt: first.lastSeen, instanceCount: 2 };
+  const html = render(busy);
+  for (const text of ['配給已啟用', '在線但忙碌', '可排隊', '無法立即執行', '最近觀測', updated, '最後送件', first.lastSeen, '個體數 · 2'])
+    assert.ok(html.includes(text), text);
+  assert.equal(render(busy, false), '');
+  assert.match(render(), /狀態未知.*最後送件未知.*版本個體數未知/);
+  const unknown = render({ enabled: true, online: 'unknown', available: false, ready: false, observedAt: updated });
+  assert.match(unknown, /狀態未知.*不可送件.*最後送件 · 未知.*個體數 · 未知/);
+  assert.doesNotMatch(unknown, /離線|個體數 · 0/);
+  assert.match(render({ ...busy, online: 'offline', reason: undefined }), /離線.*可排隊/);
+  assert.match(render({ ...busy, ready: true, reason: undefined }), /在線.*可送件 · 可立即執行/);
 });

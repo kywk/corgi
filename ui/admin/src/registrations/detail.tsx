@@ -3,7 +3,7 @@ import { Button, EmptyState, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminRequest } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
-import { LastSubmission } from './instances';
+import { BindingRuntime } from './instances';
 import { allowedActions, History, ImpactSummary, Management } from './management';
 import { Batch, BatchTrial, Decisions } from './decisions';
 import type { Workflow } from './workflow';
@@ -78,6 +78,7 @@ export function ReviewDetail({ flow, review, actor, preview, path, onAccessLost 
           <section>
             <h3>配給與權限</h3>
             {selected.bindingId && <p>配給 {selected.bindingId} · r{selected.bindingRevision}</p>}
+            <BindingRuntime item={selected} allowed={!!flow?.can('instance.read')} />
             {selected.isDefault !== undefined && <p>標準協定預設配給 · {selected.isDefault ? '此版本' :
               selected.defaultBinding ? selected.defaultBinding.bindingId + ' r' + selected.defaultBinding.bindingRevision + '（其他版本）' : '尚未指定'}</p>}
             {selected.suggestion && <p>建議 · {selected.suggestion}</p>}
@@ -158,8 +159,6 @@ function Controls({ request, path, item, onAccessLost, flow, review }: {
             onClick={() => choose({ ...c, missing: c.missing ?? [], permissions: c.permissions ?? [] })}>選取 {c.candidateId} r{c.candidateRevision}</Button>}
           {!ready && <><br />缺口 · {c.missing.join('、')}</>}</p>)}</div>;
     })}
-    {flow && impact && item.kind === 'agent' && item.bindingId &&
-      <LastSubmission key={item.itemId} flow={flow} item={item} client={review.accessClient} impact={impact} />}
     {flow && impact && <details><summary>影響範圍</summary><ImpactSummary flow={flow} impact={impact} /></details>}
     {flow && <Management flow={flow} preview={read.data} item={item} client={review.accessClient} />}
     </>)}
