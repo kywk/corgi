@@ -136,6 +136,11 @@ func startWorkflowRun(op *operation) (reply, error) {
 		remaining -= step.ModelRequests
 		steps[i] = step
 	}
+	for _, pin := range pins {
+		if err := op.admitRunBinding(project, pin); err != nil {
+			return reply{}, err
+		}
+	}
 	return op.insertWorkflow(project, body, hash, parent, steps, pins)
 }
 
@@ -335,6 +340,9 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	}
 	if !budgetFits(project, snapshot.ModelRequests) {
 		return reply{}, errBudget
+	}
+	if err := op.admitRunBinding(project, run.bindings[step]); err != nil {
+		return reply{}, err
 	}
 	taskID, err := randomID("task-")
 	if err != nil {
