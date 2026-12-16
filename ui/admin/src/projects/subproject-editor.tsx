@@ -4,25 +4,31 @@ import { AdminError, type AdminRequest } from '../api';
 import { ReadFeedback, useAdminAction, useAdminRead } from '../components';
 import { useAccessRecovery } from '../enterprise/scoped-client';
 import { useUnsavedChanges } from '../unsaved-changes';
+import type { Grant, Management } from './subproject-management';
 import type { Subproject } from './subproject-policy';
 import {
   applyBindings, canApprove, previewBindings, readChildSwitch, samePin, toggleChild,
   type Preview, type Proposal, type Publication, type Requirement,
 } from './subproject-bindings';
 
-function publicationLabel(item: Publication) {
+export function publicationLabel(item: Publication) {
   const model = item.providerId && item.modelId ? ` · ${item.providerId} / ${item.modelId}` : '';
   return `${item.alias} · ${item.agentId}${model} · ${item.publicationId} v${item.publicationRevision}`;
 }
 
-function current(row: Requirement) {
+export function current(row: Requirement) {
   return row.publicationId
     ? `${row.publicationId} v${row.publicationRevision} · ${row.enabled ? '已啟用' : '已停用'}（配給 v${row.bindingRevision}）`
     : '未配置';
 }
 
-export function SubprojectEditor({ request, child, canToggle, close, reload, onAccessLost }: {
-  request: AdminRequest; child: Subproject; canToggle: boolean; close: (message?: string) => void;
+export function independentSources(grants: Grant[], child: Subproject) {
+  return grants.filter(row => row.projectId === child.id && row.sourceWorkspaceId === child.workspaceId &&
+    row.independent && !row.denied && row.accessClient !== child.accessClient).map(row => row.accessClient);
+}
+
+export function SubprojectEditor({ request, api, child, canToggle, close, reload, onAccessLost }: {
+  request: AdminRequest; api: Management; child: Subproject; canToggle: boolean; close: (message?: string) => void;
   reload: () => void; onAccessLost: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,11 +36,14 @@ export function SubprojectEditor({ request, child, canToggle, close, reload, onA
   const action = useAdminAction();
   const [draft, setDraft] = useState(() => new Map<string, Proposal>());
   const [preview, setPreview] = useState<Preview>();
+  const [source, setSource] = useState<string>();
   const resource = useAdminRead(useCallback(async (signal: AbortSignal) => {
-    const data = await previewBindings(request, child, [], signal);
+    const sources = independentSources(await api.grants(child, signal), child);
+    if (source && !sources.includes(source)) throw new AdminError(404);
+    const data = await previewBindings(request, child, [], signal, source);
     const state = canToggle ? await readChildSwitch(request, child, signal) : undefined;
-    return { data, state };
-  }, [request, child, canToggle]));
+    return { data, state, sources };
+  }, [request, api, child, canToggle, source]));
   const failure = resource.failure ?? action.failure;
   const denied = useAccessRecovery(failure, onAccessLost);
   const conflict = failure instanceof AdminError && failure.status === 409;
@@ -72,10 +81,10 @@ export function SubprojectEditor({ request, child, canToggle, close, reload, onA
     void action.run(async () => {
       try {
         if (preview) {
-          const result = await applyBindings(request, child, changes, preview);
+          const result = await applyBindings(request, child, changes, preview, source);
           dismiss(`${child.externalProjectId} 配置已核准，稽核 ID ${result.auditId}`);
         } else {
-          const plan = await previewBindings(request, child, changes);
+          const plan = await previewBindings(request, child, changes, undefined, source);
           // A removed and re-added requirement can have the same name.
           if ([...draft].some(([id, change]) => !plan.bindings.some(row =>
             row.requirementId === id && row.name === change.name))) throw new AdminError(409);
@@ -101,6 +110,16 @@ export function SubprojectEditor({ request, child, canToggle, close, reload, onA
     <div className="ag-stack">
       <h2 id="binding-title" ref={heading} tabIndex={-1}>{preview ? '核對配置異動' : '配置需求'} · {child.name}</h2>
       <p><code>{child.externalProjectId}</code> · {child.workspaceId} · 子專案 v{child.revision}</p>
+      <Field label="配給來源" hint="獨立來源只列雙方共同核准的需求，配給分開儲存。">{control =>
+        <select {...control} disabled={busy || !!preview || !!resource.failure} value={source ?? ''} onChange={event => {
+          if (dirty && !window.confirm('切換來源會捨棄尚未核准的配置，確定切換？')) return;
+          setDraft(new Map());
+          action.reset();
+          setSource(event.currentTarget.value || undefined);
+        }}>
+          <option value="">{child.accessClient}（建立者）</option>
+          {resource.data?.sources.map(id => <option key={id} value={id}>{id}（獨立授權）</option>)}
+        </select>}</Field>
       {resource.failure && conflict ? <Notice message="子專案版本已變更。" retry={reload} retryLabel="重讀清單" /> :
         <ReadFeedback resource={resource} label="子專案需求" />}
       {data && !resource.loading && !resource.failure && <>

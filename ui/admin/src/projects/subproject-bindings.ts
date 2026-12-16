@@ -26,21 +26,21 @@ export function canApprove(preview: Preview, changes: Proposal[]) {
       row.proposed?.name === change.name && samePin(row.proposed, change) && row.proposed.enabled === change.enabled));
 }
 
-export async function previewBindings(request: AdminRequest, child: Child, bindings: Proposal[], signal?: AbortSignal) {
+export async function previewBindings(request: AdminRequest, child: Child, bindings: Proposal[], signal?: AbortSignal, accessClient?: string) {
   const data = await request<Preview>(workspace(child) + '/subproject-bindings/preview', {
-    ...json('POST', { projectId: child.id, revision: child.revision, bindings }), signal,
+    ...json('POST', { projectId: child.id, revision: child.revision, bindings, accessClient }), signal,
   });
   if (data.projectId !== child.id) throw new AdminError(404);
   if (data.revision !== child.revision) throw new AdminError(409);
   return data;
 }
 
-export async function applyBindings(request: AdminRequest, child: Child, bindings: Proposal[], preview: Preview) {
+export async function applyBindings(request: AdminRequest, child: Child, bindings: Proposal[], preview: Preview, accessClient?: string) {
   if (preview.projectId !== child.id || preview.revision !== child.revision || !canApprove(preview, bindings)) {
     throw new AdminError(409);
   }
   const result = await request<Preview & { auditId: string }>(workspace(child) + '/subproject-bindings/apply',
-    json('POST', { projectId: child.id, revision: child.revision, bindings, previewHash: preview.previewHash }));
+    json('POST', { projectId: child.id, revision: child.revision, bindings, accessClient, previewHash: preview.previewHash }));
   if (result.projectId !== child.id) throw new AdminError(404);
   return result;
 }

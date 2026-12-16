@@ -12,6 +12,8 @@ import { scopedHref } from '../routes';
 import { useUnsavedChanges } from '../unsaved-changes';
 import { pageAllowed } from '../workbench/workbench-access';
 import { workbenchAction } from '../workbench/workbench-auth';
+import { subprojectAdmin } from './subproject-admin';
+import { impactLabel } from './subproject-management';
 import './client-wizard.css';
 
 type Props = { client: AdminClient; project: Project; session: AdminSession };
@@ -145,6 +147,10 @@ function CeilingForm({ client, project, current, data, mode, initialNamespace, s
   const [identity, set] = useState<AccessClient>(current ?? { accessClient: '', name: '', enabled: true, grants: [] });
   const [grant, update] = useState<ProjectGrant>(current?.grants.find(g => g.projectId === project.id) ??
     { projectId: project.id, actions: [], targets: [], enabled: true, createSubproject: false });
+  const removing = !!current?.grants.some(row => row.projectId === project.id && row.enabled) && !grant.enabled;
+  const impact = useAdminRead(useCallback(signal => subprojectAdmin(client.request, {
+    workspace_id: project.workspace_id, project_id: project.id,
+  }).impact(identity.accessClient, signal), [client, project.workspace_id, project.id, identity.accessClient, removing]), undefined, removing);
   const [namespace, change] = useState(initialNamespace);
   const resources = grant.enabled && grant.actions.some(a => a === 'registerSkill' || a === 'registerHarness');
   const [dirty, mark] = useState(false);
@@ -156,7 +162,7 @@ function CeilingForm({ client, project, current, data, mode, initialNamespace, s
   const choices = Object.fromEntries(published.data?.targets.map(t => [t.alias, t.kind + (t.enabled ? '' : '（停用）')]) ?? []);
   for (const alias of grant.targets) if (!Object.hasOwn(choices, alias)) choices[alias] = alias === '*' ? '全部及未來發布' : '已設定';
   return <AdminForm title={current ? '編輯 Access Client' : '新增 Access Client'} submit="儲存授權上限" focusOnMount
-    disabled={duplicate || invalid || (resources && !!namespace && !validNamespace(namespace)) || !identity.name.trim() || (!current && (!grant.enabled || !identity.enabled))}
+    disabled={(removing && (impact.loading || !impact.data || !!impact.failure)) || duplicate || invalid || (resources && !!namespace && !validNamespace(namespace)) || !identity.name.trim() || (!current && (!grant.enabled || !identity.enabled))}
     onCancel={cancel} onSave={() => save(identity, grant, resources ? namespace : '')}>
     <div className="ag-stack" onChange={() => mark(true)}>
       <div className="key-fields">
@@ -170,6 +176,13 @@ function CeilingForm({ client, project, current, data, mode, initialNamespace, s
           onChange={e => set({ ...identity, enabled: e.target.checked })} />啟用身分（影響整個工作區的所有 Key）</label>
         <label className="admin-check"><input type="checkbox" checked={grant.enabled}
           onChange={e => update({ ...grant, enabled: e.target.checked })} />允許存取 {project.name}</label>
+        {removing && <section className="ag-stack">
+          <h3>撤回母案存取的影響</h3>
+          <ReadFeedback resource={impact} label="子專案授權" />
+          {impact.data?.length === 0 && <p>沒有受影響的子專案。</p>}
+          {impact.data?.map(row => <p key={row.projectId}>{row.projectId} · {impactLabel(row)}</p>)}
+          {impact.data && <label className="admin-check"><input type="checkbox" required />已核對子專案存取影響</label>}
+        </section>}
         <p>保留其他專案的授權 · {identity.grants.filter(g => g.projectId !== project.id).map(g => g.projectId).join('、') || '無'}</p>
       </>}
       {grant.enabled && <>

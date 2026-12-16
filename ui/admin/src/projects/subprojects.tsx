@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, type AdminRequest, type AdminSession } from '../api';
 import { DateTime, Panel, ReadFeedback, useAdminAction, useAdminRead } from '../components';
@@ -6,34 +6,62 @@ import { useAccessRecovery } from '../enterprise/scoped-client';
 import { useUnsavedChanges } from '../unsaved-changes';
 import { canEditSubprojects, patchPolicy, readSubprojects, type Change, type ParentScope, type Subproject } from './subproject-policy';
 import { SubprojectEditor } from './subproject-editor';
+import { subprojectAdmin } from './subproject-admin';
+import { BatchDialog } from './subproject-batch-dialog';
+import { GrantsDialog, ImpactDialog, ManageDialog } from './subproject-management';
 import './subprojects.css';
+
+type Dialog = { kind: 'manage' | 'access' | 'configure' | 'impact'; id: string } |
+  { kind: 'batch'; rows: Subproject[] };
 
 export function Subprojects({ request, scope, session, archived, onAccessLost }: {
   request: AdminRequest; scope: ParentScope; session: AdminSession; archived: boolean; onAccessLost: () => void;
 }) {
-  const directory = useAdminRead(useCallback(signal => readSubprojects(request, scope, signal), [request, scope]));
+  const { workspace_id, project_id } = scope;
+  const parent = useMemo(() => ({ workspace_id, project_id }), [workspace_id, project_id]);
+  const directory = useAdminRead(useCallback(signal => readSubprojects(request, parent, signal), [request, parent]));
   const { data, reload } = directory;
   const action = useAdminAction();
   const denied = useAccessRecovery(directory.failure ?? action.failure, onAccessLost);
   const editable = !archived && canEditSubprojects(session, scope);
   const [draft, setDraft] = useState<{ client?: string; value: string }>();
   const [receipt, setReceipt] = useState('');
-  const [selected, setSelected] = useState('');
+  const [dialog, setDialog] = useState<Dialog>();
+  const api = useMemo(() => subprojectAdmin(request, parent), [request, parent]);
   const [result, setResult] = useState('');
   const canConfigure = !archived && canEditSubprojects(session, scope, 'binding.manage');
-  const child = canConfigure && data?.subprojects.find(row => row.id === selected && row.status !== 'ARCHIVED');
+  const child = dialog && dialog.kind !== 'batch' && dialog.kind !== 'impact'
+    ? data?.subprojects.find(row => row.id === dialog.id && (dialog.kind === 'access' || row.status !== 'ARCHIVED')) : undefined;
+  const hide = useCallback((ids: string[]) => {
+    if (data?.subprojects.some(row => ids.includes(row.id))) {
+      directory.replace({ ...data, subprojects: data.subprojects.filter(row => !ids.includes(row.id)) });
+    }
+  }, [data]);
   const trigger = useRef<HTMLElement | null>(null);
   const locked = directory.loading || action.busy;
   useEffect(() => {
-    if (!locked && !child && trigger.current) {
-      trigger.current.focus();
+    if (!locked && dialog && dialog.kind !== 'batch' && dialog.kind !== 'impact' && !child) setDialog(undefined);
+    if (!locked && !dialog && trigger.current) {
+      if (trigger.current.isConnected && !trigger.current.matches(':disabled')) trigger.current.focus();
+      else document.querySelector<HTMLInputElement>('.subproject-filters input')?.focus();
       trigger.current = null;
     }
-  }, [locked, child]);
+  }, [locked, child, dialog]);
   useUnsavedChanges(editable && !denied && !!draft);
   if (denied) return null;
   if (!data || directory.error) return <ReadFeedback resource={directory} label="子專案清單" />;
 
+  function open(next: Dialog, origin: HTMLElement) {
+    trigger.current = origin;
+    setDialog(next);
+    setResult('');
+  }
+  function close(message?: string) {
+    setDialog(undefined);
+    if (message) setResult(message);
+    if (message || dialog?.kind === 'batch') reload();
+  }
+  const shared = { api, close, onAccessLost, loading: locked, reload };
   const conflict = action.failure instanceof AdminError && action.failure.status === 409;
   function save(change: Change, origin: HTMLElement) {
     if (!editable || !data || locked) return;
@@ -100,6 +128,8 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
           <div className="subproject-client" key={accessClient}>
             <div><strong>{name}</strong><div><code>{accessClient}</code></div>
               <p>每分鐘最多新增 {rateLimit} 個</p></div>
+            <Button disabled={locked || !!draft} aria-haspopup="dialog"
+              onClick={event => open({ kind: 'impact', id: accessClient }, event.currentTarget)}>撤母影響</Button>
             {editable ? <>
               <Button variant={createSubproject ? "primary" : "secondary"} role="switch" aria-label={name + '（' + accessClient + '）建立子專案'} aria-checked={createSubproject}
                 disabled={locked || !!draft} onClick={event => {
@@ -113,16 +143,18 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
       </div>
     </Panel>
     {result && <p role="status">{result}</p>}
-    <SubprojectList rows={data.subprojects} configure={canConfigure ? (id, origin) => {
-      trigger.current = origin;
-      setSelected(id);
-      setResult('');
-    } : undefined} locked={locked} />
-    {child && <SubprojectEditor key={child.id} request={request} child={child} canToggle={editable}
-      reload={reload} onAccessLost={onAccessLost} close={message => {
-        setSelected('');
-        if (message) { setResult(message); reload(); }
-      }} />}
+    <SubprojectList rows={data.subprojects} locked={locked || !!draft}
+      configure={canConfigure ? (id, origin) => open({ kind: 'configure', id }, origin) : undefined}
+      manage={editable ? (id, origin) => open({ kind: 'manage', id }, origin) : undefined}
+      access={(id, origin) => open({ kind: 'access', id }, origin)}
+      batch={canConfigure ? (rows, origin) => open({ kind: 'batch', rows }, origin) : undefined} />
+    {child && dialog?.kind === 'configure' && canConfigure && <SubprojectEditor api={api} key={child.id} request={request}
+      child={child} canToggle={editable} reload={reload} onAccessLost={onAccessLost} close={close} />}
+    {child && dialog?.kind === 'manage' && editable && <ManageDialog {...shared} child={child} />}
+    {child && dialog?.kind === 'access' && <GrantsDialog {...shared} child={child} editable={editable && child.status !== 'ARCHIVED'} />}
+    {dialog?.kind === 'impact' && <ImpactDialog {...shared} client={dialog.id} />}
+    {dialog?.kind === 'batch' && canConfigure && <BatchDialog {...shared} actor={session.actor.id} hide={hide}
+      rows={dialog.rows} />}
   </div>;
 }
 
@@ -131,7 +163,11 @@ const statusLabel: Record<string, string> = {
   PARTIALLY_AVAILABLE: '部分可用', AVAILABLE: '全部可用', ARCHIVED: '已封存',
 };
 
-export function SubprojectList({ rows, configure, locked }: {
+const pageSize = 10;
+type OpenAction = (id: string, origin: HTMLElement) => void;
+
+export function SubprojectList({ rows, configure, locked, manage, access, batch }: {
+  manage?: OpenAction; access?: OpenAction; batch?: (rows: Subproject[], origin: HTMLElement) => void;
   rows: Subproject[]; configure?: (id: string, origin: HTMLElement) => void; locked: boolean;
 }) {
   const [query, setQuery] = useState('');
@@ -139,13 +175,21 @@ export function SubprojectList({ rows, configure, locked }: {
   const [workspace, setWorkspace] = useState('');
   const [creator, setCreator] = useState('');
   const [lastUse, setLastUse] = useState('');
+  const [page, setPage] = useState(1);
+  const [ids, setIds] = useState<string[]>([]);
+  const selected = rows.filter(row => row.status !== 'ARCHIVED' && ids.includes(row.id));
+  useEffect(() => { setIds([]); }, [rows, !!batch]);
   const term = query.trim().toLowerCase();
   const visible = rows.filter(row => (!status || status === row.status) && (!workspace || workspace === row.workspaceId) &&
     (!creator || creator === row.accessClient) && (!lastUse || (lastUse === 'never' ? !row.lastUsedAt :
       row.lastUsedAt && Date.parse(row.lastUsedAt) >= Date.now() - Number(lastUse) * 86400000)) &&
     [row.id, row.externalProjectId, row.name].some(text => text.toLowerCase().includes(term)));
+  const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+  const current = Math.min(page, pages);
+  const slice = visible.slice((current - 1) * pageSize, current * pageSize);
+  const onPage = slice.filter(row => ids.includes(row.id)).length;
   function filter(label: string, value: string, set: (value: string) => void, options: string[], labels: Record<string, string> = {}) {
-    return <Field label={label}>{control => <select {...control} value={value} onChange={event => set(event.currentTarget.value)}>
+    return <Field label={label}>{control => <select {...control} value={value} onChange={event => { setPage(1); set(event.currentTarget.value); }}>
       <option value="">全部</option>
       {[...new Set(options)].map(option => <option key={option} value={option}>{Object.hasOwn(labels, option) ? labels[option] : option}</option>)}
     </select>}</Field>;
@@ -155,30 +199,53 @@ export function SubprojectList({ rows, configure, locked }: {
       <div className="ag-stack">
         <div className="subproject-filters">
           <Field label="名稱、外部或內部 ID">{control =>
-            <input {...control} type="search" value={query} onChange={event => setQuery(event.currentTarget.value)} />}</Field>
+            <input {...control} type="search" value={query} onChange={event => { setPage(1); setQuery(event.currentTarget.value); }} />}</Field>
           {filter('狀態', status, setStatus, rows.map(row => row.status), statusLabel)}
           {filter('Workspace', workspace, setWorkspace, rows.map(row => row.workspaceId))}
           {filter('建立者', creator, setCreator, rows.map(row => row.accessClient))}
           {filter('最近使用', lastUse, setLastUse, ['never', '7', '30'], { never: '尚未使用', 7: '近 7 天', 30: '近 30 天' })}
         </div>
         <div className="ag-actions"><span role="status">符合 {visible.length} / {rows.length} 筆</span>
-          <Button compact onClick={() => { setQuery(''); setStatus(''); setWorkspace(''); setCreator(''); setLastUse(''); }}>清除篩選</Button></div>
+          <Button compact onClick={() => { setPage(1); setQuery(''); setStatus(''); setWorkspace(''); setCreator(''); setLastUse(''); }}>清除篩選</Button></div>
         {!visible.length && <EmptyState heading="h3" title="找不到符合條件的子專案" text="請調整搜尋內容或清除篩選。" />}
-        {visible.map(row => <details className="subproject-row" key={row.id}>
-          <summary><strong>{row.name}</strong> <code>{row.externalProjectId}</code>
-            <StatusBadge>{statusLabel[row.status] ?? row.status}</StatusBadge>
-            <span>已配置 {row.configured} / {row.total} · 可用 {row.available}</span></summary>
-          <dl className="workbench-facts">
-            <div><dt>內部 ID</dt><dd><code>{row.id}</code></dd></div>
-            <div><dt>Workspace</dt><dd>{row.workspaceId}</dd></div>
-            <div><dt>建立者</dt><dd>{row.accessClient}</dd></div>
-            <div><dt>建立時間</dt><dd><DateTime value={row.createdAt} utc /></dd></div>
-            <div><dt>最近使用</dt><dd>{row.lastUsedAt ? <DateTime value={row.lastUsedAt} utc /> : '尚未使用'}</dd></div>
-          </dl>
-          {row.status !== 'ARCHIVED' && (configure ?
-            <Button disabled={locked} aria-haspopup="dialog" onClick={event => configure(row.id, event.currentTarget)}>配置與啟停</Button> :
-            <p>僅供查閱，無權配置子專案。</p>)}
-        </details>)}
+        {pages > 1 && <nav aria-label="子專案分頁" className="ag-actions">
+          <Button disabled={current === 1} onClick={() => setPage(current - 1)}>上一頁</Button>
+          <span role="status">第 {current} / {pages} 頁</span>
+          <Button disabled={current === pages} onClick={() => setPage(current + 1)}>下一頁</Button>
+        </nav>}
+        {batch && <div className="ag-actions">
+          <span role="status">跨頁已選 {selected.length} / 100 案（本頁 {onPage} 案，其他頁或篩選外 {selected.length - onPage} 案）</span>
+          <Button disabled={!selected.length || locked} variant="primary" aria-haspopup="dialog"
+            onClick={event => batch(selected, event.currentTarget)}>批次配置</Button>
+          <Button disabled={!selected.length || locked} onClick={() => setIds([])}>清除選取</Button>
+        </div>}
+        {slice.map(row => <div key={row.id} className="subproject-entry">
+          {batch && row.status !== 'ARCHIVED' && <label className="admin-check">
+            <input type="checkbox" aria-label={'選取 ' + row.externalProjectId} checked={ids.includes(row.id)}
+              disabled={locked || (selected.length >= 100 && !ids.includes(row.id))}
+              onChange={event => setIds(event.currentTarget.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))} />
+          </label>}
+          <details className="subproject-row">
+            <summary><strong>{row.name}</strong> <code>{row.externalProjectId}</code>
+              <StatusBadge>{statusLabel[row.status] ?? row.status}</StatusBadge>
+              <span>已配置 {row.configured} / {row.total} · 可用 {row.available}</span></summary>
+            <dl className="workbench-facts">
+              <div><dt>內部 ID</dt><dd><code>{row.id}</code></dd></div>
+              <div><dt>Workspace</dt><dd>{row.workspaceId}</dd></div>
+              <div><dt>建立者</dt><dd>{row.accessClient}</dd></div>
+              <div><dt>建立時間</dt><dd><DateTime value={row.createdAt} utc /></dd></div>
+              <div><dt>最近使用</dt><dd>{row.lastUsedAt ? <DateTime value={row.lastUsedAt} utc /> : '尚未使用'}</dd></div>
+            </dl>
+            <div className="ag-actions">
+            {access && <Button disabled={locked} aria-haspopup="dialog" onClick={event => access(row.id, event.currentTarget)}>授權管理</Button>}
+            {manage && row.status !== 'ARCHIVED' && <Button disabled={locked} aria-haspopup="dialog"
+              onClick={event => manage(row.id, event.currentTarget)}>管理子專案</Button>}
+            {row.status !== 'ARCHIVED' && (configure ?
+              <Button disabled={locked} aria-haspopup="dialog" onClick={event => configure(row.id, event.currentTarget)}>配置與啟停</Button> :
+              <p>僅供查閱，無權配置子專案。</p>)}
+            </div>
+          </details>
+        </div>)}
       </div>}
   </Panel>;
 }
