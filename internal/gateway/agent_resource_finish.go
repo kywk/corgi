@@ -212,7 +212,14 @@ func (op *operation) replayAttemptFinish(a attemptState, t taskState, body finis
 }
 
 func (op *operation) checkFinishReplayScope(a attemptState, t taskState, v2 bool) error {
-	enabled, err := op.deliveryWorkspaceEnabled(t.ProjectID, t.WorkspaceID)
+	// Replaying the saved receipt is bound to the original task. A
+	// transferred projection may be suspended while its workspace remains live.
+	var enabled bool
+	err := op.row(`SELECT w.status='active' AND (p.status='active' OR closed.epoch IS NOT NULL)
+ FROM gateway_tasks t `+closedTaskEpochJoin+`
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(t.workspace_id,t.project_id)
+ JOIN gateway_workspaces w ON w.id=p.workspace_id
+ WHERE (t.id,t.workspace_id,t.project_id)=($1,$2,$3)`, t.ID, t.WorkspaceID, t.ProjectID).Scan(&enabled)
 	if err != nil {
 		return err
 	}

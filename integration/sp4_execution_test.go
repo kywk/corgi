@@ -41,3 +41,42 @@ func TestSP4ExecutionReturn(t *testing.T) {
 		t.Fatalf("wrong epoch, consumer or price: %v", err)
 	}
 }
+
+func TestSP4ExecutionPendingReturn(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	sp4Target(t, f)
+	p := f.create(t, "pending-return")
+	f.enable(t, p, "writer")
+	pin := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
+	id := f.send(t, p, pin, "before-transfer")
+	sp4Move(t, f, p, workspace, otherWorkspace)
+	sp4Move(t, f, p, otherWorkspace, workspace)
+	f.reject(t, p, pin, "pending")
+	node := f.workers[p.id]
+	work := claimFixtureTask(t, node, spWorker(p), id)
+	for range 2 {
+		finishFixtureTask(t, node, spWorker(p), work, "succeeded")
+		f.checkCounts(t, p, spExecutionCounts{Tasks: 1, Dispatches: 1, Receipts: 1})
+	}
+}
+
+func TestSP4ExecutionSourceLimit(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	sp4Target(t, f)
+	p := f.create(t, "source-limit")
+	sp4Move(t, f, p, workspace, otherWorkspace)
+	node := sp4Prepare(t, f, p, otherWorkspace)
+	pin := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
+	first := f.send(t, p, pin, "one")
+	second := f.send(t, p, pin, "two")
+	p.workspace = otherWorkspace
+	extra := "extra-worker"
+	h := openHarness(t, f.h.cfg, "", append(f.hosts, fixtureResourceHost(p, extra, "gateway"))...)
+	another := registerGatewayFixtureNode(t, h, p, extra)
+	f.mutate(t, `UPDATE gateway_key_lineages SET max_concurrency=1 WHERE workspace_id=$1 AND lineage_id=$2`, workspace, f.lineage)
+	work := claimFixtureTask(t, node, sp4Worker(p, 2), first)
+	another.want(t, 204, "POST", "/v1/nodes/"+extra+"/claim", object{"request_id": "at-limit", "task_id": second})
+	finishFixtureTask(t, node, sp4Worker(p, 2), work, "succeeded")
+	work = claimFixtureTask(t, another, extra, second)
+	finishFixtureTask(t, another, extra, work, "succeeded")
+}

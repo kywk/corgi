@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"database/sql"
 	"slices"
 	"time"
@@ -127,9 +128,9 @@ func (op *operation) bindingRuntimeStatus(x crObject, p Project, pub invocationP
 	var queued int
 	// There is no separate queue setting. Bound waiting work to one
 	// Project concurrency window, independently of occupied running slots.
-	err := op.row(`SELECT coalesce((SELECT max_concurrency FROM gateway_key_lineages WHERE workspace_id=$1 AND lineage_id=$3),0),
+	err := op.row(`SELECT coalesce((SELECT max_concurrency FROM gateway_key_lineages WHERE workspace_id=$4 AND lineage_id=$3),0),
  (SELECT count(*) FROM gateway_tasks WHERE workspace_id=$1 AND project_id=$2 AND status='queued' AND cancel_requested_at IS NULL)`,
-		a.WorkspaceID, a.ProjectID, a.keyLineageID).Scan(&key.limit, &queued)
+		a.WorkspaceID, a.ProjectID, a.keyLineageID, cmp.Or(a.sourceWorkspaceID, a.WorkspaceID)).Scan(&key.limit, &queued)
 	if err != nil {
 		return err
 	}

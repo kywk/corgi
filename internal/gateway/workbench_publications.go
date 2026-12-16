@@ -367,14 +367,14 @@ func (op *operation) acceptedCandidate(t taskState, d workbenchDispatchState, cl
 	if d.Target.Type != "agent" || d.Target.ID != t.AgentID || d.Revision <= 0 || t.CreatedAt.IsZero() || op.gateway.workbenchDispatch == nil {
 		return workbenchCandidate{}, errPolicy
 	}
-	p, err := op.project(t.WorkspaceID, t.ProjectID)
+	p, err := op.taskProject(t.WorkspaceID, t.ProjectID, t.ID)
 	if err != nil {
 		return workbenchCandidate{}, err
 	}
 	if !p.subproject {
 		return workbenchCandidate{}, errPolicy
 	}
-	p.PolicyVersion = t.PolicyVersion
+
 	rev, settings, err := op.workbenchPublishedSettings(d.Scope, d.Revision)
 	if err != nil {
 		return workbenchCandidate{}, err

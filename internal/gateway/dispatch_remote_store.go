@@ -36,7 +36,7 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
  LEFT JOIN gateway_keys k ON (k.workspace_id,k.lineage_id,k.id)=(coalesce(t.source_workspace_id,t.workspace_id),coalesce(t.source_lineage_id,t.key_lineage_id),coalesce(t.source_key_id,t.key_id))
  LEFT JOIN gateway_key_lineages l ON (l.workspace_id,l.lineage_id)=(k.workspace_id,k.lineage_id)
  WHERE t.id=$1 AND t.principal_id=t.user_id
- AND p.policy->'capabilities' ? t.capability AND NOT EXISTS (
+ AND (closed.epoch IS NOT NULL OR p.policy->'capabilities' ? t.capability) AND NOT EXISTS (
  SELECT FROM gateway_release_revisions h WHERE (h.workspace_id,h.project_id,h.agent_id)=(w.id,p.id,a.id)
  AND h.revision>m.assignment_revision AND h.settings IS NULL)
  AND (closed.epoch IS NOT NULL OR (b.enabled AND ac.enabled AND cp.enabled
@@ -56,7 +56,7 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	if stored != price || (j.attempt != "" && j.evidence.Price != price) {
 		return "remote_price_changed", nil
 	}
-	project, err := op.project(w, p)
+	project, err := op.taskProject(w, p, j.task)
 	if err != nil {
 		return "", err
 	}
