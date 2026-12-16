@@ -2,7 +2,7 @@ import type { AdminScope, AdminSession } from '../api';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminPage } from '../routes';
 import { canOpenKeyRequests } from '../keys/key-requests-api';
-import { canReadKeys, anyWorkbenchAction, workbenchAction } from './workbench-auth';
+import { coversScope, canReadKeys, anyWorkbenchAction, workbenchAction } from './workbench-auth';
 
 export type ResourceAccess = 'manage' | 'read';
 
@@ -20,6 +20,12 @@ export function canReadGovernanceSettings(session: AdminSession) {
 
 export function canWriteGovernanceSettings(session: AdminSession) {
   return workbenchAction(session, 'governance.settings.write');
+}
+
+export function hasWorkspaceAdminAction(session: AdminSession, workspace_id?: string, action = 'project.write') {
+  return Boolean(workspace_id && session.actor.kind === 'human' && session.actor.id && session.assignments.some(a =>
+    a.role === 'workspace admin' && a.scope.workspace_id === workspace_id && coversScope(a, { workspace_id }) &&
+    (a.actions.includes(action) || a.actions.includes('*'))));
 }
 
 export function canReadSubprojects(session: AdminSession, scope: AdminScope) {
@@ -69,6 +75,7 @@ export function pageAllowed(page: AdminPage, session: AdminSession, scope: Admin
       return canManageEventSubscriptions(session) && (!current || !scope.workspace_id);
     case 'key-leak-report':
       return hasScopedAction(session, scope, 'key.leak.report') && (!current || !scope.workspace_id);
+    case 'transfers': return hasWorkspaceAdminAction(session, scope.workspace_id) && (!current || !scope.project_id);
     case 'registrations':
       return Boolean(scope.workspace_id && scope.project_id && session.actor.kind === 'human' &&
         session.actor.id && workbenchAction(session, 'registration.read', scope));
@@ -128,7 +135,7 @@ export function platformPage(page: AdminPage, scope: AdminScope) {
 }
 
 export function entryHref(page: AdminPage, scope: AdminScope) {
-  if (page === 'providers' || page === 'key-requests') {
+  if (page === 'providers' || page === 'key-requests' || page === 'transfers') {
     return adminHref(page, { query: scopeQuery({ workspace_id: scope.workspace_id }) });
   }
   if (platformPage(page, scope)) return adminHref(page);

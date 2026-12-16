@@ -43,3 +43,10 @@ dialog.subproject-editor.project-status-dialog { inline-size: min(42rem, calc(10
 .subproject-filters :is(input, select) { min-width: 0; max-width: 100%; width: 100%; }
 .subproject-editor fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .subproject-editor legend { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; max-width: 100%; }
+.transfer-current, .transfer-row { min-width: 0; padding-block-start: 12px; border-top: 1px solid var(--line); }
+.transfer-row .ag-stack > *, .transfer-current > * { min-width: 0; }
+.transfer-row textarea, .subproject-editor textarea { min-width: 0; width: 100%; resize: vertical; }
+.transfer-row summary > span { display: inline; }
+@media (max-width: 760px) {
+  .transfer-row .ag-actions button, .transfer-current .ag-actions button { min-height: 44px; }
+}

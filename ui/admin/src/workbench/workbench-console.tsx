@@ -12,6 +12,7 @@ import { AuditSearchPage, DiagnosticsPage } from '../enterprise/diagnostics';
 import type { EnterpriseResources } from '../enterprise/model';
 import { OverviewPage } from '../enterprise/overview';
 import { releaseTargetEnabled } from '../enterprise/release-api';
+import { TransferInbox } from '../projects/transfer-inbox';
 import { ReleaseInboxPage, ReleaseInboxSummary } from '../enterprise/release-inbox';
 import { AuditRevision, canReadAgentLifecycle, GovernedCatalog } from '../enterprise/releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from '../enterprise/scoped-client';
@@ -217,6 +218,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
 
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
+    case 'transfers':
+      return workspaceID && <TransferInbox workspace={workspaceID} request={request} session={session}
+        focus={route.query.get('focus')} onAccessLost={onAccessLost} />;
     case 'registrations':
       return projectScope && <RegistrationCenter request={request} scope={projectScope} session={session}
         id={route.id} onAccessLost={onAccessLost} />;

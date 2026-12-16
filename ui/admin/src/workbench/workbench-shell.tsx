@@ -39,7 +39,7 @@ export const adminNavigation: readonly {
   label: string; pages: readonly (readonly [NavigationPage, string])[];
 }[] = [
   { label: '總覽', pages: [['overview', '公司概況']] },
-  { label: '專案管理', pages: [['projects', '專案與工作區'], ['registrations', '註冊審核中心'], ['api-keys', 'API Key'], ['access', '成員及權限']] },
+  { label: '專案管理', pages: [['projects', '專案與工作區'], ['transfers', '子專案移轉'], ['registrations', '註冊審核中心'], ['api-keys', 'API Key'], ['access', '成員及權限']] },
   { label: 'AI 管理', pages: [['providers', 'AI Manager 與模型'], ['company-agents', '公司 Agent'],
     ['agent-resources', '技能與執行設定'], ['rudy', 'Rudy 接入設定']] },
   { label: '工作流程', pages: [['workflows', '執行紀錄'], ['release-inbox', '待審收件匣']] },

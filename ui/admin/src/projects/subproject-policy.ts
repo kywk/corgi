@@ -1,6 +1,5 @@
 import { AdminError, json, type AdminRequest, type AdminScope, type AdminSession } from '../api';
-import { canReadSubprojects } from '../workbench/workbench-access';
-import { coversScope } from '../workbench/workbench-auth';
+import { canReadSubprojects, hasWorkspaceAdminAction } from '../workbench/workbench-access';
 
 export type ParentScope = Required<AdminScope>;
 export type ClientPolicy = {
@@ -18,10 +17,7 @@ export type Directory = {
 };
 
 export function canEditSubprojects(session: AdminSession, scope: ParentScope, action: 'project.write' | 'binding.manage' = 'project.write') {
-  return canReadSubprojects(session, scope) && session.assignments.some(a =>
-    a.role === 'workspace admin' && a.scope.workspace_id === scope.workspace_id &&
-    coversScope(a, { workspace_id: scope.workspace_id }) &&
-    (a.actions.includes(action) || a.actions.includes('*')));
+  return canReadSubprojects(session, scope) && hasWorkspaceAdminAction(session, scope.workspace_id, action);
 }
 
 const workspace = (scope: ParentScope) => '/workspaces/' + encodeURIComponent(scope.workspace_id);
