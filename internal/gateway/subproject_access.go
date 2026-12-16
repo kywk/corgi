@@ -13,7 +13,7 @@ import (
 func (g *Gateway) subprojectAdminHandler(gate Gate, action string, handle endpoint) http.HandlerFunc {
 	return routeHandler(func(r *http.Request) (reply, error) {
 		out, err := g.execute(r, gate, action, handle)
-		if err == errNotFound {
+		if err == errNotFound || (gate == workbenchSettingsRead && err == errForbidden) {
 			return reply{}, errProjectInaccessible
 		}
 		return out, err
@@ -196,7 +196,10 @@ func spAccessWrite(op *operation) (reply, error) {
 		return reply{}, errProjectInaccessible
 	}
 	op.event.TargetActorID = in.client
-	parent, revision, err := op.lockSpAccess(w, p, in.client)
+	// History remains readable by an authorized original principal. Allow
+	// administrators to cut off that access without reopening an archived child.
+	denyOnly := id != "" && in.denied && !in.independent && !in.rename && !in.archive
+	parent, revision, err := op.lockSpAccess(w, p, in.client, denyOnly)
 	if err != nil {
 		return reply{}, spAccessError(err)
 	}
@@ -227,7 +230,7 @@ func spAccessError(err error) error {
 
 // Lock in creation order. A disabled parent grant still identifies the source
 // for an independent grant. Runtime checks enforce each lineage's own limits.
-func (op *operation) lockSpAccess(w, p, client string) (string, int64, error) {
+func (op *operation) lockSpAccess(w, p, client string, denyOnly bool) (string, int64, error) {
 	var active bool
 	err := op.row(`SELECT w.status='active' FROM gateway_workspaces w
  JOIN gateway_access_clients c ON c.workspace_id=w.id
@@ -259,7 +262,7 @@ func (op *operation) lockSpAccess(w, p, client string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	if archived {
+	if archived && !denyOnly {
 		return "", 0, errState
 	}
 	return parent, revision, nil

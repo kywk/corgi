@@ -116,7 +116,7 @@ func TestSubprojectAC11ArchiveSettlement(t *testing.T) {
 	rename := object{"revision": rev, "name": "更新後"}
 	f.caller.want(t, 403, "PATCH", spDetail(p), rename)
 	f.caller.want(t, 403, "POST", spDetail(p)+"/archive", object{"revision": rev, "reason": "closed"})
-	f.changeGrant(t, p, g, spGrantChange(g, false, false, true, true))
+	g = f.changeGrant(t, p, g, spGrantChange(g, false, false, true, true))
 	renamed := readJSON[object](t, f.caller.want(t, 200, "PATCH", spDetail(p), rename))
 	wantError(t, f.caller, 409, "revision_conflict", "PATCH", spDetail(p), rename)
 	create := spControlCase{Body: object{"externalProjectId": "history", "name": "history"}, Headers: map[string]string{"Idempotency-Key": "create-history"}}
@@ -154,6 +154,9 @@ func TestSubprojectAC11ArchiveSettlement(t *testing.T) {
 	if history.ContextID == "" || len(history.Artifacts) != 1 || len(history.Artifacts[0].Parts) != 1 || history.Artifacts[0].Parts[0].Data.Summary != "fixture result" {
 		t.Fatal("lost original context or artifact")
 	}
+	wantError(t, f.owner, 409, "invalid_state", "PATCH", spGrantPath(p)+"/"+g["grantId"].(string), spGrantChange(g, true, false, false, false))
+	f.changeGrant(t, p, g, spGrantChange(g, false, true, false, false))
+	f.caller.want(t, 404, "GET", task, nil)
 	f.verifyTask(t, p, pin, id, gatewayProviderID)
 	f.checkCounts(t, p, spExecutionCounts{Tasks: 2, Dispatches: 2, Receipts: 2})
 	assertTaskCharge(t, f.h.admin, id, 1, priceMinor, priceCurrency)
@@ -205,4 +208,62 @@ func TestSubprojectAC10IndependentSource(t *testing.T) {
 	peer.caller.want(t, 404, "GET", p.httpPath("writer")+"/tasks/"+id, nil)
 	f.finish(t, p, f.send(t, p, original, "creator"))
 	f.checkCounts(t, p, spExecutionCounts{Tasks: 2, Dispatches: 2, Receipts: 2})
+}
+
+func TestSubprojectAC11ConcurrentControl(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	p := f.create(t, "parallel")
+	grant := f.creatorGrant(t, p)
+	f.changeGrant(t, p, grant, spGrantChange(grant, false, false, true, true))
+	peer := openHarness(t, f.h.cfg, "", f.hosts...).serviceKey(f.token)
+	type result struct {
+		response
+		err error
+	}
+	race := func(method, path string, left, right object) [2]response {
+		t.Helper()
+		start := make(chan struct{})
+		done := make(chan result, 2)
+		for i, a := range []api{peer, f.caller} {
+			go func() {
+				<-start
+				response, err := a.request(t.Context(), method, path, []object{left, right}[i])
+				done <- result{response, err}
+			}()
+		}
+		close(start)
+		var out [2]response
+		for i := range out {
+			r := <-done
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			out[i] = r.response
+		}
+		return out
+	}
+	changes := race("PATCH", spDetail(p), object{"revision": 1, "name": "A"}, object{"revision": 1, "name": "B"})
+	if changes[0].status != 200 {
+		changes[0], changes[1] = changes[1], changes[0]
+	}
+	expect(t, "one rename", changes[0].status, 200)
+	expect(t, "rejected stale rename", changes[1].status, 409)
+	conflict := readJSON[struct{ Error struct{ Code string } }](t, changes[1])
+	expect(t, "conflict code", conflict.Error.Code, "revision_conflict")
+	name := readJSON[struct{ Name string }](t, changes[0]).Name
+	if name != "A" && name != "B" {
+		t.Fatal("lost rename")
+	}
+	body := object{"revision": 2, "reason": "concurrent closure"}
+	for _, r := range race("POST", spDetail(p)+"/archive", body, body) {
+		expect(t, "archive replay", r.status, 200)
+		spCheckFields(t, readJSON[object](t, r), object{"name": name, "revision": float64(3), "status": "ARCHIVED"})
+	}
+	for _, action := range []string{"subproject.rename", "subproject.archive"} {
+		var writes int
+		if err := f.db.QueryRowContext(t.Context(), `SELECT count(*) FROM gateway_audit WHERE resource_id=$1 AND action=$2 AND outcome='ok' AND revision=previous_revision+1`, p.id, action).Scan(&writes); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, action, writes, 1)
+	}
 }

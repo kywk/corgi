@@ -48,7 +48,8 @@ func TestSubprojectBrowserGovernance(t *testing.T) {
 			run(limited, "reader")
 			run(login("reviewer"), "admin")
 			actor := login("reviewer")
-			actor.client.Transport = spRevokeBeforeRename{actor.client.Transport, f.db, projectPath(workspace, second.id) + "/subproject"}
+			identity := readJSON[struct{ Actor struct{ ID string } }](t, actor.want(t, 200, "GET", "/v1/admin/session", nil))
+			actor.client.Transport = spRevokeBeforeRename{actor.client.Transport, f.db, projectPath(workspace, second.id) + "/subproject", identity.Actor.ID}
 			run(actor, "revoked")
 			detail := readJSON[object](t, f.caller.want(t, 200, "GET", spDetail(second), nil))
 			expect(t, "revoked rename left child unchanged", detail["name"], "並行更名")
@@ -60,14 +61,16 @@ func TestSubprojectBrowserGovernance(t *testing.T) {
 // before the real Gateway authorizes it. No response is synthesized.
 type spRevokeBeforeRename struct {
 	http.RoundTripper
-	db   *sql.DB
-	path string
+	db    *sql.DB
+	path  string
+	actor string
 }
 
 func (tr spRevokeBeforeRename) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodPatch && r.URL.Path == tr.path {
 		res, err := tr.db.ExecContext(r.Context(), `UPDATE gateway_role_assignments SET revoked_at=now(),revision=revision+1
-			WHERE workspace_id=$1 AND group_id='reviewers' AND role='workspace admin' AND revoked_at IS NULL`, workspace)
+			WHERE workspace_id=$1 AND group_id='reviewers' AND role='workspace admin' AND revoked_at IS NULL
+ AND issuer=(SELECT issuer FROM gateway_admin_actors WHERE id=$2)`, workspace, tr.actor)
 		if err != nil {
 			return nil, err
 		}

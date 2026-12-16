@@ -198,6 +198,20 @@ def governance(page, cfg, projects):
     assert grant["projectId"] == cfg["first"] and grant["accessClient"] == other
     assert grant["sourceWorkspaceId"] == cfg["workspace"] and not grant["derived"]
     assert grant["independent"] and not any(grant[k] for k in ("denied", "rename", "archive"))
+    # The second source has only an unrelated private approval. Changing
+    # sources must drop the creator's data, including the configured pin.
+    page.reload(wait_until="networkidle")
+    dialog = open_action(page, "ac12-first", "配置與啟停")
+    selector = dialog.get_by_label("配給來源")
+    expect(selector).to_be_enabled()
+    with page.expect_response(lambda r: r.url.endswith("/subproject-bindings/preview")
+                              and r.request.post_data_json.get("accessClient") == other) as snapshot:
+        selector.select_option(other)
+    assert snapshot.value.status == 200 and snapshot.value.json()["bindings"] == []
+    expect(dialog).to_contain_text("母案目前沒有可繼承的核准需求。")
+    expect(dialog.locator(".subproject-requirement")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
     for action in ("儲存授權", "撤回授權"):
         page.reload(wait_until="networkidle")
         dialog = open_action(page, "ac12-first", "授權管理")
@@ -206,6 +220,7 @@ def governance(page, cfg, projects):
         deny = dialog.get_by_label("明確拒絕")
         if action == "儲存授權":
             deny.press("Space")
+            expect(deny).to_be_checked()
         else:
             expect(deny).to_be_checked()
         dialog.get_by_label("變更原因").fill(action)
@@ -223,6 +238,7 @@ def governance(page, cfg, projects):
         flag = dialog.get_by_label(label, exact=True)
         expect(flag).not_to_be_checked()
         flag.press("Space")
+        expect(flag).to_be_checked()
     dialog.get_by_label("變更原因").fill("核准建立者操作")
     with page.expect_response(lambda r: r.request.method == "PATCH" and access + "/" in r.url) as pending:
         button(dialog, "儲存授權").press("Enter")
@@ -279,12 +295,21 @@ def revoked(page, cfg, projects):
     expect(dialog).to_have_count(0)
     expect(page.locator(".subprojects")).to_have_count(0)
     assert_hidden(page.content(), hidden)
+    page.wait_for_load_state("networkidle")
+    # Read each actual response before navigation can evict the browser's
+    # response body. Forward the unchanged Gateway status, headers and body.
     responses = []
-    page.on("response", lambda res: responses.append(res) if "/v1/admin/" in res.url else None)
+
+    def inspect(route):
+        response = route.fetch()
+        responses.append((response.status, response.text()))
+        route.fulfill(response=response)
+
+    page.route("**/v1/admin/**", inspect)
     page.reload(wait_until="networkidle")
-    assert any(res.status == 403 for res in responses)
-    for res in responses:
-        assert_hidden(res.text(), hidden)
+    assert any(status == 403 for status, _ in responses)
+    for _, body in responses:
+        assert_hidden(body, hidden)
     expect(page.locator(".subprojects")).to_have_count(0)
     assert_hidden(page.content(), hidden)
 
