@@ -17,7 +17,7 @@ func (e *SDKError) classify(fallback string) {
 	switch e.Code {
 	case "unauthenticated", "credential_suspended", "key_invalid", "key_expired":
 		e.Category = "AuthenticationError"
-	case "permission_denied", "access_client_mismatch", "not_found", "project_inaccessible", "project_suspended":
+	case "forbidden", "permission_denied", "access_client_mismatch", "not_found", "project_inaccessible", "project_suspended":
 		e.Category = "AuthorizationError"
 	case "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "evidence_expired", "idempotency_conflict":
 		e.Category = "VersionConflictError"
@@ -29,7 +29,7 @@ func (e *SDKError) classify(fallback string) {
 		e.Category = "ApprovalRequiredError"
 	case "agent_offline", "online_unknown":
 		e.Category = "AgentOfflineError"
-	case "unassigned", "dependency_unavailable", "runtime_unavailable", "binding_disabled", "resource_revoked":
+	case "agent_not_configured", "unassigned", "dependency_unavailable", "runtime_unavailable", "binding_disabled", "resource_revoked":
 		e.Category = "AgentUnavailableError"
 	}
 }
@@ -47,6 +47,7 @@ func controlError(ctx context.Context, err error, category string) *SDKError {
 	}
 	_ = json.Unmarshal([]byte(api.RawBody), &envelope)
 	e := envelope.Error.SDKError
+	e.HTTPStatus = api.StatusCode
 	if e.Code == "" {
 		e.Code = map[int]string{401: "unauthenticated", 403: "permission_denied", 404: "not_found", 409: "revision_conflict", 429: "rate_limited", 502: "transport_error", 503: "transport_error", 504: "transport_error"}[api.StatusCode]
 		if e.Code == "" {

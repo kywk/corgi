@@ -40,6 +40,8 @@ func (p *Project) mergeInto(other *Project) {
 	if p.expiry != nil {
 		p.expiry.Stop()
 	}
+	other.leases += p.leases
+	other.persistent = other.persistent || p.persistent
 	p.canonical = other
 	p.c.signal()
 	for ref, v := range p.c.refs {
@@ -100,7 +102,7 @@ func (p *Project) reject(e *APIError, alias string) bool {
 
 func bindingRejected(e *APIError) bool {
 	switch e.Code {
-	case "resource_revoked", "binding_disabled", "permission_denied", "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "unassigned":
+	case "agent_not_configured", "resource_revoked", "binding_disabled", "permission_denied", "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "unassigned":
 		return true
 	case "target_disabled", "action_denied":
 		return e.StatusCode == 403

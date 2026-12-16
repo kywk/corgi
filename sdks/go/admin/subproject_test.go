@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"testing"
 
@@ -83,5 +84,65 @@ func TestSubprojectPolicies(t *testing.T) {
 		if _, err = c.UpdateSubprojectPolicy(ctx, "demo", "parent", bad); err == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestSubprojectBindings(t *testing.T) {
+	data, err := os.ReadFile("../../../integration/testdata/subproject/sp2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Wire map[string]struct {
+			Method, Path   string
+			Body, Response json.RawMessage
+			HTTP           int
+		}
+	}
+	if err = json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"preview", "apply", "revision_conflict", "invalid_state", "project_inaccessible", "forbidden"} {
+		t.Run(name, func(t *testing.T) {
+			v := cases.Wire[name]
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var got, want any
+				if r.Method != v.Method || r.URL.RequestURI() != v.Path || json.NewDecoder(r.Body).Decode(&got) != nil || json.Unmarshal(v.Body, &want) != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("unexpected %v %v", r.URL, got)
+				}
+				w.WriteHeader(v.HTTP)
+				w.Write(v.Response)
+			}))
+			defer srv.Close()
+			c, err := NewClient(Config{BaseURL: srv.URL, AllowInsecureHTTP: true, TokenProvider: corgi.StaticTokenProvider("admin-test")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var req SubprojectBindingsRequest
+			if err = json.Unmarshal(v.Body, &req); err != nil {
+				t.Fatal(err)
+			}
+			call := c.ApplySubprojectBindings
+			if name == "preview" {
+				call = c.PreviewSubprojectBindings
+			}
+			out, err := call(context.Background(), "demo", req)
+			if v.HTTP != 200 {
+				if api, ok := corgi.IsAPIError(err); !ok || api.Code != name || api.StatusCode != v.HTTP {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil || out.ProjectID != req.ProjectID || len(out.Bindings) != 2 || out.PreviewHash == "" || len(out.Publications) != 1 || out.Publications[0].Alias != "compose" {
+				t.Fatal(out, err)
+			}
+			writer := out.Bindings[1]
+			if name == "preview" && (writer.Proposed == nil || *writer.Proposed != req.Bindings[0] || writer.Enabled) {
+				t.Fatal(writer)
+			}
+			if name == "apply" && (!writer.Enabled || writer.BindingRevision != 1 || out.Revision != 2 || out.AuditID == "") {
+				t.Fatal(out)
+			}
+		})
 	}
 }

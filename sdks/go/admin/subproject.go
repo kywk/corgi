@@ -75,3 +75,69 @@ func (c *Client) UpdateAccessClientSubprojectPolicy(ctx context.Context, workspa
 	}
 	return workspaceCall[SubprojectPolicyResult](ctx, c, "PATCH", req, nil, workspace, "access-clients", id, "subproject-policy")
 }
+
+type SubprojectBinding struct {
+	Name                string `json:"name"`
+	PublicationID       string `json:"publicationId"`
+	PublicationRevision int64  `json:"publicationRevision"`
+	Enabled             bool   `json:"enabled"`
+}
+
+type SubprojectBindingsRequest struct {
+	ProjectID   string              `json:"projectId"`
+	Revision    int64               `json:"revision"`
+	Bindings    []SubprojectBinding `json:"bindings"`
+	PreviewHash string              `json:"previewHash,omitempty"`
+}
+
+type SubprojectBindingStatus struct {
+	SubprojectBinding
+	RequirementID       string             `json:"requirementId"`
+	RequirementRevision int64              `json:"requirementRevision"`
+	BindingID           string             `json:"bindingId"`
+	BindingRevision     int64              `json:"bindingRevision"`
+	Skills              []string           `json:"skills"`
+	Missing             []string           `json:"missing"`
+	Proposed            *SubprojectBinding `json:"proposed,omitempty"`
+}
+
+type SubprojectPublication struct {
+	PublicationID       string `json:"publicationId"`
+	PublicationRevision int64  `json:"publicationRevision"`
+	Alias               string `json:"alias"`
+	AgentID             string `json:"agentId"`
+}
+
+type SubprojectBindingsResult struct {
+	Publications []SubprojectPublication   `json:"publications"`
+	ProjectID    string                    `json:"projectId"`
+	Revision     int64                     `json:"revision"`
+	Bindings     []SubprojectBindingStatus `json:"bindings"`
+	PreviewHash  string                    `json:"previewHash"`
+	AuditID      string                    `json:"auditId,omitempty"`
+}
+
+func (c *Client) PreviewSubprojectBindings(ctx context.Context, workspace string, req SubprojectBindingsRequest) (*SubprojectBindingsResult, error) {
+	if req.Bindings == nil {
+		req.Bindings = []SubprojectBinding{}
+	}
+	return c.subprojectBindings(ctx, workspace, "preview", req)
+}
+
+func (c *Client) ApplySubprojectBindings(ctx context.Context, workspace string, req SubprojectBindingsRequest) (*SubprojectBindingsResult, error) {
+	return c.subprojectBindings(ctx, workspace, "apply", req)
+}
+
+func (c *Client) subprojectBindings(ctx context.Context, workspace, action string, req SubprojectBindingsRequest) (*SubprojectBindingsResult, error) {
+	if req.Revision < 1 || req.ProjectID == "" || len(req.Bindings) > 100 ||
+		action == "preview" && req.PreviewHash != "" ||
+		action == "apply" && (req.PreviewHash == "" || len(req.Bindings) == 0) {
+		return nil, errors.New("corgi/admin: invalid subproject bindings request")
+	}
+	for _, b := range req.Bindings {
+		if b.Name == "" || b.PublicationID == "" || b.PublicationRevision < 1 {
+			return nil, errors.New("corgi/admin: invalid subproject binding")
+		}
+	}
+	return workspaceCall[SubprojectBindingsResult](ctx, c, "POST", req, nil, workspace, "subproject-bindings", action)
+}

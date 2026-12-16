@@ -15,6 +15,7 @@ var messageIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 
 type nativeMessage struct {
 	view            *projection
+	subproject      bool
 	Name            string          `json:"name"`
 	BindingID       string          `json:"bindingId"`
 	BindingRevision int64           `json:"bindingRevision"`
@@ -37,6 +38,12 @@ func (m *nativeMessage) guard(p *Project) error {
 	defer p.c.mu.Unlock()
 	p = p.root()
 	p.expire()
+	if st := p.targets[m.Name]; m.subproject && st.Reason == "agent_not_configured" {
+		if st.Error != nil && st.Error.Code == st.Reason {
+			return st.Error.clone()
+		}
+		return &SDKError{Category: "AgentUnavailableError", Code: "agent_not_configured", Message: "agent not configured", AgentName: m.Name, ActionRequired: "admin"}
+	}
 	if err := p.check(""); err != nil {
 		return err
 	}
@@ -114,7 +121,7 @@ func (a *AgentClient) nativeRequest(req SendMessageRequest, opts []CallOption) (
 		view = pin.view
 		st.BindingID, st.BindingRevision, st.ManifestHash = pin.bindingID, pin.revision, view.declaration.manifest.ManifestHash
 	}
-	m := &nativeMessage{view: view,
+	m := &nativeMessage{view: view, subproject: p.result != nil && p.result.ParentProjectID != nil,
 		Name: a.alias, BindingID: st.BindingID, BindingRevision: st.BindingRevision,
 		ManifestHash: st.ManifestHash, MessageID: msg.MessageID,
 		ContextID: msg.ContextID, TaskID: msg.TaskID, Input: raw,
@@ -203,7 +210,7 @@ func (a *AgentClient) nativeSend(ctx context.Context, req SendMessageRequest, op
 		return nil, err
 	}
 	headers := http.Header{"Content-Type": {MediaTypeJSON}, "Accept": {MediaTypeJSON}}
-	data, _, err := a.client.doBuffered(ctx, http.MethodPost, a.project.base()+"/messages:send", body, headers, true, co)
+	data, _, err := a.client.doBuffered(ctx, http.MethodPost, a.project.base()+"/messages:send", body, headers, !co.native.subproject, co)
 	if err != nil {
 		return nil, nativeError(ctx, err)
 	}

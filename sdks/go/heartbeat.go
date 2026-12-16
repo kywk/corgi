@@ -181,7 +181,21 @@ func (p *Project) bind(ctx context.Context, d declaration, item ProjectResult) e
 	if p.id != "" && p.id != item.ID || p.accessClient != "" && p.accessClient != item.AccessClient {
 		return denied("access_client_mismatch")
 	}
+	if d.external != "" {
+		if parent := c.refs[d.parent]; parent != nil && parent.id != "" && (parent.id != *item.ParentProjectID || parent.accessClient != item.AccessClient) {
+			return denied("access_client_mismatch")
+		}
+	}
 	if other := c.refs[item.ID]; other != nil && other != p {
+		if d.external != "" && other.declaration.external != "" && d.external != other.declaration.external {
+			return invalidHandshake()
+		}
+		if other.accessClient != "" && other.accessClient != item.AccessClient {
+			return denied("access_client_mismatch")
+		}
+		if other.result != nil && item.ParentProjectID != nil && (other.result.ParentProjectID == nil || *other.result.ParentProjectID != *item.ParentProjectID) {
+			return invalidHandshake()
+		}
 		if d.source != other.declaration.source || d.manifest.ManifestHash != other.declaration.manifest.ManifestHash || d.mode != other.declaration.mode || d.period != other.declaration.period {
 			return versionConflict()
 		}
