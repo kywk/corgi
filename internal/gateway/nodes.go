@@ -553,7 +553,7 @@ func applyNodeHeartbeat(op *operation) (reply, error) {
 		if _, err := op.exec(`UPDATE gateway_attempts a SET expires_at=$4
 			FROM gateway_tasks t WHERE a.id=$1 AND a.node_id=$2 AND a.lease_version=$3
 			AND a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status='running'
-			AND EXISTS (SELECT FROM gateway_execution_bindings eb WHERE eb.task_id=t.id AND eb.agent_id=t.agent_id)`,
+			AND EXISTS (SELECT FROM gateway_task_bindings(t.id) eb WHERE eb.agent_id=t.agent_id)`,
 			lease.AttemptID, op.actor.nodeID, lease.LeaseVersion, op.now.Add(op.gateway.leaseTTL)); err != nil {
 			return reply{}, err
 		}

@@ -135,6 +135,17 @@ CREATE VIEW gateway_execution_bindings AS
     ) deps ON deps.allowed
     WHERE b.status IN ('enabled','disabled','retired');
 
+-- Keep the authorization joins out of the scheduler's join search. The
+-- task predicate stays inside the function so both pin sources use their
+-- task indexes. No permission result is cached across statements.
+CREATE FUNCTION gateway_task_bindings(requested_task text)
+RETURNS SETOF gateway_execution_bindings
+LANGUAGE sql STABLE STRICT ROWS 4
+SET join_collapse_limit = 3
+AS $$
+    SELECT * FROM gateway_execution_bindings WHERE task_id=requested_task
+$$;
+
 -- Keep cancellation evidence separate from the public status/artifact stream.
 CREATE TABLE gateway_task_binding_revocations (
     workspace_id text NOT NULL,

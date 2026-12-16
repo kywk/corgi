@@ -4,16 +4,16 @@ import "database/sql"
 
 // Only already issued work can continue while disabled. A replacement
 // candidate can be prepared, but has to pass the queue gate again.
-const dispatchableBinding = `EXISTS (SELECT FROM gateway_execution_bindings eb
- WHERE eb.task_id=t.id AND eb.agent_id=t.agent_id AND eb.dispatchable)`
+const dispatchableBinding = `EXISTS (SELECT FROM gateway_task_bindings(t.id) eb
+ WHERE eb.agent_id=t.agent_id AND eb.dispatchable)`
 
 // A group can advance to another approved member if its original grant was withdrawn.
-const managedDispatchableBinding = `EXISTS (SELECT FROM gateway_execution_bindings eb
- WHERE eb.task_id=t.id AND (eb.agent_id=t.agent_id OR d.target_type='group') AND eb.dispatchable)`
+const managedDispatchableBinding = `EXISTS (SELECT FROM gateway_task_bindings(t.id) eb
+ WHERE (eb.agent_id=t.agent_id OR d.target_type='group') AND eb.dispatchable)`
 
 func (op *operation) checkExecutionBinding(taskID, agentID string, running bool) error {
 	var allowed bool
-	err := op.row(`SELECT EXISTS (SELECT FROM gateway_execution_bindings eb
+	err := op.row(`SELECT EXISTS (SELECT FROM gateway_task_bindings($1) eb
  JOIN gateway_tasks t ON (t.workspace_id,t.project_id,t.id)=(eb.workspace_id,eb.project_id,eb.task_id)
  WHERE t.id=$1 AND eb.agent_id=$2 AND (eb.dispatchable OR $3)
  AND t.cancel_requested_at IS NULL AND t.status NOT IN ('cancelling','cancelled')
@@ -33,7 +33,7 @@ func (op *operation) applyInvocationBinding(taskID string, c *WorkbenchAttemptCo
 	var client string
 	var pin reviewPin
 	err := op.row(`SELECT workspace_id,project_id,access_client_id,binding_id,binding_revision
- FROM gateway_execution_bindings WHERE task_id=$1 AND agent_id=$2`, taskID, c.Snapshot.AgentID).
+ FROM gateway_task_bindings($1) WHERE agent_id=$2`, taskID, c.Snapshot.AgentID).
 		Scan(&scope.WorkspaceID, &scope.ProjectID, &client, &pin.ID, &pin.Revision)
 	if err == sql.ErrNoRows {
 		return errPolicy
