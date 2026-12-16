@@ -61,11 +61,11 @@ func spAdminList(op *operation) (reply, error) {
 	w, p := op.request.PathValue("workspace_id"), op.request.PathValue("project_id")
 	var page spAdminPage
 	var child bool
-	var status string
+
 	// Quota includes every unarchived child even if its details are hidden.
-	err := op.row(`SELECT is_subproject,status,subproject_policy_revision,subproject_limit,
+	err := op.row(`SELECT is_subproject,subproject_policy_revision,subproject_limit,
  (SELECT count(*) FROM gateway_subprojects WHERE parent_workspace_id=$1 AND parent_project_id=$2 AND archived_at IS NULL)
- FROM gateway_projects WHERE workspace_id=$1 AND id=$2`, w, p).Scan(&child, &status, &page.Revision, &page.Limit, &page.Active)
+ FROM gateway_projects WHERE workspace_id=$1 AND id=$2`, w, p).Scan(&child, &page.Revision, &page.Limit, &page.Active)
 	if err != nil {
 		return reply{}, missing(err)
 	}
@@ -103,25 +103,18 @@ func spAdminList(op *operation) (reply, error) {
 	}
 	args := []any{w, p}
 	visible := op.scopeFilter(workbenchSettingsRead, &args, "s.workspace_id", "s.project_id")
-	rows, err = op.rows(`WITH requirements AS (
- SELECT v.access_client_id,count(DISTINCT v.requirement_id) AS total
- FROM gateway_requirement_revisions v JOIN gateway_registration_candidates c
- ON (c.workspace_id,c.project_id,c.access_client_id,c.id,c.behavior_hash)=
- (v.workspace_id,v.project_id,v.access_client_id,v.candidate_id,v.requirement_hash)
- WHERE v.workspace_id=$1 AND v.project_id=$2 AND c.kind='agent' AND c.status IN ('approved','enabled','disabled')
- GROUP BY v.access_client_id)
- SELECT s.project_id,s.external_id,p.name,s.revision,s.workspace_id,s.creator_access_client_id,
- s.created_at,s.last_used_at,s.archived_at IS NOT NULL,coalesce(r.total,0)
+	rows, err = op.rows(`SELECT s.project_id,s.external_id,p.name,s.revision,s.workspace_id,s.creator_access_client_id,
+ s.created_at,s.last_used_at
  FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
- LEFT JOIN requirements r ON r.access_client_id=s.creator_access_client_id
- WHERE s.parent_workspace_id=$1 AND s.parent_project_id=$2 AND `+visible+` ORDER BY s.project_id`, args...)
+ JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
+ WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2 AND `+visible+` ORDER BY s.project_id FOR SHARE OF s,p,e`, args...)
 	if err != nil {
 		return reply{}, err
 	}
 	page.Children, err = collect(rows, func(row scanner) (spAdminSummary, error) {
 		var s spAdminSummary
-		var archived bool
-		err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision, &s.Workspace, &s.Client, &s.Created, &s.LastUsed, &archived, &s.Total)
+
+		err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision, &s.Workspace, &s.Client, &s.Created, &s.LastUsed)
 		if err != nil {
 			return s, err
 		}
@@ -129,18 +122,22 @@ func spAdminList(op *operation) (reply, error) {
 		s.Permissions.Access = true
 		asUTC(&s.Created)
 		asUTC(s.LastUsed)
-		// SP1 stores new projections as suspended to block execution. They
-		// remain pending until provisioning is introduced.
-		switch {
-		case archived:
-			s.Status = "ARCHIVED"
-		case status == projectSuspended:
-			s.Status = "SUSPENDED"
-		default:
-			s.Status = "PENDING_CONFIGURATION"
-			page.Pending++
-		}
 		return s, nil
 	})
-	return respond(http.StatusOK, page), err
+	if err != nil {
+		return reply{}, err
+	}
+	for i := range page.Children {
+		child := &page.Children[i]
+		snapshot, err := op.subprojectAvailability(w, child.ID, child.Client, []string{"*"})
+		if err != nil {
+			return reply{}, err
+		}
+		child.Status = snapshot.Status
+		child.Configured, child.Available, child.Total = int64(snapshot.Configured), int64(snapshot.Available), int64(snapshot.Total)
+		if child.Status == "PENDING_CONFIGURATION" {
+			page.Pending++
+		}
+	}
+	return respond(http.StatusOK, page), nil
 }

@@ -41,6 +41,9 @@ func (op *operation) checkProjectManagement(p Project) error {
 	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
 		return nil
 	}
+	if p.subproject && p.Status != projectArchived && op.subprojectResourceWrite(p.WorkspaceID) {
+		return nil
+	}
 	return p.checkWritable()
 }
 

@@ -285,12 +285,87 @@ CREATE TRIGGER gateway_oauth_source BEFORE INSERT ON gateway_oauth_clients
 CREATE TRIGGER gateway_access_source BEFORE INSERT ON gateway_subproject_access
     FOR EACH ROW EXECUTE FUNCTION gateway_require_source_client();
 
--- SP1 has no task source snapshot or binding yet. Fail closed even for
--- internal jobs and OAuth-shaped rows. Push subscriptions already require a task.
+-- SP2 replaces only the gateway_tasks blocker. Workflow and linear runs stay closed.
+-- A local consumer is shared by the client's keys. Distinct source grants
+-- must never share contexts, retry namespaces, events or artifact ownership.
+ALTER TABLE gateway_principals DROP CONSTRAINT gateway_principals_check,
+    ADD CHECK (kind <> 'service' OR (issuer='service' AND subject=consumer_id)
+        OR (issuer='subproject' AND subject<>consumer_id));
+
 ALTER TABLE gateway_tasks
-    ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (false) STORED,
+    ADD COLUMN source_key_id text,
+    ADD COLUMN source_lineage_id text,
+    ADD COLUMN source_consumer_id text,
+    ADD COLUMN parent_project_id text,
+    ADD COLUMN subproject_epoch bigint,
+    ADD COLUMN subproject_access_revision bigint,
+    ADD COLUMN subproject_prices jsonb,
+    ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (subproject_epoch IS NOT NULL) STORED,
+    ADD CHECK (num_nonnulls(source_key_id,source_lineage_id,source_consumer_id,parent_project_id,
+        subproject_epoch,subproject_access_revision,subproject_prices) IN (0,7)),
+    ADD CHECK (NOT subproject_execution OR (consumer_id IS NOT NULL AND key_id IS NULL
+        AND principal_id=user_id AND subproject_access_revision>0 AND jsonb_typeof(subproject_prices)='object')),
     ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)
-        REFERENCES gateway_projects(workspace_id,id,is_subproject);
+        REFERENCES gateway_projects(workspace_id,id,is_subproject),
+    ADD FOREIGN KEY (workspace_id,parent_project_id,project_id)
+        REFERENCES gateway_subprojects(parent_workspace_id,parent_project_id,project_id),
+    ADD FOREIGN KEY (project_id,subproject_epoch,workspace_id)
+        REFERENCES gateway_subproject_epochs(project_id,epoch,workspace_id),
+    ADD FOREIGN KEY (workspace_id,source_lineage_id,source_key_id)
+        REFERENCES gateway_keys(workspace_id,lineage_id,id),
+    ADD FOREIGN KEY (workspace_id,parent_project_id,source_consumer_id,source_lineage_id)
+        REFERENCES gateway_consumers(workspace_id,project_id,id,lineage_id);
+CREATE TRIGGER gateway_freeze_task_source BEFORE UPDATE OF source_key_id,source_lineage_id,
+    source_consumer_id,parent_project_id,subproject_epoch,subproject_access_revision,subproject_prices
+    ON gateway_tasks FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- The binding pin follows the task in the same transaction. Never commit
+-- an OAuth-shaped or internal child job without the complete source chain.
+CREATE FUNCTION gateway_check_task_source() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM gateway_subprojects s
+    JOIN gateway_subproject_mappings m USING(workspace_id,project_id,epoch)
+    JOIN gateway_subproject_access a USING(source_workspace_id,access_client_id,project_id)
+    JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.access_client_id,c.id)=
+        (m.source_workspace_id,s.parent_project_id,m.access_client_id,NEW.source_consumer_id)
+    JOIN gateway_principals p ON (p.workspace_id,p.project_id,p.consumer_id,p.id)=
+        (s.workspace_id,s.project_id,m.consumer_id,NEW.principal_id)
+    JOIN gateway_task_binding_pins b ON b.task_id=NEW.id AND b.access_client_id=m.local_access_client_id
+    JOIN gateway_subproject_bindings x ON
+        (x.workspace_id,x.project_id,x.epoch,x.access_client_id,x.local_access_client_id,x.binding_id,x.binding_revision)=
+        (m.workspace_id,m.project_id,m.epoch,m.access_client_id,b.access_client_id,b.binding_id,b.binding_revision)
+    WHERE (s.workspace_id,s.project_id,s.epoch,m.consumer_id)=
+        (NEW.workspace_id,NEW.project_id,NEW.subproject_epoch,NEW.consumer_id)
+        AND s.archived_at IS NULL AND m.source_workspace_id=s.parent_workspace_id
+        AND a.derived AND NOT a.denied AND a.revision=NEW.subproject_access_revision
+        AND p.kind='service' AND p.issuer='subproject' AND p.subject=c.id
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid task source' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER gateway_task_source AFTER INSERT ON gateway_tasks
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.subproject_execution)
+    EXECUTE FUNCTION gateway_check_task_source();
+
+CREATE OR REPLACE FUNCTION gateway_capture_model_cost_key() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT coalesce(t.source_key_id,t.key_id),coalesce(t.source_lineage_id,t.key_lineage_id)
+    INTO NEW.key_id,NEW.key_lineage_id
+    FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.id=NEW.attempt_id;
+    RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE FUNCTION gateway_capture_task_cost_key() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT coalesce(source_key_id,key_id),coalesce(source_lineage_id,key_lineage_id)
+    INTO NEW.key_id,NEW.key_lineage_id FROM gateway_tasks WHERE id=NEW.task_id;
+    RETURN NEW;
+END;
+$$;
+
 ALTER TABLE gateway_workflow_runs
     ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (false) STORED,
     ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)

@@ -50,7 +50,7 @@ func (op *operation) checkCredentialClient(action, w, id string, grants []keyGra
 	rows, err := op.rows(`SELECT cp.project_id,cp.enabled,cp.actions,cp.targets
  FROM gateway_access_clients ac JOIN gateway_access_client_projects cp
  ON (ac.workspace_id,ac.id)=(cp.workspace_id,cp.access_client_id)
- WHERE ac.workspace_id=$1 AND ac.id=$2 AND ac.enabled ORDER BY cp.project_id FOR SHARE`, w, id)
+ WHERE ac.workspace_id=$1 AND ac.id=$2 AND ac.enabled AND NOT ac.subproject_local ORDER BY cp.project_id FOR SHARE`, w, id)
 	if err != nil {
 		return err
 	}

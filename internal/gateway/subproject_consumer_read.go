@@ -1,12 +1,5 @@
 package gateway
 
-import (
-	"crypto/rand"
-	"time"
-
-	"github.com/lib/pq"
-)
-
 type consumerSubprojectSummary struct {
 	ID          string `json:"id"`
 	Parent      string `json:"parentProjectId"`
@@ -23,7 +16,7 @@ type consumerSubprojectSummary struct {
 		Rename  bool `json:"rename"`
 		Archive bool `json:"archive"`
 	} `json:"permissions"`
-	names []string
+	agents []crObject
 }
 
 type consumerSubprojectFilter struct {
@@ -31,68 +24,61 @@ type consumerSubprojectFilter struct {
 	limit                       int
 }
 
-// SP1 stores unconfigured projections as suspended to block all execution.
-// A suspended parent takes precedence over the pending configuration state.
-// The gate has locked the parent grant. Filter access before pagination and
-// intersect independently approved requirements at their exact content hash.
-// A restricted caller must also see the pinned parent publication. Never
-// expose its binding or treat it as a child assignment.
-const consumerSubprojectQuery = `WITH visible AS (
- SELECT s.project_id,s.external_id,p.name,s.revision,s.creator_access_client_id,
- CASE WHEN s.archived_at IS NOT NULL OR p.status='archived' THEN 'ARCHIVED'
-      WHEN parent.status='suspended' THEN 'SUSPENDED'
-      ELSE 'PENDING_CONFIGURATION' END AS state
+// Lock only visible current projections. A status filter depends on live
+// resource evidence, so scan in bounded pages until enough matches exist.
+const consumerSubprojectQuery = `SELECT s.project_id,s.external_id,p.name,s.revision
  FROM gateway_subprojects s
  JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
- JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
- JOIN gateway_projects parent ON (parent.workspace_id,parent.id)=(s.parent_workspace_id,s.parent_project_id)
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id) AND p.is_subproject
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.access_client_id,a.project_id)=($1,$3,s.project_id)
- WHERE s.parent_workspace_id=$1 AND s.parent_project_id=$2 AND NOT a.denied AND (a.derived OR a.independent)
+ WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
+ AND NOT a.denied AND (a.derived OR a.independent)
  AND ($4='' OR s.project_id=$4) AND ($5='' OR s.external_id=$5) AND s.project_id>$6
- FOR SHARE OF s,a,p,e
-), page AS (
- SELECT * FROM visible WHERE ($7='' OR state=$7) ORDER BY project_id LIMIT $8
-), approved AS (
- SELECT r.access_client_id,r.name,v.requirement_hash,v.requirement_id,v.revision
- FROM gateway_agent_requirements r
- JOIN gateway_requirement_revisions v ON (v.workspace_id,v.project_id,v.access_client_id,v.requirement_id)=
- (r.workspace_id,r.project_id,r.access_client_id,r.id)
- JOIN gateway_registration_candidates c ON (c.workspace_id,c.project_id,c.access_client_id,c.id,c.behavior_hash)=
- (v.workspace_id,v.project_id,v.access_client_id,v.candidate_id,v.requirement_hash)
- WHERE r.workspace_id=$1 AND r.project_id=$2
- AND (r.access_client_id=$3 OR r.access_client_id IN (SELECT creator_access_client_id FROM page))
- AND c.kind='agent' AND c.status IN ('approved','enabled','disabled')
-), requirements AS (
- SELECT owner.access_client_id,array_agg(DISTINCT owner.name::text ORDER BY owner.name::text) AS names
- FROM approved owner JOIN approved reader ON reader.access_client_id=$3
- AND reader.name=owner.name AND reader.requirement_hash=owner.requirement_hash
- WHERE '*'=ANY($9::text[]) OR EXISTS (
- SELECT FROM gateway_binding_revisions b
- JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id)=(b.workspace_id,b.project_id,b.publication_id)
- WHERE b.workspace_id=$1 AND b.project_id=$2 AND b.access_client_id=$3
- AND b.requirement_id=reader.requirement_id AND b.requirement_revision=reader.revision
- AND b.status IN ('approved','enabled','disabled') AND pub.alias=ANY($9::text[]))
- GROUP BY owner.access_client_id
-)
-SELECT p.project_id,p.external_id,p.name,p.state,p.revision,r.names
-FROM page p LEFT JOIN requirements r ON r.access_client_id=p.creator_access_client_id ORDER BY p.project_id`
+ ORDER BY s.project_id LIMIT $7 FOR SHARE OF s,a,p,e`
 
 func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]consumerSubprojectSummary, error) {
-	if op.actor.keyID == "" || !op.actor.hasConsumerAction("discover") {
+	a := op.actor
+	if a.keyID == "" || a.parentProjectID != "" || !a.hasConsumerAction("discover") {
 		return nil, errForbidden
 	}
-	rows, err := op.rows(consumerSubprojectQuery, op.regArgs(f.id, f.external, f.after, f.status, f.limit, pq.Array(op.actor.consumerTargets))...)
-	if err != nil {
-		return nil, err
+	items := make([]consumerSubprojectSummary, 0, f.limit)
+	for {
+		rows, err := op.rows(consumerSubprojectQuery, op.regArgs(f.id, f.external, f.after, f.limit)...)
+		if err != nil {
+			return nil, err
+		}
+		page, err := collect(rows, func(row scanner) (consumerSubprojectSummary, error) {
+			var s consumerSubprojectSummary
+			err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision)
+			s.Parent = a.ProjectID
+			s.Permissions.Access = true
+			return s, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range page {
+			snapshot, err := op.subprojectAvailability(a.WorkspaceID, s.ID, a.accessClientID, a.consumerTargets)
+			if err != nil {
+				return nil, err
+			}
+			if f.status != "" && f.status != snapshot.Status {
+				continue
+			}
+			s.Status, s.Total, s.Configured, s.Available = snapshot.Status, snapshot.Total, snapshot.Configured, snapshot.Available
+			if f.id != "" {
+				s.agents = snapshot.Agents
+			}
+			items = append(items, s)
+			if len(items) == f.limit {
+				return items, nil
+			}
+		}
+		if len(page) < f.limit {
+			return items, nil
+		}
+		f.after = page[len(page)-1].ID
 	}
-	return collect(rows, func(row scanner) (consumerSubprojectSummary, error) {
-		var s consumerSubprojectSummary
-		err := row.Scan(&s.ID, &s.External, &s.Name, &s.Status, &s.Revision, pq.Array(&s.names))
-		s.Parent = op.actor.ProjectID
-		s.Permissions.Access = true
-		s.Total = len(s.names)
-		return s, err
-	})
 }
 
 func (op *operation) consumerSubprojectByID(id string) (consumerSubprojectSummary, error) {
@@ -115,18 +101,10 @@ func consumerSubprojectDetail(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	agents := make([]crObject, 0, item.Total)
-	now := op.now.UTC()
-	until := now.Add(10 * time.Second)
-	for _, name := range item.names {
-		agents = append(agents, crObject{"name": name, "enabled": false, "online": "unknown", "available": false, "ready": false,
-			"reason": "agent_not_configured", "observedAt": now, "onlineValidUntil": until, "statusValidUntil": until,
-			"error": crObject{"code": "agent_not_configured", "message": "Agent not configured", "retryable": false, "actionRequired": "admin", "traceId": rand.Text()}})
-	}
 	return respond(200, struct {
 		consumerSubprojectSummary
 		Agents []crObject `json:"agents"`
-	}{item, agents}), nil
+	}{item, item.agents}), nil
 }
 
 func parseConsumerSubprojectPage(op *operation) (consumerSubprojectFilter, []any, error) {

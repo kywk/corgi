@@ -80,7 +80,7 @@ func updatePolicy(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := p.checkWritable(); err != nil {
+	if err := op.checkProjectManagement(p); err != nil {
 		return reply{}, err
 	}
 	var body struct {

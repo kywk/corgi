@@ -34,7 +34,7 @@ func listAccessClients(op *operation) (reply, error) {
 	 'actions',p.actions,'targets',p.targets,'createSubproject',false) ORDER BY p.project_id)
 	 FROM gateway_access_client_projects p
 	 WHERE (p.workspace_id,p.access_client_id)=(a.workspace_id,a.id)),'[]')
-	FROM gateway_access_clients a WHERE a.workspace_id=$1 ORDER BY a.id`, w)
+	FROM gateway_access_clients a WHERE a.workspace_id=$1 AND NOT a.subproject_local ORDER BY a.id`, w)
 	if err != nil {
 		return reply{}, err
 	}
@@ -96,11 +96,12 @@ func putAccessClient(op *operation) (reply, error) {
 	if err := op.validateGrants(&k, false); err != nil {
 		return reply{}, err
 	}
-	_, err = op.exec(`INSERT INTO gateway_access_clients AS a(workspace_id,id,name,enabled)
+	err = op.row(`INSERT INTO gateway_access_clients AS a(workspace_id,id,name,enabled)
 	VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id,id) DO UPDATE
-	SET name=excluded.name,enabled=excluded.enabled,revision=a.revision+1`, w, id, in.Name, *in.Enabled)
+	SET name=excluded.name,enabled=excluded.enabled,revision=a.revision+1
+ WHERE NOT a.subproject_local RETURNING id`, w, id, in.Name, *in.Enabled).Scan(&id)
 	if err != nil {
-		return reply{}, err
+		return reply{}, missing(err)
 	}
 	keep := make([]string, 0, len(k.Grants))
 	for _, g := range k.Grants {

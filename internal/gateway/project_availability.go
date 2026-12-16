@@ -80,7 +80,17 @@ func projectAvailability(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if write && (p.Status == projectArchived || p.subproject) {
+	if write && p.subproject {
+		var activated bool
+		if err := op.row(`SELECT activated FROM gateway_subprojects WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL FOR UPDATE`, p.WorkspaceID, p.ID).Scan(&activated); err != nil {
+			return reply{}, missing(err)
+		}
+		// Initial activation requires a binding preview and explicit approval.
+		if !activated || !op.subprojectResourceWrite(p.WorkspaceID) {
+			return reply{}, errState
+		}
+	}
+	if write && p.Status == projectArchived {
 		return reply{}, errState
 	}
 	state := availabilityState{ProjectID: p.ID, Status: p.Status, Revision: p.Revision, Enabled: p.Status == projectActive, Alias: op.request.PathValue("alias")}

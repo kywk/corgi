@@ -100,7 +100,6 @@ func TestSP12OrdinaryProjectGuards(t *testing.T) {
 		{"PUT", child + "/status", `{"status":"archived","reason":"test"}`},
 		{"PUT", projects + "/" + projectA + "/status", `{"status":"archived","reason":"test"}`},
 		{"PUT", child + "/setup", `{}`},
-		{"PUT", child + "/policy", `{"expected_version":1,"policy":{}}`},
 		{"PUT", child + "/consumers/service", `{"enabled":true,"actions":["invoke"],"targets":["*"]}`},
 	} {
 		got := keyCall(t, g, "alice", tc.method, tc.path, tc.body, 409)
@@ -108,6 +107,8 @@ func TestSP12OrdinaryProjectGuards(t *testing.T) {
 			t.Fatalf("%s: %v", tc.path, got)
 		}
 	}
+	// Local limits may be set before approval without activating the child.
+	keyCall(t, g, "alice", "PUT", child+"/policy", `{"expected_version":1,"policy":{}}`, 200)
 	page := keyCall(t, g, "alice", "GET", projects, "", 200)
 	items := page["projects"].([]any)
 	if len(items) != 2 || items[1].(map[string]any)["status"] != projectSuspended {

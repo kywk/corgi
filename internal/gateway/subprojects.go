@@ -247,6 +247,9 @@ func (op *operation) insertConsumerSubproject(in consumerSubprojectInput) (strin
 	if err != nil {
 		return "", err
 	}
+	if err = op.createSubprojectMapping(p.ID); err != nil {
+		return "", err
+	}
 	_, err = op.advanceAvailability(a.WorkspaceID)
 	return p.ID, err
 }

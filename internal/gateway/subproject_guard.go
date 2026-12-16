@@ -1,7 +1,8 @@
 package gateway
 
-// SP1 permits subproject access only through the parent. Suspended ordinary
-// projects can still be managed, so status alone cannot identify a child.
+import "strings"
+
+// Ordinary projects may also be suspended. Check the projection flag.
 func (op *operation) isSubproject(workspaceID, projectID string) (bool, error) {
 	var child bool
 	err := op.row(`SELECT EXISTS (SELECT FROM gateway_projects
@@ -21,4 +22,30 @@ func (op *operation) checkParentArchive(p Project) error {
 		return errState
 	}
 	return nil
+}
+
+// Match registered routes, never user-supplied URL prefixes. A local release
+// can be prepared while suspended. Only a separate approval binds it to a
+// requirement. Ordinary registration, setup and execution remain closed.
+func (op *operation) subprojectResourceWrite(w string) bool {
+	if !op.namedReleaseActor() {
+		return false
+	}
+	_, path, ok := strings.Cut(op.request.Pattern, " /v1/admin/workspaces/{workspace_id}/projects/{project_id}/")
+	if !ok {
+		return false
+	}
+	manage := spAdminCanWrite(op, w) || op.can(workbenchPlatformPolicyWrite, Scope{})
+	switch path {
+	case "policy":
+		return manage
+	case "agents/{agent_id}":
+		// Platform policy owners grant the local catalog entry. Workspace
+		// administrators may customize only entries granted to this project.
+		return manage
+	case "availability", "publications/{alias}/availability":
+		return spAdminCanWrite(op, w)
+	}
+	return op.gate == workbenchPublish && manage &&
+		(strings.HasPrefix(path, "agents/{agent_id}/drafts") || strings.HasPrefix(path, "publication/drafts"))
 }

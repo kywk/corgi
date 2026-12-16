@@ -371,7 +371,10 @@ func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error
 		scope.WorkspaceID, scope.ProjectID).Scan(&version); err != nil {
 		return p, 0, missing(err)
 	}
-	if p.Status != projectActive || w.Status != workspaceActive {
+	// A child must be able to prepare its first publication before the
+	// independent binding approval activates it. Execution checks stay closed.
+	preparing := p.Status == projectSuspended && p.subproject && op.gate == workbenchPublish && op.subprojectResourceWrite(scope.WorkspaceID)
+	if (p.Status != projectActive && !preparing) || w.Status != workspaceActive {
 		return p, version, errPolicy
 	}
 	return p, version, nil

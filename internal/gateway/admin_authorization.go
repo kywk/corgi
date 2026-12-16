@@ -173,7 +173,7 @@ func (op *operation) authorizeAdminPath() error {
 		if err != nil {
 			return err
 		}
-		if child {
+		if child && !op.subprojectResourceWrite(scope.WorkspaceID) {
 			return errState
 		}
 	}
