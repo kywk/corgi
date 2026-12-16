@@ -374,7 +374,9 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 Grant 為 `{grantId,sourceWorkspaceId,accessClient,projectId,derived,independent,denied,rename,archive,revision}`。伺服器產生唯一 UUID 字串 `grantId`，固定來源工作區、Access Client 與正式子案 ID。`derived` 唯讀，`independent` 授予獨立存取，`denied` 優先於兩種允許。`rename` 仍限建立者，`archive` 另行授予。關閉獨立授權不會關閉衍生存取。
 
-### 單一子案配給（SP2）
+### 單一子案配給
+
+單案配給與批次各列可選填 `accessClient`，省略時選建立者。指定同工作區其他來源時須有有效獨立授權，僅可配置雙方核准需求的交集。每個來源使用自己的需求版本、當地身分及配給。套用須沿用預覽的來源，授權修訂變動後須重新預覽。
 
 以下兩個 POST 都限具 `binding.manage` 的現屬工作區具名管理員。單案本文如下，批次格式見下一節。
 

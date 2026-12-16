@@ -16,6 +16,7 @@ type spBindingChange struct {
 }
 type spBindingRequest struct {
 	child    string
+	client   string
 	revision int64
 	changes  map[string]spBindingChange
 	hash     string
@@ -74,6 +75,13 @@ func spBindingItem(obj crObject, apply bool) (spBindingRequest, error) {
 			return in, invalidBody
 		}
 		delete(obj, "previewHash")
+	}
+	if _, present := obj["accessClient"]; present {
+		in.client = regString(obj, "accessClient")
+		if !clientReferencePattern.MatchString(in.client) {
+			return in, invalidBody
+		}
+		delete(obj, "accessClient")
 	}
 	if len(obj) != 3 {
 		return in, invalidBody
@@ -148,7 +156,12 @@ func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, 
 	if in.revision != revision {
 		return reply{}, errReviewConflict
 	}
-	if err := op.lockBindingAccess(w, in.child, client); err != nil {
+	if in.client != "" {
+		client = in.client
+	}
+	op.event.TargetActorID = client
+	grantRevision, err := op.lockBindingAccess(w, in.child, client)
+	if err != nil {
 		return reply{}, err
 	}
 	if in.batchID != "" && apply {
@@ -198,6 +211,7 @@ func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, 
 	}
 	view := bindingView(items, in.changes)
 	hash := bindingPreviewHash(w, in.child, revision, activated, view, hashes)
+	hash = crHash(reviewJSON([]any{hash, client, grantRevision}))
 	out := crObject{"projectId": in.child, "revision": revision, "previewHash": hash, "bindings": view, "publications": publications}
 	if in.batchID != "" {
 		hash = crHash(reviewJSON([]any{hash, op.actor.Actor.ID, in.batchID, in.activate}))

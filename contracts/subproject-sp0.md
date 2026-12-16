@@ -75,3 +75,7 @@ W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。
 - otherClient 尚未授權，independent 已獨立授權。detail 的 writer、reviewer 與第二服務的 reviewer、auditor 只交集 reviewer。denied 假設單案明拒。
 - rename、archive 假設管理員已開權，stale 重用舊修訂。送件拒絕案例假設用戶端仍持舊配給參照。錯誤碼命名的案例各自預設對應的拒絕條件。
 - `env -u GOROOT go test -count=1 -v ./contracts -run SubprojectAC01` 核對 HTTP discover 樣本與兩份正式契約，另驗目標向量。這些合成資料不證明 Gateway 已開放或交易已落實。
+
+### 子案配給來源
+
+單案配給與批次各列可選填 `accessClient`，省略時選建立者。指定同工作區其他來源時須有有效獨立授權，僅可配置雙方核准需求的交集。每個來源使用自己的需求版本、當地身分及配給。套用須沿用預覽的來源，授權修訂變動後須重新預覽。

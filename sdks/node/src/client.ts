@@ -1,5 +1,6 @@
-import { subprojects, type SubprojectRequest, type SubprojectDetail } from "./subprojects.js";
+import { subprojects, type SubprojectRequest, type SubprojectObservation, type SubprojectDetail } from "./subprojects.js";
 export type { CreateSubprojectOptions, CreateSubprojectRequest, ListSubprojectsQuery,
+  RenameSubprojectRequest, ArchiveSubprojectRequest, SubprojectStatusRow, SubprojectStatuses,
   SubprojectStatus, SubprojectSummary, SubprojectDetail, SubprojectPage } from "./subprojects.js";
 import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
 import { Messages, message, events, type MessageRequest, type MessageInput, type NativeTask, type SendMessageResponse } from "./messages.js";
@@ -46,7 +47,7 @@ export interface Diff {
   changed: string[];
   pending: string[];
 }
-export type ConnectOptions = Options;
+export type ConnectOptions = Options & { deferHandshake?: boolean };
 export type CorgiClient = Corgi;
 type Call = { signal?: AbortSignal };
 export type Wait = { timeout: number; signal?: AbortSignal };
@@ -86,7 +87,10 @@ export class Corgi {
     this.#options = { ...options };
     this.#control = new Control(this.#options, true);
     this.#endpoint = this.#control.endpoint;
-    for (const declaration of this.#control.declarations) this.#open(declaration);
+    for (const declaration of this.#control.declarations) {
+      if (options.deferHandshake) this.#track(declaration).persistent = true;
+      else this.#open(declaration);
+    }
   }
 
   agent(name: string) { return this.project().agent(name); }
@@ -207,13 +211,20 @@ export class Corgi {
           for (const [key, value] of this.#refs) if (value === child) this.#refs.delete(key);
           child.finish("CLOSED", "closed");
         },
-        subprojectRequest: ({ path, signal, body, key }) => executeHttpRequest({
+        observeChild: (parent, row) => {
+          const child = (row.id && this.#refs.get(row.id)) ||
+            (row.externalProjectId && this.#refs.get(parent.declaration.ref + "/" + row.externalProjectId));
+          if (!child || child === parent || child.cache.project && child.cache.project.parentProjectId !== parent.id)
+            return;
+          child.observeSummary(row.summary);
+        },
+        subprojectRequest: ({ path, signal, body, key, method }) => executeHttpRequest({
           url: this.#endpoint + path, fetch: this.#transport(),
-          method: body ? "POST" : "GET", body, subprojectCreate: !!body,
+          method: method ?? (key ? "POST" : "GET"), body, subprojectCreate: !!key,
           signal: signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal,
           headers: { Authorization: "Bearer " + this.#options.apiKey, Accept: "application/json",
-            ...(key && { "Content-Type": "application/json", "Idempotency-Key": key }) },
-          allowRetry: true, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
+            ...(body && { "Content-Type": "application/json" }), ...(key && { "Idempotency-Key": key }) },
+          allowRetry: !method, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
           allowInsecureHttp: !!this.#options.allowInsecureHttp,
         }),
         bind: (binding, hello) => this.#bind(binding, hello),
@@ -361,6 +372,7 @@ interface Host {
   acquire: (d: Declaration) => Binding;
   release: (b: Binding) => void;
   subprojectRequest: SubprojectRequest;
+  observeChild: (parent: Binding, row: SubprojectObservation) => void;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
   post: (b: Binding, stream: boolean, body: string, signal?: AbortSignal, checkNativeSend?: () => void) => Promise<Response>;
@@ -606,6 +618,22 @@ class Binding {
     }
   }
 
+  // Summary revisions are per child. Availability revisions belong to the workspace.
+  private summaryVersion?: string;
+
+  observeSummary(summary: SubprojectObservation["summary"]) {
+    if (!summary?.permissions.access) {
+      this.finish("UNAUTHORIZED", "project_inaccessible");
+      return;
+    }
+    const { rename, archive } = summary.permissions;
+    const version = [summary.revision, rename, archive].join("/");
+    if (summary.status === "ARCHIVED") this.finish("UNAVAILABLE", "archived");
+    else if (this.summaryVersion && version !== this.summaryVersion)
+      this.finish("UNAVAILABLE", "stale_snapshot");
+    this.summaryVersion = version;
+  }
+
   merge(other: Binding) {
     this.stop();
     other.users += this.users;
@@ -720,9 +748,10 @@ class Binding {
     subprojectRef: (externalProjectId: string): SubprojectClient => childReference(this.current, this.host, externalProjectId),
     ...subprojects(() => {
       const b = this.current;
+      if (!this.host.check()) throw b.cache.error ?? failure("closed");
       if (b.declaration.subproject || b.cache.project?.parentProjectId) throw failure("invalid_state");
       return b.id ?? b.declaration.ref;
-    }, request => this.host.subprojectRequest(request)),
+    }, request => this.host.subprojectRequest(request), row => this.host.observeChild(this.current, row)),
     reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
       this.current.reload(input, mode, signal),
     agent: (alias: string) => this.current.agent(alias),
@@ -831,6 +860,9 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
       if (!source || source.parentProjectId) throw failure("invalid_state");
       lease ??= host.acquire(declaration);
       const binding = lease.current;
+      if (agentName && !binding.cache.project &&
+          (binding.cache.state === "UNAUTHORIZED" || binding.cache.reason === "archived"))
+        throw binding.cache.error ?? new ProjectUnavailableError(binding.status());
       if (refresh || !binding.cache.project) await binding.refresh(signal);
       signal.throwIfAborted();
       const child = binding.current;
@@ -850,16 +882,9 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
     refresh: opts => use(opts, async () => {}, undefined, true),
     status: opts => use(opts, async (child, signal) => {
       // Availability lacks the six-state summary. Never install detail as heartbeat evidence.
-      let detail: SubprojectDetail;
-      try {
-        detail = await parent.handle.getSubproject(child.id!, { signal });
-      } catch (error) {
-        if (!signal.aborted && error instanceof CorgiApiError && [403, 404].includes(error.statusCode))
-          child.finish("UNAUTHORIZED", error.code, error);
-        throw error;
-      }
+      const detail = await parent.handle.getSubproject(child.id!, { signal });
       signal.throwIfAborted();
-      child.guard();
+      if (child.cache.state === "UNAUTHORIZED" || child.cache.state === "CLOSED") child.guard();
       if (detail.externalProjectId !== externalProjectId) {
         child.finish("UNAUTHORIZED", "identity_mismatch");
         throw failure("identity_mismatch", "AuthorizationError");

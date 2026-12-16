@@ -35,26 +35,28 @@ func (op *operation) lockBindingSource(w, child string, apply bool) (string, err
 	return parent, err
 }
 
-func (op *operation) lockBindingAccess(w, child, client string) error {
-	// Lock the creator mapping and the local execution grant used by publicationPlans.
+func (op *operation) lockBindingAccess(w, child, client string) (int64, error) {
+	// Lock the selected source mapping and the local execution grant used by publicationPlans.
 	// The administrator's authority is separate from consumer access flags.
-	var local string
-	err := op.row(`SELECT m.local_access_client_id FROM gateway_subprojects s
+	var revision int64
+	err := op.row(`SELECT a.revision FROM gateway_subprojects s
  JOIN gateway_subproject_mappings m ON (m.workspace_id,m.project_id,m.epoch)=(s.workspace_id,s.project_id,s.epoch)
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.project_id,a.access_client_id)=(m.source_workspace_id,m.project_id,m.access_client_id)
  JOIN gateway_access_clients c ON (c.workspace_id,c.id)=(m.workspace_id,m.local_access_client_id)
  JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.project_id,cp.access_client_id)=(m.workspace_id,m.project_id,m.local_access_client_id)
  WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.source_workspace_id=$1 AND m.access_client_id=$3
- FOR SHARE OF a,c,cp`, w, child, client).Scan(&local)
+ AND (s.creator_access_client_id=$3 OR (a.independent AND NOT a.denied))
+ AND c.enabled AND cp.enabled
+ FOR SHARE OF a,c,cp`, w, child, client).Scan(&revision)
 	if err == sql.ErrNoRows {
-		return errProjectInaccessible
+		return 0, errProjectInaccessible
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Lock publications in key order before inspecting existing and proposed pins.
 	_, err = op.exec("SELECT FROM gateway_publications WHERE workspace_id=$1 AND project_id=$2 ORDER BY id FOR SHARE", w, child)
-	return err
+	return revision, err
 }
 
 // Release old defaults before assigning any new ones, so two names can swap
@@ -134,8 +136,10 @@ func (op *operation) saveSubprojectPin(b *subprojectBinding, plan reviewPlan, en
 	}
 	_, err = op.exec(`INSERT INTO gateway_subproject_bindings(workspace_id,project_id,epoch,local_access_client_id,
  parent_workspace_id,parent_project_id,access_client_id,requirement_id,requirement_revision,inherited_id,binding_id,binding_revision,child_revision)
- SELECT $1,$2,s.epoch,$3,s.parent_workspace_id,s.parent_project_id,s.creator_access_client_id,$4,$5,$6,$7,$8,$9
- FROM gateway_subprojects s WHERE s.workspace_id=$1 AND s.project_id=$2`,
+ SELECT $1,$2,s.epoch,$3,s.parent_workspace_id,s.parent_project_id,m.access_client_id,$4,$5,$6,$7,$8,$9
+ FROM gateway_subprojects s JOIN gateway_subproject_mappings m
+ ON (m.workspace_id,m.project_id,m.epoch,m.local_access_client_id)=(s.workspace_id,s.project_id,s.epoch,$3)
+ WHERE s.workspace_id=$1 AND s.project_id=$2`,
 		op.regArgs(b.sourceID, b.RequirementRevision, b.RequirementID, pin.ID, pin.Revision, revision)...)
 	if err != nil {
 		return err

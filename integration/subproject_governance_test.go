@@ -128,6 +128,7 @@ func TestSubprojectAC11ArchiveSettlement(t *testing.T) {
 	node := f.workers[p.id]
 	work := claimFixtureTask(t, node, spWorker(p), id)
 	f.checkCounts(t, p, spExecutionCounts{Tasks: 1, Dispatches: 1, Reservations: 1})
+	queued := f.send(t, p, pin, "queued-before-archive")
 	body := object{"revision": renamed["revision"], "reason": "closed"}
 	for range 2 {
 		got := readJSON[object](t, f.caller.want(t, 200, "POST", spDetail(p)+"/archive", body))
@@ -138,12 +139,70 @@ func TestSubprojectAC11ArchiveSettlement(t *testing.T) {
 	create.post(t, f.caller, spCollection, 409, "invalid_state")
 	f.reject(t, p, pin, "after-archive")
 	finishFixtureTask(t, node, spWorker(p), work, "succeeded")
+	f.finish(t, p, queued)
+	assertTaskCharge(t, f.h.admin, queued, 1, priceMinor, priceCurrency)
 	task := fmt.Sprintf("%s/tasks/%s", p.httpPath("writer"), id)
 	f.caller.want(t, 200, "GET", task, nil)
 	f.other.want(t, 404, "GET", task, nil)
 	f.owner.want(t, 200, "PUT", parent+"/status", archive)
-	f.caller.want(t, 200, "GET", task, nil)
+	history := readJSON[struct {
+		ContextID string
+		Artifacts []struct {
+			Parts []struct{ Data struct{ Summary string } }
+		}
+	}](t, f.caller.want(t, 200, "GET", task, nil))
+	if history.ContextID == "" || len(history.Artifacts) != 1 || len(history.Artifacts[0].Parts) != 1 || history.Artifacts[0].Parts[0].Data.Summary != "fixture result" {
+		t.Fatal("lost original context or artifact")
+	}
 	f.verifyTask(t, p, pin, id, gatewayProviderID)
-	f.checkCounts(t, p, spExecutionCounts{Tasks: 1, Dispatches: 1, Receipts: 1})
+	f.checkCounts(t, p, spExecutionCounts{Tasks: 2, Dispatches: 2, Receipts: 2})
 	assertTaskCharge(t, f.h.admin, id, 1, priceMinor, priceCurrency)
+}
+
+// A second source may approve the same name. Neither the declaration,
+// the publication pin nor the principal can be borrowed from the creator.
+func TestSubprojectAC10IndependentSource(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	p := f.create(t, "shared")
+	f.enable(t, p, "writer")
+	original := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
+	parent := f.parent
+	parent.consumer = f.other
+	f.h.assignDefault(t, parent, "writer")
+	add := spGrantChange(object{"revision": 2}, true, false, false, false)
+	add["accessClient"], add["sourceWorkspaceId"] = "ac_audit", otherWorkspace
+	wantError(t, f.owner, 404, "project_inaccessible", "POST", spGrantPath(p), add)
+	add["sourceWorkspaceId"] = workspace
+	grant := readJSON[object](t, f.owner.want(t, 200, "POST", spGrantPath(p), add))
+	spCheckFields(t, grant, object{"independent": true, "derived": false, "accessClient": "ac_audit"})
+	peer := &spExecutionFixture{caller: f.other, parent: f.parent, db: f.db, workers: f.workers, h: f.h}
+	peer.state(t, p, "PENDING_CONFIGURATION", 0, 0, "writer")
+	peer.reject(t, p, original, "borrowed")
+	peer.caller.want(t, 403, "PATCH", spDetail(p), object{"name": "replace", "revision": 3})
+	body := object{"projectId": p.id, "accessClient": "ac_audit", "revision": 3, "bindings": []object{f.proposal(t, p, "writer", "writer", true)}}
+	preview := func() {
+		delete(body, "previewHash")
+		out := readJSON[object](t, f.owner.want(t, 200, "POST", spBindingPath+"/preview", body))
+		body["previewHash"] = out["previewHash"]
+	}
+	preview()
+	grant = f.changeGrant(t, p, grant, spGrantChange(grant, true, true, false, false))
+	wantError(t, f.owner, 404, "project_inaccessible", "POST", spBindingPath+"/apply", body)
+	grant = f.changeGrant(t, p, grant, spGrantChange(grant, true, false, false, false))
+	wantError(t, f.owner, 409, "revision_conflict", "POST", spBindingPath+"/apply", body)
+	preview()
+	f.owner.want(t, 200, "POST", spBindingPath+"/apply", body)
+	pin := peer.state(t, p, "AVAILABLE", 1, 1, "writer")["writer"]
+	if pin.BindingID == original.BindingID {
+		t.Fatal("shared private binding")
+	}
+	peer.reject(t, p, original, "borrowed-after")
+	id := peer.send(t, p, pin, "own")
+	peer.finish(t, p, id)
+	f.caller.want(t, 404, "GET", p.httpPath("writer")+"/tasks/"+id, nil)
+	peer.caller.want(t, 200, "GET", p.httpPath("writer")+"/tasks/"+id, nil)
+	f.changeGrant(t, p, grant, spGrantChange(grant, false, false, false, false))
+	peer.caller.want(t, 404, "GET", p.httpPath("writer")+"/tasks/"+id, nil)
+	f.finish(t, p, f.send(t, p, original, "creator"))
+	f.checkCounts(t, p, spExecutionCounts{Tasks: 2, Dispatches: 2, Receipts: 2})
 }

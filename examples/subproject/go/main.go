@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	corgi "github.com/whippet/corgi/sdks/go"
+	"github.com/whippet/corgi/sdks/go/admin"
 )
 
 func main() {
@@ -23,7 +25,9 @@ func main() {
 	cancel()
 	if err != nil {
 		var problem *corgi.SDKError
-		if errors.As(err, &problem) {
+		if os.Getenv("CORGI_SP3_LIVE") == "1" {
+			fmt.Fprintln(os.Stderr, "SP3 驗證失敗")
+		} else if errors.As(err, &problem) {
 			fmt.Fprintln(os.Stderr, "子專案操作失敗", problem.Code)
 		} else {
 			fmt.Fprintln(os.Stderr, "子專案操作失敗，請檢查連線與回應")
@@ -44,6 +48,9 @@ func run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	external := os.Getenv("CORGI_EXTERNAL_ID")
+	if os.Getenv("CORGI_SP3_LIVE") == "1" {
+		return liveSP3(ctx, client, external)
+	}
 	if os.Getenv("CORGI_SP2_LIVE") == "1" {
 		return "", live(ctx, client, external)
 	}
@@ -148,4 +155,114 @@ func live(ctx context.Context, client *corgi.SubprojectClient, external string) 
 		return errors.New("expected EXIT")
 	}
 	return nil
+}
+
+func liveSP3(ctx context.Context, client *corgi.SubprojectClient, external string) (string, error) {
+	workspace := os.Getenv("CORGI_WORKSPACE")
+	token := os.Getenv("CORGI_ADMIN_TOKEN")
+	if token == "" || workspace == "" {
+		return "", errors.New("missing admin configuration")
+	}
+	management, err := admin.NewClient(admin.Config{BaseURL: os.Getenv("CORGI_ADMIN_ENDPOINT"), TokenProvider: corgi.StaticTokenProvider(token), AllowInsecureHTTP: true})
+	if err != nil {
+		return "", err
+	}
+	ids := []string{external, "missing", external + "-B", external}
+	rows, err := client.SubprojectStatuses(ctx, ids)
+	if err != nil {
+		return "", err
+	}
+	a, b := rows[0].Subproject, rows[2].Subproject
+	if a == nil || b == nil || a.ID == b.ID || a.ParentProjectID != b.ParentProjectID ||
+		a.Revision != 1 || b.Revision != 1 || a.Status != "PENDING_CONFIGURATION" || b.Status != "PENDING_CONFIGURATION" ||
+		rows[1].Error == nil || rows[1].Error.Code != "project_inaccessible" ||
+		rows[3].Subproject == nil || *rows[3].Subproject != *a {
+		return "", errors.New("unexpected initial statuses")
+	}
+
+	activate := true
+	batch := admin.SubprojectBatchRequest{}
+	for i, child := range []*corgi.SubprojectSummary{a, b} {
+		suffix := []string{"A", "B"}[i]
+		pub := os.Getenv("CORGI_PUBLICATION_" + suffix)
+		rev, err := strconv.ParseInt(os.Getenv("CORGI_REVISION_"+suffix), 10, 64)
+		if err != nil || rev < 1 || pub == "" {
+			return "", errors.New("invalid publication")
+		}
+		batch.Items = append(batch.Items, admin.SubprojectBatchItem{Activate: &activate, SubprojectBindingsRequest: admin.SubprojectBindingsRequest{
+			ProjectID: child.ID, Revision: child.Revision, Bindings: []admin.SubprojectBinding{{Name: "writer", Enabled: true, PublicationID: pub, PublicationRevision: rev}},
+		}})
+	}
+
+	grants, err := management.ListSubprojectGrants(ctx, workspace, a.ID)
+	if err != nil {
+		return "", err
+	}
+	var source *admin.SubprojectGrant
+	for i := range grants {
+		if grants[i].Derived && grants[i].ProjectID == a.ID {
+			if source != nil {
+				return "", errors.New("ambiguous derived grant")
+			}
+			source = &grants[i]
+		}
+	}
+	if source == nil {
+		return "", errors.New("missing derived grant")
+	}
+	grant, err := management.UpdateSubprojectGrant(ctx, workspace, a.ID, source.GrantID, admin.UpdateSubprojectGrantRequest{
+		Revision: source.Revision, Rename: true, Archive: true, Reason: "Review and archive",
+	})
+	if err != nil {
+		return "", err
+	}
+	if grant.GrantID != source.GrantID || grant.ProjectID != a.ID || grant.Revision != source.Revision+1 ||
+		!grant.Derived || !grant.Rename || !grant.Archive || grant.Independent || grant.Denied {
+		return "", errors.New("unexpected grant")
+	}
+	renamed, err := client.Rename(ctx, a.ID, "Reviewed", a.Revision)
+	if err != nil {
+		return "", err
+	}
+	if renamed.Name != "Reviewed" || renamed.Revision != 2 {
+		return "", errors.New("unexpected rename")
+	}
+	batch.Items[0].Revision = renamed.Revision
+	preview, err := management.PreviewSubprojectBindingsBatch(ctx, workspace, batch)
+	if err != nil {
+		return "", err
+	}
+	batch.BatchID = preview.BatchID
+	for i, row := range preview.Results {
+		if row.Error != nil {
+			return "", errors.New("preview rejected")
+		}
+		batch.Items[i].PreviewHash = row.Result.PreviewHash
+	}
+	applied, err := management.ApplySubprojectBindingsBatch(ctx, workspace, batch)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range applied.Results {
+		if row.Error != nil || !row.Result.Activated {
+			return "", errors.New("activation failed")
+		}
+	}
+	archived, err := client.Archive(ctx, a.ID, "Review complete", applied.Results[0].Result.Revision)
+	if err != nil {
+		return "", err
+	}
+	if archived.Status != "ARCHIVED" || archived.Revision != 4 {
+		return "", errors.New("unexpected archive")
+	}
+	final, err := client.SubprojectStatuses(ctx, []string{external, external + "-B"})
+	if err != nil {
+		return "", err
+	}
+	first, second := final[0].Subproject, final[1].Subproject
+	if first == nil || first.ID != a.ID || first.Status != "ARCHIVED" ||
+		second == nil || second.ID != b.ID || second.Status == "ARCHIVED" || second.Revision != 2 {
+		return "", errors.New("unexpected final statuses")
+	}
+	return fmt.Sprintf("SP3_OK %s %s", a.ID, b.ID), nil
 }

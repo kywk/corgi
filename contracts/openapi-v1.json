@@ -31550,6 +31550,7 @@
         "additionalProperties": false,
         "required": ["projectId", "revision", "bindings", "activate"],
         "properties": {
+          "accessClient": {"type": "string", "pattern": "^ac_[A-Za-z0-9_-]{1,125}$", "description": "Defaults to the creator. Other sources require a current independent grant."},
           "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
           "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
           "bindings": {
@@ -31632,6 +31633,7 @@
         "additionalProperties": false,
         "required": ["projectId", "revision", "bindings", "previewHash", "activate"],
         "properties": {
+          "accessClient": {"type": "string", "pattern": "^ac_[A-Za-z0-9_-]{1,125}$", "description": "Defaults to the creator. Other sources require a current independent grant."},
           "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
           "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
           "bindings": {
@@ -31820,6 +31822,7 @@
         "additionalProperties": false,
         "required": ["projectId", "revision", "bindings"],
         "properties": {
+          "accessClient": {"type": "string", "pattern": "^ac_[A-Za-z0-9_-]{1,125}$", "description": "Defaults to the creator. Other sources require a current independent grant."},
           "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
           "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
           "bindings": {
@@ -31847,6 +31850,7 @@
         "additionalProperties": false,
         "required": ["projectId", "revision", "bindings", "previewHash"],
         "properties": {
+          "accessClient": {"type": "string", "pattern": "^ac_[A-Za-z0-9_-]{1,125}$", "description": "Defaults to the creator. Other sources require a current independent grant."},
           "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
           "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
           "bindings": {

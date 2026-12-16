@@ -22,3 +22,15 @@ CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^Tes
 ```
 
 母案需已核准 writer 與 reviewer，Key 另需 `invoke`。保留兩個名額，外部 ID 最長 126 個字元，第二案加上 `-B`。測試為每種語言注入 `CORGI_SP2_LIVE=1`，並以標準輸入控制範例。看到 `SP2_CREATED` 後，測試以管理身分逐案配置 writer，核准啟用後送入 `ENABLED`。兩案都應為部分可用。程式在本機拒絕 reviewer，分別呼叫 writer，印出 `SP2_SENT` 與兩個不同的任務 ID。測試核對派工、預留、收據及心跳後送入 `CLOSE`，收到 `SP2_CLOSED` 後再觀察 12 秒，最後送入 `EXIT`。一般建立範例不需設定此旗標。
+
+## 同工作區的治理範例（SP3）
+
+在已設定隔離測試庫的專案根目錄執行下列指令。測試會產生兩個待配置子案、測試節點與具名管理員，分別執行 [Go](go/README.md)、[Java](java/README.md) 和 [Node.js](node/README.md)。
+
+```sh
+CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectLiveGovernance$'
+```
+
+範例的 `CORGI_SP3_LIVE=1` 分支先批查重複及不可見項，再以獨立管理用戶端查詢建立者授權、開放更名及封存。消費端更名後，管理端預覽並確認兩案的 writer 配給與啟用。最後消費端封存第一案並重查，成功印出 `SP3_OK` 與兩個正式 ID。批查不新增心跳。管理會話與消費端 Key 只在隔離測試程序同時提供，正式服務請分開保管。
+
+單案或批次每列省略 `accessClient` 時，配置對象為建立者。選擇別的來源須先建立獨立授權，再對其共同需求另行預覽及確認。不要把建立者的配給 ID 交給另一個來源。部分成功時，只為失敗列重新取得版本及預覽。

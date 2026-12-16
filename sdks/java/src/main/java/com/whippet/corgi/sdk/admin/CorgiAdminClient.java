@@ -230,6 +230,63 @@ public final class CorgiAdminClient {
         return write("PATCH", path, policy, SubprojectPolicyResult.class, null);
     }
 
+    public record Grant(String grantId, String sourceWorkspaceId, String accessClient, String projectId,
+                        boolean derived, boolean independent, boolean denied, boolean rename, boolean archive,
+                        long revision) {}
+    private record Grants(List<Grant> grants) {}
+    public record GrantImpact(String projectId, boolean derived, boolean independent, boolean denied) {}
+    private record Impacts(List<GrantImpact> results) {}
+
+    public record CreateGrant(String sourceWorkspaceId, String accessClient, long revision, boolean independent,
+                              boolean denied, boolean rename, boolean archive, String reason) {
+        public CreateGrant {
+            if (sourceWorkspaceId == null || sourceWorkspaceId.isBlank() || accessClient == null || accessClient.isBlank())
+                throw new IllegalArgumentException("Expected source workspace and access client");
+            validateChange(revision, reason);
+        }
+    }
+
+    public record UpdateGrant(long revision, boolean independent, boolean denied, boolean rename, boolean archive,
+                              String reason) {
+        public UpdateGrant { validateChange(revision, reason); }
+    }
+
+    private static void validateChange(long revision, String value) {
+        if (revision < 1 || value == null || value.isBlank())
+            throw new IllegalArgumentException("Expected revision and non-empty value");
+    }
+
+    public List<Grant> listSubprojectAccess(String ws, String child) {
+        return List.copyOf(read(projectPath(ws, child) + "/subproject-access", Grants.class).grants());
+    }
+
+    public Grant createSubprojectAccess(String ws, String child, CreateGrant request) {
+        return write("POST", projectPath(ws, child) + "/subproject-access", request, Grant.class, null);
+    }
+
+    public Grant updateSubprojectAccess(String ws, String child, String grantId, UpdateGrant request) {
+        return write("PATCH", projectPath(ws, child) + "/subproject-access/" + UrlGuard.encodePathSegment(grantId),
+                request, Grant.class, null);
+    }
+
+    public List<GrantImpact> subprojectAccessImpact(String ws, String parent, String accessClient) {
+        String path = projectPath(ws, parent) + "/subproject-access/impact?accessClient="
+                + UrlGuard.encodeQueryParam(accessClient);
+        return List.copyOf(read(path, Impacts.class).results());
+    }
+
+    public Subproject renameSubproject(String ws, String child, String name, long revision) {
+        validateChange(revision, name);
+        return write("PATCH", projectPath(ws, child) + "/subproject",
+                Map.of("revision", revision, "name", name), Subproject.class, null);
+    }
+
+    public Subproject archiveSubproject(String ws, String child, String reason, long revision) {
+        validateChange(revision, reason);
+        return write("POST", projectPath(ws, child) + "/subproject/archive",
+                reason(revision, reason), Subproject.class, null);
+    }
+
     public record BindingChange(String name, String publicationId, long publicationRevision, boolean enabled) {
         public BindingChange {
             if (name == null || !name.matches("[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -238,10 +295,24 @@ public final class CorgiAdminClient {
         }
     }
 
-    public record BindingPlan(String projectId, long revision, List<BindingChange> bindings) {
+    public record BindingPlan(String projectId, long revision, List<BindingChange> bindings, String accessClient) {
+        public BindingPlan(String projectId, long revision, List<BindingChange> bindings) {
+            this(projectId, revision, bindings, null);
+        }
+
+        private Map<String, Object> request() {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("projectId", projectId);
+            row.put("revision", revision);
+            row.put("bindings", bindings);
+            if (accessClient != null) row.put("accessClient", accessClient);
+            return row;
+        }
+
         public BindingPlan {
             bindings = List.copyOf(bindings);
             if (projectId == null || !projectId.startsWith("prj_") || revision < 1 || bindings.size() > 100
+                    || accessClient != null && !accessClient.matches("ac_[A-Za-z0-9_-]{1,125}")
                     || bindings.stream().map(BindingChange::name).distinct().count() != bindings.size())
                 throw new IllegalArgumentException("Invalid subproject plan");
         }
@@ -275,9 +346,81 @@ public final class CorgiAdminClient {
     public BindingResult applySubprojectBindings(String ws, BindingPlan plan, String previewHash) {
         if (plan.bindings().isEmpty() || previewHash == null || !previewHash.matches("sha256:[0-9a-f]{64}"))
             throw new IllegalArgumentException("Expected bindings and preview hash");
-        var body = Map.of("projectId", plan.projectId(), "revision", plan.revision(),
-                "bindings", plan.bindings(), "previewHash", previewHash);
+        var body = plan.request();
+        body.put("previewHash", previewHash);
         return write("POST", workspace(ws) + "/subproject-bindings/apply", body, BindingResult.class, null);
+    }
+
+    public record BatchItem(BindingPlan plan, boolean activate) {
+        public BatchItem { java.util.Objects.requireNonNull(plan); }
+    }
+
+    public record BatchBindingResult(String projectId, long revision, String previewHash,
+                                     List<BindingView> bindings, List<LocalPublication> publications,
+                                     String auditId, boolean activated) {
+        public BatchBindingResult {
+            bindings = List.copyOf(bindings);
+            publications = List.copyOf(publications);
+        }
+    }
+
+    public record BatchError(String code, String message) {}
+    public record BatchRow(Integer index, String projectId, BatchBindingResult result, BatchError error) {}
+    public record BindingBatch(String batchId, List<BatchRow> results) {
+        public BindingBatch {
+            if (batchId == null || !batchId.matches("batch_[A-Za-z0-9_-]{43}"))
+                throw new IllegalArgumentException("Invalid batch ID");
+            results = List.copyOf(results);
+        }
+    }
+
+    public BindingBatch previewSubprojectBindingBatch(String ws, List<BatchItem> items) {
+        return bindingBatch(ws, items, null);
+    }
+
+    public BindingBatch applySubprojectBindingBatch(String ws, List<BatchItem> items, BindingBatch preview) {
+        return bindingBatch(ws, items, java.util.Objects.requireNonNull(preview));
+    }
+
+    private BindingBatch bindingBatch(String ws, List<BatchItem> items, BindingBatch preview) {
+        items = List.copyOf(items);
+        if (items.isEmpty() || items.size() > 100
+                || items.stream().map(item -> item.plan().projectId()).distinct().count() != items.size()
+                || preview != null && preview.results().size() != items.size())
+            throw new IllegalArgumentException("Expected 1 to 100 distinct subprojects");
+        var rows = new java.util.ArrayList<Map<String, Object>>();
+        for (var item : items) {
+            var plan = item.plan();
+            var row = plan.request();
+            row.put("activate", item.activate());
+            if (preview != null) {
+                var prior = preview.results().get(rows.size());
+                var result = prior.result();
+                if (plan.bindings().isEmpty() || result == null || !plan.projectId().equals(prior.projectId())
+                        || result.revision() != plan.revision() || result.previewHash() == null
+                        || !result.previewHash().matches("sha256:[0-9a-f]{64}"))
+                    throw new IllegalArgumentException("Expected a successful preview for every item");
+                row.put("previewHash", result.previewHash());
+            }
+            rows.add(row);
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("items", rows);
+        if (preview != null) body.put("batchId", preview.batchId());
+        var path = workspace(ws) + "/subproject-bindings/" + (preview == null ? "preview" : "apply");
+        var response = write("POST", path, body, BindingBatch.class, null);
+        if (response.results().size() != items.size() || preview != null && !preview.batchId().equals(response.batchId()))
+            throw new IllegalStateException("Unexpected binding batch");
+        for (int i = 0; i < items.size(); i++) {
+            var row = response.results().get(i);
+            var plan = items.get(i).plan();
+            if (!Integer.valueOf(i).equals(row.index()) || !plan.projectId().equals(row.projectId())
+                    || (row.result() == null) == (row.error() == null)
+                    || row.result() != null && (!plan.projectId().equals(row.result().projectId())
+                    || row.result().revision() != plan.revision() + (preview == null ? 0 : 1)))
+                throw new IllegalStateException("Unexpected binding row");
+        }
+        return response;
     }
 
     public record Keys(List<ApiKey> items, long revision,

@@ -212,3 +212,18 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 執行 `go test -count=1 -v ./integration -run '^TestRegistrationConcurrentFirstContact$'` 驗證空專案並行申請、禁止偽造摘要、無探索權與跨 Client 拒絕。需隔離測試資料庫。
 
 以隔離的 GATEWAY_TEST_DATABASE_URL、Go、Java、Maven 和已安裝依賴的 Node.js 執行 `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistration(LiveSDK|PartialActivation)$'`。每一語言使用獨立空庫與僅能申請的測試 Key，從 first.yaml 走完整握手與補送，必須收到九項結果。PartialActivation 另以真實具名工作階段試跑並部分啟用，由三語以無申請權的 Key 載入同一份匯出檔，比對正式配給與缺件。未設定開關時略過跨工具鏈測試。
+
+## SP3 子案治理
+
+從專案根目錄載入隔離 PostgreSQL 與 Flyway 範本。瀏覽器使用正式管理站建置，`GATEWAY_TEST_BROWSER_PYTHON` 須能載入已安裝兩個引擎的 Playwright。
+
+```sh
+env -u GOROOT go test -count=1 -v ./integration -run '^TestSubproject(AC1[013]|BatchConfirmation)'
+CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectLiveGovernance$'
+npm run build --prefix ui
+for engine in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER=$engine env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectBrowser(Governance|Bindings)?$' || exit 1
+done
+```
+
+AC10 驗證獨立來源、輪替、逐 Key 上限、批查同形拒絕、撤權與配給隔離。AC11 在領件及排隊中封存，核對歷史附件和收據。AC12 在兩種寬度測試具名管理、撤權與批次操作。AC13 先預覽 20 案，再撤銷一案權限、變更另一案配給，逐列核對 18 成功與 2 拒絕、稽核及重試。三語流程見[範例](../examples/subproject/README.md)，正反例見[共用測資](testdata/subproject/sp3.json)。

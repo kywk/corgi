@@ -72,7 +72,8 @@ if (!checkOnly) {
   include("Snapshot");
   include("Message");
   include("Task");
-  for (const name of ["CreateSubprojectRequest", "SubprojectDetail", "SubprojectPage"])
+  for (const name of ["CreateSubprojectRequest", "SubprojectDetail", "SubprojectPage",
+    "SubprojectStatusResult", "SubprojectRenameRequest", "SubprojectArchiveRequest"])
     include(name, v1.components.schemas);
   for (const format of ["esm", "cjs"])
     writeFileSync(resolve(rootDir, "dist", format, "responses.cjs"),

@@ -302,6 +302,29 @@ try {
 - `invoke(name, request, options?)` 需要 `invoke` 權限，回傳與 `sendMessage` 相同的 `{ task }`。子案送件不自動重試，也不回退到母案。未配給時 `CorgiApiError` 含 `code="agent_not_configured"`、`externalProjectId`、`agentName` 和 `retryable=false`。本機阻擋時 `statusCode=0`，Gateway 拒絕時保留 HTTP 409。401 會清除同 Key 全部專案的快照。
 - 同一 Client 的參照共用正式子案排程，最後一個參照 `close()` 時停止。直接透過 `connect` 或 `projects.open` 開啟的專案會保留到 `client.close()`。關閉不會刪除伺服器配置。
 
+### 批查、更名與封存
+
+批查一次接受 1–100 個外部 ID。結果依輸入順序保留重複項，從 0 編號。不可見與不存在都只有同形的 `project_inaccessible` 錯誤列。只做子案治理時可設 `deferHandshake: true`，讓母案也不自動握手。預設仍在連線時握手，明確呼叫 refresh 或開啟參照會開始追蹤。
+
+```js
+const client = Corgi.connect({ endpoint, apiKey, ref: "testing", deferHandshake: true });
+try {
+  const parent = client.project();
+  const { results } = await parent.subprojectStatuses(["WS-001", "missing", "WS-001"]);
+  const child = results[0].subproject;
+  if (child?.permissions.rename) {
+    const renamed = await parent.renameSubproject(child.id, { name: "已審核", revision: child.revision });
+    // 封存不可逆，先取得業務確認
+    if (confirmed && renamed.permissions.archive)
+      await parent.archiveSubproject(child.id, { reason: "結案", revision: renamed.revision });
+  }
+} finally {
+  await client.close();
+}
+```
+
+更名限建立者，兩種權限預設關閉。三個方法最後都可帶 `{ signal }`，不自動重送。遇 409 `revision_conflict` 先重讀確認。封存保留外部 ID。批查或詳情得知封存、失權時清除該案執行快照並停止心跳。子案修訂或更名、封存權變動會使先前觀察到的版本失效，舊查詢遲到時可能收到 `stale_snapshot`。恢復授權後可用參照的 `refresh()` 重新驗權。最後一個參照仍需 `close()`。
+
 ### 管理子專案
 
 管理清單的選填欄位 `latestRejection` 只向可調整政策的工作區管理員提供最近一筆仍保留的建立拒絕時間 `at`（UTC）與錯誤碼 `code`。欄位省略時不能推定從未遭拒。
@@ -322,6 +345,21 @@ if (source) {
 ```
 
 管理清單不分頁，含 `activeCount`、`pendingCount`、`clients` 和 `subprojects`。母案未封存上限預設 100，可單獨修改，`accessClient` 與 `createSubproject` 必須成對。來源 Client 跨母案、跨 Key 最近 60 秒新增上限預設 10。兩種上限均為正整數，各自修訂從 1 起。兩種 PATCH 都回傳 `{ revision, auditId }`，不自動重送。遇 `revision_conflict` 先重讀確認。
+
+管理端以 `listSubprojectGrants(workspaceId, childId)` 取得 `grants`。呼叫 `subprojectAccessImpact(workspaceId, parentId, accessClient)` 預覽撤回母案存取的影響，逐案查看 `derived`、`independent` 與優先的 `denied`。獨立授權受原 Key 譜系的動作和目標上限約束，不能取得母案清單權。
+
+```js
+const flags = { independent: true, denied: false, rename: false, archive: false };
+const grant = await admin.createSubprojectGrant(workspaceId, child.id, {
+  ...flags, revision: child.revision, sourceWorkspaceId: workspaceId, accessClient, reason: "核准查核",
+});
+// 查核結束後關閉獨立授權
+await admin.updateSubprojectGrant(workspaceId, child.id, grant.grantId, {
+  ...flags, independent: false, revision: grant.revision, reason: "結束查核",
+});
+```
+
+新增授權使用子案修訂並使其加一。更新必填四個旗標和理由，只增加授權修訂。管理端也可用 `renameSubproject(workspaceId, childId, { name, revision })`、`archiveSubproject(workspaceId, childId, { reason, revision })` 取得最新摘要。
 
 ### 預覽與套用子案配給
 
@@ -344,6 +382,25 @@ if (selected) {
 
 預覽不寫入。套用不自動重送。409 `revision_conflict` 需重新讀取並預覽，`invalid_state` 先處理需求或資源問題。
 
-從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [建立與握手樣本](../../integration/testdata/subproject/cases.json)及 [SP2 共用樣本](../../integration/testdata/subproject/sp2.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP2 OpenAPI 的契約目錄絕對路徑。
+單案請求與批次每列都可帶 `accessClient`，省略時預設建立者。指定同工作區已獨立授權的來源時，只能看到該來源與建立者核准需求的交集，兩者配給分開。確認時沿用預覽的來源。
+
+批次用 `previewSubprojectBindingsBatch(workspaceId, { items })`。每批 1–100 個不同子案，每列沿用單案輸入並必填 `activate`。填 false 會停用所選配給，填 true 才依各自的 `enabled` 套用。未選配給與手動暫停維持原狀。`activated` 回報目前實際旗標。
+
+```js
+const preview = await admin.previewSubprojectBindingsBatch(workspaceId, { items });
+// 先逐列檢查錯誤及預覽內容，再由管理員確認
+if (confirmed && preview.results.every(row => row.result)) {
+  const batch = await admin.applySubprojectBindingsBatch(workspaceId, {
+    batchId: preview.batchId,
+    items: items.map((item, i) => ({ ...item, previewHash: preview.results[i].result.previewHash })),
+  });
+  const failed = batch.results.filter(row => row.error);
+  // 只對 failed 中的子案重讀修訂、修正問題並重新預覽
+}
+```
+
+HTTP 200 仍可能部分失敗。依每列的 `index` 和 `projectId` 核對 `result` 或 `error`。成功列修訂加一並附 `auditId`，重送可能回 `revision_conflict`。不可見列回 `project_inaccessible`。
+
+從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [建立與握手樣本](../../integration/testdata/subproject/cases.json)、[SP2 共用樣本](../../integration/testdata/subproject/sp2.json)及 [SP3 共用樣本](../../integration/testdata/subproject/sp3.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP3 OpenAPI 的契約目錄絕對路徑。
 
 單案配給的 `publications` 只列當地 Agent。受管 Agent 隨發布版本回傳 `providerId` 和 `modelId`，供管理員在核准前核對。Group 不可作為子案配給目標。

@@ -11,6 +11,9 @@ import type { FetchLike } from "../types.js";
 import type {
   AccessClientList,
   AdminSubprojectList,
+  AdminSubprojectSummary, AdminSubprojectRename, AdminSubprojectArchive,
+  SubprojectGrant, SubprojectGrantCreate, SubprojectGrantUpdate, SubprojectAccessImpact,
+  SubprojectBatchPreview, SubprojectBatchApply, SubprojectBatchResult,
   SubprojectBindingsRequest,
   SubprojectBindingsResult,
   SubprojectPolicyUpdate,
@@ -74,7 +77,7 @@ function positive(value: number) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function bindingRequest({ projectId, revision, bindings }: SubprojectBindingsRequest) {
+function bindingRequest({ projectId, revision, bindings, accessClient }: SubprojectBindingsRequest) {
   if (!positive(revision) || typeof projectId !== "string" || !projectId.trim() ||
       !Array.isArray(bindings) || bindings.length > 100)
     throw TypeError("Invalid subproject bindings");
@@ -86,7 +89,40 @@ function bindingRequest({ projectId, revision, bindings }: SubprojectBindingsReq
     names.add(name);
     return { name, publicationId, publicationRevision, enabled };
   });
-  return { projectId, revision, bindings: rows };
+  return { projectId, revision, bindings: rows,
+    ...(accessClient !== undefined && { accessClient: requiredText(accessClient) }) };
+}
+
+function requiredText(value: string) {
+  if (typeof value !== "string" || !value.trim() || value.includes("\0")) throw TypeError("Invalid text");
+  return value;
+}
+
+function grantBody({ revision, independent, denied, rename, archive, reason }: SubprojectGrantUpdate) {
+  if (!positive(revision) || [independent, denied, rename, archive].some(flag => typeof flag !== "boolean"))
+    throw TypeError("Invalid subproject grant");
+  return { revision, independent, denied, rename, archive, reason: requiredText(reason) };
+}
+
+function batchBody(req: SubprojectBatchPreview | SubprojectBatchApply, apply: boolean) {
+  if (!Array.isArray(req.items) || !req.items.length || req.items.length > 100)
+    throw TypeError("Expected 1–100 subprojects");
+  const batchId = "batchId" in req ? req.batchId : undefined;
+  if (apply && (typeof batchId !== "string" || !/^batch_[A-Za-z0-9_-]{43}$/.test(batchId)))
+    throw TypeError("Invalid batch ID");
+  const seen = new Set<string>();
+  const items = Array.from(req.items, item => {
+    const body = bindingRequest(item);
+    if (seen.has(body.projectId) || typeof item.activate !== "boolean")
+      throw TypeError("Duplicate project or missing activation choice");
+    seen.add(body.projectId);
+    const row = { ...body, activate: item.activate };
+    if (!apply) return row;
+    if (!body.bindings.length || !("previewHash" in item) || typeof item.previewHash !== "string" ||
+        !/^sha256:[0-9a-f]{64}$/.test(item.previewHash)) throw TypeError("Invalid batch confirmation");
+    return { ...row, previewHash: item.previewHash };
+  });
+  return apply ? { batchId, items } : { items };
 }
 
 function segment(value: string) {
@@ -323,6 +359,79 @@ export class CorgiAdminClient {
   listSubprojects(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
     return this.#workspace<AdminSubprojectList>(workspaceId, "GET",
       `/projects/${segment(projectId)}/subprojects`, undefined, opts);
+  }
+
+  listSubprojectGrants(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<{ grants: SubprojectGrant[] }>(workspaceId, "GET",
+      `/projects/${segment(projectId)}/subproject-access`, undefined, opts);
+  }
+
+  createSubprojectGrant(workspaceId: string, projectId: string, req: SubprojectGrantCreate,
+    opts?: AdminRequestOptions) {
+    const body = { ...grantBody(req), sourceWorkspaceId: requiredText(req.sourceWorkspaceId),
+      accessClient: requiredText(req.accessClient) };
+    return this.#workspace<SubprojectGrant>(workspaceId, "POST",
+      `/projects/${segment(projectId)}/subproject-access`, body, opts);
+  }
+
+  updateSubprojectGrant(workspaceId: string, projectId: string, grantId: string, req: SubprojectGrantUpdate,
+    opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectGrant>(workspaceId, "PATCH",
+      `/projects/${segment(projectId)}/subproject-access/${segment(grantId)}`, grantBody(req), opts);
+  }
+
+  subprojectAccessImpact(workspaceId: string, parentId: string, accessClient: string, opts?: AdminRequestOptions) {
+    const query = new URLSearchParams({ accessClient: requiredText(accessClient) });
+    return this.#workspace<{ results: SubprojectAccessImpact[] }>(workspaceId, "GET",
+      `/projects/${segment(parentId)}/subproject-access/impact?${query}`, undefined, opts);
+  }
+
+  renameSubproject(workspaceId: string, projectId: string, { name, revision }: AdminSubprojectRename,
+    opts?: AdminRequestOptions) {
+    if (!positive(revision) || Buffer.byteLength(requiredText(name)) > 256) throw TypeError("Invalid rename");
+    const body = { name, revision };
+    return this.#workspace<AdminSubprojectSummary>(workspaceId, "PATCH",
+      `/projects/${segment(projectId)}/subproject`, body, opts);
+  }
+
+  archiveSubproject(workspaceId: string, projectId: string, { reason, revision }: AdminSubprojectArchive,
+    opts?: AdminRequestOptions) {
+    if (!positive(revision)) throw TypeError("Invalid revision");
+    const body = { reason: requiredText(reason), revision };
+    return this.#workspace<AdminSubprojectSummary>(workspaceId, "POST",
+      `/projects/${segment(projectId)}/subproject/archive`, body, opts);
+  }
+
+  previewSubprojectBindingsBatch(workspaceId: string, req: SubprojectBatchPreview, opts?: AdminRequestOptions) {
+    return this.#bindingsBatch(workspaceId, req, false, opts);
+  }
+
+  applySubprojectBindingsBatch(workspaceId: string, req: SubprojectBatchApply, opts?: AdminRequestOptions) {
+    return this.#bindingsBatch(workspaceId, req, true, opts);
+  }
+
+  #bindingsBatch<Applied extends boolean>(workspaceId: string,
+    req: SubprojectBatchPreview | SubprojectBatchApply, apply: Applied,
+    opts?: AdminRequestOptions): Promise<SubprojectBatchResult<Applied>> {
+    const body = batchBody(req, apply);
+    return this.#request({ method: "POST", requireAuth: true, allowRetry: false, body, opts,
+      path: `/v1/admin/workspaces/${segment(workspaceId)}/subproject-bindings/${apply ? "apply" : "preview"}`,
+    }).then(async response => {
+      const batch: SubprojectBatchResult<Applied> = await response.json();
+      if (typeof batch?.batchId !== "string" || !/^batch_[A-Za-z0-9_-]{43}$/.test(batch.batchId) ||
+          apply && batch.batchId !== body.batchId || !Array.isArray(batch.results) ||
+          batch.results.length !== body.items.length || batch.results.some((row, index) => {
+            const item = body.items[index]!;
+            if (row?.index !== index || row.projectId !== item.projectId) return true;
+            if (row.error) return !!row.result || !row.error.code || !row.error.message;
+            return !row.result || row.result.projectId !== item.projectId ||
+              row.result.revision !== item.revision + Number(apply) || typeof row.result.activated !== "boolean" ||
+              !/^sha256:[0-9a-f]{64}$/.test(row.result.previewHash) ||
+              apply && (!("auditId" in row.result) || !row.result.auditId);
+          })) throw new CorgiApiError({ code: "invalid_response", statusCode: response.status,
+            message: "Invalid batch result", retryable: false });
+      return batch;
+    });
   }
 
   previewSubprojectBindings(workspaceId: string, req: SubprojectBindingsRequest, opts?: AdminRequestOptions) {

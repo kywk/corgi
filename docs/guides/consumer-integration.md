@@ -190,3 +190,7 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 3. 確認 `permissions.archive` 及封存意圖後，送 `POST /v1/projects/testing/subprojects/{childId}/archive`，本文為 `{"reason":"完成","revision":2}`。成功回 `ARCHIVED` 摘要。封存不可逆，停止新件並保留歷史，原外部 ID 不能重用。
 
 403 表示可見但缺操作權。404 不區分錯母案、不存在、失權或明拒。409 `revision_conflict` 或逾時後先重讀，再決定是否提交。撤回母案存取後，具獨立授權者可用正式子案 ID 直接呼叫，仍受原 Key 譜系的動作與目標上限限制。其他身分僅能使用自身核准需求與繼承需求的交集。授權與批次配置由具名管理員操作，詳見[共用正反例](../../integration/testdata/subproject/sp3.json)。
+
+### 子案配給來源
+
+單案配給與批次各列可選填 `accessClient`，省略時選建立者。指定同工作區其他來源時須有有效獨立授權，僅可配置雙方核准需求的交集。每個來源使用自己的需求版本、當地身分及配給。套用須沿用預覽的來源，授權修訂變動後須重新預覽。
