@@ -27,6 +27,7 @@ public final class ProjectClient {
     private int failures, rotation;
     private long revision = -1;
     private long detailRevision = -1;
+    private boolean bindingsInvalidated;
     private boolean enabled;
     private final Map<String, NativeMessage.Pin> tasks = recentPins();
     private final Map<String, String> messages = recentPins();
@@ -271,14 +272,35 @@ public final class ProjectClient {
     }
 
     // Detail and availability revisions are separate counters.
-    void checkDetail(Subproject.Detail detail, String external) {
+    boolean checkDetail(Subproject.Detail detail, String external, long availabilityRevision) {
         require();
         if (!external.equals(detail.externalProjectId()) || detail.permissions() == null
                 || !detail.permissions().access() || detail.permissions().createSubproject())
             throw new CorgiApiException(403, "project_inaccessible", "Unexpected child", null, false, null);
-        if (detail.revision() < 1 || detail.revision() < detailRevision) throw invalidChild();
+        if (detail.revision() < 1 || detail.revision() < detailRevision || availabilityRevision != revision)
+            throw invalidChild();
         detailRevision = detail.revision();
-        if (detail.status() == Subproject.Status.ARCHIVED) stop(UNAUTHORIZED, "invalid_state");
+        if (detail.status() == Subproject.Status.ARCHIVED) {
+            stop(UNAUTHORIZED, "invalid_state");
+            return false;
+        }
+        // Ownership may change between availability and detail. Never authorize from detail.
+        if (detail.agents().size() == desired.size() && detail.agents().stream().allMatch(a -> {
+            var current = desired.get(a.name());
+            return current != null && Objects.equals(current.agent().bindingId(), a.bindingId())
+                    && Objects.equals(current.agent().bindingRevision(), a.bindingRevision());
+        })) return false;
+        bindingsInvalidated = true;
+        tag = null;
+        enabled = false;
+        reason = detail.configured() == 0 ? "agent_not_configured" : "snapshot_expired";
+        desired.clear();
+        tasks.clear();
+        var empty = new Heartbeat.Snapshot(id, plan.project().accessClient(), false, revision, List.of(), null);
+        plan = new Handshake(plan.ref(), plan.workspace(), plan.apiKey(), plan.supported(), plan.negotiated(),
+                Heartbeat.projectWithAgents(plan.project(), empty, List.of()));
+        changed();
+        return detail.available() > 0;
     }
 
     private static void validateExternalId(String value) {
@@ -330,7 +352,7 @@ public final class ProjectClient {
         } catch (CorgiApiException e) {
             // A denied child must not invalidate the parent or its siblings.
             if (e.getStatusCode() == 401) client.invalidate("invalid_key");
-            if (e.getStatusCode() == 404 && suffix.startsWith("/prj_"))
+            if (external == null && e.getStatusCode() == 404 && suffix.startsWith("/prj_"))
                 client.invalidateChild(id(), null, suffix.split("/")[1], "project_inaccessible");
             throw new SubprojectException(e, external, key);
         }
@@ -400,7 +422,8 @@ public final class ProjectClient {
             var binding = active;
             if (resume) {
                 var pin = p.tasks.get(msg.getTaskId());
-                if (pin == null || !pin.binding().name().equals(name) || !pin.context().equals(msg.getContextId()))
+                if (pin == null || !pin.binding().name().equals(name) || !pin.context().equals(msg.getContextId())
+                        || p.isChild() && !pin.binding().equals(active))
                     throw new CorgiApiException(0, "version_mismatch", "Unknown task or mismatched context", null, false, null);
                 binding = pin.binding();
                 if (p.rejected.containsKey(new Version(binding)))
@@ -730,6 +753,7 @@ public final class ProjectClient {
         state = next;
         reason = why;
         plan = null;
+        tag = null;
         desired.clear();
         retained.clear();
         tasks.clear();
@@ -748,7 +772,8 @@ public final class ProjectClient {
     }
 
     private void accept(Corgi.Project projection, ProjectResult p, Heartbeat.Time time) {
-        if (p.revision() < revision || p.serverMinInterval() != null && p.serverMinInterval() < 0)
+        if (p.revision() < revision || bindingsInvalidated && p.revision() == revision
+                || p.serverMinInterval() != null && p.serverMinInterval() < 0)
             throw Heartbeat.invalid();
         boolean old = projection != spec;
         var updates = new LinkedHashMap<String, Evidence>();
@@ -784,6 +809,7 @@ public final class ProjectClient {
         }
         enabled = p.available();
         if (!enabled) retained.clear();
+        bindingsInvalidated = false;
         revision = p.revision();
         reason = enabled ? null : "project_unavailable";
         minimum = TimeUnit.SECONDS.toMillis(Objects.requireNonNullElse(p.serverMinInterval(), 0L));
@@ -854,9 +880,10 @@ public final class ProjectClient {
                 synchronized (client) {
                     client.expireKey();
                     if (generation != seq) return;
+                    if (previous != plan) throw Heartbeat.invalid();
                     var snapshot = reply.snapshot();
                     if (snapshot == null) {
-                        if (!fresh()) throw Heartbeat.invalid();
+                        if (!fresh() || !Objects.equals(tag, validator)) throw Heartbeat.invalid();
                     } else {
                         var updated = Heartbeat.projectWithAgents(previous.project(), snapshot, snapshot.agents());
                         accept(projection, updated, reply.time());

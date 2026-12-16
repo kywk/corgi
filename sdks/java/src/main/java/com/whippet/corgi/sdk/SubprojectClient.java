@@ -80,12 +80,15 @@ public final class SubprojectClient implements AutoCloseable {
     public Subproject.Detail status() throws InterruptedException {
         try {
             var child = connect(true);
+            long revision = child.status().revision();
             var detail = parent.readDetail(child.id(), external);
+            boolean reload;
             synchronized (parent.client) {
                 checkOpen();
-                child.checkDetail(detail, external);
-                return detail;
+                reload = child.checkDetail(detail, external, revision);
             }
+            if (reload) connect(true);
+            return detail;
         } catch (CorgiApiException e) {
             synchronized (parent.client) {
                 if (!closed && project != null && (e.getStatusCode() == 403 || e.getStatusCode() == 404))

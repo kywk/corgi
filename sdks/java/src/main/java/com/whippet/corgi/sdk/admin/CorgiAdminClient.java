@@ -198,6 +198,80 @@ public final class CorgiAdminClient {
         }
     }
 
+    public enum TransferStatus {
+        @com.fasterxml.jackson.annotation.JsonProperty("pending") PENDING,
+        @com.fasterxml.jackson.annotation.JsonProperty("accepted") ACCEPTED,
+        @com.fasterxml.jackson.annotation.JsonProperty("rejected") REJECTED,
+        @com.fasterxml.jackson.annotation.JsonProperty("cancelled") CANCELLED
+    }
+
+    public record Transfer(String transferId, String projectId, String sourceWorkspaceId, String targetWorkspaceId,
+                           TransferStatus status, long epoch, long revision, String reason, String decisionReason,
+                           int runningTasks, int requirements) {}
+
+    private record TransferList(List<Transfer> transfers) {}
+
+    public record TransferPreview(List<String> targets, long epoch, long revision, int runningTasks,
+                                  int requirements, List<String> canAcceptImmediately) {
+        public TransferPreview {
+            targets = List.copyOf(targets);
+            canAcceptImmediately = List.copyOf(canAcceptImmediately);
+        }
+    }
+
+    public record TransferRequest(String targetWorkspaceId, String reason, long epoch, long revision,
+                                  boolean acceptImmediately) {
+        public TransferRequest {
+            if (targetWorkspaceId == null || targetWorkspaceId.isBlank())
+                throw new IllegalArgumentException("Target workspace required");
+            validateTransfer(epoch, revision, reason);
+        }
+    }
+
+    public record TransferDecision(long epoch, long revision, String reason) {
+        public TransferDecision { validateTransfer(epoch, revision, reason); }
+    }
+
+    private static void validateTransfer(long epoch, long revision, String reason) {
+        if (epoch < 1 || revision < 1 || reason == null || reason.matches("(?U)\\s*")
+                || reason.codePointCount(0, reason.length()) > 500)
+            throw new IllegalArgumentException("Expected positive epoch and revision and a reason of 1–500 characters");
+    }
+
+    public List<Transfer> listSubprojectTransfers(String ws) {
+        return List.copyOf(read(workspace(ws) + "/transfers", TransferList.class).transfers());
+    }
+
+    public TransferPreview previewSubprojectTransfer(String ws, String childId) {
+        return read(projectPath(ws, childId) + "/transfers", TransferPreview.class);
+    }
+
+    public Transfer requestSubprojectTransfer(String ws, String childId, TransferRequest request, String idempotencyKey) {
+        if (idempotencyKey == null || !idempotencyKey.matches("[!-~]+"))
+            throw new IllegalArgumentException("Invalid Idempotency-Key");
+        if (request == null) throw new IllegalArgumentException("Transfer request required");
+        var response = sendJson("POST", projectPath(ws, childId) + "/transfers", transport.writeJson(request),
+                null, true, false, idempotencyKey);
+        return transport.readJson(response.body(), Transfer.class);
+    }
+
+    public Transfer acceptSubprojectTransfer(String ws, String transferId, TransferDecision decision) {
+        return decideTransfer(ws, transferId, "accept", decision);
+    }
+
+    public Transfer rejectSubprojectTransfer(String ws, String transferId, TransferDecision decision) {
+        return decideTransfer(ws, transferId, "reject", decision);
+    }
+
+    public Transfer cancelSubprojectTransfer(String ws, String transferId, TransferDecision decision) {
+        return decideTransfer(ws, transferId, "cancel", decision);
+    }
+
+    private Transfer decideTransfer(String ws, String id, String action, TransferDecision decision) {
+        var path = workspace(ws) + "/transfers/" + UrlGuard.encodePathSegment(id) + "/" + action;
+        return write("POST", path, decision, Transfer.class, null);
+    }
+
     public record SubprojectPolicy(long revision, Integer limit, String accessClient, Boolean createSubproject) {
         public SubprojectPolicy {
             if (revision < 1 || limit != null && limit < 1 || limit == null && accessClient == null
@@ -569,9 +643,15 @@ public final class CorgiAdminClient {
             RequestOptions opts,
             boolean includeAuth,
             boolean allowRetry) {
+        return sendJson(method, path, body, opts, includeAuth, allowRetry, null);
+    }
+
+    private HttpResponse<byte[]> sendJson(String method, String path, byte[] body, RequestOptions opts,
+                                          boolean includeAuth, boolean allowRetry, String idempotencyKey) {
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
         URI target = URI.create(baseUri.toString() + path);
         Map<String, String> headers = new LinkedHashMap<>();
+        if (idempotencyKey != null) headers.put("Idempotency-Key", idempotencyKey);
         headers.put("Accept", "application/json");
         if (body != null && body.length > 0) {
             headers.put("Content-Type", "application/json");

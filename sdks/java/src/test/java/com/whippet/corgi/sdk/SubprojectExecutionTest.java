@@ -28,7 +28,9 @@ class SubprojectExecutionTest {
     private final List<Call> calls = new CopyOnWriteArrayList<>();
     private record Call(String method, String path, String token, JsonNode body) {}
     private final CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
-    private volatile boolean block;
+    private final CountDownLatch detailStarted = new CountDownLatch(1), releaseDetail = new CountDownLatch(1);
+    private volatile boolean block, blockDetail;
+    private volatile String validator;
     private volatile JsonNode hello = wire.get("childHello"), detail = wire.get("detail"),
             send = sp2.get("send"), availability = sp2.get("partialAvailability");
     private CorgiClient client;
@@ -51,6 +53,7 @@ class SubprojectExecutionTest {
                 String ref = body.at("/projects/0/ref").asText();
                 sample = ref.equals("testing") ? wire.get("parentHello") : ref.equals(id) ? sp2.get("directHello") : hello;
             } else if (path.endsWith("/availability")) {
+                validator = exchange.getRequestHeaders().getFirst("If-None-Match");
                 sample = availability;
                 if (path.contains(wire.at("/parentHello/response/projects/0/id").asText())) {
                     var parent = mapper.createObjectNode();
@@ -69,7 +72,17 @@ class SubprojectExecutionTest {
             else if (path.endsWith("/preview")) sample = sp2.get("preview");
             else if (path.endsWith("/apply")) sample = sp2.get("apply");
             else if (path.contains("/subprojects?")) sample = wire.get("list");
-            else sample = detail;
+            else {
+                sample = detail;
+                if (blockDetail) {
+                    detailStarted.countDown();
+                    try { releaseDetail.await(); } catch (InterruptedException e) { return; }
+                }
+            }
+            if (sample.path("http").asInt() == 304) {
+                exchange.sendResponseHeaders(304, -1);
+                return;
+            }
             var response = sample.get("response").deepCopy();
             if (external.startsWith("case-"))
                 ((ObjectNode) response.at("/projects/0")).put("id", childId(Integer.parseInt(external.substring(5))));
@@ -95,6 +108,7 @@ class SubprojectExecutionTest {
     }
 
     @AfterEach void stop() {
+        releaseDetail.countDown();
         release.countDown();
         if (client != null) client.close();
         server.stop(0);
@@ -374,5 +388,144 @@ class SubprojectExecutionTest {
         assertEquals("writer_model", preview.publications().get(0).modelId());
         assertTrue(applied.bindings().get(1).enabled());
         assertThrows(IllegalArgumentException.class, () -> admin.applySubprojectBindings("demo", plan, ""));
+    }
+
+    private void ownership(int revision, String binding) {
+        boolean pending = binding == null;
+        var snapshot = (ObjectNode) sp2.get("partialAvailability").deepCopy();
+        var summary = (ObjectNode) (pending ? wire.get("detail") : sp2.get("partialDetail")).deepCopy();
+        var body = (ObjectNode) summary.get("response");
+        body.put("revision", revision);
+        if (!pending) ((ObjectNode) body.at("/agents/1")).put("bindingId", binding);
+        var projection = (ObjectNode) snapshot.get("response");
+        projection.put("revision", 100 + revision).put("available", !pending).set("agents", body.get("agents"));
+        availability = snapshot;
+        detail = summary;
+    }
+
+    private void invokeWriter(SubprojectClient child, String binding) throws Exception {
+        send = sp2.get("send").deepCopy();
+        ((ObjectNode) send.get("response")).put("taskId", "task_" + binding);
+        assertEquals("task_" + binding, child.invoke("writer", SendMessageRequest.ofText("x")).getTask().getId());
+        assertEquals(binding, calls.get(calls.size() - 1).body.get("bindingId").asText());
+    }
+
+    @Test void ac15OriginalLeaseSurvivesBothTransfersAndDropsOldBindings() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("WS-001")) {
+            child.refresh();
+            var original = client.project(id);
+            ownership(7, "bind_a1");
+            assertEquals(7, child.status().revision());
+            invokeWriter(child, "bind_a1");
+            assertEquals(7, child.status().revision());
+            for (int revision : List.of(8, 10)) {
+                ownership(revision, null);
+                assertEquals(Subproject.Status.PENDING_CONFIGURATION, child.status().status());
+                assertNull(original.status("writer").bindingId());
+                var denied = assertThrows(SubprojectException.class,
+                        () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+                assertEquals("agent_not_configured", denied.getCode());
+                assertFalse(denied.isRetryable());
+                String next = revision == 8 ? "bind_b2" : "bind_a3";
+                ownership(revision + 1, next);
+                assertEquals(Subproject.Status.PARTIALLY_AVAILABLE, child.status().status());
+                assertSame(original, client.project(id));
+                invokeWriter(child, next);
+            }
+            ownership(7, "bind_a1");
+            assertEquals("invalid_response", assertThrows(SubprojectException.class, child::refresh).getCode());
+            assertEquals("bind_a3", original.status("writer").bindingId());
+            assertEquals(3, calls.stream().filter(c -> c.path.endsWith("/messages:send")).count());
+            assertEquals(2, calls.stream().filter(c -> c.path.equals("/v1/handshake")).count());
+            assertTrue(calls.stream().allMatch(c -> "Bearer fixture".equals(c.token)));
+        }
+        assertEquals(1, client.status().items().size());
+    }
+
+    @Test void lateDetailCannotRestoreOldOwner() throws Exception {
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            ownership(7, "bind_a1");
+            blockDetail = true;
+            var old = pool.submit(child::status);
+            assertTrue(detailStarted.await(2, TimeUnit.SECONDS));
+            blockDetail = false;
+            ownership(8, null);
+            assertEquals(8, child.status().revision());
+            releaseDetail.countDown();
+            var failure = assertThrows(ExecutionException.class, () -> old.get(2, TimeUnit.SECONDS));
+            assertEquals("invalid_response", ((SubprojectException) failure.getCause()).getCode());
+            assertFalse(client.project(id).agent("writer").isAvailable());
+        }
+    }
+
+    @Test void transferBetweenConditionalHeartbeatAndDetailInvalidatesValidator() throws Exception {
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            ownership(7, "bind_a1");
+            child.status();
+            ownership(8, null);
+            availability = mapper.createObjectNode().put("http", 304);
+            assertEquals(8, child.status().revision());
+            assertNotNull(validator);
+            assertTrue(client.project(id).plan().orElseThrow().project().agents().isEmpty());
+            assertFalse(client.project(id).agent("writer").isAvailable());
+            var error = assertThrows(SubprojectException.class, () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+            assertEquals("agent_not_configured", error.getCode());
+            assertThrows(SubprojectException.class, child::refresh);
+            assertNull(validator);
+            ownership(9, "bind_b2");
+            child.status();
+            invokeWriter(child, "bind_b2");
+        }
+    }
+
+    @Test void inFlightHeartbeatCannotRestoreBindingsInvalidatedByDetail() throws Exception {
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            ownership(7, "bind_a1");
+            var old = availability;
+            ownership(8, null);
+            availability = old;
+            blockDetail = true;
+            var reading = pool.submit(child::status);
+            assertTrue(detailStarted.await(2, TimeUnit.SECONDS));
+            block = true;
+            var heartbeat = pool.submit(() -> { child.refresh(); return null; });
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            releaseDetail.countDown();
+            assertEquals(8, reading.get(2, TimeUnit.SECONDS).revision());
+            release.countDown();
+            assertThrows(ExecutionException.class, () -> heartbeat.get(2, TimeUnit.SECONDS));
+            assertFalse(client.project(id).agent("writer").isAvailable());
+        }
+    }
+
+    @Test void deniedLeaseAndRotatedKeyDoNotShareState() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("WS-001")) {
+            child.refresh();
+            ownership(9, "bind_b2");
+            child.status();
+            detail = wire.get("denied");
+            assertEquals("project_inaccessible", assertThrows(SubprojectException.class, child::status).getCode());
+            assertTrue(client.project(id).plan().isEmpty());
+            assertTrue(parent.isAvailable());
+            assertThrows(SubprojectException.class, () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+        }
+        client.close();
+        calls.clear();
+        client = Corgi.connect(new Corgi.Options(endpoint, "rotated", List.of("testing"))
+                .allowInsecureHttp(true).clock(Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)));
+        assertTrue(client.waitUntilAvailable(Duration.ofSeconds(3)));
+        try (var child = client.project().openSubproject("WS-001")) {
+            child.refresh();
+            ownership(10, null);
+            assertEquals(10, child.status().revision());
+            assertNull(validator);
+            assertTrue(calls.stream().allMatch(c -> "Bearer rotated".equals(c.token)));
+            assertFalse(client.project(id).agent("writer").isAvailable());
+        }
     }
 }

@@ -372,4 +372,58 @@ class SubprojectTest {
                 admin.updateSubprojectPolicy("demo", parentId, new SubprojectPolicy(1, 120, null, null))).getCode());
         assertEquals(4, calls.size());
     }
+
+    @Test void ac14TransferContract() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        var wire4 = mapper.readTree(samples.resolve("sp4.json").toFile()).required("wire");
+        String id = wire4.at("/request/response/transferId").asText();
+        for (var entry : wire4.properties()) {
+            var name = entry.getKey();
+            reply = entry.getValue();
+            var body = reply.path("body");
+            String key = reply.at("/headers/Idempotency-Key").textValue();
+            int before = calls.size();
+            java.util.concurrent.Callable<Object> invoke = () -> switch (name) {
+                case "preview", "readOnly", "oldProjection" -> admin.previewSubprojectTransfer("alpha", childId);
+                case "inbox", "acceptedList", "noSession" -> Map.of("transfers", admin.listSubprojectTransfers("beta"));
+                case "request", "immediate", "missingKey", "blankReason", "staleRevision", "keyConflict", "alreadyPending" ->
+                    admin.requestSubprojectTransfer("alpha", childId, new TransferRequest(
+                            body.get("targetWorkspaceId").asText(), body.get("reason").asText(), body.get("epoch").asLong(),
+                            body.get("revision").asLong(), body.get("acceptImmediately").asBoolean()), key);
+                default -> {
+                    var decision = new TransferDecision(body.get("epoch").asLong(), body.get("revision").asLong(),
+                            body.get("reason").asText());
+                    yield switch (name) {
+                        case "accept", "staleEpoch" -> admin.acceptSubprojectTransfer("beta", id, decision);
+                        case "wrongSide" -> admin.acceptSubprojectTransfer("alpha", id, decision);
+                        case "reject", "emptyDecision" -> admin.rejectSubprojectTransfer("beta", id, decision);
+                        case "cancel" -> admin.cancelSubprojectTransfer("alpha", id, decision);
+                        default -> throw new AssertionError(name);
+                    };
+                }
+            };
+            int http = reply.get("http").asInt();
+            if (http == 400) {
+                assertThrows(IllegalArgumentException.class, invoke::call);
+                assertEquals(before, calls.size());
+                continue;
+            }
+            if (http == 200) {
+                assertEquals(reply.get("response"), mapper.readTree(mapper.writeValueAsBytes(invoke.call())), name);
+            } else {
+                var error = assertThrows(CorgiApiException.class, invoke::call);
+                assertEquals(http, error.getStatusCode());
+                assertEquals(reply.at("/response/error/code").asText(), error.getCode());
+                assertFalse(error.isRetryable());
+            }
+            assertEquals(before + 1, calls.size());
+            var call = calls.get(before);
+            assertEquals("Bearer admin", call.auth());
+            assertEquals(reply.get("method").asText(), call.method());
+            assertEquals(reply.get("path").asText(), call.uri());
+            assertEquals(key, call.key());
+            assertEquals(body, mapper.readTree(call.body()));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new TransferDecision(1, 7, "字".repeat(501)));
+    }
 }
