@@ -79,7 +79,7 @@ func TestSubprojectBrowserBindings(t *testing.T) {
 	f := newSPExecutionFixture(t)
 	child := f.create(t, "browser-bindings")
 	f.prepare(t, child, "writer")
-	login, closeDirectory := reviewDirectory(t, f.h.cfg, workspace)
+	login, closeDirectory := reviewDirectory(t, f.h.cfg, workspace, f.hosts...)
 	defer closeDirectory()
 	path := projectPath(workspace, f.parent.id) + "/subprojects"
 	run := func(actor, phase string) {
