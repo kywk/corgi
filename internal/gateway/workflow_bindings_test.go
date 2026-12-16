@@ -193,7 +193,7 @@ func TestCR40RunDispatchPolicy(t *testing.T) {
 	}
 }
 
-func registerRunWorker(t *testing.T, f fixture, s Scope) {
+func registerRunWorker(t *testing.T, f fixture, s Scope) string {
 	t.Helper()
 	project := NodeProject{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}
 	token := unpack[issuedKey](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", crObject{
@@ -207,6 +207,7 @@ func registerRunWorker(t *testing.T, f fixture, s Scope) {
 	if err != nil || got.code != 200 {
 		t.Fatalf("register: %d %v", got.code, err)
 	}
+	return token
 }
 
 func checkRunQueueDeadline(t *testing.T, g *Gateway, id string) {

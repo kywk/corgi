@@ -73,6 +73,7 @@ func TestSubprojectBrowserTransfers(t *testing.T) {
 			run(workspace, "request-reject")
 			run(otherWorkspace, "reject")
 			expect(t, "reject preserves binding", active().BindingID, initial.BindingID)
+			f.renewProvider()
 			run(workspace, "cancel")
 			expect(t, "cancel preserves binding", active().BindingID, initial.BindingID)
 			run(workspace, "request-accept")
@@ -85,6 +86,8 @@ func TestSubprojectBrowserTransfers(t *testing.T) {
 					run(otherWorkspace, "return")
 				}
 				f.state(t, p, "PENDING_CONFIGURATION", 0, 0, "writer", "reviewer")
+				// Keep the test provider online across the separate browser sessions.
+				f.renewProvider()
 				sp4Publish(t, f, p, ws)
 				run(ws, "configure")
 				pin := active()

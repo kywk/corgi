@@ -171,6 +171,10 @@ func TestSP41MovedLifecycle(t *testing.T) {
 	if err := g.db.QueryRow(`SELECT status='cancelled' AND decided_by='bob' AND decided_at IS NOT NULL AND decision_reason='subproject_archived' FROM gateway_subproject_transfers WHERE project_id=$1`, child).Scan(&ok); err != nil || !ok {
 		t.Fatalf("archive cancellation: %v", err)
 	}
+	var destinations int
+	if err := g.db.QueryRow(`SELECT count(DISTINCT workspace_id) FROM gateway_audit WHERE resource_id='tr_pending' AND action='subproject.transfer.cancel' AND reason_code='cancelled' AND actor_id='bob'`).Scan(&destinations); err != nil || destinations != 2 {
+		t.Fatalf("archive audit destinations=%d err=%v", destinations, err)
+	}
 	keyCall(t, g, "bob", "PATCH", patch, `{"revision":3,"independent":false,"denied":true,"rename":false,"archive":false,"reason":"closed"}`, 200)
 	spMovedCall(t, g, token, "POST", childPath+"/archive", archive, 404)
 	second := spMovedCall(t, g, token, "POST", parent, next, 201)["id"].(string)

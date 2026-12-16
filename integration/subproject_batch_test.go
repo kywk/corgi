@@ -22,6 +22,10 @@ type spBatchRow struct {
 
 func spBatchCall(t *testing.T, owner api, items []object, id string) (string, []spBatchRow) {
 	t.Helper()
+	return spBatchIn(t, owner, workspace, items, id)
+}
+func spBatchIn(t *testing.T, owner api, w string, items []object, id string) (string, []spBatchRow) {
+	t.Helper()
 	body := object{"items": items}
 	path := "/preview"
 	if id != "" {
@@ -31,7 +35,7 @@ func spBatchCall(t *testing.T, owner api, items []object, id string) (string, []
 	out := readJSON[struct {
 		BatchID string
 		Results []spBatchRow
-	}](t, owner.want(t, 200, "POST", spBindingPath+path, body))
+	}](t, owner.want(t, 200, "POST", spBindingsPath(w)+path, body))
 	if out.BatchID == "" || id != "" && id != out.BatchID || len(out.Results) != len(items) {
 		t.Fatal("invalid batch envelope")
 	}

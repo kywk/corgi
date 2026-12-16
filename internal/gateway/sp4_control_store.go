@@ -222,6 +222,12 @@ func (op *operation) auditTransfer(t spTransfer, parent, action, reason string, 
 	e.PreviousRevision, e.Revision = t.Revision, revision
 	e.ReasonCode = t.Status
 	e.Reason = fmt.Sprintf("source=%s target=%s parent=%s epoch=%d reason=%s", t.Source, t.Target, parent, t.Epoch, reason)
+	if action == "accept" {
+		e.Reason += fmt.Sprintf(" new_epoch=%d rename=false archive=false bindings=retired", t.Epoch+1)
+	}
+	// Never copy an archiving consumer's credential or local identity into
+	// the destination audit. The decision retains its initiating actor.
+	e.CredentialID, e.TargetActorID, e.UserID = "", "", ""
 	for _, w := range []string{t.Source, t.Target} {
 		e.WorkspaceID = w
 		if err := op.audit(e); err != nil {

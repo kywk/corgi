@@ -3,10 +3,12 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/whippet/corgi/internal/artifact"
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 func TestSP4HistoryDownload(t *testing.T) {
@@ -26,39 +28,49 @@ func TestSP4HistoryDownload(t *testing.T) {
 	draft := unpack[ReleaseDraft](t, f.base.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(1, "publish", settings)))
 	pw07Publish(t, f.base, draft, path, policyTestAuthor, policyTestReviewer)
 	f.call(f.preview(1), 200)
-	registerRunWorker(t, f.base, scope)
+	worker := f.base.withResourceHosts(routeNodeDirect, []Scope{scope}, "worker")
+	worker.config.PublicBaseURL = "https://example.invalid"
+	worker.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir(), InlineBytes: 1}
+	worker.base = worker.start()
+	token := registerRunWorker(t, worker, scope)
 	snapshot := pa21Request(t, f.g, f.owner.Token, "/v1/projects/"+f.parent+"/subprojects/"+f.child, "", 200)
 	task := f.call(f.send(snapshot, "file"), 200)
 	ref := artifact.Ref{Task: regString(task, "taskId"), Artifact: "file"}
-	cfg := f.base.config
-	cfg.PublicBaseURL = "https://example.invalid"
-	cfg.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir(), InlineBytes: 1}
-	g := openEnterprise(t, cfg, AdminConfig{})
-	// Stage the external object outside the transaction, then attach it with the terminal transition.
-	releaseExec(t, g.db, "UPDATE gateway_tasks SET status='running' WHERE id=$1", ref.Task)
+	g := worker.app
+	claim, err := worker.exchange("POST", "/nodes/worker/claim", token, "", crObject{"request_id": "file-attempt", "task_id": ref.Task}, func(r *http.Request) { r.Header.Set(modelmeter.AccountingHeader, "1") })
+	if err != nil || claim.code != 200 {
+		t.Fatalf("claim: %d, %v", claim.code, err)
+	}
+	work := unpack[map[string]assignment](t, claim)["assignment"]
+	worker.loadTaskResources("worker", token, work)
+	if work.TaskID != ref.Task {
+		t.Fatal("wrong assignment")
+	}
+	// Add a binary part through the artifact store during an actual worker lease.
 	content := []byte("fixture file")
 	prepared, err := g.prepareArtifact(t.Context(), g.db, ref, []artifact.Part{{Kind: "file", MediaType: "application/octet-stream", Body: content}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := g.evaluationTx(t.Context(), func(op *operation) error {
-		if err := prepared.Attach(op.ctx, op.tx); err != nil {
-			return err
-		}
-		_, err := op.exec("UPDATE gateway_tasks SET status='succeeded' WHERE id=$1", ref.Task)
-		return err
+		return prepared.Attach(op.ctx, op.tx)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	worker.finishPublished("worker", token, work, "succeeded", `{"result":"ok"}`)
 	request := httptest.NewRequest("GET", "/v1/projects/"+f.child+"/agents/direct/http/tasks/"+ref.Task, nil)
 	request.SetPathValue("project", f.child)
 	request.Header.Set("Authorization", "Bearer "+f.owner.Token)
 	var link string
 	if err := g.DeliverArtifacts(request, "direct", ref.Task, func(results []artifact.Result) error {
-		if len(results) != 1 || len(results[0].Parts) != 1 {
+		if len(results) != 2 {
 			return artifact.ErrInvalid
 		}
-		link = results[0].Parts[0].URL
+		for _, result := range results {
+			if result.Ref == ref && len(result.Parts) == 1 {
+				link = result.Parts[0].URL
+			}
+		}
 		return nil
 	}); err != nil || link == "" {
 		t.Fatalf("missing signed file: %v", err)

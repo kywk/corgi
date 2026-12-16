@@ -168,9 +168,13 @@ func (c *subprojectLifecycle) apply(op *operation, in subprojectChange) error {
 		return err
 	}
 	if in.reason != "" {
-		if _, err = op.exec(`UPDATE gateway_subproject_transfers
- SET status='cancelled',decided_by=$3,decided_at=$4,decision_reason='subproject_archived'
- WHERE project_id=$1 AND source_workspace_id=$2 AND status='pending'`, c.ID, w, op.actor.Actor.ID, op.now); err != nil {
+		pending, err := scanTransfer(op.row("SELECT "+spTransferFields+` FROM gateway_subproject_transfers
+ WHERE project_id=$1 AND source_workspace_id=$2 AND status='pending' FOR UPDATE`, c.ID, w))
+		if err == nil {
+			if err = op.recordTransferDecision(&pending, c.Parent, "cancelled", "subproject_archived", c.Revision); err != nil {
+				return err
+			}
+		} else if err != sql.ErrNoRows {
 			return err
 		}
 		if err = op.changeProjectStatus(&c.project, projectArchived, in.reason); err != nil {

@@ -241,14 +241,15 @@ type modelReservationRequest struct {
 }
 
 type gatewayProxy struct {
-	base     string
-	client   *http.Client
-	mu       sync.Mutex
-	seen     map[exchange]int
-	reserves map[string]modelReservationRequest
-	upgraded []net.Conn
-	drop     exchange
-	down     bool
+	base       string
+	client     *http.Client
+	mu         sync.Mutex
+	seen       map[exchange]int
+	reserves   map[string]modelReservationRequest
+	upgraded   []net.Conn
+	drop       exchange
+	pauseReply func(*http.Response)
+	down       bool
 }
 
 func newGatewayProxy(t *testing.T, gatewayURL string) *gatewayProxy {
@@ -266,11 +267,15 @@ func newGatewayProxy(t *testing.T, gatewayURL string) *gatewayProxy {
 			path := r.Request.URL.Path
 			p.mu.Lock()
 			p.seen[exchange{path, r.StatusCode}]++
+			pause := p.pauseReply
 			drop := p.drop == (exchange{path, r.StatusCode})
 			if drop {
 				p.drop = exchange{}
 			}
 			p.mu.Unlock()
+			if pause != nil {
+				pause(r)
+			}
 			if drop {
 				_ = r.Body.Close()
 				panic(http.ErrAbortHandler)

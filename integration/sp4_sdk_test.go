@@ -1,8 +1,11 @@
 package integration
 
 import (
+	"net/http"
 	"os"
+	"sync"
 	"testing"
+	"time"
 )
 
 // The example process never receives the destination workspace or an
@@ -32,8 +35,40 @@ func TestSubprojectLiveTransfer(t *testing.T) {
 			expect(t, "request", transfer["status"], any("pending"))
 			send("PENDING")
 			next("SP4_PENDING", 0)
+			// Hold an actual A1 heartbeat response until the transfer commits.
+			// No response or validator is synthesized by the proxy.
+			held, release := make(chan int, 1), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			proxy.mu.Lock()
+			proxy.pauseReply = func(r *http.Response) {
+				if r.Request.URL.Path == spRoot(p)+"/availability" {
+					select {
+					case held <- r.StatusCode:
+					case <-release:
+						return
+					}
+					<-release
+				}
+			}
+			proxy.mu.Unlock()
+			select {
+			case status := <-held:
+				if status != 200 && status != 304 {
+					t.Fatalf("pending heartbeat HTTP %d", status)
+				}
+				t.Logf("delaying A1 heartbeat HTTP %d until B2", status)
+			case <-done:
+				t.Fatal("connection closed while pending")
+			case <-time.After(15 * time.Second):
+				t.Fatal("missing background heartbeat")
+			}
 			decision := object{"epoch": current["epoch"], "revision": current["revision"], "reason": "take ownership"}
 			target.want(t, 200, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/transfers/"+transfer["transferId"].(string)+"/accept", decision)
+			proxy.mu.Lock()
+			proxy.pauseReply = nil
+			proxy.mu.Unlock()
+			unblock()
 			spCheckDenied(t, f.caller.want(t, 404, "GET", spRoot(other), nil))
 			spCheckDenied(t, other.consumer.want(t, 404, "GET", spRoot(p), nil))
 			for _, phase := range []struct {
