@@ -148,7 +148,8 @@ def main():
                        "\n請直接以繁體中文回答學生。")
         record(task_id, "worker", config.worker_model, "answered")
         if bridge.tool("status", attempt_id=attempt)["status"] == "running":
-            bridge.tool("finish", attempt_id=attempt, status="succeeded", output=answer)
+            output = json.dumps({"answer": answer}, ensure_ascii=False) if task.get("output_required") else answer
+            bridge.tool("finish", attempt_id=attempt, status="succeeded", output=output)
         else:
             bridge.tool("finish", attempt_id=attempt, status="cancelled")
     except Exception as exc:

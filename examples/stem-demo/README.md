@@ -34,7 +34,7 @@ python3 -B examples/stem-demo/site/server.py
 
 將 external 路由的 Agent 分配給 classroom／stem-demo 並發布，將 STEM_A2A_URL 設成該發布介面。外部 Agent 綁定 MCP Manager Provider 清冊中的模型，Workspace 須取得該 Provider 的授權。節點的 projects 使用相同的 Workspace／Project 配對。[Provider 契約](../../contracts/workbench-providers-v1.md)
 
-兩種 Worker 都要求 v2 清單的 result_mode 為 gateway_verified。依[資源政策指南](../../docs/guides/agent-resource-policy.md)核准節點能力並發布適用的必要步驟（例如 redact_literals）。Worker 交付候選文字，由 Gateway 驗證。須確認發布目標將核准結果交付為上述 A2A Artifact。
+兩種 Worker 都要求 v2 清單的 result_mode 為 gateway_verified。依[資源政策指南](../../docs/guides/agent-resource-policy.md)核准節點能力並發布適用的必要步驟（例如 redact_literals）。發布任務帶有 `output_required: true` 時，候選文字須為符合輸出 Schema 的單一 JSON 值。OpenCode 宿主會將答案編碼成 `{"answer":"…"}`，Go ChatWorker 則需事先將模型輸出契約設為同一格式。由 Gateway 驗證後交付。須確認發布目標將核准結果交付為上述 A2A Artifact。
 
 ### 使用 OpenCode 宿主
 

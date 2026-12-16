@@ -11,7 +11,7 @@ import (
 func TestWorkerSuccess(t *testing.T) {
 	assignment := runtime.Assignment{
 		Lease:  runtime.Lease{AttemptID: "attempt-test", LeaseVersion: 2},
-		TaskID: "task-test", ProjectID: "project-test", WorkspaceID: "workspace-test", UserID: "user-test",
+		TaskID: "task-test", ProjectID: "prj_00000000-0000-4000-8000-000000000001", WorkspaceID: "workspace-test", UserID: "user-test",
 		Input: json.RawMessage(`{"text":"one two three"}`),
 	}
 	store := func(_ context.Context, a runtime.Assignment, output string) (string, error) {
@@ -65,5 +65,27 @@ func TestWorkerCancellationWaitsForCleanup(t *testing.T) {
 	case <-stored:
 		t.Fatal("late output reached result storage")
 	default:
+	}
+}
+
+func TestGatewayOutputBypassesStore(t *testing.T) {
+	worker := newWorker(countWords, func(context.Context, runtime.Assignment, string) (string, error) {
+		t.Fatal("candidate reached host storage")
+		return "", nil
+	})
+	for _, tc := range []struct {
+		wire, want string
+	}{
+		{`{"input":{"text":"one two"},"output_required":true}`, `{"answer":"2 words"}`},
+		{`{"input":{"text":"one two"},"agent_resources":{"manifest_version":2,"result_mode":"gateway_verified"}}`, "2 words"},
+	} {
+		var a runtime.Assignment
+		if err := json.Unmarshal([]byte(tc.wire), &a); err != nil {
+			t.Fatal(err)
+		}
+		got, err := worker(t.Context(), a)
+		if err != nil || got.Status != runtime.Succeeded || got.ResultRef != "" || got.Output == nil || *got.Output != tc.want {
+			t.Fatalf("expected %q, got %+v, %v", tc.want, got, err)
+		}
 	}
 }

@@ -127,6 +127,7 @@ class OpenCodeManifest(unittest.TestCase):
 
     def test_load_receipt_precedes_inference_and_preserves_instruction_layers(self):
         task = self.assignment()
+        task["output_required"] = True
         task["resume_input"] = {"question": "十進位"}
         calls = []
 
@@ -159,6 +160,7 @@ class OpenCodeManifest(unittest.TestCase):
             self.assertIn("1 + 1", prompt)
             self.assertIn("十進位", prompt)
         self.assertEqual(calls[-1][1]["status"], "succeeded")
+        self.assertEqual(json.loads(calls[-1][1]["output"]), {"answer": "synthetic answer"})
 
     def test_unsupported_manifest_reports_failed_load(self):
         task = self.assignment()
