@@ -223,7 +223,11 @@ class NativeMessagesTest {
                 var thread = new Thread(send);
                 thread.start();
                 try {
-                    while (paths.isEmpty() || thread.getState() != Thread.State.TIMED_WAITING) Thread.sleep(5);
+                    // The HTTP response wait can also be TIMED_WAITING. Close only during backoff.
+                    while (thread.getState() != Thread.State.TIMED_WAITING
+                            || Arrays.stream(thread.getStackTrace()).noneMatch(frame ->
+                                    frame.getClassName().equals(ProjectClient.class.getName())
+                                            && frame.getMethodName().equals("awaitRetry"))) Thread.sleep(5);
                     switch (reason) {
                         case "interrupted" -> thread.interrupt();
                         case "closed" -> client.close();

@@ -11,7 +11,12 @@ import type { FetchLike, RetryPolicy } from "./types.js";
 export type Source = "discover" | "manifest" | "hybrid";
 export type RegistrationMode = "auto" | "verify-only";
 export type Profile = "standard" | "background" | "realtime";
+export interface SubprojectSelector {
+  parent: string;
+  externalProjectId: string;
+}
 export interface ProjectOptions {
+  subproject?: SubprojectSelector;
   profile?: Profile;
   requireOnline?: boolean;
   ref?: string;
@@ -92,7 +97,6 @@ export interface ProjectSummary {
   parentProjectId: string | null;
 }
 export interface ProjectResult extends ProjectSummary {
-  parentProjectId: null;
   index: number;
   accessClient: string;
   permissions: { access: true; createSubproject: boolean; actions: string[] };
@@ -137,6 +141,7 @@ function reference(ref: string | undefined) {
 }
 
 export interface Declaration {
+  subproject?: SubprojectSelector;
   ref: string;
   source: Source;
   mode: RegistrationMode;
@@ -150,7 +155,16 @@ export function declare(p: ProjectOptions, defaults: ProjectOptions = {}): Decla
   check(p && typeof p === "object");
   const manifest = p.manifest === undefined ? undefined : validate(p.manifest);
   const project = manifest?.project;
-  const ref = reference(p.ref ?? (typeof project === "string" ? project : project?.id));
+  let subproject: SubprojectSelector | undefined;
+  if (p.subproject !== undefined) {
+    check(p.subproject && typeof p.subproject === "object" && p.ref === undefined && !manifest &&
+      Object.keys(p.subproject).every(k => k === "parent" || k === "externalProjectId") &&
+      typeof p.subproject.externalProjectId === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(p.subproject.externalProjectId),
+      "Invalid subproject selector");
+    subproject = { parent: reference(p.subproject.parent), externalProjectId: p.subproject.externalProjectId };
+  }
+  const ref = subproject ? subproject.parent + "/" + subproject.externalProjectId :
+    reference(p.ref ?? (typeof project === "string" ? project : project?.id));
   if (project) check(typeof project === "string" ? ref === project :
     ref === project.id || ref === project.slug, "Project mismatch");
   const source = p.source ?? defaults.source ?? (manifest ? "manifest" : "discover");
@@ -160,7 +174,7 @@ export function declare(p: ProjectOptions, defaults: ProjectOptions = {}): Decla
   let request: string;
   if (source === "discover") {
     check(!manifest, "Discovery cannot carry a manifest");
-    request = JSON.stringify({ ref, source, manifestVersion: "1.0" });
+    request = JSON.stringify({ ...(subproject ? { subproject } : { ref }), source, manifestVersion: "1.0" });
   } else {
     check(manifest && (source === "manifest" || source === "hybrid"), "Manifest required");
     request = manifest.handshake(source);
@@ -172,7 +186,7 @@ export function declare(p: ProjectOptions, defaults: ProjectOptions = {}): Decla
   const profile = p.profile ?? defaults.profile ?? "standard";
   const requireOnline = p.requireOnline ?? defaults.requireOnline ?? false;
   check(["standard", "background", "realtime"].includes(profile) && typeof requireOnline === "boolean");
-  return { ref, source, mode, manifest, body, profile, requireOnline };
+  return { ref, subproject, source, mode, manifest, body, profile, requireOnline };
 }
 
 export function failure(code: string, category = "HandshakeError") {
@@ -198,7 +212,14 @@ function verify(data: unknown, d: Declaration): PlanResult {
     return data;
   }
   const m = d.manifest;
-  if (d.ref !== p.id && d.ref !== p.slug || typeof m?.project === "object" &&
+  const selector = d.subproject;
+  if (p.parentProjectId !== null && (p.parentProjectId === p.id || p.permissions.createSubproject ||
+      p.slug !== null || d.source !== "discover" || p.missing.length || !selector && d.ref !== p.id))
+    throw failure("invalid_handshake");
+  const matches = selector
+    ? p.parentProjectId && (!selector.parent.startsWith("prj_") || selector.parent === p.parentProjectId)
+    : d.ref === p.id || d.ref === p.slug;
+  if (!matches || typeof m?.project === "object" &&
       (m.project.id !== p.id || m.project.slug !== undefined && m.project.slug !== p.slug))
     throw failure("project_inaccessible", "AuthorizationError");
   if (m?.accessClient && m.accessClient !== p.accessClient)
@@ -267,7 +288,7 @@ export class Control {
       check(["discover", "manifest", "hybrid"].includes(options.source), "Invalid source");
     if (options.projects !== undefined) {
       check(Array.isArray(options.projects) && options.projects.length &&
-        options.manifest === undefined && options.ref === undefined);
+        options.manifest === undefined && options.ref === undefined && options.subproject === undefined);
       this.declarations = Array.from(options.projects, p =>
         declare(typeof p === "string" ? { ref: p } : p, options));
     } else this.declarations = [declare(options)];

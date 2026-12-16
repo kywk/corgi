@@ -11,6 +11,7 @@ export interface CorgiApiErrorInit {
   traceId?: string;
   actionRequired?: string;
   externalProjectId?: string;
+  agentName?: string;
   cause?: unknown;
 }
 
@@ -20,6 +21,7 @@ export interface CorgiApiErrorInit {
  */
 export class CorgiApiError extends Error {
   readonly externalProjectId?: string;
+  readonly agentName?: string;
   readonly category: string;
   readonly reasons: string[];
   readonly actionRequired?: string;
@@ -36,6 +38,7 @@ export class CorgiApiError extends Error {
     super(init.message, init.cause !== undefined ? { cause: init.cause } : undefined);
     this.name = "CorgiApiError";
     this.externalProjectId = init.externalProjectId;
+    this.agentName = init.agentName;
     this.category = init.category ?? category(init.statusCode, init.code);
     this.reasons = init.reasons ?? [];
     this.traceId = init.traceId;

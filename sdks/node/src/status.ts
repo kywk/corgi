@@ -329,7 +329,8 @@ export class Cache {
       manifestHash: demand && this.declaration.manifest?.manifestHash,
       registration, available, ready: available && online === "online" && row.ready, online,
       state: state === "AVAILABLE" && !available ? "UNAVAILABLE" : state,
-      reason: this.switching ? "reloading" : reason ??
+      reason: this.switching ? "reloading" :
+        (project?.parentProjectId && !row?.available ? row?.reason ?? problem?.code : undefined) ?? reason ??
         (row?.reason?.endsWith("_revoked") ? row.reason : undefined) ??
         pending ?? problem?.code ?? (row?.enabled && !authorized ? "permission_denied" : !fresh && row ? "status_expired" :
         row?.available && !allowed ? "runtime_unavailable" : row?.reason ??

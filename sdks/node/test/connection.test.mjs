@@ -110,7 +110,7 @@ test("synchronous option validation before any project starts", async () => {
   assert.equal(calls, 0);
 });
 
-test("SP1 parent handshake accepts effective creation permission but rejects a child", async () => {
+test("AC01 parent handshake accepts effective creation permission and rejects self-parenting", async () => {
   const { readFile } = await import("node:fs/promises");
   const url = new URL("../../../integration/testdata/subproject/handshake.json", import.meta.url);
   const { request, response } = JSON.parse(await readFile(url, "utf8"));

@@ -24,3 +24,14 @@
   .subproject-limit { width: 100%; }
   .subproject-limit .ag-field { max-width: none; flex-basis: 100%; }
 }
+.subproject-row > .button { margin-top: 12px; }
+dialog.subproject-editor.project-status-dialog { inline-size: min(42rem, calc(100% - 32px)); }
+.subproject-editor .ag-stack > *, .subproject-requirement > * { min-inline-size: 0; }
+.subproject-requirement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
+}
+.subproject-requirement select { width: 100%; max-width: 100%; }

@@ -85,6 +85,7 @@ func NewSubprojectClient(ctx context.Context, opts Options) (*SubprojectClient, 
 		c.Close()
 		return nil, configError("invalid_request", "one discover parent required")
 	}
+	context.AfterFunc(c.ctx, c.Close)
 	return &SubprojectClient{c, ds[0].ref}, nil
 }
 
@@ -223,7 +224,7 @@ func (s SubprojectClient) GetSubproject(ctx context.Context, id string) (*Subpro
 	}
 	for _, a := range detail.Agents {
 		if a.Error != nil {
-			a.Error.ExternalProjectID = detail.ExternalProjectID
+			a.Error.ExternalProjectID, a.Error.AgentName = detail.ExternalProjectID, a.Name
 		}
 	}
 	return &detail, nil

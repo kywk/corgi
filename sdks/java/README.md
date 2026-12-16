@@ -94,9 +94,9 @@ try (CorgiClient client = Corgi.connect(multi);
 
 單專案可省略選取，多專案用 `client.project(ref)`。相同探索專案的 ID 和 Slug 共用狀態。可用 `client.projects().open(ref)` 加入探索專案或重驗遭拒的專案。401 或 Key 過期會清除全部專案快照，需換 Key 重新連線。預設要求 HTTPS，僅測試時使用 `allowInsecureHttp(true)`。
 
-## 子專案建立與查詢（SP1）
+## 子專案建立與查詢
 
-沿用母案 Workspace Key 和 `discover`。管理員另須為該母案的 Access Client 開放建立權，預設關閉。母案握手的 `parentProjectId` 為 null，`permissions().createSubproject()` 回有效建立權。下列操作只取得快照，不啟動子案握手或心跳。SP1 不支援子案送件。
+沿用母案 Workspace Key 和 `discover`。管理員另須為該母案的 Access Client 開放建立權，預設關閉。母案握手的 `parentProjectId` 為 null，`permissions().createSubproject()` 回有效建立權。下列操作只取得快照，不啟動子案握手或心跳。
 
 ```java
 try (var client = Corgi.connect(new Corgi.Options(endpoint, key, List.of("testing")))) {
@@ -116,7 +116,33 @@ try (var client = Corgi.connect(new Corgi.Options(endpoint, key, List.of("testin
 - `listSubprojects()` 預設每頁 50 筆。四個參數依序為外部 ID、狀態、筆數（1–100）、游標，null 表示省略。下一頁沿用相同身分、母案與篩選，傳入 `page.nextCursor()`，null 表示末頁。`subproject(externalProjectId)` 精確查詢，無可見結果回 `Optional.empty()`。`getSubproject(childId)` 只收正式子案 ID。
 - `SubprojectException` 繼承 `CorgiApiException`，保留 HTTP 狀態、業務碼、等待時間，以及請求有帶的 `getExternalProjectId()`、`getIdempotencyKey()`。401 停用 Key，403 檢查建立權，404 不區分不存在、錯母案或失權。409 不重試，請分別處理同鍵異內容 `idempotency_conflict`、外部 ID 異名 `external_project_id_conflict`、非法狀態 `invalid_state` 和超額 `subproject_limit_exceeded`。
 
-[可執行範例](../../examples/subproject/java/README.md)會建立、同鍵重送並核對查詢結果。
+### 子案心跳與送件
+
+母案握手完成後，以下用同一把 Key 開啟兩案。服務重啟可直接沿用外部 ID。每個參照第一次呼叫 `status()`、`refresh()` 或 `invoke()` 才用 `subproject.parent` 和 `externalProjectId` 握手，僅用 discover。子案不能宣告需求、建立下一層或沿用母案配給。
+
+```java
+try (var a = parent.openSubproject("WS-001");
+     var b = parent.openSubproject("WS-002")) {
+    for (var child : List.of(a, b)) {
+        var detail = child.status();
+        if (detail.agents().stream().anyMatch(agent -> agent.name().equals("writer") && agent.available())) {
+            var request = SendMessageRequest.ofData(java.util.Map.of("note_id", "welcome"));
+            var task = child.invoke("writer", request).getTask();
+            System.out.println(task.getId());
+        }
+    }
+} catch (SubprojectException e) {
+    // 即使剛查到可用，送件時仍可能已撤配。交給管理員確認。
+    if (!"agent_not_configured".equals(e.getCode())) throw e;
+    System.err.println(e.getExternalProjectId() + " / " + e.getAgentName());
+}
+```
+
+- `refresh()` 更新執行快照。`status()` 另查詳情，回傳 `Subproject.Detail`，含 `configured`、`available`、`total` 和可見需求。狀態有 ARCHIVED、SUSPENDED、AVAILABLE、PARTIALLY_AVAILABLE、PENDING_CONFIGURATION、UNAVAILABLE。部分可用時逐項判斷。
+- 同一 Client 內的相同子案共用一份排程，繼承母案的心跳頻率（預設 10 秒）與排隊設定。以正式 ID 讀取 availability，帶 ETag，不傳 manifestHash。主動更新與進行中的心跳合併，304 不延長證據。最後一個參照 `close()` 即停止追蹤，伺服器配置保留。若另用 `client.projects().open(childId)` 明確開啟，該連線持續到 Client 關閉。輪替 Key 時關閉舊 Client 並重新連線。
+- 握手逐案送出，HTTP 200 的 `errors[0]` 仍會拋出例外，保留業務碼與追蹤資訊。子案送件不自動重播。未配給會在本機阻擋（狀態碼 0）或由 Gateway 回 409 `agent_not_configured`，兩者均可讀取外部 ID、需求名稱與 `isRetryable() == false`，不排隊也不轉送母案。
+
+[可執行範例](../../examples/subproject/java/README.md)包含建立、重送與雙案部分啟用流程。
 
 ## 心跳、等待與換版
 
@@ -237,7 +263,7 @@ try {
 }
 ```
 
-### 子專案政策（SP1）
+### 子專案政策
 
 管理清單的選填欄位 `latestRejection` 只向可調整政策的工作區管理員提供最近一筆仍保留的建立拒絕時間 `at`（UTC）與錯誤碼 `code`。欄位省略時不能推定從未遭拒。
 
@@ -254,6 +280,23 @@ var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
 ```
 
 清單不分頁，含 `activeCount`、`pendingCount` 與各案時間，未使用的 `lastUsedAt` 為 null。母案未封存上限預設 100，來源 Client 跨 Key、跨母案每 60 秒預設可新增 10 筆，兩者皆須正整數。只改上限時最後兩欄同傳 null，只改建立權時上限傳 null。修訂初始為 1，寫入回 `revision` 和 `auditId`。409 先重讀確認，不自動重送。
+
+### 單案配給與啟用
+
+在子案現屬工作區使用有 `binding.manage` 的具名工作區管理員會話。先以空清單預覽，從 `publications()` 選當地已啟用版本，依子案需求名稱提出變更。以下的 `revision` 取自管理清單的子案列。
+
+```java
+var initial = admin.previewSubprojectBindings(ws, new CorgiAdminClient.BindingPlan(childId, revision, List.of()));
+var pub = initial.publications().stream().filter(p -> p.alias().equals("compose")).findFirst().orElseThrow();
+var change = new CorgiAdminClient.BindingChange("writer", pub.publicationId(), pub.publicationRevision(), true);
+var plan = new CorgiAdminClient.BindingPlan(childId, revision, List.of(change));
+var preview = admin.previewSubprojectBindings(ws, plan);
+// 顯示 proposed 與 missing，待管理員確認後才執行
+var applied = admin.applySubprojectBindings(ws, plan, preview.previewHash());
+System.out.println(applied.auditId());
+```
+
+每次限一案、最多 100 個需求。確認時變更清單不可空，首次明確設定 `enabled=true` 才啟用新案。409 `revision_conflict` 須重讀並再次確認，`invalid_state` 先檢查需求及當地資源。
 
 ### Access Client 與共用身分
 

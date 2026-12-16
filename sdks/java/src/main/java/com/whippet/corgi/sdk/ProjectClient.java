@@ -13,6 +13,9 @@ import static com.whippet.corgi.sdk.Status.Connection.*;
 public final class ProjectClient {
     final CorgiClient client;
     private Corgi.Project spec;
+    private final SubprojectClient.Selector selector;
+    int leases;
+    boolean explicit;
     private final Set<String> required = new LinkedHashSet<>();
     private final Map<String, Evidence> desired = new LinkedHashMap<>(), retained = new LinkedHashMap<>();
     private final Map<String, Status> observed = new HashMap<>();
@@ -23,6 +26,7 @@ public final class ProjectClient {
     private long disconnect, expires, minimum, earliest = Long.MIN_VALUE;
     private int failures, rotation;
     private long revision = -1;
+    private long detailRevision = -1;
     private boolean enabled;
     private final Map<String, NativeMessage.Pin> tasks = recentPins();
     private final Map<String, String> messages = recentPins();
@@ -51,6 +55,11 @@ public final class ProjectClient {
     }
 
     ProjectClient(CorgiClient client, Corgi.Project spec) {
+        this(client, spec, null);
+    }
+
+    ProjectClient(CorgiClient client, Corgi.Project spec, SubprojectClient.Selector selector) {
+        this.selector = selector;
         this.client = client;
         configure(spec);
     }
@@ -68,11 +77,18 @@ public final class ProjectClient {
         }
     }
 
+    boolean matchesScope(ProjectClient other, ProjectResult result) {
+        return (other.plan == null || Objects.equals(other.plan.project().parentProjectId(), result.parentProjectId()))
+                && (selector == null || other.selector == null || selector.equals(other.selector));
+    }
+
     boolean canMerge(ProjectClient other) {
         return spec.source() == Corgi.Source.DISCOVER && other.spec.source() == Corgi.Source.DISCOVER;
     }
 
     void mergeInto(ProjectClient other) {
+        other.leases += leases;
+        other.explicit |= explicit;
         var pending = refresh;
         refresh = null;
         cancel();
@@ -81,7 +97,7 @@ public final class ProjectClient {
         client.notifyAll();
     }
 
-    private ProjectClient root() { return delegate == null ? this : delegate.root(); }
+    ProjectClient root() { return delegate == null ? this : delegate.root(); }
 
     public String id() {
         synchronized (client) { return root().id; }
@@ -164,6 +180,20 @@ public final class ProjectClient {
         return page;
     }
 
+    /** A lazy, independently closeable reference. No network traffic until first use. */
+    public SubprojectClient openSubproject(String externalProjectId) {
+        validateExternalId(externalProjectId);
+        return new SubprojectClient(this, externalProjectId);
+    }
+
+    ProjectClient acquire(String external) {
+        requireSubprojectAccess(false);
+        var parent = root();
+        var spec = new Corgi.Project(parent.spec.ref()).withProfile(parent.spec.profile())
+                .withDispatch(parent.spec.dispatch());
+        return client.acquire(new SubprojectClient.Selector(parent.id, external), spec);
+    }
+
     public Optional<Subproject> subproject(String externalProjectId) {
         validateExternalId(externalProjectId);
         var items = listSubprojects(externalProjectId, null, null, null).subprojects();
@@ -178,6 +208,16 @@ public final class ProjectClient {
         checkChild(detail.id(), detail.parentProjectId(), detail.externalProjectId(), null);
         if (!childId.equals(detail.id())) throw invalidChild();
         return detail;
+    }
+
+    // Detail and availability revisions are separate counters.
+    void checkDetail(Subproject.Detail detail, String external) {
+        require();
+        if (!external.equals(detail.externalProjectId()) || detail.permissions() == null
+                || !detail.permissions().access() || detail.permissions().createSubproject())
+            throw new CorgiApiException(403, "project_inaccessible", "Unexpected child", null, false, null);
+        if (detail.revision() < 1 || detail.revision() < detailRevision) throw invalidChild();
+        detailRevision = detail.revision();
     }
 
     private static void validateExternalId(String value) {
@@ -204,6 +244,8 @@ public final class ProjectClient {
         synchronized (client) {
             client.checkControlKey();
             require();
+            if (root().plan.project().parentProjectId() != null)
+                throw RegistrationProtocol.configuration("Nested subprojects are not supported");
             var permissions = root().plan.project().permissions();
             if (!permissions.actions().contains("discover") || create && !permissions.createSubproject())
                 throw new CorgiApiException(403, "forbidden", "Subproject operation not granted", null, false, null);
@@ -313,6 +355,10 @@ public final class ProjectClient {
 
     private NativeMessage.Binding activeBinding(String name, boolean resume) {
         var project = status();
+        var evidence = active(name);
+        if (isChild() && evidence != null && "agent_not_configured".equals(evidence.agent().reason()))
+            throw new CorgiApiException(0, "agent_not_configured", "Agent not configured",
+                    null, false, null, null, null, evidence.agent().error());
         if (plan == null || projectReason(now()) != null) throw new ProjectUnavailableException(project);
         var status = current(name, resume ? "resume" : "invoke");
         if (!status.available()) throw new AgentUnavailableException(status);
@@ -376,7 +422,7 @@ public final class ProjectClient {
             if ("AuthenticationError".equals(error.getCategory())) client.invalidate("invalid_key");
             else if (!root().terminal() && Set.of("project_inaccessible", "access_client_mismatch", "project_suspended").contains(error.getCode()))
                 root().stop(UNAUTHORIZED, error.getCode());
-            else if (binding != null && !terminal() && Set.of("version_mismatch", "resource_revoked",
+            else if (binding != null && !terminal() && Set.of("agent_not_configured", "version_mismatch", "resource_revoked",
                     "binding_disabled", "binding_conflict", "version_conflict", "permission_denied", "evidence_expired").contains(error.getCode())) {
                 rejected.put(new Version(binding), error.getCode());
                 tag = null;
@@ -386,6 +432,8 @@ public final class ProjectClient {
             }
         }
     }
+
+    boolean isChild() { return selector != null || plan != null && plan.project().parentProjectId() != null; }
 
     private boolean terminal() { return state == CLOSED || state == UNAUTHORIZED; }
     boolean unstarted() { return check == null; }
@@ -446,6 +494,7 @@ public final class ProjectClient {
     }
 
     private void emit(String type, Status before, Status after) {
+        if (selector != null && id == null) return; // Never attribute child events to the parent ref.
         client.publish(new StatusEvent(type, id == null ? spec.ref() : id, after.name(), before, after, client.clock.instant()));
     }
 
@@ -528,6 +577,8 @@ public final class ProjectClient {
     }
 
     private Diff reload(Manifest manifest, ReloadMode mode) {
+        if (isChild())
+            throw RegistrationProtocol.configuration("Subprojects are discover-only");
         var doc = manifest.document();
         if (!spec.ref().equals(manifest.ref()) && !manifest.ref().equals(id)
                 && (plan == null || !manifest.ref().equals(plan.project().slug()))
@@ -711,7 +762,7 @@ public final class ProjectClient {
         boolean write = false;
         try {
             if (hello) {
-                var reply = client.protocol.handshake(projection, 1);
+                var reply = client.protocol.handshake(projection, 1, selector);
                 var result = reply.value();
                 synchronized (client) {
                     if (generation != seq) return;

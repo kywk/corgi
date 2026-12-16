@@ -74,6 +74,7 @@ type RegistrationResult struct{ PlanResult }
 
 type declaration struct {
 	ref, slug, source, mode string
+	parent, external        string
 	period                  time.Duration
 	manifest                Manifest
 	body                    []byte
@@ -164,7 +165,13 @@ func (d declaration) handshakeBody(ref string) ([]byte, error) {
 		if d.source != "discover" {
 			return nil, configError("invalid_request", "manifest required for source")
 		}
-		project, _ = json.Marshal(map[string]string{"ref": ref, "source": "discover", "manifestVersion": "1.0"})
+		selector := crObject{"source": "discover", "manifestVersion": "1.0"}
+		if d.external != "" {
+			selector["subproject"] = crObject{"parent": d.parent, "externalProjectId": d.external}
+		} else {
+			selector["ref"] = ref
+		}
+		project, _ = json.Marshal(selector)
 	}
 	// Preserve the manifest encoder's exact UTF-8 and numeric representation.
 	body := append([]byte(`{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[`), project...)
@@ -247,10 +254,11 @@ func (c *Connection) compare(ctx context.Context, d declaration, attempts int) (
 			return PlanResult{}, invalidHandshake()
 		}
 		e.classify("HandshakeError")
+		e.HTTPStatus = 200 // Per-project denial in a successful handshake envelope.
 		return h, e
 	}
 	p := &h.Projects[0]
-	if p.Name == "" || p.ParentProjectID != nil || p.Index == nil || *p.Index != 0 ||
+	if p.Name == "" || p.Index == nil || *p.Index != 0 ||
 		!strings.HasPrefix(p.ID, "prj_") || !validRef(p.ID) || !clientIDPattern.MatchString(p.AccessClient) ||
 		p.Revision < 1 || p.Agents == nil || p.Missing == nil || !p.Permissions.Access ||
 		p.Permissions.Actions == nil || p.Permissions.CreateSubproject && !slices.Contains(p.Permissions.Actions, "discover") {
@@ -263,7 +271,13 @@ func (c *Connection) compare(ctx context.Context, d declaration, attempts int) (
 			return PlanResult{}, invalidHandshake()
 		}
 	}
-	if d.ref != p.ID && d.ref != slug || d.slug != "" && d.slug != slug {
+	if parent := p.ParentProjectID; parent != nil {
+		if !isProjectID(*parent) || *parent == p.ID || p.Slug != nil || p.Permissions.CreateSubproject ||
+			d.source != "discover" || len(p.Missing) != 0 ||
+			d.external == "" && d.ref != p.ID || isProjectID(d.parent) && d.parent != *parent {
+			return PlanResult{}, invalidHandshake()
+		}
+	} else if d.external != "" || d.ref != p.ID && d.ref != slug || d.slug != "" && d.slug != slug {
 		return PlanResult{}, invalidHandshake()
 	}
 	if id, ok := d.manifest.wire["accessClient"]; ok && id != p.AccessClient {
@@ -330,6 +344,7 @@ func (d declaration) normalize(p *ProjectResult) error {
 		}
 		if a.Error != nil {
 			a.Error.classify("HandshakeError")
+			a.Error.ExternalProjectID, a.Error.AgentName = d.external, a.Name
 			if a.Reason == "" {
 				a.Reason = a.Error.Code
 			}

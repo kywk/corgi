@@ -173,9 +173,9 @@ fmt.Println(task.ID, task.Status.State, task.Output)
 - `ResumeInput` 產生新的 messageId。也可以在兩種送件的 `Message` 同時指定原 `TaskID` 與 `ContextID`。SDK 在同一連線、同一專案記住未完成任務的配給，換版後續行仍帶原摘要和配給版本，找不到原任務、證據過期或原版失效時拒絕續行。跨連線不保留。Gateway 每次重新驗權。
 - 未指定 `MessageID` 時自動產生 UUID。一般送件暫時失敗預設最多重試三次，固定內容、身分與版本，取標頭和正文的較長等待時間。可設 `RetryPolicy: &corgi.RetryPolicy{DisableRetries: true}`。版本衝突或撤銷不換版重送。以 `errors.As` 讀取 `*corgi.SDKError`，HTTP 失敗也可用 `corgi.IsAPIError`。
 
-## 子專案建立與查詢（SP1）
+## 子專案建立、查詢與執行
 
-使用有 `discover` 的母案 Key。建立另需管理員對該母案的來源 Access Client 開權，預設關閉。母案握手的 `ParentProjectID` 仍為 nil，`Permissions.CreateSubproject` 可為 true。Gateway 每次重新驗權。已用 `Connect` 選案時，直接用 `p.Subprojects()` 共用母案連線。只做建立與查詢時，以下入口不啟動握手或心跳。SP1 不提供子案握手或送件。
+使用有 `discover` 的母案 Key。建立另需管理員對該母案的來源 Access Client 開權，預設關閉。母案握手的 `ParentProjectID` 仍為 nil，`Permissions.CreateSubproject` 可為 true。Gateway 每次重新驗權。已用 `Connect` 選案時，直接用 `p.Subprojects()` 共用母案連線。只做建立與查詢時，以下入口不啟動握手或心跳。
 
 ```go
 children, err := corgi.NewSubprojectClient(ctx, corgi.Options{
@@ -202,6 +202,34 @@ fmt.Println(created.ID, detail.Status, detail.Configured, detail.Total)
 - 用 `errors.As` 讀取 `*corgi.SDKError` 的 `Code`、已知的 `ExternalProjectID`、`Retryable` 和 `RetryAfter`（秒），HTTP 錯誤另可用 `corgi.IsAPIError`。403 檢查建立權，404 不區分失權和不存在。409 的 `idempotency_conflict`、`external_project_id_conflict`、`invalid_state` 或 `subproject_limit_exceeded` 均不自動重試。
 
 從儲存庫根目錄注入 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT`、`CORGI_EXTERNAL_ID` 後執行 `bash examples/subproject/go/run.sh`。[範例](../../examples/subproject/go/main.go)只允許 HTTPS 或測試用 loopback HTTP。選一個新的外部 ID，建立、重送、精確查詢與詳情須回同一個待配置子案，成功只印出正式 ID。
+
+### 追蹤與送件
+
+已有外部 ID 時直接開啟，無須重新建立。同一個 `children` 可同時開啟多案。每次 `Open` 等待 discover 握手，待配置也能開啟。選案只傳母案與外部 ID，子案不能寫入 Manifest。若已有正式子案 ID，也可用一般 `Connect` 的 `Projects` 選取，生命週期跟隨連線。
+
+```go
+child, err := children.Open(ctx, externalID)
+if err != nil { return err }
+defer child.Close()
+snapshot, err := child.Status(ctx)
+if err != nil { return err }
+for _, agent := range snapshot.Agents {
+    if agent.Name != "writer" || !agent.Available { continue }
+    task, err := child.Invoke(ctx, agent.Name, corgi.SendMessageRequest{
+        Message: corgi.Message{Parts: []corgi.Part{
+            corgi.NewDataPart(map[string]string{"note_id": "welcome"}),
+        }},
+    })
+    if err != nil { return err }
+    fmt.Println(task.ID)
+}
+```
+
+- `Status(ctx)` 讀取即時詳情。狀態包含 `PENDING_CONFIGURATION`、`PARTIALLY_AVAILABLE`、`AVAILABLE`、`UNAVAILABLE`、`SUSPENDED`、`ARCHIVED`。部分可用時逐項檢查 `Available` 和 `Reason`。
+- 送件使用握手與心跳取得的配給。管理員變更後可用 `child.Refresh(ctx)` 主動更新，與進行中的心跳合併。同一連線同一正式 ID 共用排程，預設約 10 秒一次。304 不延長證據。最後一個參照關閉即停止追蹤，伺服器設定保留。取消 `NewSubprojectClient` 的 context 可一併停止全部子案。
+- 送件仍會重新驗權。子案送件不自動重試，也不改送母案。未配給時 `SDKError.Code` 為 `agent_not_configured`，保留 `ExternalProjectID`、`AgentName` 和 `Retryable=false`。`HTTPStatus` 在本地拒絕時為 0，Gateway 拒絕未配給時為 409。401 會讓同一連線的所有專案失效。
+
+整合測試另設 `CORGI_SP2_LIVE=1`。範例建立原外部 ID 及加上 `-B` 的兩案，印出 `SP2_CREATED`。測試端為兩案各自啟用 writer 後輸入 `ENABLED`。範例檢查 reviewer 未配置、兩案各送一次 writer，印出 `SP2_SENT` 與任務 ID。輸入 `CLOSE` 釋放心跳，看到 `SP2_CLOSED` 後輸入 `EXIT`。
 
 ## 獨立標準 A2A
 
@@ -382,6 +410,31 @@ for _, policy := range overview.Clients {
 ```
 
 母案 `Limit` 預設 100，可單獨傳入正整數指標，或與成對的 `AccessClient`、`CreateSubproject` 一起更新。撤權傳入指向 false 的指標。來源 Client 的 `RateLimit` 為正整數，預設跨母案及 Key 合計每 60 秒新增 10 案。
+
+### 預覽與套用子案配給
+
+使用子案所在工作區具 `binding.manage` 的具名管理員會話。先以空的 `Bindings` 預覽需求與當地 `Publications`。選好發布版本後，帶入子案修訂，對實際變更再預覽一次。
+
+```go
+change := admin.SubprojectBindingsRequest{
+    ProjectID: childID, Revision: revision,
+    Bindings: []admin.SubprojectBinding{{
+        Name: "writer", PublicationID: publicationID,
+        PublicationRevision: publicationRevision, Enabled: true,
+    }},
+}
+preview, err := adminClient.PreviewSubprojectBindings(ctx, workspaceID, change)
+if err != nil { return err }
+// 顯示 Proposed、Skills、Missing，確認變更後才套用。
+if confirmed {
+    change.PreviewHash = preview.PreviewHash
+    result, err := adminClient.ApplySubprojectBindings(ctx, workspaceID, change)
+    if err != nil { return err }
+    fmt.Println(result.Revision, result.AuditID)
+}
+```
+
+每次限一案、最多 100 項。首次明確啟用需求才啟用初始待配置子案。`Enabled` 預設 false。遇 `revision_conflict` 重新讀取並預覽，遇 `invalid_state` 檢查當地資源與需求，兩者都需重新確認。
 
 ## 驗證
 

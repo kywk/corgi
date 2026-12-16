@@ -9,7 +9,7 @@ export type ClientPolicy = {
 export type Subproject = {
   id: string; parentProjectId: string; externalProjectId: string; name: string; status: string;
   workspaceId: string; accessClient: string; createdAt: string; lastUsedAt: string | null;
-  configured: number; available: number; total: number;
+  revision: number; configured: number; available: number; total: number;
 };
 export type Directory = {
   revision: number; limit: number; activeCount: number; pendingCount: number;
@@ -17,11 +17,11 @@ export type Directory = {
   clients: ClientPolicy[]; subprojects: Subproject[];
 };
 
-export function canEditSubprojects(session: AdminSession, scope: ParentScope) {
+export function canEditSubprojects(session: AdminSession, scope: ParentScope, action: 'project.write' | 'binding.manage' = 'project.write') {
   return canReadSubprojects(session, scope) && session.assignments.some(a =>
     a.role === 'workspace admin' && a.scope.workspace_id === scope.workspace_id &&
     coversScope(a, { workspace_id: scope.workspace_id }) &&
-    (a.actions.includes('project.write') || a.actions.includes('*')));
+    (a.actions.includes(action) || a.actions.includes('*')));
 }
 
 const workspace = (scope: ParentScope) => '/workspaces/' + encodeURIComponent(scope.workspace_id);

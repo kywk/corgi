@@ -26,24 +26,7 @@ func TestSubprojectBrowser(t *testing.T) {
 	defer closeDirectory()
 	path := projectPath(workspace, p.id) + "/subprojects"
 	session := registrationBrowserSession(t, login("reviewer"), path)
-	input, err := json.Marshal(object{"session": session, "workspace": workspace, "project": p.id, "client": key.Key.AccessClient})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(phase string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, python, "-I", "-B", "../ui/scripts/subproject.py", phase)
-		cmd.Stdin = bytes.NewReader(input)
-		cmd.Env = append(os.Environ(), "GATEWAY_TEST_DATABASE_URL=", "FLYWAY_PASSWORD=")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			for _, cookie := range session["cookies"].([]object) {
-				out = bytes.ReplaceAll(out, []byte(cookie["value"].(string)), []byte("[redacted]"))
-			}
-			t.Fatalf("%s: %v\n%s", phase, err, out)
-		}
-	}
+	run := subprojectBrowser(t, python, session, object{"project": p.id, "client": key.Key.AccessClient})
 	run("enable")
 	req, err := http.NewRequestWithContext(t.Context(), "POST", h.admin.base+"/v1/projects/testing/subprojects", strings.NewReader(`{"externalProjectId":"WS-001","name":"結帳流程測試"}`))
 	if err != nil {
@@ -63,4 +46,58 @@ func TestSubprojectBrowser(t *testing.T) {
 	caller.token = key.Token
 	result := readJSON[struct{ Subprojects []object }](t, caller.want(t, 200, "GET", "/v1/projects/testing/subprojects", nil))
 	expect(t, "closing creation preserves access", len(result.Subprojects), 1)
+}
+
+func subprojectBrowser(t *testing.T, python string, session, cfg object) func(string) {
+	t.Helper()
+	cfg["session"], cfg["workspace"] = session, workspace
+	input, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(phase string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, python, "-I", "-B", "../ui/scripts/subproject.py", phase)
+		cmd.Stdin = bytes.NewReader(input)
+		cmd.Env = append(os.Environ(), "GATEWAY_TEST_DATABASE_URL=", "FLYWAY_PASSWORD=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			for _, cookie := range session["cookies"].([]object) {
+				out = bytes.ReplaceAll(out, []byte(cookie["value"].(string)), []byte("[redacted]"))
+			}
+			t.Fatalf("%s: %v\n%s", phase, err, out)
+		}
+	}
+}
+
+func TestSubprojectBrowserBindings(t *testing.T) {
+	python := os.Getenv("GATEWAY_TEST_BROWSER_PYTHON")
+	if python == "" {
+		t.Skip("set GATEWAY_TEST_BROWSER_PYTHON with Playwright and build ui/admin")
+	}
+	f := newSPExecutionFixture(t)
+	child := f.create(t, "browser-bindings")
+	f.prepare(t, child, "writer")
+	login, closeDirectory := reviewDirectory(t, f.h.cfg, workspace, f.hosts...)
+	defer closeDirectory()
+	path := projectPath(workspace, f.parent.id) + "/subprojects"
+	run := func(actor, phase string) {
+		t.Helper()
+		session := registrationBrowserSession(t, login(actor), path)
+		subprojectBrowser(t, python, session, object{
+			"project": f.parent.id, "child": child.id,
+			"writer": f.proposal(t, child, "writer", "writer", true),
+		})(phase)
+	}
+	run("reviewer", "configure")
+	result, err := f.db.ExecContext(t.Context(), `UPDATE gateway_role_assignments SET role='business manager'
+ WHERE workspace_id=$1 AND group_id='reviewers' AND role='workspace admin'`, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("expected one directory grant")
+	}
+	run("second", "readonly")
 }

@@ -60,6 +60,8 @@ type Project struct {
 	c                     *Connection
 	id                    string
 	canonical             *Project
+	leases                int  // Open subproject handles, protected by c.mu.
+	persistent            bool // Also opened directly for the connection lifetime.
 	state                 Status
 	discover              bool
 	declaration           declaration
@@ -163,6 +165,7 @@ func (c *Connection) start(d declaration, p *Project) *Project {
 	ref := d.ref
 	if p == nil {
 		p = &Project{c: c, state: Status{State: Initializing}, known: map[string]bool{}, targets: map[string]Status{}}
+		p.persistent = d.external == ""
 		c.refs[ref] = p
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -221,6 +224,9 @@ func (ps Projects) Open(ctx context.Context, ref string) (*Project, error) {
 		return nil, errors.New("corgi: connection closed or key invalid")
 	}
 	p := c.refs[ref]
+	if p != nil {
+		p.persistent = true
+	}
 	if p == nil || p.state.State == Unauthorized {
 		d := declaration{ref: ref, source: "discover", mode: "auto", period: profile(c.opts.HeartbeatProfile)}
 		if p != nil {
