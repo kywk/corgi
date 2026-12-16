@@ -9,16 +9,22 @@ import (
 )
 
 func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
-	f, app := startConsumerLineageFixture(newPostgresFixture(t), AdminConfig{Identity: testAdminIdentity}, time.Now)
+	f := newPostgresFixture(t).
+		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, "claim-one", "claim-two").
+		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "beta", ProjectID: fixtureQA}}, "claim-beta-workspace")
+	f, app := startConsumerLineageFixture(f, f.adminConfig(), time.Now)
 	peer := f
 	peer.base = peer.start()
 	policy := basicPolicy()
 	policy.MaxConcurrency = 3
+	policy.ModelRequestBudget = 3
 	f.project("alpha", policy, policy, fixtureQA)
 	otherPolicy := basicPolicy()
+	otherPolicy.ModelRequestBudget = 1
 	f.project("beta", otherPolicy, otherPolicy, fixtureQA)
-	nodeOne := f.node("claim-one", "self_managed", "alpha")
-	nodeTwo := f.node("claim-two", "self_managed", "alpha")
+	f.seedGovernanceAgent(app.db, "alpha", "beta")
+	nodeOne := f.node("claim-one", "managed", "alpha")
+	nodeTwo := f.node("claim-two", "managed", "alpha")
 
 	old := f.scopeKey("alpha", fixtureQA)
 	f.want(200, "PATCH", fixtureKeyPath(old.Key), f.workspaceAdmin("alpha"), "", map[string]any{"revision": f.workspaceRevision("alpha"), "maxConcurrency": 1})
@@ -27,8 +33,8 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 		t.Fatal("rotation did not inherit the lineage and concurrency limit")
 	}
 
-	oldTask := seedGovernedTask(t, app, old, "before-rotation")
-	newTask := seedGovernedTask(t, app, next, "after-rotation")
+	oldTask := f.seedGovernedTask(old, "before-rotation")
+	newTask := f.seedGovernedTask(next, "after-rotation")
 	type claim struct {
 		response wireResponse
 		err      error
@@ -62,14 +68,14 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	}
 
 	beta := f.scopeKey("beta", fixtureQA)
-	betaTask := seedGovernedTask(t, app, beta, "same-project-id-other-workspace")
-	betaWorker := f.node("claim-beta-workspace", "self_managed", "beta")
+	betaTask := f.seedGovernedTask(beta, "same-project-id-other-workspace")
+	betaWorker := f.node("claim-beta-workspace", "managed", "beta")
 	if got := peer.claim(200, "claim-beta-workspace", betaWorker, "other-workspace"); got.TaskID != betaTask {
 		t.Fatal("capacity from a same-named Project in another Workspace blocked the claim")
 	}
 
 	unlimited := f.scopeKey("alpha", fixtureQA)
-	otherTask := seedGovernedTask(t, app, unlimited, "unlimited-lineage")
+	otherTask := f.seedGovernedTask(unlimited, "unlimited-lineage")
 	availableNode, availableCredential := "claim-two", nodeTwo
 	if runningNode == availableNode {
 		availableNode, availableCredential = "claim-one", nodeOne
