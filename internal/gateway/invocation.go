@@ -218,8 +218,8 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if source == "" {
 		source = "a2a"
 	}
-	_, err = op.exec(`INSERT INTO gateway_task_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,manifest_hash,authorization_snapshot)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13)`, op.regArgs(a.consumerID, a.principalID, pub.id, pub.Revision, id, pub.pin.ID, pub.pin.Revision, source, m.ManifestHash, reviewJSON(crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}))...)
+	_, err = op.exec(`INSERT INTO gateway_task_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,manifest_hash,authorization_snapshot,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, op.regArgs(a.consumerID, a.principalID, pub.id, pub.Revision, id, pub.pin.ID, pub.pin.Revision, source, m.ManifestHash, reviewJSON(crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}), op.now)...)
 	if err != nil {
 		return "", err
 	}

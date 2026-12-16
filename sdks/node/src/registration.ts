@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import formats from "ajv-formats";
 import schemas from "./responses.cjs";
@@ -9,13 +10,19 @@ import type { FetchLike, RetryPolicy } from "./types.js";
 
 export type Source = "discover" | "manifest" | "hybrid";
 export type RegistrationMode = "auto" | "verify-only";
+export type Profile = "standard" | "background" | "realtime";
 export interface ProjectOptions {
+  profile?: Profile;
+  requireOnline?: boolean;
   ref?: string;
   source?: Source;
   manifest?: ManifestInput;
   registration?: RegistrationMode;
 }
 export interface Options extends ProjectOptions {
+  instanceId?: string | false;
+  appName?: string;
+  appVersion?: string;
   endpoint: string;
   apiKey: string;
   projects?: readonly (string | ProjectOptions)[];
@@ -113,6 +120,9 @@ const ajv = new Ajv2020({ strict: false, ownProperties: true });
 (formats as unknown as typeof import("ajv-formats").default)(ajv);
 export const validMessage = ajv.compile({ ...schemas, $ref: "#/components/schemas/Message" });
 export const validTask = ajv.compile<import("./messages.js").NativeTask>({ ...schemas, $ref: "#/components/schemas/Task" });
+const processId = randomUUID();
+export type Snapshot = Pick<ProjectResult, "id" | "accessClient" | "available" | "revision" | "agents" | "serverMinInterval">;
+const snapshot = ajv.compile<Snapshot>({ ...schemas, $ref: "#/components/schemas/Snapshot" });
 const handshake = ajv.compile<PlanResult>({ ...schemas, $ref: "#/components/schemas/HandshakeResult" });
 const registration = ajv.compile<Registration>({ ...schemas, $ref: "#/components/schemas/Registration" });
 
@@ -129,6 +139,8 @@ export interface Declaration {
   mode: RegistrationMode;
   manifest?: Manifest;
   body: string;
+  profile: Profile;
+  requireOnline: boolean;
 }
 
 export function declare(p: ProjectOptions, defaults: ProjectOptions = {}): Declaration {
@@ -154,7 +166,10 @@ export function declare(p: ProjectOptions, defaults: ProjectOptions = {}): Decla
   const body = '{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],' +
     '"optional":["incremental_sync"]},"projects":[' + request + ']}';
   limit(Buffer.byteLength(body), 4 << 20);
-  return { ref, source, mode, manifest, body };
+  const profile = p.profile ?? defaults.profile ?? "standard";
+  const requireOnline = p.requireOnline ?? defaults.requireOnline ?? false;
+  check(["standard", "background", "realtime"].includes(profile) && typeof requireOnline === "boolean");
+  return { ref, source, mode, manifest, body, profile, requireOnline };
 }
 
 export function failure(code: string, category = "HandshakeError") {
@@ -220,7 +235,11 @@ export class Control {
   private readonly backoff: number;
   private readonly maxBackoff: number;
 
-  constructor(private readonly options: Options) {
+  constructor(private readonly options: Options, background = false) {
+    for (const value of [options.appName, options.appVersion])
+      check(value === undefined || typeof value === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(value));
+    check(options.instanceId === undefined || options.instanceId === false ||
+      typeof options.instanceId === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(options.instanceId));
     let url: URL;
     try { url = validateUrl(options.endpoint, !!options.allowInsecureHttp); }
     catch { throw new ManifestError("Invalid endpoint"); }
@@ -234,6 +253,10 @@ export class Control {
     this.maxBackoff = options.maxBackoffMs ?? 60000;
     for (const ms of [this.timeout, this.backoff, this.maxBackoff])
       check(Number.isSafeInteger(ms) && ms > 0 && ms <= 2147483647, "Invalid timing");
+    if (background) {
+      this.attempts = 1;
+      this.timeout = Math.min(this.timeout, 5000);
+    }
     if (options.registration !== undefined)
       check(["auto", "verify-only"].includes(options.registration), "Invalid registration mode");
     if (options.source !== undefined)
@@ -248,7 +271,50 @@ export class Control {
   }
 
   async plan(d: Declaration, signal: AbortSignal) {
-    return verify(await this.post("/v1/handshake", d.body, signal), d);
+    return (await this.hello(d, signal)).hello;
+  }
+
+  async hello(d: Declaration, signal: AbortSignal) {
+    const result = await this.request("/v1/handshake", d.body, signal);
+    return { hello: verify(result.data, d), base: result.base, start: result.start };
+  }
+
+  async poll(d: Declaration, project: ProjectResult, tag: string | undefined, signal: AbortSignal) {
+    const m = d.manifest;
+    const opts = this.options;
+    const headers: Record<string, string> = {
+      "Corgi-Sdk-Language": "node", "Corgi-Sdk-Version": "0.1.0",
+    };
+    if (opts.instanceId !== false) headers["Corgi-Instance-Id"] = opts.instanceId ?? processId;
+    if (opts.appName) headers["Corgi-App-Name"] = opts.appName;
+    if (opts.appVersion) headers["Corgi-App-Version"] = opts.appVersion;
+    if (m) headers["Corgi-Manifest-Hash"] = m.manifestHash;
+    let path = "/v1/projects/" + project.id + "/availability";
+    let body: string | undefined;
+    // A handshake does not guarantee a persisted Manifest index.
+    if (m?.agents.length) {
+      path += "/query";
+      body = JSON.stringify({ manifestHash: m.manifestHash, includeDiscovered: d.source === "hybrid",
+        agents: m.agents.map(({ name, requirementHash, bindingId, bindingRevision }) =>
+          ({ name, requirementHash, bindingId, bindingRevision })) });
+    } else if (tag) headers["If-None-Match"] = tag;
+    const result = await this.request(path, body, signal, headers);
+    const { data, base, etag } = result;
+    if (data === undefined && tag && tag === etag && !body) return;
+    if (!snapshot(data) || !Number.isSafeInteger(data.revision)) throw failure("invalid_snapshot");
+    if (data.id !== project.id || data.accessClient !== project.accessClient)
+      throw failure("identity_mismatch", "AuthorizationError");
+    const names = new Set<string>();
+    for (const row of data.agents) {
+      const demand = m?.agents.find(a => a.name === row.name);
+      if (d.source === "manifest" && !demand) throw failure("invalid_snapshot", "AuthorizationError");
+      if (names.has(row.name) || demand?.bindingId && row.bindingId &&
+          (row.bindingId !== demand.bindingId || row.bindingRevision !== demand.bindingRevision) ||
+          d.source === "hybrid" && row.error?.code === "binding_conflict")
+        throw failure("version_conflict", "VersionConflictError");
+      names.add(row.name);
+    }
+    return { data, base, start: result.start, etag: body ? undefined : etag };
   }
 
   async submit(d: Declaration, p: ProjectResult, explicit: boolean, signal: AbortSignal) {
@@ -266,14 +332,15 @@ export class Control {
     }))) return;
     const body = m.register(p.missing);
     limit(Buffer.byteLength(body), 4 << 20);
-    const result = await this.post("/v1/projects/" + p.id + "/registrations", body, signal);
+    const { data: result } = await this.request("/v1/projects/" + p.id + "/registrations", body, signal);
     if (!registration(result) ||
         result.items.some(item => item.kind === "agent" && !m.agents.some(a => a.name === item.name)))
       throw failure("invalid_registration", "RegistrationError");
     return result;
   }
 
-  private async post(path: string, body: string, signal: AbortSignal): Promise<unknown> {
+  private async request(path: string, body: string | undefined, signal: AbortSignal,
+    observation?: Record<string, string>) {
     const opts = this.options;
     for (let attempt = 1; ; attempt++) {
       signal.throwIfAborted();
@@ -286,17 +353,24 @@ export class Control {
         const aborted = new Promise<never>((_, reject) => {
           ctrl.signal.addEventListener("abort", () => reject(ctrl.signal.reason), { once: true });
         });
+        const start = performance.now();
         const request = executeHttpRequest({
-          url: this.endpoint + path, method: "POST", body, signal: ctrl.signal,
+          url: this.endpoint + path, method: body ? "POST" : "GET", body, signal: ctrl.signal, conditional: !body,
           headers: { Authorization: "Bearer " + opts.apiKey, Accept: "application/json",
-            "Content-Type": "application/json" },
+            ...(body && { "Content-Type": "application/json" }), ...observation },
           fetch: opts.fetch ?? globalThis.fetch, allowRetry: false,
           allowInsecureHttp: !!opts.allowInsecureHttp, retryPolicy: normalizeRetryPolicy(),
         }).then(async res => {
+          const date = Date.parse(res.headers.get("date") ?? "");
+          const etag = res.headers.get("etag") ?? undefined;
+          if (observation && (!Number.isFinite(date) || !body && !etag))
+            throw failure("invalid_snapshot");
+          const base = start - (Number.isFinite(date) ? date : Date.now());
+          if (!body && res.status === 304) return { data: undefined, start, base, etag };
           if (res.status !== 200 && !(path.endsWith("/registrations") && res.status === 201))
             throw failure("invalid_response");
           const text = await res.text();
-          try { return structuredClone(parseJSON(text)); }
+          try { return { data: structuredClone(parseJSON(text)), start, base, etag }; }
           catch { throw new SyntaxError("Invalid control response"); }
         });
         return await Promise.race([request, aborted]);
@@ -306,7 +380,7 @@ export class Control {
         const err = cause instanceof CorgiApiError ? cause : cause instanceof SyntaxError ?
           failure("invalid_response", category) : new CorgiApiError({ statusCode: 0,
             code: "transport_error", message: "Control request failed", retryable: true });
-        if (!err.retryable || attempt >= this.attempts) {
+        if (observation || !err.retryable || attempt >= this.attempts) {
           if (err.category === "ExecutionError")
             throw new CorgiApiError({ ...err, message: err.message, category });
           throw err;
@@ -372,7 +446,7 @@ export async function run(options: Options, write: boolean, signal?: AbortSignal
 }
 
 export function compatible(a: Declaration, b: Declaration) {
-  return a.source === b.source && a.mode === b.mode &&
+  return a.profile === b.profile && a.requireOnline === b.requireOnline && a.source === b.source && a.mode === b.mode &&
     a.manifest?.manifestHash === b.manifest?.manifestHash &&
     a.manifest?.accessClient === b.manifest?.accessClient;
 }

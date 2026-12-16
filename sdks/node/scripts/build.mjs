@@ -66,6 +66,7 @@ if (!checkOnly) {
   }
   include("HandshakeResult");
   include("Registration");
+  include("Snapshot");
   include("Message");
   include("Task");
   for (const format of ["esm", "cjs"])

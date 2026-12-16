@@ -35,6 +35,8 @@ const defaultDBMaxOpenConns = 40
 type Config struct {
 	// RegistrationsPerMinute limits new applications per Client and Project. Zero selects 60.
 	RegistrationsPerMinute int
+	// InstanceRetention controls consumer observations. Zero selects 24 hours.
+	InstanceRetention time.Duration
 
 	Connectors    *Connectors
 	PublicBaseURL string
@@ -81,6 +83,7 @@ type AdminConfig struct {
 
 type Gateway struct {
 	registrationsPerMinute int
+	instanceRetention      time.Duration
 
 	connectors       *Connectors
 	connectorHandler http.Handler
@@ -143,6 +146,9 @@ func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gatew
 func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool, clock func() time.Time) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
+	}
+	if cfg.InstanceRetention != 0 && cfg.InstanceRetention < instanceOnlineWindow {
+		return nil, fmt.Errorf("instance retention must be at least 90 seconds")
 	}
 	if cfg.RegistrationsPerMinute < 0 {
 		return nil, fmt.Errorf("invalid registration rate limit")
@@ -230,6 +236,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	db.SetMaxIdleConns(maxConns)
 	g := &Gateway{
 		registrationsPerMinute: cfg.RegistrationsPerMinute,
+		instanceRetention:      cfg.InstanceRetention,
 
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, adminIdentity: admin.Identity,
@@ -286,6 +293,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.startKeyHandoverSweep(runCtx)
 	g.startKeyReviews(runCtx)
 	g.startArtifactSweep(runCtx)
+	g.startInstanceSweep(runCtx)
 	g.startRemoteSync(runCtx)
 	g.startProtocolWorkers(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {

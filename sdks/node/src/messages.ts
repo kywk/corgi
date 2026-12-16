@@ -29,7 +29,7 @@ interface Pin {
   bindingId: string;
   bindingRevision: number;
 }
-type Original = Pin & { contextId: string };
+type Original = Pin & { contextId: string; manifestHash?: string };
 
 function invalid(): never {
   throw failure("invalid_request", "ConfigurationError");
@@ -57,6 +57,15 @@ export class Messages {
   // Project-local, shared by handles obtained by slug, ID or client.agent().
   private readonly originals = new Map<string, Original>();
 
+  original(taskId: string, contextId: string | undefined, name: string) {
+    const original = this.originals.get(taskId);
+    if (!original) return;
+    if (!contextId) invalid();
+    if (original.name !== name || original.contextId !== contextId)
+      throw failure("version_mismatch", "VersionConflictError");
+    return original;
+  }
+
   clear() {
     this.originals.clear();
   }
@@ -78,6 +87,11 @@ export class Messages {
       if (!original || !matches(original) || original.contextId !== contextId)
         throw failure("version_mismatch", "VersionConflictError");
     }
+    if (!taskId && contextId) {
+      for (const original of this.originals.values())
+        if (original.contextId === contextId && !matches(original))
+          throw failure("version_mismatch", "VersionConflictError");
+    }
     let expectedTask = taskId;
     let expectedContext = contextId;
     const decode = (data: string) => {
@@ -95,7 +109,7 @@ export class Messages {
       // Terminal tasks cannot be resumed. Keep unknown states pinned.
       if (/^(?:task_state_)?(?:completed|failed|canceled|cancelled|rejected)$/i.test(task.status))
         this.originals.delete(task.taskId);
-      else this.originals.set(task.taskId, { ...pin, contextId: task.contextId });
+      else this.originals.set(task.taskId, { ...pin, contextId: task.contextId, manifestHash });
       return task;
     };
     return { body, decode };
