@@ -315,10 +315,10 @@ func (op *operation) rows(query string, args ...any) (*sql.Rows, error) {
 }
 
 func writeReply(w http.ResponseWriter, out reply) {
+	w.Header().Set("Cache-Control", "no-store")
 	for name, value := range out.headers {
 		w.Header().Set(name, value)
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if out.location != "" {
 		w.Header().Set("Location", out.location)
@@ -371,7 +371,7 @@ func registrationHTTP(r *http.Request) bool {
 	if r.Method == http.MethodPost {
 		return op == "registrations" || op == "retirements" || op == "availability/query" || op == "messages:send" || op == "messages:stream"
 	}
-	return r.Method == http.MethodGet && (op == "bindings" || strings.HasPrefix(op, "registrations/"))
+	return r.Method == http.MethodGet && (op == "availability" || op == "bindings" || strings.HasPrefix(op, "registrations/"))
 }
 
 func writeRequestError(w http.ResponseWriter, r *http.Request, fault *apiError) {
