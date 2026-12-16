@@ -276,3 +276,195 @@ test("AC11 late status query cannot replace the archive response", async t => {
   release();
   await assert.rejects(query, { code: "stale_snapshot" });
 });
+
+const sp4 = vectors("sp4.json");
+
+test("AC14 transfer endpoints match SP4 bodies, headers, decisions and conflicts without replay", async () => {
+  let row, calls = 0;
+  const admin = new CorgiAdminClient({ baseUrl: endpoint, tokenProvider: new StaticTokenProvider("admin"),
+    fetch: async (url, init) => {
+      calls++;
+      assert.equal(url, endpoint + row.path);
+      assert.equal(init.method, row.method);
+      assert.deepEqual(init.body && JSON.parse(init.body), row.body);
+      assert.equal(init.headers.Authorization, "Bearer admin");
+      assert.equal(init.headers["Idempotency-Key"], row.headers?.["Idempotency-Key"]);
+      return reply(row);
+    } });
+  const { projectId, transferId } = sp4.request.response;
+  const request = () => admin.requestSubprojectTransfer("alpha", projectId, row.body,
+    { idempotencyKey: row.headers["Idempotency-Key"] });
+  const preview = () => admin.previewSubprojectTransfer("alpha", projectId);
+  const list = () => admin.listSubprojectTransfers("beta");
+  const accept = () => admin.acceptSubprojectTransfer("beta", transferId, row.body);
+  const reject = () => admin.rejectSubprojectTransfer("beta", transferId, row.body);
+  const operations = {
+    preview, request, inbox: list, accept, acceptedList: list, reject,
+    cancel: () => admin.cancelSubprojectTransfer("alpha", transferId, row.body),
+    immediate: request, missingKey: request, blankReason: request, emptyDecision: reject,
+    noSession: list, readOnly: preview,
+    wrongSide: () => admin.acceptSubprojectTransfer("alpha", transferId, row.body),
+    oldProjection: preview, staleEpoch: accept, staleRevision: request,
+    keyConflict: request, alreadyPending: request,
+  };
+  for (const [name, op] of Object.entries(operations)) {
+    row = sp4[name];
+    const before = calls;
+    if (row.http === 400) assert.throws(op, TypeError);
+    else if (row.http === 200) assert.deepEqual(await op(), row.response);
+    else await assert.rejects(op(), { code: row.response.error.code, statusCode: row.http, retryable: false });
+    assert.equal(calls - before, row.http === 400 ? 0 : 1);
+  }
+  for (const patch of [{ epoch: 0 }, { revision: 1.5 }, { acceptImmediately: undefined },
+      { reason: "字".repeat(501) }, { targetWorkspaceId: "" }]) {
+    row = { ...sp4.request, body: { ...sp4.request.body, ...patch } };
+    assert.throws(request, TypeError);
+  }
+});
+
+test("AC15 same leases across A1 B2 A3 discard late detail, poll and 304 and only send new pins", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  const sent = [], polls = [];
+  let revision = sp4.preview.response.revision, pin = "bind_A1", hold = false;
+  let releaseDetail, releasePoll;
+  const agents = () => pin ? partial.agents.map(a => a.available ? { ...a, bindingId: pin } : a)
+    : wire.childHello.response.projects[0].agents;
+  const snapshot = () => ({ ...partial, agents: agents(), revision, available: !!pin });
+  const { client, parent } = setup(t, async (path, body, init) => {
+    if (path === wire.childHello.path) {
+      assert.deepEqual(body, wire.childHello.body);
+      return hello(snapshot());
+    }
+    if (path.endsWith("/subprojects/" + id)) {
+      const detail = { ...sp2.partialDetail.response, agents: agents(), revision,
+        ...(!pin && { configured: 0, available: 0, status: "PENDING_CONFIGURATION" }) };
+      if (hold) await new Promise(resolve => { releaseDetail = resolve; });
+      return Response.json(detail);
+    }
+    if (path === sp2.partialAvailability.path) {
+      polls.push(init.headers["If-None-Match"]);
+      const data = snapshot();
+      if (hold) {
+        await new Promise(resolve => { releasePoll = resolve; });
+        if (data.revision === 9) return new Response(null, { status: 304, headers });
+      }
+      return Response.json(data, { headers });
+    }
+    assert.equal(path, sp2.send.path);
+    sent.push(body.bindingId);
+    return reply(sp2.send);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  const shared = parent.subprojectRef(externalProjectId);
+  const invoke = () => shared.invoke("writer", { input: "test" });
+  await Promise.all([child.open(), shared.open()]);
+  assert.equal((await child.status()).status, "PARTIALLY_AVAILABLE");
+  await invoke();
+  for (const next of ["bind_B2", "bind_A3"]) {
+    await child.refresh();
+    hold = true;
+    const late = assert.rejects(child.status(), { code: "stale_snapshot" });
+    const poll = assert.rejects(shared.refresh());
+    await flush();
+    hold = false;
+    revision++;
+    pin = undefined;
+    assert.equal((await child.status()).status, "PENDING_CONFIGURATION");
+    await assert.rejects(invoke(), { code: "agent_not_configured", statusCode: 0 });
+    revision++;
+    pin = next;
+    assert.equal((await child.status()).status, "PARTIALLY_AVAILABLE");
+    releaseDetail();
+    releasePoll();
+    await Promise.all([late, poll]);
+    assert.equal(client.project(id).status().revision, revision);
+    await invoke();
+  }
+  assert.deepEqual(sent, ["bind_A1", "bind_B2", "bind_A3"]);
+  assert.deepEqual(polls, [undefined, headers.ETag, undefined, headers.ETag]);
+  await child.close();
+  t.mock.timers.tick(10000);
+  await flush();
+  assert.equal(polls.length, 5);
+  await shared.close();
+  t.mock.timers.tick(20000);
+  await flush();
+  assert.equal(polls.length, 5);
+  assert.equal(client.status().projects.length, 1);
+});
+
+test("AC15 explicit denial, lost access and rotated credentials invalidate an open child", async t => {
+  for (const denial of [wire.denied, wire.unauthenticated]) {
+    let denied = false, sends = 0;
+    const { parent, client } = setup(t, path => {
+      if (path === wire.childHello.path) return hello();
+      if (path === sp2.send.path) { sends++; return reply(sp2.send); }
+      return denied ? reply(denial) : reply(sp2.partialDetail);
+    });
+    const child = parent.subprojectRef(externalProjectId);
+    await child.status();
+    denied = true;
+    await assert.rejects(child.status(), { code: denial.response.error.code });
+    await assert.rejects(child.invoke("writer", { input: "blocked" }));
+    assert.equal(sends, 0);
+    assert.equal(client.project().status().state, denial.http === 401 ? "UNAUTHORIZED" : "AVAILABLE");
+    await child.close();
+  }
+});
+
+test("AC15 newer heartbeat supersedes outstanding reads, even before the first detail", async t => {
+  let release, denied = false;
+  const { client, parent } = setup(t, async path => {
+    if (path === wire.childHello.path) return hello();
+    if (path.endsWith("/availability")) return denied ? reply(wire.denied) :
+      Response.json({ ...partial, revision: 3, available: false,
+        agents: wire.childHello.response.projects[0].agents }, { headers });
+    await new Promise(resolve => { release = resolve; });
+    return reply(sp2.partialDetail);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  await child.open();
+  for (denied of [false, true]) {
+    const late = assert.rejects(child.status(), { code: "stale_snapshot" });
+    await flush();
+    if (denied) await assert.rejects(child.refresh(), { code: "project_inaccessible" });
+    else await child.refresh();
+    release();
+    await late;
+    assert.equal(client.project(id).status().revision, denied ? -1 : 3);
+    await assert.rejects(child.invoke("writer", { input: "blocked" }),
+      { code: denied ? "project_inaccessible" : "agent_not_configured" });
+  }
+  await child.close();
+});
+
+test("AC15 a replacement key has its own lease, evidence and ETag after rotation", async t => {
+  const sent = [];
+  function connect(key) {
+    const client = Corgi.connect({ ...base, ref: "testing", apiKey: key, fetch: async (url, init) => {
+      assert.equal(init.headers.Authorization, "Bearer " + key);
+      if (url.endsWith("/handshake"))
+        return JSON.parse(init.body).projects[0].ref ? reply(wire.parentHello) : hello();
+      if (url.endsWith("/availability")) {
+        if (init.headers["If-None-Match"]) return reply(wire.unauthenticated);
+        return Response.json(partial, { headers });
+      }
+      sent.push(key);
+      return reply(sp2.send);
+    } });
+    t.after(() => client.close());
+    return client.project().subprojectRef(externalProjectId);
+  }
+  const old = connect("before");
+  await old.open();
+  await old.refresh();
+  const replacement = connect("after");
+  await replacement.open();
+  await assert.rejects(old.refresh(), { statusCode: 401 });
+  await assert.rejects(old.invoke("writer", { input: "blocked" }));
+  await replacement.refresh();
+  await replacement.invoke("writer", { input: "test" });
+  assert.deepEqual(sent, ["after"]);
+  await Promise.all([old.close(), replacement.close()]);
+});

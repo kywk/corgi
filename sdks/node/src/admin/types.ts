@@ -309,3 +309,42 @@ export interface SubprojectBatchResult<Applied extends boolean = boolean> {
   batchId: string;
   results: SubprojectBatchRow<Applied>[];
 }
+
+export interface SubprojectTransferDecision {
+  epoch: number;
+  revision: number;
+  reason: string;
+}
+
+export interface SubprojectTransferRequest extends SubprojectTransferDecision {
+  targetWorkspaceId: string;
+  acceptImmediately: boolean;
+}
+
+export interface SubprojectTransferOptions extends AdminRequestOptions {
+  idempotencyKey: string;
+}
+
+export interface SubprojectTransferPreview {
+  targets: string[];
+  canAcceptImmediately: string[];
+  epoch: number;
+  revision: number;
+  runningTasks: number;
+  requirements: number;
+}
+
+export interface SubprojectTransfer extends SubprojectTransferDecision {
+  transferId: string;
+  projectId: string;
+  sourceWorkspaceId: string;
+  targetWorkspaceId: string;
+  status: "pending" | "accepted" | "rejected" | "cancelled";
+  decisionReason: string;
+  runningTasks: number;
+  requirements: number;
+}
+
+export interface SubprojectTransferList {
+  transfers: SubprojectTransfer[];
+}

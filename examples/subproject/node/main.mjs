@@ -112,6 +112,51 @@ async function live(parent, first) {
   }
 }
 
+async function transfer(parent, externalProjectId) {
+  const child = parent.subprojectRef(externalProjectId);
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const lines = input[Symbol.asyncIterator]();
+  const expect = async command => assert.equal((await lines.next()).value, command);
+  const invoke = () => child.invoke("writer", { input: { note_id: "welcome" } });
+  const send = async () => {
+    const { task } = await invoke();
+    assert.ok(task.taskId);
+    return task.taskId;
+  };
+  try {
+    await child.open();
+    const first = await child.status();
+    assert.equal(first.status, "PARTIALLY_AVAILABLE");
+    assert.equal(first.agents.find(a => a.name === "writer")?.available, true);
+    console.log("SP4_A1", first.id, await send());
+
+    async function check(available) {
+      const detail = await child.status();
+      assert.equal(detail.id, first.id);
+      assert.equal(detail.agents.find(a => a.name === "writer")?.available, available);
+      if (available) assert.ok(["AVAILABLE", "PARTIALLY_AVAILABLE"].includes(detail.status));
+      else assert.equal(detail.status, "PENDING_CONFIGURATION");
+    }
+    await expect("PENDING");
+    await check(true);
+    console.log("SP4_PENDING");
+    for (const [stage, sent] of [["B2", "SP4_SENT"], ["A3", "SP4_RETURN"]]) {
+      await expect(stage);
+      await check(false);
+      await assert.rejects(invoke(), { code: "agent_not_configured", retryable: false });
+      console.log("SP4_" + stage);
+      await expect("ENABLE");
+      await check(true);
+      console.log(sent, await send());
+    }
+    await expect("CLOSE");
+  } finally {
+    input.close();
+    await child.close();
+  }
+  console.log("SP4_CLOSED");
+}
+
 async function main() {
   const { CORGI_ENDPOINT: endpoint, CORGI_API_KEY: apiKey, CORGI_PARENT: ref,
     CORGI_EXTERNAL_ID: externalProjectId } = process.env;
@@ -120,6 +165,7 @@ async function main() {
   const client = Corgi.connect({ endpoint, apiKey, ref, deferHandshake: sp3, allowInsecureHttp: loopback(endpoint) });
   try {
     const parent = client.project(ref);
+    if (process.env.CORGI_SP4_LIVE === "1") return await transfer(parent, externalProjectId);
     if (sp3) return await governance(parent, externalProjectId);
     const input = { externalProjectId, name: "結帳流程測試" };
     const options = { idempotencyKey: randomUUID() };

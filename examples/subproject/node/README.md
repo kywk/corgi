@@ -33,3 +33,25 @@ CORGI_SP3_LIVE=1 bash examples/subproject/node/run.sh
 ```
 
 程式不啟動握手或心跳。先驗證 A、隱藏列、B、A 的批查結果，用獨立管理端對 A 的衍生授權開啟更名和封存權，再用消費端將 A 更名為 Reviewed。管理端預覽並套用兩案的 writer，消費端以修訂 3 封存 A，再批查確認 B 沒有封存。成功只印出 `SP3_OK <A正式ID> <B正式ID>`，失敗回傳非零結束碼。
+
+## SP4 原連線跨工作區移轉
+
+設定 `CORGI_SP4_LIVE=1`，沿用前述端點、母案、外部 ID 與具備 discover、invoke 的原母案 Key。外部 ID 必須已對應 A 的現有子案，writer 部分啟用，reviewer 未配給。程式不建立子案，也不需要管理憑證。請在隔離環境執行，整個流程會建立三筆任務。
+
+```bash
+CORGI_SP4_LIVE=1 bash examples/subproject/node/run.sh
+```
+
+每看到一行輸出後，再由外部管理員完成下一步並輸入一行指令。全程沿用同一個 Client 和子案參照。
+
+| 操作 | 標準輸入 | 預期輸出 |
+| --- | --- | --- |
+| 啟動，查 A1 並送 writer | 無 | `SP4_A1 <childId> <taskId>` |
+| A 申請移轉至 B，維持待決 | `PENDING` | `SP4_PENDING` |
+| B 接受，查待配置並驗證拒送 | `B2` | `SP4_B2` |
+| B 重新配給並啟用 writer | `ENABLE` | `SP4_SENT <taskId>` |
+| B 移回 A 且 A 接受，再次驗證待配置與拒送 | `A3` | `SP4_A3` |
+| A 重新配給並啟用 writer | `ENABLE` | `SP4_RETURN <taskId>` |
+| 釋放子案並結束 | `CLOSE` | `SP4_CLOSED` |
+
+每次送件都使用 `{ "note_id": "welcome" }`。輸入順序、狀態或送件結果不符時以非零狀態結束，不印出憑證或回應本文。

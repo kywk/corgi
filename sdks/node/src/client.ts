@@ -10,7 +10,7 @@ import { StaticTokenProvider } from "./auth.js";
 import { CorgiApiError, parseApiError } from "./errors.js";
 import { executeHttpRequest, normalizeRetryPolicy } from "./http.js";
 import { Control, compatible, declare, expiry, failure, problemError, run,
-  type Options, type Declaration, type PlanResult, type RegistrationResult } from "./registration.js";
+  type Options, type Declaration, type ProjectResult, type PlanResult, type RegistrationResult } from "./registration.js";
 import {
   Cache,
   ProjectUnavailableError,
@@ -211,6 +211,16 @@ export class Corgi {
           for (const [key, value] of this.#refs) if (value === child) this.#refs.delete(key);
           child.finish("CLOSED", "closed");
         },
+        invalidateReads: project => {
+          if (!project.parentProjectId) return;
+          const parent = this.#refs.get(project.parentProjectId);
+          if (!parent) return;
+          const selector = this.#refs.get(project.id)?.declaration.subproject;
+          for (const ticket of parent.pendingReads) {
+            ticket.add("id:" + project.id);
+            if (selector) ticket.add("external:" + selector.externalProjectId);
+          }
+        },
         observeChild: (parent, row) => {
           const child = (row.id && this.#refs.get(row.id)) ||
             (row.externalProjectId && this.#refs.get(parent.declaration.ref + "/" + row.externalProjectId));
@@ -340,6 +350,7 @@ export class Corgi {
       if ([401, 403, 404].includes(res.status)) {
         // A truncated authorization error must not look like a retryable fetch failure.
         const err = parseApiError(res.status, await res.text().catch(() => ""), res.headers.get("retry-after"));
+        signal.throwIfAborted();
         if (res.status === 401) this.#invalidate(err.code, err);
         else if (err.code === "project_inaccessible") b?.finish("UNAUTHORIZED", err.code);
         throw err;
@@ -372,6 +383,7 @@ interface Host {
   acquire: (d: Declaration) => Binding;
   release: (b: Binding) => void;
   subprojectRequest: SubprojectRequest;
+  invalidateReads: (project: ProjectResult) => void;
   observeChild: (parent: Binding, row: SubprojectObservation) => void;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
@@ -392,6 +404,7 @@ class Binding {
   private sends = new AbortController();
   private redirect?: Binding;
   private active?: AbortController;
+  readonly pendingReads = new Set<Set<string>>();
   readonly waiters = new Set<() => void>();
   private flight?: Promise<void>;
   private pollTimer?: NodeJS.Timeout;
@@ -554,10 +567,13 @@ class Binding {
         if (this.redirect) return this.current.refresh();
         signal.throwIfAborted();
         const project = hello.projects[0]!;
+        if (project.parentProjectId && project.revision < this.lastAvailabilityRevision)
+          throw failure("stale_snapshot");
         const receipt = await this.host.control.submit(this.declaration, project, false, signal);
         signal.throwIfAborted();
         cache.receipt = receipt;
         cache.install(project, base, start);
+        if (project.parentProjectId) this.lastAvailabilityRevision = project.revision;
       } else {
         const p = cache.project;
         if (this.declaration.source === "manifest" && !this.declaration.manifest?.agents.length) {
@@ -582,6 +598,13 @@ class Binding {
             const prev = view.project!.agents.find(r => r.name === a.name);
             return prev && Date.parse(prev.observedAt) > Date.parse(a.observedAt);
           })) throw failure("stale_snapshot");
+          if (p.parentProjectId && data.revision > p.revision) {
+            this.host.invalidateReads(p);
+            this.lastAvailabilityRevision = data.revision;
+            if (p.agents.some(old => old.bindingId && !data.agents.some(a => a.name === old.name &&
+                a.bindingId === old.bindingId && a.bindingRevision === old.bindingRevision)))
+              this.messages.clear();
+          }
           if (view === cache) cache.install({ ...p, ...data }, base, next.start, etag);
           else cache.installRetained(view, { ...p, ...data }, base, next.start);
         }
@@ -596,6 +619,7 @@ class Binding {
       if (error.category === "AuthenticationError") this.host.invalid(error);
       else if (error.category === "AuthorizationError" || error.category === "VersionConflictError" ||
           !cache.project && !error.retryable) {
+        if (cache.project) this.host.invalidateReads(cache.project);
         this.finish(error.category === "AuthorizationError" ? "UNAUTHORIZED" : "UNAVAILABLE", error.code, error);
       } else {
         this.failures++;
@@ -619,17 +643,23 @@ class Binding {
   }
 
   // Summary revisions are per child. Availability revisions belong to the workspace.
+  private lastAvailabilityRevision = 0;
   private summaryVersion?: string;
+  private summaryRevision = 0;
 
   observeSummary(summary: SubprojectObservation["summary"]) {
     if (!summary?.permissions.access) {
       this.finish("UNAUTHORIZED", "project_inaccessible");
       return;
     }
+    if (summary.revision < this.summaryRevision) throw failure("stale_snapshot");
+    this.summaryRevision = summary.revision;
     const { rename, archive } = summary.permissions;
     const version = [summary.revision, rename, archive].join("/");
     if (summary.status === "ARCHIVED") this.finish("UNAVAILABLE", "archived");
-    else if (this.summaryVersion && version !== this.summaryVersion)
+    else if ((this.summaryVersion && version !== this.summaryVersion) ||
+        (summary.status === "PENDING_CONFIGURATION" && this.cache.project?.available) ||
+        (summary.available > 0 && this.cache.project && !this.cache.project.available))
       this.finish("UNAVAILABLE", "stale_snapshot");
     this.summaryVersion = version;
   }
@@ -751,7 +781,8 @@ class Binding {
       if (!this.host.check()) throw b.cache.error ?? failure("closed");
       if (b.declaration.subproject || b.cache.project?.parentProjectId) throw failure("invalid_state");
       return b.id ?? b.declaration.ref;
-    }, request => this.host.subprojectRequest(request), row => this.host.observeChild(this.current, row)),
+    }, request => this.host.subprojectRequest(request), row => this.host.observeChild(this.current, row),
+      this.pendingReads),
     reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
       this.current.reload(input, mode, signal),
     agent: (alias: string) => this.current.agent(alias),
@@ -889,6 +920,8 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
         child.finish("UNAUTHORIZED", "identity_mismatch");
         throw failure("identity_mismatch", "AuthorizationError");
       }
+      // Refresh the shared lease after invalidation, even if the caller only monitors status.
+      if (child.cache.reason === "stale_snapshot") await child.refresh(signal);
       return detail;
     }),
     invoke: (name, request, opts) => use(opts, (child, signal) =>
