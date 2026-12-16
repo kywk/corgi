@@ -31,7 +31,9 @@ export type SavedTrial = {
   trialId: string; status: string; expiresAt?: string; evidenceId?: string;
   actorId: string; createdAt: string; results: TrialResult[];
 };
+export type DispatchPolicy = 'require-online' | 'allow-queue';
 export type ReviewEvent = {
+  dispatchPolicy?: DispatchPolicy;
   itemId: string; actorId: string; createdAt: string; action: string;
   target: 'item' | 'binding' | 'resource'; revision: number; evidenceId?: string;
 };

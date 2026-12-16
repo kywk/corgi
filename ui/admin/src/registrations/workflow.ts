@@ -3,7 +3,7 @@ import { AdminError, describeAdminError, json } from '../api';
 import type { AdminRequest, AdminSession } from '../api';
 import { workbenchAction } from '../workbench/workbench-auth';
 import { reviewPath, states } from './reviews';
-import type { Impact, Item, Scope, TrialChoice, SavedTrial } from './reviews';
+import type { DispatchPolicy, Impact, Item, Scope, TrialChoice, SavedTrial } from './reviews';
 
 export type Trial = Pick<SavedTrial, 'trialId' | 'status'> & Partial<SavedTrial>;
 export type Run = { trial: Trial; candidate: string; policy: number };
@@ -27,6 +27,7 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   const can = (action: string) => session.actor.kind === 'human' && workbenchAction(session, action, scope);
   const [entries, record] = useState<(Result & { actor: string; operationId: string; at: string })[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [policies, setPolicies] = useState<Record<string, DispatchPolicy>>({});
   const [planned, plan] = useState<TrialChoice[]>([]);
   const [checked, check] = useState<string[]>([]);
   const [messages, report] = useState<string[]>([]);
@@ -83,5 +84,5 @@ export function useWorkflow(request: AdminRequest, scope: Scope, session: AdminS
   }
   return { request, scope, path, root, can, send, decide, busy: busy || loading, refresh, epoch, messages, entries,
     notes, edit: (key: string, text: string) => setNotes(prev => ({ ...prev, [key]: text })),
-    planned, plan, checked, check, runs, remember: (key: string, run: Run) => setRuns(prev => ({ ...prev, [key]: run })) };
+    policies, setPolicies, planned, plan, checked, check, runs, remember: (key: string, run: Run) => setRuns(prev => ({ ...prev, [key]: run })) };
 }

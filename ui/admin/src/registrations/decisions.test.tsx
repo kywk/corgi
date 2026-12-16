@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Batch, Decisions, readiness } from './decisions';
+import { approvalFields, Batch, Decisions, readiness } from './decisions';
 import { dependencies, selection, trialBody } from './reviews';
 import type { Item, Review } from './reviews';
 import { outcomes } from './workflow';
@@ -12,7 +12,7 @@ const agent: Item = { itemId: 'item_a', name: 'reader', kind: 'agent', revision:
 const skill: Item = { itemId: 'item_s', name: 'demo.read', kind: 'skill', revision: 4, status: 'approved' };
 const ns: Item = { itemId: 'item_n', name: 'demo', kind: 'namespace', revision: 1, status: 'pending_review' };
 const review: Review = { registrationId: 'reg_a', accessClient: 'ac_demo', items: [agent, skill, ns] };
-const flow = { can: () => true, runs: {}, notes: {}, checked: ['item_a', 'item_s'] } as unknown as Workflow;
+const flow = { can: () => true, runs: {}, notes: {}, policies: {}, checked: ['item_a', 'item_s'] } as unknown as Workflow;
 
 test('以資源全名和類別反查，Namespace 是資源的上游', () => {
   assert.deepEqual(dependencies(agent, [...review.items, { ...skill, kind: 'harness', itemId: 'item_h' }]), ['item_s']);
@@ -68,4 +68,21 @@ test('批次僅可納入已勾選且有證據的上游，同批可依相依順�
   const expired = { ...flow, runs: { item_s: { candidate: 'res_read', policy: 1,
     trial: { trialId: 'trial_1', status: 'passed', expiresAt: '2000-01-01T00:00:00Z', evidenceId: 'ev_skill' } } } };
   assert.match(readiness(agent, items, true, expired, [agent, resource]), /相依阻擋/);
+});
+
+test('單項與批次按 Agent 版本選派工政策，覆核固定首審選擇', () => {
+  const chosen = { ...flow, policies: { 'item_a:7': 'allow-queue' as const } };
+  const render = (data: Review, state: Workflow) => renderToStaticMarkup(<>
+    <Decisions item={agent} review={data} flow={state} /><Batch review={data} flow={state} />
+  </>);
+  assert.equal(render(review, flow).match(/value="require-online" selected/g)?.length, 2);
+  assert.equal(render(review, chosen).match(/value="allow-queue" selected/g)?.length, 2);
+  assert.deepEqual(approvalFields(agent, review, chosen), { evidenceId: 'ev_a', dispatchPolicy: 'allow-queue' });
+  assert.equal(approvalFields({ ...agent, revision: 8 }, review, chosen).dispatchPolicy, 'require-online');
+  assert.ok(!('dispatchPolicy' in approvalFields(skill, review, chosen)));
+  const second: Review = { ...review, history: [{ itemId: agent.itemId, revision: 6, target: 'item',
+    action: 'approve', actorId: 'first', evidenceId: 'ev_a', createdAt: '2026-01-01T00:00:00Z',
+    dispatchPolicy: 'require-online' }] };
+  assert.equal(render(second, chosen).match(/<select[^>]*disabled/g)?.length, 2);
+  assert.equal(approvalFields(agent, second, chosen).dispatchPolicy, 'require-online');
 });
