@@ -84,10 +84,11 @@ type SubprojectBinding struct {
 }
 
 type SubprojectBindingsRequest struct {
-	ProjectID   string              `json:"projectId"`
-	Revision    int64               `json:"revision"`
-	Bindings    []SubprojectBinding `json:"bindings"`
-	PreviewHash string              `json:"previewHash,omitempty"`
+	AccessClient string              `json:"accessClient,omitempty"` // Empty selects the creator.
+	ProjectID    string              `json:"projectId"`
+	Revision     int64               `json:"revision"`
+	Bindings     []SubprojectBinding `json:"bindings"`
+	PreviewHash  string              `json:"previewHash,omitempty"`
 }
 
 type SubprojectBindingStatus struct {
@@ -131,15 +132,22 @@ func (c *Client) ApplySubprojectBindings(ctx context.Context, workspace string, 
 }
 
 func (c *Client) subprojectBindings(ctx context.Context, workspace, action string, req SubprojectBindingsRequest) (*SubprojectBindingsResult, error) {
-	if req.Revision < 1 || req.ProjectID == "" || len(req.Bindings) > 100 ||
+	if err := req.validate(action); err != nil {
+		return nil, err
+	}
+	return workspaceCall[SubprojectBindingsResult](ctx, c, "POST", req, nil, workspace, "subproject-bindings", action)
+}
+
+func (req SubprojectBindingsRequest) validate(action string) error {
+	if strings.TrimSpace(req.AccessClient) != req.AccessClient || req.Revision < 1 || req.ProjectID == "" || len(req.Bindings) > 100 ||
 		action == "preview" && req.PreviewHash != "" ||
 		action == "apply" && (req.PreviewHash == "" || len(req.Bindings) == 0) {
-		return nil, errors.New("corgi/admin: invalid subproject bindings request")
+		return errors.New("corgi/admin: invalid subproject bindings request")
 	}
 	for _, b := range req.Bindings {
 		if b.Name == "" || b.PublicationID == "" || b.PublicationRevision < 1 {
-			return nil, errors.New("corgi/admin: invalid subproject binding")
+			return errors.New("corgi/admin: invalid subproject binding")
 		}
 	}
-	return workspaceCall[SubprojectBindingsResult](ctx, c, "POST", req, nil, workspace, "subproject-bindings", action)
+	return nil
 }

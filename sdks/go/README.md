@@ -203,6 +203,25 @@ fmt.Println(created.ID, detail.Status, detail.Configured, detail.Total)
 
 從儲存庫根目錄注入 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT`、`CORGI_EXTERNAL_ID` 後執行 `bash examples/subproject/go/run.sh`。[範例](../../examples/subproject/go/main.go)只允許 HTTPS 或測試用 loopback HTTP。選一個新的外部 ID，建立、重送、精確查詢與詳情須回同一個待配置子案，成功只印出正式 ID。
 
+### 批查、更名與封存
+
+`SubprojectStatuses` 一次接受 1–100 個外部 ID，按原順序保留重複項。每列的 `Index` 從 0 起算，只有 `Subproject` 或 `Error` 其中一個有值。不存在、失權及明拒均回該列的 `project_inaccessible`。批查、更名、封存都不會開啟子案或啟動心跳。
+
+```go
+rows, err := children.SubprojectStatuses(ctx, []string{"WS-001", "missing", "WS-001"})
+if err != nil { return err }
+if rows[0].Error != nil { return rows[0].Error }
+child := rows[0].Subproject
+renamed, err := children.Rename(ctx, child.ID, "Reviewed", child.Revision)
+if err != nil { return err }
+if confirmed && renamed.Permissions.Archive {
+    _, err = children.Archive(ctx, renamed.ID, "審查完成", renamed.Revision)
+    if err != nil { return err }
+}
+```
+
+更名限已獲更名權的建立者，封存權預設關閉。兩者都傳正式子案 ID 及預期修訂，失敗不自動重送。409 `revision_conflict` 需重讀再確認。封存不可逆，保留外部 ID。已開啟的子案按心跳修訂和可見需求更新，收到封存摘要或存取拒絕後會清除可用快照，丟棄遲到心跳。請關閉所有參照，恢復授權後重新開啟。
+
 ### 追蹤與送件
 
 已有外部 ID 時直接開啟，無須重新建立。同一個 `children` 可同時開啟多案。每次 `Open` 等待 discover 握手，待配置也能開啟。選案只傳母案與外部 ID，子案不能寫入 Manifest。若已有正式子案 ID，也可用一般 `Connect` 的 `Projects` 選取，生命週期跟隨連線。
@@ -434,7 +453,18 @@ if confirmed {
 }
 ```
 
-每次限一案、最多 100 項。首次明確啟用需求才啟用初始待配置子案。`Enabled` 預設 false。遇 `revision_conflict` 重新讀取並預覽，遇 `invalid_state` 檢查當地資源與需求，兩者都需重新確認。
+單案方法每次最多 100 項。首次明確啟用需求才啟用初始待配置子案。`Enabled` 預設 false。遇 `revision_conflict` 重新讀取並預覽，遇 `invalid_state` 檢查當地資源與需求，兩者都需重新確認。
+
+### 獨立授權與批次配給
+
+- 用 `ListSubprojectGrants(ctx, workspaceID, childID)` 查詢完整來源與旗標。用 `SubprojectAccessImpact(ctx, workspaceID, parentID, accessClient)` 檢查母案撤權會影響哪些子案。
+- `CreateSubprojectGrant` 傳 `CreateSubprojectGrantRequest`，指定 `SourceWorkspaceID`、`AccessClient`，內嵌的 `UpdateSubprojectGrantRequest.Revision` 用子案修訂。新增後子案修訂加一。`UpdateSubprojectGrant` 另收 GrantID，改用授權修訂，成功只增加授權修訂。兩者必填理由，完整送出 Independent、Denied、Rename、Archive，未設定的旗標為 false。撤銷獨立權時關閉 Independent，明拒 Denied 優先於衍生及獨立授權。
+- 管理端用 `RenameSubproject(ctx, workspaceID, childID, admin.RenameSubprojectRequest{Name: name, Revision: revision})` 更名，或以 `ArchiveSubproject` 搭配 `admin.ArchiveSubprojectRequest{Reason: reason, Revision: revision}` 封存，兩者回傳最新摘要。
+- 單案與批次每列的 `admin.SubprojectBindingsRequest.AccessClient` 留空時省略，預設為建立者。指定同工作區已獲獨立授權的來源時，預覽及套用須保留相同的 `AccessClient`。只顯示該來源與建立者各自核准的共同需求，配給各自獨立。
+- `PreviewSubprojectBindingsBatch` 接受 `admin.SubprojectBatchRequest`，含 1–100 個不重複子案的 `Items`。每個 `admin.SubprojectBatchItem` 內嵌單案請求，`Activate` 必須指向布林值。false 將所選配給存為停用，true 依各項 Enabled 啟用，保留未選配給與手動暫停。`Activated` 表示目前儲存的狀態。
+- 確認預覽後，將 BatchID 與每列 Result.PreviewHash 填回原請求，再呼叫 `ApplySubprojectBindingsBatch`。HTTP 200 仍須逐列檢查 Error。成功列修訂加一，僅針對失敗列重讀、重新預覽與確認。重送成功列會遇到 `revision_conflict`。
+
+[Go 範例](../../examples/subproject/go/README.md)示範用獨立管理端授權、批次預覽與套用，再以消費端封存其中一案。
 
 ## 驗證
 

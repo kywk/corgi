@@ -89,7 +89,7 @@ func NewSubprojectClient(ctx context.Context, opts Options) (*SubprojectClient, 
 	return &SubprojectClient{c, ds[0].ref}, nil
 }
 
-func (s SubprojectClient) request(ctx context.Context, suffix, external string, create *CreateSubprojectRequest, out any) error {
+func (s SubprojectClient) request(ctx context.Context, method, suffix, external string, input any, out any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -97,16 +97,18 @@ func (s SubprojectClient) request(ctx context.Context, suffix, external string, 
 		return err
 	}
 	endpoint := s.c.client.baseURL + "/v1/projects/" + url.PathEscape(s.parent) + "/subprojects" + suffix
-	method := http.MethodGet
+	retry := method == http.MethodGet || suffix == "/status-query"
 	headers := http.Header{"Accept": {MediaTypeJSON}}
 	var body []byte
-	if create != nil {
-		method = http.MethodPost
+	if create, ok := input.(*CreateSubprojectRequest); ok {
+		retry = true
 		headers.Set("Idempotency-Key", create.IdempotencyKey)
-		headers.Set("Content-Type", MediaTypeJSON)
-		body, _ = json.Marshal(create)
 	}
-	data, _, err := s.c.client.doBuffered(ctx, method, endpoint, body, headers, true, callOptions{connection: s.c})
+	if input != nil {
+		headers.Set("Content-Type", MediaTypeJSON)
+		body, _ = json.Marshal(input)
+	}
+	data, _, err := s.c.client.doBuffered(ctx, method, endpoint, body, headers, retry, callOptions{connection: s.c})
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -134,7 +136,7 @@ func (s SubprojectClient) matches(item SubprojectSummary, external string) bool 
 }
 
 func (s SubprojectClient) CreateSubproject(ctx context.Context, req CreateSubprojectRequest) (*SubprojectSummary, error) {
-	if !externalIDPattern.MatchString(req.ExternalProjectID) || !utf8.ValidString(req.Name) || strings.TrimSpace(req.Name) == "" || len(req.Name) > 256 || strings.ContainsRune(req.Name, 0) {
+	if !externalIDPattern.MatchString(req.ExternalProjectID) || !validChildName(req.Name) {
 		return nil, configError("invalid_request", "invalid external project ID or name")
 	}
 	if req.IdempotencyKey == "" {
@@ -147,7 +149,7 @@ func (s SubprojectClient) CreateSubproject(ctx context.Context, req CreateSubpro
 		return nil, configError("invalid_request", "invalid idempotency key")
 	}
 	var item SubprojectSummary
-	if err := s.request(ctx, "", req.ExternalProjectID, &req, &item); err != nil {
+	if err := s.request(ctx, "POST", "", req.ExternalProjectID, &req, &item); err != nil {
 		return nil, err
 	}
 	if !s.matches(item, req.ExternalProjectID) {
@@ -178,7 +180,7 @@ func (s SubprojectClient) ListSubprojects(ctx context.Context, q ListSubprojects
 		suffix = "?" + params.Encode()
 	}
 	var page SubprojectPage
-	if err := s.request(ctx, suffix, q.ExternalProjectID, nil, &page); err != nil {
+	if err := s.request(ctx, "GET", suffix, q.ExternalProjectID, nil, &page); err != nil {
 		return nil, err
 	}
 	if page.Subprojects == nil {
@@ -188,6 +190,9 @@ func (s SubprojectClient) ListSubprojects(ctx context.Context, q ListSubprojects
 		if !s.matches(item, q.ExternalProjectID) {
 			return nil, badSubproject(q.ExternalProjectID)
 		}
+	}
+	for _, item := range page.Subprojects {
+		s.observe(item)
 	}
 	return &page, nil
 }
@@ -203,6 +208,7 @@ func (s SubprojectClient) Subproject(ctx context.Context, external string) (*Sub
 		return nil, err
 	}
 	if len(page.Subprojects) == 0 {
+		s.denyExternal(external)
 		return nil, &SDKError{Category: "AuthorizationError", Code: "project_inaccessible", Message: "project inaccessible", ExternalProjectID: external}
 	}
 	if len(page.Subprojects) != 1 || page.NextCursor != nil {
@@ -216,7 +222,8 @@ func (s SubprojectClient) GetSubproject(ctx context.Context, id string) (*Subpro
 		return nil, configError("invalid_request", "internal subproject ID required")
 	}
 	var detail SubprojectDetail
-	if err := s.request(ctx, "/"+id, "", nil, &detail); err != nil {
+	if err := s.request(ctx, "GET", "/"+id, "", nil, &detail); err != nil {
+		s.rejectChild(id, err)
 		return nil, err
 	}
 	if detail.ID != id || !s.matches(detail.SubprojectSummary, "") || detail.Agents == nil {
@@ -227,5 +234,87 @@ func (s SubprojectClient) GetSubproject(ctx context.Context, id string) (*Subpro
 			a.Error.ExternalProjectID, a.Error.AgentName = detail.ExternalProjectID, a.Name
 		}
 	}
+	s.observe(detail.SubprojectSummary)
 	return &detail, nil
+}
+
+func validChildName(name string) bool {
+	return utf8.ValidString(name) && strings.TrimSpace(name) != "" && len(name) <= 256 && !strings.ContainsRune(name, 0)
+}
+
+type SubprojectStatusResult struct {
+	Index      int                `json:"index"`
+	Subproject *SubprojectSummary `json:"subproject,omitempty"`
+	Error      *SDKError          `json:"error,omitempty"`
+}
+
+// SubprojectStatuses preserves input positions, including repeated and hidden IDs.
+func (s SubprojectClient) SubprojectStatuses(ctx context.Context, ids []string) ([]SubprojectStatusResult, error) {
+	if len(ids) < 1 || len(ids) > 100 {
+		return nil, configError("invalid_request", "expected 1–100 external project IDs")
+	}
+	for _, id := range ids {
+		if !externalIDPattern.MatchString(id) {
+			return nil, configError("invalid_request", "invalid external project ID")
+		}
+	}
+	var out struct{ Results []SubprojectStatusResult }
+	if err := s.request(ctx, "POST", "/status-query", "", map[string][]string{"externalProjectIds": ids}, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Results) != len(ids) {
+		return nil, badSubproject("")
+	}
+	for i, r := range out.Results {
+		if r.Index != i || (r.Error == nil) == (r.Subproject == nil) {
+			return nil, badSubproject(ids[i])
+		}
+		if r.Error != nil {
+			if r.Error.Code != "project_inaccessible" {
+				return nil, badSubproject(ids[i])
+			}
+			r.Error.ExternalProjectID = ids[i]
+			r.Error.classify("AuthorizationError")
+		} else if !s.matches(*r.Subproject, ids[i]) {
+			return nil, badSubproject(ids[i])
+		}
+	}
+	for i, r := range out.Results {
+		if r.Error != nil {
+			s.denyExternal(ids[i])
+		} else {
+			s.observe(*r.Subproject)
+		}
+	}
+	return out.Results, nil
+}
+
+func (s SubprojectClient) Rename(ctx context.Context, id, name string, revision int64) (*SubprojectSummary, error) {
+	if !validChildName(name) {
+		return nil, configError("invalid_request", "invalid subproject name")
+	}
+	return s.changeChild(ctx, id, revision, "PATCH", "", map[string]any{"name": name, "revision": revision})
+}
+
+func (s SubprojectClient) Archive(ctx context.Context, id, reason string, revision int64) (*SubprojectSummary, error) {
+	if strings.TrimSpace(reason) == "" || !utf8.ValidString(reason) {
+		return nil, configError("invalid_request", "invalid archive reason")
+	}
+	return s.changeChild(ctx, id, revision, "POST", "/archive", map[string]any{"reason": reason, "revision": revision})
+}
+
+func (s SubprojectClient) changeChild(ctx context.Context, id string, revision int64, method, suffix string, body any) (*SubprojectSummary, error) {
+	if !isProjectID(id) || revision < 1 {
+		return nil, configError("invalid_request", "invalid subproject ID or revision")
+	}
+	var item SubprojectSummary
+	if err := s.request(ctx, method, "/"+id+suffix, "", body, &item); err != nil {
+		s.rejectChild(id, err)
+		return nil, err
+	}
+	if item.ID != id || !s.matches(item, "") || suffix == "/archive" && item.Status != "ARCHIVED" {
+		return nil, badSubproject("")
+	}
+	s.observe(item)
+	return &item, nil
 }

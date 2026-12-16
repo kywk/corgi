@@ -138,7 +138,7 @@ func (h *Subproject) Status(ctx context.Context) (*SubprojectDetail, error) {
 	defer c.mu.Unlock()
 	p := h.project.root()
 	if err != nil {
-		if api, ok := IsAPIError(err); ok && (api.StatusCode == 403 || api.StatusCode == 404) && p.ctx.Err() == nil {
+		if api, ok := IsAPIError(err); ok && (api.StatusCode == 403 || api.StatusCode == 404) && (p.ctx.Err() == nil || p.state.State == Archived) {
 			p.stop(Unauthorized, api.Code)
 		}
 		return nil, h.wrap(err, "")
@@ -146,7 +146,7 @@ func (h *Subproject) Status(ctx context.Context) (*SubprojectDetail, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if p.ctx.Err() != nil {
+	if p.ctx.Err() != nil && !(p.state.State == Archived && detail.Status == "ARCHIVED") {
 		return nil, p.ctx.Err()
 	}
 	if detail.ExternalProjectID != h.external || detail.ParentProjectID != h.parentID {
@@ -159,6 +159,14 @@ func (h *Subproject) Status(ctx context.Context) (*SubprojectDetail, error) {
 func (h *Subproject) Refresh(ctx context.Context) error {
 	ctx, done := h.operation(ctx)
 	defer done()
+	c := h.client.c
+	c.mu.Lock()
+	archived := h.project.root().state.State == Archived
+	c.mu.Unlock()
+	// An archived child has no execution snapshot to refresh.
+	if archived {
+		return ctx.Err()
+	}
 	return h.wrap(h.project.Refresh(ctx), "")
 }
 
@@ -171,4 +179,36 @@ func (h *Subproject) Invoke(ctx context.Context, name string, req SendMessageReq
 	}
 	task, err := h.project.Agent(name).SendMessage(ctx, req, opts...)
 	return task, h.wrap(err, name)
+}
+
+// A denial under another parent must not evict a valid session.
+func (s SubprojectClient) rejectChild(id string, err error) {
+	api, ok := IsAPIError(err)
+	if !ok || api.Code != "project_inaccessible" && api.Code != "project_archived" {
+		return
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if p := s.c.refs[id]; p != nil && p.declaration.parent == s.parent {
+		p.reject(api, "")
+	}
+}
+
+func (s SubprojectClient) denyExternal(external string) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if p := s.c.refs[s.parent+"/"+external]; p != nil && p.ctx.Err() == nil {
+		p.stop(Unauthorized, "project_inaccessible")
+	}
+}
+
+func (s SubprojectClient) observe(item SubprojectSummary) {
+	if item.Status != "ARCHIVED" {
+		return
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if p := s.c.refs[item.ID]; p != nil && p.ctx.Err() == nil {
+		p.stop(Archived, "project_archived")
+	}
 }

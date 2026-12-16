@@ -254,6 +254,10 @@ func (p *Project) failed(err error) {
 		e = &SDKError{Category: "TransportError", Code: "transport_error", Retryable: true}
 	}
 	p.tag = ""
+	if e.Code == "project_archived" {
+		p.stop(Archived, e.Code)
+		return
+	}
 	fatal := e.Category == "AuthenticationError" || e.Category == "AuthorizationError" || e.Category == "VersionConflictError"
 	if e.Code != "project_suspended" && (fatal || p.result == nil && !e.Retryable && e.Category != "TransportError") {
 		p.controlFailure(e)
