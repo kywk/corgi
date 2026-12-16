@@ -2,6 +2,21 @@
 
 驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
 
+## 子專案 SP2（AC06–09）
+
+先依下方說明設定隔離的 `GATEWAY_TEST_DATABASE_URL` 與當批 Flyway V18 範本，準備 Go、JDK 21、Maven、Node.js 與 npm。在儲存庫根目錄執行以下指令。
+
+```sh
+env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectAC0[678]'
+CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectLiveSDK$/^SP2$'
+```
+
+第一行驗證 Gateway 的需求繼承、配給隔離、可用性與撤權。第二行逐一執行 [Go、Java、Node.js 範例](../examples/subproject/README.md)。每種語言使用獨立測試庫，測試程式自行提供 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT`、`CORGI_EXTERNAL_ID` 及 `CORGI_SP2_LIVE=1`。請確認 `SP2/go`、`SP2/java`、`SP2/node` 均通過。缺少測試庫或未開啟 `CORGI_TEST_LIVE_SDK` 時會略過。
+
+1. 同一 Client 用一把母案 Key 建立兩案。範例印出 `SP2_CREATED` 與兩個正式 ID。測試確認兩案待配置、沒有心跳與執行紀錄，再逐案配給並啟用 writer，送出 `ENABLED`。
+2. 兩案均為部分可用。範例確認 reviewer 回 `agent_not_configured`，各送一次 writer，以 `SP2_SENT` 回報兩個任務 ID。測試比對來源 Key、子案、配給版本及供應商，逐案驗證一筆任務、一次派工、領件時預留一筆、完成後預留歸零且只有一張收據。母案各項計數維持零。
+3. 測試透過代理確認兩案各有新的背景心跳成功後送出 `CLOSE`。收到 `SP2_CLOSED` 後程序繼續存活 12 秒，涵蓋預設 10 秒週期與抖動。兩案都不得再發出心跳，最後送出 `EXIT`。這項 AC09 案例驗證雙案釋放，100 案選開 3 案與遲到回應另由 SDK 測試涵蓋。
+
 ## 子專案 SP1（AC02–05）
 
 先依下方步驟建立 Flyway V18 空庫範本並設定測試連線。準備 Go、Java、Maven、Node.js 及 UI 的 Playwright Chromium。在儲存庫根目錄執行下列命令。
