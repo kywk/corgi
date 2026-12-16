@@ -404,3 +404,36 @@ HTTP 200 仍可能部分失敗。依每列的 `index` 和 `projectId` 核對 `re
 從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [建立與握手樣本](../../integration/testdata/subproject/cases.json)、[SP2 共用樣本](../../integration/testdata/subproject/sp2.json)及 [SP3 共用樣本](../../integration/testdata/subproject/sp3.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP3 OpenAPI 的契約目錄絕對路徑。
 
 單案配給的 `publications` 只列當地 Agent。受管 Agent 隨發布版本回傳 `providerId` 和 `modelId`，供管理員在核准前核對。Group 不可作為子案配給目標。
+
+### 跨工作區移轉子案
+
+消費端沿用原母案 Key、母案和外部 ID。保持同一個 `parent.subprojectRef(externalProjectId)`，待決期間仍可執行。接受後呼叫 `await child.status()` 讀取目前詳情。修訂改變時 SDK 會丟棄舊快照與 ETag，在原參照重新握手並恢復心跳。詳情本身不延長心跳證據，304 也不延長。舊查詢可能收到 `stale_snapshot`，可重查狀態。
+
+子案在 `PENDING_CONFIGURATION` 時不能送件。目標管理員重新配給並啟用後，重查狀態並確認 writer 可用，再呼叫 `child.invoke("writer", request)`。移回原工作區也要重新配給。SDK 不會重送先前的業務請求。明拒優先於衍生及獨立授權，失權時停止使用快照。Key 輪替後請為新 Key 建立獨立 Client。最後一個參照 `close()` 後停止追蹤。完整操作見 [SP4 範例](../../examples/subproject/node/README.md)。
+
+管理端使用 `@whippet/corgi-sdk/admin`。以下 source、target 分別是兩端具名工作區管理員的 CorgiAdminClient。每次操作都會由 Gateway 重驗權限。
+
+```ts
+import { randomUUID } from "node:crypto";
+import type { SubprojectTransferRequest } from "@whippet/corgi-sdk/admin";
+
+const preview = await source.previewSubprojectTransfer("alpha", childId);
+if (!preview.targets.includes("beta")) throw Error("目標無法接收");
+const request: SubprojectTransferRequest = {
+  targetWorkspaceId: "beta", reason: "交由營運團隊管理",
+  epoch: preview.epoch, revision: preview.revision, acceptImmediately: false,
+};
+const options = { idempotencyKey: randomUUID() };
+const pending = await source.requestSubprojectTransfer("alpha", childId, request, options);
+
+const { transfers } = await target.listSubprojectTransfers("beta");
+const item = transfers.find(t => t.transferId === pending.transferId && t.status === "pending");
+if (!item) throw Error("請重新查詢移轉狀態");
+const decision = { epoch: item.epoch, revision: item.revision, reason: "確認接管" };
+await target.acceptSubprojectTransfer("beta", item.transferId, decision);
+```
+
+- `acceptImmediately` 必填。兼任兩端管理員且目標列在 `canAcceptImmediately` 才能傳 true。申請必填非空白的單一 Idempotency-Key。逾時後若要重送，使用原鍵與原內容。所有移轉 POST 都不自動重試。
+- 目標可改用 `rejectSubprojectTransfer("beta", transferId, decision)`，來源可用 `cancelSubprojectTransfer("alpha", transferId, decision)`。理由須含非空白字元，最多 500 字。重送決定須同人、同動作、同理由、同版本。
+- POST 直接回傳 `SubprojectTransfer`，其中 epoch 和 revision 保留申請時的值。目標從清單中取得 accepted 的 projectId，再用當期修訂預覽、配給與啟用。更名、封存權都重設為關閉。
+- 本機參數錯誤拋出 TypeError。Gateway 錯誤可讀 `CorgiApiError.statusCode` 與 `code`。409 `revision_conflict` 要重讀再確認，`idempotency_conflict` 要核對原申請內容，`invalid_state` 要檢查待決紀錄。401 請重新登入，403 請檢查管理權，404 `project_inaccessible` 可能是錯端、越界或舊投影。

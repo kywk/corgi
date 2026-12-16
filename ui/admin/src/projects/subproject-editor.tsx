@@ -27,10 +27,15 @@ export function independentSources(grants: Grant[], child: Subproject) {
     row.independent && !row.denied && row.accessClient !== child.accessClient).map(row => row.accessClient);
 }
 
-export function SubprojectEditor({ request, api, child, canToggle, close, reload, onAccessLost }: {
-  request: AdminRequest; api: Management; child: Subproject; canToggle: boolean; close: (message?: string) => void;
+type EditorProps = {
+  request: AdminRequest; canToggle: boolean; close: (message?: string) => void;
   reload: () => void; onAccessLost: () => void;
-}) {
+} & ({ api: Management; child: Subproject } | {
+  api?: undefined; child: Pick<Subproject, 'id' | 'revision' | 'workspaceId'>;
+});
+
+export function SubprojectEditor({ request, api, child, canToggle, close, reload, onAccessLost }: EditorProps) {
+  const label = api ? child.externalProjectId : child.id;
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const action = useAdminAction();
@@ -38,7 +43,7 @@ export function SubprojectEditor({ request, api, child, canToggle, close, reload
   const [preview, setPreview] = useState<Preview>();
   const [source, setSource] = useState<string>();
   const resource = useAdminRead(useCallback(async (signal: AbortSignal) => {
-    const sources = independentSources(await api.grants(child, signal), child);
+    const sources = api ? independentSources(await api.grants(child, signal), child) : [];
     if (source && !sources.includes(source)) throw new AdminError(404);
     const data = await previewBindings(request, child, [], signal, source);
     const state = canToggle ? await readChildSwitch(request, child, signal) : undefined;
@@ -82,7 +87,7 @@ export function SubprojectEditor({ request, api, child, canToggle, close, reload
       try {
         if (preview) {
           const result = await applyBindings(request, child, changes, preview, source);
-          dismiss(`${child.externalProjectId} 配置已核准，稽核 ID ${result.auditId}`);
+          dismiss(`${label} 配置已核准，稽核 ID ${result.auditId}`);
         } else {
           const plan = await previewBindings(request, child, changes, undefined, source);
           // A removed and re-added requirement can have the same name.
@@ -108,9 +113,9 @@ export function SubprojectEditor({ request, api, child, canToggle, close, reload
   return <dialog ref={dialog} className="project-status-dialog subproject-editor" aria-labelledby="binding-title"
     onCancel={event => { event.preventDefault(); if (!action.busy) dismiss(); }}>
     <div className="ag-stack">
-      <h2 id="binding-title" ref={heading} tabIndex={-1}>{preview ? '核對配置異動' : '配置需求'} · {child.name}</h2>
-      <p><code>{child.externalProjectId}</code> · {child.workspaceId} · 子專案 v{child.revision}</p>
-      <Field label="配給來源" hint="獨立來源只列雙方共同核准的需求，配給分開儲存。">{control =>
+      <h2 id="binding-title" ref={heading} tabIndex={-1}>{preview ? '核對配置異動' : '配置需求'} · {api ? child.name : '移入子專案'}</h2>
+      <p><code>{label}</code> · {child.workspaceId} · 子專案 v{child.revision}</p>
+      {api && <Field label="配給來源" hint="獨立來源只列雙方共同核准的需求，配給分開儲存。">{control =>
         <select {...control} disabled={busy || !!preview || !!resource.failure} value={source ?? ''} onChange={event => {
           if (dirty && !window.confirm('切換來源會捨棄尚未核准的配置，確定切換？')) return;
           setDraft(new Map());
@@ -119,18 +124,18 @@ export function SubprojectEditor({ request, api, child, canToggle, close, reload
         }}>
           <option value="">{child.accessClient}（建立者）</option>
           {resource.data?.sources.map(id => <option key={id} value={id}>{id}（獨立授權）</option>)}
-        </select>}</Field>
+        </select>}</Field>}
       {resource.failure && conflict ? <Notice message="子專案版本已變更。" retry={reload} retryLabel="重讀清單" /> :
         <ReadFeedback resource={resource} label="子專案需求" />}
       {data && !resource.loading && !resource.failure && <>
-        {!preview && state && (state.enabled || child.status === 'SUSPENDED') && <div className="ag-actions">
+        {!preview && state && (state.enabled || (api ? child.status === 'SUSPENDED' : data.bindings.some(row => row.enabled))) && <div className="ag-actions">
           <Button disabled={busy || dirty} onClick={() => {
             const impact = state.enabled ? '所有需求將停止接收新件，保留既有配置。' : '已啟用的需求會重新檢查母案狀態與資源。';
-            if (!window.confirm(`${toggleLabel}「${child.externalProjectId}」？${impact}`)) return;
+            if (!window.confirm(`${toggleLabel}「${label}」？${impact}`)) return;
             void action.run(async () => {
               try {
                 await toggleChild(request, child, state);
-                dismiss(`${child.externalProjectId} 已${state.enabled ? '暫停' : '恢復'}。`);
+                dismiss(`${label} 已${state.enabled ? '暫停' : '恢復'}。`);
               } catch (error) {
                 reload();
                 throw error;

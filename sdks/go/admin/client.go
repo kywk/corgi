@@ -230,6 +230,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", corgi.MediaTypeJSON)
+	if keyed, ok := reqBody.(interface{ idempotencyKey() string }); ok {
+		req.Header.Set("Idempotency-Key", keyed.idempotencyKey())
+	}
 	if hasBody {
 		req.Header.Set("Content-Type", corgi.MediaTypeJSON)
 	}

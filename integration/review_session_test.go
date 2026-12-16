@@ -114,7 +114,7 @@ func directoryExchange(conn net.Conn, cfg *gateway.LDAPConfig, password string) 
 				return
 			}
 			user := op.Children[6].Children[1].Data.String()
-			if user != "reviewer" && user != "second" {
+			if user != "reviewer" && user != "second" && user != "third" {
 				return
 			}
 			dn = "uid=" + user + ",dc=example"

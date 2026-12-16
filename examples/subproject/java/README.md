@@ -30,3 +30,17 @@ bash examples/subproject/java/run.sh
 - 程式批查 A、missing、B、A，為 A 的衍生授權開啟更名與封存，再將 A 改為 Reviewed。接著預覽並啟用兩案的 writer，以修訂 3 封存 A，再次批查確認 B 未封存。
 
 此模式優先於 SP2，僅在啟動時握手母案，不建立子案連線、不排程背景心跳、不送件。成功輸出一行 `SP3_OK <A正式ID> <B正式ID>`，失敗以非零狀態結束。重跑前請準備新的一對測試子案。
+
+## SP4 跨工作區往返
+
+設定 `CORGI_SP4_LIVE=1`，沿用開頭的執行指令。此模式優先於 SP2、SP3，使用既有的外部 ID 和原母案 Key，須具備 discover 與 invoke。無須建立權或管理員憑證。起始子案在 A 已部分啟用，writer 支援 SP2 的輸入。全程共用一條子案連線，實際送出三筆新任務。管理動作由外部控制，每個指令獨立一行。
+
+| 外部操作與標準輸入 | 程式驗證與標準輸出 |
+| --- | --- |
+| 啟動 | 查狀態、送 writer，輸出 `SP4_A1 <childId> <taskId>` |
+| A 提出移轉，輸入 `PENDING` | 確認 writer 仍可用，輸出 `SP4_PENDING` |
+| B 接受，輸入 `B2` | 確認待配置、writer 拒送，輸出 `SP4_B2` |
+| B 重新配給並啟用 writer，輸入 `ENABLE` | 確認可用並送件，輸出 `SP4_SENT <taskId>` |
+| 移回 A 生效，輸入 `A3` | 再驗待配置與拒送，輸出 `SP4_A3` |
+| A 重新配給並啟用 writer，輸入 `ENABLE` | 確認可用並送件，輸出 `SP4_RETURN <taskId>` |
+| 輸入 `CLOSE` | 釋放連線，輸出 `SP4_CLOSED` 後退出 |

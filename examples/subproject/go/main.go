@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 func main() {
 	timeout := 45 * time.Second
-	if os.Getenv("CORGI_SP2_LIVE") == "1" {
+	if os.Getenv("CORGI_SP2_LIVE") == "1" || os.Getenv("CORGI_SP4_LIVE") == "1" {
 		timeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -25,7 +26,9 @@ func main() {
 	cancel()
 	if err != nil {
 		var problem *corgi.SDKError
-		if os.Getenv("CORGI_SP3_LIVE") == "1" {
+		if os.Getenv("CORGI_SP4_LIVE") == "1" {
+			fmt.Fprintln(os.Stderr, "SP4 驗證失敗")
+		} else if os.Getenv("CORGI_SP3_LIVE") == "1" {
 			fmt.Fprintln(os.Stderr, "SP3 驗證失敗")
 		} else if errors.As(err, &problem) {
 			fmt.Fprintln(os.Stderr, "子專案操作失敗", problem.Code)
@@ -48,6 +51,9 @@ func run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	external := os.Getenv("CORGI_EXTERNAL_ID")
+	if os.Getenv("CORGI_SP4_LIVE") == "1" {
+		return "", liveSP4(ctx, client, external, os.Stdin, os.Stdout)
+	}
 	if os.Getenv("CORGI_SP3_LIVE") == "1" {
 		return liveSP3(ctx, client, external)
 	}
@@ -265,4 +271,82 @@ func liveSP3(ctx context.Context, client *corgi.SubprojectClient, external strin
 		return "", errors.New("unexpected final statuses")
 	}
 	return fmt.Sprintf("SP3_OK %s %s", a.ID, b.ID), nil
+}
+
+// The controller performs all administration. Each acknowledgement goes
+// directly to stdout so it can advance the next step without waiting for EOF.
+func liveSP4(ctx context.Context, client *corgi.SubprojectClient, external string, in io.Reader, out io.Writer) error {
+	child, err := client.Open(ctx, external)
+	if err != nil {
+		return err
+	}
+	defer child.Close()
+	input := bufio.NewScanner(in)
+	req := corgi.SendMessageRequest{Message: corgi.Message{Parts: []corgi.Part{corgi.NewDataPart(map[string]string{"note_id": "welcome"})}}}
+	var id string
+	var revision int64
+	for _, step := range []struct{ command, marker string }{
+		{"", "SP4_A1"}, {"PENDING", "SP4_PENDING"}, {"B2", "SP4_B2"}, {"ENABLE", "SP4_SENT"}, {"A3", "SP4_A3"}, {"ENABLE", "SP4_RETURN"}, {"CLOSE", "SP4_CLOSED"},
+	} {
+		if step.command != "" && (!input.Scan() || input.Text() != step.command) {
+			return errors.New("unexpected SP4 command")
+		}
+		if step.command == "CLOSE" {
+			child.Close()
+			_, err = fmt.Fprintln(out, step.marker)
+			return err
+		}
+		if step.command != "" {
+			if err := child.Refresh(ctx); err != nil {
+				return err
+			}
+		}
+		detail, err := child.Status(ctx)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			id = detail.ID
+		}
+		if detail.ID != id || detail.Revision < revision || (step.command != "PENDING" && detail.Revision == revision) {
+			return errors.New("unexpected child revision")
+		}
+		revision = detail.Revision
+		writer := false
+		for _, a := range detail.Agents {
+			if a.Name == "writer" {
+				writer = a.Available
+			}
+		}
+		fields := []any{step.marker}
+		switch step.command {
+		case "B2", "A3":
+			if detail.Status != "PENDING_CONFIGURATION" || writer || detail.Configured != 0 {
+				return errors.New("expected cleared bindings")
+			}
+			_, err = child.Invoke(ctx, "writer", req)
+			var problem *corgi.SDKError
+			if !errors.As(err, &problem) || problem.Code != "agent_not_configured" || problem.Retryable || problem.AgentName != "writer" || problem.ExternalProjectID != external {
+				return errors.New("expected unconfigured writer")
+			}
+		default:
+			if !writer || (detail.Status != "PARTIALLY_AVAILABLE" && (step.command != "ENABLE" || detail.Status != "AVAILABLE")) {
+				return errors.New("expected available writer")
+			}
+			if step.command == "" {
+				fields = append(fields, id)
+			}
+			if step.command != "PENDING" {
+				task, err := child.Invoke(ctx, "writer", req)
+				if err != nil {
+					return err
+				}
+				fields = append(fields, task.ID)
+			}
+		}
+		if _, err = fmt.Fprintln(out, fields...); err != nil {
+			return err
+		}
+	}
+	return nil
 }

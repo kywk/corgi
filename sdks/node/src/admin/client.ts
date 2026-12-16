@@ -11,6 +11,8 @@ import type { FetchLike } from "../types.js";
 import type {
   AccessClientList,
   AdminSubprojectList,
+  SubprojectTransfer, SubprojectTransferList, SubprojectTransferPreview,
+  SubprojectTransferDecision, SubprojectTransferRequest, SubprojectTransferOptions,
   AdminSubprojectSummary, AdminSubprojectRename, AdminSubprojectArchive,
   SubprojectGrant, SubprojectGrantCreate, SubprojectGrantUpdate, SubprojectAccessImpact,
   SubprojectBatchPreview, SubprojectBatchApply, SubprojectBatchResult,
@@ -75,6 +77,12 @@ function extractSessionCookie(headers: Headers): string | undefined {
 
 function positive(value: number) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+function transferBody({ epoch, revision, reason }: SubprojectTransferDecision) {
+  if (!positive(epoch) || !positive(revision) || typeof reason !== "string" ||
+      !reason.trim() || [...reason].length > 500) throw TypeError("Invalid transfer version or reason");
+  return { epoch, revision, reason };
 }
 
 function bindingRequest({ projectId, revision, bindings, accessClient }: SubprojectBindingsRequest) {
@@ -319,6 +327,7 @@ export class CorgiAdminClient {
     suffix: string,
     body: Revision | undefined,
     opts?: AdminRequestOptions,
+    idempotencyKey?: string,
   ): Promise<T> {
     if (method !== "GET" && (!body || !Number.isSafeInteger(body.revision) || body.revision < 0))
       throw TypeError("Invalid revision");
@@ -334,6 +343,7 @@ export class CorgiAdminClient {
       opts,
       requireAuth: true,
       allowRetry: method === "GET",
+      idempotencyKey,
     });
     return (await response.json()) as T;
   }
@@ -359,6 +369,47 @@ export class CorgiAdminClient {
   listSubprojects(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
     return this.#workspace<AdminSubprojectList>(workspaceId, "GET",
       `/projects/${segment(projectId)}/subprojects`, undefined, opts);
+  }
+
+  listSubprojectTransfers(workspaceId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectTransferList>(workspaceId, "GET", "/transfers", undefined, opts);
+  }
+
+  previewSubprojectTransfer(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectTransferPreview>(workspaceId, "GET",
+      `/projects/${segment(projectId)}/transfers`, undefined, opts);
+  }
+
+  requestSubprojectTransfer(workspaceId: string, projectId: string, req: SubprojectTransferRequest,
+    opts: SubprojectTransferOptions) {
+    const { targetWorkspaceId, acceptImmediately } = req;
+    const key = opts?.idempotencyKey;
+    if (typeof targetWorkspaceId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(targetWorkspaceId) ||
+        typeof acceptImmediately !== "boolean" || typeof key !== "string" || !key.trim() ||
+        /[\x00-\x1f\x7f]/.test(key) || key !== key.trim() || Buffer.from(key).toString() !== key)
+      throw TypeError("Invalid transfer request or Idempotency-Key");
+    const body = { ...transferBody(req), targetWorkspaceId, acceptImmediately };
+    // Fetch header values are ByteStrings. Preserve the UTF-8 bytes on the wire.
+    return this.#workspace<SubprojectTransfer>(workspaceId, "POST",
+      `/projects/${segment(projectId)}/transfers`, body, opts, Buffer.from(key).toString("latin1"));
+  }
+
+  acceptSubprojectTransfer(workspaceId: string, transferId: string, req: SubprojectTransferDecision,
+    opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectTransfer>(workspaceId, "POST",
+      `/transfers/${segment(transferId)}/accept`, transferBody(req), opts);
+  }
+
+  rejectSubprojectTransfer(workspaceId: string, transferId: string, req: SubprojectTransferDecision,
+    opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectTransfer>(workspaceId, "POST",
+      `/transfers/${segment(transferId)}/reject`, transferBody(req), opts);
+  }
+
+  cancelSubprojectTransfer(workspaceId: string, transferId: string, req: SubprojectTransferDecision,
+    opts?: AdminRequestOptions) {
+    return this.#workspace<SubprojectTransfer>(workspaceId, "POST",
+      `/transfers/${segment(transferId)}/cancel`, transferBody(req), opts);
   }
 
   listSubprojectGrants(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
@@ -669,6 +720,7 @@ export class CorgiAdminClient {
     opts?: AdminRequestOptions;
     requireAuth: boolean;
     allowRetry: boolean;
+    idempotencyKey?: string;
   }): Promise<Response> {
     return await this.#requestUrl({
       method: params.method,
@@ -677,6 +729,7 @@ export class CorgiAdminClient {
       opts: params.opts,
       requireAuth: params.requireAuth,
       allowRetry: params.allowRetry,
+      idempotencyKey: params.idempotencyKey,
     });
   }
 
@@ -687,11 +740,13 @@ export class CorgiAdminClient {
     opts?: AdminRequestOptions;
     requireAuth: boolean;
     allowRetry: boolean;
+    idempotencyKey?: string;
   }): Promise<Response> {
     const headers: Record<string, string> = {
       Accept: "application/json",
     };
 
+    if (params.idempotencyKey) headers["Idempotency-Key"] = params.idempotencyKey;
     const effectiveOrigin = params.opts?.origin ?? this.#origin;
     if (effectiveOrigin) {
       headers["Origin"] = effectiveOrigin;

@@ -160,7 +160,13 @@ try (var a = parent.openSubproject("WS-001");
 - 同一 Client 內的相同子案共用一份排程，繼承母案的心跳頻率（預設 10 秒）與排隊設定。以正式 ID 讀取 availability，帶 ETag，不傳 manifestHash。主動更新與進行中的心跳合併，304 不延長證據。最後一個參照 `close()` 即停止追蹤，伺服器配置保留。若另用 `client.projects().open(childId)` 明確開啟，該連線持續到 Client 關閉。輪替 Key 時關閉舊 Client 並重新連線。
 - 握手逐案送出，HTTP 200 的 `errors[0]` 仍會拋出例外，保留業務碼與追蹤資訊。子案送件不自動重播。未配給會在本機阻擋（狀態碼 0）或由 Gateway 回 409 `agent_not_configured`，兩者均可讀取外部 ID、需求名稱與 `isRetryable() == false`，不排隊也不轉送母案。
 
-[可執行範例](../../examples/subproject/java/README.md)包含建立、重送與雙案部分啟用流程。
+### 跨工作區移轉後繼續送件
+
+沿用原 Client、母案 Key、外部 ID 和已開啟的 `SubprojectClient`。申請待決時原配給仍有效。接受後用 `child.status()` 主動確認，或等心跳更新。移轉到目標端與移回來源端都會先進入 `PENDING_CONFIGURATION`。管理員重新配給並啟用後，確認 writer 的 `available()` 為 true 才呼叫 `child.invoke("writer", request)` 送新件。既有任務依原任務 ID 與當下讀權查詢。
+
+SDK 分別檢查詳情與 availability 修訂。若兩次讀取間配給已變更，立即停用舊配給並清除 ETag。詳情顯示可用時會再取執行快照。遲到的舊修訂可能回 `invalid_response`，可重新查狀態。失權時丟棄快照，單案明拒優先於衍生與獨立授權。請勿自動重送業務請求。
+
+[可執行範例](../../examples/subproject/java/README.md)包含建立、重送、雙案部分啟用與跨區往返。
 
 ## 心跳、等待與換版
 
@@ -298,6 +304,26 @@ var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
 ```
 
 清單不分頁，含 `activeCount`、`pendingCount` 與各案時間，未使用的 `lastUsedAt` 為 null。母案未封存上限預設 100，來源 Client 跨 Key、跨母案每 60 秒預設可新增 10 筆，兩者皆須正整數。只改上限時最後兩欄同傳 null，只改建立權時上限傳 null。修訂初始為 1，寫入回 `revision` 和 `auditId`。409 先重讀確認，不自動重送。
+
+### 子案移轉管理
+
+兩端各用具名 Workspace 管理員的 `CorgiAdminClient`，每端均須具備工作區 `project.write`。以下以當期子案正式 ID 預覽、申請，再由目標端獨立查詢並接受。
+
+```java
+var preview = source.previewSubprojectTransfer("alpha", childId);
+var request = new CorgiAdminClient.TransferRequest("beta", "交由營運團隊管理",
+        preview.epoch(), preview.revision(), false);
+var pending = source.requestSubprojectTransfer("alpha", childId, request, requestId);
+var item = target.listSubprojectTransfers("beta").stream()
+        .filter(t -> t.transferId().equals(pending.transferId())).findFirst().orElseThrow();
+var decision = new CorgiAdminClient.TransferDecision(item.epoch(), item.revision(), "確認接管");
+var accepted = target.acceptSubprojectTransfer("beta", item.transferId(), decision);
+```
+
+- 從 `targets()` 選目標。最後一個布林值必填，false 等待決定，true 限 `canAcceptImmediately()` 內的工作區。申請鍵沿用 Java 建案規則，建議傳 UUID 字串。逾時重送須保留原鍵與本文。理由須含非空白字元，最多 500 字。
+- 目標可改用 `rejectSubprojectTransfer`，來源可用 `cancelSubprojectTransfer`，參數依序為操作端工作區、移轉 ID 與決定。所有 POST 回 `Transfer`，保留申請時的 epoch 和 revision。待決的 decisionReason 為空字串。相同操作者以相同決定、理由和版本重送可取得原結果。
+- 目標從清單中取得 `TransferStatus.ACCEPTED` 的 `projectId()`，以現行單案或批次 API 重新配給。更名與封存權重設為關閉。
+- 透過 `CorgiApiException.getStatusCode()` 和 `getCode()` 區分錯誤。409 `revision_conflict` 需重讀確認，`idempotency_conflict` 檢查同鍵異內容，`invalid_state` 檢查既有申請。401 重新登入，403 確認管理權，404 `project_inaccessible` 包含錯端與舊投影。SDK 不自動重送決定。
 
 ### 子案授權與管理操作
 

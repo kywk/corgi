@@ -57,6 +57,51 @@ class CreateSubproject {
         exchange(input, "SP2_CLOSED", "EXIT");
     }
 
+    private static Subproject.Detail availableWriter(SubprojectClient child, String id) throws InterruptedException {
+        var detail = child.status();
+        if (id != null && !id.equals(detail.id())
+                || detail.agents().stream().noneMatch(a -> "writer".equals(a.name()) && a.available()))
+            throw new IllegalStateException("Expected available writer");
+        return detail;
+    }
+
+    private static void pendingWriter(SubprojectClient child, String id) throws InterruptedException {
+        var detail = child.status();
+        if (!id.equals(detail.id()) || detail.status() != Subproject.Status.PENDING_CONFIGURATION)
+            throw new IllegalStateException("Expected pending configuration");
+        try {
+            child.invoke("writer", request());
+            throw new IllegalStateException("Unconfigured writer accepted");
+        } catch (SubprojectException e) {
+            if (!"agent_not_configured".equals(e.getCode()) || e.isRetryable()
+                    || !detail.externalProjectId().equals(e.getExternalProjectId())
+                    || !"writer".equals(e.getAgentName())) throw e;
+        }
+    }
+
+    private static void transfer(ProjectClient parent, String external) throws IOException, InterruptedException {
+        var input = new BufferedReader(new InputStreamReader(System.in));
+        try (var child = parent.openSubproject(external)) {
+            var initial = availableWriter(child, null);
+            if (initial.status() != Subproject.Status.PARTIALLY_AVAILABLE)
+                throw new IllegalStateException("Expected partial availability");
+            String id = initial.id();
+            exchange(input, "SP4_A1 " + id + " " + child.invoke("writer", request()).getTask().getId(), "PENDING");
+            availableWriter(child, id);
+            exchange(input, "SP4_PENDING", "B2");
+            pendingWriter(child, id);
+            exchange(input, "SP4_B2", "ENABLE");
+            availableWriter(child, id);
+            exchange(input, "SP4_SENT " + child.invoke("writer", request()).getTask().getId(), "A3");
+            pendingWriter(child, id);
+            exchange(input, "SP4_A3", "ENABLE");
+            availableWriter(child, id);
+            exchange(input, "SP4_RETURN " + child.invoke("writer", request()).getTask().getId(), "CLOSE");
+        }
+        System.out.println("SP4_CLOSED");
+        System.out.flush();
+    }
+
     private static void check(boolean ok) {
         if (!ok) throw new IllegalStateException("Unexpected SP3 result");
     }
@@ -112,6 +157,10 @@ class CreateSubproject {
         try {
             run();
         } catch (RuntimeException e) {
+            if ("1".equals(System.getenv("CORGI_SP4_LIVE"))) {
+                System.err.println("SP4 check failed");
+                System.exit(1);
+            }
             if (!"1".equals(System.getenv("CORGI_SP3_LIVE"))) throw e;
             System.err.println("SP3 check failed");
             System.exit(1);
@@ -122,13 +171,18 @@ class CreateSubproject {
         String endpoint = System.getenv("CORGI_ENDPOINT");
         String parent = System.getenv("CORGI_PARENT");
         String external = System.getenv("CORGI_EXTERNAL_ID");
-        boolean sp3 = "1".equals(System.getenv("CORGI_SP3_LIVE"));
+        boolean sp4 = "1".equals(System.getenv("CORGI_SP4_LIVE"));
+        boolean sp3 = !sp4 && "1".equals(System.getenv("CORGI_SP3_LIVE"));
         var options = new Corgi.Options(endpoint, System.getenv("CORGI_API_KEY"), List.of(parent))
                 .allowInsecureHttp(loopback(endpoint)).automaticHeartbeat(!sp3);
         try (var client = Corgi.connect(options)) {
             var project = client.project(parent);
             if (!project.waitUntilAvailable(Duration.ofSeconds(15)))
                 throw new IllegalStateException("Parent unavailable");
+            if (sp4) {
+                transfer(project, external);
+                return;
+            }
             if (sp3) {
                 governance(project, external);
                 return;
@@ -148,7 +202,7 @@ class CreateSubproject {
             if ("1".equals(System.getenv("CORGI_SP2_LIVE"))) live(project, created);
             else System.out.println(created.id());
         } catch (CorgiApiException e) {
-            if (sp3) throw e;
+            if (sp3 || sp4) throw e;
             System.err.println("Subproject request failed (HTTP " + e.getStatusCode() + ", " + e.getCode() + ")");
             System.exit(1);
         }

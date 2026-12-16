@@ -138,7 +138,7 @@ func (h *Subproject) Status(ctx context.Context) (*SubprojectDetail, error) {
 	defer c.mu.Unlock()
 	p := h.project.root()
 	if err != nil {
-		if api, ok := IsAPIError(err); ok && (api.StatusCode == 403 || api.StatusCode == 404) && (p.ctx.Err() == nil || p.state.State == Archived) {
+		if api, ok := IsAPIError(err); ok && (api.StatusCode == 403 || api.StatusCode == 404) && p.state.State == Archived {
 			p.stop(Unauthorized, api.Code)
 		}
 		return nil, h.wrap(err, "")
@@ -148,6 +148,9 @@ func (h *Subproject) Status(ctx context.Context) (*SubprojectDetail, error) {
 	}
 	if p.ctx.Err() != nil && !(p.state.State == Archived && detail.Status == "ARCHIVED") {
 		return nil, p.ctx.Err()
+	}
+	if detail.Revision < p.childRevision {
+		return nil, staleChild(h.external)
 	}
 	if detail.ExternalProjectID != h.external || detail.ParentProjectID != h.parentID {
 		return nil, badSubproject(h.external)
@@ -182,33 +185,98 @@ func (h *Subproject) Invoke(ctx context.Context, name string, req SendMessageReq
 }
 
 // A denial under another parent must not evict a valid session.
-func (s SubprojectClient) rejectChild(id string, err error) {
+func (s SubprojectClient) rejectChild(read uint64, id string, err error, detail bool) {
 	api, ok := IsAPIError(err)
-	if !ok || api.Code != "project_inaccessible" && api.Code != "project_archived" {
+	if !ok || (!detail || api.StatusCode != 403) && api.Code != "project_inaccessible" && api.Code != "project_archived" {
 		return
 	}
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	if p := s.c.refs[id]; p != nil && p.declaration.parent == s.parent {
+	if p := s.c.refs[id]; p != nil && p.declaration.parent == s.parent && read >= p.childRead {
+		if detail && api.StatusCode == 403 && api.Code != "project_suspended" {
+			p.stop(Unauthorized, api.Code)
+			return
+		}
 		p.reject(api, "")
 	}
 }
 
-func (s SubprojectClient) denyExternal(external string) {
+func (s SubprojectClient) denyExternal(read uint64, external string) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	if p := s.c.refs[s.parent+"/"+external]; p != nil && p.ctx.Err() == nil {
+	if p := s.c.refs[s.parent+"/"+external]; p != nil && read >= p.childRead && p.ctx.Err() == nil {
 		p.stop(Unauthorized, "project_inaccessible")
 	}
 }
 
-func (s SubprojectClient) observe(item SubprojectSummary) {
-	if item.Status != "ARCHIVED" {
-		return
-	}
+func (s SubprojectClient) beginRead() uint64 {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	if p := s.c.refs[item.ID]; p != nil && p.ctx.Err() == nil {
-		p.stop(Archived, "project_archived")
+	s.c.childRead++
+	return s.c.childRead
+}
+
+func staleChild(external string) error {
+	return &SDKError{Category: "SubprojectError", Code: "stale_snapshot", Message: "superseded subproject query", ExternalProjectID: external, Retryable: true}
+}
+
+// A detail read may invalidate execution evidence, but only discovery may grant it.
+func (s SubprojectClient) observe(read uint64, item SubprojectSummary, agents []AgentStatus) error {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	p := s.c.refs[item.ID]
+	if p == nil || p.result == nil || p.result.ParentProjectID == nil {
+		return nil
 	}
+	if *p.result.ParentProjectID != item.ParentProjectID || p.declaration.external != "" && p.declaration.external != item.ExternalProjectID {
+		return badSubproject(item.ExternalProjectID)
+	}
+	if read < p.childRead || item.Revision < p.childRevision {
+		return staleChild(item.ExternalProjectID)
+	}
+	changed := p.childRevision != 0 && p.childRevision != item.Revision
+	p.childRead, p.childRevision = read, item.Revision
+	if item.Status == "ARCHIVED" {
+		p.stop(Archived, "project_archived")
+		return nil
+	}
+	// A refresh may already have fetched this revision. Keep it only if
+	// the detail confirms the same visible bindings and availability.
+	invalidate := changed
+	if agents != nil {
+		invalidate = len(agents) != len(p.targets)
+		for _, a := range agents {
+			st, ok := p.targets[a.Name]
+			if !ok || st.BindingID != a.BindingID || st.BindingRevision != a.BindingRevision || st.Available && !a.Available {
+				invalidate = true
+				break
+			}
+		}
+	}
+	pending := item.Status == "PENDING_CONFIGURATION"
+	invalidate = invalidate || (pending || item.Status == "SUSPENDED") && p.state.State == Available
+	// Detach an old flight so an explicit Refresh need not join it. The
+	// flight identity check also discards its eventual 304 or denial.
+	if p.flight != nil && (invalidate || changed || pending) {
+		p.flight = nil
+		p.schedule(nil)
+	}
+	if !invalidate {
+		return nil
+	}
+	p.tag = ""
+	p.tasks = nil
+	p.current.statuses = nil
+	p.result.Agents = []AgentStatus{}
+	p.result.Available = false
+	next := p.state
+	next.State, next.Enabled, next.Reason = Unavailable, false, "stale_snapshot"
+	if pending {
+		next.Reason = "agent_not_configured"
+	}
+	if item.Status == "SUSPENDED" {
+		next.State, next.Reason = Suspended, "project_suspended"
+	}
+	p.transition(next, nil)
+	return nil
 }

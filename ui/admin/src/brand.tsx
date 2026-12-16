@@ -14,6 +14,7 @@ const paths = {
   shield: 'M12 3l7 3v5c0 4-3 7-7 10-4-3-7-6-7-10V6z M9 12l2 2 4-4',
   back: 'M19 12H5m7-7-7 7 7 7',
   overview: 'M3 3h8v8H3z M15 3h6v8h-6z M3 15h8v6H3z M15 15h6v6h-6z',
+  transfers: 'M3 7h18l-4-4M21 17H3l4 4',
   registrations: 'M5 5h14v16H5z M9 3h6v4H9z M8 14l3 3 5-6',
   projects: 'M3 7h6l2 2h10v10H3z M3 7V5h7l2 2h8v2',
   workbench: 'M3 5h18v14H3z M3 10h18 M9 10v9',

@@ -78,11 +78,12 @@ func testSubprojectReplay(t *testing.T) {
 
 // Keep the example alive between checkpoints so process exit cannot mask
 // a leaked subscription. Drain both streams and check for credential leaks.
-func startSPExample(t *testing.T, lang, endpoint, token, external string) (send func(string), next func(string, int) []string, exited <-chan struct{}) {
+func startSPExample(t *testing.T, lang, endpoint, token, external, phase string) (send func(string), next func(string, int) []string, exited <-chan struct{}) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	cmd := subprojectExample(ctx, lang, endpoint, token, external, "1")
+	cmd := subprojectExample(ctx, lang, endpoint, token, external, "0")
+	cmd.Env = append(cmd.Env, "CORGI_"+phase+"_LIVE=1")
 	cmd.WaitDelay = 2 * time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -126,7 +127,7 @@ func startSPExample(t *testing.T, lang, endpoint, token, external string) (send 
 				t.Fatal("example printed the credential on stdout")
 			}
 			fields := strings.Fields(scan.Text())
-			if len(fields) == 0 || !strings.HasPrefix(fields[0], "SP2_") {
+			if len(fields) == 0 || !strings.HasPrefix(fields[0], phase+"_") {
 				continue
 			}
 			if fields[0] != event || len(fields) != n+1 {
@@ -150,7 +151,7 @@ func testSubprojectExecution(t *testing.T, lang string) {
 	f := newSPExecutionFixture(t)
 	proxy := f.h.proxy
 	external := "WS-" + lang
-	send, next, done := startSPExample(t, lang, proxy.base, f.token, external)
+	send, next, done := startSPExample(t, lang, proxy.base, f.token, external, "SP2")
 	ids := next("SP2_CREATED", 2)
 	children := [2]project{f.child(ids[0]), f.child(ids[1])}
 	wantExternal := [2]string{external, external + "-B"}

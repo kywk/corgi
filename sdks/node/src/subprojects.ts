@@ -63,9 +63,8 @@ const batchResponse = subprojectSchema<SubprojectStatuses>("SubprojectStatusResu
 export type SubprojectObservation = { id?: string; externalProjectId?: string; summary?: SubprojectSummary };
 
 export function subprojects(parent: () => string, request: SubprojectRequest,
-  observe: (row: SubprojectObservation) => void) {
+  observe: (row: SubprojectObservation) => void, pending: Set<Set<string>>) {
   // Track only concurrent reads. A later observation supersedes an older response for the same child.
-  const pending = new Set<Set<string>>();
   function publish(rows: SubprojectObservation[], ticket: Set<string>) {
     if (rows.some(row => ticket.has("id:" + row.id) || ticket.has("external:" + row.externalProjectId)))
       throw new CorgiApiError({ code: "stale_snapshot", statusCode: 0, retryable: false, message: "Stale subproject" });

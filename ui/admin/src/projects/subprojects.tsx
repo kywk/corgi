@@ -9,9 +9,11 @@ import { SubprojectEditor } from './subproject-editor';
 import { subprojectAdmin } from './subproject-admin';
 import { BatchDialog } from './subproject-batch-dialog';
 import { GrantsDialog, ImpactDialog, ManageDialog } from './subproject-management';
+import { TransferDialog } from './transfer-dialog';
+import { scopedHref } from '../routes';
 import './subprojects.css';
 
-type Dialog = { kind: 'manage' | 'access' | 'configure' | 'impact'; id: string } |
+type Dialog = { kind: 'manage' | 'access' | 'configure' | 'transfer' | 'impact'; id: string } |
   { kind: 'batch'; ids: string[] };
 
 export function Subprojects({ request, scope, session, archived, onAccessLost }: {
@@ -142,14 +144,18 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
           </div>)}
       </div>
     </Panel>
+    {editable && <a href={scopedHref('transfers', { workspace_id })}>子專案移轉收件匣</a>}
     {result && <p role="status">{result}</p>}
     <SubprojectList rows={data.subprojects} locked={locked || !!draft}
+      transfer={editable ? (id, origin) => open({ kind: 'transfer', id }, origin) : undefined}
       configure={canConfigure ? (id, origin) => open({ kind: 'configure', id }, origin) : undefined}
       manage={editable ? (id, origin) => open({ kind: 'manage', id }, origin) : undefined}
       access={(id, origin) => open({ kind: 'access', id }, origin)}
       batch={canConfigure ? (rows, origin) => open({ kind: 'batch', ids: rows.map(row => row.id) }, origin) : undefined} />
     {child && dialog?.kind === 'configure' && canConfigure && <SubprojectEditor api={api} key={child.id} request={request}
       child={child} canToggle={editable} reload={reload} onAccessLost={onAccessLost} close={close} />}
+    {child && dialog?.kind === 'transfer' && editable && <TransferDialog request={request} workspace={workspace_id}
+      project={child.id} close={close} onAccessLost={onAccessLost} />}
     {child && dialog?.kind === 'manage' && editable && <ManageDialog {...shared} child={child} />}
     {child && dialog?.kind === 'access' && <GrantsDialog {...shared} child={child} editable={canEditSubprojects(session, scope)} />}
     {dialog?.kind === 'impact' && <ImpactDialog {...shared} client={dialog.id} />}
@@ -166,8 +172,8 @@ const statusLabel: Record<string, string> = {
 const pageSize = 10;
 type OpenAction = (id: string, origin: HTMLElement) => void;
 
-export function SubprojectList({ rows, configure, locked, manage, access, batch }: {
-  manage?: OpenAction; access?: OpenAction; batch?: (rows: Subproject[], origin: HTMLElement) => void;
+export function SubprojectList({ rows, configure, locked, manage, access, transfer, batch }: {
+  transfer?: OpenAction; manage?: OpenAction; access?: OpenAction; batch?: (rows: Subproject[], origin: HTMLElement) => void;
   rows: Subproject[]; configure?: (id: string, origin: HTMLElement) => void; locked: boolean;
 }) {
   const [query, setQuery] = useState('');
@@ -240,6 +246,8 @@ export function SubprojectList({ rows, configure, locked, manage, access, batch 
             {access && <Button disabled={locked} aria-haspopup="dialog" onClick={event => access(row.id, event.currentTarget)}>授權管理</Button>}
             {manage && row.status !== 'ARCHIVED' && <Button disabled={locked} aria-haspopup="dialog"
               onClick={event => manage(row.id, event.currentTarget)}>管理子專案</Button>}
+            {transfer && row.status !== 'ARCHIVED' && <Button disabled={locked} aria-haspopup="dialog"
+              onClick={event => transfer(row.id, event.currentTarget)}>移轉子專案</Button>}
             {row.status !== 'ARCHIVED' && (configure ?
               <Button disabled={locked} aria-haspopup="dialog" onClick={event => configure(row.id, event.currentTarget)}>配置與啟停</Button> :
               <p>僅供查閱，無權配置子專案。</p>)}
