@@ -2,7 +2,7 @@
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉與重配四個階段。
 
-**Q1–Q41 已確認。SP1 已開放建立、待配置查詢和政策管理，其餘為目標設計。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
+**Q1–Q41 已確認。已開放至 SP2，含同工作區的需求繼承、單案配置及三語送件。SP3 起為目標設計。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
 
 [開工](kickoff.md) · [流程圖](architecture.md) · [介面](interfaces.md) · [資料模型](data-model.md) · [SDK](sdk.md) · [後臺](admin.md) · [計畫](plan.md) · [任務](tasks.md) · [驗收](acceptance.md)
 

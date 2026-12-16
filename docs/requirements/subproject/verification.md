@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-SP0、SP1 已通過 [AC01–05](acceptance.md)。開放建立、查詢與管理政策。SP2–SP6 及 AC06–18 待驗。
+SP0–SP2 已通過 [AC01–09](acceptance.md)。已開放同工作區單案配置、啟用、握手與執行。SP3–SP6 及 AC10–18 待驗。
 
 ## 環境
 
@@ -20,8 +20,8 @@ npm run build --prefix ui
 ```
 
 - SP0 起將共用向量放入 integration/testdata/subproject，由三語及 Gateway 消費。新增契約與交易案例需逐一對應 AC 編號。檢查實際測試數與 skip 原因。
-- SP1 起驗證併發建立、收到回應前中斷、限流與拒絕副作用。SP2 起參考[真實 Gateway 測試](../../../integration/sdk_availability/README.md)建立子案整合入口，分別記錄三語與 HTTP 直連的狀態、任務、派工、預留及收據數。
-- SP3 起參考[瀏覽器驗證方式](../project-availability/verification.md)，在 ui/scripts 增加子案腳本。Chromium、WebKit 各驗寬窄畫面與無權角色。SP4 使用兩個 Gateway 實例交錯執行接受移轉、舊快照送件與原任務讀取。
+- SP1 起驗證併發建立、收到回應前中斷、限流與拒絕副作用。SP2 起使用[子案整合入口](../../../integration/README.md)，分別記錄三語與 HTTP 直連的狀態、任務、派工、預留及收據數。
+- SP3 起參考[瀏覽器驗證方式](../project-availability/verification.md)，擴充 ui/scripts/subproject.py。Chromium、WebKit 各驗寬窄畫面與無權角色。SP4 使用兩個 Gateway 實例交錯執行接受移轉、舊快照送件與原任務讀取。
 - SP5 從乾淨環境跑完整鏈路、[範例](../../../examples/)與[指南](../../guides/consumer-integration.md)。SP6 增加跨期、併發、警示與去重對帳。合成向量、真實整合、瀏覽器結果分列。
 
 | 批次 | 必要證據 | 目前狀態 |
@@ -104,3 +104,33 @@ Go 列頂層筆數，括號含子測試。重跑另列，不加總。資料庫�
 Gateway 略過 12 個其他瀏覽器案例及外部互通。integration 略過 11 個頂層管理瀏覽器案例、GA12／14／15 瀏覽器子案例及 A2、A4 子程序。各專用站點、旗標及子程序未配置，交整合 QA。未驗實機部署，WebKit 依 SP3 計畫處理。
 
 **放行至 SP1。** SP21 可依 V18 關係、建立者、單案存取與待配置快照開始 AC06–08，先驗需求來源、配給版本、所有入口重驗與單一預留。SP22、23 待 SP21 串接後驗後臺啟用、三語握手、心跳與送件至 AC09。尚未開放子案執行、批查、更名、封存或跨工作區移轉。SP41／42 仍須驗歷史讀權及費用對帳。
+
+## SP2 同工作區執行（2026-12-16）
+
+基準 `5875375`，Wave A `04d6665`，Wave B `3f812de`，整合修正 `2eca32c`，回歸測試 `dd49e31`。HTTP v1、OpenAPI 3.1.0、握手 1.0、Flyway V18。原始紀錄與逐案結果僅在 Git 忽略的 `local/sp2/`。頂層案例按測試名稱去重，失敗與略過須另見同一案例通過才列入最終通過數。
+
+### 命中與證據
+
+| 任務 | 實測結果 | 紀錄 |
+| --- | --- | --- |
+| SP21 AC06 | 同母案兩案使用不同供應商與費率。相同訊息 ID 不串案，SSE 重送不新增派工或收據。拒絕其他來源、錯案、未核准版本、Group 配給及撤銷當地使用權。直接改寫已完成任務的授權版本與費率皆回 SQLSTATE 23514 | integration.log、retry-ac06.log |
+| SP21 AC07 | 使用隔離資料建立母案需求版本與審核狀態。移除再加不復活舊配給，遲到核准、過期預覽與缺 Skill 被拒。既有任務完成且只收費一次，未受影響項可送件 | integration.log |
+| SP21 AC08 | 六態、母子暫停、恢復、目標停用、離線不可排隊、明拒競態及撤權。驗證原生送件、串流、A2A、MCP、Group 與工作流拒絕。封存狀態以測資建立 | integration.log、gateway.log |
+| SP22 AC06–07 | Chromium、WebKit 各驗 1440 與 390 像素，核對發布版本、供應商及模型，先儲存停用再確認啟用，檢查部分可用及唯讀角色直接預覽 403 | browser.log、retry-ac06.log |
+| SP23 AC08–09 | Go、Java、Node.js 各以同一把母案 Key 建兩案。真實 Gateway 各案拒絕 reviewer，writer 合計 6 件、6 次派工、6 張收據。每案領件預留 1、完成歸零，母案計數為零。兩案各收到新心跳，釋放後觀察 12 秒無新增。100 案只開 3、合併更新與遲到回應另由 SDK 測試驗證 | integration.log、wave-b.log、go-sdk.log、java-sdk.log、node-final.log |
+
+### 指令與回歸
+
+依本頁環境設定隔離測試庫與範本。Go 取消 GOROOT，三語整合設定 `CORGI_TEST_LIVE_SDK=1`。瀏覽器使用建置後的管理站、Playwright 與兩套引擎。另以 `CORGI_SUBPROJECT_BROWSER=webkit` 重跑 TestSubprojectBrowserBindings。
+
+- `scripts/flyway.sh migrate`、`scripts/flyway.sh validate` 在空庫完成 18 版，`go test -count=1 -v ./internal/testdb` 通過，見 wave-a.log。沒有回填或升級重播。
+- `go test -count=1 -v ./contracts ./examples/embedded` 與補跑 TestEmbeddedGateway 合計 42 項。`python -B -m unittest discover -s contracts -p 'test_*.py'` 19 項，另以 OpenAPIV31SpecValidator 驗兩份文件。首輪註冊契約缺 providerId、modelId，兩份已同步。見 contracts.log、py.log、py-final.log、retry-ac06.log、extras.log。
+- `(cd sdks/go && go test -count=1 -race -v ./...)` 67 項，`mvn -o -f sdks/java/pom.xml test` 86 項，變更管理型別後另跑 Go admin 與 Java SubprojectExecutionTest。`npm test --prefix sdks/node` 87 項，`npm test --prefix ui/admin` 133 項，`npm run build --prefix ui` 通過。見 go-admin.log、java-admin.log、ui-tests-final.log、ui-final.log。
+- `go test -timeout=35m -count=1 -v ./integration` 首輪 38 通過、1 失敗、13 略過，另有 3 個瀏覽器子案例略過。前後臺測資版本不同步，重新建置後雙引擎通過。AC06 另跑曾收到 400，更新測試節點登錄後通過。以 `bash integration/run.sh A2`、`bash integration/run.sh A4`、管理站路徑及各 GA 瀏覽器旗標補驗。見 supplement.log、governance.log、extras.log。
+- GA15 補驗時曾遇測試租約過期，另跑成本警示及瀏覽器子案例通過。integration 最終 52 項通過，沒有未補驗的失敗或略過。
+- `go test -timeout=35m -count=1 -v ./internal/gateway` 首輪 377 通過、5 失敗、11 略過，補驗後 393 項通過，無未解失敗或略過。專案邊界案例先前在短租約下失敗，調整測試租約後全套命中通過。瀏覽器重跑改用含 WebKit 的快取，遠端健康測資明示 active，費用測試等供應商收件後才取消，跨實例並行測試維持租約，節點直連備援另跑通過。補設管理站、Playwright 與 `CORGI_TEST_INTEROP=1`，外部互通首次因系統 Python 不信任測試憑證中斷，使用專案 Python 3.13 保留 TLS 驗證後通過。見 gateway.log、browser.log、gateway-retry.log、gateway-extra.log、extras.log。
+- 其他 Go 套件以 `go list ./cmd/... ./runtime/... ./internal/... ./examples/... ./integration/...` 排除已獨立執行的四個套件，再跑 `go test -count=1 -p 2 -timeout=20m`，22 個有測試的套件成功。見 other-go.log。未將無測試套件計為案例。
+
+### 放行與下一批
+
+SP21–23、AC06–09 通過。SP31 可從建立者衍生授權、當地身分映射、單案修訂與明拒開始，先定義獨立授權、批查、更名、封存、批次 API 與逐案稽核，再交 SP32 串接後臺和三語。SP3 治理操作、SP4 移轉及 SP6 共用預算尚未開放。此次使用隔離 Gateway、測試節點及可控供應商，未執行實機部署，SP51 負責實機證據，SP41／42 負責實際跨工作區切換與歷史對帳。

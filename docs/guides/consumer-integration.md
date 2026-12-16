@@ -170,4 +170,13 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 3. 同路徑 GET 加 `?externalProjectId=WS-001` 精確找回，或用 `status=PENDING_CONFIGURATION` 列出待配置案。每頁預設 50、最多 100，翻頁保留條件與身分並帶入回傳游標。詳情用 GET 加上 `/{childId}`。Go 精確查無結果回 `project_inaccessible`，Java 回 `Optional.empty()`，Node.js 回 `undefined`。
 4. 401 檢查憑證，403 檢查開權。404 不揭露錯母案、失權或不存在的差別。409 依錯誤碼檢查冪等鍵、同 ID 異名、狀態或額度，勿盲目重送。每母案預設 100 個未封存子案，每來源 Client 跨母案與 Key 最近 60 秒最多新增 10 個。429 按 `Retry-After` 秒數等候後沿用原鍵重試。
 
-關閉建立權仍能查詢已授權子案。撤回母案存取或單案明拒後即不可查。子案沒有可執行配給，不能直接握手、啟動心跳或送件。可用[三語實例](../../examples/subproject/README.md)核對同一筆結果，詳見 [HTTP v1](../../contracts/http-v1.md)。
+關閉建立權仍能查詢已授權子案。撤回母案存取或單案明拒後即不可查。建立與列舉都不會啟動心跳。
+
+## 使用同一把母案 Key 執行多個子案（SP2）
+
+1. 在同一工作區為來源保留母案 `discover`、`invoke` 與所需目標權限。管理員為每案選擇當地 Agent 發布版本，預覽後明確核准與啟用。兩案可將同一需求配給不同供應商。只啟用 writer 時，兩案都會顯示 `PARTIALLY_AVAILABLE`。
+2. 以不同外部 ID 在同一 Client 取得兩個參照。Go 使用 `NewSubprojectClient` 的 `Open(ctx, id)`，Java 使用 `project.openSubproject(id)`，Node.js 使用 `parent.subprojectRef(id)` 再呼叫 `open()`。依需求名稱呼叫 writer，SDK 會帶入該案的正式 ID 和配給版本。子案只做 discover 握手，不傳 Manifest。
+3. 使用狀態查詢確認各項可用性。預設約每 10 秒更新，主動 refresh 會與進行中的更新共用請求。304 不延長證據。未配給的 reviewer 回 `agent_not_configured`，等待重新核准後再更新狀態，不自動重送或改送母案。失權時丟棄快照。
+4. 使用完畢以 Go `defer child.Close()`、Java try-with-resources 或 Node.js `finally` 中的 `close()` 釋放。最後一個參照釋放後停止該案心跳，伺服器仍保留配給。
+
+可用[三語實例](../../examples/subproject/README.md)核對同一筆結果，詳見 [HTTP v1](../../contracts/http-v1.md)。

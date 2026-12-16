@@ -1,10 +1,12 @@
 # 資料模型與交易邊界
 
+SP21 的[實際結構](../../../db/README.md)沿用 V18。以 `gateway_inherited_requirements` 追蹤需求，以 `gateway_subproject_bindings` 固定當地核准版本。接受任務後不可更新來源及費率快照。以下跨工作區交易屬 SP4。
+
 [架構](architecture.md) · [既有 schema](../../../db/migrations/V1__baseline.sql) · [驗收](acceptance.md)
 
 ## 穩定身分與歷史歸屬
 
-現行 gateway_projects 採 (workspace_id, id) 複合主鍵，任務、推播及收據有依賴。採穩定子案身分加版本化歸屬，避免移轉時改寫歷史外鍵。SP11 在 V18 定義 gateway_subprojects、gateway_subproject_epochs、gateway_subproject_access、gateway_subproject_idempotency、gateway_subproject_mappings，並以 gateway_projects.is_subproject 隔離一般執行入口。下表含後續批次的邏輯模型，SP21 須補足接受交易與費用來源後才能開放送件。
+現行 gateway_projects 採 (workspace_id, id) 複合主鍵，任務、推播及收據有依賴。採穩定子案身分加版本化歸屬，避免移轉時改寫歷史外鍵。SP11 在 V18 定義 gateway_subprojects、gateway_subproject_epochs、gateway_subproject_access、gateway_subproject_idempotency、gateway_subproject_mappings，並以 gateway_projects.is_subproject 隔離一般執行入口。下表含後續批次的邏輯模型，SP21 在任務接受交易內固定來源憑證、原主體、配給與費率，後續由原任務完成結算。
 
 | 紀錄 | 識別與約束 | 寫入責任 |
 | --- | --- | --- |
