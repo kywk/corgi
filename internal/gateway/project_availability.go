@@ -80,7 +80,7 @@ func projectAvailability(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if write && p.Status == projectArchived {
+	if write && (p.Status == projectArchived || p.subproject) {
 		return reply{}, errState
 	}
 	state := availabilityState{ProjectID: p.ID, Status: p.Status, Revision: p.Revision, Enabled: p.Status == projectActive, Alias: op.request.PathValue("alias")}

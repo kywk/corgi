@@ -165,7 +165,19 @@ func (op *operation) authorizeAdminPath() error {
 	if scope == (Scope{}) {
 		return nil
 	}
-	return op.authorize(op.gate, scope)
+	if err := op.authorize(op.gate, scope); err != nil {
+		return err
+	}
+	if scope.ProjectID != "" && op.request.Method != http.MethodGet && op.request.Method != http.MethodHead {
+		child, err := op.isSubproject(scope.WorkspaceID, scope.ProjectID)
+		if err != nil {
+			return err
+		}
+		if child {
+			return errState
+		}
+	}
+	return nil
 }
 
 // scopeFilter restricts rows before search, pagination or aggregation to the

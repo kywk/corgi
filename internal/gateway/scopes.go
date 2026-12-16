@@ -243,13 +243,13 @@ func setWorkspaceStatus(op *operation) (reply, error) {
 }
 
 const projectFields = `workspace_id,id,name,background,policy_version,limits,policy,model_used,model_reserved,status,status_reason,status_changed_at,created_at,slug,
- (SELECT availability_revision FROM gateway_workspaces WHERE id=gateway_projects.workspace_id)`
+ (SELECT availability_revision FROM gateway_workspaces WHERE id=gateway_projects.workspace_id),is_subproject`
 
 func scanProject(row scanner) (Project, error) {
 	var p Project
 	var limits, policy []byte
 	if err := row.Scan(&p.WorkspaceID, &p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.Status, &p.StatusReason, &p.StatusChangedAt, &p.CreatedAt, &p.Slug, &p.Revision); err != nil {
+		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.Status, &p.StatusReason, &p.StatusChangedAt, &p.CreatedAt, &p.Slug, &p.Revision, &p.subproject); err != nil {
 		return p, missing(err)
 	}
 	asUTC(p.StatusChangedAt)
