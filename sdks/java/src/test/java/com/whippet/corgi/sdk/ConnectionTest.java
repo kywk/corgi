@@ -7,7 +7,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -17,12 +16,18 @@ import java.util.function.BooleanSupplier;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(12)
-class AvailabilityTest {
-    private final JsonNode wire = HttpTransport.createObjectMapper().readTree(
-            Path.of(System.getProperty("availability.fixture", "../../integration/testdata/availability/cases.json")).toFile()).get("wire");
-    private final String a = response("A1").get("projectId").asText();
-    private final String c = wire.at("/helloC/body/projects/0/ref").asText();
-    private final String b = response("B1").get("projectId").asText();
+class ConnectionTest {
+    private final String a = "prj_019b4a2e-7c12-7000-8000-123456789ab0";
+    private final String c = "demo-c";
+    private final String b = "prj_019b4a2e-7c12-7000-8000-123456789ab1";
+    private final ObjectNode hello = (ObjectNode) HttpTransport.createObjectMapper().readTree("""
+            {"protocolVersion":"1.0","workspace":{"id":"W","name":"Demo"},
+             "apiKey":{"name":"K","expiresAt":"2027-12-31T23:59:59Z"},
+             "supported":["agent_bindings"],"negotiated":["agent_bindings"],"errors":[],
+             "projects":[{"index":0,"accessClient":"ac_demo","id":"%s","slug":"demo-a","name":"A",
+             "permissions":{"access":true,"actions":["discover","invoke"]},
+             "available":true,"revision":1,"agents":[],"missing":[]}]}
+            """.formatted(a));
     private final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final CountDownLatch release = new CountDownLatch(1);
@@ -31,31 +36,33 @@ class AvailabilityTest {
     private volatile int failure;
     private CorgiClient client;
 
-    AvailabilityTest() throws IOException {
+    ConnectionTest() throws IOException {
         server.setExecutor(pool);
         server.createContext("/", this::serve);
         server.start();
     }
 
-    private JsonNode response(String name) { return wire.get(name).get("response"); }
-
     private void serve(HttpExchange exchange) throws IOException {
         try (exchange) {
             String path = exchange.getRequestURI().toString();
             requests.add(path);
-            if (!path.equals("/v1/handshake")) {
-                exchange.sendResponseHeaders(404, -1);
-                return;
-            }
             var mapper = HttpTransport.createObjectMapper();
-            JsonNode body = mapper.readTree(exchange.getRequestBody());
-            String name = body.at("/projects/0/ref").asText().equals(a) ? "helloA"
-                    : List.of("helloA", "helloB", "helloC", "helloD").stream()
-                    .filter(k -> wire.path(k).get("body").equals(body)).findFirst().orElseThrow();
-            if (name.equals("helloB")) {
-                try { release.await(); } catch (InterruptedException e) { return; }
+            var result = hello.deepCopy();
+            var project = (ObjectNode) result.at("/projects/0");
+            if (path.endsWith("/availability")) {
+                exchange.getResponseHeaders().set("ETag", "v1");
+            } else {
+                String ref = mapper.readTree(exchange.getRequestBody()).at("/projects/0/ref").asText();
+                if (ref.equals(b)) {
+                    try { release.await(); } catch (InterruptedException e) { return; }
+                    project.put("id", b).put("slug", "demo-b");
+                } else if (ref.equals(c) || ref.equals("demo-d")) {
+                    result.putArray("projects");
+                    result.putArray("errors").addObject().put("index", 0).put("code", "project_inaccessible")
+                            .put("retryable", false).put("message", "Denied").put("traceId", "trace-demo");
+                }
             }
-            byte[] bytes = mapper.writeValueAsBytes(response(name));
+            byte[] bytes = mapper.writeValueAsBytes(path.endsWith("/availability") ? project : result);
             exchange.sendResponseHeaders(failure == 0 ? 200 : failure, bytes.length);
             exchange.getResponseBody().write(bytes);
         }
@@ -83,24 +90,24 @@ class AvailabilityTest {
     }
 
     @Test void parallelHandshakeAndIsolation() throws Exception {
-        var d = wire.at("/helloD/body/projects/0/ref").asText();
+        var d = "demo-d";
         client = Corgi.connect(options(b, "demo-a", c, d));
         var slow = client.project(b);
         assertTrue(client.project("demo-a").waitUntilReady(Duration.ofSeconds(3)));
         assertFalse(slow.waitUntilReady(Duration.ofMillis(10)));
         assertThrows(IllegalStateException.class, client::project);
-        eventually(() -> client.project(c).status().state() == Availability.State.UNAUTHORIZED);
+        eventually(() -> client.project(c).status().connection() == Status.Connection.UNAUTHORIZED);
         assertEquals("trace-demo", client.project(c).lastError().orElseThrow().getTraceId());
         assertThrows(ProjectUnavailableException.class, () -> client.project(c).agent("hidden").send("denied"));
         assertThrows(AgentUnavailableException.class, () -> client.project(a).agent("x").send("unassigned"));
         release.countDown();
         assertTrue(slow.waitUntilReady(Duration.ofSeconds(3)));
-        eventually(() -> client.project(d).status().state() == Availability.State.UNAUTHORIZED);
+        eventually(() -> client.project(d).status().connection() == Status.Connection.UNAUTHORIZED);
         assertEquals(Collections.nCopies(4, "/v1/handshake"), requests);
     }
 
     @Test void identityAndNullableSlug() throws Exception {
-        ((ObjectNode) response("helloA").at("/projects/0")).putNull("slug");
+        ((ObjectNode) hello.at("/projects/0")).putNull("slug");
         var plan = Corgi.plan(options(a)).projects().get(0);
         assertNull(plan.project().slug());
         assertEquals("A", plan.project().name());
@@ -113,7 +120,6 @@ class AvailabilityTest {
     }
 
     @Test void noDiscoveryWithoutActionOrNegotiation() {
-        var hello = (ObjectNode) response("helloA");
         ((ObjectNode) hello.at("/projects/0/permissions")).putArray("actions").add("invoke");
         assertEquals("permission_denied", assertThrows(CorgiApiException.class,
                 () -> Corgi.plan(options("demo-a"))).getCode());
@@ -131,7 +137,7 @@ class AvailabilityTest {
         client.close();
         assertFalse(waiter.get(1, TimeUnit.SECONDS));
         assertTrue(client.scheduler.awaitTermination(1, TimeUnit.SECONDS));
-        assertEquals(Availability.State.CLOSED, project.status().state());
+        assertEquals(Status.Connection.CLOSED, project.status().connection());
         assertThrows(ProjectUnavailableException.class, () -> project.agent("x").send("late"));
     }
 
@@ -150,8 +156,8 @@ class AvailabilityTest {
         release.countDown();
         assertTrue(client.projects().open(b).waitUntilReady(Duration.ofSeconds(2)));
         failure = 401;
-        byId.refresh();
-        eventually(() -> client.project(b).status().state() == Availability.State.UNAUTHORIZED);
+        assertThrows(CorgiApiException.class, byId::refresh);
+        eventually(() -> client.project(b).status().connection() == Status.Connection.UNAUTHORIZED);
         assertTrue(byId.plan().isEmpty());
         assertThrows(IllegalStateException.class, () -> client.projects().open(a));
     }
@@ -160,17 +166,17 @@ class AvailabilityTest {
         client = Corgi.connect(options("demo-a").clock(Clock.fixed(
                 Instant.parse("2027-12-31T23:59:59Z"), ZoneOffset.UTC)));
         var p = client.project();
-        eventually(() -> p.status().state() == Availability.State.UNAUTHORIZED);
+        eventually(() -> p.status().connection() == Status.Connection.UNAUTHORIZED);
         assertEquals("key_expired", p.status().reason());
         assertEquals(List.of("/v1/handshake"), requests);
     }
 
     @Test void rejectsInvalidOptionsBeforeNetwork() {
-        assertThrows(IllegalArgumentException.class, () -> options("demo--a"));
-        assertThrows(IllegalArgumentException.class, () -> options());
-        assertThrows(IllegalArgumentException.class, () -> options("demo-a").interval(Duration.ZERO));
-        assertThrows(IllegalArgumentException.class, () -> options("demo-a").ttl(Duration.ofSeconds(-1)));
-        assertThrows(IllegalArgumentException.class, () -> new Corgi.Options("https://example.invalid", " ", List.of("demo-a")));
+        assertThrows(CorgiApiException.class, () -> options("demo--a"));
+        assertThrows(CorgiApiException.class, () -> options());
+        assertThrows(CorgiApiException.class, () -> options("demo-a").timeout(Duration.ZERO));
+        assertThrows(CorgiApiException.class, () -> options("demo-a").timeout(Duration.ofSeconds(6)));
+        assertThrows(CorgiApiException.class, () -> new Corgi.Options("https://example.invalid", " ", List.of("demo-a")));
         assertTrue(requests.isEmpty());
     }
 

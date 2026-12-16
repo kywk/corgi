@@ -47,7 +47,7 @@ public class CorgiApiException extends RuntimeException {
     public PlanResult.Problem getProblem() { return problem; }
 
     public String getCategory() {
-        if (statusCode == 401 || "unauthenticated".equals(code) || "credential_suspended".equals(code))
+        if ("invalid_key".equals(code) || "key_expired".equals(code) || statusCode == 401 || "unauthenticated".equals(code) || "credential_suspended".equals(code))
             return "AuthenticationError";
         if (statusCode == 403 || statusCode == 404 || "permission_denied".equals(code)
                 || "access_client_mismatch".equals(code) || "project_inaccessible".equals(code))
@@ -56,7 +56,8 @@ public class CorgiApiException extends RuntimeException {
                 || "binding_conflict".equals(code)) return "VersionConflictError";
         if (statusCode == 429 || "rate_limited".equals(code)) return "RateLimitError";
         if (statusCode >= 502 && statusCode <= 504 || "transport_error".equals(code)) return "TransportError";
-        if ("pending_review".equals(code)) return "ApprovalRequiredError";
+        if ("pending_review".equals(code) || "changes_requested".equals(code)) return "ApprovalRequiredError";
+        if ("agent_offline".equals(code) || "offline".equals(code)) return "AgentOfflineError";
         if (this instanceof AgentUnavailableException) return "AgentUnavailableError";
         return category == null ? "ExecutionError" : category;
     }

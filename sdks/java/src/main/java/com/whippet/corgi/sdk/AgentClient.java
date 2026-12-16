@@ -63,7 +63,7 @@ public final class AgentClient {
         return project.client.endpoint + project.path() + "/agents/" + UrlGuard.encodePathSegment(alias);
     }
 
-    public Availability status() {
+    public Status status() {
         if (project == null) throw new IllegalStateException("Availability requires a Corgi project");
         return project.status(alias);
     }
@@ -72,7 +72,29 @@ public final class AgentClient {
 
     public boolean waitUntilReady(Duration timeout) throws InterruptedException {
         if (project == null) throw new IllegalStateException("Availability requires a Corgi project");
-        return project.waitUntilReady(alias, timeout);
+        return project.await(alias, timeout, true);
+    }
+
+    public boolean isOnline() { return "online".equals(status().online()); }
+    public boolean isReady() { return status().ready(); }
+    public boolean waitUntilAvailable(Duration timeout) throws InterruptedException {
+        return bound().await(alias, timeout, false);
+    }
+    public void refresh() throws InterruptedException { bound().refresh(); }
+    public AgentInfo info() {
+        var s = status();
+        return new AgentInfo(s.projectId(), alias, s.bindingId(), s.bindingRevision(),
+                s.activeRevision(), s.desiredRevision(), s.pendingApproval());
+    }
+    public Capabilities capabilities() { return bound().capabilities(alias); }
+    public AutoCloseable subscribe(java.util.function.Consumer<StatusEvent> callback) {
+        return bound().subscribe(event -> {
+            if (alias.equals(event.name())) callback.accept(event);
+        });
+    }
+    private ProjectClient bound() {
+        if (project == null) throw new IllegalStateException("Requires a Corgi project");
+        return project;
     }
 
     public SendMessageResponse send(String text) { return sendMessage(SendMessageRequest.ofText(text)); }

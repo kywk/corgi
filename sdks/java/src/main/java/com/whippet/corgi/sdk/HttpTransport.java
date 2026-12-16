@@ -32,6 +32,39 @@ public final class HttpTransport {
     private final RetryPolicy retryPolicy;
     private final boolean allowInsecureHttp;
     private final Sleeper sleeper;
+    private final java.util.Set<java.util.concurrent.CompletableFuture<?>> pendingRequests =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
+
+    void cancelPending() {
+        closed = true;
+        pendingRequests.forEach(future -> future.cancel(true));
+    }
+
+    private <T> HttpResponse<T> exchange(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+            throws IOException, InterruptedException {
+        if (closed || Thread.currentThread().isInterrupted()) throw cancelled();
+        var pending = httpClient.sendAsync(request, handler);
+        pendingRequests.add(pending);
+        try {
+            if (closed) throw cancelled();
+            return pending.get(request.timeout().orElse(DEFAULT_REQUEST_TIMEOUT).toNanos(), TimeUnit.NANOSECONDS);
+        } catch (java.util.concurrent.CancellationException e) {
+            throw cancelled();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) throw io;
+            throw new IOException("HTTP request failed", e.getCause());
+        } catch (TimeoutException e) {
+            throw new java.net.http.HttpTimeoutException("Request timed out");
+        } finally {
+            pendingRequests.remove(pending);
+            pending.cancel(true);
+        }
+    }
+
+    private CorgiApiException cancelled() {
+        return new CorgiApiException(0, "interrupted", "HTTP request cancelled", null, false, null);
+    }
 
     @FunctionalInterface
     public interface Sleeper {
@@ -90,20 +123,17 @@ public final class HttpTransport {
     HttpResponse<byte[]> check(URI uri, Map<String, String> headers, byte[] body, Duration timeout) {
         UrlGuard.validateUri(uri, allowInsecureHttp);
         HttpRequest request = buildRequest(body == null ? "GET" : "POST", uri, headers, body, timeout);
-        var pending = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
-            var response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-            if (response.statusCode() == 200 ||
+            var response = exchange(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 200 || (body == null && response.statusCode() == 304) ||
                     (response.statusCode() == 201 && uri.getPath().endsWith("/registrations"))) return response;
             throw CorgiApiException.fromHttpResponse(response.statusCode(),
                     new String(response.body(), StandardCharsets.UTF_8), parseRetryAfter(response), objectMapper);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CorgiApiException(0, "interrupted", "Check interrupted", null, false, null, e);
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (IOException e) {
             throw new CorgiApiException(0, "transport_error", "Check failed", null, true, null, e);
-        } finally {
-            pending.cancel(true);
         }
     }
 
@@ -126,7 +156,7 @@ public final class HttpTransport {
             beforeAttempt.run();
             HttpRequest request = buildRequest(method, uri, headers, body, timeout);
             try {
-                HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<byte[]> response = exchange(request, HttpResponse.BodyHandlers.ofByteArray());
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     return response;
@@ -137,7 +167,7 @@ public final class HttpTransport {
                 Duration retryAfter = parseRetryAfter(response);
                 CorgiApiException error = CorgiApiException.fromHttpResponse(status, rawBody, retryAfter, objectMapper);
                 if (allowRetry && error.isRetryable() && attempt < maxAttempts) {
-                    sleepBeforeRetry(attempt, retryAfter);
+                    sleepBeforeRetry(attempt, error.getRetryAfter());
                     continue;
                 }
                 throw error;
@@ -173,7 +203,7 @@ public final class HttpTransport {
         UrlGuard.validateUri(uri, allowInsecureHttp);
         HttpRequest request = buildRequest(method, uri, headers, body, timeout);
         try {
-            HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> response = exchange(request, HttpResponse.BodyHandlers.ofInputStream());
             int status = response.statusCode();
             if (status >= 200 && status < 300) {
                 return response;
