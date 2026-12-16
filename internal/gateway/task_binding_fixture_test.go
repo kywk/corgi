@@ -193,6 +193,21 @@ func publishFixtureRoute(op *operation, args []any, alias string, route workbenc
 	return exec(`UPDATE gateway_publications SET enabled=true,current_revision=$4 WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, revision)
 }
 
+func assertTaskBindingVersions(t *testing.T, db *sql.DB, taskID string, publication, policy int64) {
+	t.Helper()
+	var gotPublication, gotPolicy int64
+	err := db.QueryRow(`SELECT b.publication_revision, b.policy_snapshot->>'policyRevision'
+ FROM gateway_run_binding_pins p
+ JOIN gateway_binding_revisions b USING (workspace_id, project_id, access_client_id, binding_id)
+ WHERE p.task_id=$1 AND b.revision=p.binding_revision`, taskID).Scan(&gotPublication, &gotPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPublication != publication || gotPolicy != policy {
+		t.Fatalf("task %s pinned publication/policy %d/%d, want %d/%d", taskID, gotPublication, gotPolicy, publication, policy)
+	}
+}
+
 // Internal queue tasks use the same immutable run pin as a linear target.
 // Keep the task and its authorization in one transaction, including retries.
 func bindFixtureTask(op *operation, id string, target WorkbenchTarget, revision int64) error {

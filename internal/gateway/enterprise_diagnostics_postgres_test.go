@@ -300,6 +300,8 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 		}
 	}
 
+	// New tasks use the tool-free release after revocation.
+	snapshot.Tools = []string{}
 	unknown := f.seedTask(alpha, snapshot, "unknown-task")
 	unknownAttempt := f.claim(200, node, token, "unknown-claim")
 	if unknownAttempt.TaskID != unknown {
@@ -310,6 +312,9 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 		VALUES ($1,'unreconciled',$2,'unknown',$2)`, unknownAttempt.AttemptID, []byte(ea3Response))
 	f.finish(200, node, token, unknownAttempt, "failed", "")
 	active := f.seedTask(alpha, snapshot, "active-task")
+	assertTaskBindingVersions(t, db, taskID, 1, 1)
+	assertTaskBindingVersions(t, db, unknown, 2, 2)
+	assertTaskBindingVersions(t, db, active, 2, 2)
 	activeAttempt := f.claim(200, node, token, "active-claim")
 	if activeAttempt.TaskID != active {
 		t.Fatalf("claimed %s, want active task %s", activeAttempt.TaskID, active)
