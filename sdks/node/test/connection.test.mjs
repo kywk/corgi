@@ -1,50 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { hello, id } from "./handshake.mjs";
 import * as sdk from "../dist/esm/index.js";
-import { CorgiAdminClient } from "../dist/esm/admin/index.js";
-
-const { wire } = JSON.parse(
-  readFileSync(new URL("../../../integration/testdata/availability/cases.json", import.meta.url)),
-);
-const [A, B, C] = ["helloA", "helloB", "helloC"].map((k) => wire[k].body.projects[0].ref);
-const id = wire.A1.response.projectId;
+const A = "demo-a", B = id.slice(0, -1) + "1", C = id.slice(0, -1) + "2";
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const base = { endpoint: "https://sdk.example.invalid/prefix", apiKey: "K" };
-function hello(k = "helloA") {
-  const data = structuredClone(wire[k].response);
-  data.apiKey.expiresAt = null;
-  return data;
-}
-test("workspace keys and publication availability", async () => {
-  const calls = [];
-  const admin = new CorgiAdminClient({
-    baseUrl: "https://admin.example.invalid",
-    tokenProvider: new sdk.StaticTokenProvider("K"),
-    fetch: async (url, init) => {
-      calls.push([init.method, new URL(url).pathname, init.body && JSON.parse(init.body)]);
-      return Response.json({ items: [] });
-    },
-  });
-  await admin.claimKey("W", "L", { revision: 2 });
-  await admin.listKeyRequests("W");
-  await admin.setPublicationAvailability("W", id, "x", wire["disable-x"].body);
-  assert.deepEqual(calls, [
-    ["POST", "/v1/admin/workspaces/W/api-keys/L/claim", { revision: 2 }],
-    ["GET", "/v1/admin/workspaces/W/key-requests", undefined],
-    ["PUT", wire["disable-x"].path, wire["disable-x"].body],
-  ]);
-});
 
 test("one object per parallel handshake, preserving indexes, metadata and denials", async () => {
   const calls = [];
   const result = await sdk.Corgi.plan({ ...base, projects: [B, A, C], fetch: async (url, init) => {
-    const k = ["helloB", "helloA", "helloC"][calls.length];
+    const k = [B, A, C][calls.length];
     calls.push([url, init.method, init.headers.Authorization, JSON.parse(init.body)]);
     return Response.json(hello(k));
   }});
-  assert.deepEqual(calls, ["helloB", "helloA", "helloC"].map(k =>
-    [base.endpoint + wire[k].path, "POST", "Bearer K", wire[k].body]));
+  assert.deepEqual(calls, [B, A, C].map(k =>
+    [base.endpoint + "/v1/handshake", "POST", "Bearer K", {
+      protocolVersion: "1.0", capabilities: { required: ["agent_bindings"], optional: ["incremental_sync"] },
+      projects: [{ ref: k, manifestVersion: "1.0", source: "discover" }] }]));
   assert.deepEqual(result.workspace, hello().workspace);
   assert.deepEqual(result.apiKey, hello().apiKey);
   assert.deepEqual(result.projects.map(p => p.index), [0, 1]);
@@ -53,11 +25,11 @@ test("one object per parallel handshake, preserving indexes, metadata and denial
   assert.equal(result.errors[0].code, "project_inaccessible");
 });
 
-test("independent projects, local denial and no alias execution or availability polls", async t => {
+test("independent projects, local denial and no alias execution", async t => {
   let calls = 0;
   const client = sdk.Corgi.connect({ ...base, projects: [A, C], fetch: async (_, init) => {
     calls++;
-    return Response.json(hello(JSON.parse(init.body).projects[0].ref === A ? "helloA" : "helloC"));
+    return Response.json(hello(JSON.parse(init.body).projects[0].ref));
   }});
   t.after(() => client.close());
   assert.throws(() => client.agent("x"));
@@ -68,9 +40,9 @@ test("independent projects, local denial and no alias execution or availability 
   await assert.rejects(client.project(C).waitUntilReady({ timeout: 100 }), { code: "project_inaccessible" });
   const agent = p.agent("x");
   assert.equal(agent.isAvailable(), false);
-  for (const request of [agent.send("x"), agent.sendMessage(wire.fast.body),
-    agent.sendAndWait(wire.fast.body), agent.resumeInput("task", "ctx", {}),
-    agent.streamMessage(wire.fast.body).next()]) {
+  for (const request of [agent.send("x"), agent.sendMessage({ input: "x" }),
+    agent.sendAndWait({ input: "x" }), agent.resumeInput("task", "ctx", {}),
+    agent.streamMessage({ input: "x" }).next()]) {
     await assert.rejects(request, sdk.AgentUnavailableError);
   }
   assert.equal(calls, 2);
@@ -116,7 +88,7 @@ test("expiry and close clear projections, cancel waiters and prevent more I/O", 
 });
 
 test("discovery needs discover, null slug with ID works, old format rejected", async () => {
-  const data = hello("helloB");
+  const data = hello(B);
   data.projects[0].slug = null;
   const options = { ...base, projects: [B], fetch: async () => Response.json(data) };
   assert.equal((await sdk.Corgi.plan(options)).projects[0].slug, null);

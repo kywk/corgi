@@ -168,6 +168,7 @@ export interface HttpRequestParams {
   signal?: AbortSignal;
   allowInsecureHttp: boolean;
   allowRetry: boolean;
+  conditional?: boolean;
   /** Only buffered native messages:send can replay after validating the original pin. */
   checkNativeSend?: () => void;
   retryPolicy: NormalizedRetryPolicy;
@@ -224,6 +225,7 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
       continue;
     }
 
+    if (params.conditional && response.status === 304) return response;
     if (response.status >= 300 && response.status < 400) {
       // Drain body if any to free socket
       try {

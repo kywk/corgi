@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { hello } from "./handshake.mjs";
 import { createRequire } from "node:module";
 import { Corgi, AgentUnavailableError } from "@whippet/corgi-sdk";
 
-const { wire } = JSON.parse(readFileSync(new URL(
-  "../../../integration/testdata/availability/cases.json", import.meta.url)));
 const endpoint = "https://sdk.example.invalid/prefix";
 const pin = { name: "review", bindingId: "bind_review", bindingRevision: 7 };
 const task = { taskId: "task-1", contextId: "ctx-1", status: "input_required" };
@@ -15,7 +13,7 @@ const sse = (...rows) => new Response(": ping\r\n" +
   { headers: { "content-type": "text/event-stream; charset=utf-8" } });
 
 async function setup(t, reply, { sdk = Corgi, configure = () => {}, manifest, retryPolicy } = {}) {
-  const h = structuredClone(wire.helloA.response);
+  const h = hello();
   h.apiKey.expiresAt = null;
   const p = h.projects[0];
   p.permissions.actions = ["discover", "invoke", "resume"];
@@ -63,7 +61,7 @@ for (const [format, sdk] of [["ESM", Corgi], ["CJS", createRequire(import.meta.u
 }
 
 test("single user parts, manifest hash, streaming continuation and sendAndWait use native routes", async t => {
-  const manifest = { manifestVersion: "1.0", project: wire.helloA.response.projects[0].slug, agents: [pin] };
+  const manifest = { manifestVersion: "1.0", project: hello().projects[0].slug, agents: [pin] };
   const { agent, calls, path } = await setup(t, (_, n) => n === 1 ? Response.json(task) :
     sse(task, done), { manifest, configure: p => { p.permissions.actions = ["invoke", "resume"]; } });
   const message = { messageId: "one", role: "ROLE_USER", parts: [{ data: { foo: 1 } }] };

@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { hello } from "./handshake.mjs";
 import { Corgi, AgentUnavailableError } from "@whippet/corgi-sdk";
 
 const root = new URL("../../../integration/testdata/", import.meta.url);
 const fixture = file => fileURLToPath(new URL("consumer-registration/" + file, root));
-const { wire } = JSON.parse(readFileSync(new URL("availability/cases.json", root)));
 const manifest = fixture("first.yaml");
 const m = Corgi.validate(manifest);
 const base = { endpoint: "https://sdk.example.invalid", apiKey: "K", manifest };
@@ -19,7 +18,7 @@ const receipt = { registrationId: "reg_first", items: m.agents.map(({ name }, in
   kind: "agent", itemId: "item_" + index, name, revision: 1, status: "pending_review", actionRequired: "admin",
 })) };
 function setup() {
-  const h = structuredClone(wire.helloA.response);
+  const h = hello();
   h.apiKey.expiresAt = null;
   const p = h.projects[0];
   p.slug = m.project;
@@ -206,6 +205,8 @@ test("three approved bindings are available independently of the fourth demand",
   p.agents = agents.slice(0, 3).map(({ name }) => ({
     ...row(name), error: undefined, bindingId: "bind_" + name, bindingRevision: 1,
     enabled: true, online: "online", available: true, ready: true,
+    observedAt: new Date().toISOString(), onlineValidUntil: new Date(Date.now() + 30000).toISOString(),
+    statusValidUntil: new Date(Date.now() + 90000).toISOString(),
   }));
   const client = Corgi.connect({ ...base, fetch,
     manifest: { manifestVersion: "1.0", project: p.slug, agents } });

@@ -12,9 +12,9 @@ import {
   ProjectUnavailableError,
   AgentUnavailableError,
   type Status,
-  type EventName,
+  type EventType,
   type Listener,
-} from "./availability.js";
+} from "./status.js";
 import type {
   AgentCatalogPage,
   FetchLike,
@@ -26,11 +26,11 @@ export {
   AgentUnavailableError,
   type State,
   type Status,
-  type StatusChange,
-  type EventName,
-} from "./availability.js";
+  type StatusEvent, type Connection, type Capabilities, type AgentInfo,
+  type EventType,
+} from "./status.js";
 
-export type { Options, ProjectSummary, ProjectOptions, RegistrationMode, Source, PlanResult,
+export type { Profile, Options, ProjectSummary, ProjectOptions, RegistrationMode, Source, PlanResult,
   RegistrationResult, Registration, ProjectResult, AgentStatus, Problem, RegistrationItem,
   RegistrationState } from "./registration.js";
 import type { ProjectSummary } from "./registration.js";
@@ -58,10 +58,8 @@ export class Corgi {
   }
 
   readonly #refs = new Map<string, Binding>();
-  readonly #listeners: Record<EventName, Set<Listener>> = {
-    "project.statusChanged": new Set(),
-    "agent.statusChanged": new Set(),
-  };
+  readonly #listeners = new Set<{ type: EventType; fn: Listener }>();
+  readonly #lifetime = new AbortController();
   readonly #endpoint: string;
   readonly #options: ConnectOptions;
   readonly #control: Control;
@@ -74,7 +72,7 @@ export class Corgi {
 
   private constructor(options: ConnectOptions) {
     this.#options = { ...options };
-    this.#control = new Control(this.#options);
+    this.#control = new Control(this.#options, true);
     this.#endpoint = this.#control.endpoint;
     for (const declaration of this.#control.declarations) this.#open(declaration);
   }
@@ -84,22 +82,17 @@ export class Corgi {
   status() {
     const projects = [...new Set(this.#refs.values())].map(b => b.status());
     const blocked = projects.find(p => p.state !== "AVAILABLE");
-    return { state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects };
+    const connection = (["Closed", "Unauthorized", "Disconnected", "Degraded", "Initializing", "Connected"] as const)
+      .find(c => projects.some(p => p.connection === c))!;
+    return { connection, state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects };
+  }
+
+  async refresh(signal?: AbortSignal): Promise<void> {
+    await Promise.all([...new Set(this.#refs.values())].map(b => b.refresh(signal)));
   }
 
   async #wait(opts: Wait, method: "waitUntilAvailable" | "waitUntilReady") {
-    const group = new AbortController();
-    const abort = () => group.abort();
-    if (opts.signal?.aborted) abort();
-    opts.signal?.addEventListener("abort", abort, { once: true });
-    try {
-      const waits = [...new Set(this.#refs.values())].map(b =>
-        b.handle[method]({ timeout: opts.timeout, signal: group.signal }));
-      return (await Promise.all(waits)).every(Boolean);
-    } finally {
-      abort();
-      opts.signal?.removeEventListener("abort", abort);
-    }
+    return wait([...new Set(this.#refs.values())], opts, method === "waitUntilReady");
   }
 
   waitUntilAvailable(opts: Wait) { return this.#wait(opts, "waitUntilAvailable"); }
@@ -121,7 +114,7 @@ export class Corgi {
   }
 
   readonly projects = {
-    open: (ref: string) => this.#open(declare({ ref })),
+    open: (ref: string) => this.#open(declare({ ref, profile: this.#options.profile, requireOnline: this.#options.requireOnline })),
     list: async (cursor?: string, opts?: Call) => {
       const data = await this.#get<{ items: ProjectSummary[]; next_cursor?: string }>(
         "/v1/projects" + query(cursor),
@@ -131,19 +124,18 @@ export class Corgi {
     },
   };
 
-  on(event: EventName, listener: Listener) {
-    if (this.#closed) throw Error("closed");
-    const listeners = this.#listeners[event];
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
+  on(type: EventType, fn: Listener) {
+    if (this.#closed) throw failure("closed");
+    const entry = { type, fn };
+    this.#listeners.add(entry);
+    return () => { this.#listeners.delete(entry); };
   }
 
   async close() {
     this.#closed = true;
     clearTimeout(this.#expiry);
-    for (const set of Object.values(this.#listeners)) set.clear();
+    this.#listeners.clear();
+    this.#lifetime.abort();
     for (const b of new Set(this.#refs.values())) b.finish("CLOSED", "closed");
   }
 
@@ -193,21 +185,22 @@ export class Corgi {
         agent: (b, alias) => this.#agent(b, alias),
         check: () => this.#checkKey(),
         invalid: error => this.#invalidate(error.code, error),
-        emit: (event) => {
-          const name = event.alias ? "agent.statusChanged" : "project.statusChanged";
-          for (const fn of this.#listeners[name]) {
-            try {
-              Promise.resolve(fn({ ...event })).catch(() => {});
-            } catch {
-              /* isolate observers */
-            }
+        on: (type, fn) => this.on(type, fn),
+        emit: event => {
+          for (const entry of this.#listeners) {
+            if (entry.type !== event.type) continue;
+            queueMicrotask(() => {
+              if (!this.#listeners.has(entry)) return;
+              try { Promise.resolve(entry.fn(structuredClone(event))).catch(() => {}); }
+              catch { /* isolate observers */ }
+            });
           }
         },
       });
       this.#refs.set(ref, b);
       const binding = b;
       queueMicrotask(() => binding.start());
-    } else if (b.cache.state === "UNAUTHORIZED" || b.cache.error) void b.start();
+    } else if (b.cache.state === "UNAUTHORIZED" || !b.cache.project && b.cache.error) b.start();
     return b.handle;
   }
 
@@ -263,6 +256,7 @@ export class Corgi {
       if (!this.#checkKey())
         throw new ProjectUnavailableError({
           state: this.#closed ? "CLOSED" : "UNAUTHORIZED",
+          connection: this.#closed ? "Closed" : "Unauthorized",
           reason: "client_unavailable",
           revision: -1,
         });
@@ -277,7 +271,8 @@ export class Corgi {
           message: "Credential override forbidden",
           retryable: false,
         });
-      const res = await (this.#options.fetch ?? globalThis.fetch)(url, init);
+      const signal = AbortSignal.any([this.#lifetime.signal, ...(init?.signal ? [init.signal] : [])]);
+      const res = await (this.#options.fetch ?? globalThis.fetch)(url, { ...init, signal });
       if ([401, 403, 404].includes(res.status)) {
         // A truncated authorization error must not look like a retryable fetch failure.
         const err = parseApiError(res.status, await res.text().catch(() => ""), res.headers.get("retry-after"));
@@ -316,6 +311,7 @@ interface Host {
   agent: (b: Binding, alias: string) => AgentClient;
   check: () => boolean;
   invalid: (error: CorgiApiError) => void;
+  on: (type: EventType, fn: Listener) => () => void;
   emit: Listener;
 }
 
@@ -326,7 +322,12 @@ class Binding {
   private sends = new AbortController();
   private redirect?: Binding;
   private active?: AbortController;
-  private waiters = new Set<() => void>();
+  readonly waiters = new Set<() => void>();
+  private flight?: Promise<void>;
+  private pollTimer?: NodeJS.Timeout;
+  private expiryTimer?: NodeJS.Timeout;
+  private failures = 0;
+  private earliest = 0;
 
   constructor(readonly declaration: Declaration, private host: Host) {
     this.cache = new Cache(declaration);
@@ -339,54 +340,139 @@ class Binding {
     return this.redirect ?? this;
   }
 
-  async start() {
-    if (!this.host.check() || this.redirect || this.active) return;
-    if (this.sends.signal.aborted) this.sends = new AbortController();
-    this.cache.clear();
-    this.cache.state = "HANDSHAKING";
-    this.cache.reason = "not_ready";
-    const ctrl = this.active = new AbortController();
-    const { signal } = ctrl;
-    try {
-      const hello = await this.host.control.plan(this.declaration, signal);
-      if (signal.aborted) return;
-      this.host.bind(this, hello);
-      if (signal.aborted || !this.host.check()) return;
-      const project = hello.projects[0]!;
-      this.cache.project = project;
-      const receipt = await this.host.control.submit(this.declaration, project, false, signal);
-      if (signal.aborted || !this.host.check()) return;
-      this.cache.receipt = receipt;
-      this.cache.state = project.available ? "AVAILABLE" : "UNAVAILABLE";
-      this.cache.reason = project.available ? null : project.errors?.[0]?.code ?? "project_unavailable";
-    } catch (err) {
-      if (signal.aborted) return;
-      const error = err instanceof CorgiApiError ? err : failure("invalid_handshake");
-      if (error.category === "AuthenticationError") {
-        this.host.invalid(error);
-        return;
+  start() {
+    if (this.host.check() && !this.redirect && !this.flight)
+      void this.refresh().catch(() => {});
+  }
+
+  private stop() {
+    clearTimeout(this.pollTimer);
+    clearTimeout(this.expiryTimer);
+    this.active?.abort();
+    this.active = undefined;
+    this.flight = undefined;
+  }
+
+  private schedule(delay: number) {
+    clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => this.start(), Math.min(2147483647, Math.ceil(delay)));
+    this.pollTimer.unref();
+  }
+
+  async refresh(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (!this.host.check()) throw this.cache.error ?? new ProjectUnavailableError(this.status());
+    if (!this.flight) {
+      const delay = this.earliest - performance.now();
+      if (delay > 0) {
+        this.schedule(delay);
+        throw new CorgiApiError({ statusCode: 429, code: "rate_limited", message: "Refresh deferred",
+          retryable: true, retryAfterSeconds: Math.ceil(delay / 1000) });
       }
-      this.cache.error = error;
-      this.cache.reason = error.code;
-      this.cache.state = error.category === "AuthorizationError" ? "UNAUTHORIZED" : "UNAVAILABLE";
+      clearTimeout(this.pollTimer);
+      const ctrl = this.active = new AbortController();
+      this.flight = Promise.resolve().then(() => this.sync(ctrl));
+    }
+    const flight = this.flight;
+    if (!signal) return flight;
+    let abort!: () => void;
+    try {
+      await Promise.race([flight, new Promise<never>((_, reject) => {
+        abort = () => reject(new DOMException("Aborted", "AbortError"));
+        signal.addEventListener("abort", abort, { once: true });
+      })]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
+  private async sync(ctrl: AbortController) {
+    const { signal } = ctrl;
+    signal.throwIfAborted();
+    const cache = this.cache;
+    let retryAfter = 0;
+    try {
+      if (!cache.project) {
+        if (this.sends.signal.aborted) this.sends = new AbortController();
+        cache.state = "HANDSHAKING";
+        const { hello, base } = await this.host.control.hello(this.declaration, signal);
+        signal.throwIfAborted();
+        this.host.bind(this, hello);
+        if (this.redirect) return this.current.refresh();
+        signal.throwIfAborted();
+        const project = hello.projects[0]!;
+        const receipt = await this.host.control.submit(this.declaration, project, false, signal);
+        signal.throwIfAborted();
+        cache.receipt = receipt;
+        cache.install(project, base);
+      } else {
+        const p = cache.project;
+        if (this.declaration.source === "manifest" && !this.declaration.manifest?.agents.length) {
+          const { hello, base } = await this.host.control.hello(this.declaration, signal);
+          signal.throwIfAborted();
+          this.host.bind(this, hello);
+          signal.throwIfAborted();
+          cache.install(hello.projects[0]!, base);
+          this.failures = 0;
+          return;
+        }
+        const tag = cache.valid ? cache.etag : undefined;
+        const next = await this.host.control.poll(this.declaration, p, tag, signal);
+        signal.throwIfAborted();
+        if (!next) {
+          if (!cache.valid || !tag || tag !== cache.etag) throw failure("expired_snapshot");
+          cache.success();
+        } else {
+          const { data, base, etag } = next;
+          if (data.revision < p.revision || data.revision === p.revision && data.agents.some(a => {
+            const prev = p.agents.find(r => r.name === a.name);
+            return prev && Date.parse(prev.observedAt) > Date.parse(a.observedAt);
+          })) throw failure("stale_snapshot");
+          cache.install({ ...p, ...data }, base, etag);
+        }
+      }
+      this.failures = 0;
+    } catch (err) {
+      if (signal.aborted) {
+        if (this.redirect) return this.current.refresh();
+        throw signal.reason;
+      }
+      const error = err instanceof CorgiApiError ? err : failure("invalid_snapshot");
+      if (error.category === "AuthenticationError") this.host.invalid(error);
+      else if (error.category === "AuthorizationError" || error.category === "VersionConflictError" ||
+          !cache.project && !error.retryable) {
+        this.finish(error.category === "AuthorizationError" ? "UNAUTHORIZED" : "UNAVAILABLE", error.code, error);
+      } else {
+        this.failures++;
+        retryAfter = (error.retryAfter ?? 0) * 1000;
+        cache.failed(error);
+        cache.etag = undefined;
+        if (!cache.project) cache.reason = error.code;
+      }
+      throw error;
     } finally {
       if (this.active === ctrl) {
         this.active = undefined;
+        this.flight = undefined;
+        const floor = Math.max(cache.minimum, retryAfter);
+        this.earliest = performance.now() + floor;
+        const interval = this.failures ? 5000 * 2 ** (this.failures - 1) : cache.period;
+        this.schedule(Math.max(floor, Math.min(60000, interval * (0.9 + Math.random() * 0.2))));
         this.notify();
       }
     }
   }
 
   merge(other: Binding) {
-    this.active?.abort();
+    this.stop();
     this.redirect = other;
     for (const waiter of this.waiters) other.waiters.add(waiter);
     this.waiters.clear();
     other.notify();
   }
 
-  finish(state: "CLOSED" | "UNAUTHORIZED", reason: string, error?: CorgiApiError) {
-    this.active?.abort();
+  finish(state: "CLOSED" | "UNAUTHORIZED" | "UNAVAILABLE", reason: string, error?: CorgiApiError) {
+    this.stop();
     this.sends.abort();
     this.messages.clear();
     this.cache.state = state;
@@ -397,9 +483,15 @@ class Binding {
   }
 
   private notify() {
+    clearTimeout(this.expiryTimer);
+    const delay = this.cache.nextExpiry();
+    if (Number.isFinite(delay)) {
+      this.expiryTimer = setTimeout(() => this.notify(), Math.min(2147483647, Math.ceil(delay)));
+      this.expiryTimer.unref();
+    }
     for (const waiter of this.waiters) waiter();
-    if (this.id && this.cache.state !== "CLOSED" && this.cache.state !== "HANDSHAKING")
-      for (const event of this.cache.changes(this.id)) this.host.emit(event);
+    if (this.cache.state !== "CLOSED")
+      for (const event of this.cache.changes(this.id ?? this.declaration.ref)) this.host.emit(event);
   }
 
   status(alias?: string): Status {
@@ -408,8 +500,7 @@ class Binding {
   }
 
   guard() {
-    if (!this.host.check() || !this.id ||
-        ["CLOSED", "UNAUTHORIZED", "ARCHIVED", "HANDSHAKING"].includes(this.cache.state))
+    if (!this.host.check() || !this.id || !this.cache.project)
       throw new ProjectUnavailableError(this.status());
   }
 
@@ -424,15 +515,15 @@ class Binding {
     const { bindingId, bindingRevision } = status;
     const { body, decode } = this.messages.prepare({ name, bindingId, bindingRevision }, req,
       status.requirementHash ? this.declaration.manifest?.manifestHash : undefined);
-    const project = this.cache.project;
+    const generation = this.declaration;
     const checkPin = () => {
       const current = this.status(name);
       if (!current.available) throw new AgentUnavailableError(current);
-      if (this.current !== this || this.cache.project !== project ||
+      if (this.current !== this || this.declaration !== generation ||
           current.bindingId !== bindingId || current.bindingRevision !== bindingRevision)
         throw failure("version_mismatch", "VersionConflictError");
     };
-    const signal = stream ? opts?.signal :
+    const signal =
       AbortSignal.any([this.sends.signal, ...(opts?.signal ? [opts.signal] : [])]);
     try {
       const response = await this.host.post(this, stream, body, signal, stream ? undefined : checkPin);
@@ -440,7 +531,7 @@ class Binding {
         await response.body?.cancel();
         throw failure("invalid_response", "ExecutionError");
       }
-      return { response, decode };
+      return { response, decode, signal };
     } catch (err) {
       if (err instanceof CorgiApiError) {
         if (["project_suspended", "access_client_mismatch"].includes(err.code)) {
@@ -452,6 +543,16 @@ class Binding {
           if (row?.bindingId === bindingId && row.bindingRevision === bindingRevision) {
             row.available = row.ready = false;
             row.reason = err.code;
+            this.cache.etag = undefined;
+            if (this.active) {
+              this.stop();
+              this.schedule(Math.max(0, this.earliest - performance.now()));
+            }
+            if (err.code.endsWith("_revoked")) {
+              row.online = "unknown";
+              row.registration = "revoked";
+              row.enabled = false;
+            }
             this.notify();
           }
         }
@@ -460,44 +561,17 @@ class Binding {
     }
   }
 
-  private wait({ timeout, signal }: Wait, alias?: string, ready = false) {
-    return new Promise<boolean>((resolve, reject) => {
-      if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) throw RangeError("timeout");
-      const timer = setTimeout(() => done(false), timeout);
-      const abort = () => done(new DOMException("Aborted", "AbortError"));
-      const done = (result: boolean | Error) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        this.current.waiters.delete(check);
-        if (typeof result === "boolean") resolve(result);
-        else reject(result);
-      };
-      const check = () => {
-        const b = this.current;
-        const s = b.status(alias);
-        if (b.cache.error) done(b.cache.error);
-        else if (["CLOSED", "ARCHIVED", "UNAUTHORIZED"].includes(s.state))
-          done(new ProjectUnavailableError(s));
-        else if (s.registration && ["rejected", "revoked", "retired"].includes(s.registration))
-          done(new AgentUnavailableError(s));
-        else if (s.state === "AVAILABLE") {
-          const required = alias ? [s] : s.agents!.filter(a => a.required);
-          if (required.every(a => ready ? a.ready : a.available)) done(true);
-        }
-      };
-      if (signal?.aborted) return abort();
-      signal?.addEventListener("abort", abort, { once: true });
-      this.waiters.add(check);
-      check();
-    });
-  }
-
   private observable(alias?: string) {
     return {
       status: () => this.current.status(alias),
+      refresh: (signal?: AbortSignal) => this.current.refresh(signal),
+      on: (type: EventType, fn: Listener) => this.host.on(type, e => {
+        if (e.projectId === (this.current.id ?? this.current.declaration.ref) && (!alias || alias === e.name))
+          return fn(e);
+      }),
       isAvailable: () => this.current.status(alias).state === "AVAILABLE",
-      waitUntilAvailable: (opts: Wait) => this.current.wait(opts, alias),
-      waitUntilReady: (opts: Wait) => this.current.wait(opts, alias, true),
+      waitUntilAvailable: (opts: Wait) => wait([this.current], opts, false, alias),
+      waitUntilReady: (opts: Wait) => wait([this.current], opts, true, alias),
     };
   }
 
@@ -535,11 +609,14 @@ class Binding {
     };
     const binding = this;
     async function* streamMessage(req: MessageRequest, opts?: Call) {
-      const { response, decode } = await binding.current.submit(alias, req, true, opts);
-      yield* events(response, decode, opts?.signal);
+      const { response, decode, signal } = await binding.current.submit(alias, req, true, opts);
+      yield* events(response, decode, signal);
     }
     return {
       ...this.observable(alias),
+      isOnline: () => this.current.status(alias).online === "online",
+      info: (): Readonly<Status> => Object.freeze(this.current.status(alias)),
+      capabilities: (): readonly string[] => Object.freeze(this.current.status(alias).capabilities ?? []),
       isReady: () => !!this.current.status(alias).ready,
       send: (input: MessageInput, opts?: SendOptions) =>
         sendMessage({ input, messageId: opts?.messageId }, opts),
@@ -581,3 +658,40 @@ class Binding {
 
 export type ProjectClient = Binding["handle"];
 export type ProjectAgent = ReturnType<ProjectClient["agent"]>;
+
+function wait(bindings: Binding[], { timeout, signal }: Wait, ready: boolean, alias?: string) {
+  return new Promise<boolean>((resolve, reject) => {
+    if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) throw RangeError("timeout");
+    const timer = setTimeout(() => done(false), timeout);
+    const abort = () => done(new DOMException("Aborted", "AbortError"));
+    const done = (result: boolean | Error) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      for (const b of bindings) b.current.waiters.delete(check);
+      if (typeof result === "boolean") resolve(result);
+      else reject(result);
+    };
+    const check = () => {
+      let satisfied = true;
+      for (const binding of bindings) {
+        const b = binding.current;
+        const s = b.status(alias);
+        if (b.cache.error && !b.cache.recovering) return done(b.cache.error);
+        if (s.state === "CLOSED" || s.state === "UNAUTHORIZED") return done(new ProjectUnavailableError(s));
+        const required = alias ? [s] : s.agents!.filter(a => a.required);
+        for (const a of required) {
+          if (a.registration && ["rejected", "revoked", "retired"].includes(a.registration) ||
+              ["permission_denied", "version_conflict", "binding_revoked", "resource_revoked"].includes(a.reason ?? ""))
+            return done(new AgentUnavailableError(a));
+          if (!(ready ? a.ready : a.available)) satisfied = false;
+        }
+        if (s.state !== "AVAILABLE") satisfied = false;
+      }
+      if (satisfied) done(true);
+    };
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    for (const b of bindings) b.waiters.add(check);
+    check();
+  });
+}

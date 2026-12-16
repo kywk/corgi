@@ -1,8 +1,8 @@
 # Corgi Node.js SDK
 
-[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。支援離線驗證、握手、註冊及 CR3 原生固定配給送件。需要支援[原生訊息契約](../../docs/requirements/consumer-registration/interfaces.md)的 Gateway。心跳與 Manifest 重載留待 CR4。
+[消費端註冊目標契約](../../docs/requirements/consumer-registration/sdk.md)與[心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)供開發驗證。支援離線驗證、握手、註冊及 CR3 原生固定配給送件。需要支援[原生訊息契約](../../docs/requirements/consumer-registration/interfaces.md)的 Gateway。長生命週期連線需要支援 Snapshot 的 Gateway。
 
-適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm ci` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/availability/cases.json` 並啟動本機 HTTP 測試伺服器。
+適用於 Node.js 20 以上的服務端。套件同時提供 ESM、CommonJS 和 TypeScript 宣告。開發時在本目錄執行 `npm ci` 和 `npm test`。若從原始碼安裝，先執行 `npm run build`。測試會讀取儲存庫的 `integration/testdata/consumer-registration/` 並啟動本機 HTTP 測試伺服器。
 
 ## 離線驗證 Manifest 1.0
 
@@ -81,7 +81,7 @@ const client = Corgi.connect({
 });
 const project = client.project("accounting");
 const agent = project.agent("invoice-reader");
-const off = client.on("agent.statusChanged", ({ alias, reason }) => console.log(alias, reason));
+const off = client.on("agentStatusChanged", ({ name, reason }) => console.log(name, reason));
 // 服務執行中可隨時讀本機狀態
 export function progress() {
   return { project: project.status(), agent: agent.status() };
@@ -92,7 +92,15 @@ export async function shutdown() {
 }
 ```
 
-CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可直接 `client.agent(name)`，多專案必須明選。ID 與 Slug 解析為同一專案時共用狀態。Project 的 status().project 保存握手投影，status().receipt 保存補送結果。Agent 的 status() 保留名稱、required、requirementHash、配給版本、registration、item 及原因。未回傳的宣告仍可按名稱取得，預設 unassigned。
+CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可直接 `client.agent(name)`，多專案必須明選。ID 與 Slug 解析為同一專案時共用狀態。Project 的 status().project 保存最新伺服器投影，status().receipt 保存補送結果。Agent 的 status() 保留名稱、required、requirementHash、配給版本、registration、item 及原因。未回傳的宣告仍可按名稱取得，預設 unassigned。
+
+## 心跳與四維狀態
+
+每個正式 Project 共用一個排程。設定 `profile` 可選 standard（預設 10 秒）、realtime（5 秒）或 background（30 秒）。每次抖動 ±10%，單次最長 5 秒，失敗從 5 秒倍增至 60 秒，另遵守伺服器最短間隔與 Retry-After。Client、Project、Agent 的 `refresh(signal?)` 共用進行中的同步，取消只停止該呼叫端等待。未達伺服器間隔時回 rate_limited。
+
+- discover 以 GET 和 ETag 查詢，304 不延長任何證據。Manifest 有需求時用 POST 精查，hybrid 另含探索。純資源清單以唯讀握手更新。選填 appName、appVersion。預設以程序隨機 UUID 回報觀測，設 `instanceId: false` 可停用。
+- `status().connection` 顯示 Initializing、Connected、Degraded、Disconnected、Unauthorized 或 Closed。Agent 的 enabled、isOnline()、isAvailable()、isReady() 分別代表啟用、在線、可送件與可立即執行。info()、capabilities() 回傳本地副本。快照上限 90 秒，在線上限 30 秒，提前過期轉 unknown。離線或未知時只允許伺服器明示可排隊且可收件的需求。可設 `requireOnline: true` 收緊限制。
+- Client 的 on 支援 connectionChanged、projectStatusChanged、agentStatusChanged、registrationChanged、bindingChanged。Agent 可訂閱 online、offline、available、unavailable、statusChanged。事件含 previous、current、reason、revision、observedAt（毫秒）。取消訂閱請呼叫 on 回傳的函式。回呼應保持簡短。
 
 ## 固定配給送件、串流與續行
 
@@ -103,7 +111,7 @@ node examples/messages.mjs ./corgi.yaml invoice-reader send
 node examples/messages.mjs ./corgi.yaml invoice-reader stream
 ```
 
-Project 連線成功後，SDK 逐項檢查握手的 enabled、available、bindingId、bindingRevision 和 invoke 授權。未指派、待審、撤銷或缺版時不送件，其他有效配給仍可用。申請回條和發布別名都不能授予執行權。Client、Project 的等待只計必要需求，Agent 可以單獨等待。可排隊時 `waitUntilAvailable({ timeout, signal })` 可先成功，`waitUntilReady` 還要求 ready。逾時回 false，取消等待回 AbortError。此版只使用握手快照，審核或配給更新後需重新連線。
+Project 連線成功後，SDK 逐項檢查握手的 enabled、available、bindingId、bindingRevision 和 invoke 授權。未指派、待審、撤銷或缺版時不送件，其他有效配給仍可用。申請回條和發布別名都不能授予執行權。Client、Project 的等待只計必要需求，Agent 可以單獨等待。可排隊時 `waitUntilAvailable({ timeout, signal })` 可先成功，`waitUntilReady` 還要求 ready。逾時回 false，取消等待回 AbortError。逾時後可從 Project 的 status().unavailable 或 notReady 查詢未達標的必要項目。
 
 ```js
 // agent 取自上方 client.project(...).agent(...)，須於 close() 前呼叫。
@@ -125,7 +133,7 @@ if (await agent.waitUntilAvailable({ timeout: 15000 })) {
 
 ### 錯誤、重試與關閉
 
-控制請求每次預設逾時 `timeoutMs=5000`，最多 `maxAttempts=3` 次，設 1 關閉重試。暫時網路錯誤、429 和 502–504 依 `backoffMs=5000` 倍增，最長 `maxBackoffMs=60000`，與 Retry-After 及回應 retryAfter 取較長時間。重試固定身分、路徑和內容。取消會停止網路請求與後續重試，已受理申請仍保留。
+獨立 plan 與 register 每次預設逾時 `timeoutMs=5000`，最多 `maxAttempts=3` 次，設 1 關閉重試。暫時網路錯誤、429 和 502–504 依 `backoffMs=5000` 倍增，最長 `maxBackoffMs=60000`，與 Retry-After 及回應 retryAfter 取較長時間。重試固定身分、路徑和內容。取消會停止網路請求與後續重試，已受理申請仍保留。
 
 `CorgiApiError` 提供 category、code、message、reasons、actionRequired、traceId、retryable 與 retryAfter（秒）。檢查 HTTP 200 中的 errors 及逐項狀態。背景錯誤見 Project 的 status().error。共用 Key 過期或收到 401 時清除所有專案投影，換 Key 後重新連線。close() 取消背景作業、等待與訂閱，可重複呼叫。請勿記錄請求正文或憑證。
 
