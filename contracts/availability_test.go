@@ -7,54 +7,86 @@ import (
 	"testing"
 )
 
-// 直接使用三語 SDK 的 B0 樣本，檢查巢狀授權、拒絕項目與快照。
+// 管理台仍操作發布開關，消費端只看註冊與配給投影。
 func TestProjectAvailabilityWire(t *testing.T) {
-	var spec policyOpenAPI
-	readJSON(t, "openapi-v1.json", &spec)
+	var v1, registration policyOpenAPI
+	readJSON(t, "openapi-v1.json", &v1)
+	readJSON(t, "openapi-consumer-registration.json", &registration)
 	var cases struct {
-		Wire map[string]struct {
-			Method, Path   string
-			Body, Response json.RawMessage
-		}
+		Wire map[string]availabilityExchange
 	}
 	readJSON(t, "../integration/testdata/availability/cases.json", &cases)
-	for _, name := range []string{"helloA", "helloB", "helloC", "helloD", "A1", "B1", "A2", "A3", "A4", "A5", "A6", "A7", "disable-x", "pause", "enable-g"} {
-		t.Run(name, func(t *testing.T) {
-			sample := cases.Wire[name]
-			for path, item := range spec.Paths {
-				if !matchesPolicyRoute(path, sample.Path) {
-					continue
-				}
-				var op singleTrackOperation
-				if err := json.Unmarshal(item[strings.ToLower(sample.Method)], &op); err != nil {
-					t.Fatal(err)
-				}
-				if sample.Body != nil {
-					checkAvailabilityValue(t, spec, op.RequestBody.Content["application/json"].Schema, sample.Body)
-				}
-				response := op.Responses["200"]
-				if strings.HasPrefix(path, "/v1/admin/") {
-					// B0 的管理回應只擷取 revision。
-					if !slices.Contains(spec.Components.Schemas[strings.TrimPrefix(response.Content["application/json"].Schema.Ref, "#/components/schemas/")].Required, "revision") {
-						t.Error("missing revision")
-					}
-					if _, ok := op.Responses["409"]; !ok {
-						t.Error("missing revision conflict")
-					}
-				} else {
-					if response.Headers["Cache-Control"] == nil {
-						t.Error("missing private cache policy")
-					}
-					checkAvailabilityValue(t, spec, response.Content["application/json"].Schema, sample.Response)
-					if strings.HasSuffix(path, "/availability") && !slices.ContainsFunc(op.Parameters, func(q queryParameter) bool { return q.In == "query" && q.Name == "alias" && !q.Required }) {
-						t.Error("missing exact alias query")
-					}
-				}
-				return
-			}
-			t.Fatalf("missing %s %s", sample.Method, sample.Path)
-		})
+	consumer := []string{"helloA", "helloB", "helloC", "helloD", "A1", "B1", "query"}
+	for _, suite := range []struct {
+		name    string
+		spec    policyOpenAPI
+		samples []string
+	}{
+		{"registration", registration, consumer},
+		{"v1", v1, consumer},
+		{"admin", v1, []string{"disable-x", "pause", "resume", "enable-x", "disable-g", "enable-g"}},
+	} {
+		for _, name := range suite.samples {
+			t.Run(suite.name+"/"+name, func(t *testing.T) {
+				checkAvailabilityExchange(t, suite.spec, cases.Wire[name])
+			})
+		}
 	}
+}
+
+type availabilityExchange struct {
+	Method, Path   string
+	HTTP           int
+	Body, Response json.RawMessage
+}
+
+func checkAvailabilityExchange(t *testing.T, spec policyOpenAPI, sample availabilityExchange) {
+	t.Helper()
+	for path, item := range spec.Paths {
+		if !matchesPolicyRoute(path, sample.Path) {
+			continue
+		}
+		var op singleTrackOperation
+		if err := json.Unmarshal(item[strings.ToLower(sample.Method)], &op); err != nil {
+			t.Fatal(err)
+		}
+		if sample.Body != nil {
+			checkAvailabilityValue(t, spec, op.RequestBody.Content["application/json"].Schema, sample.Body)
+		}
+		if sample.HTTP != 200 || len(sample.Response) == 0 {
+			t.Fatal("expected a complete HTTP 200 exchange")
+		}
+		response := op.Responses["200"]
+		checkAvailabilityValue(t, spec, response.Content["application/json"].Schema, sample.Response)
+		switch {
+		case strings.HasPrefix(path, "/v1/admin/"):
+			if _, ok := op.Responses["409"]; !ok {
+				t.Error("missing revision conflict")
+			}
+		case strings.HasSuffix(path, "/availability"):
+			for _, code := range []string{"200", "304"} {
+				for _, header := range []string{"Cache-Control", "Date", "ETag"} {
+					if op.Responses[code].Headers[header] == nil {
+						t.Errorf("missing %s %s", code, header)
+					}
+				}
+			}
+			if !slices.ContainsFunc(op.Parameters, func(q queryParameter) bool { return q.In == "query" && q.Name == "manifestHash" && !q.Required }) {
+				t.Error("missing manifest filter")
+			}
+			for _, q := range op.Parameters {
+				if q.In == "query" && q.Name == "alias" {
+					t.Error("unexpected alias filter")
+				}
+			}
+		case strings.HasSuffix(path, "/availability/query"):
+			if _, ok := op.Responses["304"]; ok {
+				t.Error("exact query must return a full snapshot")
+			}
+		}
+		return
+	}
+	t.Fatalf("missing %s %s", sample.Method, sample.Path)
 }
 
 func checkAvailabilityValue(t *testing.T, spec policyOpenAPI, schema policyWireSchema, raw json.RawMessage) {
