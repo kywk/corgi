@@ -423,13 +423,19 @@ CREATE CONSTRAINT TRIGGER gateway_task_source AFTER INSERT ON gateway_tasks
     EXECUTE FUNCTION gateway_check_task_source();
 
 CREATE OR REPLACE FUNCTION gateway_capture_model_cost_key() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    owner_workspace text;
+    owner_project text;
 BEGIN
-    SELECT coalesce(t.source_key_id,t.key_id),coalesce(t.source_lineage_id,t.key_lineage_id)
-    INTO NEW.key_id,NEW.key_lineage_id
-    FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.id=NEW.attempt_id
-        AND (t.workspace_id,t.project_id)=(NEW.workspace_id,NEW.project_id);
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'Invalid ledger ownership' USING ERRCODE='23514';
+    SELECT coalesce(t.source_key_id,t.key_id),coalesce(t.source_lineage_id,t.key_lineage_id),
+           t.workspace_id,t.project_id
+    INTO STRICT NEW.key_id,NEW.key_lineage_id,owner_workspace,owner_project
+    FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.id=NEW.attempt_id;
+    -- Receipts have only an attempt, while ledger rows also assert the owner.
+    IF TG_TABLE_NAME = 'gateway_model_ledger' THEN
+        IF (owner_workspace,owner_project) IS DISTINCT FROM (NEW.workspace_id,NEW.project_id) THEN
+            RAISE EXCEPTION 'Invalid ledger ownership' USING ERRCODE='23514';
+        END IF;
     END IF;
     RETURN NEW;
 END;
