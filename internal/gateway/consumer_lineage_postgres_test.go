@@ -27,15 +27,18 @@ func startConsumerLineageFixture(f fixture, admin AdminConfig, clock func() time
 	return f, app
 }
 
-func lineageFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) {
+func lineageFixture(t *testing.T, workers ...string) (fixture, *Gateway, *atomic.Int64, time.Time) {
 	t.Helper()
-	f := newPostgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, workers...)
 	f.config.LeaseTTL = 10 * time.Minute
 	start := time.Now().UTC().Truncate(time.Second)
 	clock := new(atomic.Int64)
 	clock.Store(start.Unix())
 	f, app := startConsumerLineageFixture(f, f.adminConfig(), func() time.Time { return time.Unix(clock.Load(), 0) })
 	p := basicPolicy()
+	if len(workers) > 0 {
+		p.ModelRequestBudget = 2
+	}
 	f.project("alpha", p, p, fixtureQA, fixtureOps)
 	return f, app, clock, start
 }
@@ -52,29 +55,9 @@ func (f fixture) seedGovernanceAgent(db *sql.DB, workspaces ...string) {
 	}
 }
 
-// Key lifecycle tests need a queued task without a model or Agent.
-func seedGovernedTask(t *testing.T, app *Gateway, key issuedKey, name string) string {
-	t.Helper()
-	id, err := randomID("task-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = app.evaluationTx(t.Context(), func(op *operation) error {
-		a, err := fixtureConsumer(op, key.Token)
-		if err != nil {
-			return err
-		}
-		_, err = op.exec(`INSERT INTO gateway_tasks
- (id,workspace_id,project_id,user_id,key_id,key_lineage_id,capability,tools,model_id,model_requests,
- input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at)
- SELECT $1,workspace_id,id,$2,$3,$4,'work','{}','',0,$5,background,policy_version,'queued',$6,$7,$8,$8
- FROM gateway_projects WHERE workspace_id=$9 AND id=$10`, id, a.principalID, a.keyID, a.keyLineageID, []byte("{}"), name, jsonHash(name), op.now, a.WorkspaceID, a.ProjectID)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+func (f fixture) seedGovernedTask(key issuedKey, name string) string {
+	f.t.Helper()
+	return f.seedTask(key.Token, consumerFixtureSnapshot(testAgent, "work", 1), name)
 }
 
 type lineageFixtureFailure struct {
@@ -148,15 +131,16 @@ func TestPostgresConsumerLineageGA1(t *testing.T) {
 }
 
 func TestPostgresConsumerLineageD7(t *testing.T) {
-	f, app, clock, start := lineageFixture(t)
+	const workerID = "lineage-worker"
+	f, app, clock, start := lineageFixture(t, workerID)
+	f.seedGovernanceAgent(app.db, "alpha")
 	key := f.scopeKey("alpha", fixtureQA, func(m map[string]any) {
 		m["name"] = "Short expiry"
 		m["expiresAt"] = start.Add(time.Second)
 	})
-	const workerID = "lineage-worker"
-	worker := f.node(workerID, "self_managed", "alpha")
-	id := seedGovernedTask(t, app, key, "in-flight-at-expiry")
-	attempt := f.claim(200, workerID, worker, "expire-claim")
+	worker := f.node(workerID, "managed", "alpha")
+	id := f.seedGovernedTask(key, "in-flight-at-expiry")
+	attempt := f.claimLoaded(workerID, worker, "expire-claim")
 	clock.Store(start.Add(time.Second).Unix())
 	f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", key.Token, "", nil)
 	finished := unpack[Task](t, f.finish(200, workerID, worker, attempt, "succeeded", "result/finished"))
@@ -167,8 +151,8 @@ func TestPostgresConsumerLineageD7(t *testing.T) {
 		t.Fatalf("credential expiry changed the completed task: status %s, result %q", task.Status, finished.ResultRef)
 	}
 	key = f.scopeKey("alpha", fixtureQA)
-	id = seedGovernedTask(t, app, key, "in-flight-at-revoke")
-	attempt = f.claim(200, workerID, worker, "revoke-claim")
+	id = f.seedGovernedTask(key, "in-flight-at-revoke")
+	attempt = f.claimLoaded(workerID, worker, "revoke-claim")
 	f.revokeFixtureKey(key)
 	f.want(401, "GET", "/projects/"+fixtureQA+"/resources/leases/missing", key.Token, "", nil)
 	if task := adminTask(id); task.Status != "running" {
