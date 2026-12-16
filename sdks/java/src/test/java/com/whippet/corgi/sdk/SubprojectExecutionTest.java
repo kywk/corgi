@@ -1,0 +1,303 @@
+package com.whippet.corgi.sdk;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.*;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient.BindingPlan;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(15)
+class SubprojectExecutionTest {
+    private final ObjectMapper mapper = HttpTransport.createObjectMapper();
+    private final Path samples = Path.of(System.getProperty("subproject.samples", "../../integration/testdata/subproject"));
+    private final JsonNode wire = mapper.readTree(samples.resolve("cases.json").toFile()).required("wire");
+    private final JsonNode sp2 = mapper.readTree(samples.resolve("sp2.json").toFile()).required("wire");
+    private final String id = wire.at("/childHello/response/projects/0/id").asText();
+    private final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    private final String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final List<Call> calls = new CopyOnWriteArrayList<>();
+    private record Call(String method, String path, String token, JsonNode body) {}
+    private final CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+    private volatile boolean block;
+    private volatile JsonNode hello = wire.get("childHello"), detail = wire.get("detail"),
+            send = sp2.get("send"), availability = sp2.get("partialAvailability");
+    private CorgiClient client;
+
+    SubprojectExecutionTest() throws IOException {
+        server.setExecutor(pool);
+        server.createContext("/", this::serve);
+        server.start();
+    }
+
+    private void serve(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String path = exchange.getRequestURI().toString();
+            var body = mapper.readTree(exchange.getRequestBody());
+            calls.add(new Call(exchange.getRequestMethod(), path,
+                    exchange.getRequestHeaders().getFirst("Authorization"), body));
+            JsonNode sample;
+            String external = body.at("/projects/0/subproject/externalProjectId").asText();
+            if (path.equals("/v1/handshake")) {
+                String ref = body.at("/projects/0/ref").asText();
+                sample = ref.equals("testing") ? wire.get("parentHello") : ref.equals(id) ? sp2.get("directHello") : hello;
+            } else if (path.endsWith("/availability")) {
+                sample = availability;
+                if (path.contains(wire.at("/parentHello/response/projects/0/id").asText())) {
+                    var parent = mapper.createObjectNode();
+                    parent.set("response", wire.at("/parentHello/response/projects/0"));
+                    sample = parent;
+                }
+                exchange.getResponseHeaders().set("ETag", "\"snapshot\"");
+                if (block && path.equals(sp2.at("/partialAvailability/path").asText())) {
+                    started.countDown();
+                    try { release.await(); } catch (InterruptedException e) { return; }
+                }
+            } else if (path.endsWith("/messages:send")) sample = send;
+            else if (path.endsWith("/preview")) sample = sp2.get("preview");
+            else if (path.endsWith("/apply")) sample = sp2.get("apply");
+            else if (path.contains("/subprojects?")) sample = wire.get("list");
+            else sample = detail;
+            var response = sample.get("response").deepCopy();
+            if (external.startsWith("case-"))
+                ((ObjectNode) response.at("/projects/0")).put("id", childId(Integer.parseInt(external.substring(5))));
+            // HttpServer supplies the current Date. Preserve the sample's relative evidence lifetime.
+            for (var agent : response.has("projects") ? response.at("/projects/0/agents") : response.path("agents")) {
+                var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+                ((ObjectNode) agent).put("observedAt", now.toString()).put("onlineValidUntil", now.plusSeconds(10).toString())
+                        .put("statusValidUntil", now.plusSeconds(10).toString());
+            }
+            var bytes = mapper.writeValueAsBytes(response);
+            exchange.sendResponseHeaders(sample.path("http").asInt(200), bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
+    }
+
+    private String childId(int index) { return id.substring(0, id.length() - 4) + "%04x".formatted(index); }
+
+    private ProjectClient parent() throws InterruptedException {
+        client = Corgi.connect(new Corgi.Options(endpoint, "fixture", List.of("testing"))
+                .allowInsecureHttp(true).clock(Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)));
+        assertTrue(client.waitUntilAvailable(Duration.ofSeconds(3)));
+        return client.project();
+    }
+
+    @AfterEach void stop() {
+        release.countDown();
+        if (client != null) client.close();
+        server.stop(0);
+        pool.shutdownNow();
+    }
+
+    private void matches(int index, JsonNode sample, String token) {
+        var call = calls.get(index);
+        assertEquals(sample.path("method").asText(), call.method());
+        assertEquals(sample.path("path").asText(), call.path());
+        assertEquals("Bearer " + token, call.token());
+        if (sample.has("body")) assertEquals(sample.get("body"), call.body());
+    }
+
+    @Test void ac08DiscoverRefreshAndInvoke() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("WS-001")) {
+            var request = SendMessageRequest.ofText("測試");
+            request.setMessage(request.getMessage().withMessageId("sample-1"));
+            assertEquals(Subproject.Status.PENDING_CONFIGURATION, child.status().status());
+            matches(1, hello, "fixture");
+            var denied = assertThrows(SubprojectException.class, () -> child.invoke("writer", request));
+            assertEquals("agent_not_configured", denied.getCode());
+            assertEquals("WS-001", denied.getExternalProjectId());
+            assertEquals("writer", denied.getAgentName());
+            assertEquals(0, denied.getStatusCode());
+            assertFalse(denied.isRetryable());
+            assertEquals(3, calls.size());
+            detail = sp2.get("partialDetail");
+            assertEquals(Subproject.Status.PARTIALLY_AVAILABLE, child.status().status());
+            matches(3, availability, "fixture");
+            assertEquals("task_example", child.invoke("writer", request).getTask().getId());
+            matches(5, send, "fixture");
+            send = wire.get("agent_not_configured");
+            var stale = assertThrows(SubprojectException.class, () -> child.invoke("writer", request));
+            matches(6, send, "fixture");
+            assertEquals(409, stale.getStatusCode());
+            assertEquals("agent_not_configured", stale.getCode());
+            assertFalse(stale.isRetryable());
+            assertEquals("trace_example", stale.getTraceId());
+            assertEquals(2, calls.stream().filter(c -> c.path.endsWith("/messages:send")).count());
+        }
+    }
+
+    @Test void transientFailureDoesNotReplayChildMessage() throws Exception {
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            child.refresh();
+            send = wire.get("rate_limited");
+            var error = assertThrows(SubprojectException.class,
+                    () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+            assertEquals(429, error.getStatusCode());
+            assertEquals(1, calls.stream().filter(c -> c.path.endsWith("/messages:send")).count());
+        }
+    }
+
+    @Test void ac09HundredListedThreeTrackedAndLastLeaseStops() throws Exception {
+        var parent = parent();
+        var rows = ((ObjectNode) wire.at("/list/response")).putArray("subprojects");
+        for (int i = 0; i < 100; i++) {
+            var row = (ObjectNode) wire.at("/createWorkspace/response").deepCopy();
+            rows.add(row.put("id", childId(i)).put("externalProjectId", "case-" + i));
+        }
+        int base = client.scheduler.getQueue().size();
+        var children = parent.listSubprojects(null, null, 100, null).subprojects().stream()
+                .map(item -> parent.openSubproject(item.externalProjectId())).toList();
+        assertEquals(100, children.size());
+        assertEquals(base, client.scheduler.getQueue().size());
+        for (int i = 0; i < 3; i++) children.get(i).refresh();
+        assertEquals(4, client.status().items().size());
+        assertEquals(5, calls.size());
+        try (var extra = parent.openSubproject("case-0")) {
+            assertThrows(SubprojectException.class, () -> extra.invoke("writer", SendMessageRequest.ofText("x")));
+            children.forEach(SubprojectClient::close);
+            assertEquals(2, client.status().items().size());
+            assertEquals(5, calls.size());
+        }
+        assertEquals(1, client.status().items().size());
+        assertEquals(base, client.scheduler.getQueue().size());
+        assertThrows(IllegalStateException.class, children.get(0)::refresh);
+    }
+
+    @Test void scheduledAndManualRefreshShareRequest() throws Exception {
+        client = Corgi.connect(new Corgi.Options(endpoint, "fixture",
+                new Corgi.Project("testing").withProfile(Corgi.Profile.REALTIME))
+                .allowInsecureHttp(true).clock(Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)));
+        assertTrue(client.waitUntilAvailable(Duration.ofSeconds(3)));
+        try (var child = client.project().openSubproject("WS-001")) {
+            child.refresh();
+            block = true;
+            assertTrue(started.await(8, TimeUnit.SECONDS));
+            CompletableFuture<Void> manual;
+            synchronized (client) { manual = client.project(id).requestRefresh(); }
+            release.countDown();
+            manual.get(2, TimeUnit.SECONDS);
+            assertTrue(client.project(id).agent("writer").isAvailable());
+            assertEquals(1, calls.stream().filter(c -> c.path.equals(availability.path("path").asText())).count());
+        }
+    }
+
+    @Test void sixStatesAndRevocationWithoutParentFallback() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("WS-001")) {
+            for (var state : Subproject.Status.values()) {
+                detail = sp2.get("partialDetail").deepCopy();
+                ((ObjectNode) detail.get("response")).put("status", state.name());
+                assertEquals(state, child.status().status());
+            }
+            detail = wire.get("detail");
+            assertEquals("invalid_response", assertThrows(SubprojectException.class, child::status).getCode());
+            availability = sp2.get("project_inaccessible");
+            assertEquals("project_inaccessible", assertThrows(SubprojectException.class, child::refresh).getCode());
+            assertTrue(client.project(id).plan().isEmpty());
+            assertTrue(parent.isAvailable());
+            assertThrows(SubprojectException.class, () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+            assertTrue(calls.stream().noneMatch(c -> c.path.endsWith("/messages:send")));
+        }
+    }
+
+    @Test void coalesceAndDiscardLateAvailabilityOnClose() throws Exception {
+        var parent = parent();
+        var first = parent.openSubproject("WS-001");
+        var second = parent.openSubproject("WS-001");
+        first.refresh();
+        var old = client.project(id);
+        block = true;
+        var pending = pool.submit(() -> { first.refresh(); return null; });
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        synchronized (client) {
+            assertSame(old.requestRefresh(), old.requestRefresh());
+        }
+        second.close();
+        first.close();
+        release.countDown();
+        assertThrows(ExecutionException.class, () -> pending.get(2, TimeUnit.SECONDS));
+        assertEquals(Status.Connection.CLOSED, old.status().connection());
+        assertTrue(old.plan().isEmpty());
+        assertEquals(1, calls.stream().filter(c -> c.path.endsWith("/availability")).count());
+        try (var reopened = parent.openSubproject("WS-001")) {
+            reopened.refresh();
+            assertNotSame(old, client.project(id));
+            assertFalse(client.project(id).isAvailable());
+        }
+    }
+
+    @Test void ac01RejectWrongParentAndPreserveIndexedHandshakeError() throws Exception {
+        var parent = parent();
+        ((ObjectNode) hello.at("/response/projects/0")).put("parentProjectId", childId(99));
+        try (var child = parent.openSubproject("WS-001")) {
+            assertEquals("project_inaccessible", assertThrows(SubprojectException.class, child::refresh).getCode());
+        }
+        hello = sp2.get("mixedVisibility").deepCopy();
+        var response = (ObjectNode) hello.get("response");
+        response.putArray("projects");
+        ((ObjectNode) response.at("/errors/0")).put("index", 0);
+        try (var child = parent.openSubproject("hidden")) {
+            var error = assertThrows(SubprojectException.class, child::refresh);
+            assertEquals("hidden", error.getExternalProjectId());
+            assertEquals(200, error.getStatusCode());
+            assertEquals("project_inaccessible", error.getCode());
+            assertEquals(0, error.getProblem().index());
+            assertEquals("trace_example", error.getTraceId());
+            assertTrue(parent.isAvailable());
+        }
+    }
+
+    @Test void rejectInjectedCreationAndMixedSelectorError() throws Exception {
+        var parent = parent();
+        ((ObjectNode) hello.at("/response/projects/0/permissions")).put("createSubproject", true);
+        try (var child = parent.openSubproject("WS-001")) {
+            assertEquals("project_inaccessible", assertThrows(SubprojectException.class, child::refresh).getCode());
+        }
+        hello = wire.get("mixedSelector");
+        try (var child = parent.openSubproject("WS-001")) {
+            var error = assertThrows(SubprojectException.class, child::refresh);
+            assertEquals(400, error.getStatusCode());
+            assertEquals("invalid_request", error.getCode());
+            assertEquals("consumer", error.getActionRequired());
+            assertEquals("trace_example", error.getTraceId());
+        }
+    }
+
+    @Test void directIdAndSelectorShareOneHeartbeat() throws Exception {
+        var parent = parent();
+        var direct = client.projects().open(id);
+        direct.refresh();
+        matches(1, sp2.get("directHello"), "fixture");
+        try (var child = parent.openSubproject("WS-001")) {
+            child.refresh();
+            assertEquals(2, client.status().items().size());
+            assertEquals(parent.id(), direct.plan().orElseThrow().project().parentProjectId());
+        }
+        assertTrue(direct.plan().isPresent());
+    }
+
+    @Test void previewThenApply() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        var plan = mapper.treeToValue(sp2.at("/preview/body"), BindingPlan.class);
+        var preview = admin.previewSubprojectBindings("demo", plan);
+        matches(0, sp2.get("preview"), "admin");
+        assertEquals(plan.bindings().get(0), preview.bindings().get(1).proposed());
+        var applied = admin.applySubprojectBindings("demo", plan, preview.previewHash());
+        matches(1, sp2.get("apply"), "admin");
+        assertEquals(sp2.at("/apply/response/auditId").asText(), applied.auditId());
+        assertEquals(preview.previewHash(), applied.previewHash());
+        assertEquals("pub_writer", preview.publications().get(0).publicationId());
+        assertTrue(applied.bindings().get(1).enabled());
+        assertThrows(IllegalArgumentException.class, () -> admin.applySubprojectBindings("demo", plan, ""));
+    }
+}

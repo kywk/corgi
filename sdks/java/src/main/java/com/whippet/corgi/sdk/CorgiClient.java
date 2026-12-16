@@ -25,6 +25,7 @@ public final class CorgiClient implements AutoCloseable {
     private final Set<EventStream> streams = new HashSet<>();
     private final Set<Subscription> listeners = new LinkedHashSet<>();
     private final Map<String, ProjectClient> refs = new HashMap<>();
+    private final Map<SubprojectClient.Selector, ProjectClient> children = new HashMap<>();
     private final Projects projects = new Projects();
     private String workspace, accessClient;
     private Instant expiresAt;
@@ -82,7 +83,8 @@ public final class CorgiClient implements AutoCloseable {
             synchronized (CorgiClient.this) {
                 checkKey();
                 ProjectClient p = refs.computeIfAbsent(ref, key -> new ProjectClient(CorgiClient.this, spec));
-                scheduler.setCorePoolSize(distinct().size() + 1);
+                p.explicit = true;
+                resize();
                 if (p.unstarted() || p.state == UNAUTHORIZED) p.start();
                 return p;
             }
@@ -105,10 +107,36 @@ public final class CorgiClient implements AutoCloseable {
         return p;
     }
 
-    private Set<ProjectClient> distinct() { return new LinkedHashSet<>(refs.values()); }
+    // All lifecycle changes, including discovery by formal ID, use the same monitor.
+    ProjectClient acquire(SubprojectClient.Selector key, Corgi.Project spec) {
+        var child = children.computeIfAbsent(key, k -> new ProjectClient(this, spec, k)).root();
+        child.leases++;
+        resize();
+        return child;
+    }
+
+    void release(ProjectClient project) {
+        var child = project.root();
+        if (--child.leases != 0) return;
+        children.values().removeIf(value -> value.root() == child);
+        if (!child.explicit) {
+            refs.values().removeIf(value -> value == child);
+            child.stop(CLOSED, "closed");
+        }
+        resize();
+    }
+
+    private void resize() { scheduler.setCorePoolSize(distinct().size() + 1); }
+
+    private Set<ProjectClient> distinct() {
+        var all = new LinkedHashSet<>(refs.values());
+        children.values().forEach(p -> all.add(p.root()));
+        return all;
+    }
 
     public synchronized ProjectClient project() {
-        Set<ProjectClient> projects = distinct();
+        var projects = distinct();
+        projects.removeIf(p -> !p.explicit);
         if (projects.size() != 1) throw new IllegalStateException("Select a project explicitly");
         return projects.iterator().next();
     }
@@ -205,6 +233,8 @@ public final class CorgiClient implements AutoCloseable {
         pin(plan);
         var info = plan.project();
         ProjectClient existing = refs.get(info.id());
+        if (existing != null && !p.matchesScope(existing, info))
+            throw new CorgiApiException(403, "project_inaccessible", "Unexpected parent", null, false, null);
         if (existing != null && existing != p && !p.canMerge(existing)) {
             existing.stop(UNAUTHORIZED, "version_conflict");
             p.stop(UNAUTHORIZED, "version_conflict");

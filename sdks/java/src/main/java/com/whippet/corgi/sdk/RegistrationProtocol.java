@@ -52,10 +52,19 @@ final class RegistrationProtocol {
     record Exchange<T>(T value, Heartbeat.Time time) {}
 
     Exchange<Handshake> handshake(Corgi.Project spec, int attempts) throws InterruptedException {
+        return handshake(spec, attempts, null);
+    }
+
+    Exchange<Handshake> handshake(Corgi.Project spec, int attempts, SubprojectClient.Selector selector)
+            throws InterruptedException {
         var project = spec.manifest() == null
                 ? client.transport.objectMapper().createObjectNode().put("ref", spec.ref())
                     .put("manifestVersion", "1.0").put("source", "discover")
                 : spec.manifest().handshakeProject(spec.source().name().toLowerCase(Locale.ROOT));
+        if (selector != null) {
+            project.remove("ref");
+            project.putObject("subproject").put("parent", spec.ref()).put("externalProjectId", selector.external());
+        }
         var body = Map.of("protocolVersion", "1.0", "projects", List.of(project),
                 "capabilities", Map.of("required", List.of("agent_bindings"), "optional", List.of("incremental_sync")));
         var reply = post("/v1/handshake", body, Hello.class, attempts);
@@ -75,13 +84,22 @@ final class RegistrationProtocol {
                 || hello.workspace().name() == null || hello.apiKey().name() == null || p.name() == null
                 || hello.workspace().id().isBlank() || p.index() != 0 || p.revision() < 1
                 || p.id() == null || !p.id().startsWith("prj_") || p.permissions() == null
-                || !p.permissions().access() || p.parentProjectId() != null
+                || !p.permissions().access()
                 || p.permissions().createSubproject() && !p.permissions().actions().contains("discover")
-                || !spec.ref().equals(spec.ref().startsWith("prj_") ? p.id() : p.slug())
+                || selector == null && !spec.ref().equals(spec.ref().startsWith("prj_") ? p.id() : p.slug())
                 || project.path("ref").has("slug") && !project.at("/ref/slug").asText().equals(p.slug()))
             throw invalid("project_inaccessible");
         try {
             Corgi.validateRef(p.id());
+            if (selector != null && !selector.parentId().equals(p.parentProjectId()))
+                throw invalid("project_inaccessible");
+            if (p.parentProjectId() != null) {
+                Corgi.validateRef(p.parentProjectId());
+                if (!p.parentProjectId().startsWith("prj_") || p.parentProjectId().equals(p.id())
+                        || p.slug() != null || p.permissions().createSubproject()
+                        || spec.source() != Corgi.Source.DISCOVER)
+                    throw invalid("project_inaccessible");
+            }
             if (p.slug() != null) {
                 if (p.slug().startsWith("prj_")) throw invalid("project_inaccessible");
                 Corgi.validateRef(p.slug());

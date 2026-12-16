@@ -14,10 +14,12 @@ final class NativeMessage {
     private final ProjectClient project;
     private final Binding binding, active;
     private final byte[] payload;
+    private final boolean child;
     private String taskId, contextId;
 
     NativeMessage(ProjectClient project, Binding binding, Binding active, SendMessageRequest request) {
         this.project = project;
+        child = project.isChild();
         this.binding = binding;
         this.active = active;
         var msg = request.getMessage();
@@ -67,7 +69,7 @@ final class NativeMessage {
                 break;
             } catch (CorgiApiException e) {
                 project.reject(binding, e);
-                if (attempt >= policy.getMaxAttempts() || !e.isRetryable()
+                if (child || attempt >= policy.getMaxAttempts() || !e.isRetryable()
                         || e.getStatusCode() == 0 && !transientNetworkError(e)) throw e;
                 project.awaitRetry(binding, active, taskId != null, policy.delayForAttempt(attempt, e.getRetryAfter()));
             }

@@ -9,6 +9,14 @@ export CORGI_EXTERNAL_ID=WS-001
 bash examples/subproject/java/run.sh
 ```
 
-範例會實際建立「結帳流程測試」，以同一冪等鍵重送，再用外部 ID 精確查詢及正式 ID 讀取詳情。四次結果須為同一子案且狀態為 `PENDING_CONFIGURATION`，成功只輸出子案 ID。請使用未占用的外部 ID 或同名待配置案。每次啟動會產生新的冪等鍵，既有同名可見案會沿用。程式不記錄 Key、不送件，也不刪除子案。
+範例會實際建立「結帳流程測試」，以同一冪等鍵重送，再用外部 ID 精確查詢及正式 ID 讀取詳情。四次結果須為同一子案且狀態為 `PENDING_CONFIGURATION`，成功只輸出子案 ID。請使用未占用的外部 ID 或同名待配置案。每次啟動會產生新的冪等鍵，既有同名可見案會沿用。預設模式不送件。兩種模式均不記錄 Key，也不刪除子案。
+
+## 雙案部分啟用與送件
+
+整合測試設定 `CORGI_SP2_LIVE=1`，其餘變數與執行指令相同。母案須已核准 writer 和 reviewer，Key 另需 invoke。請預留兩個新案名額，外部 ID 最長 126 個字元，第二案會加上 `-B`。此模式會建立兩案並實際送件。
+
+1. 程式輸出 `SP2_CREATED <A正式ID> <B正式ID>`。此時沒有子案心跳。由管理員為兩案各配置並啟用支援 `{"note_id":"welcome"}` 的當地 writer，保留 reviewer 未配給，準備好執行節點後在標準輸入送出 `ENABLED`。
+2. 程式以同一 Client 核對兩案皆為 `PARTIALLY_AVAILABLE`，確認 reviewer 遭 `agent_not_configured` 阻擋，再各送一筆 writer，輸出 `SP2_SENT <A任務ID> <B任務ID>`。任務 ID 代表已受理。確認兩案都有背景心跳後輸入 `CLOSE`。
+3. 收到 `SP2_CLOSED` 後，程序繼續等待。確認子案心跳停止後輸入 `EXIT`。各指令均須獨立一行。
 
 更多用法見 [Java SDK](../../../sdks/java/README.md)。

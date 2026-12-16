@@ -230,6 +230,55 @@ public final class CorgiAdminClient {
         return write("PATCH", path, policy, SubprojectPolicyResult.class, null);
     }
 
+    public record BindingChange(String name, String publicationId, long publicationRevision, boolean enabled) {
+        public BindingChange {
+            if (name == null || !name.matches("[a-z0-9]+(?:-[a-z0-9]+)*")
+                    || publicationId == null || publicationId.isBlank() || publicationRevision < 1)
+                throw new IllegalArgumentException("Invalid subproject binding");
+        }
+    }
+
+    public record BindingPlan(String projectId, long revision, List<BindingChange> bindings) {
+        public BindingPlan {
+            bindings = List.copyOf(bindings);
+            if (projectId == null || !projectId.startsWith("prj_") || revision < 1 || bindings.size() > 100
+                    || bindings.stream().map(BindingChange::name).distinct().count() != bindings.size())
+                throw new IllegalArgumentException("Invalid subproject plan");
+        }
+    }
+
+    public record BindingView(String name, String requirementId, long requirementRevision,
+                              List<String> skills, boolean enabled, List<String> missing,
+                              String bindingId, Long bindingRevision, String publicationId,
+                              Long publicationRevision, BindingChange proposed) {
+        public BindingView {
+            skills = List.copyOf(skills);
+            missing = List.copyOf(missing);
+        }
+    }
+
+    public record LocalPublication(String publicationId, long publicationRevision, String alias, String agentId) {}
+
+    public record BindingResult(String projectId, long revision, String previewHash,
+                                List<BindingView> bindings, List<LocalPublication> publications, String auditId) {
+        public BindingResult {
+            bindings = List.copyOf(bindings);
+            publications = List.copyOf(publications);
+        }
+    }
+
+    public BindingResult previewSubprojectBindings(String ws, BindingPlan plan) {
+        return write("POST", workspace(ws) + "/subproject-bindings/preview", plan, BindingResult.class, null);
+    }
+
+    public BindingResult applySubprojectBindings(String ws, BindingPlan plan, String previewHash) {
+        if (plan.bindings().isEmpty() || previewHash == null || !previewHash.matches("sha256:[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Expected bindings and preview hash");
+        var body = Map.of("projectId", plan.projectId(), "revision", plan.revision(),
+                "bindings", plan.bindings(), "previewHash", previewHash);
+        return write("POST", workspace(ws) + "/subproject-bindings/apply", body, BindingResult.class, null);
+    }
+
     public record Keys(List<ApiKey> items, long revision,
                        @com.fasterxml.jackson.annotation.JsonProperty("next_cursor") String nextCursor) {}
     public record Requests(List<KeyRequest> items, long revision,
