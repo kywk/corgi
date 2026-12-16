@@ -55,3 +55,24 @@ CORGI_SP4_LIVE=1 bash examples/subproject/node/run.sh
 | 釋放子案並結束 | `CLOSE` | `SP4_CLOSED` |
 
 每次送件都使用 `{ "note_id": "welcome" }`。輸入順序、狀態或送件結果不符時以非零狀態結束，不印出憑證或回應本文。
+
+## SP5 單案完整流程（AC17）
+
+沿用 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT` 與全新的 `CORGI_EXTERNAL_ID`。母案須已核准 writer、reviewer，來源 Access Client 有建立權，原母案 Key 具備 `discover`、`invoke`、`read`。兩地的 writer 都要能處理 `{"note_id":"welcome"}`。請勿同時開啟其他 LIVE 模式。
+
+```bash
+CORGI_SP5_LIVE=1 bash examples/subproject/node/run.sh
+```
+
+本流程建立一個子案，送出兩筆任務，最後會**永久封存子案並撤銷歷史讀權**。程式全程使用同一個 Client、子案參照與原 Key。PM 在獨立具名管理會話完成各列操作後，才從標準輸入送出該列指令，每行一個。
+
+| 操作 | 標準輸入 | 預期輸出 |
+| --- | --- | --- |
+| 啟動並建立待配置子案 | 無 | `SP5_CREATED <childId>` |
+| A 僅配給並啟用 writer，保留 reviewer 未配給 | `ENABLED` | `SP5_A1 <taskId>` |
+| A 申請移轉，B 接受並保持待配置 | `MOVED` | `SP5_PENDING` |
+| B 重配並啟用 writer | `RECONFIGURED` | `SP5_B2 <taskId>` |
+| B 封存子案，保留原呼叫者讀權 | `ARCHIVED` | `SP5_ARCHIVED` |
+| 明確拒絕來源身分的子案授權，保留原 Key 有效 | `REVOKED` | `SP5_OK` |
+
+A1、B2 的 ID 表示任務已受理，供 PM 核對稽核與實際執行次數。程式驗證部分可用時 reviewer、移轉待配置時 writer 都在本機收到 `agent_not_configured`，封存後 writer 在本機收到 `archived`。封存後以原 Key 直接查詢子案 writer 的 A2A 任務，兩筆都須回 200 且 ID 各自相符，撤權後都須回 404。關閉子案與 Client 後才輸出 `SP5_OK`。指令錯序、輸入中斷或驗證失敗時以非零狀態結束，僅輸出通用錯誤訊息。

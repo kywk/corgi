@@ -157,11 +157,81 @@ async function transfer(parent, externalProjectId) {
   console.log("SP4_CLOSED");
 }
 
+async function lifecycle(parent, { id, externalProjectId }, endpoint, apiKey) {
+  const child = parent.subprojectRef(externalProjectId);
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const lines = input[Symbol.asyncIterator]();
+  const expect = async command => assert.equal((await lines.next()).value, command);
+  const invoke = name => child.invoke(name, { input: { note_id: "welcome" } });
+  const reject = (agentName, code) => assert.rejects(invoke(agentName), {
+    statusCode: 0, code, retryable: false, externalProjectId, agentName,
+  });
+  async function check(statuses, available) {
+    const detail = await child.status();
+    assert.equal(detail.id, id);
+    assert.ok(statuses.includes(detail.status));
+    assert.equal(detail.agents.find(a => a.name === "writer")?.available, available);
+    return detail;
+  }
+  async function send() {
+    const { task } = await invoke("writer");
+    assert.match(task.taskId, /^\S+$/);
+    return task.taskId;
+  }
+  // 封存會清除 SDK 送件快照，歷史讀權由 Gateway 以原 Key 逐筆判定。
+  async function history(taskIds, expected) {
+    const base = endpoint.replace(/\/+$/, "") + "/v1/projects/" + id + "/agents/writer/http/tasks/";
+    for (const taskId of taskIds) {
+      const response = await fetch(base + encodeURIComponent(taskId), {
+        headers: { Authorization: "Bearer " + apiKey, "A2A-Version": "1.0", Accept: "application/a2a+json" },
+        redirect: "error", signal: AbortSignal.timeout(15000),
+      });
+      assert.equal(response.status, expected);
+      if (expected === 200) assert.equal((await response.json()).id, taskId);
+      else await response.body?.cancel();
+    }
+  }
+  try {
+    console.log("SP5_CREATED", id);
+    await expect("ENABLED");
+    const first = await check(["PARTIALLY_AVAILABLE"], true);
+    assert.equal(first.agents.find(a => a.name === "reviewer")?.available, false);
+    await reject("reviewer", "agent_not_configured");
+    const a1 = await send();
+    console.log("SP5_A1", a1);
+
+    await expect("MOVED");
+    await check(["PENDING_CONFIGURATION"], false);
+    await reject("writer", "agent_not_configured");
+    console.log("SP5_PENDING");
+
+    await expect("RECONFIGURED");
+    await check(["PARTIALLY_AVAILABLE", "AVAILABLE"], true);
+    const b2 = await send();
+    assert.notEqual(b2, a1);
+    console.log("SP5_B2", b2);
+
+    await expect("ARCHIVED");
+    assert.equal((await parent.getSubproject(id)).status, "ARCHIVED");
+    await reject("writer", "archived");
+    await history([a1, b2], 200);
+    console.log("SP5_ARCHIVED");
+
+    await expect("REVOKED");
+    await history([a1, b2], 404);
+  } finally {
+    input.close();
+    await child.close();
+  }
+}
+
 async function main() {
   const { CORGI_ENDPOINT: endpoint, CORGI_API_KEY: apiKey, CORGI_PARENT: ref,
     CORGI_EXTERNAL_ID: externalProjectId } = process.env;
   if (!endpoint || !apiKey || !ref || !externalProjectId) throw Error();
   const sp3 = process.env.CORGI_SP3_LIVE === "1";
+  const sp5 = process.env.CORGI_SP5_LIVE === "1";
+  if (sp5 && (sp3 || process.env.CORGI_SP2_LIVE === "1" || process.env.CORGI_SP4_LIVE === "1")) throw Error();
   const client = Corgi.connect({ endpoint, apiKey, ref, deferHandshake: sp3, allowInsecureHttp: loopback(endpoint) });
   try {
     const parent = client.project(ref);
@@ -170,6 +240,12 @@ async function main() {
     const input = { externalProjectId, name: "結帳流程測試" };
     const options = { idempotencyKey: randomUUID() };
     const first = await parent.createSubproject(input, options);
+    if (sp5) {
+      assert.equal(first.externalProjectId, externalProjectId);
+      assert.equal(first.status, "PENDING_CONFIGURATION");
+      await lifecycle(parent, first, endpoint, apiKey);
+      return "SP5_OK";
+    }
     const replay = await parent.createSubproject(input, options);
     const found = await parent.subproject(externalProjectId);
     const detail = await parent.getSubproject(first.id);
@@ -184,7 +260,9 @@ async function main() {
   }
 }
 
-main().catch(() => {
+main().then(result => {
+  if (result) console.log(result);
+}).catch(() => {
   console.error("子專案驗證失敗，請檢查環境變數、母案權限與子案狀態。");
   process.exitCode = 1;
 });
