@@ -70,6 +70,8 @@ Workspace admin 或 superadmin 須有有效範圍與對應動作。Workspace man
 | POST A/access-clients/{accessClient}/export | binding.export | 逐組固定配給，預設 consumer。development 另驗每項 resource.export，缺權 403。回匯出 Manifest 並稽核 |
 | GET A/access-clients/{accessClient}/instances | instance.read | 有效個體、版本、最近時間與在線數，依本 Project 裁切，越界 404 |
 
+Agent 的 approve、approve_and_enable 可指定 dispatchPolicy，預設 require-online。allow-queue 允許離線排隊，仍須受額度與期限限制。派工政策納入核准摘要、歷程及不可變配給。第二人覆核必須核對相同政策。
+
 依[狀態機](governance.md)逐項 submitted → pending_review → reviewing → testing → approved → enabled。要求修改另開新單，拒絕須具權重開。derive 指向固定受管草稿，須由消費端重新宣告該參照接受，原文不改。assign_namespace 另驗管理權，指定 ownerId 和 submitters。審核者不得為編輯者。高風險、擴權、套件或強制治理需兩位合格人員。啟用重驗指派、相依、政策、候選、案例版及試跑證據。approve_and_enable 另驗啟用權並分記兩項決策。依相依順序分組交易，決策與稽核同寫。部分成功回 200 與逐項錯誤，全失敗回對應 HTTP 錯誤。停用可重驗恢復，退役僅准既有工作完成，撤銷不可逆且中止後續操作。
 
 ### 審核詳情與試跑結果

@@ -51969,6 +51969,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "dispatchPolicy": {"type": "string", "enum": ["require-online", "allow-queue"]},
           "itemId": {
             "type": "string",
             "pattern": "^item_[A-Za-z0-9_-]{1,123}$"
@@ -52604,6 +52605,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "dispatchPolicy": {"type": "string", "enum": ["require-online", "allow-queue"], "default": "require-online"},
           "itemId": {
             "type": "string",
             "pattern": "^item_[A-Za-z0-9_-]{1,123}$"

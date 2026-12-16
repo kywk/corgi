@@ -87,6 +87,8 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 
 ### 配給、試跑與啟用
 
+管理員核准 Agent 時可在決策項目填入 `dispatchPolicy`。預設 `require-online`，只有明確核准 `allow-queue` 時才允許離線排隊。審核歷程記錄選定政策，消費端無法放寬。
+
 管理操作使用具名管理者 Session，路徑以 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}` 起首。依[管理路由矩陣](../docs/requirements/consumer-registration/interfaces.md#管理路由矩陣)讀取申請、比對候選、隔離試跑、審核、管理版本與匯出。讀取申請不授予正文匯出權。每次異動提供 operationId 和契約要求的版本，遇到 409 重新讀取及確認，勿直接改版重送。自動建議、試跑通過和核准都不能代替啟用。
 
 `POST /v1/projects/{project}/messages:send` 和 `POST /v1/projects/{project}/messages:stream` 共用以下輸入。以握手取得的名稱及固定版本呼叫。前者回傳 Task，後者回傳 text/event-stream，每個 data 為 Task。

@@ -1329,6 +1329,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "dispatchPolicy": {"type": "string", "enum": ["require-online", "allow-queue"]},
           "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
           "createdAt": {"type": "string", "format": "date-time"},
           "actorId": {"type": "string", "minLength": 1},
@@ -1541,6 +1542,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "dispatchPolicy": {"type": "string", "enum": ["require-online", "allow-queue"], "default": "require-online"},
           "itemId": {"type": "string", "pattern": "^item_[A-Za-z0-9_-]{1,123}$"},
           "expectedRevision": {"$ref": "#/components/schemas/Revision"},
           "candidateId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},

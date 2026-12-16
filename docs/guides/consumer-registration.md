@@ -54,7 +54,7 @@ agents:
 
 1. 對照 Access Client、申請原文、變更摘要與相依清單。首次使用命名空間時，指定擁有者與可提交的 Client。將要處理的項目轉為審核中。
 2. 檢視候選是否符合每項必要條件。缺少 Skill、工具授權或版本不相容時先補配置。逐項選定候選及版本，核對當前專案政策版本後試跑。試跑不會派送業務任務。
-3. 檢查通過的證據與 expiresAt。證據預設有效 24 小時，候選、政策、相依或必要案例改變後須重新驗證。高風險變更由另一位有效指派者覆核。回應為 second_review_required 時，以新 revision 交給第二位覆核者。
+3. 核准 Agent 時先決定離線是否可排隊。預設 require-online 要求有合格成員在線。若工作允許延後，而且已設好排隊上限，可指定 allow-queue。派工政策會隨配給版本固定，兩位覆核者須選擇相同政策。 檢查通過的證據與 expiresAt。證據預設有效 24 小時，候選、政策、相依或必要案例改變後須重新驗證。高風險變更由另一位有效指派者覆核。回應為 second_review_required 時，以新 revision 交給第二位覆核者。
 4. 啟用時逐項核對結果。以首次範例為例，先處理 erp、erp.read、erp.check 和 invoice-reader，其餘需求可繼續待審。若收到 409，重讀項目及版本後再決策。
 5. 交付時選取 Access Client 及所需配給版本。使用預設 consumer 匯出檔，另行注入相同 Client 的執行 Key。development 格式可能包含正文，另驗 resource.export。以 plan 確認配給與版本相符且 missing 為空。
 6. 標準 A2A 或 MCP 需另以 set_default 指定啟用版。換版前先使用 clear_default 清除既有預設。停用會清除指定，重新啟用後要再次指定。原生 SDK 一律帶入配給與版本。
