@@ -10,8 +10,8 @@ import (
 
 func (g *Gateway) subprojectAdminRoutes() {
 	const bindings = "/v1/admin/workspaces/{workspace_id}/subproject-bindings"
-	g.route("POST "+bindings+"/preview", "binding.manage", "", spBindingPreview)
-	g.route("POST "+bindings+"/apply", "binding.manage", "subproject.bindings.apply", spBindingApply)
+	g.mux.HandleFunc("POST "+bindings+"/preview", g.spBindingHandler("", spBindingPreview))
+	g.mux.HandleFunc("POST "+bindings+"/apply", g.spBindingHandler("subproject.bindings.apply", spBindingApply))
 	const parent = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
 	g.route("GET "+parent+"/subprojects", workbenchSettingsRead, "", spAdminList)
 	g.route("PATCH "+parent+"/subproject-policy", workbenchProjectWrite, "subproject.policy.update", spAdminPatch)
