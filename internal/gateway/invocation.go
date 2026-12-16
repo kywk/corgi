@@ -22,11 +22,13 @@ type invocationMessage struct {
 
 type invocationPublication struct {
 	EffectivePublication
-	scope          Scope
-	id             string
-	pin            reviewPin
-	members        []string
-	dispatchPolicy string
+	scope             Scope
+	id                string
+	pin               reviewPin
+	members           []string
+	dispatchPolicy    string
+	inheritedID       string
+	inheritedRevision int64
 }
 
 func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
@@ -77,7 +79,11 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = p.checkCreation(); err != nil {
+	if p.subproject {
+		if a.parentProjectID == "" {
+			return "", errForbidden
+		}
+	} else if err = p.checkCreation(); err != nil {
 		return "", err
 	}
 	op.event.WorkspaceID, op.event.ProjectID, op.event.UserID = p.WorkspaceID, p.ID, a.principalID
@@ -193,7 +199,7 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if err != nil {
 		return "", err
 	}
-	if err := op.admitBinding(p, pub); err != nil {
+	if err := op.admitInvocation(p, pub, member); err != nil {
 		return "", err
 	}
 	id, err := randomID("task-")
@@ -209,12 +215,24 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if !remote {
 		model = snapshot.managedModelID()
 	}
+	key, lineage := a.keyID, a.keyLineageID
+	var prices any
+	if a.parentProjectID != "" {
+		key, lineage = "", ""
+		prices, err = op.childPrices(member)
+		if err != nil {
+			return "", err
+		}
+	}
 	_, err = op.exec(`INSERT INTO gateway_tasks(id,workspace_id,project_id,user_id,key_id,key_lineage_id,consumer_id,principal_id,
  publication_id,publication_revision,a2a_context_id,agent_id,agent_snapshot,capability,tools,model_id,model_requests,
- input,background,policy_version,status,created_at,updated_at)
- VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$4,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'queued',$20,$20)`,
-		id, p.WorkspaceID, p.ID, a.principalID, a.keyID, a.keyLineageID, a.consumerID, pub.id, pub.Revision, m.ContextID, snapshot.AgentID, raw,
-		snapshot.Capability, pq.Array(snapshot.Tools), model, snapshot.ModelRequests, []byte(m.Input), p.Background, p.PolicyVersion, op.now)
+ input,background,policy_version,status,created_at,updated_at,
+ source_key_id,source_lineage_id,source_consumer_id,parent_project_id,subproject_epoch,subproject_access_revision,subproject_prices)
+ VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$4,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'queued',$20,$20,
+ CASE WHEN $25::bigint>0 THEN $21 END,CASE WHEN $25>0 THEN $22 END,NULLIF($23,''),NULLIF($24,''),NULLIF($25,0),NULLIF($26::bigint,0),$27)`,
+		id, p.WorkspaceID, p.ID, a.principalID, key, lineage, a.consumerID, pub.id, pub.Revision, m.ContextID, snapshot.AgentID, raw,
+		snapshot.Capability, pq.Array(snapshot.Tools), model, snapshot.ModelRequests, []byte(m.Input), p.Background, p.PolicyVersion, op.now,
+		a.keyID, a.keyLineageID, a.sourceConsumerID, a.parentProjectID, a.subprojectEpoch, a.subprojectAccessRevision, prices)
 	if err != nil {
 		return "", err
 	}
@@ -222,8 +240,13 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if source == "" {
 		source = "a2a"
 	}
+	authorization := crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}
+	if a.parentProjectID != "" {
+		authorization["inheritedId"], authorization["requirementRevision"] = pub.inheritedID, pub.inheritedRevision
+		authorization["alias"], authorization["accessClient"] = pub.Alias, a.accessClientID
+	}
 	_, err = op.exec(`INSERT INTO gateway_task_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,manifest_hash,authorization_snapshot,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, op.regArgs(a.consumerID, a.principalID, pub.id, pub.Revision, id, pub.pin.ID, pub.pin.Revision, source, m.ManifestHash, reviewJSON(crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}), op.now)...)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, op.invocationArgs(a.consumerID, a.principalID, pub.id, pub.Revision, id, pub.pin.ID, pub.pin.Revision, source, m.ManifestHash, reviewJSON(authorization), op.now)...)
 	if err != nil {
 		return "", err
 	}
@@ -296,7 +319,7 @@ func (op *operation) invocationMember(p Project, pub invocationPublication, sele
 			err = errNotFound
 		} else if pin.RemoteRevision != 0 {
 			selection.Snapshot = CompanyAgentSnapshot{AgentID: id, AssignmentRevision: pin.AssignmentRevision, Capability: pin.Contract.capability(), PolicyVersion: p.PolicyVersion, Tools: []string{}}
-			err = op.applyBindingSnapshot(pub.scope, op.actor.accessClientID, pub.pin, &selection.Snapshot)
+			err = op.applyBindingSnapshot(pub.scope, op.actor.executionClient(), pub.pin, &selection.Snapshot)
 			if err == nil {
 				selection.remote = true
 				return selection, nil
@@ -305,7 +328,7 @@ func (op *operation) invocationMember(p Project, pub invocationPublication, sele
 			candidate := workbenchCandidate{index: i}
 			candidate.WorkbenchAttemptConfiguration, err = op.workbenchConfiguration(p, pub.scope, settings, revision, pub.Target, id, admitted)
 			if err == nil {
-				err = op.applyBindingSnapshot(pub.scope, op.actor.accessClientID, pub.pin, &candidate.Snapshot)
+				err = op.applyBindingSnapshot(pub.scope, op.actor.executionClient(), pub.pin, &candidate.Snapshot)
 			}
 			if err == nil {
 				candidate.Model, err = (workbenchDispatchOwners{}).binding(op, pub.scope, candidate.Snapshot)
@@ -382,7 +405,7 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 		return err
 	}
 	pub.members = []string{t.AgentID}
-	if err := op.admitBinding(p, pub); err != nil {
+	if err := op.admitInvocation(p, pub, member); err != nil {
 		return err
 	}
 	if member.remote != t.remote {

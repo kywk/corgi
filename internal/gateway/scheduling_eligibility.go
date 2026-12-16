@@ -19,8 +19,8 @@ type schedulingKeyLimit struct {
 	limit     int64
 }
 
-const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
-const schedulingKeyLimitJoin = ` LEFT JOIN gateway_key_lineages k ON k.workspace_id=t.workspace_id AND k.lineage_id=t.key_lineage_id AND t.key_id IS NOT NULL`
+const schedulingKeyLimitFields = `COALESCE(t.source_lineage_id,t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
+const schedulingKeyLimitJoin = ` LEFT JOIN gateway_key_lineages k ON k.workspace_id=t.workspace_id AND k.lineage_id=COALESCE(t.source_lineage_id,t.key_lineage_id) AND COALESCE(t.source_key_id,t.key_id) IS NOT NULL`
 
 func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
 	var key schedulingKeyLimit
@@ -42,6 +42,10 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 	if v.project.subproject {
 		return errPolicy.Code, nil
 	}
+	return v.capacityBlocker(op, requests)
+}
+
+func (v *schedulingProject) capacityBlocker(op *operation, requests int64) (string, error) {
 	if v.project.Policy.MaxConcurrency == 0 {
 		return reasonProjectConcurrency, nil
 	}
@@ -71,7 +75,12 @@ func (v *schedulingProject) taskBlocker(op *operation, requests int64, key sched
 			return reasonKeyConcurrency, nil
 		}
 	}
-	return v.projectBlocker(op, requests)
+	// Child tasks carry the accepted source lineage. Internal jobs and
+	// anonymous probes cannot use the execution-only consumer.
+	if v.project.subproject && key.lineageID == "" {
+		return errPolicy.Code, nil
+	}
+	return v.capacityBlocker(op, requests)
 }
 
 func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, error) {
@@ -82,7 +91,7 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	}
 	var count int64
 	err := op.row(`SELECT count(*) FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id
-		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.kind='managed' AND a.reclaimed_at IS NULL`, v.project.WorkspaceID, v.project.ID, id).Scan(&count)
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND COALESCE(t.source_lineage_id,t.key_lineage_id)=$3 AND a.kind='managed' AND a.reclaimed_at IS NULL`, v.project.WorkspaceID, v.project.ID, id).Scan(&count)
 	if err == nil {
 		if v.lineageOccupied == nil {
 			v.lineageOccupied = make(map[string]int64)

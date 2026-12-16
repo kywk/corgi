@@ -20,7 +20,7 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
  LEFT JOIN gateway_consumers c ON (c.workspace_id,c.project_id,c.id)=(w.id,p.id,t.consumer_id)
  LEFT JOIN gateway_publications b ON (b.workspace_id,b.project_id,b.id)=(w.id,p.id,t.publication_id)
  WHERE t.id=$1 AND w.id=$2 AND p.id=$3
- AND ((k.id IS NOT NULL AND (t.consumer_id IS NULL OR c.lineage_id=k.lineage_id))
+ AND ((t.subproject_execution AND c.enabled) OR (k.id IS NOT NULL AND (t.consumer_id IS NULL OR c.lineage_id=k.lineage_id))
  OR (t.key_id IS NULL AND c.lineage_id IS NULL AND c.enabled AND EXISTS (SELECT FROM gateway_oauth_clients o
  WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(c.actions)

@@ -1,0 +1,549 @@
+{
+  "wire": {
+    "directHello": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
+        "projects": [
+          {
+            "ref": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "source": "discover",
+            "manifestVersion": "1.0"
+          }
+        ]
+      },
+      "http": 200,
+      "response": {
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "projects": [
+          {
+            "index": 0,
+            "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "accessClient": "ac_erp",
+            "available": false,
+            "revision": 1,
+            "agents": [
+              {
+                "name": "writer",
+                "enabled": false,
+                "online": "unknown",
+                "available": false,
+                "ready": false,
+                "reason": "agent_not_configured",
+                "error": {
+                  "code": "agent_not_configured",
+                  "message": "Agent not configured",
+                  "retryable": false,
+                  "actionRequired": "admin",
+                  "traceId": "example"
+                },
+                "observedAt": "2026-01-01T00:00:00Z",
+                "onlineValidUntil": "2026-01-01T00:00:10Z",
+                "statusValidUntil": "2026-01-01T00:00:10Z"
+              },
+              {
+                "name": "reviewer",
+                "enabled": false,
+                "online": "unknown",
+                "available": false,
+                "ready": false,
+                "reason": "agent_not_configured",
+                "error": {
+                  "code": "agent_not_configured",
+                  "message": "Agent not configured",
+                  "retryable": false,
+                  "actionRequired": "admin",
+                  "traceId": "example"
+                },
+                "observedAt": "2026-01-01T00:00:00Z",
+                "onlineValidUntil": "2026-01-01T00:00:10Z",
+                "statusValidUntil": "2026-01-01T00:00:10Z"
+              }
+            ],
+            "missing": [],
+            "slug": null,
+            "name": "結帳流程測試",
+            "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+            "permissions": {
+              "access": true,
+              "createSubproject": false,
+              "actions": [
+                "discover",
+                "invoke"
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "workspace": {
+          "id": "demo",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "reports",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        }
+      }
+    },
+    "mixedVisibility": {
+      "method": "POST",
+      "path": "/v1/handshake",
+      "body": {
+        "protocolVersion": "1.0",
+        "capabilities": {
+          "required": [
+            "agent_bindings"
+          ],
+          "optional": [
+            "incremental_sync"
+          ]
+        },
+        "projects": [
+          {
+            "subproject": {
+              "parent": "testing",
+              "externalProjectId": "WS-001"
+            },
+            "source": "discover",
+            "manifestVersion": "1.0"
+          },
+          {
+            "subproject": {
+              "parent": "testing",
+              "externalProjectId": "hidden"
+            },
+            "source": "discover",
+            "manifestVersion": "1.0"
+          }
+        ]
+      },
+      "http": 200,
+      "response": {
+        "protocolVersion": "1.0",
+        "supported": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "negotiated": [
+          "agent_bindings",
+          "incremental_sync"
+        ],
+        "projects": [
+          {
+            "index": 0,
+            "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "accessClient": "ac_erp",
+            "available": false,
+            "revision": 1,
+            "agents": [
+              {
+                "name": "writer",
+                "enabled": false,
+                "online": "unknown",
+                "available": false,
+                "ready": false,
+                "reason": "agent_not_configured",
+                "error": {
+                  "code": "agent_not_configured",
+                  "message": "Agent not configured",
+                  "retryable": false,
+                  "actionRequired": "admin",
+                  "traceId": "example"
+                },
+                "observedAt": "2026-01-01T00:00:00Z",
+                "onlineValidUntil": "2026-01-01T00:00:10Z",
+                "statusValidUntil": "2026-01-01T00:00:10Z"
+              },
+              {
+                "name": "reviewer",
+                "enabled": false,
+                "online": "unknown",
+                "available": false,
+                "ready": false,
+                "reason": "agent_not_configured",
+                "error": {
+                  "code": "agent_not_configured",
+                  "message": "Agent not configured",
+                  "retryable": false,
+                  "actionRequired": "admin",
+                  "traceId": "example"
+                },
+                "observedAt": "2026-01-01T00:00:00Z",
+                "onlineValidUntil": "2026-01-01T00:00:10Z",
+                "statusValidUntil": "2026-01-01T00:00:10Z"
+              }
+            ],
+            "missing": [],
+            "slug": null,
+            "name": "結帳流程測試",
+            "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+            "permissions": {
+              "access": true,
+              "createSubproject": false,
+              "actions": [
+                "discover",
+                "invoke"
+              ]
+            }
+          }
+        ],
+        "errors": [
+          {
+            "index": 1,
+            "code": "project_inaccessible",
+            "message": "project inaccessible",
+            "retryable": false,
+            "actionRequired": "admin",
+            "traceId": "trace_example",
+            "reasons": [
+              "project_inaccessible"
+            ]
+          }
+        ],
+        "workspace": {
+          "id": "demo",
+          "name": "Demo"
+        },
+        "apiKey": {
+          "name": "reports",
+          "expiresAt": "2027-12-31T23:59:59Z"
+        }
+      }
+    },
+    "preview": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/preview",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ]
+      },
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "bindings": [
+          {
+            "name": "reviewer",
+            "requirementId": "req_reviewer",
+            "requirementRevision": 1,
+            "skills": [],
+            "enabled": false,
+            "missing": []
+          },
+          {
+            "name": "writer",
+            "requirementId": "req_writer",
+            "requirementRevision": 1,
+            "skills": [],
+            "enabled": false,
+            "missing": [],
+            "proposed": {
+              "name": "writer",
+              "publicationId": "pub_writer",
+              "publicationRevision": 1,
+              "enabled": true
+            }
+          }
+        ],
+        "publications": [
+          {
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "alias": "compose",
+            "agentId": "agent_writer"
+          }
+        ]
+      }
+    },
+    "apply": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ],
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "http": 200,
+      "response": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 2,
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "bindings": [
+          {
+            "name": "reviewer",
+            "requirementId": "req_reviewer",
+            "requirementRevision": 1,
+            "skills": [],
+            "enabled": false,
+            "missing": []
+          },
+          {
+            "name": "writer",
+            "requirementId": "req_writer",
+            "requirementRevision": 1,
+            "skills": [],
+            "enabled": true,
+            "missing": [],
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "bindingId": "bind_writer",
+            "bindingRevision": 1
+          }
+        ],
+        "auditId": "42",
+        "publications": [
+          {
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "alias": "compose",
+            "agentId": "agent_writer"
+          }
+        ]
+      }
+    },
+    "revision_conflict": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ],
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "revision_conflict",
+          "message": "Review snapshot has changed"
+        }
+      }
+    },
+    "invalid_state": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ],
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "invalid_state",
+          "message": "Resource is in an incompatible state"
+        }
+      }
+    },
+    "project_inaccessible": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ],
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "http": 404,
+      "response": {
+        "error": {
+          "code": "project_inaccessible",
+          "message": "Project inaccessible"
+        }
+      }
+    },
+    "forbidden": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/demo/subproject-bindings/apply",
+      "body": {
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "revision": 1,
+        "bindings": [
+          {
+            "name": "writer",
+            "publicationId": "pub_writer",
+            "publicationRevision": 1,
+            "enabled": true
+          }
+        ],
+        "previewHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "http": 403,
+      "response": {
+        "error": {
+          "code": "forbidden",
+          "message": "Forbidden"
+        }
+      }
+    },
+    "partialAvailability": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/availability",
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "accessClient": "ac_erp",
+        "available": true,
+        "revision": 2,
+        "agents": [
+          {
+            "name": "reviewer",
+            "enabled": false,
+            "online": "unknown",
+            "available": false,
+            "ready": false,
+            "reason": "agent_not_configured",
+            "error": {
+              "code": "agent_not_configured",
+              "message": "Agent not configured",
+              "retryable": false,
+              "actionRequired": "admin",
+              "traceId": "example"
+            },
+            "observedAt": "2026-01-01T00:00:00Z",
+            "onlineValidUntil": "2026-01-01T00:00:10Z",
+            "statusValidUntil": "2026-01-01T00:00:10Z"
+          },
+          {
+            "name": "writer",
+            "enabled": true,
+            "online": "online",
+            "available": true,
+            "ready": true,
+            "observedAt": "2026-01-01T00:00:00Z",
+            "onlineValidUntil": "2026-01-01T00:00:10Z",
+            "statusValidUntil": "2026-01-01T00:00:10Z",
+            "bindingId": "bind_writer",
+            "bindingRevision": 1
+          }
+        ]
+      }
+    },
+    "partialDetail": {
+      "method": "GET",
+      "path": "/v1/projects/testing/subprojects/prj_019b4a2e-7c12-7000-8000-123456789ab1",
+      "http": 200,
+      "response": {
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "parentProjectId": "prj_019b4a2e-7c12-7000-8000-123456789ab0",
+        "externalProjectId": "WS-001",
+        "name": "結帳流程測試",
+        "status": "PARTIALLY_AVAILABLE",
+        "revision": 2,
+        "configured": 1,
+        "available": 1,
+        "total": 2,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "rename": false,
+          "archive": false
+        },
+        "agents": [
+          {
+            "name": "reviewer",
+            "enabled": false,
+            "online": "unknown",
+            "available": false,
+            "ready": false,
+            "reason": "agent_not_configured",
+            "error": {
+              "code": "agent_not_configured",
+              "message": "Agent not configured",
+              "retryable": false,
+              "actionRequired": "admin",
+              "traceId": "example"
+            },
+            "observedAt": "2026-01-01T00:00:00Z",
+            "onlineValidUntil": "2026-01-01T00:00:10Z",
+            "statusValidUntil": "2026-01-01T00:00:10Z"
+          },
+          {
+            "name": "writer",
+            "enabled": true,
+            "online": "online",
+            "available": true,
+            "ready": true,
+            "observedAt": "2026-01-01T00:00:00Z",
+            "onlineValidUntil": "2026-01-01T00:00:10Z",
+            "statusValidUntil": "2026-01-01T00:00:10Z",
+            "bindingId": "bind_writer",
+            "bindingRevision": 1
+          }
+        ]
+      }
+    },
+    "send": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/messages:send",
+      "body": {
+        "name": "writer",
+        "bindingId": "bind_writer",
+        "bindingRevision": 1,
+        "messageId": "sample-1",
+        "input": "測試"
+      },
+      "http": 200,
+      "response": {
+        "taskId": "task_example",
+        "contextId": "ctx_example",
+        "status": "queued"
+      }
+    }
+  }
+}

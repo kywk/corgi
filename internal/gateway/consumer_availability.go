@@ -94,6 +94,17 @@ func consumerProjectSummary(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid query")
 	}
 	var p consumerProject
+	if a := op.actor; a.parentProjectID != "" {
+		if !a.hasConsumerAction("discover") {
+			return reply{}, errRegistrationDenied
+		}
+		p.ID, p.ParentProjectID = a.ProjectID, &a.parentProjectID
+		err := op.row("SELECT name,slug FROM gateway_projects WHERE workspace_id=$1 AND id=$2 AND is_subproject", a.WorkspaceID, a.ProjectID).Scan(&p.Name, &p.Slug)
+		if err != nil {
+			return reply{}, missing(err)
+		}
+		return respond(200, p), nil
+	}
 	err := op.row("SELECT p.id,p.slug,p.name"+grantedProjects+" AND p.id=$3", op.actor.WorkspaceID, op.actor.keyLineageID, op.actor.ProjectID).Scan(&p.ID, &p.Slug, &p.Name)
 	if err != nil {
 		return reply{}, missing(err)

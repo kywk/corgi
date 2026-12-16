@@ -18,6 +18,19 @@ func consumerAvailability(op *operation) (reply, error) {
 	if r.PathValue("project") != a.ProjectID || !consumerProjectID.MatchString(a.ProjectID) {
 		return reply{}, errProjectInaccessible
 	}
+	if a.parentProjectID != "" {
+		if r.Method == http.MethodPost || r.URL.RawQuery != "" {
+			return reply{}, invalid("Subprojects require discovery")
+		}
+		if !a.hasConsumerAction("discover") {
+			return reply{}, errRegistrationDenied
+		}
+		s, err := op.subprojectAvailability(a.WorkspaceID, a.ProjectID, a.accessClientID, a.consumerTargets)
+		if err != nil {
+			return reply{}, err
+		}
+		return op.consumerHeartbeatReply(s.Available > 0, s.revision, s.Agents, s.validator)
+	}
 	m, err := op.heartbeatInput()
 	if err != nil {
 		return reply{}, err
@@ -43,18 +56,25 @@ func consumerAvailability(op *operation) (reply, error) {
 			}
 		}
 	}
+	return op.consumerHeartbeatReply(active, revision, agents, regString(m, "manifestHash"))
+}
+
+func (op *operation) consumerHeartbeatReply(active bool, revision int64, agents []crObject, validator string) (reply, error) {
+	a, r := op.actor, op.request
 	snapshot := crObject{"id": a.ProjectID, "accessClient": a.accessClientID, "available": active, "revision": max(revision, 1), "agents": agents}
 	out := respond(http.StatusOK, snapshot)
 	out.headers = map[string]string{"Date": op.now.UTC().Format(http.TimeFormat), "Cache-Control": "private, no-cache"}
 	if r.Method != http.MethodPost {
-		tag, match := op.heartbeatETag(snapshot, regString(m, "manifestHash"))
+		tag, match := op.heartbeatETag(snapshot, validator)
 		out.headers["ETag"] = tag
 		if match {
 			out.status = http.StatusNotModified
 			out.body = nil
 		}
 	}
-	if err := op.observeHeartbeat(); err != nil {
+	local := *op
+	local.actor.accessClientID = a.executionClient()
+	if err := local.observeHeartbeat(); err != nil {
 		return reply{}, err
 	}
 	return out, nil

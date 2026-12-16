@@ -24,6 +24,9 @@ var errRegistrationSuspended = &apiError{403, "project_suspended", "Project susp
 
 func (op *operation) registrationScope(m crObject) error {
 	a := op.actor
+	if a.parentProjectID != "" {
+		return errProjectInaccessible
+	}
 	if a.keyID == "" {
 		return errUnauthenticated
 	}
@@ -132,11 +135,17 @@ func (op *operation) handshakeProject(m crObject) (crObject, error) {
 	a := &op.actor
 	a.consumerActions = nil
 	a.consumerTargets = nil
+	if selector, ok := m["subproject"].(crObject); ok {
+		return op.handshakeSubproject(m, selector)
+	}
 	id, slug := projectRef(m["ref"])
 	var p consumerProject
 	var active, create bool
 	err := op.row("SELECT p.id,p.slug,p.name,p.status='active',cp.create_subproject AND NOT ac.subproject_local,c.id,"+effectiveActions+","+effectiveTargets+grantedProjects+
 		" AND ($3='' OR p.id=$3) AND ($4='' OR p.slug=$4) FOR SHARE", a.WorkspaceID, a.keyLineageID, id, slug).Scan(&p.ID, &p.Slug, &p.Name, &active, &create, &a.consumerID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
+	if err == sql.ErrNoRows && id != "" && slug == "" {
+		return op.handshakeSubproject(m, nil)
+	}
 	if err == sql.ErrNoRows {
 		return nil, errProjectInaccessible
 	}

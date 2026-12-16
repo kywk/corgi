@@ -394,3 +394,85 @@ END;
 $$;
 CREATE CONSTRAINT TRIGGER gateway_local_consumer_mapping AFTER INSERT ON gateway_consumers
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gateway_require_subproject_mapping();
+
+-- Initial suspension is different from an administrator pausing an active child.
+ALTER TABLE gateway_subprojects ADD COLUMN activated boolean NOT NULL DEFAULT false;
+
+-- One high-water mark per source requirement. A pending revision cannot hide
+-- an approved one, and retirement must never fall back to an older approval.
+CREATE TABLE gateway_inherited_requirements (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    requirement_id text NOT NULL,
+    revision bigint NOT NULL,
+    inherited_id text NOT NULL DEFAULT ('req_' || gen_random_uuid()::text),
+    removed boolean NOT NULL,
+    PRIMARY KEY (workspace_id, project_id, access_client_id, requirement_id),
+    FOREIGN KEY (workspace_id, project_id, access_client_id, requirement_id, revision)
+        REFERENCES gateway_requirement_revisions
+);
+
+CREATE FUNCTION gateway_track_requirement() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    candidate text;
+BEGIN
+    IF TG_TABLE_NAME='gateway_requirement_revisions' THEN
+        candidate := NEW.candidate_id;
+    ELSE
+        candidate := NEW.id;
+    END IF;
+    INSERT INTO gateway_inherited_requirements AS h
+        (workspace_id,project_id,access_client_id,requirement_id,revision,removed)
+    SELECT v.workspace_id,v.project_id,v.access_client_id,v.requirement_id,v.revision,
+           c.status IN ('retired','revoked')
+    FROM gateway_requirement_revisions v
+    JOIN gateway_registration_candidates c ON (c.workspace_id,c.project_id,c.access_client_id,c.id)=
+        (v.workspace_id,v.project_id,v.access_client_id,v.candidate_id)
+    JOIN gateway_projects p ON (p.workspace_id,p.id)=(v.workspace_id,v.project_id)
+    WHERE (v.workspace_id,v.project_id,v.access_client_id,v.candidate_id)=
+        (NEW.workspace_id,NEW.project_id,NEW.access_client_id,candidate)
+        AND NOT p.is_subproject AND c.kind='agent'
+        AND c.status IN ('approved','enabled','disabled','retired','revoked')
+    ON CONFLICT (workspace_id,project_id,access_client_id,requirement_id) DO UPDATE
+        SET revision=excluded.revision, removed=excluded.removed,
+            inherited_id=CASE WHEN h.removed THEN excluded.inherited_id ELSE h.inherited_id END
+        WHERE excluded.revision>h.revision OR (excluded.revision=h.revision AND excluded.removed);
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_inherit_revision AFTER INSERT ON gateway_requirement_revisions
+    FOR EACH ROW EXECUTE FUNCTION gateway_track_requirement();
+CREATE TRIGGER gateway_inherit_decision AFTER UPDATE OF status ON gateway_registration_candidates
+    FOR EACH ROW WHEN (NEW.kind='agent') EXECUTE FUNCTION gateway_track_requirement();
+
+-- The existing execution chain owns immutable local revisions and resource
+-- pins. This lineage records which parent approval the administrator saw.
+ALTER TABLE gateway_subproject_mappings ADD UNIQUE
+    (source_workspace_id,access_client_id,project_id,epoch,workspace_id,local_access_client_id);
+CREATE TABLE gateway_subproject_bindings (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    epoch bigint NOT NULL,
+    local_access_client_id text NOT NULL,
+    parent_workspace_id text NOT NULL,
+    parent_project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    requirement_id text NOT NULL,
+    requirement_revision bigint NOT NULL,
+    inherited_id text NOT NULL,
+    binding_id text NOT NULL,
+    binding_revision bigint NOT NULL,
+    child_revision bigint NOT NULL CHECK (child_revision>1),
+    PRIMARY KEY (project_id,epoch,access_client_id,inherited_id,child_revision),
+    FOREIGN KEY (parent_workspace_id,parent_project_id,project_id)
+        REFERENCES gateway_subprojects(parent_workspace_id,parent_project_id,project_id),
+    FOREIGN KEY (parent_workspace_id,access_client_id,project_id,epoch,workspace_id,local_access_client_id)
+        REFERENCES gateway_subproject_mappings(source_workspace_id,access_client_id,project_id,epoch,workspace_id,local_access_client_id),
+    FOREIGN KEY (parent_workspace_id,parent_project_id,access_client_id,requirement_id,requirement_revision)
+        REFERENCES gateway_requirement_revisions,
+    FOREIGN KEY (workspace_id,project_id,local_access_client_id,binding_id,binding_revision)
+        REFERENCES gateway_binding_revisions
+);
+CREATE TRIGGER gateway_freeze_subproject_binding BEFORE UPDATE OR DELETE ON gateway_subproject_bindings
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();

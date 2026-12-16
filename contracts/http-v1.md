@@ -76,7 +76,7 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 - `GET /v1/projects/{project}/registrations/{registrationId}` 由同一 Access Client 按申請動作讀取。不可見與不存在均回 404。
 - `GET /v1/projects/{project}/bindings` 需 discover，只列授權範圍內的配給。
 - `POST /v1/projects/{project}/retirements` 只提交退役申請，需 requestAgent，按 operationId 去重。
-- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。一般專案摘要與母案握手的 `parentProjectId` 仍為 null。握手只接受 `ref` 選案。母案 Key 有 `discover` 且來源 Access Client 在該母案獲准建立時，`permissions.createSubproject` 才可為 true。
+- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。一般專案摘要與母案握手的 `parentProjectId` 仍為 null。子案摘要的 `parentProjectId` 是母案正式 ID，`slug` 為 null。母案 Key 有 `discover` 且來源 Access Client 在該母案獲准建立時，`permissions.createSubproject` 才可為 true。
 - `GET /v1/projects/{project}/availability` 須有 discover，一次讀取該 Project 的可見需求。可傳 manifestHash，若有未過期的同範圍快照，可用 If-None-Match 驗證。304 無正文，只更新連線時間，不延長原先的健康證據。
 - `POST /v1/projects/{project}/availability/query` 指定已知需求及其摘要或固定配給，依輸入順序回應。無探索權時不可要求 includeDiscovered。每次回完整快照，未知與不可見配給同形。
 
@@ -90,7 +90,7 @@ enabled 表示配給啟用，online 區分 online、offline、unknown。availabl
 
 ### 子專案建立與查詢（SP1）
 
-沿用母案 Workspace API Key，三個操作都須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP1 不開放子案握手、送件、批查、更名或封存。
+沿用母案 Workspace API Key，三個操作都須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP2 僅支援同一工作區的衍生存取，尚未開放獨立授權、批查、更名、封存與移轉。
 
 | 操作 | 請求與回應 |
 | --- | --- |
@@ -113,6 +113,31 @@ enabled 表示配給啟用，online 區分 online、offline、unknown。availabl
 先驗權，再依來源 Access Client、母案及冪等鍵查重。同鍵異內容回 409 `idempotency_conflict`。新鍵同外部 ID 比對現名，異名回 409 `external_project_id_conflict`。重播回現況，不重設配置、不重扣額度。封存後重建或建立孫案回 409 `invalid_state`。查重後才計額，達母案上限回 409 `subproject_limit_exceeded`，超過新增速率回 429 `rate_limited`。依 `Retry-After` 整數秒等待，逾時結果未知或限流後均沿用原鍵重試。
 
 漏填、未知欄位、無效名稱、外部 ID 或游標回 400 `invalid_request`。無效或暫停憑證回 401 `unauthenticated` 或 `credential_suspended`。可見但缺操作權回 403 `forbidden`。錯母案、查無、其他未授權身分與單案明拒一律回 404 `{"error":{"code":"project_inaccessible","message":"Project inaccessible"}}`，清單直接排除。
+
+### 子專案握手、心跳與執行（SP2）
+
+`POST /v1/handshake` 每項必須擇一提供 `ref` 或 `subproject`。後者的 `parent` 為母案正式 ID 或 Slug 字串，`externalProjectId` 沿用建立規則。已知正式子案 ID 也可直接填入 `ref`。子案只接受 `discover`，不得帶 manifestHash、agents、resources 或另行註冊、退役需求。格式錯誤回 400 `invalid_request`。
+
+```json
+{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[{"subproject":{"parent":"testing","externalProjectId":"WS-001"},"source":"discover","manifestVersion":"1.0"}]}
+```
+
+依零起算的 `index` 對應各列。無權、錯母案與不存在同樣在 200 的 `errors` 回 `project_inaccessible`。成功列包含正式子案 ID、正式 `parentProjectId`、來源 `accessClient`、空的 `missing`，且 `permissions.createSubproject=false`。至少一個可見需求可接新件時，子案握手與心跳的 `available` 才為 true。
+
+首次使用或主動開啟才握手。使用正式子案 ID 呼叫 `GET /v1/projects/{project}/availability`。傳入 manifestHash 或改用 POST availability/query 回 400 `invalid_request`。預設每 10 秒更新，同身分、Key 範圍及正式 ID 共用追蹤，最後一個使用者釋放後停止。304 不延長證據，失權時丟棄舊快照。
+
+子案持續繼承建立者在母案已核准的需求與必要 Skill。新增需求待配置，移除或不相容的版本立即阻擋該項新件。摘要的 `configured`、`available`、`total` 分別計算可見的已配置、可接新件與全部需求。狀態依序判定如下。
+
+| 狀態 | 條件 |
+| --- | --- |
+| ARCHIVED | 子案已封存 |
+| SUSPENDED | 母案或已啟用過的子案暫停 |
+| AVAILABLE | 至少一項需求且全部可接新件 |
+| PARTIALLY_AVAILABLE | 僅部分可接新件 |
+| PENDING_CONFIGURATION | 無需求或全部待配置、核准、啟用或補件，含初建停用 |
+| UNAVAILABLE | 其餘零可用情況，例如離線且不可排隊 |
+
+以正式子案 ID 及當地 `bindingId`、`bindingRevision` 呼叫 messages:send 或 messages:stream。每次重驗授權、母子狀態、目標、需求、配給、資源與預算。接受時固定歸屬與費率，既有任務按快照完成，讀取結果仍驗原主體與現權。失權回 404 `project_inaccessible`，暫停或停用回 403 `project_suspended` 或 `target_disabled`。未配給或送件配給版本已失效回 409 `agent_not_configured`，不建立任務、不預留、不派工、不排隊、不改走母案。握手、心跳與送件的 HTTP 錯誤沿用註冊 `error` 物件，含 code、message、retryable、actionRequired、traceId。SDK 保留外部 ID、需求名與 retryable=false，不自動重送。
 
 ### 配給、試跑與啟用
 
@@ -319,6 +344,19 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 | `PATCH W/access-clients/{id}/subproject-policy` | `id` 為來源 Access Client。必填該 Client 的 `revision` 與 `rateLimit`。最近 60 秒成功新增筆數跨 Key、跨母案合計，預設 10 筆 |
 
 `limit`、`rateLimit` 為正整數。母案及各 Client 修訂從 1 起算。兩個 PATCH 成功均回 200，包含新 `revision` 與字串 `auditId`。修訂過期回 409 `revision_conflict`，先重讀清單再確認變更。
+
+### 單一子案配給（SP2）
+
+以下兩個 POST 都限具 `binding.manage` 的現屬工作區具名管理員。一次處理一個子案。
+
+| 操作 | 契約 |
+| --- | --- |
+| `W/subproject-bindings/preview` | 傳正式子案 `projectId`、子案 `revision`、`bindings` 陣列。空陣列只查詢，最多 100 項。需求名不得重複。每項必填需求 `name`、當地 `publicationId`、`publicationRevision` 與布林 `enabled`。預覽不寫入 |
+| `W/subproject-bindings/apply` | 原樣送回非空預覽請求並附 `previewHash`。重新驗權、版本與資源，成功回新修訂與 `auditId`。僅明確傳 true 才啟用，首次啟用使初建子案生效，之後不自動解除手動暫停 |
+
+兩者成功均回 200，含 projectId、revision、previewHash、publications 與 bindings。publications 只列當地已啟用發布的 publicationId、publicationRevision、alias、agentId（群組填群組 ID）。bindings 列出全部需求的 name、requirementId、requirementRevision、skills、enabled、missing。已配置項另含 bindingId、bindingRevision、publicationId、publicationRevision。預覽指定列另含 proposed。詳見[單案預覽、確認與送件範例](../integration/testdata/subproject/sp2.json)。
+
+格式錯誤回 400 `invalid_request`，未登入回 401 `unauthenticated`，缺權回 403 `forbidden`，不可見回 404 `project_inaccessible`。未知需求、同一發布同時啟用於多項需求或套用時資源不符回 409 `invalid_state`。修訂或預覽雜湊過期回 409 `revision_conflict`，重新預覽後再確認。錯誤物件只含 code、message。
 
 ### 範圍資源
 

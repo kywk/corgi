@@ -103,6 +103,9 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "subproject": {
+        "$ref": "#/$defs/SubprojectSelector"
+      },
       "ref": {
         "$ref": "#/$defs/Project"
       },
@@ -163,7 +166,6 @@
       }
     },
     "required": [
-      "ref",
       "source",
       "manifestVersion"
     ],
@@ -201,7 +203,34 @@
         "agents",
         "resources"
       ]
-    }
+    },
+    "oneOf": [
+      {
+        "required": [
+          "ref"
+        ],
+        "not": {
+          "required": [
+            "subproject"
+          ]
+        }
+      },
+      {
+        "required": [
+          "subproject"
+        ],
+        "not": {
+          "required": [
+            "ref"
+          ]
+        },
+        "properties": {
+          "source": {
+            "const": "discover"
+          }
+        }
+      }
+    ]
   },
   "Project": {
     "oneOf": [
@@ -2045,6 +2074,39 @@
       "bindingRevision": [
         "bindingId"
       ]
+    }
+  },
+  "SubprojectSelector": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "parent",
+      "externalProjectId"
+    ],
+    "properties": {
+      "parent": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/ProjectId"
+          },
+          {
+            "$ref": "#/$defs/Slug"
+          }
+        ]
+      },
+      "externalProjectId": {
+        "$ref": "#/$defs/ExternalProjectId"
+      }
+    }
+  },
+  "ExternalProjectId": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 128,
+    "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+    "description": "母案內永久唯一，區分大小寫，允許純點號。",
+    "not": {
+      "pattern": "[^A-Za-z0-9_.-]"
     }
   }
 }

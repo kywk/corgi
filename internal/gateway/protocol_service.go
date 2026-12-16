@@ -68,7 +68,26 @@ func (s *protocolService) Discover(ctx context.Context, alias string) (pubs []pr
 		if e != nil {
 			return e
 		}
+		var visible map[string]int64
+		if p.parentProjectID != "" {
+			if p.parentSuspended {
+				return errRegistrationSuspended
+			}
+			bindings, err := op.subprojectBindings(p.WorkspaceID, p.ProjectID, p.accessClientID, p.consumerTargets)
+			if err != nil {
+				return err
+			}
+			visible = make(map[string]int64)
+			for _, b := range bindings {
+				if p.childActivated && b.Enabled && b.LocalClient == p.localAccessClientID && b.Pin.ID != "" {
+					visible[b.Alias] = b.PublicationRevision
+				}
+			}
+		}
 		for _, entry := range entries {
+			if visible != nil && (entry.Target.Type != "agent" || visible[entry.Alias] != entry.Revision) {
+				continue
+			}
 			if !p.allows("discover", entry.Alias) {
 				continue
 			}

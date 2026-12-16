@@ -127,7 +127,10 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
  WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND (p.id=$3 OR p.slug=$3)
  AND c.enabled AND NOT p.is_subproject AND p.status<>'archived' FOR SHARE`, p.WorkspaceID, p.keyLineageID, project).Scan(&p.consumerID, &p.ProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err == sql.ErrNoRows {
-			return principal{}, errProjectInaccessible
+			if !op.childRuntimeRoute(project) {
+				return principal{}, errProjectInaccessible
+			}
+			p, err = op.resolveSubprojectConsumer(p, project)
 		}
 		if err != nil {
 			return principal{}, err
@@ -168,7 +171,9 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 	}
 	p.principalKind = "service"
 	issuer, subject := "service", p.consumerID
-	if claims.UserSubject != "" {
+	if p.parentProjectID != "" {
+		issuer, subject = "subproject", p.sourceConsumerID
+	} else if claims.UserSubject != "" {
 		p.principalKind, issuer, subject = "delegated", claims.Issuer, claims.UserSubject
 	}
 	id, err := randomID("principal-")
