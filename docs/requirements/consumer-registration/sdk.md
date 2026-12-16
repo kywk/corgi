@@ -13,7 +13,7 @@
 | 事件 | 訂閱與取消函式 | 可關閉的訂閱 | on 與解除訂閱 |
 | 釋放 | Close() | try-with-resources | close() |
 
-以下為 CR00 凍結的目標契約，尚未上線。現行用法請查 [Go](../../../sdks/go/README.md)、[Java](../../../sdks/java/README.md)、[Node](../../../sdks/node/README.md)。消費端及 admin 分開打包。
+以下為共用功能契約。現行用法請查 [Go](../../../sdks/go/README.md)、[Java](../../../sdks/java/README.md)、[Node](../../../sdks/node/README.md)。消費端及 admin 分開打包。
 
 1. 本地驗證先於網路請求。專案數、路徑、名稱、檔案、Manifest 結構不合法立即回報。端點與 Key 外部注入。單 Project 可省略選取，多 Project 一律指定，不依可用數量改路由。
 2. 按 Project 啟動握手，ID 與 Slug 合併為正式 ID。不同 Client 不共用可見狀態。來源 discover、manifest、hybrid 與策略 auto、verify-only 正交。沒有 discover 權限時只能確認自己的已知需求。未配給需求保留位置與原因。

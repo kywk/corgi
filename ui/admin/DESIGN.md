@@ -2,6 +2,10 @@
 
 2026-12-03 選定 A「專案工作台」。B 的調度拓樸與故障演練納入 Project 內。管理台依本文件將已核定的原型落實到 React 共用外框與元件。[可操作原型](../../docs/design/agent-platform/index.html) · [外框樣式](../../docs/design/agent-platform/project-shell.css) · [現行管理台](src/main.tsx)
 
+## 專案註冊審核
+
+沿用 A 工作台的專案範圍。在[審核中心](src/registrations/center.tsx)保留清單篩選與目前選取，詳情先辨識 Client 和版本，再比對差異、相依及 Mapping 建議。批次操作逐項顯示結果，版本衝突時重新載入。高風險撤銷先呈現影響範圍，結束後恢復鍵盤焦點。只讀角色不可取得被遮蔽的正文。四態各自標示，未知或無權觀測時保留文字說明。
+
 ## 登入與品牌
 
 登入頁使用指定的 [splash 原圖](../../docs/design/agent-platform/login-splash.png)，圖上數字屬插畫內容。以獨立表單呈現可用的企業登入方式；登入失敗在欄位附近提供可讀的回饋，成功後恢復授權範圍與可存取的來源頁。帳戶選單可登出。示範登入與模擬角色限原型／隔離測試。正式登入表單接受 LDAP 帳號與密碼，驗證成功後在原頁恢復可存取的深連結。[登入設計](../../docs/design/agent-platform/login.html)

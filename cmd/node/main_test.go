@@ -95,7 +95,7 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 		switch path {
 		case "register":
 			if !strings.Contains(string(body), `"kind":"`+role.kind+`"`) || !strings.Contains(string(body), `"model_route":"`+role.route+`"`) ||
-				role == worker && !strings.Contains(string(body), `"ready_models":[{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}]`) ||
+				role == worker && !strings.Contains(string(body), `"ready_models":[{"workspace_id":"notes","project_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","model_ids":["assistant"]}]`) ||
 				role == manager && !strings.Contains(string(body), `"ready_model_ids":["assistant-gateway"]`) {
 				t.Error("role config did not report its assigned identity and model readiness")
 			}
@@ -127,7 +127,7 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 			}
 			role.claimed, role.active = true, true
 			assignment := runtime.Assignment{Lease: runtime.Lease{AttemptID: "attempt-" + role.id, LeaseVersion: 1},
-				ExpiresAt: time.Now().Add(time.Minute), ProjectID: "notes-project", WorkspaceID: "notes", UserID: "owner",
+				ExpiresAt: time.Now().Add(time.Minute), ProjectID: "prj_019b4a2e-7c12-7000-8000-123456789abc", WorkspaceID: "notes", UserID: "owner",
 				ModelID: role.model, ModelRequests: 1, Input: json.RawMessage(`{}`)}
 			if role == worker {
 				assignment.ModelRoute = runtime.ModelRouteNodeDirect

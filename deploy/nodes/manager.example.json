@@ -13,7 +13,7 @@
   "projects": [
     {
       "workspace_id": "notes",
-      "project_id": "notes-project",
+      "project_id": "prj_019b4a2e-7c12-7000-8000-123456789abc",
       "result_url": "https://notes.example.internal/results",
       "token_env": "NOTES_RESULT_TOKEN"
     }

@@ -7,7 +7,9 @@
 在空白測試資料庫設定 GATEWAY_TEST_DATABASE_URL 後使用下列入口。測試會從 Flyway 範本複製隔離資料庫，使用具名管理工作階段完成審核。
 
 - `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistration'` 驗證增量握手、重送、部分核准與三語載入匯出檔。
-- `bash integration/sdk_availability/run.sh` 以 Go、Java、Node.js 三套 SDK 驗真實 Gateway。涵蓋不重啟啟用第四項、兩版同時執行、等待容量、網路中斷與恢復。需要三語建置工具和 keytool。
+- `bash integration/sdk_availability/run.sh` 以 Go、Java、Node.js 三套 SDK 驗真實 Gateway。涵蓋不重啟啟用第四項、兩版同時執行、等待容量、網路中斷與恢復。需要三語建置工具和 keytool。只驗匯出檔送件、跨 Client 拒絕和 Context 隔離時可用 `bash integration/sdk_availability/run.sh export`。
+- `go test -count=1 ./integration -run ^TestRegistrationCLI$` 以 CI Key 與正式 Key 驗證權限、冪等、結束碼和遮蔽。
+- 建置 ui/admin 後，設定 GATEWAY_TEST_BROWSER_PYTHON 為已安裝 Playwright 與 Chromium 的 Python，執行 `go test -count=1 ./integration -run ^TestRegistrationBrowser$`。涵蓋桌面、窄螢幕、鍵盤、審核、匯出與撤銷。
 - `CORGI_PA41=1 go test -count=1 ./integration/agent-gateway/interop -run '^TestPA41$'` 用可控制的 HTTP 回應驗證三語條件式查詢和授權失效。
 
 ## 多專案驗收

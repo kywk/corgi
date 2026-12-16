@@ -29,7 +29,7 @@
   "projects": [
     {
       "workspace_id": "example-workspace",
-      "project_id": "example-notes",
+      "project_id": "prj_019b4a2e-7c12-7000-8000-123456789abc",
       "result_url": "https://notes.example.invalid/results",
       "token_env": "NOTES_CALLBACK_TOKEN"
     }

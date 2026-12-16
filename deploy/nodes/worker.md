@@ -4,12 +4,12 @@
 
 ## 核發身分與設定模型
 
-1. 由平台管理者透過 `POST /v1/admin/workspaces` 建立 Workspace `notes`，再用 `POST /v1/admin/workspaces/notes/projects` 建立 Project `notes-project`。在 Project 的 `limits` 與 `policy` 開放 `notes.summarize` 能力、`assistant` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/workspaces/notes/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
+1. 由平台管理者透過 `POST /v1/admin/workspaces` 建立 Workspace `notes`，再用 `POST /v1/admin/workspaces/notes/projects` 建立 slug 為 `notes-project` 的 Project。以下 Project ID 請替換成建立時回傳的正式 ID。在 Project 的 `limits` 與 `policy` 開放 `notes.summarize` 能力、`assistant` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/workspaces/notes/projects/prj_019b4a2e-7c12-7000-8000-123456789abc/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
 2. 建立 Provider `notes-provider` 並授權給 Workspace `notes`（`PUT /v1/admin/workspaces/notes/provider-grants/notes-provider`），再呼叫 `PUT /v1/admin/providers/notes-provider/models/assistant`，送 `{"enabled":true,"routes":["node_direct"]}`。這個模型的端點、名稱與憑證配置在節點。[Provider 契約](../../contracts/workbench-providers-v1.md)
 3. 呼叫 `POST /v1/admin/nodes` 建立新的直連身分，安全保存回傳的 `token`。若同時部署 Manager，使用另一組 node ID 與 token。[節點管理契約](../../contracts/agent-nodes-v1.md#gateway-配置與報到)
 
 ```json
-{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"projects":[{"workspace_id":"notes","project_id":"notes-project"}]}
+{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"projects":[{"workspace_id":"notes","project_id":"prj_019b4a2e-7c12-7000-8000-123456789abc"}]}
 ```
 
 ## 啟動與確認報到
@@ -40,7 +40,7 @@ CORGI_NODE_BIN="$HOME/.local/bin/corgi-node" \
   ./deploy/nodes/start-worker.sh "$HOME/.config/corgi/worker.json"
 ```
 
-日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-local-worker` 的 `kind` 是 `worker`、`model_route` 是 `node_direct`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。`ready_models` 需含 `{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}`。依[上游發布指南](../../docs/guides/agent-publication.md)設定相同能力、路由與模型，確認 Workspace 的 Provider 授權、Project 分配及雙人覆核發布。由[消費端](../../docs/guides/consumer-integration.md)使用發布名片與 Bearer 送出合成任務，核對 A2A 終態與契約要求的 Artifact。管理端用 `attempt_id` 和 `request_id` 對照模型呼叫及稽核。
+日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-local-worker` 的 `kind` 是 `worker`、`model_route` 是 `node_direct`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。`ready_models` 需含 `{"workspace_id":"notes","project_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","model_ids":["assistant"]}`。依[上游發布指南](../../docs/guides/agent-publication.md)設定相同能力、路由與模型，確認 Workspace 的 Provider 授權、Project 分配及雙人覆核發布。先[核准並啟用配給](../../docs/guides/consumer-registration.md)，再由[消費端](../../docs/guides/consumer-integration.md)使用發布名片與 Bearer 送出合成任務，核對 A2A 終態與契約要求的 Artifact。管理端用 `attempt_id` 和 `request_id` 對照模型呼叫及稽核。
 
 ## 停止與重啟
 

@@ -1,6 +1,6 @@
 # Project Manifest 1.0
 
-CR00 目標契約，尚未上線。[正式 JSON Schema](../../../contracts/consumer-manifest.schema.json) · [首次宣告](fixtures/first.yaml) · [正式匯出](fixtures/export.json) · [正文向量](fixtures/hash.json) · [HTTP](interfaces.md)
+Manifest 1.0。[正式 JSON Schema](../../../contracts/consumer-manifest.schema.json) · [首次宣告](fixtures/first.yaml) · [正式匯出](fixtures/export.json) · [正文向量](fixtures/hash.json) · [HTTP](interfaces.md)
 
 ## 驗證順序
 
