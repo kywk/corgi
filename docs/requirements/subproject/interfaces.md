@@ -1,6 +1,6 @@
 # HTTP 與 SDK 目標契約
 
-**SP2 已開放同工作區單案預覽、核准、握手、心跳與送件。批次與移轉待後續放行。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
+**SP3 已開放同工作區治理與批次配置。移轉路由為 SP4 設計。** SP0 已定稿[操作、作用域與錯誤矩陣](../../../contracts/subproject-sp0.md)及[共用向量](../../../integration/testdata/subproject/cases.json)。各批同步更新 [HTTP v1](../../../contracts/http-v1.md)、[OpenAPI](../../../contracts/openapi-v1.json)、註冊契約、錯誤映射與三語 SDK。沿用既有認證、JSON、UTC、大小限制與錯誤外框。
 
 ## 消費端
 
@@ -42,9 +42,12 @@ W = `/v1/admin/workspaces/{workspace_id}`，A = `W/projects/{project_id}`。依�
 | --- | --- |
 | GET A/subprojects | 母案管理清單，含可見範圍、進度、最近使用與移轉狀態 |
 | PATCH A/subproject-policy | 母案未封存上限、Access Client 建立權。速率另由 PATCH W/access-clients/{id}/subproject-policy 設定 |
+| GET A/subproject-access | 查詢可見授權與修訂 |
+| GET A/subproject-access/impact | 母案依 accessClient 預覽撤權影響 |
+| PATCH A/subproject、POST A/subproject/archive | 具名管理更名或不可逆封存，核對子案修訂 |
 | POST A/subproject-access | 以可管理的來源身分參照另授單案存取，回傳 grantId。不得以其他 Workspace 的身分名稱直接綁定 |
 | PATCH A/subproject-access/{grantId} | 子案獨立授權、單案拒絕、更名及封存權。grantId 對應完整來源身分 |
-| POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 同一所屬工作區內逐案預覽、確認、提交，支援單案與批次 |
+| POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 同一所屬工作區內逐案預覽、確認、提交，單案或批次 items 可指定 accessClient，省略採建立者。批次需明示 activate，依 batchId 與各列 previewHash 確認 |
 | POST A/transfers | 來源提交 targetWorkspaceId、reason。雙方兼任可指定立即接受，仍驗兩端 |
 | POST W/transfers/{id}/accept、reject、cancel | 目標接受或拒絕、來源取消，決定需理由。衝突重新載入 |
 

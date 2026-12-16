@@ -57,3 +57,7 @@ scripts/flyway.sh validate
 - `gateway_subprojects` 前兩欄定位目前投影。歷程測試在同一交易切換目前投影、遞增 epoch、關閉前段並以相同時間開新段。移回沿用投影，保留先前歷程。當地專用 Client 禁用 Key 與 OAuth，consumer 和當期映射須同交易建立。歷史映射不可直接作為現權。
 - SP21 在 V18 追蹤母案已核准的需求版本，以建立者 Access Client 隔離來源。單案核准建立不可改寫的當地配給版本。工作流、線性流程及跨工作區移轉仍未開放給子案。
 - 子案任務接受時以當期映射核對來源 Key、lineage、consumer、母案、epoch、授權與配給版本，固定各路由費率。入列時計入待領件的模型請求量，領件後由既有預留計數接手，完成後釋放與結算。驗證入口為 `go test -count=1 -v ./integration -run '^TestSubprojectAC0[678]'`。
+
+## SP3 授權與封存
+
+空庫重建至 V18。V12 提前建立 is_subproject，讓封存前已接受的子案任務仍能完成。V18 固定 grant_id 及來源身分，任務來源約束接受合法衍生或獨立存取，保留明拒、映射與版本檢查。以 [AC10–13](../docs/requirements/subproject/verification.md) 核對逐案交易、歷史結算及重送。

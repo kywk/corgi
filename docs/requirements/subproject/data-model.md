@@ -2,6 +2,8 @@
 
 SP21 的[實際結構](../../../db/README.md)沿用 V18。以 `gateway_inherited_requirements` 追蹤需求，以 `gateway_subproject_bindings` 固定當地核准版本。接受任務後不可更新來源及費率快照。以下跨工作區交易屬 SP4。
 
+SP31 在 V12 建立子案標記供既有任務派工判斷，V18 以唯一 grant_id 與不可變來源識別授權。新增授權比對並增加子案修訂，變更比對並增加授權修訂。批次依來源、母案、子案、授權與資源順序鎖定。每案在獨立交易核對預覽、權限、需求與配給，成功才一次提交該案全部配置及修訂，以 batchId 關聯稽核。
+
 [架構](architecture.md) · [既有 schema](../../../db/migrations/V1__baseline.sql) · [驗收](acceptance.md)
 
 ## 穩定身分與歷史歸屬

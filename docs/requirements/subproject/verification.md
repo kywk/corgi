@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-SP0–SP2 已通過 [AC01–09](acceptance.md)。已開放同工作區單案配置、啟用、握手與執行。SP3–SP6 及 AC10–18 待驗。
+SP0–SP3 已通過 [AC01–13](acceptance.md)。已開放同工作區授權治理、生命週期與批次配置。SP4–SP6 及 AC14–18 待驗。
 
 ## 環境
 
@@ -29,7 +29,8 @@ npm run build --prefix ui
 | SP0 | 契約差異、資料關聯試驗、共用向量 | 2026-12-16 通過 AC01 |
 | SP1 | 空庫、拒絕、三語接真實 Gateway、零派工 | 2026-12-16 通過 AC02–05 |
 | SP2 | 同工作區執行、心跳、派工與預留 | 可由 SP21 開始 |
-| SP3–SP4 | 瀏覽器、跨域、移轉競態、歷史歸屬 | 待開始 |
+| SP3 | 治理、雙瀏覽器、逐案交易與歷史結算 | AC10–13 通過 |
+| SP4 | 跨域、移轉競態、歷史歸屬 | 待開始 |
 | SP5 | 完整情境、限制、交接 | 待開始 |
 | SP6 | 預算競爭與彙總對帳 | 待開始 |
 
@@ -134,3 +135,59 @@ Gateway 略過 12 個其他瀏覽器案例及外部互通。integration 略過 1
 ### 放行與下一批
 
 SP21–23、AC06–09 通過。SP31 可從建立者衍生授權、當地身分映射、單案修訂與明拒開始，先定義獨立授權、批查、更名、封存、批次 API 與逐案稽核，再交 SP32 串接後臺和三語。SP3 治理操作、SP4 移轉及 SP6 共用預算尚未開放。此次使用隔離 Gateway、測試節點及可控供應商，未執行實機部署，SP51 負責實機證據，SP41／42 負責實際跨工作區切換與歷史對帳。
+
+## SP3 放行與交接（2026-12-16）
+
+SP31、SP32 通過。程式範圍 `3ae348a..2b4687f`，沿用 HTTP v1、兩份 OpenAPI 3.1.0、握手 1.0 與 Flyway V18。使用隔離的 PostgreSQL 17 空庫、實際 Gateway、測試節點與可控供應商。[整合測試入口](../../../integration/README.md)及[三語範例](../../../examples/subproject/README.md)可重現。
+
+| 驗收 | 操作及結果 |
+| --- | --- |
+| AC10 | 批查保序、重複值、不可見同形且不增加心跳。驗受限 Key、輪替、關閉建立、撤母後獨立送件、私有需求隔離、明拒與直接路由。Go、Java、Node.js 均跑實際 Gateway |
+| AC11 | 更名舊建立重播不覆蓋。兩實例同版更名各得 200、409。並行封存均成功且僅一筆成功稽核。驗母案限制、額度、外部 ID 保留、拒絕新件、已接受任務結算及歷史讀權收回 |
+| AC12 | Chromium、WebKit 各跑建立、配給、治理三案。治理覆蓋 1440 與 390 像素、搜尋、選取、進度、部分失敗與重試、鍵盤、重新整理、深連結、唯讀、操作中撤權及回應與 DOM 遮蔽 |
+| AC13 | 20 案預覽後撤一案操作權、另一案改版。原確認 18 成功，1 件 project_inaccessible、1 件 revision_conflict。逐案核對版本、配給、啟用及稽核，拒絕列無部分寫入。舊確認不能重用，修復後只重預覽並套用兩案，原 18 案無重複異動 |
+
+### 回歸結果
+
+按測試名稱合併重跑，Go 採頂層案例數，兩個瀏覽器不重複計數。以下最終失敗及略過均為 0。
+
+| 範圍 | 通過 |
+| --- | ---: |
+| Gateway | 399 |
+| Integration | 60 |
+| DB 約束 | 4 |
+| Go SDK race | 71 |
+| Java SDK | 95 |
+| Node.js SDK | 94 |
+| UI | 137 |
+| Go 契約與嵌入範例 | 42 |
+| Python 契約 | 21 |
+
+另有 23 個 Go 套件測試通過。Flyway 空庫 migrate、validate 共 18 版，兩份 OpenAPI 完整驗證、UI 正式建置、Gateway 與 integration 的 go vet 均通過。
+
+### 執行與重跑
+
+依專案環境載入測試範本、節點與瀏覽器設定。主套件與雙瀏覽器分開執行，逐案結果以私人紀錄為準。
+
+```sh
+go test -count=1 -v ./internal/testdb
+go test -count=1 -timeout=35m -v ./internal/gateway
+go test -count=1 -v -timeout=35m ./integration -skip '^TestSubprojectBrowser'
+(cd sdks/go && go test -race -count=1 -v ./...)
+mvn -o -f sdks/java/pom.xml test
+npm test --prefix sdks/node
+npm test --prefix ui/admin
+npm run build --prefix ui
+for engine in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER=$engine go test -count=1 -v ./integration -run '^TestSubprojectBrowser(Governance|Bindings)?$'
+done
+go test -count=1 -v ./contracts ./examples/embedded
+uv run --offline --no-project --with openapi-spec-validator --with pyyaml python -B -m unittest discover -v -s contracts -p 'test_*.py'
+go vet ./integration ./internal/gateway
+```
+
+- SP31 分支整合初期缺共用符號、測試型別不符及路由比對失敗，整合後以明確路由重驗。直接呼叫拒絕改核對 HTTP 404。封存後既有任務曾因租約和發布檢查失敗，修正接受快照的派工與結算，空庫重建後再驗。
+- Java 實際呼叫使用正式 ID，初次測試只計 Slug。合併兩種識別後仍嚴格檢查呼叫數與零額外心跳。治理瀏覽器首輪發現撤權回 403，改為同形 404。修正角色測資範圍、鍵盤焦點與換頁時的回應讀取，避免並跑耗盡 DB 連線，逐引擎重驗。
+- Gateway 首輪 393 通過，EA7 等待導覽逾時，5 項 Rudy 未設測試旗標而略過。完成 UI 建置、補齊旗標後重跑六項全過。最後再驗 AC10、AC11、AC13、授權、配給及契約，包含新增的並行控制。
+
+**放行至 SP3。** [SP41 可進場](kickoff.md)。實際跨工作區移轉、歷史對帳與連線切換由 SP41–43 驗證，部署環境驗收由 SP51 負責。未開放跨區移轉或 SP6 共用預算與彙總報表。
