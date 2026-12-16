@@ -1,0 +1,10 @@
+{
+  "manifestVersion": "1.0",
+  "project": "demo-b",
+  "agents": [
+    {"name": "review", "bindingId": "bind_b_review", "bindingRevision": 7},
+    {"name": "read"},
+    {"name": "check"},
+    {"name": "report"}
+  ]
+}
