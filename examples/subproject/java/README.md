@@ -44,3 +44,24 @@ bash examples/subproject/java/run.sh
 | 移回 A 生效，輸入 `A3` | 再驗待配置與拒送，輸出 `SP4_A3` |
 | A 重新配給並啟用 writer，輸入 `ENABLE` | 確認可用並送件，輸出 `SP4_RETURN <taskId>` |
 | 輸入 `CLOSE` | 釋放連線，輸出 `SP4_CLOSED` 後退出 |
+
+## SP5 單案移轉、封存與撤權（AC17）
+
+沿用開頭的四個環境變數，指定未使用的外部 ID。原母案 Key 須有 discover、invoke 與任務讀權，來源 Access Client 須有建立權，母案已核准 writer 與 reviewer。兩端的 writer 都要能處理 `{"note_id":"welcome"}`。此模式優先於 SP2–SP4，會建立一案並實際送出兩筆任務。**封存不可逆**，重跑請換新外部 ID。
+
+```bash
+CORGI_SP5_LIVE=1 bash examples/subproject/java/run.sh
+```
+
+全程保留同一程序、母案 Key 與子案連線。管理員另用具名會話操作，不需將管理憑證交給範例。每次看到標準輸出後，完成對應操作，再從標準輸入送出一行指令。
+
+| 標準輸出 | 已驗證 | 接下來的管理操作與標準輸入 |
+| --- | --- | --- |
+| `SP5_CREATED <id>` | 子案待配置，writer 在本機拒送 | A 配給並啟用 writer，保留 reviewer 未配置，輸入 `ENABLED` |
+| `SP5_A1 <taskId>` | 部分可用，reviewer 在本機拒送，writer 已受理 | 確認 A1 執行成功，A 提出移轉、B 接受，輸入 `MOVED` |
+| `SP5_PENDING` | 同一子案回到待配置，writer 在本機拒送 | B 重新配給並啟用 writer，輸入 `RECONFIGURED` |
+| `SP5_B2 <taskId>` | 原連線恢復送件，取得另一個任務 ID | 確認 B2 執行成功，B 封存子案並保留讀權，輸入 `ARCHIVED` |
+| `SP5_ARCHIVED` | 已封存，writer 拒送，A1、B2 歷史各自回傳原任務 ID | 撤銷該身分的子案讀權，保持 Key 有效，輸入 `REVOKED` |
+| `SP5_OK` | 兩筆歷史都回 HTTP 404，已釋放連線 | 程序結束 |
+
+封存後由母案查詳情，使原子案連線停止送件。歷史查詢使用 SDK 的 A2A 介面，以相同端點、Key 和子案正式 ID 讀取 writer 任務，無須再次握手。指令不符、輸入中斷或驗證失敗時，程序以非零狀態結束，標準錯誤只回報 `SP5 check failed`。
