@@ -134,9 +134,9 @@ func (op *operation) handshakeProject(m crObject) (crObject, error) {
 	a.consumerTargets = nil
 	id, slug := projectRef(m["ref"])
 	var p consumerProject
-	var active bool
-	err := op.row("SELECT p.id,p.slug,p.name,p.status='active',c.id,"+effectiveActions+","+effectiveTargets+grantedProjects+
-		" AND ($3='' OR p.id=$3) AND ($4='' OR p.slug=$4) FOR SHARE", a.WorkspaceID, a.keyLineageID, id, slug).Scan(&p.ID, &p.Slug, &p.Name, &active, &a.consumerID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
+	var active, create bool
+	err := op.row("SELECT p.id,p.slug,p.name,p.status='active',cp.create_subproject AND NOT ac.subproject_local,c.id,"+effectiveActions+","+effectiveTargets+grantedProjects+
+		" AND NOT p.is_subproject AND ($3='' OR p.id=$3) AND ($4='' OR p.slug=$4) FOR SHARE", a.WorkspaceID, a.keyLineageID, id, slug).Scan(&p.ID, &p.Slug, &p.Name, &active, &create, &a.consumerID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
 	if err == sql.ErrNoRows {
 		return nil, errProjectInaccessible
 	}
@@ -166,7 +166,7 @@ func (op *operation) handshakeProject(m crObject) (crObject, error) {
 		return nil, err
 	}
 	result := crObject{"name": p.Name, "slug": p.Slug, "parentProjectId": nil, "id": p.ID, "accessClient": a.accessClientID, "available": active, "agents": agents, "missing": plan.missing,
-		"permissions": crObject{"access": true, "createSubproject": false, "actions": a.consumerActions}}
+		"permissions": crObject{"access": true, "createSubproject": active && create && a.hasConsumerAction("discover"), "actions": a.consumerActions}}
 	if !active {
 		result["missing"] = []crObject{}
 		plan.problems = append(plan.problems, regProblem("project_suspended"))
