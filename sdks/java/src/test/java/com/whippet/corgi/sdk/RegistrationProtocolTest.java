@@ -96,6 +96,21 @@ class RegistrationProtocolTest {
         }
     }
 
+    @Test void ac01ProjectBoundary() throws IOException, InterruptedException {
+        var sample = mapper.readTree(root.resolveSibling("subproject/handshake.json").toFile());
+        hello.removeAll().setAll((ObjectNode) sample.get("response"));
+        var opts = options(new Corgi.Project("accounting"));
+        var result = Corgi.plan(opts).projects().get(0).project();
+        assertEquals(sample.get("request"), requests.get(0));
+        assertEquals(id, result.id());
+        assertNull(result.parentProjectId());
+        assertFalse(result.permissions().createSubproject());
+
+        ((ObjectNode) hello.at("/projects/0/permissions")).put("createSubproject", true);
+        assertEquals("project_inaccessible", assertThrows(CorgiApiException.class,
+                () -> Corgi.plan(opts)).getCode());
+    }
+
     @Test void planAndRegisterOnlyExactMissingContent() throws Exception {
         var plan = Corgi.plan(options()).projects().get(0);
         assertEquals(3, plan.project().agents().size());

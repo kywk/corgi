@@ -2,6 +2,17 @@
 
 驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
 
+## 子專案 SP0（AC01）
+
+[目標向量](testdata/subproject/cases.json)描述尚未開放的操作。[現行握手](testdata/subproject/handshake.json)由兩份 OpenAPI、Go、Java、Node.js 與 Gateway 共用。從根目錄執行以下指令，第二項需設定上述測試庫。
+
+```sh
+env -u GOROOT go test -count=1 -v ./contracts -run SubprojectAC01
+env -u GOROOT go test -count=1 -v ./integration -run '^Test(AC01ProjectBoundary|SubprojectAC01Storage)$'
+```
+
+第一項比對 HTTP 文件、schema 與合成向量。第二項經 Gateway 驗證一般建立拒絕注入、同 Slug 跨域隔離，並另以 SQL 驗證現行外鍵。移轉歷程僅在查詢內模擬。三語入口與結果見[放行紀錄](../docs/requirements/subproject/verification.md)。
+
 ## 消費端註冊與生命週期
 
 在空白測試資料庫設定 GATEWAY_TEST_DATABASE_URL 後使用下列入口。測試會從 Flyway 範本複製隔離資料庫，使用具名管理工作階段完成審核。

@@ -109,3 +109,17 @@ test("synchronous option validation before any project starts", async () => {
   await flush();
   assert.equal(calls, 0);
 });
+
+test("AC01 ordinary project handshake cannot grant child creation", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const url = new URL("../../../integration/testdata/subproject/handshake.json", import.meta.url);
+  const { request, response } = JSON.parse(await readFile(url, "utf8"));
+  const options = { ...base, projects: ["accounting"], fetch: async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body), request);
+    return Response.json(response);
+  }};
+  const plan = await sdk.Corgi.plan(options);
+  assert.deepEqual(plan.projects, response.projects);
+  response.projects[0].permissions.createSubproject = true;
+  await assert.rejects(sdk.Corgi.plan(options), { code: "invalid_handshake" });
+});

@@ -35,25 +35,30 @@ func TestSubprojectAC01Published(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample := availabilityExchange{Method: "POST", Path: "/v1/handshake", HTTP: 200}
-	for block := range strings.SplitSeq(string(doc), "```json\n") {
-		raw, _, ok := strings.Cut(block, "\n```")
-		if !ok || !json.Valid([]byte(raw)) {
-			continue
-		}
-		var fields map[string]json.RawMessage
-		if json.Unmarshal([]byte(raw), &fields) != nil || fields["projects"] == nil {
-			continue
-		}
-		if fields["capabilities"] != nil && strings.Contains(raw, `"ref":"accounting"`) {
-			sample.Body = []byte(raw)
-		}
-		if fields["negotiated"] != nil && strings.Contains(raw, `"slug":"accounting"`) {
-			sample.Response = []byte(raw)
-		}
+	var shared struct{ Request, Response json.RawMessage }
+	readJSON(t, "../integration/testdata/subproject/handshake.json", &shared)
+	sample := availabilityExchange{
+		Method: "POST", Path: "/v1/handshake", HTTP: 200,
+		Body: shared.Request, Response: shared.Response,
 	}
-	if sample.Body == nil || sample.Response == nil || !strings.Contains(string(doc), "現行版本未提供建立子專案的消費端路由") {
-		t.Fatal("reconcile HTTP v1 with SP0")
+	// Compare parsed JSON so documentation whitespace and field order are immaterial.
+	for label, raw := range map[string]json.RawMessage{"request": shared.Request, "response": shared.Response} {
+		var want map[string]any
+		if err := json.Unmarshal(raw, &want); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for block := range strings.SplitSeq(string(doc), "```json\n") {
+			example, _, ok := strings.Cut(block, "\n```")
+			var got map[string]any
+			if ok && json.Unmarshal([]byte(example), &got) == nil && reflect.DeepEqual(got, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("shared handshake %s differs from HTTP v1", label)
+		}
 	}
 	for _, spec := range []struct{ file, request, result string }{
 		{"openapi-v1.json", "RegistrationProjectRequest", "HandshakeProject"},

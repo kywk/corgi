@@ -1,0 +1,62 @@
+{
+  "request": {
+    "protocolVersion": "1.0",
+    "capabilities": {
+      "required": [
+        "agent_bindings"
+      ],
+      "optional": [
+        "incremental_sync"
+      ]
+    },
+    "projects": [
+      {
+        "ref": "accounting",
+        "manifestVersion": "1.0",
+        "source": "discover"
+      }
+    ]
+  },
+  "response": {
+    "protocolVersion": "1.0",
+    "supported": [
+      "agent_bindings",
+      "incremental_sync"
+    ],
+    "negotiated": [
+      "agent_bindings",
+      "incremental_sync"
+    ],
+    "projects": [
+      {
+        "index": 0,
+        "id": "prj_019b4a2e-7c12-7000-8000-123456789abc",
+        "accessClient": "ac_erp",
+        "available": true,
+        "revision": 1,
+        "agents": [],
+        "missing": [],
+        "slug": "accounting",
+        "name": "Accounting",
+        "parentProjectId": null,
+        "permissions": {
+          "access": true,
+          "createSubproject": false,
+          "actions": [
+            "discover",
+            "invoke"
+          ]
+        }
+      }
+    ],
+    "errors": [],
+    "workspace": {
+      "id": "demo",
+      "name": "Demo"
+    },
+    "apiKey": {
+      "name": "reports",
+      "expiresAt": "2027-12-31T23:59:59Z"
+    }
+  }
+}

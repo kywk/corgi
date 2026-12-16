@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -266,4 +267,48 @@ func TestNoSubmissionForPendingOrInvalidIndex(t *testing.T) {
 			t.Fatal(requests, c.Agent("writer").Status())
 		}
 	})
+}
+
+func TestAC01ProjectBoundary(t *testing.T) {
+	raw, err := os.ReadFile("../../integration/testdata/subproject/handshake.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample struct {
+		Request  map[string]any
+		Response json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		t.Fatal(err)
+	}
+	opts := registrationOptions(func(r *http.Request) *http.Response {
+		var got map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, sample.Request) {
+			t.Errorf("unexpected handshake: %v (%v)", got, err)
+		}
+		return response(200, string(sample.Response))
+	})
+	opts.Manifest = nil
+	opts.Projects = []string{"accounting"}
+	plan, err := Plan(t.Context(), opts)
+	if err != nil || len(plan.Projects) != 1 {
+		t.Fatal(plan, err)
+	}
+	p := plan.Projects[0]
+	if p.ID != "prj_019b4a2e-7c12-7000-8000-123456789abc" || p.ParentProjectID != nil || p.Permissions.CreateSubproject {
+		t.Fatal(p)
+	}
+	var forged PlanResult
+	if err := json.Unmarshal(sample.Response, &forged); err != nil {
+		t.Fatal(err)
+	}
+	forged.Projects[0].Permissions.CreateSubproject = true
+	sample.Response, err = json.Marshal(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problem *SDKError
+	if _, err := Plan(t.Context(), opts); !errors.As(err, &problem) || problem.Code != "invalid_response" {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }
