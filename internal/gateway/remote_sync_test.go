@@ -17,7 +17,12 @@ func TestPostgresRemotePeriodicAT06(t *testing.T) {
 	const card = `{"name":"Work","version":"1","capabilities":{},"skills":[],"outputSchema":{"required":["summary"]},"supportedInterfaces":[{"protocolBinding":"HTTP+JSON","protocolVersion":"1.0","url":"https://upstream.invalid/a2a"}]}`
 	var calls atomic.Int32
 	started := make(chan struct{})
+	health := make(chan struct{}, 1)
 	client := &http.Client{Transport: providerRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead && req.URL.String() == remoteTestEndpoint {
+			health <- struct{}{}
+			return healthResponse(req, "ready", "30"), nil
+		}
 		body := card
 		switch calls.Add(1) {
 		case 2, 3:
@@ -75,6 +80,12 @@ func TestPostgresRemotePeriodicAT06(t *testing.T) {
 	case <-started:
 	case <-ctx.Done():
 		t.Fatal("worker did not start")
+	}
+	// Discovery is blocked, but the independent health schedule still runs.
+	select {
+	case <-health:
+	case <-ctx.Done():
+		t.Fatal("health probe blocked by discovery")
 	}
 	err := peer.refreshRemoteCard(ctx, "upstream")
 	cancel()

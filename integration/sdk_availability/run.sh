@@ -9,14 +9,15 @@ trap 'rm -rf "$build"' EXIT
 (
   unset GATEWAY_TEST_DATABASE_URL
   (cd sdks/go && go build -o "$build/probe" "$src/probe.go")
-  cp -R sdks/java/{pom.xml,src} "$build/"
-  mvn -q -f "$build/pom.xml" compile dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile="$build/cp"
-  javac -cp "$build/target/classes:$(cat "$build/cp")" -d "$build/target/classes" "$src/Probe.java"
-  mkdir "$build/node"
-  cp -R sdks/node/{package.json,src,tsconfig*.json} "$build/node/"
-  cd "$build/node"
-  npm install --prefer-offline --ignore-scripts --no-audit --no-fund --no-package-lock
-  node_modules/.bin/tsc -p tsconfig.esm.json
+  mkdir -p "$build/contracts" "$build/sdks/java" "$build/sdks/node"
+  cp contracts/{consumer-manifest.schema.json,openapi-consumer-registration.json} "$build/contracts/"
+  cp -R sdks/java/{pom.xml,src} "$build/sdks/java/"
+  mvn -q -f "$build/sdks/java/pom.xml" compile dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile="$build/cp"
+  javac -cp "$build/sdks/java/target/classes:$(cat "$build/cp")" -d "$build/sdks/java/target/classes" "$src/Probe.java"
+  cp -R sdks/node/{package.json,package-lock.json,scripts,src,tsconfig*.json} "$build/sdks/node/"
+  cd "$build/sdks/node"
+  npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+  npm run build
   cp "$src/probe.mjs" .
 )
-AT41_BUILD="$build" go test -tags at41 -count=1 -p 1 -v ./integration ./internal/gateway -run '^(TestWorkbenchAvailability|TestSDKAvailability|TestAT24InvokeWithoutDiscover)$'
+AT41_BUILD="$build" go test -tags at41 -count=1 -p 1 -v ./integration ./internal/gateway -run '^(TestWorkbenchAvailability|TestSDKAvailabilityReview|TestSDKAvailability|TestAT24InvokeWithoutDiscover)$'

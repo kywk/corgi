@@ -13,6 +13,7 @@ func (g *Gateway) startRemoteSync(ctx context.Context) {
 	if len(g.remoteConfig) == 0 {
 		return
 	}
+	g.startRemoteHealth(ctx)
 	g.background.Add(1)
 	go func() {
 		defer g.background.Done()

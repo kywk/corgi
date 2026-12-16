@@ -1,36 +1,36 @@
 import { createInterface } from "node:readline";
-import { Corgi, AgentUnavailableError, ProjectUnavailableError, CorgiApiError } from "./dist/esm/index.js";
+import { Corgi, AgentUnavailableError } from "./dist/esm/index.js";
 
-const [endpoint, ...projects] = process.argv.slice(2);
+const [endpoint, manifest] = process.argv.slice(2);
 const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const client = Corgi.connect({
-  endpoint, projects, apiKey: (await input.next()).value,
-  allowInsecureHttp: true, intervalMs: 200,
+  endpoint, manifest, apiKey: (await input.next()).value, registration: "verify-only",
+});
+let recovered = false;
+const off = client.on("connectionChanged", ({ previous, current }) => {
+  if (previous?.connection === "Degraded" && current.connection === "Connected") recovered = true;
 });
 try {
   for await (const line of input) {
-    const [op, ref, alias, messageId] = line.split(" ");
-    const p = client.project(ref);
-    const a = p.agent(alias);
+    const [op, name, messageId] = line.split(" ");
+    const agent = client.agent(name);
     if (op === "status") {
-      const s = a.status();
-      console.log(!p.isAvailable() ? p.status().state :
-        a.isAvailable() ? "ready" : s.reason + " " + s.enabled);
-      continue;
-    }
-    try {
-      const result = await a.sendMessage({
-        message: { messageId, role: "ROLE_USER", parts: [{ data: { note_id: "welcome" } }] },
-        configuration: { returnImmediately: true },
-      });
-      console.log("task", result.task.id);
-    } catch (err) {
-      if (err instanceof AgentUnavailableError) console.log("agent");
-      else if (err instanceof ProjectUnavailableError) console.log("project");
-      else if (err instanceof CorgiApiError) console.log(err.statusCode, err.code);
-      else throw err;
+      const s = agent.status();
+      console.log(s.connection.toUpperCase(), !!s.enabled, s.online, !!s.available, !!s.ready,
+        `${s.bindingId ?? ""}@${s.bindingRevision ?? 0}`, s.registration);
+    } else if (op === "recovered") {
+      console.log(recovered);
+    } else if (op === "send") {
+      try {
+        const result = await agent.send({ note_id: "welcome" }, { messageId });
+        console.log("task", result.task.taskId);
+      } catch (err) {
+        if (err instanceof AgentUnavailableError) console.log("blocked");
+        else throw err;
+      }
     }
   }
 } finally {
+  off();
   await client.close();
 }

@@ -58,24 +58,7 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Managed occupancy includes resource leases and sandboxes. Include
-	// other live remote attempts, excluding our own slot on continuation.
-	occupied, err := op.projectOccupied(Scope{WorkspaceID: w, ProjectID: p})
-	if err != nil {
-		return "", err
-	}
-	var remote int
-	var lineage int64
-	err = op.row(`SELECT count(*) FILTER (WHERE a.kind='remote'),
- count(*) FILTER (WHERE t.key_lineage_id=$3)
- FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
- WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL AND a.id<>$4`, w, p, key.lineageID, j.attempt).Scan(&remote, &lineage)
-	if err != nil {
-		return "", err
-	}
-	occupied += remote
-	view := schedulingProject{project: project, occupied: &occupied, lineageOccupied: map[string]int64{key.lineageID: lineage}}
-	if reason, err := view.taskBlocker(op, 0, key); err != nil || reason != "" {
+	if reason, err := op.remoteCapacityBlocker(project, key, j.attempt); err != nil || reason != "" {
 		return reason, err
 	}
 	switch err := j.reserveFee(op, w, p, price); err {
@@ -86,6 +69,27 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 	default:
 		return "", err
 	}
+}
+
+func (op *operation) remoteCapacityBlocker(project Project, key schedulingKeyLimit, except string) (string, error) {
+	// Managed occupancy includes resource leases and sandboxes. Include
+	// other live remote attempts, excluding our own slot on continuation.
+	occupied, err := op.projectOccupied(Scope{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
+	if err != nil {
+		return "", err
+	}
+	var remote int
+	var lineage int64
+	err = op.row(`SELECT count(*) FILTER (WHERE a.kind='remote'),
+ count(*) FILTER (WHERE t.key_lineage_id=$3)
+ FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL AND a.id<>$4`, project.WorkspaceID, project.ID, key.lineageID, except).Scan(&remote, &lineage)
+	if err != nil {
+		return "", err
+	}
+	occupied += remote
+	view := schedulingProject{project: project, occupied: &occupied, lineageOccupied: map[string]int64{key.lineageID: lineage}}
+	return view.taskBlocker(op, 0, key)
 }
 
 func (j *remoteJob) assign(op *operation) error {

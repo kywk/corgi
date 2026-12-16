@@ -218,6 +218,25 @@ CREATE TABLE gateway_remote_approvals (
     PRIMARY KEY (agent_id, revision),
     FOREIGN KEY (agent_id, revision) REFERENCES gateway_remote_revisions
 );
+-- One shared probe claim and latest runtime observation per approved route.
+-- Discovery updates gateway_remote_agents independently.
+CREATE TABLE gateway_remote_health (
+    agent_id text NOT NULL,
+    revision bigint NOT NULL,
+    claimed_at timestamptz NOT NULL,
+    sampled_at timestamptz,
+    valid_until timestamptz,
+    state text CHECK (state IN ('ready','busy','offline')),
+    last_online_at timestamptz,
+    PRIMARY KEY (agent_id, revision),
+    FOREIGN KEY (agent_id, revision) REFERENCES gateway_remote_approvals,
+    CHECK (ROW(sampled_at, valid_until, state) IS NULL OR
+           (ROW(sampled_at, valid_until, state) IS NOT NULL AND
+            sampled_at <= claimed_at AND valid_until > sampled_at AND
+            valid_until <= sampled_at + interval '30 seconds')),
+    CHECK (last_online_at IS NULL OR (sampled_at IS NOT NULL AND last_online_at <= sampled_at))
+);
+
 ALTER TABLE gateway_remote_agents
     ADD FOREIGN KEY (agent_id, discovered_revision) REFERENCES gateway_remote_revisions,
     ADD FOREIGN KEY (agent_id, approved_revision) REFERENCES gateway_remote_approvals;
