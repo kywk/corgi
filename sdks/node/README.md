@@ -118,7 +118,8 @@ const { activeRevision, desiredRevision, pendingApproval } = agent.info();
 
 - 單專案也能用 client.reloadManifest。只在明確呼叫時讀取檔案。先驗證同一 Project 和 Access Client，沿用註冊策略。驗證失敗保留原設定。diff 提供 previousHash、manifestHash 和按需求摘要比對的名稱清單。只有相依正文變更時也要比較整體摘要。
 - 預設 when-approved 在新版待審時沿用仍有效的舊配給及原摘要，核准啟用後逐項切換。等待判定以實際使用的版本為準。若只接受新版，指定 immediate，握手期間即停止新送件。新程序只依當次宣告比對。
-- 同名新版的心跳無法證明舊版健康。原證據到期後，舊版新件與補件都會受限，直到取得對應版本的有效證據。長時間並行部署時，各程序應分別載入各自的清單。既有任務不改版，請勿把舊 Context 用於新版新件。
+- 同名 v1 使用中、v2 待審時，`agent.info()` 會顯示 `activeRevision: 1`、`desiredRevision: 2`、`pendingApproval: true`。心跳先查 v2，再查 v1，兩份 Manifest 共用 Project 排程，每輪只查一份。手動 `refresh()` 也依此順序進行。
+- 只有 v1 的有效回應能更新 v1 的證據。若續期失敗，在線證據到期後只允許明示可排隊的送件，狀態到期或收到撤銷時立即阻擋 v1 新件與補件。v2 核准啟用後，新件才改用 v2。既有任務的補件仍固定原版，須有有效證據。心跳恢復或換版都不會自動重送業務請求。
 
 ## 固定配給送件、串流與續行
 

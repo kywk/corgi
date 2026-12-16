@@ -58,6 +58,8 @@ export class AgentUnavailableError extends CorgiApiError {
 
 interface Prior { status: Status; online: number; expires: number }
 
+const invalidatesPin = /_(revoked|disabled|denied|suspended|mismatch)$/;
+
 function pinKey(name: string, id: string, revision: number) {
   return JSON.stringify([name, id, revision]);
 }
@@ -74,32 +76,70 @@ export class Cache {
   private evidence = new Map<string, { online: number; status: number }>();
   private disconnect = Infinity;
   private link: Connection = "Initializing";
-  private readonly retained = new Map<string, Prior>();
+  private readonly retained = new Map<string, Cache>();
+  private rotation = 0;
   private readonly history = new Map<string, Prior>();
   switching = false;
 
   constructor(public declaration: Declaration) {}
 
   replace(next: Declaration, keep: boolean) {
+    // Keep the old snapshot and its deadlines separate from the new declaration.
+    const old = new Cache(this.declaration);
+    old.project = this.project;
+    old.evidence = this.evidence;
+    old.state = this.state;
+    old.reason = this.reason;
     const previous = new Map(this.retained);
     this.retained.clear();
-    if (keep) for (const demand of next.manifest!.agents) {
-      const status = this.status(demand.name);
-      const evidence = this.evidence.get(demand.name);
-      const prior = previous.get(demand.name);
-      if (prior) this.retained.set(demand.name, prior);
-      else if (status.available && evidence)
-        this.retained.set(demand.name, { status, online: evidence.online, expires: evidence.status });
+    if (keep) for (const { name } of next.manifest!.agents) {
+      const view = previous.get(name) ?? old;
+      if (view !== old || view.status(name).available) this.retained.set(name, view);
     }
+    this.rotation = 0;
     this.declaration = next;
+  }
+
+  nextPoll() {
+    if (!this.retained.size || this.rotation++ % 2 === 0) return this;
+    const views = [...new Set(this.retained.values())];
+    return views[(this.rotation / 2 - 1) % views.length]!;
+  }
+
+  installRetained(view: Cache, project: ProjectResult, base: number, start: number) {
+    const previous = view.project!;
+    view.install(project, base, start);
+    // Project revision and rate limits apply across manifests, agent rows do not.
+    this.project = { ...project, agents: this.project!.agents };
+    this.state = view.state;
+    this.reason = view.reason;
+    this.success();
+    if (!project.available) {
+      this.retained.clear();
+      this.history.clear();
+      return;
+    }
+    for (const [name, held] of this.retained) {
+      if (held !== view) continue;
+      const pin = previous.agents.find(a => a.name === name)!;
+      const key = pinKey(name, pin.bindingId!, pin.bindingRevision!);
+      const current = view.status(name);
+      if (current.bindingId !== pin.bindingId || current.activeRevision !== pin.bindingRevision ||
+          invalidatesPin.test(current.reason ?? "")) {
+        this.retained.delete(name);
+        this.history.delete(key);
+      } else if (this.history.delete(key)) {
+        this.remember(current);
+      }
+    }
   }
 
   remember(status: Status) {
     const { name, bindingId, bindingRevision } = status;
     if (!name || !bindingId || !bindingRevision || !status.available) return;
-    const evidence = this.evidence.get(name);
+    const evidence = (this.retained.get(name) ?? this).evidence.get(name);
     if (!evidence) return;
-    const prior = this.retained.get(name) ?? { status, online: evidence.online, expires: evidence.status };
+    const prior = { status, online: evidence.online, expires: evidence.status };
     this.history.set(pinKey(name, bindingId, bindingRevision), prior);
   }
 
@@ -118,7 +158,7 @@ export class Cache {
 
   deny(name: string, id: string, revision: number, code: string) {
     this.history.delete(pinKey(name, id, revision));
-    const old = this.retained.get(name)?.status;
+    const old = this.retained.get(name)?.status(name);
     const retained = old?.bindingId === id && old.bindingRevision === revision;
     if (retained) this.retained.delete(name);
     const row = this.project?.agents.find(a => a.name === name);
@@ -182,13 +222,16 @@ export class Cache {
     for (const [name, old] of this.retained) {
       const row = project.agents.find(a => a.name === name);
       const denied = row?.error?.code ?? row?.reason ?? "";
-      const samePin = row?.bindingId === old.status.bindingId && row?.bindingRevision === old.status.bindingRevision;
+      const pin = old.status(name);
+      const samePin = row?.bindingId === pin.bindingId && row?.bindingRevision === pin.bindingRevision;
       if (!project.available || !project.permissions.actions.includes("invoke") ||
-          samePin && !row?.available ||
-          row?.enabled && !row.pendingApproval && (!row.registration || row.registration === "enabled") ||
-          ["disabled", "retired", "revoked"].includes(row?.registration ?? "") ||
-          /_revoked$|_disabled$|_denied$|_suspended$|_mismatch$/.test(denied) ||
-          performance.now() >= old.expires) this.retained.delete(name);
+          samePin && !row?.available || invalidatesPin.test(denied) ||
+          ["disabled", "retired", "revoked"].includes(row?.registration ?? "")) {
+        this.retained.delete(name);
+        this.history.delete(pinKey(name, pin.bindingId!, pin.bindingRevision!));
+      } else if (row?.enabled && !row.pendingApproval && (!row.registration || row.registration === "enabled")) {
+        this.retained.delete(name);
+      }
     }
     for (const row of project.agents) {
       if (!row.bindingId || !row.bindingRevision) continue;
@@ -214,9 +257,10 @@ export class Cache {
       if (e.online > now) next = Math.min(next, e.online);
       if (e.status > now) next = Math.min(next, e.status);
     }
-    for (const e of this.retained.values()) {
+    for (const [name, view] of this.retained) {
+      const e = view.evidence.get(name)!;
       if (e.online > now) next = Math.min(next, e.online);
-      if (e.expires > now) next = Math.min(next, e.expires);
+      if (e.status > now) next = Math.min(next, e.status);
     }
     return next - now;
   }
@@ -261,15 +305,11 @@ export class Cache {
     const pendingApproval = row?.pendingApproval ??
       (!!pending && !["rejected", "revoked", "retired", "disabled"].includes(pending));
     const old = this.retained.get(name);
-    if (old && !this.switching && now < old.expires) {
-      const active = structuredClone(old.status);
-      const online = now < old.online ? active.online : "unknown";
-      const available = online === "online" || !!active.allowQueue && !this.declaration.requireOnline;
+    if (old && !this.switching) {
+      const active = old.status(name);
       return { ...active, revision, connection, required: demand?.required, registration,
         item: structuredClone(item), desiredRequirementHash: demand?.requirementHash,
-        activeRevision: active.bindingRevision, desiredRevision, pendingApproval, online,
-        ready: available && online === "online" && active.ready, available,
-        reason: available ? active.reason : "runtime_unavailable", state: available ? "AVAILABLE" : "UNAVAILABLE" };
+        desiredRevision, pendingApproval };
     }
     const evidence = this.evidence.get(name);
     const fresh = !!evidence && now < evidence.status;

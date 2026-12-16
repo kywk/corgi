@@ -145,3 +145,89 @@ test("independent promotion, removed optional demand, and revocation of a retain
   assert.deepEqual((await client.reloadManifest(manifest(2))).removed, ["other"]);
   assert.equal(client.agent("other").isAvailable(), false);
 });
+
+async function reviewing(t) {
+  let now = 0;
+  const epoch = Date.parse("2026-01-01T00:00:00Z");
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(Date, "now", () => epoch + now);
+  const fixture = await setup(t);
+  const { client, calls, respond, set } = fixture;
+  respond(2, true);
+  const diff = await client.reloadManifest(manifest(2));
+  async function poll(ms, version, state = "pending") {
+    now = ms;
+    const before = calls.length;
+    set(() => {
+      if (state === "failed") return new Response(null, { status: 503 });
+      const snapshot = respond(version, version === 2 && state === "pending");
+      snapshot.revision = 2;
+      if (state === "revoked") Object.assign(snapshot.agents[0], {
+        error: { code: "binding_revoked", message: "Revoked", retryable: false, traceId: "trace-demo", actionRequired: "admin" },
+        registration: "revoked", enabled: false, ready: false, available: false, online: "unknown",
+      });
+      return Response.json(snapshot, { headers: { date: new Date(Date.now()).toUTCString() } });
+    });
+    if (state === "failed") await assert.rejects(client.refresh());
+    else await Promise.all([client.refresh(), client.refresh()]);
+    set(undefined);
+    assert.equal(calls.length, before + 1);
+    const { url, body } = calls.at(-1);
+    assert.ok(url.endsWith("/availability/query"));
+    assert.equal(body.agents[0].bindingRevision, version);
+    assert.equal(body.manifestHash, version === 1 ? diff.previousHash : diff.manifestHash);
+  }
+  return { ...fixture, poll, diff, advance: ms => { now = ms; } };
+}
+
+test("alternate manifests until approval, renewing only the active evidence without replay", async t => {
+  const { agent, calls, poll, diff, set } = await reviewing(t);
+  await agent.send("once");
+  for (let round = 1; round <= 10; round++) {
+    await poll(round * 10000, round % 2 ? 2 : 1);
+    const info = agent.info();
+    assert.equal(info.activeRevision, 1);
+    assert.equal(info.manifestHash, diff.previousHash);
+    assert.equal(info.desiredRevision, 2);
+    assert.ok(info.pendingApproval && info.ready);
+  }
+  await poll(110000, 2, "approved");
+  assert.equal(agent.info().activeRevision, 2);
+  assert.equal(agent.info().pendingApproval, false);
+  await poll(120000, 2, "approved");
+  assert.equal(calls.filter(c => c.url.endsWith("/messages:send")).length, 1);
+  set(() => Response.json({ ...task, status: "completed" }));
+  await agent.resumeInput(task.taskId, task.contextId, "next");
+  assert.equal(calls.at(-1).body.manifestHash, diff.previousHash);
+  set(() => Response.json({ taskId: "task-2", contextId: "ctx-2", status: "completed" }));
+  await agent.send("new");
+  assert.deepEqual(calls.filter(c => c.url.endsWith("/messages:send")).map(c => c.body.bindingRevision), [1, 1, 2]);
+});
+
+test("desired success cannot renew the active pin after a failed heartbeat", async t => {
+  const { agent, calls, poll, advance } = await reviewing(t);
+  await poll(10000, 2);
+  await poll(20000, 1, "failed");
+  assert.ok(agent.isReady());
+  await poll(30000, 2);
+  assert.equal(agent.isAvailable(), false);
+  advance(90000);
+  await assert.rejects(agent.send("expired"), { code: "status_expired" });
+  assert.equal(calls.length, 5);
+  await poll(100000, 1);
+  assert.ok(agent.isReady());
+});
+
+test("revocation on the active heartbeat blocks both new work and pinned continuation", async t => {
+  const { agent, calls, poll } = await reviewing(t);
+  await agent.send("initial");
+  await poll(10000, 2);
+  await poll(20000, 1, "revoked");
+  assert.equal(agent.info().activeRevision, undefined);
+  assert.ok(agent.info().pendingApproval);
+  await assert.rejects(agent.send("blocked"));
+  await assert.rejects(agent.resumeInput(task.taskId, task.contextId, "blocked"));
+  await poll(30000, 2, "approved");
+  assert.equal(agent.info().activeRevision, 2);
+  assert.equal(calls.filter(c => c.url.endsWith("/messages:send")).length, 1);
+});
