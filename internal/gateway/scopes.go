@@ -20,7 +20,7 @@ import (
 //	op.workspaceRecord(ws)                 load a Workspace
 //	op.resolveScope(scope)                 verify that a scope exists (Project requires its Workspace)
 //	op.authorizeScope(action, ws, p)       authorize a Workbench action on a scope and verify it exists
-//	op.authorizedProject(action, ws, p)    authorizeScope followed by op.project
+//	op.authorizedProject(action, ws, p)    authorizeScope followed by op.currentProject
 //	op.visibleWorkspaces(action)           Workspaces on which the actor holds the action
 
 const (
@@ -77,7 +77,7 @@ func (op *operation) authorizedProject(action, workspaceID, projectID string) (P
 	if err := op.authorizeScope(action, workspaceID, projectID); err != nil {
 		return Project{}, err
 	}
-	return op.project(workspaceID, projectID)
+	return op.currentProject(workspaceID, projectID)
 }
 
 // visibleWorkspaces reports whether the actor holds the action globally or, if
@@ -231,7 +231,7 @@ func setWorkspaceStatus(op *operation) (reply, error) {
 	}
 	if body.Status == workspaceArchived {
 		var open bool
-		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_projects WHERE workspace_id=$1 AND status<>'archived')`, id).Scan(&open); err != nil {
+		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_projects WHERE workspace_id=$1 AND status<>'archived' AND `+currentProjectFilter+`)`, id).Scan(&open); err != nil {
 			return reply{}, err
 		}
 		if open {
@@ -266,9 +266,19 @@ func (op *operation) project(workspaceID, projectID string) (Project, error) {
 		workspaceID, projectID))
 }
 
+// Keep project() available for accepted tasks and other historical records.
+const currentProjectFilter = `(NOT is_subproject OR EXISTS (
+ SELECT FROM gateway_subprojects s
+ JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id)
+ WHERE (s.workspace_id,s.project_id)=(gateway_projects.workspace_id,gateway_projects.id) AND e.ended_at IS NULL))`
+
+func (op *operation) currentProject(workspaceID, projectID string) (Project, error) {
+	return scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE workspace_id=$1 AND id=$2 AND "+currentProjectFilter, workspaceID, projectID))
+}
+
 // managedProject loads the Project named by the route's path values.
 func (op *operation) managedProject() (Project, error) {
-	p, err := op.project(op.request.PathValue("workspace_id"), op.request.PathValue("project_id"))
+	p, err := op.currentProject(op.request.PathValue("workspace_id"), op.request.PathValue("project_id"))
 	if err == nil {
 		op.event.WorkspaceID, op.event.ProjectID, op.event.PolicyVersion = p.WorkspaceID, p.ID, p.PolicyVersion
 		err = op.checkProjectManagement(p)
@@ -292,7 +302,7 @@ func listProjects(op *operation) (reply, error) {
 	}
 	args := []any{workspaceID}
 	filter := op.scopeFilter(projectListAction, &args, "workspace_id", "id")
-	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + filter + ` ORDER BY id`
+	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + currentProjectFilter + ` AND ` + filter + ` ORDER BY id`
 	menu := op.menuView()
 	if menu || len(op.assignmentsFor([]string{workbenchProjectWrite}, Scope{WorkspaceID: workspaceID})) == 0 {
 		rows, err := op.rows(`SELECT id,workspace_id,name,slug,status`+from, args...)
@@ -320,7 +330,7 @@ func listProjects(op *operation) (reply, error) {
 // resolveProjectRef is for consumer lookup after identifying the Workspace.
 // Management and internal lookups continue to require a canonical ID.
 func (op *operation) resolveProjectRef(workspaceID, ref string) (Project, error) {
-	return scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE workspace_id=$1 AND (id=$2 OR slug=$2)", workspaceID, ref))
+	return scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE workspace_id=$1 AND (id=$2 OR slug=$2) AND "+currentProjectFilter, workspaceID, ref))
 }
 
 var projectSlugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)

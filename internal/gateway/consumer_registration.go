@@ -123,7 +123,9 @@ func consumerHandshake(op *operation) (reply, error) {
 			continue
 		}
 		result["index"] = i
-		result["revision"] = max(revision, 1)
+		if result["revision"] == nil {
+			result["revision"] = max(revision, 1)
+		}
 		projects = append(projects, result)
 	}
 	return respond(200, crObject{"workspace": crObject{"id": a.WorkspaceID, "name": workspace}, "apiKey": crObject{"name": name, "expiresAt": expires.UTC()},

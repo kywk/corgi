@@ -143,7 +143,12 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 	if gate == gateNode && actor.nodeID != r.PathValue("node_id") {
 		return principal{}, errNotFound
 	}
-	if err := op.limitConsumerRequest(actor); err != nil {
+	// A transfer must not create a second rate bucket for the source lineage.
+	limitActor := actor
+	if actor.sourceWorkspaceID != "" {
+		limitActor.WorkspaceID = actor.sourceWorkspaceID
+	}
+	if err := op.limitConsumerRequest(limitActor); err != nil {
 		return principal{}, err
 	}
 	return actor, nil

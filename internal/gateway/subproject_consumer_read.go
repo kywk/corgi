@@ -18,7 +18,8 @@ type consumerSubprojectSummary struct {
 		Rename  bool `json:"rename"`
 		Archive bool `json:"archive"`
 	} `json:"permissions"`
-	agents []crObject
+	workspace string
+	agents    []crObject
 }
 
 type consumerSubprojectFilter struct {
@@ -29,17 +30,17 @@ type consumerSubprojectFilter struct {
 
 // Lock only visible current projections. A status filter depends on live
 // resource evidence, so scan in bounded pages until enough matches exist.
-const consumerSubprojectQuery = `SELECT s.project_id,s.external_id,p.name,s.revision,
+const consumerSubprojectQuery = `SELECT s.workspace_id,s.project_id,s.external_id,p.name,s.revision,
  a.can_rename AND s.creator_access_client_id=$3, a.can_archive
  FROM gateway_subprojects s
  JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id) AND p.is_subproject
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.access_client_id,a.project_id)=($1,$3,s.project_id)
- WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
+ ` + currentSubprojectMapping + ` WHERE s.parent_workspace_id=$1 AND s.parent_project_id=$2
  AND NOT a.denied AND (a.derived OR a.independent)
  AND ($4='' OR s.project_id=$4) AND ($5='' OR s.external_id=$5) AND s.project_id>$6
  AND ($8::text[] IS NULL OR s.external_id=ANY($8))
- ORDER BY s.project_id LIMIT $7 FOR SHARE OF s,a,p,e`
+ ORDER BY s.project_id LIMIT $7 FOR SHARE`
 
 func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]consumerSubprojectSummary, error) {
 	a := op.actor
@@ -54,7 +55,7 @@ func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]cons
 		}
 		page, err := collect(rows, func(row scanner) (consumerSubprojectSummary, error) {
 			var s consumerSubprojectSummary
-			err := row.Scan(&s.ID, &s.External, &s.Name, &s.Revision, &s.Permissions.Rename, &s.Permissions.Archive)
+			err := row.Scan(&s.workspace, &s.ID, &s.External, &s.Name, &s.Revision, &s.Permissions.Rename, &s.Permissions.Archive)
 			s.Parent = a.ProjectID
 			s.Permissions.Access = true
 			return s, err
@@ -63,7 +64,7 @@ func (op *operation) readConsumerSubprojects(f consumerSubprojectFilter) ([]cons
 			return nil, err
 		}
 		for _, s := range page {
-			snapshot, err := op.subprojectAvailability(a.WorkspaceID, s.ID, a.accessClientID, a.consumerTargets)
+			snapshot, err := op.subprojectAvailability(s.workspace, s.ID, a.accessClientID, a.consumerTargets)
 			if err != nil {
 				return nil, err
 			}
