@@ -4,7 +4,7 @@
 
 ## 執行條件
 
-先用 Flyway 建好資料庫，完成 Project 發布並備妥可執行的上游。以下以接受 `{"text":"…"}` 的受管別名為例。從宿主的機密設定注入下列環境變數。
+先用 Flyway 建好資料庫，完成 Project 發布並備妥可執行的上游。請管理者為執行 Key 所屬 Access Client、Project 與發布別名核准並啟用配給，再以 [set_default](../consumer-registration/README.md#標準協定與-worker) 明確指定唯一有效版本。標準 A2A 和 Project MCP 新件共用此規則。只有名片或 invoke 授權仍無法送件。以下以接受 `{"text":"…"}` 的受管別名為例。從宿主的機密設定注入下列環境變數。
 
 | 變數 | 用途 |
 | --- | --- |
@@ -14,7 +14,7 @@
 | `GATEWAY_ARTIFACT_DIR` | 已存在、可讀寫且與該部署共用的本機成果目錄 |
 | `GATEWAY_PROJECT` | 目標 Project ID 或 Slug，例如 `reports`。同一任務固定使用相同專案，建議使用永久 ID |
 | `GATEWAY_AGENT_ALIAS` | 已發布的別名，例如 `notes-summary` |
-| `GATEWAY_API_KEY` | 有權對該別名執行 `invoke` 與 `read` 的Workspace API Key，填入原值，程式會加上 Bearer |
+| `GATEWAY_API_KEY` | 有權對該別名執行 `invoke` 與 `read` 的 Workspace API Key，填入原值，程式會加上 Bearer |
 
 ## 送件與查詢
 
@@ -33,7 +33,7 @@ go run ./examples/embedded status '<task-id>'
 
 整合測試另使用[核發](key-issue.json)、[正式環境申請](prod-key-request.json)、[輪替](key-rotation.json)、[交接](key-handover.json)、[複核](key-review.json)與[專案狀態](project-status.json)請求範例。CLI 不會自動執行這些管理操作。
 
-以具名管理身分操作，以下 `W` 代表 `/v1/admin/workspaces/{workspace}`。建立 Project 時提供名稱與選填的 Slug，將回傳的兩個正式 ID 依序填入樣本的 `grants[].projectId`。同名的 `notes-summary` 在第一案可送件及查詢，在第二案只能查詢。執行 CLI 時請選第一案。
+以具名管理身分操作，以下 `W` 代表 `/v1/admin/workspaces/{workspace}`。建立 Project 時提供名稱與選填的 Slug，將回傳的兩個正式 ID 依序填入樣本的 `grants[].projectId`。同名的 `notes-summary` 在第一案具送件及查詢權限，仍須完成上述預設配給。第二案只能讀取原身分可見的任務。執行 CLI 時請選第一案。
 
 若 CI 和正式服務需共用註冊身分，先讀 `GET W/access-clients` 的 revision，以[Access Client 範例](access-client.json)更新版本與 Project ID，送 `PUT W/access-clients/ac_reports`。該例只允許第一個 Project。核發樣本須移除第二個 Project，再加 `"accessClient":"ac_reports"`。CI 授予 requestAgent、registerSkill，targets 留空陣列。正式 Key 可用 discover、invoke、read，targets 只填 notes-summary。兩把 Key 保留各自的譜系。未指定身分時，每次新核發都建立獨立身分。
 

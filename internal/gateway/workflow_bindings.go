@@ -19,17 +19,19 @@ type runTarget struct {
 
 type runBinding struct {
 	reviewPin
-	publication int64
-	members     []string
+	publication    int64
+	target         WorkbenchTarget
+	dispatchPolicy string
+	members        []string
 }
 
 func (op *operation) runBinding(kind, run, action string, t runTarget) (runBinding, error) {
-	var pin runBinding
+	pin := runBinding{target: t.target}
 	var alias string
 	a := op.actor
 	// V10 enforces one default per Client and publication. Its immutable ID
 	// distinguishes a direct Agent from a Group with the same name.
-	err := op.row(`SELECT b.binding_id,b.revision,p.current_revision,p.alias,
+	err := op.row(`SELECT b.binding_id,b.revision,p.current_revision,p.alias,b.dispatch_policy,
  ARRAY(SELECT m.agent_id FROM gateway_binding_members m
  JOIN gateway_agent_grants g USING(workspace_id,agent_id)
  JOIN gateway_company_agents ca ON ca.id=m.agent_id
@@ -72,7 +74,7 @@ func (op *operation) runBinding(kind, run, action string, t runTarget) (runBindi
  (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)
  AND CASE WHEN br.source='platform' THEN pg.resource_id IS NULL OR pg.revoked_at IS NOT NULL
  ELSE rr.status IS NULL OR (rr.status<>'enabled' AND ($11='' OR rr.status<>'retired')) END)
- FOR SHARE OF b,p`, op.regArgs(publicationBinding{Target: t.target}.id(), t.publication, run, kind, t.node, a.consumerID, a.principalID, t.task)...).Scan(&pin.ID, &pin.Revision, &pin.publication, &alias, pq.Array(&pin.members))
+ FOR SHARE OF b,p`, op.regArgs(publicationBinding{Target: t.target}.id(), t.publication, run, kind, t.node, a.consumerID, a.principalID, t.task)...).Scan(&pin.ID, &pin.Revision, &pin.publication, &alias, &pin.dispatchPolicy, pq.Array(&pin.members))
 	if errors.Is(err, sql.ErrNoRows) {
 		return pin, errVersion
 	}
@@ -96,6 +98,18 @@ func (op *operation) runBinding(kind, run, action string, t runTarget) (runBindi
 		return pin, err
 	}
 	return pin, nil
+}
+
+// Run admission checks every pinned target without reserving future slots.
+// Recheck the dispatched node after replay detection, in the insert transaction.
+func (op *operation) admitRunBinding(p Project, pin runBinding) error {
+	return op.admitBinding(p, invocationPublication{
+		EffectivePublication: EffectivePublication{Target: pin.target, Revision: pin.publication},
+		scope:                Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID},
+		pin:                  pin.reviewPin,
+		members:              pin.members,
+		dispatchPolicy:       pin.dispatchPolicy,
+	})
 }
 
 func (op *operation) saveRunBinding(kind, run, node, task string, pin runBinding) error {

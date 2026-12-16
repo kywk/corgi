@@ -22,3 +22,13 @@ class ProjectRoutes(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host.request("")
         opener.assert_not_called()
+
+    def test_version_conflict_stops_dispatch(self):
+        from urllib.error import HTTPError
+        from unittest.mock import Mock
+
+        call = Mock(side_effect=HTTPError("https://gateway.example", 409, "version_mismatch", {}, None))
+        with self.assertRaises(HTTPError) as failure:
+            host.advance({"run_id": "run", "status": "ready", "node_id": "summary"}, call)
+        self.assertEqual(failure.exception.code, 409)
+        call.assert_called_once_with("/run/dispatch", {"node_id": "summary"})

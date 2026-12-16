@@ -194,6 +194,10 @@ func (op *operation) reportLinear(r *linearState) error {
 // Maintenance runs under the same scheduling lock as claim, including when
 // the host is offline. Only due runs are visited.
 func (op *operation) expireLinear() error {
+	// Both run types must see queue failures before their own deadline checks.
+	if err := op.expireRunQueue(); err != nil {
+		return err
+	}
 	rows, err := op.rows(`SELECT id,workspace_id,project_id FROM gateway_linear_runs WHERE deadline<=$1`, op.now)
 	if err != nil {
 		return err

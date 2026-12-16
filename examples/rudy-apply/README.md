@@ -37,7 +37,7 @@ Content-Type: application/json
 4. 候選草稿的案例都通過後，到「版本與管理」執行發布預檢。若此 Project 啟用發布治理或候選草稿增加了必要工具，請由另一個具名管理帳號讀取相同預檢並核准。確認發布後，從版本詳情查閱方案、使用的試跑及發布、覆核紀錄。
 
 ```http
-POST /v1/admin/workspaces/qa/projects/sample-project/agent-resources/sample-resource/sandbox/evidence/runs
+POST /v1/admin/workspaces/qa/projects/prj_00000000-0000-4000-8000-000000000001/agent-resources/sample-resource/sandbox/evidence/runs
 Content-Type: application/json
 
 {"expected_plan_version":2,"expected_draft_version":3,"case_ids":["second-case"],"idempotency_key":"sample-selected-retest"}

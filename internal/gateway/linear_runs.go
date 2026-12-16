@@ -142,6 +142,13 @@ func (op *operation) startLinear(p Project, s Scope) (string, error) {
 	if _, err := op.checkLinear(d, false, pins); err != nil {
 		return "", err
 	}
+	for _, n := range path {
+		if n.Kind == "target" {
+			if err := op.admitRunBinding(p, pins[n.ID]); err != nil {
+				return "", err
+			}
+		}
+	}
 	id, err = randomID("linear-")
 	if err != nil {
 		return "", err
@@ -375,6 +382,9 @@ func (op *operation) enqueueLinearTask(p Project, r *linearState, n linearNode, 
 	}
 	if rev != n.Publication {
 		return "", errVersion
+	}
+	if err := op.admitRunBinding(p, pin); err != nil {
+		return "", err
 	}
 	route.Agents = pin.members
 	ids, err := op.workbenchCandidateOrder(r.scope, rev, route)

@@ -6,7 +6,7 @@ import type { AdminRequest, AdminSession } from '../api';
 import { Panel, ReadFeedback, useAdminRead } from '../components';
 import { scopedHref } from '../routes';
 import { workbenchAction } from '../workbench/workbench-auth';
-import { Observations } from './instances';
+import { BindingRuntime, Observations } from './instances';
 import { ExportPanel } from './export';
 import { ReviewDetail } from './detail';
 import { blockers, elapsed, initial, kinds, listReviews, matches, needsMe, pending, reviewPath, states, views } from './reviews';
@@ -126,6 +126,7 @@ function ReviewList({ request, scope, session, filters, pages, position, change,
     link?.scrollIntoView({ block: 'nearest' });
   }, [read.data, position]);
   const now = Date.parse(read.updatedAt ?? '');
+  const canObserve = session.actor.kind === 'human' && !!session.actor.id && workbenchAction(session, 'instance.read', scope);
   const rows = read.data?.registrations.filter(r => matches(r, filters, session.actor.id, now));
   const next = read.data?.nextCursor;
   const empty = filters.view !== 'enabled' && !cursor && !next && !read.data?.registrations.length && !filters.kind && !filters.status && !filters.accessClient;
@@ -139,8 +140,7 @@ function ReviewList({ request, scope, session, filters, pages, position, change,
           clients={[...new Set(rows.map(r => r.accessClient))]} />
         {rows.some(r => r.items.some(i => i.kind === 'agent' && i.status === 'enabled')) && <div>
           <h3>已啟用配給</h3>
-          <p>Agent 在線狀態未知 · 可否送件未知 · 能否立即執行未知</p>
-          <p className="ag-hint">請從 SDK 確認是否在線但忙碌或可排隊。查核最後送件時，請開啟申請，選擇需求後預覽影響與管理版本。</p>
+          {canObserve && <p className="ag-hint">依消費端的專案授權評估。實際送件仍須驗證使用的 API Key。個體數只計入可對應此配給版本的心跳。</p>}
         </div>}
       </>}
       {rows && <>
@@ -162,8 +162,10 @@ function ReviewList({ request, scope, session, filters, pages, position, change,
                 {[...new Set(items.map(i => i.status))].map(status => <StatusBadge key={status}>
                   {states[status]} {items.filter(i => i.status === status).length}</StatusBadge>)}</td>
               <td>{filters.view === 'enabled' && items.filter(i => i.kind === 'agent' && i.status === 'enabled').map(i =>
-                <p key={i.itemId}><strong>{i.name}</strong> · {i.bindingId && i.bindingRevision
-                  ? i.bindingId + ' r' + i.bindingRevision : '未提供配給版本'}</p>)}
+                <div key={i.itemId}><strong>{i.name}</strong> · {i.bindingId && i.bindingRevision
+                  ? i.bindingId + ' r' + i.bindingRevision : '未提供配給版本'}
+                  <BindingRuntime item={i} allowed={canObserve} />
+                </div>)}
                 {items.some(i => needsMe(i, session.actor.id)) && <div><strong>需我處理</strong></div>}
                 {reasons.length ? reasons.join('、') : items.some(pending) ? '待檢視處理條件' : '未回報阻擋原因'}</td>
               <td>{ageText(elapsed(review, now))}</td>

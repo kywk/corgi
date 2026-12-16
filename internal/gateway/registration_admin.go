@@ -14,12 +14,13 @@ import (
 
 type reviewRequest struct {
 	*operation
-	project     Project
-	scope       Scope
-	reg         string
-	items       []regItem
-	input       crObject
-	operationID string
+	project         Project
+	scope           Scope
+	reg             string
+	items           []regItem
+	runtimeByClient map[string]*reviewRuntime
+	input           crObject
+	operationID     string
 }
 
 func (g *Gateway) registrationAdminRoutes() {
@@ -234,6 +235,7 @@ func reviewItemView(item regItem) crObject {
 }
 func (q *reviewRequest) detail() (crObject, error) { return q.review(true) }
 func (q *reviewRequest) review(detail bool) (crObject, error) {
+	readRuntime := q.can("instance.read", q.scope)
 	readBody := detail && q.can("resource.export", q.scope)
 	var at time.Time
 	if err := q.row("SELECT created_at FROM gateway_registrations WHERE "+regScope+" AND id=$4", q.regArgs(q.reg)...).Scan(&at); err != nil {
@@ -242,6 +244,13 @@ func (q *reviewRequest) review(detail bool) (crObject, error) {
 	items := []crObject{}
 	for _, i := range q.items {
 		x := reviewItemView(i)
+		if readRuntime && i.kind == "agent" && i.binding.ID != "" {
+			runtime, err := q.bindingObservation(i)
+			if err != nil {
+				return nil, err
+			}
+			x["runtime"] = runtime
+		}
 		if detail {
 			var body, priorBody, priorDeclaration []byte
 			var previous, actor, suggestion string

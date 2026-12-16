@@ -81,3 +81,25 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 		t.Fatal("retried before Retry-After elapsed")
 	}
 }
+
+func TestSubmitStopsOnDenialOrVersionConflict(t *testing.T) {
+	for _, code := range []int{http.StatusForbidden, http.StatusConflict} {
+		calls := 0
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			defer r.Body.Close()
+			calls++
+			w := httptest.NewRecorder()
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(code)
+			return w.Result(), nil
+		})}
+		resp, err := Submit(t.Context(), client, "https://gateway.example.invalid/v1/projects/reports/agents/summary/http", "sample", "monthly-example", "monthly")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if calls != 1 || resp.StatusCode != code {
+			t.Fatalf("HTTP %d: got %d after %d calls", code, resp.StatusCode, calls)
+		}
+	}
+}

@@ -1,7 +1,7 @@
 {
   "rudy_sandbox_test_sites": [
     {
-      "project_id": "sample-project",
+      "project_id": "prj_00000000-0000-4000-8000-000000000001",
       "workspace_id": "qa",
       "id": "ticket-test",
       "name": "工單測試站",

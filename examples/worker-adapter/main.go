@@ -33,6 +33,19 @@ func newWorker(run framework, store runtime.ResultStore) runtime.Worker {
 		if err != nil {
 			return runtime.Outcome{Status: runtime.Failed}, nil
 		}
+		if a.RequiresOutput() {
+			if a.OutputRequired {
+				data, err := json.Marshal(map[string]string{"answer": output})
+				if err != nil {
+					return runtime.Outcome{Status: runtime.Failed}, nil
+				}
+				output = string(data)
+			}
+			if !a.ValidOutput(output) {
+				return runtime.Outcome{Status: runtime.Failed}, nil
+			}
+			return runtime.Outcome{Status: runtime.Succeeded, Output: &output}, nil
+		}
 		ref, err := store(ctx, a, output)
 		if ctx.Err() != nil {
 			return runtime.Outcome{Status: runtime.Cancelled}, nil
@@ -62,7 +75,7 @@ func main() {
 		Lease:       runtime.Lease{AttemptID: "attempt-example", LeaseVersion: 1},
 		TaskID:      "task-example",
 		WorkspaceID: "example-team",
-		ProjectID:   "word-count",
+		ProjectID:   "prj_00000000-0000-4000-8000-000000000001",
 		UserID:      "example-user",
 		Input:       json.RawMessage(`{"text":"one two three"}`),
 	}

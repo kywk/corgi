@@ -2,7 +2,7 @@
   "agent_resource_policy_host_approvals": [
     {
       "node_id": "sandbox-a",
-      "project_id": "sample-project",
+      "project_id": "prj_00000000-0000-4000-8000-000000000001",
       "workspace_id": "qa",
       "model_route": "gateway",
       "runtime_capabilities": ["layered_load", "gateway_tools_only", "egress_isolation"]

@@ -41,6 +41,7 @@ func main() {
 		}
 	})
 	defer unsubscribe()
+	var lastContext string
 	for in.Scan() {
 		f := strings.Fields(in.Text())
 		a := client.Agent(f[1])
@@ -50,13 +51,24 @@ func main() {
 			fmt.Printf("%s %t %s %t %t %s@%d %s\n", s.Connection, s.Enabled, s.Online, s.Available, s.Ready, s.BindingID, s.BindingRevision, s.Registration)
 		case "recovered":
 			fmt.Println(recovered.Load())
-		case "send":
-			task, err := a.SendMessage(ctx, corgi.SendMessageRequest{Message: corgi.Message{MessageID: f[2], Role: "ROLE_USER", Parts: []corgi.Part{corgi.NewDataPart(map[string]any{"note_id": "welcome"})}}})
+		case "reason":
+			fmt.Println(a.Status().Reason)
+		case "send", "follow":
+			var contextID string
+			if f[0] == "follow" {
+				contextID = lastContext
+			}
+			task, err := a.SendMessage(ctx, corgi.SendMessageRequest{Message: corgi.Message{MessageID: f[2], ContextID: contextID, Role: "ROLE_USER", Parts: []corgi.Part{corgi.NewDataPart(map[string]any{"note_id": "welcome"})}}})
 			var blocked *corgi.AgentUnavailableError
+			var project *corgi.ProjectUnavailableError
+			var api *corgi.APIError
 			switch {
 			case err == nil:
+				lastContext = task.ContextID
 				fmt.Println("task", task.ID)
-			case errors.As(err, &blocked):
+			case errors.As(err, &api):
+				fmt.Println("HTTP", api.StatusCode, api.Code)
+			case errors.As(err, &blocked), errors.As(err, &project):
 				fmt.Println("blocked")
 			default:
 				fmt.Printf("unexpected %T\n", err)

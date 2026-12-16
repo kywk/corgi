@@ -19,9 +19,10 @@ func (op *operation) reserveWorkflowClaim(t taskState) error {
 
 func (op *operation) allowWorkflowResume(taskID string) error {
 	var step int
+	var run, agent string
 	var closed bool
 	var available, required int64
-	err := op.row(`SELECT m.step,r.closed_at IS NOT NULL,
+	err := op.row(`SELECT r.id,coalesce(s.agent_id,''),m.step,r.closed_at IS NOT NULL,
 		r.model_request_limit-r.model_requests_allocated-draft.model_requests, COALESCE(s.model_requests,0)
 		FROM (
 			SELECT id AS run_id,0 AS step FROM gateway_workflow_runs WHERE parent_task_id=$1
@@ -29,7 +30,7 @@ func (op *operation) allowWorkflowResume(taskID string) error {
 		) m JOIN gateway_workflow_runs r ON r.id=m.run_id
 		JOIN gateway_workflow_steps draft ON draft.run_id=r.id AND draft.step=2
 		LEFT JOIN gateway_workflow_steps s ON s.run_id=r.id AND s.step=m.step`, taskID).
-		Scan(&step, &closed, &available, &required)
+		Scan(&run, &agent, &step, &closed, &available, &required)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -42,7 +43,33 @@ func (op *operation) allowWorkflowResume(taskID string) error {
 	if required > available {
 		return errBudget
 	}
-	return nil
+	p, err := op.workflowProject()
+	if err != nil {
+		return err
+	}
+	pin, err := op.runBinding("workflow", run, "resume", runTarget{node: workflowNodes[step], target: WorkbenchTarget{"agent", agent}, task: taskID})
+	if err != nil {
+		return err
+	}
+	return op.admitRunBinding(p, pin)
+}
+
+// Run tasks have no gateway_messages. Linear failover may change updated_at,
+// so use creation time except for a summary requeued with new input.
+func (op *operation) expireRunQueue() error {
+	_, err := op.exec(`UPDATE gateway_tasks t SET status='failed',reason_code='queue_timeout',updated_at=$1
+ FROM gateway_run_binding_pins u
+ JOIN gateway_binding_revisions b ON (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)=
+ (u.workspace_id,u.project_id,u.access_client_id,u.binding_id,u.binding_revision)
+ JOIN gateway_publication_revisions r ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=
+ (b.workspace_id,b.project_id,b.publication_id,b.publication_revision)
+ JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=
+ (r.workspace_id,r.project_id,r.contract_id,r.contract_version)
+ WHERE t.id=u.task_id AND t.status='queued' AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
+ AND NOT EXISTS (SELECT FROM gateway_attempts a WHERE a.id=t.attempt_id AND a.reclaimed_at IS NULL)
+ AND CASE WHEN u.run_kind='workflow' AND t.resume_input IS NOT NULL THEN t.updated_at ELSE t.created_at END
+ + c.timeout_seconds * interval '1 second' <= $1`, op.now)
+	return err
 }
 
 type stoppedWorkflow struct {
