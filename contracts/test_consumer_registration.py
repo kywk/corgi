@@ -35,7 +35,10 @@ def digest(value):
 WIRE = json.loads((ROOT.parent / "integration/testdata/subproject/cases.json").read_text())["wire"]
 SP = "/v1/projects/{project}/subprojects"
 RATE = "/v1/admin/workspaces/{workspace_id}/access-clients/{id}/subproject-policy"
-SP1 = {
+BINDINGS = "/v1/admin/workspaces/{workspace_id}/subproject-bindings/"
+SUBPROJECT_OPS = {
+    (BINDINGS + "preview", "post"): "binding.manage",
+    (BINDINGS + "apply", "post"): "binding.manage",
     (SP, "post"): "discover + createSubproject",
     (SP, "get"): "discover",
     (SP + "/{childId}", "get"): "discover",
@@ -94,7 +97,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(len(rows), 19)
         expected = {(path.replace("P/", P).replace("A/", ADMIN), method.lower()):
                     permission.replace(" / ", " | ") for method, path, permission in rows}
-        expected.update(SP1)
+        expected.update(SUBPROJECT_OPS)
         actual = {}
         for path, methods in API["paths"].items():
             for method, op in methods.items():
@@ -102,22 +105,78 @@ class RegistrationTest(unittest.TestCase):
                 auth = "AdminSessionCookie" if path.startswith("/v1/admin/") else "WorkspaceBearer"
                 self.assertEqual(op["security"], [{auth: []}])
                 required = {"400", "401", "403", "404"}
-                if (path, method) not in SP1 or method != "get":
+                if (path, method) not in SUBPROJECT_OPS or method != "get":
                     required.add("409")
-                if (path, method) not in SP1 or path.startswith(SP):
+                if (path, method) not in SUBPROJECT_OPS or path.startswith(SP):
                     required.add("429")
                 self.assertTrue(required <= op["responses"].keys())
                 self.assertEqual("requestBody" in op, method in ("post", "patch"))
         self.assertEqual(expected, actual)
+
+    def test_subproject_execution(self):
+        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp2.json").read_text())["wire"]
+        for name in ("mixedSelector", "agent_not_configured", "target_disabled", "project_suspended"):
+            wire[name] = WIRE[name]
+        for name, case in wire.items():
+            with self.subTest(name=name):
+                path = re.sub(r"^/v1/projects/[^/]+/", P, case["path"])
+                if "/subprojects/" in path:
+                    path = SP + "/{childId}"
+                op = API["paths"][path.replace("/demo/", "/{workspace_id}/")][case["method"].lower()]
+                if "requestBody" in op and name != "mixedSelector":
+                    schema = op["requestBody"]["content"]["application/json"]["schema"]
+                    validator(schema["$ref"].split("/")[-1]).validate(case["body"])
+                response = op["responses"][str(case["http"])]
+                if "$ref" in response:
+                    response = API["components"]["responses"][response["$ref"].split("/")[-1]]
+                schema = response["content"]["application/json"]["schema"]
+                validator(schema["$ref"].split("/")[-1]).validate(case["response"])
+
+        preview, apply = wire["preview"], wire["apply"]
+        self.assertEqual(apply["body"], preview["body"] | dict(previewHash=preview["response"]["previewHash"]))
+        body = apply["body"]
+        self.assertEqual(body["previewHash"], apply["response"]["previewHash"])
+        mixed = wire["mixedVisibility"]["response"]
+        self.assertEqual([p["index"] for p in mixed["projects"]], [0])
+        denied, = mixed["errors"]
+        self.assertEqual((denied["index"], denied["code"]), (1, "project_inaccessible"))
+        validator("SubprojectBindingsPreviewRequest").validate(preview["body"] | dict(bindings=[]))
+        self.reject("SubprojectBindingsApplyRequest", preview["body"], body | dict(bindings=[]),
+                    body | dict(previewHash="stale"), body | dict(bindings=body["bindings"] * 101),
+                    body | dict(bindings=[{k: v for k, v in body["bindings"][0].items() if k != "enabled"}]))
+        self.reject("SubprojectBindingsApplyResult", preview["response"])
+        detail = wire["partialDetail"]["response"]
+        self.assertEqual((detail["status"], detail["available"], detail["total"]), ("PARTIALLY_AVAILABLE", 1, 2))
+        self.assertEqual(wire["partialAvailability"]["response"]["agents"], detail["agents"])
+        writer, = [a for a in detail["agents"] if a["available"]]
+        pin, = [b for b in apply["response"]["bindings"] if b["enabled"]]
+        self.reject("SubprojectBindingState", {k: v for k, v in pin.items() if k != "bindingRevision"})
+        for key in ("name", "bindingId", "bindingRevision"):
+            self.assertEqual(pin[key], writer[key])
+            self.assertEqual(writer[key], wire["send"]["body"][key])
+        self.assertEqual(wire["send"]["path"], f"/v1/projects/{detail['id']}/messages:send")
 
     def test_subproject_wire(self):
         def check(schema, value):
             return Draft202012Validator(dict(schema, components=API["components"]),
                                         format_checker=FormatChecker()).is_valid(value)
 
-        for name in ("childHello", "mixedSelector"):
-            self.reject("Handshake", WIRE[name]["body"])
-        self.reject("HandshakeResult", WIRE["childHello"]["response"])
+        hello = WIRE["childHello"]
+        validator("Handshake").validate(hello["body"])
+        validator("HandshakeResult").validate(hello["response"])
+        self.reject("Handshake", WIRE["mixedSelector"]["body"])
+        selector = hello["body"]["projects"][0]
+        child = hello["response"]["projects"][0]
+        parent_id = child["parentProjectId"]
+        validator("ProjectRequest").validate(selector | dict(subproject=dict(parent=parent_id, externalProjectId="..")))
+        manifest = dict(source="manifest", agents=[], resources=[], manifestHash=HASH)
+        self.reject("ProjectRequest", dict(source="discover", manifestVersion="1.0"),
+                    selector | manifest, selector | manifest | dict(ref="testing"), selector | dict(agents=[]),
+                    selector | dict(subproject=dict(parent={"id": parent_id}, externalProjectId="x")),
+                    selector | dict(subproject=dict(parent="testing", externalProjectId="/")),
+                    selector | dict(subproject=selector["subproject"] | dict(workspace="other")))
+        self.reject("ProjectResult", child | dict(parentProjectId="testing"),
+                    child | dict(permissions=child["permissions"] | dict(createSubproject=True)))
         validator("HandshakeResult").validate(WIRE["parentHello"]["response"])
         parent = WIRE["parentHello"]["response"]["projects"][0]
         self.reject("ProjectResult", parent | dict(permissions=parent["permissions"] | dict(createSubproject=1)))

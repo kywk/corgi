@@ -73,6 +73,98 @@
     }
   ],
   "paths": {
+    "/v1/admin/workspaces/{workspace_id}/subproject-bindings/preview": {
+      "post": {
+        "operationId": "previewSubprojectBindings",
+        "description": "限現屬工作區具名管理員。預覽單一子案當地配給。空陣列列出需求，未寫入。需求名不得重複。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "binding.manage",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingsPreviewRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingsPreviewResult"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "binding.manage"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/subproject-bindings/apply": {
+      "post": {
+        "operationId": "applySubprojectBindings",
+        "description": "限現屬工作區具名管理員。提交同案預覽內容與 previewHash，重驗權限、修訂及資源。需求名不得重複，須明確啟用。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "binding.manage",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingsApplyRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingsApplyResult"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "binding.manage"
+      }
+    },
     "/v1/projects/{project}/subprojects": {
       "post": {
         "operationId": "createSubproject",
@@ -22926,6 +23018,7 @@
     "/v1/projects/{project}/messages:send": {
       "post": {
         "operationId": "sendMessage",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -23100,6 +23193,7 @@
     "/v1/projects/{project}/messages:stream": {
       "post": {
         "operationId": "streamMessage",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -24981,6 +25075,7 @@
     "/v1/projects/{project}/availability": {
       "get": {
         "operationId": "getAvailability",
+        "description": "子案使用正式 ID，不帶 manifestHash。304 不延長證據。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -25240,6 +25335,7 @@
     "/v1/projects/{project}/availability/query": {
       "post": {
         "operationId": "queryAvailability",
+        "description": "子案不支援此操作，回 400 invalid_request。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -25665,6 +25761,7 @@
     "/v1/handshake": {
       "post": {
         "operationId": "handshake",
+        "description": "每項擇一提供 ref 或 subproject。子案限 discover，回來源 accessClient 與正式 parentProjectId。無權項目依 index 回 project_inaccessible。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -30849,6 +30946,162 @@
       }
     },
     "schemas": {
+      "SubprojectSelector": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["parent", "externalProjectId"],
+        "properties": {
+          "parent": {
+            "oneOf": [{"$ref": "#/components/schemas/RegistrationProjectId"}, {"$ref": "#/components/schemas/RegistrationSlug"}]
+          },
+          "externalProjectId": {"$ref": "#/components/schemas/ExternalProjectId"}
+        }
+      },
+      "SubprojectPublication": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["publicationId", "publicationRevision", "alias", "agentId"],
+        "properties": {
+          "publicationId": {"$ref": "#/components/schemas/Identifier"},
+          "publicationRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "alias": {"type": "string", "minLength": 1},
+          "agentId": {"type": "string", "minLength": 1}
+        }
+      },
+      "SubprojectBindingChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "publicationId", "publicationRevision", "enabled"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/RegistrationName"},
+          "publicationId": {"$ref": "#/components/schemas/Identifier"},
+          "publicationRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "enabled": {"type": "boolean"}
+        }
+      },
+      "SubprojectBindingState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "requirementId", "requirementRevision", "skills", "enabled", "missing"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/RegistrationName"},
+          "requirementId": {"type": "string", "minLength": 1},
+          "requirementRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "skills": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "enabled": {"type": "boolean"},
+          "missing": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "bindingId": {"$ref": "#/components/schemas/RegistrationBindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "publicationId": {"$ref": "#/components/schemas/Identifier"},
+          "publicationRevision": {"$ref": "#/components/schemas/RegistrationRevision"}
+        },
+        "dependentRequired": {
+          "bindingId": ["bindingRevision", "publicationId", "publicationRevision"],
+          "bindingRevision": ["bindingId", "publicationId", "publicationRevision"],
+          "publicationId": ["bindingId", "bindingRevision", "publicationRevision"],
+          "publicationRevision": ["bindingId", "bindingRevision", "publicationId"]
+        },
+        "if": {"properties": {"enabled": {"const": true}}},
+        "then": {"required": ["bindingId"]}
+      },
+      "SubprojectBindingPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "requirementId", "requirementRevision", "skills", "enabled", "missing"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/RegistrationName"},
+          "requirementId": {"type": "string", "minLength": 1},
+          "requirementRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "skills": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "enabled": {"type": "boolean"},
+          "missing": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "bindingId": {"$ref": "#/components/schemas/RegistrationBindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "publicationId": {"$ref": "#/components/schemas/Identifier"},
+          "publicationRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "proposed": {"$ref": "#/components/schemas/SubprojectBindingChange"}
+        },
+        "dependentRequired": {
+          "bindingId": ["bindingRevision", "publicationId", "publicationRevision"],
+          "bindingRevision": ["bindingId", "publicationId", "publicationRevision"],
+          "publicationId": ["bindingId", "bindingRevision", "publicationRevision"],
+          "publicationRevision": ["bindingId", "bindingRevision", "publicationId"]
+        },
+        "if": {"properties": {"enabled": {"const": true}}},
+        "then": {"required": ["bindingId"]}
+      },
+      "SubprojectBindingConflictError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string", "enum": ["revision_conflict", "invalid_state"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "SubprojectBindingsPreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "revision", "bindings"],
+        "properties": {
+          "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "bindings": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/SubprojectBindingChange"},
+            "minItems": 0,
+            "maxItems": 100
+          }
+        }
+      },
+      "SubprojectBindingsPreviewResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "revision", "previewHash", "publications", "bindings"],
+        "properties": {
+          "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "previewHash": {"$ref": "#/components/schemas/RegistrationDigest"},
+          "publications": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectPublication"}},
+          "bindings": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectBindingPreview"}}
+        }
+      },
+      "SubprojectBindingsApplyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "revision", "bindings", "previewHash"],
+        "properties": {
+          "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "bindings": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/SubprojectBindingChange"},
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "previewHash": {"$ref": "#/components/schemas/RegistrationDigest"}
+        }
+      },
+      "SubprojectBindingsApplyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "revision", "previewHash", "publications", "bindings", "auditId"],
+        "properties": {
+          "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "previewHash": {"$ref": "#/components/schemas/RegistrationDigest"},
+          "publications": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectPublication"}},
+          "bindings": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectBindingState"}},
+          "auditId": {"type": "string", "minLength": 1}
+        }
+      },
       "ExternalProjectId": {
         "type": "string",
         "minLength": 1,
@@ -35173,7 +35426,8 @@
           "project_inaccessible",
           "target_inaccessible",
           "target_disabled",
-          "action_denied"
+          "action_denied",
+          "agent_not_configured"
         ]
       },
       "Error": {
@@ -52643,9 +52897,7 @@
             "type": "string",
             "minLength": 1
           },
-          "parentProjectId": {
-            "type": "null"
-          }
+          "parentProjectId": {"oneOf": [{"$ref": "#/components/schemas/CanonicalProjectId"}, {"type": "null"}]}
         }
       },
       "ConsumerProjectPage": {
@@ -52807,9 +53059,7 @@
             "type": "string",
             "minLength": 1
           },
-          "parentProjectId": {
-            "type": "null"
-          },
+          "parentProjectId": {"oneOf": [{"$ref": "#/components/schemas/RegistrationProjectId"}, {"type": "null"}]},
           "permissions": {
             "type": "object",
             "additionalProperties": false,
@@ -52857,7 +53107,11 @@
           "name",
           "parentProjectId",
           "permissions"
-        ]
+        ],
+        "if": {"properties": {"parentProjectId": {"type": "string"}}},
+        "then": {
+          "properties": {"permissions": {"properties": {"createSubproject": {"const": false}}}, "missing": {"maxItems": 0}}
+        }
       },
       "RegistrationProjectId": {
         "type": "string",
@@ -54651,6 +54905,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "subproject": {"$ref": "#/components/schemas/SubprojectSelector"},
           "ref": {
             "$ref": "#/components/schemas/RegistrationProject"
           },
@@ -54711,7 +54966,6 @@
           }
         },
         "required": [
-          "ref",
           "source",
           "manifestVersion"
         ],
@@ -54749,7 +55003,11 @@
             "agents",
             "resources"
           ]
-        }
+        },
+        "oneOf": [
+          {"required": ["ref"], "not": {"required": ["subproject"]}},
+          {"required": ["subproject"], "not": {"required": ["ref"]}, "properties": {"source": {"const": "discover"}}}
+        ]
       },
       "RegistrationProject": {
         "oneOf": [

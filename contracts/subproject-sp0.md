@@ -1,6 +1,6 @@
 # SP01 子專案目標契約（AC01）
 
-依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP1 已開放建立、查詢與政策管理，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
+依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP2 增加同工作區握手、心跳、單案配置與執行，獨立授權與批次仍屬後續批次，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
 
 ## 現行差異（ec6b2d6）
 
@@ -63,12 +63,13 @@ W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。
 | 409 | agent_not_configured | SDK 保留 externalProjectId、需求名、retryable=false。無任務、預留、派工、排隊或回退 |
 | 429 | rate_limited | Retry-After 整數秒，等待後沿用原建立鍵 |
 
-錯誤外框沿用 HTTP v1 的 error.code、error.message。逾時結果未知僅建立可沿用原鍵重試。送件不自動重播，A2A、MCP、Group、工作流與工具共用拒絕判斷，保留各協定外框。
+錯誤外框沿用 HTTP v1 的 error.code、error.message。握手、心跳與送件另含 retryable、actionRequired、traceId。逾時結果未知僅建立可沿用原鍵重試。送件不自動重播，A2A、MCP、Group、工作流與工具共用拒絕判斷，保留各協定外框。
 
 ## 共用向量
 
 [cases.json](../integration/testdata/subproject/cases.json) 的 services 對應母案各身分核准需求。wire 是案例名對交換物件，每筆含 method、path、http、response，按需帶 body、headers、responseHeaders。split、client 只供測試選情境。各案例獨立，省略共通認證與 Content-Type。
 
+- [SP2 向量](../integration/testdata/subproject/sp2.json) 以同一子案示範正式 ID 握手、混合可見範圍、單案預覽與套用、部分可用心跳及送件。管理拒絕案例各自假設修訂已變、資源不符、跨範圍或缺權。
 - createWorkspace、createProject 示範同母案、同身分的兩種切分。replay 沿用第一筆鍵。衝突案例以第一筆已建立為前提。
 - otherClient 尚未授權，independent 已獨立授權。detail 的 writer、reviewer 與第二服務的 reviewer、auditor 只交集 reviewer。denied 假設單案明拒。
 - rename、archive 假設管理員已開權，stale 重用舊修訂。送件拒絕案例假設用戶端仍持舊配給參照。錯誤碼命名的案例各自預設對應的拒絕條件。

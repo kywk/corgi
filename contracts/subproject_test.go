@@ -29,7 +29,7 @@ func spRead(t *testing.T) spCases {
 	return data
 }
 
-// AC01 核對 HTTP v1 範例、母案握手與 SP1 公開操作。
+// AC01 核對 HTTP v1 範例、母子案握手與 SP2 公開操作。
 func TestSubprojectAC01Published(t *testing.T) {
 	doc, err := os.ReadFile("http-v1.md")
 	if err != nil {
@@ -46,8 +46,10 @@ func TestSubprojectAC01Published(t *testing.T) {
 	}
 	readJSON(t, "../integration/testdata/subproject/cases.json", &cases)
 	create := cases.Wire["createWorkspace"]
+	child := cases.Wire["childHello"]
 	for label, raw := range map[string]json.RawMessage{
 		"handshake request": shared.Request, "handshake response": shared.Response,
+		"child request":  child.Body,
 		"create request": create.Body, "create response": create.Response,
 	} {
 		var want map[string]any
@@ -79,16 +81,18 @@ func TestSubprojectAC01Published(t *testing.T) {
 			const w = "/v1/admin/workspaces/{workspace_id}"
 			const a = w + "/projects/{project_id}"
 			wantRoutes := map[string][]string{
-				p:                        {"get", "post"},
-				p + "/{childId}":         {"get"},
-				a + "/subprojects":       {"get"},
-				a + "/subproject-policy": {"patch"},
+				p:                                  {"get", "post"},
+				w + "/subproject-bindings/preview": {"post"},
+				w + "/subproject-bindings/apply":   {"post"},
+				p + "/{childId}":                   {"get"},
+				a + "/subprojects":                 {"get"},
+				a + "/subproject-policy":           {"patch"},
 				w + "/access-clients/{id}/subproject-policy": {"patch"},
 			}
 			for path, methods := range wantRoutes {
 				for _, method := range methods {
 					if api.Paths[path][method] == nil {
-						t.Errorf("missing SP1 operation %s %s", method, path)
+						t.Errorf("missing subproject operation %s %s", method, path)
 					}
 				}
 			}
@@ -103,27 +107,17 @@ func TestSubprojectAC01Published(t *testing.T) {
 			}
 			schemas := api.Components.Schemas
 			selector := schemas[spec.request]
-			if !slices.Contains(selector.Required, "ref") || string(selector.AdditionalProperties) != "false" {
-				t.Fatal("check selector contract")
-			}
-			if _, ok := selector.Properties["subproject"]; ok {
-				t.Fatal("selector already published")
+			if slices.Contains(selector.Required, "ref") || len(selector.OneOf) != 2 || string(selector.AdditionalProperties) != "false" {
+				t.Fatal("expected closed selector with alternatives")
 			}
 			checkAvailabilityExchange(t, api, cases.Wire["parentHello"])
-			var types struct {
-				Components struct {
-					Schemas map[string]struct {
-						Properties map[string]struct{ Type json.RawMessage }
-					}
-				}
-			}
-			readJSON(t, spec.file, &types)
+			checkAvailabilityExchange(t, api, child)
 			for _, name := range []string{spec.result, "ConsumerProjectSummary"} {
 				if name == "ConsumerProjectSummary" && spec.file != "openapi-v1.json" {
 					continue
 				}
-				if string(types.Components.Schemas[name].Properties["parentProjectId"].Type) != `"null"` {
-					t.Errorf("%s parentProjectId no longer null-only", name)
+				if len(schemas[name].Properties["parentProjectId"].OneOf) != 2 {
+					t.Errorf("%s must support parent and child", name)
 				}
 			}
 		})
@@ -172,7 +166,14 @@ func TestSubprojectAC01Vectors(t *testing.T) {
 			}
 			if code != "" {
 				e := x.Response["error"].(map[string]any)
-				if codes[code] != http || e["code"] != code || len(x.Response) != 1 || len(e) != 2 || strings.TrimSpace(e["message"].(string)) == "" {
+				fields := 2
+				if path == "/v1/handshake" || strings.HasSuffix(path, "/messages:send") {
+					fields = 5
+					if e["retryable"] != false || e["traceId"] == nil || e["actionRequired"] == nil {
+						t.Fatal("missing registration problem")
+					}
+				}
+				if codes[code] != http || e["code"] != code || len(x.Response) != 1 || len(e) != fields || strings.TrimSpace(e["message"].(string)) == "" {
 					t.Fatal("incorrect error envelope")
 				}
 				if http == 404 && !reflect.DeepEqual(e, hidden) {
