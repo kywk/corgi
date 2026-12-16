@@ -126,9 +126,9 @@ func TestConsumerSubprojectRoutes(t *testing.T) {
 		{"POST", p, "POST /v1/projects/{project}/subprojects"},
 		{"GET", p, "GET /v1/projects/{project}/subprojects"},
 		{"GET", p + "/" + projectB, "GET /v1/projects/{project}/subprojects/{childId}"},
-		{"POST", p + "/status-query", ""},
-		{"PATCH", p + "/" + projectB, ""},
-		{"POST", p + "/" + projectB + "/archive", ""},
+		{"POST", p + "/status-query", "POST /v1/projects/{project}/subprojects/status-query"},
+		{"PATCH", p + "/" + projectB, "PATCH /v1/projects/{project}/subprojects/{childId}"},
+		{"POST", p + "/" + projectB + "/archive", "POST /v1/projects/{project}/subprojects/{childId}/archive"},
 	} {
 		_, pattern := g.mux.Handler(httptest.NewRequest(tc.method, tc.path, nil))
 		if pattern != tc.pattern {
