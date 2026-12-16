@@ -1,6 +1,6 @@
 # 必要驗收與證據
 
-CR3 的 AC04–06、AC11–14 已驗證 Gateway 端，完整跨語、管理台與心跳仍待後續批次。[分批證據](../../handoff/consumer-registration.md)。CR2 的 AC01、03、07 註冊部分已通過實連與並行測試，仍須驗證啟用、拒絕與熱更新。CR0 的契約與原型已通過[離線驗證](../../handoff/consumer-registration.md)，以下案例仍須以正式實作驗收。以[空專案範例](fixtures/first.yaml)為共同資料，加第二個 Project、不同 Client 與同 Client 的兩把不同權限 Key。測試只用隔離資料。以下 CR 編號為主要驗收批次，CR6 全量重跑。
+**CR6 結果**　AC01–AC18 於隔離環境通過。[分批紀錄與環境限制](../../handoff/consumer-registration.md)。以[空專案範例](fixtures/first.yaml)為共同資料，加第二個 Project、不同 Client 與同 Client 的兩把不同權限 Key。下表為驗收條件，後附各案測試與觀察。
 
 | 案例 | 主要批次 | 操作與必要斷言 |
 | --- | --- | --- |
@@ -22,6 +22,31 @@ CR3 的 AC04–06、AC11–14 已驗證 Gateway 端，完整跨語、管理台�
 | AC16 | CR5 | 後臺由空專案走完試跑與部分核准。失敗案例、作者自審、過期證據與越權匯出均阻擋。驗稽核鏈 |
 | AC17 | CR6 | CI Key 用 CLI validate、plan、register；正式 Key verify-only 不寫申請，測 JSON、結束碼與機密遮蔽 |
 | AC18 | CR4 | reload 兩策略、舊回應競態、明確切換、在途任務與補件固定版本；不相容 Context 拒絕 |
+
+## CR6 驗收對照
+
+以下依上表操作與預期列出觀察。程式基準 0ab5ec4，含匯出索引與試跑過期修正 0b8c0de。套件代號 G 為 internal/gateway，I 為 integration，C 為 contracts，S 為 sdks/go、sdks/java、sdks/node。各列合併同一案例的單元、契約與實連結果，測試入口見[跨元件驗收](../../../integration/README.md#消費端註冊與生命週期)。
+
+| 案例 | 證據與觀察 |
+| --- | --- |
+| AC01 | I TestRegistrationConcurrentFirstContact、TestRegistrationPartialActivation、TestRegistrationBrowser。首次一單九項，僅已啟用 reader 組合可用。 |
+| AC02 | I TestSDKAvailabilityExport。修正匯出缺索引造成的 404 後，三語以唯讀 Key 直接送到匯出版本，換 Client 零新增任務。 |
+| AC03 | I TestSDKAvailability。前三項可用，第四項核准後原程序可送件。 |
+| AC04 | G TestCR30Candidates、TestCR30Closure，I TestRegistrationBrowser。相依缺漏或版本不合阻擋，建議不授權。 |
+| AC05 | G TestCR20Manifest、TestCR21Vectors、TestCR31ReviewDiff，C 與 S 共用摘要向量。正文及工具變更影響行為摘要，顯示欄位不影響，偽造遭拒。 |
+| AC06 | G TestCR31ConcurrentVersions，I TestSDKAvailabilityReview、TestSDKAvailability。待審新版無法借用舊版，啟用後兩版並行。 |
+| AC07 | I TestRegistrationConcurrentFirstContact、TestRegistrationRejectedRetry，G TestCR20LastQuota。20 路並行僅一單，拒絕後重送不重開。 |
+| AC08 | G TestCR40AC08、TestCR40ActualSubmission、TestCR40QueueDeadline、TestCR40RunDispatchPolicy。混合成員、離線、忙碌、容量與佇列時限依政策判定。 |
+| AC09 | C TestRegistrationClock、TestRegistrationConditionalRead，I TestSDKAvailability、agent-gateway/interop 的 TestPA41。驗 10、30、90 秒、提前失效、304、遲到回應及斷線恢復，沒有重送業務。 |
+| AC10 | G TestCR11Replacement、TestCR11SharedClient、TestPostgresConsumerLineageGA1、TestPostgresConsumerLineageD7。輪替沿用配給，獨立譜系保持隔離。 |
+| AC11 | G TestCR11RegistrationNamespace、TestCR31RejectionAndScope、TestAT24InvokeWithoutDiscover、TestRegistrationHTTPBoundary，I TestRegistrationAccessClient。跨範圍及未授權查詢無法讀取其他主體資料。 |
+| AC12 | G TestCR32ApprovedMembers、TestCR32RunGroup。派工只選核准成員，交集為空停止派工。 |
+| AC13 | G TestCR32bSharedSkill、TestCR32bManagedLease、TestCR31Lifecycle，I TestRegistrationBrowser。共用資源撤銷後拒新件及重試、取消排隊、阻止工具使用，中止結果可追蹤。 |
+| AC14 | G TestCR32Native、TestCR32OAuth、TestPostgresAgentGatewayInterop。原生缺版與別名繞行遭拒，A2A、OAuth 與 MCP 驗唯一配給。 |
+| AC15 | S 離線驗證及 integration/sdk_registration/run.sh。三語 YAML、JSON、程式宣告、本機檔案與負例以相同規則驗證，四組資料各兩種投影一致。 |
+| AC16 | I TestRegistrationBrowser，G TestCR31SelfReview、TestCR31ExpiredEvidence、TestCR31DualReview、TestCR31MixedTrialHistory。部分核准、試跑歷程、越權與自審阻擋。過期由資料庫建立同內容、已逾期的不可變證據驗證。 |
+| AC17 | I TestRegistrationCLI。CI 重送仍一單，正式 Key 唯讀零寫入，驗 JSON、遮蔽與結束碼 0、2、3、4。 |
+| AC18 | S 重載測試含 Go TestReloadVersions，I TestSDKAvailability、TestSDKAvailabilityExport，G TestCR32Native。兩種切換策略、舊回應、原任務固定版本與跨配給 Context 拒絕。 |
 
 ## 放行紀錄格式
 

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Corgi 消費端註冊目標契約（尚未上線）",
+    "title": "Corgi 消費端註冊、配給與心跳契約",
     "version": "1.0.0",
     "description": "CR00。權限交集、逐項判定與狀態機見 docs/requirements/consumer-registration/interfaces.md。"
   },

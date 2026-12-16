@@ -1,4 +1,4 @@
-# 消費端註冊與配給 HTTP 目標契約
+# 消費端註冊與配給 HTTP 契約
 
 [獨立 OpenAPI 3.1](../../../contracts/openapi-consumer-registration.json) 收錄完整目標。[現行 HTTP](../../../contracts/http-v1.md) 與 [OpenAPI v1](../../../contracts/openapi-v1.json) 以實作為準。CR2 已改用物件陣列握手，支援補送、進度、配給清單與退役申請。三語 SDK 不透過發布別名執行待審需求。原生送件與配給驗權由 CR3 提供，CR4 提供條件式心跳。管理端匯出時依同一正規化規則寫入 Client 範圍內的不可變索引，送件仍須驗證摘要、配給版本與當下權限。
 

@@ -1,6 +1,6 @@
 # 消費端註冊實作計畫
 
-CR3 已放行，CR4 起依下表逐批驗收。[開工](kickoff.md) · [分工](tasks.md) · [驗收](acceptance.md)
+CR0–CR6 已完成。各批依賴與放行條件如下。[開工](kickoff.md) · [分工](tasks.md) · [驗收](acceptance.md)
 
 | 批次 | 依賴 | 可驗證的交付 | 放行條件 |
 | --- | --- | --- | --- |
