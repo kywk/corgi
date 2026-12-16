@@ -141,6 +141,12 @@ func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gatew
 	return open(ctx, cfg, admin, true, nil)
 }
 
+// OpenWithClock lets integration fixtures advance transaction time across
+// instances without sleeping or changing immutable database timestamps.
+func OpenWithClock(ctx context.Context, cfg Config, clock func() time.Time) (*Gateway, error) {
+	return open(ctx, cfg, AdminConfig{}, false, clock)
+}
+
 // clock optionally supplies transaction time for requests and background work.
 // It must support concurrent calls. A nil clock uses the database clock.
 func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool, clock func() time.Time) (*Gateway, error) {
