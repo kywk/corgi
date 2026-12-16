@@ -1,6 +1,6 @@
 # 可直接交給 Codex 或 Claude Code 的派工指令
 
-B0～B4 已[放行](verification.md)。接手維護時先核對目前分支、程式、契約與測試。子專案建立仍屬另案。
+先核對[開關規格](spec.md)、[分工](tasks.md)與[驗證入口](verification.md)。CR4 依[註冊交接](../../handoff/consumer-registration.md)確認進度。子專案另案處理。
 
 ## 單一任務接手
 

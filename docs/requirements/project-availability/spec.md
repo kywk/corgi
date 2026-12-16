@@ -1,8 +1,8 @@
 # 多專案 API Key、SDK 連線與獨立啟停
 
-後續消費端身分、註冊、配給、握手與心跳採[消費端註冊規格](../consumer-registration/spec.md)。本頁既有批次紀錄不代表新功能已放行。
+本頁保留 Workspace Key、Project 識別、獨立開關與子專案設計。身分、配給、握手與心跳依[消費端註冊 Q1–Q74](../consumer-registration/spec.md)。CR4 整合進度見[交接](../../handoff/consumer-registration.md)。
 
-本頁記錄六輪確認的需求（Q1–Q54）。B0–B4 已整合，驗證範圍見[實測紀錄](verification.md)，金鑰生命週期見[消費端治理規格](../consumer-governance/spec.md)。決策依據見 [ADR-0008](../../adr/0008-corgi-sdk-project-handshake.md)、[ADR-0009](../../adr/0009-workspace-api-key-grants.md) 與 [ADR-0010](../../adr/0010-subproject-fork.md)。
+金鑰生命週期見[消費端治理規格](../consumer-governance/spec.md)，設計決策見 [ADR-0009](../../adr/0009-workspace-api-key-grants.md) 與 [ADR-0010](../../adr/0010-subproject-fork.md)。
 
 依[專案規範](../../../AGENTS.md)直接替換 API、三語 SDK 及 Flyway 初始結構，不維護舊介面或遷移舊資料。獨立標準 A2A 用戶端是持續支援的功能。
 
@@ -10,21 +10,17 @@
 | --- | --- |
 | 判斷交付順序、派工 | [計畫](plan.md) · [任務與所有權](tasks.md) · [開工說明](kickoff.md) · [PM 指令](pm-prompt.md) |
 | 理解控制與執行流程 | [架構與流程圖](architecture.md) · [資料模型](data-model.md) · [後臺](admin.md) |
-| 開發跨語言行為 | [API 契約](interfaces.md) · [SDK 狀態機](sdk.md) · [現況盤點](inventory.md) |
+| 開發跨語言行為 | [API 契約](interfaces.md) · [多專案狀態](sdk.md) · [現況盤點](inventory.md) |
 | 決定能否放行 | [驗收矩陣](acceptance.md) · [驗證入口](verification.md) |
 
 ## 本階段範圍
 
-先驗收三語 SDK 對不同 Project 與各自 Agent 的獨立識別、啟用、停用、狀態查詢與呼叫隔離。後續章節保留完整產品設計，預算控制與帳務彙總延後，不列入本階段實作或驗收。SDK 不計算預算，也不以單次預算拒絕推斷專案或 Agent 已停用。既有 Gateway 預算檢查維持原樣。
-
-### 首版放行條件（Q51–Q54）
-
-B0–B4 交付 Workspace API Key、專案識別、管理端開關、Gateway 驗權、三語 SDK 與跨端驗收。B5 獨立交付 Fork，不阻塞首版。公開路徑、原因碼與並行控制見[HTTP v1](../../../contracts/http-v1.md)。
+管理端獨立控制 Project、Agent 與 Group。Gateway 逐次驗權，三語 SDK 依快照提早阻擋不可用的需求。既有預算檢查維持原樣，單次預算拒絕不改變開關。子專案另案處理。
 
 - 管理者在後臺設定 Project、Agent 與 Agent Group 的開關。業務服務只能讀取狀態與執行獲准操作，不能變更開關。
 - 即使所有發布目標停用，Project 仍保留自身的啟用與可用狀態。呼叫前須另檢查目標。Group 對消費端使用與 Agent 相同的狀態介面。
 - 最小驗收流程為同一 Client 連兩個 Project，兩者使用相同別名。分別切換專案、Agent、Group，確認狀態與請求隔離，恢復時無須重啟宿主。
-- 若舊工作包與此規格衝突，本功能依本規格開發。現行可呼叫介面仍以程式及契約測試為準。
+- 同名需求各自綁定所屬 Project 的核准配給，管理端的發布別名只在該 Project 內唯一。
 
 ## 後臺管理
 
@@ -64,28 +60,13 @@ B0–B4 交付 Workspace API Key、專案識別、管理端開關、Gateway 驗�
 
 透過 API Key 建立時，自動授予該 Key 子專案存取權，操作範圍不得超過建立時的母專案授權，且不可再建立子專案。其他 Key 即使可存取母專案，也需另行授權才能存取子專案。
 
-SDK 為每次建立操作自動產生 Idempotency Key，重試時沿用。若建立已成功但回應遺失，Gateway 對同一操作回傳原結果，避免重複建立或計費。建立後 SDK 自動驗證新專案授權，通過後加入目前連線並可立即使用，無須重新初始化整個用戶端。
+SDK 為每次建立操作自動產生 Idempotency Key，重試時沿用。若建立已成功但回應遺失，Gateway 對同一操作回傳原結果，避免重複建立或計費。建立後 SDK 自動驗證新專案授權，通過後加入目前連線，業務送件仍須取得有效配給，無須重新初始化整個用戶端。
 
-## SDK 分工與連線
+## Project 與 Agent 的可用性
 
-Go、Java、Node.js 都將 Corgi SDK、通用 A2A Client 與 Admin SDK 分開。Corgi SDK 重用 A2A Client 處理協定，管理操作獨立引入。OAuth 無法單獨取代 Corgi 模式必要的 API Key。
-
-- 初始化只需 Gateway 位址、API Key 與專案清單。Workspace 由 Key 決定，清單可混用 ID 與 Slug。握手解析後，後續請求固定使用正式 ID。
-- 同一 Client 並行初始化多個 Project，分別握手、維護狀態及啟用。每個專案僅在自身握手通過且可用時才可送出業務請求。其他專案仍在等待、逾時或遭拒，都不影響已可用的專案。這項規則取代 Q9 原先的整批失敗條件。
-- SDK 必須讓服務在送件前查詢個別專案的可用性。專案不可用時，服務應停止對該專案送出業務請求。狀態查詢及恢復驗證須能獨立進行。
-- 單一設定可作為預設專案。設定多個時，即使目前僅一個可用，也須明確選擇，不得自動改送其他專案。
-- `project(ref)` 在本機取得已設定的專案用戶端，包含仍在初始化的專案。`projects.open(ref)` 對額外專案發起握手。以專案為入口查詢 Agent、依別名呼叫 Agent 或以 `subprojects.create(...)` 建立子專案。
-- 握手不建立 Session Token 或常駐連線。直接使用 HTTP 的消費端可持有效 API Key 呼叫。Gateway 每次請求驗證身分、專案與操作權限。取消 Finance 授權後，下次存取 Finance 即遭拒，其他仍獲授權的專案可繼續使用。
-
-## Project 與 Agent 的可用性（Q43–Q50）
-
-- `connect()` 立即回傳 Client，背景分別握手。呼叫端可對指定專案使用 `waitUntilReady({ timeout })`，等待逾時不阻塞其他專案。
-- 依 Client、正式 Project ID 與專案內發布別名區分 Agent。A 與 B 的同名 Agent 必須分開維護。啟用設定與當下可用性分開判斷，啟用後仍須通過授權與狀態檢查。
-- 專案停用時，旗下 Agent 一律不可呼叫，保留每個 Agent 自身的開關。專案恢復時不得重新啟用原本停用的 Agent。單獨停用 Agent 不改變專案或其他 Agent 的開關。
-- Project 狀態包含 `INITIALIZING`、`HANDSHAKING`、`AVAILABLE`、`UNAVAILABLE`、`SUSPENDED`、`UNAUTHORIZED`、`ARCHIVED`、`CLOSED`。只有 `AVAILABLE` 可送出新業務請求。Agent 還須自身啟用、已授權且可用。
-- Project 與 Agent 均提供本機 `isAvailable()` 與 `status()`，查詢不發出網路請求。SDK 對已知不可用的目標在本機阻擋送件，保留狀態查詢與恢復檢查。不自動改送其他 Project 或 Agent。
-- 透過輕量 HTTP 定期更新。正常每 30 秒檢查，異常恢復檢查由 5 秒起指數退避至 60 秒，單次逾時 5 秒，狀態有效期最長 90 秒。以上皆可調整。恢復檢查不重送業務請求。即使快取仍顯示可用，Gateway 也須立即拒絕已停用目標的新呼叫。
-- 狀態改變時發出 `project.statusChanged` 或 `agent.statusChanged` 通知。由宿主服務決定如何降級。
+- 同一 Client 以 ID 或 Slug 分別握手，解析後固定正式 Project ID。設定多個專案時必須明選。單一 Project 延遲或失權不影響其他專案，共用 Key 失效則阻擋所有使用該 Key 的專案。
+- Project 暫停時，旗下需求一律不可送件，各 Agent 與 Group 保留自身開關。恢復時重新驗證配給、發布、授權與派工條件。停用 Group 不改變成員開關，停用 Agent 則須從群組選員中排除。
+- Project 可用只代表通過專案層檢查。空專案可握手，有申請權時可提交需求。已核准並啟用的需求各自判斷能否送件，其他項目待審不阻塞。見[多專案狀態](sdk.md)與[配給快照](interfaces.md)。
 
 ## 多專案驗收情境
 
@@ -95,11 +76,6 @@ Go、Java、Node.js 都將 Corgi SDK、通用 A2A Client 與 Admin SDK 分開。
 4. 服務同時使用 A 與 B 的同名 Agent。因安全事件僅停用 A 的該 Agent 時，Gateway 必須拒絕對該目標的新呼叫。B 的同名 Agent 仍可使用，服務不必重啟或重建 Client。A 內其他已啟用且可用的 Agent 仍能接收請求。
 5. A 的 X 停用、Y 啟用。停用 A 後兩者皆不可呼叫，B 不受影響。恢復 A 後僅 Y 恢復可用。再啟用 X 並確認狀態更新後，X 可再次接收請求。
 6. 三語 SDK 分別驗證本機狀態查詢不發送 HTTP、已知停用時業務請求數為零、狀態變更通知與恢復檢查正常。模擬快取尚未更新的情況，確認 Gateway 仍拒絕已停用目標。
-
-## 三語 SDK 重試規則
-
-- 僅對可安全重試的操作，在 429、502、503、504 或暫時性網路錯誤時採指數退避，遵守 `Retry-After`。初次請求後最多重試 3 次，共 4 次。已解析的 Project ID 在重試期間固定。
-- Key 無效或過期、專案不存在或未授權、Slug 衝突、預算超限或子專案數量超限均不自動重試。
 
 ## 後續階段才處理的帳務與預算（Q15、Q16、Q32）
 

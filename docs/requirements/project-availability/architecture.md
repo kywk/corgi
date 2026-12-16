@@ -1,6 +1,6 @@
 # 架構與流程圖
 
-[需求](spec.md) · [HTTP 契約](interfaces.md) · [狀態轉移](sdk.md) · [資料交易](data-model.md)
+[需求](spec.md) · [HTTP 契約](interfaces.md) · [心跳狀態機](../consumer-registration/heartbeat.md) · [資料交易](data-model.md)
 
 ## 1. 控制權與資料流
 
@@ -37,12 +37,10 @@ sequenceDiagram
     S-->>H: 立即取得 Client
     S->>G: A 握手
     S->>G: B 握手
-    G-->>S: A 身分與權限
-    S->>G: A 狀態快照
-    G-->>S: A 可用，X 啟用
+    G-->>S: A 身分、權限與完整快照，X 已配給且可送件
     S-->>H: A 與 X 狀態通知
     H->>S: 呼叫 A 的 X
-    S->>G: 固定 A 的 ID 與 X
+    S->>G: 固定 A 的 ID、X 的配給 ID 與版本
     G-->>S: 接受任務
     G-->>S: B 授權遭拒
     S-->>H: 僅 B 無法使用
@@ -68,16 +66,16 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start["宿主選定專案與別名"] --> Local{"本機兩層皆可用？"}
+    Start["宿主選定專案與需求名稱"] --> Local{"本機兩層皆可用？"}
     Local -->|否| Stop["本機拒絕，保留狀態檢查"]
     Local -->|是| Check{"Gateway 驗證 Key、授權與專案"}
     Check -->|失敗| Deny["拒絕，依原因更新對應範圍"]
-    Check -->|通過| Target{"目標啟用且有合格執行者？"}
+    Check -->|通過| Target{"配給版本、開關及派工政策允許？"}
     Target -->|否| Deny
     Target -->|是| Work["依原有任務與去重交易受理"]
 ```
 
-同一業務請求的重試固定 Workspace、Project、消費端、發布識別及訊息 ID。Group 只按既有策略從合格成員選員，SDK 不跨目標重送。已受理的任務依原流程完成，停用阻止新送件及會產生新工作的續行。唯讀查詢與取消仍依任務歸屬、Key 和動作權限驗證。
+同一業務請求的重試固定 Workspace、Project、主體、配給 ID 與版本及訊息 ID。Group 只按既有策略從合格成員選員，SDK 不跨目標重送。已受理任務依[停用與撤銷規則](../consumer-registration/governance.md)處理，停用阻止新送件及會產生新工作的續行。唯讀查詢與取消仍依任務歸屬、Key 和動作權限驗證。
 
 ## 5. 關聯與隔離
 
@@ -92,4 +90,4 @@ erDiagram
     PUBLICATION ||--o{ TASK : accepts
 ```
 
-Key 輪替共享授權譜系，存取範圍來自專案授權。每個發布別名只在專案內唯一。上圖為概念關聯，實體欄位與約束見[資料模型](data-model.md)。
+Key 輪替共享授權譜系，有效權限取 Access Client、Key 與專案等授權的交集。每個發布別名只在專案內唯一。上圖為概念關聯，實體欄位與約束見[資料模型](data-model.md)。
