@@ -188,7 +188,9 @@ public final class CorgiAdminClient {
                                     Subproject.Status status, long revision, int configured, int available,
                                     int total, Subproject.Permissions permissions, String workspaceId,
                                     String accessClient, Instant createdAt, Instant lastUsedAt) {}
+    public record SubprojectRejection(Instant at, String code) {}
     public record Subprojects(long revision, int limit, int activeCount, int pendingCount,
+                              SubprojectRejection latestRejection,
                               List<SubprojectClient> clients, List<ManagedSubproject> subprojects) {
         public Subprojects {
             clients = List.copyOf(clients);

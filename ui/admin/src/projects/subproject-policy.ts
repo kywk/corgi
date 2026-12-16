@@ -13,6 +13,7 @@ export type Subproject = {
 };
 export type Directory = {
   revision: number; limit: number; activeCount: number; pendingCount: number;
+  latestRejection?: { at: string; code: string };
   clients: ClientPolicy[]; subprojects: Subproject[];
 };
 

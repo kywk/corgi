@@ -25,13 +25,19 @@ type SubprojectClientPolicy struct {
 	Revision         int64  `json:"revision"`
 }
 
+type SubprojectRejection struct {
+	At   time.Time `json:"at"`
+	Code string    `json:"code"`
+}
+
 type SubprojectOverview struct {
-	Revision     int64                    `json:"revision"`
-	Limit        int                      `json:"limit"`
-	ActiveCount  int                      `json:"activeCount"`
-	PendingCount int                      `json:"pendingCount"`
-	Clients      []SubprojectClientPolicy `json:"clients"`
-	Subprojects  []Subproject             `json:"subprojects"`
+	LatestRejection *SubprojectRejection     `json:"latestRejection,omitempty"`
+	Revision        int64                    `json:"revision"`
+	Limit           int                      `json:"limit"`
+	ActiveCount     int                      `json:"activeCount"`
+	PendingCount    int                      `json:"pendingCount"`
+	Clients         []SubprojectClientPolicy `json:"clients"`
+	Subprojects     []Subproject             `json:"subprojects"`
 }
 
 type UpdateSubprojectPolicyRequest struct {

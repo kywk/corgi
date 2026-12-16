@@ -4,8 +4,8 @@ package gateway
 // projects can still be managed, so status alone cannot identify a child.
 func (op *operation) isSubproject(workspaceID, projectID string) (bool, error) {
 	var child bool
-	err := op.row(`SELECT EXISTS (SELECT FROM gateway_subprojects
-		WHERE workspace_id=$1 AND project_id=$2)`, workspaceID, projectID).Scan(&child)
+	err := op.row(`SELECT EXISTS (SELECT FROM gateway_projects
+		WHERE workspace_id=$1 AND id=$2 AND is_subproject)`, workspaceID, projectID).Scan(&child)
 	return child, err
 }
 

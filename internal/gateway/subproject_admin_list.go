@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"database/sql"
 	"net/http"
 	"time"
 )
@@ -35,13 +36,19 @@ type spAdminSummary struct {
 	LastUsed  *time.Time `json:"lastUsedAt"`
 }
 
+type spAdminRejection struct {
+	At   time.Time `json:"at"`
+	Code string    `json:"code"`
+}
+
 type spAdminPage struct {
-	Revision int64            `json:"revision"`
-	Limit    int64            `json:"limit"`
-	Active   int64            `json:"activeCount"`
-	Pending  int64            `json:"pendingCount"`
-	Clients  []spAdminClient  `json:"clients"`
-	Children []spAdminSummary `json:"subprojects"`
+	LatestRejection *spAdminRejection `json:"latestRejection,omitempty"`
+	Revision        int64             `json:"revision"`
+	Limit           int64             `json:"limit"`
+	Active          int64             `json:"activeCount"`
+	Pending         int64             `json:"pendingCount"`
+	Clients         []spAdminClient   `json:"clients"`
+	Children        []spAdminSummary  `json:"subprojects"`
 }
 
 func spAdminList(op *operation) (reply, error) {
@@ -79,6 +86,20 @@ func spAdminList(op *operation) (reply, error) {
 	})
 	if err != nil {
 		return reply{}, err
+	}
+	// Expose only the time and outcome, never the attempted external ID,
+	// credential, caller or audit record itself.
+	if spAdminCanWrite(op, w) && op.can(workbenchProjectWrite, Scope{WorkspaceID: w, ProjectID: p}) {
+		var last spAdminRejection
+		err = op.row(`SELECT at,outcome FROM gateway_audit
+ WHERE project_id=$1 AND workspace_id=$2 AND audit_retained AND action='subproject.create' AND outcome<>'ok'
+ ORDER BY at DESC,event_id DESC LIMIT 1`, p, w).Scan(&last.At, &last.Code)
+		if err == nil {
+			asUTC(&last.At)
+			page.LatestRejection = &last
+		} else if err != sql.ErrNoRows {
+			return reply{}, err
+		}
 	}
 	args := []any{w, p}
 	visible := op.scopeFilter(workbenchSettingsRead, &args, "s.workspace_id", "s.project_id")

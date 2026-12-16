@@ -161,6 +161,8 @@ class RegistrationTest(unittest.TestCase):
             workspaceId="demo", accessClient="ac_erp", createdAt="2026-01-01T00:00:00Z", lastUsedAt=None)
         page = dict(revision=1, limit=100, activeCount=1, pendingCount=1, clients=[client], subprojects=[row])
         validator("SubprojectOverview").validate(page)
+        validator("SubprojectOverview").validate(page | dict(latestRejection={"at": "2026-01-01T00:00:00Z", "code": "forbidden"}))
+        self.reject("SubprojectOverview", page | dict(latestRejection={"code": "forbidden"}))
         self.reject("SubprojectOverview", page | dict(nextCursor=None),
                     page | dict(subprojects=[{k: v for k, v in row.items() if k != "lastUsedAt"}]))
         self.assertEqual(SCHEMAS["SubprojectOverview"]["properties"]["limit"]["default"], 100)

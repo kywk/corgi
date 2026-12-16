@@ -1196,6 +1196,11 @@
           "limit": {"type": "integer", "minimum": 1, "default": 100},
           "activeCount": {"type": "integer", "minimum": 0},
           "pendingCount": {"type": "integer", "minimum": 0},
+          "latestRejection": {
+            "description": "最近一次保留中的建立拒絕，僅提供給可調整母案政策的工作區管理員。",
+            "type": "object", "additionalProperties": false, "required": ["at", "code"],
+            "properties": {"at": {"type": "string", "format": "date-time"}, "code": {"type": "string"}}
+          },
           "clients": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectClient"}},
           "subprojects": {"type": "array", "items": {"$ref": "#/components/schemas/AdminSubproject"}}
         }

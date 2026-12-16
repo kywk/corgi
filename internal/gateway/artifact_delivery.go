@@ -30,10 +30,6 @@ func (g *Gateway) artifactIdentity(ctx context.Context, check func(*operation, p
 	if err != nil {
 		return artifact.Owner{}, artifact.ErrDenied
 	}
-	child, err := op.isSubproject(p.WorkspaceID, p.ProjectID)
-	if err != nil || child {
-		return artifact.Owner{}, artifact.ErrDenied
-	}
 	owner := artifact.Owner{Workspace: p.WorkspaceID, Project: p.ProjectID, Consumer: p.consumerID, Principal: p.principalID}
 	if check != nil {
 		if err = check(op, p, owner); err != nil {

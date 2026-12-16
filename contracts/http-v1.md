@@ -314,7 +314,7 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 | 操作 | 契約 |
 | --- | --- |
-| `GET A/subprojects` | 不分頁，200 回 `{revision,limit,activeCount,pendingCount,clients,subprojects}`。`activeCount` 計未封存案，`pendingCount` 計待配置案。`clients` 每列為 `{accessClient,name,createSubproject,rateLimit,revision}`。`subprojects` 每列為子案摘要加 `workspaceId,accessClient,createdAt,lastUsedAt`，時間使用 UTC，未使用時 `lastUsedAt` 為 null |
+| `GET A/subprojects` | 不分頁，200 回 `{revision,limit,activeCount,pendingCount,clients,subprojects}`。`activeCount` 計未封存案，`pendingCount` 計待配置案。可調整政策的工作區管理員另可見最近一次保留中的建立拒絕 `latestRejection`（UTC 時間 `at` 及錯誤碼 `code`），無紀錄時省略。`clients` 每列為 `{accessClient,name,createSubproject,rateLimit,revision}`。`subprojects` 每列為子案摘要加 `workspaceId,accessClient,createdAt,lastUsedAt`，時間使用 UTC，未使用時 `lastUsedAt` 為 null |
 | `PATCH A/subproject-policy` | 必填母案 `revision`，可改 `limit` 或同時提供 `accessClient`、`createSubproject`，也可一起調整。未封存上限預設 100，含待配置、暫停及已移轉案 |
 | `PATCH W/access-clients/{id}/subproject-policy` | `id` 為來源 Access Client。必填該 Client 的 `revision` 與 `rateLimit`。最近 60 秒成功新增筆數跨 Key、跨母案合計，預設 10 筆 |
 

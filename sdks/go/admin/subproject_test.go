@@ -21,7 +21,7 @@ func TestSubprojectPolicies(t *testing.T) {
 		var want map[string]any
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + parent + "/subprojects":
-			w.Write([]byte(`{"revision":1,"limit":100,"activeCount":1,"pendingCount":1,"clients":[{"accessClient":"ac_erp","name":"ERP","createSubproject":true,"rateLimit":10,"revision":3}],"subprojects":[{"id":"child","workspaceId":"demo","accessClient":"ac_erp","externalProjectId":"WS-001","createdAt":"2026-01-01T00:00:00Z","lastUsedAt":null}]}`))
+			w.Write([]byte(`{"revision":1,"limit":100,"activeCount":1,"pendingCount":1,"latestRejection":{"at":"2026-01-01T00:00:00Z","code":"forbidden"},"clients":[{"accessClient":"ac_erp","name":"ERP","createSubproject":true,"rateLimit":10,"revision":3}],"subprojects":[{"id":"child","workspaceId":"demo","accessClient":"ac_erp","externalProjectId":"WS-001","createdAt":"2026-01-01T00:00:00Z","lastUsedAt":null}]}`))
 			return
 		case "PATCH " + parent + "/subproject-policy":
 			want = map[string]any{"revision": 1.0, "limit": 120.0, "accessClient": "ac_erp", "createSubproject": false}
@@ -52,7 +52,7 @@ func TestSubprojectPolicies(t *testing.T) {
 	}
 	ctx := context.Background()
 	overview, err := c.ListSubprojects(ctx, "demo", "parent")
-	if err != nil || overview.Limit != 100 || overview.ActiveCount != 1 || overview.PendingCount != 1 || len(overview.Clients) != 1 || len(overview.Subprojects) != 1 {
+	if err != nil || overview.LatestRejection == nil || overview.LatestRejection.Code != "forbidden" || overview.Limit != 100 || overview.ActiveCount != 1 || overview.PendingCount != 1 || len(overview.Clients) != 1 || len(overview.Subprojects) != 1 {
 		t.Fatal(overview, err)
 	}
 	row, policy := overview.Subprojects[0], overview.Clients[0]

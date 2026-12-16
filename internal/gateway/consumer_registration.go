@@ -136,7 +136,7 @@ func (op *operation) handshakeProject(m crObject) (crObject, error) {
 	var p consumerProject
 	var active, create bool
 	err := op.row("SELECT p.id,p.slug,p.name,p.status='active',cp.create_subproject AND NOT ac.subproject_local,c.id,"+effectiveActions+","+effectiveTargets+grantedProjects+
-		" AND NOT p.is_subproject AND ($3='' OR p.id=$3) AND ($4='' OR p.slug=$4) FOR SHARE", a.WorkspaceID, a.keyLineageID, id, slug).Scan(&p.ID, &p.Slug, &p.Name, &active, &create, &a.consumerID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
+		" AND ($3='' OR p.id=$3) AND ($4='' OR p.slug=$4) FOR SHARE", a.WorkspaceID, a.keyLineageID, id, slug).Scan(&p.ID, &p.Slug, &p.Name, &active, &create, &a.consumerID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
 	if err == sql.ErrNoRows {
 		return nil, errProjectInaccessible
 	}

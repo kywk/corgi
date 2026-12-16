@@ -125,7 +125,7 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
 		err = op.row(`SELECT c.id,c.project_id,`+effectiveActions+`,`+effectiveTargets+`
  FROM gateway_consumers c `+activeClientJoin+` JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND (p.id=$3 OR p.slug=$3)
- AND c.enabled AND p.status<>'archived' FOR SHARE`, p.WorkspaceID, p.keyLineageID, project).Scan(&p.consumerID, &p.ProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
+ AND c.enabled AND NOT p.is_subproject AND p.status<>'archived' FOR SHARE`, p.WorkspaceID, p.keyLineageID, project).Scan(&p.consumerID, &p.ProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err == sql.ErrNoRows {
 			return principal{}, errProjectInaccessible
 		}
@@ -155,7 +155,7 @@ func (op *operation) resolveConsumer(token string) (principal, error) {
     JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id
  WHERE o.issuer=$1 AND o.client_id=$2 AND o.enabled AND c.enabled AND c.lineage_id IS NULL
- AND (p.id=$3 OR p.slug=$3) AND p.status<>'archived' AND w.status='active' FOR SHARE`,
+ AND (p.id=$3 OR p.slug=$3) AND NOT p.is_subproject AND p.status<>'archived' AND w.status='active' FOR SHARE`,
 			claims.Issuer, claims.ClientID, project).Scan(&p.consumerID, &p.WorkspaceID, &p.ProjectID, &p.accessClientID,
 			pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets))
 		if err != nil {

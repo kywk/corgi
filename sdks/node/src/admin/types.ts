@@ -201,6 +201,7 @@ export interface AdminSubprojectList extends Revision {
   limit: number;
   activeCount: number;
   pendingCount: number;
+  latestRejection?: { at: string; code: string };
   clients: SubprojectClientPolicy[];
   subprojects: AdminSubproject[];
 }

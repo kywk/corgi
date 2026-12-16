@@ -135,6 +135,7 @@ test("SP1 child denials are indistinguishable and leave the parent usable", asyn
 test("SP1 admin overview, paired policy, independent client revision and non-replayed writes", async () => {
   const calls = [];
   const overview = { revision: 1, limit: 100, activeCount: 1, pendingCount: 1,
+    latestRejection: { at: "2026-01-01T00:00:00Z", code: "forbidden" },
     clients: [{ accessClient: "ac_erp", name: "ERP", createSubproject: false, rateLimit: 10, revision: 3 }],
     subprojects: [{ ...child, workspaceId: "demo", accessClient: "ac_erp",
       createdAt: "2026-01-01T00:00:00Z", lastUsedAt: null }] };

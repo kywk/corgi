@@ -56,6 +56,14 @@ func TestSP12ClientCreationRevocation(t *testing.T) {
 			}
 			keyCall(t, g, "alice", "PUT", client, `{"name":"ERP","revision":1,`+replacement+`}`, 200)
 			keyCall(t, g, "alice", "PUT", client, strings.Replace(initial, `"revision":0`, `"revision":2`, 1), 200)
+			var revision int
+			wantRevision := 2
+			if name == "retained" {
+				wantRevision = 1
+			}
+			if err := g.db.QueryRow("SELECT subproject_policy_revision FROM gateway_projects WHERE workspace_id='one' AND id=$1", projectA).Scan(&revision); err != nil || revision != wantRevision {
+				t.Fatalf("policy revision = %d, want %d, err = %v", revision, wantRevision, err)
+			}
 			var create bool
 			if err := g.db.QueryRow(`SELECT create_subproject FROM gateway_access_client_projects`+where, projectA).Scan(&create); err != nil || create != (name == "retained") {
 				t.Fatalf("create_subproject after replacement and regrant = %v, err = %v", create, err)

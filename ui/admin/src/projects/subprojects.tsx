@@ -82,6 +82,7 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
     }}>重新整理</Button>}>
       <div className="ag-stack">
         <p>建立需使用有探索權（discover）的母案 Key。每個 Access Client 的新增速率由所有 Key 和母案共用。關閉建立權會保留既有子專案的存取權。</p>
+        {editable && data.latestRejection && <p>最近建立遭拒　<DateTime value={data.latestRejection.at} utc /> · <code>{data.latestRejection.code}</code></p>}
         {data.activeCount >= data.limit && <p role="status">已達未封存上限，暫時無法新增子專案。</p>}
         {editable ? limitField(data.limit) : <p>僅供查閱</p>}
         {editable && draft?.client && !data.clients.some(c => c.accessClient === draft.client) &&

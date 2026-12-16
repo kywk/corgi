@@ -137,15 +137,6 @@ func (op *operation) authenticate(gate Gate) (principal, error) {
 	} else if gate == gateConsumer && (!validID(actor.UserID) || actor.ProjectID == "") {
 		return principal{}, errUnauthenticated
 	}
-	if gate == gateConsumer && actor.ProjectID != "" {
-		child, err := op.isSubproject(actor.WorkspaceID, actor.ProjectID)
-		if err != nil {
-			return principal{}, err
-		}
-		if child {
-			return principal{}, errProjectInaccessible
-		}
-	}
 	if gate == gateNode && actor.nodeID != r.PathValue("node_id") {
 		return principal{}, errNotFound
 	}

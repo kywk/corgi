@@ -157,6 +157,13 @@ func TestSubprojectAC03AC05Control(t *testing.T) {
 		return h.serviceKey(k.Token), k.Key.LineageID
 	}
 	full, lineage := issue(client, "primary", all)
+	// Scoped requests audit the per-project consumer, not the unscoped lineage.
+	var actorID string
+	if err := db.QueryRowContext(t.Context(), `SELECT id FROM gateway_consumers
+		WHERE workspace_id=$1 AND project_id=$2 AND lineage_id=$3 AND access_client_id=$4`,
+		workspace, parent.id, lineage, client).Scan(&actorID); err != nil {
+		t.Fatal(err)
+	}
 	other, _ := issue("ac_audit", "other", all)
 	restricted := grants(parent.id)
 	restricted[0]["actions"] = []string{"discover"}
@@ -238,7 +245,18 @@ func TestSubprojectAC03AC05Control(t *testing.T) {
 	}
 	mark := auditMark()
 	create.post(t, full, p, 403, "forbidden")
-	checkAudit(mark, lineage, "forbidden", parent.id)
+	checkAudit(mark, actorID, "forbidden", parent.id)
+	for _, a := range []api{owner, reader} {
+		data := readJSON[object](t, a.want(t, 200, "GET", adminPath+"/subprojects", nil))
+		last, ok := data["latestRejection"].(object)
+		if a.actor == "owner" {
+			if !ok || len(last) != 2 || last["code"] != "forbidden" || last["at"] == nil {
+				t.Fatalf("missing rejection: %v", last)
+			}
+		} else if ok {
+			t.Fatal("rejection visible to reader")
+		}
+	}
 	patch := func(path string, body object) {
 		t.Helper()
 		mark := auditMark()
@@ -268,7 +286,7 @@ func TestSubprojectAC03AC05Control(t *testing.T) {
 	mark = auditMark()
 	first := create.post(t, full, p, 201, "")
 	id := first["id"].(string)
-	checkAudit(mark, lineage, "ok", id)
+	checkAudit(mark, actorID, "ok", id)
 	if !strings.HasPrefix(id, "prj_") || id == parent.id {
 		t.Fatalf("invalid child ID %s", id)
 	}

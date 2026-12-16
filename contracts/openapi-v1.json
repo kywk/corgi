@@ -27344,18 +27344,22 @@
         }
       },
       "TaskStatus": {
-        "type": "string",
-        "enum": [
-          "queued",
-          "running",
-          "waiting_input",
-          "cancelling",
-          "succeeded",
-          "failed",
-          "cancelled",
-          "waiting_auth",
-          "rejected"
-        ]
+        "name": "status",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "waiting_input",
+            "cancelling",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "waiting_auth",
+            "rejected"
+          ]
+        }
       },
       "TaskSearch": {
         "name": "q",
@@ -28059,216 +28063,230 @@
         }
       },
       "CompanyAgent": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "name",
-              "enabled",
-              "capability",
-              "provider_id",
-              "model_id",
-              "model_route",
-              "model_requests",
-              "tools",
-              "harness",
-              "skills",
-              "pricing"
-            ],
-            "properties": {
-              "revision": {
-                "$ref": "#/components/schemas/PositiveInteger",
-                "readOnly": true
-              },
-              "lifecycle_supported": {
-                "type": "boolean",
-                "readOnly": true,
-                "description": "單筆公司 Agent 查詢回報支援責任人與用途。"
-              },
-              "lifecycle": {
-                "$ref": "#/components/schemas/AgentLifecycle",
-                "readOnly": true
-              },
-              "id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "name": {
-                "$ref": "#/components/schemas/Label"
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "capability": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "provider_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "model_id": {
-                "$ref": "#/components/schemas/ProviderModelID"
-              },
-              "model_route": {
-                "$ref": "#/components/schemas/CompanyAgentModelRoute"
-              },
-              "model_requests": {
-                "$ref": "#/components/schemas/NonNegativeInteger"
-              },
-              "tools": {
-                "$ref": "#/components/schemas/IdentifierList"
-              },
-              "harness": {
-                "$ref": "#/components/schemas/AgentInstructions"
-              },
-              "skills": {
-                "$ref": "#/components/schemas/IdentifierList"
-              },
-              "pricing": {
-                "$ref": "#/components/schemas/AgentPricing"
-              },
-              "kind": {
-                "type": "string",
-                "const": "managed"
-              }
+        "description": "公司 Agent",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name",
+                    "enabled",
+                    "capability",
+                    "provider_id",
+                    "model_id",
+                    "model_route",
+                    "model_requests",
+                    "tools",
+                    "harness",
+                    "skills",
+                    "pricing"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "$ref": "#/components/schemas/PositiveInteger",
+                      "readOnly": true
+                    },
+                    "lifecycle_supported": {
+                      "type": "boolean",
+                      "readOnly": true,
+                      "description": "單筆公司 Agent 查詢回報支援責任人與用途。"
+                    },
+                    "lifecycle": {
+                      "$ref": "#/components/schemas/AgentLifecycle",
+                      "readOnly": true
+                    },
+                    "id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "name": {
+                      "$ref": "#/components/schemas/Label"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "capability": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "provider_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "model_id": {
+                      "$ref": "#/components/schemas/ProviderModelID"
+                    },
+                    "model_route": {
+                      "$ref": "#/components/schemas/CompanyAgentModelRoute"
+                    },
+                    "model_requests": {
+                      "$ref": "#/components/schemas/NonNegativeInteger"
+                    },
+                    "tools": {
+                      "$ref": "#/components/schemas/IdentifierList"
+                    },
+                    "harness": {
+                      "$ref": "#/components/schemas/AgentInstructions"
+                    },
+                    "skills": {
+                      "$ref": "#/components/schemas/IdentifierList"
+                    },
+                    "pricing": {
+                      "$ref": "#/components/schemas/AgentPricing"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "managed"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "remote",
+                      "type": "string"
+                    },
+                    "id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "capability": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "pricing": {
+                      "$ref": "#/components/schemas/AgentPricing"
+                    },
+                    "revision": {
+                      "$ref": "#/components/schemas/PositiveInteger"
+                    },
+                    "remote": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "name",
+                    "enabled",
+                    "capability",
+                    "pricing",
+                    "revision"
+                  ]
+                }
+              ]
             }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "remote",
-                "type": "string"
-              },
-              "id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "capability": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "pricing": {
-                "$ref": "#/components/schemas/AgentPricing"
-              },
-              "revision": {
-                "$ref": "#/components/schemas/PositiveInteger"
-              },
-              "remote": {
-                "type": "object"
-              }
-            },
-            "required": [
-              "kind",
-              "id",
-              "name",
-              "enabled",
-              "capability",
-              "pricing",
-              "revision"
-            ]
           }
-        ]
+        }
       },
       "WorkspaceAgentAssignment": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "project_id",
-              "workspace_id",
-              "agent_id",
-              "allow_project_customization",
-              "customization",
-              "agent",
-              "provider_id",
-              "model_id"
-            ],
-            "properties": {
-              "revision": {
-                "$ref": "#/components/schemas/PositiveInteger",
-                "readOnly": true
-              },
-              "project_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "workspace_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "agent_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "allow_project_customization": {
-                "type": "boolean"
-              },
-              "customization": {
-                "$ref": "#/components/schemas/AgentCustomization"
-              },
-              "agent": {
-                "$ref": "#/components/schemas/CompanyAgent"
-              },
-              "agent_resource_delegation": {
-                "$ref": "#/components/schemas/AgentResourceDelegation"
-              },
-              "provider_id": {
-                "$ref": "#/components/schemas/Identifier",
-                "readOnly": true
-              },
-              "model_id": {
-                "$ref": "#/components/schemas/ProviderModelID",
-                "readOnly": true
-              }
+        "description": "工作區 Agent 指派",
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "workspace_id",
+                    "agent_id",
+                    "allow_project_customization",
+                    "customization",
+                    "agent",
+                    "provider_id",
+                    "model_id"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "$ref": "#/components/schemas/PositiveInteger",
+                      "readOnly": true
+                    },
+                    "project_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "workspace_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "agent_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "allow_project_customization": {
+                      "type": "boolean"
+                    },
+                    "customization": {
+                      "$ref": "#/components/schemas/AgentCustomization"
+                    },
+                    "agent": {
+                      "$ref": "#/components/schemas/CompanyAgent"
+                    },
+                    "agent_resource_delegation": {
+                      "$ref": "#/components/schemas/AgentResourceDelegation"
+                    },
+                    "provider_id": {
+                      "$ref": "#/components/schemas/Identifier",
+                      "readOnly": true
+                    },
+                    "model_id": {
+                      "$ref": "#/components/schemas/ProviderModelID",
+                      "readOnly": true
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "remote",
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "project_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "agent_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "revision": {
+                      "$ref": "#/components/schemas/PositiveInteger"
+                    },
+                    "remote_revision": {
+                      "$ref": "#/components/schemas/PositiveInteger"
+                    },
+                    "grant_enabled": {
+                      "type": "boolean"
+                    },
+                    "agent": {
+                      "$ref": "#/components/schemas/CompanyAgent"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "workspace_id",
+                    "project_id",
+                    "agent_id",
+                    "revision",
+                    "remote_revision",
+                    "grant_enabled",
+                    "agent"
+                  ]
+                }
+              ]
             }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "remote",
-                "type": "string"
-              },
-              "workspace_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "project_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "agent_id": {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              "revision": {
-                "$ref": "#/components/schemas/PositiveInteger"
-              },
-              "remote_revision": {
-                "$ref": "#/components/schemas/PositiveInteger"
-              },
-              "grant_enabled": {
-                "type": "boolean"
-              },
-              "agent": {
-                "$ref": "#/components/schemas/CompanyAgent"
-              }
-            },
-            "required": [
-              "kind",
-              "workspace_id",
-              "project_id",
-              "agent_id",
-              "revision",
-              "remote_revision",
-              "grant_enabled",
-              "agent"
-            ]
           }
-        ]
+        }
       },
       "CompanyAgentRemoved": {
         "description": "移除成功。",
@@ -31011,6 +31029,11 @@
           "limit": {"type": "integer", "minimum": 1, "default": 100},
           "activeCount": {"type": "integer", "minimum": 0},
           "pendingCount": {"type": "integer", "minimum": 0},
+          "latestRejection": {
+            "description": "最近一次保留中的建立拒絕，僅提供給可調整母案政策的工作區管理員。",
+            "type": "object", "additionalProperties": false, "required": ["at", "code"],
+            "properties": {"at": {"type": "string", "format": "date-time"}, "code": {"type": "string"}}
+          },
           "clients": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectClient"}},
           "subprojects": {"type": "array", "items": {"$ref": "#/components/schemas/AdminSubproject"}}
         }

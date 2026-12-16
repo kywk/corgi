@@ -184,6 +184,7 @@ class SubprojectTest {
                 .put("createdAt", "2026-01-01T00:00:00Z").putNull("lastUsedAt");
         reply = mapper.readTree("""
                 {"response":{"revision":1,"limit":100,"activeCount":1,"pendingCount":1,
+                 "latestRejection":{"at":"2026-01-01T00:00:00Z","code":"forbidden"},
                  "clients":[{"accessClient":"ac_erp","name":"ERP","createSubproject":false,"rateLimit":10,"revision":1}],
                  "subprojects":[%s]}}
                 """.formatted(row));
@@ -192,6 +193,7 @@ class SubprojectTest {
         String parent = ws + "/projects/" + parentId;
         assertEquals(new Call("GET", parent + "/subprojects", "Bearer admin", null, ""), calls.get(0));
         assertEquals(100, overview.limit());
+        assertEquals("forbidden", overview.latestRejection().code());
         assertEquals(10, overview.clients().get(0).rateLimit());
         assertNull(overview.subprojects().get(0).lastUsedAt());
         assertEquals(childId, overview.subprojects().get(0).id());

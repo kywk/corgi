@@ -76,14 +76,14 @@ func putAccessClient(op *operation) (reply, error) {
 	}
 	// A replacement also disables omitted projects. Verify authority on the
 	// entire previous set, even when none of those projects are in the body.
-	rows, err := op.rows(`SELECT project_id FROM gateway_access_client_projects
+	rows, err := op.rows(`SELECT project_id,create_subproject FROM gateway_access_client_projects
 	 WHERE workspace_id=$1 AND access_client_id=$2 ORDER BY project_id FOR UPDATE`, w, id)
 	if err != nil {
 		return reply{}, err
 	}
 	old, err := collect(rows, func(row scanner) (keyGrant, error) {
 		var grant keyGrant
-		err := row.Scan(&grant.ProjectID)
+		err := row.Scan(&grant.ProjectID, &grant.CreateSubproject)
 		return grant, err
 	})
 	if err != nil {
@@ -121,6 +121,24 @@ func putAccessClient(op *operation) (reply, error) {
 	 AND (enabled OR create_subproject OR cardinality(actions)>0 OR cardinality(targets)>0)`, w, id, pq.Array(keep))
 	if err != nil {
 		return reply{}, err
+	}
+	// Invalidating a creation grant must also invalidate any outstanding
+	// parent policy edits, even after the client regains project access.
+	var previous []string
+	for _, grant := range old {
+		if grant.CreateSubproject {
+			previous = append(previous, grant.ProjectID)
+		}
+	}
+	if len(previous) != 0 {
+		if _, err := op.exec(`UPDATE gateway_projects p
+ SET subproject_policy_revision=p.subproject_policy_revision+1
+ FROM gateway_access_client_projects cp
+ WHERE (cp.workspace_id,cp.project_id)=(p.workspace_id,p.id)
+ AND cp.workspace_id=$1 AND cp.access_client_id=$2 AND cp.project_id=ANY($3::text[])
+ AND NOT cp.create_subproject`, w, id, pq.Array(previous)); err != nil {
+			return reply{}, err
+		}
 	}
 	if err := op.bumpKeyRevision(w); err != nil {
 		return reply{}, err

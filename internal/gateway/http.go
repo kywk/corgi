@@ -141,6 +141,8 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", workbenchAssign, "credential.revoke", revokeBootstrapCredential)
 	g.workbenchRoutes()
 	g.projectRoutes()
+	g.subprojectAdminRoutes()
+	g.subprojectRoutes()
 	g.remoteAgentRoutes()
 	g.upstreamMCPRoutes()
 	if g.artifacts != nil {
