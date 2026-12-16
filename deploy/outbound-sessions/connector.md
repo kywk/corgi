@@ -50,6 +50,18 @@ server.Handler = handler
 
 Call 包含 ID、Target、Method、Suffix、Query、Deadline、Header、Body。Result 包含 ID、Status、Header、Body。ID 每次嘗試唯一，Body 以 base64 編碼。單次本文上限 4 MiB，訊框 6 MiB，最長 300 秒。適用有限長度的回應。失敗回報 Status 為 0。認證或目的地不符回 403，世代、租約、回報或授權失效回 409。已領取工作不重派，送達不明交由上層依原 messageId 對帳。資料庫僅保存加密的短期請求或結果，呼叫結束刪除，程序意外終止的過期資料在新連線建立時清除。
 
+## 遠端 Agent 健康檢查
+
+Gateway 只對已核准且符合路由設定的 `rest` 或 `rpc` 原址送出 `HEAD`。網址須完全相符，包含尾端斜線。不得附加路徑、查詢字串或本文。若 tenant 路徑與核准網址不同，Connector 拒絕探測，不改寫網址或改走直連。
+
+健康請求的 Header 只傳 `Corgi-Health-Nonce`（32 個隨機位元組以無填充 Base64URL 編碼）。Connector 設定 `Cache-Control: no-store`，只使用目的地在隔離端設定的認證。健康回應不傳本文，只傳下列三個單值標頭。
+
+- `Corgi-Health-Nonce` 必須原樣回送本次值。
+- `Corgi-Health` 可為 `ready`、`busy` 或 `offline`。
+- `Corgi-Health-Ttl` 為正整數秒，Gateway 最多採用 30 秒。
+
+Gateway 只採信 HTTP 200 且三個標頭均有效的回應。租約失效、逾時或缺少有效證據時，無法據此判定離線。一般代理操作不傳遞這些健康標頭。
+
 ## 獨立服務設定
 
 `GATEWAY_CONNECTORS` 接受上述範例格式的 JSON 陣列，Gateway 只需要每筆的 route、token_env、targets。設定 `GATEWAY_REMOTE_TARGETS` 時在遠端項目加入 `"connector_route":"east"`。Gateway 核對完整 Card URL 和每個 allowed_endpoints 均指向該路由允許的端點，連線上游的權杖由隔離端讀取。推播以核准網址選擇對應的 push 端點，不可配置重複目的地。未啟用 Connector 的直接連線依[遠端註冊](../../contracts/remote-agents.md)設定。

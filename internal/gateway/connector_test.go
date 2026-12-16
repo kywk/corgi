@@ -21,7 +21,12 @@ func TestPostgresConnectorAT19(t *testing.T) {
 	defer cancel()
 	token := strings.Repeat("t", 40)
 	t.Setenv("TEST_CONNECTOR_TOKEN", token)
-	targets := wire.Targets{"card": {Kind: "card", URL: "https://restricted.invalid/card"}}
+	targets := wire.Targets{
+		"card": {Kind: "card", URL: "https://restricted.invalid/card"},
+		"http": {Kind: "rest", URL: "https://restricted.invalid/api/", TokenEnv: "TEST_AGENT_TOKEN"},
+		"rpc":  {Kind: "rpc", URL: "https://restricted.invalid/rpc"},
+	}
+	t.Setenv("TEST_AGENT_TOKEN", "local")
 	start := func() (*Connectors, http.Handler) {
 		g := openEnterprise(t, f.config, AdminConfig{})
 		c, err := NewConnectors(map[string]ConnectorConfig{"east": {Token: token, Targets: targets}})
@@ -119,6 +124,13 @@ func TestPostgresConnectorAT19(t *testing.T) {
 			case "gateway.invalid":
 				h.ServeHTTP(w, r)
 			case "restricted.invalid":
+				if r.Method == http.MethodHead {
+					if r.URL.String() != targets["http"].URL || r.Header.Get("Authorization") != "Bearer local" ||
+						r.Header.Get("Cache-Control") != "no-store" || r.Body != nil {
+						t.Error("unexpected health request")
+					}
+					return healthResponse(r, "busy", "120"), nil
+				}
 				io.WriteString(w, "card")
 			default:
 				return nil, errors.New("unexpected origin")
@@ -138,8 +150,23 @@ func TestPostgresConnectorAT19(t *testing.T) {
 	if err := get(); err != nil {
 		t.Fatal(err)
 	}
+	remote, err := a.ClientFor("east", targets["card"].URL, []string{targets["http"].URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := remoteHealthProbe{client: remote, settings: remoteSettings{Timeout: 3}, endpoint: targets["rpc"].URL}
+	if state, ttl := probe.sample(ctx); state != "" || ttl != 0 {
+		t.Fatal("reached endpoint outside client scope")
+	}
+	probe.endpoint = targets["http"].URL
+	if state, ttl := probe.sample(ctx); state != "busy" || ttl != 30*time.Second {
+		t.Fatal(state, ttl)
+	}
 	if err := b.Revoke(ctx, "east"); err != nil {
 		t.Fatal(err)
+	}
+	if state, ttl := probe.sample(ctx); state != "" || ttl != 0 {
+		t.Fatal("health after revocation")
 	}
 	if get() == nil {
 		t.Fatal("revoked route")

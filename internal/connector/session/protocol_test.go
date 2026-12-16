@@ -135,3 +135,101 @@ func TestConnectorProtocols(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConnectorHealth(t *testing.T) {
+	const base = "https://agent.invalid"
+	targets := Targets{
+		"http":  {Kind: "rest", URL: base + "/api/"},
+		"rpc":   {Kind: "rpc", URL: base + "/rpc"},
+		"card":  {Kind: "card", URL: base + "/card"},
+		"push":  {Kind: "push", URL: base + "/push"},
+		"tools": {Kind: "mcp", URL: base + "/tools", Tools: []string{"echo"}},
+	}
+	nonce := strings.Repeat("A", 43)
+	head := func(path string) *http.Request {
+		r, err := http.NewRequest(http.MethodHead, base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set(healthNonce, nonce)
+		return r
+	}
+	reject := func(r *http.Request) {
+		t.Helper()
+		if _, err := targets.Prepare(r); err != ErrDenied {
+			t.Fatal("accepted", r.URL.Path)
+		}
+	}
+	for _, path := range []string{"/api", "/api/tasks", "/rpc/", "/rpc?x=y", "/rpc?", "/rpc#fragment", "/card", "/push", "/tools"} {
+		reject(head(path))
+	}
+	r := head("/rpc")
+	r.Header.Del(healthNonce)
+	reject(r)
+	r.Header.Set(healthNonce, "invalid")
+	reject(r)
+	r.Header.Set(healthNonce, nonce)
+	r.Header.Add(healthNonce, nonce)
+	reject(r)
+	r = head("/rpc")
+	r.Body = io.NopCloser(strings.NewReader("private"))
+	reject(r)
+
+	r = head("/rpc")
+	r.Header.Set("Authorization", "Bearer consumer")
+	r.Header.Set("Cookie", "private")
+	r.Header.Set("Mcp-Session-Id", "private")
+	c, err := targets.Prepare(r)
+	if err != nil || len(c.Header) != 1 || c.Target != "rpc" {
+		t.Fatal("health frame", err)
+	}
+	c.Deadline = time.Now().Add(time.Second)
+	endpoint := targets[c.Target]
+	for _, mutate := range []func(*Call){
+		func(x *Call) { x.Body = []byte("private") },
+		func(x *Call) { x.Query = "pageSize=1" },
+		func(x *Call) { x.Suffix = "/tasks" },
+		func(x *Call) { x.Header = nil },
+	} {
+		bad := c
+		mutate(&bad)
+		if endpoint.allows(bad) || targets["http"].allows(bad) {
+			t.Fatal("accepted forged health call")
+		}
+	}
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != endpoint.URL || req.Method != "HEAD" || req.Body != nil ||
+			len(req.Header) != 2 || req.Header.Get(healthNonce) != nonce || req.Header.Get("Cache-Control") != "no-store" {
+			t.Error("unexpected upstream request")
+		}
+		w := httptest.NewRecorder()
+		w.Header().Set(healthNonce, nonce)
+		w.Header().Set("Corgi-Health", "ready")
+		w.Header().Set("Corgi-Health-Ttl", "10")
+		w.Header().Set("Mcp-Session-Id", "private")
+		w.Header().Set("Set-Cookie", "private")
+		io.WriteString(w, "private")
+		return w.Result(), nil
+	})}
+	result := endpoint.execute(t.Context(), client, "", c)
+	if len(result.Header) != 3 || len(result.Body) != 0 {
+		t.Fatal("unexpected result frame")
+	}
+	result.Header.Set("Content-Type", "private")
+	result.Header.Add("Corgi-Health", "offline")
+	resp, err := result.Response(r)
+	if err != nil || len(resp.Header) != 2 || resp.Header.Get("Corgi-Health") != "" || resp.Body != http.NoBody {
+		t.Fatal("ambiguous or private response")
+	}
+	r.Method = "GET"
+	r.URL.Path = "/card"
+	card, err := targets.Prepare(r)
+	if err != nil || card.Header.Get(healthNonce) != "" {
+		t.Fatal("nonce on discovery")
+	}
+	resp, err = result.Response(r)
+	if err != nil || resp.Header.Get(healthNonce) != "" {
+		t.Fatal("health headers on discovery")
+	}
+	resp.Body.Close()
+}

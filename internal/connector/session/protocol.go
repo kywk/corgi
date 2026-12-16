@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -100,10 +101,35 @@ func headers(h http.Header, request bool) http.Header {
 	return out
 }
 
+const healthNonce = "Corgi-Health-Nonce"
+
+// Match the Gateway's 32 random bytes and reject ambiguous header values.
+func validNonce(h http.Header) bool {
+	values := h.Values(healthNonce)
+	if len(values) != 1 || len(values[0]) != 43 {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(values[0])
+	return err == nil && len(raw) == 32
+}
+
+func healthHeaders(h http.Header) http.Header {
+	out := http.Header{}
+	for _, name := range []string{healthNonce, "Corgi-Health", "Corgi-Health-Ttl"} {
+		if values := h.Values(name); len(values) == 1 {
+			out.Set(name, values[0])
+		}
+	}
+	return out
+}
+
 func (ts Targets) Prepare(r *http.Request) (Call, error) {
 	c := Call{Method: r.Method, Header: headers(r.Header, true), Query: r.URL.RawQuery}
 	if r.Body != nil {
 		defer r.Body.Close()
+		if r.Method == http.MethodHead && r.Body != http.NoBody {
+			return Call{}, ErrDenied
+		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, Limit+1))
 		if err != nil || len(b) > Limit {
 			return Call{}, ErrDenied
@@ -113,10 +139,16 @@ func (ts Targets) Prepare(r *http.Request) (Call, error) {
 	if r.URL.Fragment != "" || r.URL.User != nil || r.URL.ForceQuery {
 		return Call{}, ErrDenied
 	}
+	if c.Method == http.MethodHead {
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 || !validNonce(r.Header) {
+			return Call{}, ErrDenied
+		}
+		c.Header = http.Header{healthNonce: {r.Header.Get(healthNonce)}}
+	}
 	raw, _, _ := strings.Cut(r.URL.String(), "?")
 	for id, t := range ts {
 		base := t.URL
-		if t.Kind == "rest" {
+		if t.Kind == "rest" && c.Method != http.MethodHead {
 			base = strings.TrimSuffix(base, "/")
 		}
 		suffix, ok := strings.CutPrefix(raw, base)
@@ -132,6 +164,10 @@ func (ts Targets) Prepare(r *http.Request) (Call, error) {
 }
 
 func (t Endpoint) allows(c Call) bool {
+	if c.Method == http.MethodHead {
+		return (t.Kind == "rest" || t.Kind == "rpc") && c.Suffix == "" && c.Query == "" &&
+			len(c.Body) == 0 && len(c.Header) == 1 && validNonce(c.Header)
+	}
 	if len(c.Body) > Limit || len(c.Query) > 8192 {
 		return false
 	}
@@ -206,7 +242,7 @@ func (t Endpoint) execute(ctx context.Context, client *http.Client, token string
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
 	dest := t.URL
-	if t.Kind == "rest" {
+	if t.Kind == "rest" && c.Method != http.MethodHead {
 		dest = strings.TrimSuffix(dest, "/") + c.Suffix
 	}
 	req, err := http.NewRequestWithContext(ctx, c.Method, dest, bytes.NewReader(c.Body))
@@ -215,6 +251,11 @@ func (t Endpoint) execute(ctx context.Context, client *http.Client, token string
 	}
 	req.URL.RawQuery = c.Query
 	req.Header = headers(c.Header, true)
+	if c.Method == http.MethodHead {
+		req.Body = nil
+		req.Header = http.Header{healthNonce: {c.Header.Get(healthNonce)}}
+		req.Header.Set("Cache-Control", "no-store")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -223,6 +264,9 @@ func (t Endpoint) execute(ctx context.Context, client *http.Client, token string
 		return fail
 	}
 	defer resp.Body.Close()
+	if c.Method == http.MethodHead {
+		return Result{ID: c.ID, Status: resp.StatusCode, Header: healthHeaders(resp.Header)}
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, Limit+1))
 	if err != nil || len(b) > Limit {
 		return fail
@@ -233,6 +277,12 @@ func (t Endpoint) execute(ctx context.Context, client *http.Client, token string
 func (r Result) Response(req *http.Request) (*http.Response, error) {
 	if r.Status < 200 || r.Status > 599 || len(r.Body) > Limit {
 		return nil, errors.New("unconfirmed connector response")
+	}
+	if req.Method == http.MethodHead {
+		if len(r.Body) != 0 {
+			return nil, ErrDenied
+		}
+		return &http.Response{Request: req, StatusCode: r.Status, Header: healthHeaders(r.Header), Body: http.NoBody}, nil
 	}
 	return &http.Response{Request: req, StatusCode: r.Status, Header: headers(r.Header, false), Body: io.NopCloser(bytes.NewReader(r.Body)), ContentLength: int64(len(r.Body))}, nil
 }
