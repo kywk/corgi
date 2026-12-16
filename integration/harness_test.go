@@ -386,8 +386,15 @@ func (h harness) createWithPolicy(t *testing.T, ws, slug, pool string, policy ob
 // opening the Gateway that will accept worker registrations.
 func workerHarness(t *testing.T, cfg gateway.Config, dir, ws, slug, pool string, models, tools []string, route string, nodes ...string) (harness, project) {
 	t.Helper()
-	setup := bootstrapHarness(t, cfg, ws)
-	p := setup.createProject(t, ws, slug, pool, models, tools)
+	// The setup Gateway lacks worker host approvals. Stop its lease sweeper
+	// before starting the Gateway that owns the approved worker pool.
+	var p project
+	if !t.Run("bootstrap", func(t *testing.T) {
+		setup := bootstrapHarness(t, cfg, ws)
+		p = setup.createProject(t, ws, slug, pool, models, tools)
+	}) {
+		t.FailNow()
+	}
 	var hosts []gateway.AgentResourcePolicyHostApproval
 	for _, node := range nodes {
 		hosts = append(hosts, fixtureResourceHost(p, node, route))
