@@ -241,6 +241,7 @@ export interface SubprojectBindingInput {
 }
 
 export interface SubprojectBindingsRequest extends Revision {
+  accessClient?: string;
   projectId: string;
   bindings: SubprojectBindingInput[];
 }
@@ -269,4 +270,42 @@ export interface SubprojectBindingsResult extends Revision {
     publicationId?: string;
     publicationRevision?: number;
   }[];
+}
+
+export type AdminSubprojectSummary = import("../subprojects.js").SubprojectSummary;
+export interface AdminSubprojectRename extends Revision { name: string }
+export interface AdminSubprojectArchive extends Revision { reason: string }
+
+export interface SubprojectAccessImpact {
+  projectId: string;
+  derived: boolean;
+  independent: boolean;
+  denied: boolean;
+}
+export interface SubprojectGrant extends Revision, SubprojectAccessImpact {
+  grantId: string;
+  sourceWorkspaceId: string;
+  accessClient: string;
+  rename: boolean;
+  archive: boolean;
+}
+export type SubprojectGrantUpdate = Pick<SubprojectGrant,
+  "revision" | "independent" | "denied" | "rename" | "archive"> & { reason: string };
+export type SubprojectGrantCreate = SubprojectGrantUpdate &
+  Pick<SubprojectGrant, "sourceWorkspaceId" | "accessClient">;
+
+export interface SubprojectBatchItem extends SubprojectBindingsRequest { activate: boolean }
+export interface SubprojectBatchPreview { items: SubprojectBatchItem[] }
+export interface SubprojectBatchApply {
+  batchId: string;
+  items: (SubprojectBatchItem & { previewHash: string })[];
+}
+export type SubprojectBatchRow<Applied extends boolean = boolean> = { index: number; projectId: string } & (
+  | { result: SubprojectBindingsResult & { activated: boolean } &
+      (Applied extends true ? { auditId: string } : {}); error?: never }
+  | { error: { code: string; message: string }; result?: never }
+);
+export interface SubprojectBatchResult<Applied extends boolean = boolean> {
+  batchId: string;
+  results: SubprojectBatchRow<Applied>[];
 }

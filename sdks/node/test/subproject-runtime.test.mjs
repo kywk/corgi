@@ -221,3 +221,58 @@ test("AC08 pending, offline without queue, suspended, recovery and access loss o
   assert.equal(client.project(id).status().project, undefined);
   assert.equal(sends, 1);
 });
+
+test("AC10 permission changes, denial and archive discard in-flight polls and invalidate shared leases", async t => {
+  const { client, parent } = setup(t, async (path, body) => {
+    if (path === "/v1/handshake") return hello();
+    if (path.endsWith("/availability")) {
+      await new Promise(resolve => { release = resolve; });
+      return Response.json({ ...partial, revision: 99 }, { headers });
+    }
+    if (path.endsWith("/archive")) return reply(wire.archive);
+    assert.ok(path.endsWith("/status-query"));
+    assert.deepEqual(body.externalProjectIds, [externalProjectId]);
+    return Response.json({ results: [row] });
+  });
+  let row = wire.batch.response.results[0], release;
+  const refs = [parent.subprojectRef(externalProjectId), parent.subprojectRef(externalProjectId)];
+  const query = () => parent.subprojectStatuses([externalProjectId]);
+  await Promise.all(refs.map(child => child.open()));
+  await query();
+  row = { index: 0, subproject: { ...row.subproject, permissions: wire.rename.response.permissions } };
+  assert.equal((await query()).results[0].subproject.permissions.rename, true);
+  assert.equal(client.project(id).status().reason, "stale_snapshot");
+  for (const reason of ["project_inaccessible", "archived"]) {
+    await refs[0].open();
+    const waiting = assert.rejects(refs[1].refresh());
+    await flush();
+    if (reason === "archived") await parent.archiveSubproject(id, wire.archive.body);
+    else {
+      row = { index: 0, error: wire.batch.response.results[1].error };
+      await query();
+    }
+    release();
+    await waiting;
+    await flush();
+    assert.equal(client.project(id).status().project, undefined);
+    await assert.rejects(refs[1].invoke("writer", { input: "blocked" }), { code: reason, externalProjectId });
+  }
+  await refs[0].close();
+  assert.equal(client.status().projects.length, 2);
+  await refs[1].close();
+  assert.equal(client.status().projects.length, 1);
+});
+
+test("AC11 late status query cannot replace the archive response", async t => {
+  let release;
+  const { parent } = setup(t, async path => {
+    if (path.endsWith("/archive")) return reply(wire.archive);
+    await new Promise(resolve => { release = resolve; });
+    return reply(wire.batch);
+  });
+  const query = parent.subprojectStatuses(wire.batch.body.externalProjectIds);
+  await flush();
+  await parent.archiveSubproject(id, wire.archive.body);
+  release();
+  await assert.rejects(query, { code: "stale_snapshot" });
+});

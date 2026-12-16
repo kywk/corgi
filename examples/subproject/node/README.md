@@ -18,3 +18,18 @@ bash examples/subproject/node/run.sh
 1. 看到 `SP2_CREATED <A正式ID> <B正式ID>` 後，管理員在兩案各自配給並啟用可接受 `{"note_id":"welcome"}` 的 writer，保留 reviewer 未配給。確認 writer 可用後，在標準輸入送一行 `ENABLED`。
 2. 程式開啟兩案，確認詳情為 `PARTIALLY_AVAILABLE`、reviewer 收到 `agent_not_configured`，各送一次 writer。看到 `SP2_SENT <A任務ID> <B任務ID>` 表示已受理。此時兩案持續心跳，可在 Gateway 觀察正式子案 ID 的 availability 請求。
 3. 輸入 `CLOSE`，看到 `SP2_CLOSED` 後確認兩案都停止心跳。最後輸入 `EXIT` 以關閉母案連線並結束。
+
+## SP3 雙案治理
+
+在隔離的測試環境預建兩個修訂為 1 的待配置子案，外部 ID 分別為 `CORGI_EXTERNAL_ID` 和加上 `-B` 的值。兩案使用相同建立者，`missing` 必須不可見。母案已核准 writer，管理員可讀寫子案授權、管理配給。這個流程會**永久封存 A**，並保留 B 的 writer 配給。重跑請換一對新案。
+
+沿用上述消費端環境變數，另由測試環境注入以下值，請勿把憑證放進指令列或版本庫。
+
+- `CORGI_ADMIN_ENDPOINT` 為 loopback 管理端根網址，可用 HTTP。`CORGI_ADMIN_TOKEN` 為具名管理員 Bearer token 原值。`CORGI_WORKSPACE` 為兩案所在工作區 ID。
+- `CORGI_PUBLICATION_A`、`CORGI_PUBLICATION_B` 為各案的 writer 發布 ID，`CORGI_REVISION_A`、`CORGI_REVISION_B` 為對應的正整數發布修訂。
+
+```bash
+CORGI_SP3_LIVE=1 bash examples/subproject/node/run.sh
+```
+
+程式不啟動握手或心跳。先驗證 A、隱藏列、B、A 的批查結果，用獨立管理端對 A 的衍生授權開啟更名和封存權，再用消費端將 A 更名為 Reviewed。管理端預覽並套用兩案的 writer，消費端以修訂 3 封存 A，再批查確認 B 沒有封存。成功只印出 `SP3_OK <A正式ID> <B正式ID>`，失敗回傳非零結束碼。

@@ -2,6 +2,77 @@ import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Corgi } from "../../../sdks/node/dist/esm/index.js";
+import { CorgiAdminClient, StaticTokenProvider } from "../../../sdks/node/dist/esm/admin/index.js";
+
+function loopback(endpoint) {
+  const { hostname } = new URL(endpoint);
+  return ["localhost", "[::1]"].includes(hostname) || /^127(\.\d+){3}$/.test(hostname);
+}
+
+async function governance(parent, external) {
+  const { CORGI_ADMIN_ENDPOINT: baseUrl, CORGI_ADMIN_TOKEN: token, CORGI_WORKSPACE: workspace } = process.env;
+  assert.ok(loopback(baseUrl) && workspace);
+  const admin = new CorgiAdminClient({ baseUrl, allowInsecureHttp: true,
+    tokenProvider: new StaticTokenProvider(token) });
+  const ids = [external, "missing", external + "-B", external];
+  const { results } = await parent.subprojectStatuses(ids);
+  assert.deepEqual(results.map(row => row.index), [0, 1, 2, 3]);
+  assert.equal(results[1].error?.code, "project_inaccessible");
+  const a = results[0].subproject, b = results[2].subproject;
+  assert.deepEqual(results[3].subproject, a);
+  assert.notEqual(a.id, b.id);
+  for (const row of [a, b]) {
+    assert.equal(row.revision, 1);
+    assert.equal(row.status, "PENDING_CONFIGURATION");
+  }
+
+  const { grants } = await admin.listSubprojectGrants(workspace, a.id);
+  const grant = grants.find(g => g.derived && g.projectId === a.id);
+  assert.ok(grant);
+  const flags = { independent: false, denied: false, rename: true, archive: true };
+  const updated = await admin.updateSubprojectGrant(workspace, a.id, grant.grantId, {
+    ...flags, revision: grant.revision, reason: "Review approved",
+  });
+  assert.equal(updated.revision, grant.revision + 1);
+  for (const [key, value] of Object.entries(flags)) assert.equal(updated[key], value);
+
+  const renamed = await parent.renameSubproject(a.id, { name: "Reviewed", revision: a.revision });
+  assert.equal(renamed.name, "Reviewed");
+  assert.equal(renamed.revision, 2);
+  const items = [renamed, b].map(({ id: projectId, revision }, index) => {
+    const suffix = index === 0 ? "A" : "B";
+    return { projectId, revision, activate: true, bindings: [{ name: "writer", enabled: true,
+      publicationId: process.env["CORGI_PUBLICATION_" + suffix],
+      publicationRevision: Number(process.env["CORGI_REVISION_" + suffix]) }] };
+  });
+  const preview = await admin.previewSubprojectBindingsBatch(workspace, { items });
+  assert.equal(preview.results.length, 2);
+  const confirmed = items.map((item, index) => {
+    const row = preview.results[index];
+    assert.equal(row.index, index);
+    assert.equal(row.projectId, item.projectId);
+    assert.equal(row.result.revision, item.revision);
+    return { ...item, previewHash: row.result.previewHash };
+  });
+  const applied = await admin.applySubprojectBindingsBatch(workspace, { batchId: preview.batchId, items: confirmed });
+  assert.equal(applied.batchId, preview.batchId);
+  assert.equal(applied.results.length, 2);
+  for (const [index, row] of applied.results.entries()) {
+    assert.equal(row.index, index);
+    assert.equal(row.projectId, items[index].projectId);
+    assert.equal(row.result.revision, items[index].revision + 1);
+    assert.equal(row.result.activated, true);
+  }
+
+  const archived = await parent.archiveSubproject(a.id, { reason: "Review complete", revision: 3 });
+  assert.equal(archived.status, "ARCHIVED");
+  const final = await parent.subprojectStatuses([external, external + "-B"]);
+  assert.equal(final.results[0].subproject.id, a.id);
+  assert.equal(final.results[0].subproject.status, "ARCHIVED");
+  assert.equal(final.results[1].subproject.id, b.id);
+  assert.notEqual(final.results[1].subproject.status, "ARCHIVED");
+  console.log("SP3_OK", a.id, b.id);
+}
 
 async function live(parent, first) {
   const second = await parent.createSubproject({
@@ -45,11 +116,11 @@ async function main() {
   const { CORGI_ENDPOINT: endpoint, CORGI_API_KEY: apiKey, CORGI_PARENT: ref,
     CORGI_EXTERNAL_ID: externalProjectId } = process.env;
   if (!endpoint || !apiKey || !ref || !externalProjectId) throw Error();
-  const { hostname } = new URL(endpoint);
-  const client = Corgi.connect({ endpoint, apiKey, ref,
-    allowInsecureHttp: ["localhost", "[::1]"].includes(hostname) || /^127\./.test(hostname) && /^\d+(\.\d+){3}$/.test(hostname) });
+  const sp3 = process.env.CORGI_SP3_LIVE === "1";
+  const client = Corgi.connect({ endpoint, apiKey, ref, deferHandshake: sp3, allowInsecureHttp: loopback(endpoint) });
   try {
     const parent = client.project(ref);
+    if (sp3) return await governance(parent, externalProjectId);
     const input = { externalProjectId, name: "結帳流程測試" };
     const options = { idempotencyKey: randomUUID() };
     const first = await parent.createSubproject(input, options);
