@@ -1,0 +1,222 @@
+package gateway
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"regexp"
+)
+
+type spBindingChange struct {
+	Name                string `json:"name"`
+	PublicationID       string `json:"publicationId"`
+	PublicationRevision int64  `json:"publicationRevision"`
+	Enabled             bool   `json:"enabled"`
+}
+type spBindingRequest struct {
+	child    string
+	revision int64
+	changes  map[string]spBindingChange
+	hash     string
+}
+
+var spPreviewHash = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func spBindingDecode(r *http.Request, apply bool) (spBindingRequest, error) {
+	var in spBindingRequest
+	var raw json.RawMessage
+	if err := decode(r, &raw, false); err != nil {
+		return in, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	tree, err := jsonTree(decoder, 0)
+	if err != nil {
+		return in, invalid("Invalid binding fields")
+	}
+	obj, _ := tree.(crObject)
+	in.child = regString(obj, "projectId")
+	revision, _ := obj["revision"].(json.Number)
+	in.revision, err = revision.Int64()
+	if err != nil || in.revision > 9007199254740991 {
+		return in, invalid("Invalid revision")
+	}
+	rows := array(obj, "bindings")
+	invalidBody := invalid("Invalid subproject binding request")
+	if r.URL.RawQuery != "" || !consumerProjectID.MatchString(in.child) || in.revision < 1 || rows == nil || len(rows) > 100 {
+		return in, invalidBody
+	}
+	if apply {
+		in.hash = regString(obj, "previewHash")
+		if len(rows) == 0 || !spPreviewHash.MatchString(in.hash) {
+			return in, invalidBody
+		}
+		delete(obj, "previewHash")
+	}
+	if len(obj) != 3 {
+		return in, invalidBody
+	}
+	in.changes = make(map[string]spBindingChange, len(rows))
+	for _, row := range rows {
+		item, _ := row.(crObject)
+		name, id := regString(item, "name"), regString(item, "publicationId")
+		number, _ := item["publicationRevision"].(json.Number)
+		rev, e := number.Int64()
+		enabled, ok := item["enabled"].(bool)
+		if len(item) != 4 || !projectSlugPattern.MatchString(name) || !validID(id) || e != nil || rev < 1 || rev > 9007199254740991 || !ok || in.changes[name].Name != "" {
+			return in, invalidBody
+		}
+		in.changes[name] = spBindingChange{name, id, rev, enabled}
+	}
+	return in, nil
+}
+
+func spBindingPreview(op *operation) (reply, error) { return op.manageSubprojectBindings(false) }
+func spBindingApply(op *operation) (reply, error)   { return op.manageSubprojectBindings(true) }
+
+func (op *operation) manageSubprojectBindings(apply bool) (reply, error) {
+	w := op.request.PathValue("workspace_id")
+	op.event.WorkspaceID = w
+	if !spAdminCanWrite(op, w) {
+		return reply{}, errForbidden
+	}
+	in, err := spBindingDecode(op.request, apply)
+	if err != nil {
+		return reply{}, err
+	}
+	if op.revokedAction(op.gate.actions(), Scope{WorkspaceID: w, ProjectID: in.child}) {
+		return reply{}, errProjectInaccessible
+	}
+	var client string
+	var revision int64
+	var activated, archived bool
+	err = op.row(`SELECT s.creator_access_client_id,s.revision,s.activated,
+ s.archived_at IS NOT NULL OR p.status='archived' OR w.status<>'active'
+ FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
+ JOIN gateway_workspaces w ON w.id=p.workspace_id
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1 FOR UPDATE OF s,p`, w, in.child).Scan(&client, &revision, &activated, &archived)
+	if err == sql.ErrNoRows {
+		return reply{}, errProjectInaccessible
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	op.event.ProjectID = in.child
+	if archived {
+		return reply{}, errState
+	}
+	if in.revision != revision {
+		return reply{}, errReviewConflict
+	}
+	items, err := op.subprojectBindings(w, in.child, client, []string{"*"})
+	if err != nil {
+		return reply{}, err
+	}
+	publications, err := op.bindingPublications(w, in.child)
+	if err != nil {
+		return reply{}, err
+	}
+	plans := map[string]reviewPlan{}
+	hashes := map[string]string{}
+	blocked := false
+	used := map[string]bool{}
+	for i := range items {
+		b := &items[i]
+		change, selected := in.changes[b.Name]
+		id, on := b.PublicationID, b.configuredEnabled
+		if selected {
+			id, on = change.PublicationID, change.Enabled
+			local := op.bindingScope(w, in.child, b.LocalClient)
+			plan, err := local.subprojectPlan(*b, id, change.PublicationRevision)
+			if err != nil {
+				return reply{}, err
+			}
+			plans[b.Name] = plan
+			b.missing = plan.Missing
+			hashes[b.Name] = plan.hash()
+		}
+		if on && used[id] {
+			return reply{}, errState
+		}
+		if on {
+			used[id] = true
+		}
+		if selected && len(b.missing) > 0 {
+			blocked = true
+		}
+	}
+	if len(plans) != len(in.changes) {
+		return reply{}, errState
+	}
+	view := bindingView(items, in.changes)
+	hash := bindingPreviewHash(w, in.child, revision, activated, view, hashes)
+	out := crObject{"projectId": in.child, "revision": revision, "previewHash": hash, "bindings": view, "publications": publications}
+	if !apply {
+		return respond(http.StatusOK, out), nil
+	}
+	if hash != in.hash {
+		return reply{}, errReviewConflict
+	}
+	if blocked {
+		return reply{}, errState
+	}
+	if err = op.saveSubprojectBindings(in, items, plans, activated); err != nil {
+		return reply{}, err
+	}
+	out["revision"] = revision + 1
+	out["bindings"] = bindingView(items, nil)
+	op.event.PreviousRevision, op.event.Revision = revision, revision+1
+	op.event.ResourceID, op.event.Reason = in.child, hash
+	if err = op.audit(op.event); err != nil {
+		return reply{}, err
+	}
+	op.event.Action = ""
+	var auditID string
+	if err = op.row("SELECT currval(pg_get_serial_sequence('gateway_audit','id'))::text").Scan(&auditID); err != nil {
+		return reply{}, err
+	}
+	out["auditId"] = auditID
+	return respond(http.StatusOK, out), nil
+}
+
+func bindingPreviewHash(workspace, child string, revision int64, activated bool, view []crObject, hashes map[string]string) string {
+	return crHash(reviewJSON([]any{workspace, child, revision, activated, view, hashes}))
+}
+
+func bindingView(items []subprojectBinding, changes map[string]spBindingChange) []crObject {
+	view := make([]crObject, 0, len(items))
+	for _, b := range items {
+		skills := []string{}
+		for _, ref := range array(b.declaration, "requiredSkills") {
+			name, _ := reviewRef(ref)
+			skills = append(skills, name)
+		}
+		row := crObject{"name": b.Name, "requirementId": b.RequirementID, "requirementRevision": b.RequirementRevision, "skills": skills, "enabled": b.configuredEnabled, "missing": b.missing}
+		if b.Pin.ID != "" {
+			row["bindingId"], row["bindingRevision"] = b.Pin.ID, b.Pin.Revision
+			row["publicationId"], row["publicationRevision"] = b.PublicationID, b.PublicationRevision
+		}
+		if change, ok := changes[b.Name]; ok {
+			row["proposed"] = change
+		}
+		view = append(view, row)
+	}
+	return view
+}
+
+func (op *operation) bindingPublications(w, child string) ([]crObject, error) {
+	rows, err := op.rows(`SELECT p.id,p.current_revision,p.alias,coalesce(r.agent_id,r.group_id)
+ FROM gateway_publications p JOIN gateway_publication_revisions r ON
+ (r.workspace_id,r.project_id,r.publication_id,r.revision)=(p.workspace_id,p.project_id,p.id,p.current_revision)
+ WHERE p.workspace_id=$1 AND p.project_id=$2 AND p.enabled ORDER BY p.alias`, w, child)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row scanner) (crObject, error) {
+		var id, alias, target string
+		var rev int64
+		err := row.Scan(&id, &rev, &alias, &target)
+		return crObject{"publicationId": id, "publicationRevision": rev, "alias": alias, "agentId": target}, err
+	})
+}
