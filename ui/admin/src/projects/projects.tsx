@@ -1,3 +1,4 @@
+import { Subprojects } from './subprojects';
 import { CreateProject } from './project-setup-create';
 import { ClientWizard } from './client-wizard';
 import { ProjectSetup } from './project-setup';
@@ -23,7 +24,7 @@ import { ProjectAgents } from './project-agents';
 import { adminHref, projectHref, scopedHref } from '../routes';
 import type { AdminRoute } from '../routes';
 import { SectionNav } from '../section-nav';
-import { canReadRehearsals, resourceLibraryAccess } from '../workbench/workbench-access';
+import { canReadRehearsals, canReadSubprojects, resourceLibraryAccess } from '../workbench/workbench-access';
 import { canReadKeys, managementAction, workbenchAction } from '../workbench/workbench-auth';
 import { WorkbenchPublicationSection } from '../workbench/workbench-publication';
 import { WorkbenchRehearsalPage } from '../workbench/workbench-rehearsal';
@@ -172,6 +173,7 @@ const projectTabs = [
   ['designer', '流程設計器', 'workflows'],
   ['agents', 'Agent 分配', 'company-agents'],
   ['agent-resources', 'Harness 與 Skill', 'agent-resources'],
+  ['subprojects', '子專案', 'projects'],
   ['policy', '政策與設定', 'shield'],
   ['costs', '成本與預算', 'costs'],
   ['tasks', '任務與診斷', 'tasks'],
@@ -214,6 +216,7 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
       case 'setup': return !archived && workbenchAction(session, 'settings.read', scope);
       case 'agents': return canAgents && !archived;
       case 'agent-resources': return Boolean(resourceAccess) && !archived;
+      case 'subprojects': return canReadSubprojects(session, scope);
       case 'policy': return canReadProject;
       case 'costs': return canCosts;
       case 'tasks': return canTasks;
@@ -249,6 +252,8 @@ export function ProjectPage({ client, resources, route, scope, session, onAccess
         session={session} onAccessLost={onAccessLost} /> : null}
       {active === 'agent-resources' && resourceAccess ? <AgentResourcesPage request={client.request}
         scope={scope} access={resourceAccess} session={session} /> : null}
+      {active === 'subprojects' && project && !resource.error && <Subprojects key={JSON.stringify(scope)}
+        request={client.request} scope={scope} session={session} archived={archived} onAccessLost={onAccessLost} />}
       {active === 'policy' && project ? <div className="ag-stack">
         {canOAuth && <ConsumerGrants request={client.request} scope={scope} resource={consumers} archived={archived} canReadPublication={canPublish} />}
         {canWriteProject && !archived ? <ProjectSettings client={client} project={project} onSaved={resource.replace} reload={resource.reload} />

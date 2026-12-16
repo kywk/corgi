@@ -50,9 +50,13 @@ func (op *operation) validateGrants(k *ProjectKey, issue bool) error {
 		}
 		g.Actions, g.Targets = v.Actions, v.Targets
 		var status string
+		var child bool
 		var rps, maxJobs int64
-		if err := op.row(`SELECT status,rps_limit,COALESCE((limits->>'max_concurrency')::bigint,0) FROM gateway_projects WHERE workspace_id=$1 AND id=$2 FOR SHARE`, k.WorkspaceID, g.ProjectID).Scan(&status, &rps, &maxJobs); err != nil {
+		if err := op.row(`SELECT status,rps_limit,COALESCE((limits->>'max_concurrency')::bigint,0),is_subproject FROM gateway_projects WHERE workspace_id=$1 AND id=$2 FOR SHARE`, k.WorkspaceID, g.ProjectID).Scan(&status, &rps, &maxJobs, &child); err != nil {
 			return missing(err)
+		}
+		if child {
+			return errState
 		}
 		if !g.Enabled {
 			continue

@@ -39,6 +39,9 @@ func (v *schedulingProject) loadSchedulingModels(op *operation) error {
 }
 
 func (v *schedulingProject) projectBlocker(op *operation, requests int64) (string, error) {
+	if v.project.subproject {
+		return errPolicy.Code, nil
+	}
 	if v.project.Policy.MaxConcurrency == 0 {
 		return reasonProjectConcurrency, nil
 	}

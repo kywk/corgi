@@ -94,6 +94,30 @@ try (CorgiClient client = Corgi.connect(multi);
 
 單專案可省略選取，多專案用 `client.project(ref)`。相同探索專案的 ID 和 Slug 共用狀態。可用 `client.projects().open(ref)` 加入探索專案或重驗遭拒的專案。401 或 Key 過期會清除全部專案快照，需換 Key 重新連線。預設要求 HTTPS，僅測試時使用 `allowInsecureHttp(true)`。
 
+## 子專案建立與查詢（SP1）
+
+沿用母案 Workspace Key 和 `discover`。管理員另須為該母案的 Access Client 開放建立權，預設關閉。母案握手的 `parentProjectId` 為 null，`permissions().createSubproject()` 回有效建立權。下列操作只取得快照，不啟動子案握手或心跳。SP1 不支援子案送件。
+
+```java
+try (var client = Corgi.connect(new Corgi.Options(endpoint, key, List.of("testing")))) {
+    var parent = client.project("testing");
+    if (!parent.waitUntilAvailable(java.time.Duration.ofSeconds(15))) return;
+    String requestId = java.util.UUID.randomUUID().toString();
+    var created = parent.createSubproject("WS-001", "結帳流程測試", requestId);
+    var found = parent.subproject("WS-001").orElseThrow();
+    var detail = parent.getSubproject(found.id());
+    for (var agent : detail.agents()) System.out.println(agent.name() + " " + agent.reason());
+    var page = parent.listSubprojects(null, Subproject.Status.PENDING_CONFIGURATION, 50, null);
+}
+```
+
+- 外部 ID 完整符合 `[A-Za-z0-9_.-]{1,128}`，區分大小寫，可為純點號。名稱最多 256 個 UTF-8 位元組。建立只傳外部 ID 和名稱，201 新建與 200 重播都回 `Subproject`。新案為 `PENDING_CONFIGURATION`，未配給的需求可查到 `agent_not_configured`。
+- 省略第三個參數時自動產生 UUID。若要跨程序重試，請先保存冪等鍵、母案與原始本文。回應遺失時 SDK 沿用同一鍵和本文，建立與查詢共用 `retryPolicy`，預設最多 4 次嘗試，429 遵守 `Retry-After`。重啟後先用原外部 ID 查詢。結果仍未知時只用原鍵和相同內容重試。
+- `listSubprojects()` 預設每頁 50 筆。四個參數依序為外部 ID、狀態、筆數（1–100）、游標，null 表示省略。下一頁沿用相同身分、母案與篩選，傳入 `page.nextCursor()`，null 表示末頁。`subproject(externalProjectId)` 精確查詢，無可見結果回 `Optional.empty()`。`getSubproject(childId)` 只收正式子案 ID。
+- `SubprojectException` 繼承 `CorgiApiException`，保留 HTTP 狀態、業務碼、等待時間，以及請求有帶的 `getExternalProjectId()`、`getIdempotencyKey()`。401 停用 Key，403 檢查建立權，404 不區分不存在、錯母案或失權。409 不重試，請分別處理同鍵異內容 `idempotency_conflict`、外部 ID 異名 `external_project_id_conflict`、非法狀態 `invalid_state` 和超額 `subproject_limit_exceeded`。
+
+[可執行範例](../../examples/subproject/java/README.md)會建立、同鍵重送並核對查詢結果。
+
 ## 心跳、等待與換版
 
 用以下方式讓宿主服務管理 Client 的生命週期。程式啟動時產生一次隨機 UUID，省略 observe 或傳入 null ID 就不回報個體。名稱及版本限 1–64 個 ASCII 英數、點、底線或連字號。
@@ -212,6 +236,22 @@ try {
     admin.logout();
 }
 ```
+
+### 子專案政策（SP1）
+
+使用具名管理會話。查詢需 `settings.read`，兩項變更限具 `project.write` 的工作區管理員。使用正式母案 ID。以下分別調整母案設定與來源 Client 速率，兩項寫入獨立生效。
+
+```java
+var overview = admin.listSubprojects(ws, project);
+var source = overview.clients().stream().filter(c -> c.accessClient().equals("ac_erp"))
+        .findFirst().orElseThrow();
+var policy = admin.updateSubprojectPolicy(ws, project, new CorgiAdminClient.SubprojectPolicy(
+        overview.revision(), 120, source.accessClient(), true));
+var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
+        new CorgiAdminClient.SubprojectRatePolicy(source.revision(), 15));
+```
+
+清單不分頁，含 `activeCount`、`pendingCount` 與各案時間，未使用的 `lastUsedAt` 為 null。母案未封存上限預設 100，來源 Client 跨 Key、跨母案每 60 秒預設可新增 10 筆，兩者皆須正整數。只改上限時最後兩欄同傳 null，只改建立權時上限傳 null。修訂初始為 1，寫入回 `revision` 和 `auditId`。409 先重讀確認，不自動重送。
 
 ### Access Client 與共用身分
 

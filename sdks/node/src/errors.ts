@@ -10,6 +10,7 @@ export interface CorgiApiErrorInit {
   reasons?: string[];
   traceId?: string;
   actionRequired?: string;
+  externalProjectId?: string;
   cause?: unknown;
 }
 
@@ -18,6 +19,7 @@ export interface CorgiApiErrorInit {
  * and client-side security guard rejections.
  */
 export class CorgiApiError extends Error {
+  readonly externalProjectId?: string;
   readonly category: string;
   readonly reasons: string[];
   readonly actionRequired?: string;
@@ -33,6 +35,7 @@ export class CorgiApiError extends Error {
   constructor(init: CorgiApiErrorInit) {
     super(init.message, init.cause !== undefined ? { cause: init.cause } : undefined);
     this.name = "CorgiApiError";
+    this.externalProjectId = init.externalProjectId;
     this.category = init.category ?? category(init.statusCode, init.code);
     this.reasons = init.reasons ?? [];
     this.traceId = init.traceId;

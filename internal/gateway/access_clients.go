@@ -108,15 +108,17 @@ func putAccessClient(op *operation) (reply, error) {
 		_, err = op.exec(`INSERT INTO gateway_access_client_projects AS p
 		  (workspace_id,access_client_id,project_id,enabled,actions,targets)
 		  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(workspace_id,access_client_id,project_id)
-		  DO UPDATE SET enabled=excluded.enabled,actions=excluded.actions,targets=excluded.targets,revision=p.revision+1`,
-			w, id, g.ProjectID, g.Enabled, pq.Array(g.Actions), pq.Array(g.Targets))
+		  DO UPDATE SET enabled=excluded.enabled,actions=excluded.actions,targets=excluded.targets,
+		  create_subproject=p.create_subproject AND p.enabled AND excluded.enabled AND $7 AND 'discover'=ANY(excluded.actions),
+		  revision=p.revision+1`,
+			w, id, g.ProjectID, g.Enabled, pq.Array(g.Actions), pq.Array(g.Targets), *in.Enabled)
 		if err != nil {
 			return reply{}, err
 		}
 	}
-	_, err = op.exec(`UPDATE gateway_access_client_projects SET enabled=false,actions='{}',targets='{}',revision=revision+1
+	_, err = op.exec(`UPDATE gateway_access_client_projects SET enabled=false,create_subproject=false,actions='{}',targets='{}',revision=revision+1
 	 WHERE workspace_id=$1 AND access_client_id=$2 AND NOT (project_id=ANY($3::text[]))
-	 AND (enabled OR cardinality(actions)>0 OR cardinality(targets)>0)`, w, id, pq.Array(keep))
+	 AND (enabled OR create_subproject OR cardinality(actions)>0 OR cardinality(targets)>0)`, w, id, pq.Array(keep))
 	if err != nil {
 		return reply{}, err
 	}

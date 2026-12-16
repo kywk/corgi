@@ -253,7 +253,7 @@ func (c *Connection) compare(ctx context.Context, d declaration, attempts int) (
 	if p.Name == "" || p.ParentProjectID != nil || p.Index == nil || *p.Index != 0 ||
 		!strings.HasPrefix(p.ID, "prj_") || !validRef(p.ID) || !clientIDPattern.MatchString(p.AccessClient) ||
 		p.Revision < 1 || p.Agents == nil || p.Missing == nil || !p.Permissions.Access ||
-		p.Permissions.Actions == nil || p.Permissions.CreateSubproject {
+		p.Permissions.Actions == nil || p.Permissions.CreateSubproject && !slices.Contains(p.Permissions.Actions, "discover") {
 		return PlanResult{}, invalidHandshake()
 	}
 	slug := ""

@@ -75,7 +75,8 @@ final class RegistrationProtocol {
                 || hello.workspace().name() == null || hello.apiKey().name() == null || p.name() == null
                 || hello.workspace().id().isBlank() || p.index() != 0 || p.revision() < 1
                 || p.id() == null || !p.id().startsWith("prj_") || p.permissions() == null
-                || !p.permissions().access() || p.permissions().createSubproject()
+                || !p.permissions().access() || p.parentProjectId() != null
+                || p.permissions().createSubproject() && !p.permissions().actions().contains("discover")
                 || !spec.ref().equals(spec.ref().startsWith("prj_") ? p.id() : p.slug())
                 || project.path("ref").has("slug") && !project.at("/ref/slug").asText().equals(p.slug()))
             throw invalid("project_inaccessible");

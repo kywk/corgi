@@ -10,6 +10,10 @@ import {
 import type { FetchLike } from "../types.js";
 import type {
   AccessClientList,
+  AdminSubprojectList,
+  SubprojectPolicyUpdate,
+  SubprojectRateLimitUpdate,
+  SubprojectPolicyResult,
   AccessClientResult,
   PutAccessClientRequest,
   AdminRequestOptions,
@@ -62,6 +66,10 @@ function extractSessionCookie(headers: Headers): string | undefined {
     }
   }
   return undefined;
+}
+
+function positive(value: number) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function segment(value: string) {
@@ -293,6 +301,32 @@ export class CorgiAdminClient {
       req,
       opts,
     );
+  }
+
+  listSubprojects(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
+    return this.#workspace<AdminSubprojectList>(workspaceId, "GET",
+      `/projects/${segment(projectId)}/subprojects`, undefined, opts);
+  }
+
+  updateSubprojectPolicy(workspaceId: string, projectId: string, req: SubprojectPolicyUpdate,
+    opts?: AdminRequestOptions) {
+    const { revision, limit, accessClient, createSubproject } = req;
+    if (!positive(revision) || (limit !== undefined && !positive(limit)) ||
+        (accessClient === undefined ? createSubproject !== undefined || limit === undefined :
+          typeof accessClient !== "string" || !accessClient.trim() || typeof createSubproject !== "boolean"))
+      throw TypeError("Invalid subproject policy");
+    const policy = { revision, limit, accessClient, createSubproject };
+    return this.#workspace<SubprojectPolicyResult>(workspaceId, "PATCH",
+      `/projects/${segment(projectId)}/subproject-policy`, policy, opts);
+  }
+
+  updateSubprojectRateLimit(workspaceId: string, accessClient: string, req: SubprojectRateLimitUpdate,
+    opts?: AdminRequestOptions) {
+    const { revision, rateLimit } = req;
+    if (!positive(revision) || !positive(rateLimit)) throw TypeError("Invalid subproject rate limit");
+    const policy = { revision, rateLimit };
+    return this.#workspace<SubprojectPolicyResult>(workspaceId, "PATCH",
+      `/access-clients/${segment(accessClient)}/subproject-policy`, policy, opts);
   }
 
   listKeys(workspaceId: string, cursor?: string, opts?: AdminRequestOptions) {

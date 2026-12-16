@@ -76,7 +76,7 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 - `GET /v1/projects/{project}/registrations/{registrationId}` 由同一 Access Client 按申請動作讀取。不可見與不存在均回 404。
 - `GET /v1/projects/{project}/bindings` 需 discover，只列授權範圍內的配給。
 - `POST /v1/projects/{project}/retirements` 只提交退役申請，需 requestAgent，按 operationId 去重。
-- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。`parentProjectId` 目前為 null，`createSubproject` 保留為 false。現行版本未提供建立子專案的消費端路由。
+- `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。一般專案摘要與母案握手的 `parentProjectId` 仍為 null。握手只接受 `ref` 選案。母案 Key 有 `discover` 且來源 Access Client 在該母案獲准建立時，`permissions.createSubproject` 才可為 true。
 - `GET /v1/projects/{project}/availability` 須有 discover，一次讀取該 Project 的可見需求。可傳 manifestHash，若有未過期的同範圍快照，可用 If-None-Match 驗證。304 無正文，只更新連線時間，不延長原先的健康證據。
 - `POST /v1/projects/{project}/availability/query` 指定已知需求及其摘要或固定配給，依輸入順序回應。無探索權時不可要求 includeDiscovered。每次回完整快照，未知與不可見配給同形。
 
@@ -87,6 +87,32 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 ```
 
 enabled 表示配給啟用，online 區分 online、offline、unknown。available 決定是否可送件，ready 表示目前有同一條健康且可立即執行的路徑，無法保留名額。詳見[心跳期限與觀測標頭](../docs/requirements/consumer-registration/heartbeat.md)。
+
+### 子專案建立與查詢（SP1）
+
+沿用母案 Workspace API Key，三個操作都須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP1 不開放子案握手、送件、批查、更名或封存。
+
+| 操作 | 請求與回應 |
+| --- | --- |
+| `POST /v1/projects/{project}/subprojects` | 另驗來源 Access Client 在母案的建立權，預設關閉。必填 `Idempotency-Key`，本文只收下例兩欄。新建回 201，既有可見同案回 200，均回摘要 |
+| `GET /v1/projects/{project}/subprojects` | 可用 `externalProjectId` 精確比對及 `status` 篩選。`limit` 預設 50，範圍 1–100。`cursor` 綁定身分、母案及篩選。逐頁驗權，200 回 `subprojects` 摘要陣列，依內部 ID 排序，末頁 `nextCursor` 為 null |
+| `GET /v1/projects/{project}/subprojects/{childId}` | 驗母子關係與子案存取。200 回摘要加 `agents`，只含可見需求及原因。待配置項目停用，原因為 `agent_not_configured`，無配給時省略 `bindingId`、`bindingRevision` |
+
+`externalProjectId` 完整符合 `[A-Za-z0-9_.-]{1,128}`，允許純點號，區分大小寫，在同一母案下跨 Client 永久唯一。只經 JSON 或 query 傳送。`name` 沿用 Label，最多 256 個 UTF-8 位元組，可用中文，不可全空白或含 NUL。
+
+```json
+{"externalProjectId":"WS-001","name":"結帳流程測試"}
+```
+
+新案位於母案所在工作區，無配給且停用。`configured`、`available`、`total` 只計可見需求。[共用向量](../integration/testdata/subproject/cases.json)中的建立摘要如下。
+
+```json
+{"id":"prj_019b4a2e-7c12-7000-8000-123456789ab1","parentProjectId":"prj_019b4a2e-7c12-7000-8000-123456789ab0","externalProjectId":"WS-001","name":"結帳流程測試","status":"PENDING_CONFIGURATION","revision":1,"configured":0,"available":0,"total":2,"permissions":{"access":true,"createSubproject":false,"rename":false,"archive":false}}
+```
+
+先驗權，再依來源 Access Client、母案及冪等鍵查重。同鍵異內容回 409 `idempotency_conflict`。新鍵同外部 ID 比對現名，異名回 409 `external_project_id_conflict`。重播回現況，不重設配置、不重扣額度。封存後重建或建立孫案回 409 `invalid_state`。查重後才計額，達母案上限回 409 `subproject_limit_exceeded`，超過新增速率回 429 `rate_limited`。依 `Retry-After` 整數秒等待，逾時結果未知或限流後均沿用原鍵重試。
+
+漏填、未知欄位、無效名稱、外部 ID 或游標回 400 `invalid_request`。無效或暫停憑證回 401 `unauthenticated` 或 `credential_suspended`。可見但缺操作權回 403 `forbidden`。錯母案、查無、其他未授權身分與單案明拒一律回 404 `{"error":{"code":"project_inaccessible","message":"Project inaccessible"}}`，清單直接排除。
 
 ### 配給、試跑與啟用
 
@@ -282,6 +308,18 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 ## 管理路由
 
+### 子專案清單與政策（SP1）
+
+使用具名管理會話。W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。讀取需 `settings.read`，兩個 PATCH 限具 `project.write` 的工作區管理員。
+
+| 操作 | 契約 |
+| --- | --- |
+| `GET A/subprojects` | 不分頁，200 回 `{revision,limit,activeCount,pendingCount,clients,subprojects}`。`activeCount` 計未封存案，`pendingCount` 計待配置案。`clients` 每列為 `{accessClient,name,createSubproject,rateLimit,revision}`。`subprojects` 每列為子案摘要加 `workspaceId,accessClient,createdAt,lastUsedAt`，時間使用 UTC，未使用時 `lastUsedAt` 為 null |
+| `PATCH A/subproject-policy` | 必填母案 `revision`，可改 `limit` 或同時提供 `accessClient`、`createSubproject`，也可一起調整。未封存上限預設 100，含待配置、暫停及已移轉案 |
+| `PATCH W/access-clients/{id}/subproject-policy` | `id` 為來源 Access Client。必填該 Client 的 `revision` 與 `rateLimit`。最近 60 秒成功新增筆數跨 Key、跨母案合計，預設 10 筆 |
+
+`limit`、`rateLimit` 為正整數。母案及各 Client 修訂從 1 起算。兩個 PATCH 成功均回 200，包含新 `revision` 與字串 `auditId`。修訂過期回 409 `revision_conflict`，先重讀清單再確認變更。
+
 ### 範圍資源
 
 管理路徑皆以 `/v1/admin` 開頭，Project 層級資源一律使用 `/workspaces/{workspace_id}/projects/{project_id}` 前綴（下表以 `W` 表示 `/workspaces/{workspace_id}`，`P` 表示 `W/projects/{project_id}`）。清單先限制範圍，再排序和分頁。
@@ -403,7 +441,7 @@ Key 與申請單管理限具名身分，權限須涵蓋 Workspace。從清單或
 
 `POST W/api-keys` 必填 `revision`、`name`、`environment`（`non_prod`）、`owner`、`owningTeam` 及 `grants`。選填 `description`、`expiresAt`、`rateLimitRps`、`maxConcurrency`。流量限制為非負整數，0 表示不設 Key 上限。非正式期限預設及上限為 `non_prod_max_days`（初值 30 天）。直接核發 `prod`、變更環境或 PATCH 擴大正式授權回 403 `approval_required`。
 
-`grants` 每列包含正式 `projectId`、`enabled`、`actions`、`targets`，`createSubproject` 本階段填 false。核發至少啟用一個 active 專案。重複 ID 回 400，跨 Workspace 回 404，不能啟用封存專案。PATCH 省略保留，提供陣列則整份替換，`null` 無效。`"grants":[]` 撤回全部專案授權，保留譜系及原有任務歸屬。移除專案會撤回該列權限，其他專案須一併送回。[逐專案授權](agent-consumers.md) · [核發範例](../docs/guides/consumer-key-governance.md)
+`grants` 每列包含正式 `projectId`、`enabled`、`actions`、`targets`，`createSubproject` 填 false。建立權由母案管理員對 Access Client 設定，不能用 Key 的授權列開權。核發至少啟用一個 active 專案。重複 ID 回 400，跨 Workspace 回 404，不能啟用封存專案。PATCH 省略保留，提供陣列則整份替換，`null` 無效。`"grants":[]` 撤回全部專案授權，保留譜系及原有任務歸屬。移除專案會撤回該列權限，其他專案須一併送回。[逐專案授權](agent-consumers.md) · [核發範例](../docs/guides/consumer-key-governance.md)
 
 | 方法與後綴 | Body／參數 | 成功回應 | 權限 |
 | --- | --- | --- | --- |

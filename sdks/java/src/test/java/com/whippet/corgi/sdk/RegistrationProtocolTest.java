@@ -99,16 +99,28 @@ class RegistrationProtocolTest {
     @Test void ac01ProjectBoundary() throws IOException, InterruptedException {
         var sample = mapper.readTree(root.resolveSibling("subproject/handshake.json").toFile());
         hello.removeAll().setAll((ObjectNode) sample.get("response"));
-        var opts = options(new Corgi.Project("accounting"));
+        var clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC);
+        var opts = options(new Corgi.Project("accounting")).clock(clock);
         var result = Corgi.plan(opts).projects().get(0).project();
         assertEquals(sample.get("request"), requests.get(0));
         assertEquals(id, result.id());
         assertNull(result.parentProjectId());
         assertFalse(result.permissions().createSubproject());
 
-        ((ObjectNode) hello.at("/projects/0/permissions")).put("createSubproject", true);
+        var wire = mapper.readTree(root.resolveSibling("subproject/cases.json").toFile()).get("wire");
+        hello.removeAll().setAll((ObjectNode) wire.at("/parentHello/response"));
+        var parentOptions = options(new Corgi.Project("testing")).clock(clock);
+        assertTrue(Corgi.plan(parentOptions).projects().get(0).project().permissions().createSubproject());
+        assertEquals(wire.at("/parentHello/body"), requests.get(1));
+
+        ((ObjectNode) hello.at("/projects/0/permissions")).putArray("actions").add("invoke");
         assertEquals("project_inaccessible", assertThrows(CorgiApiException.class,
-                () -> Corgi.plan(opts)).getCode());
+                () -> Corgi.plan(parentOptions)).getCode());
+        ((ObjectNode) hello.at("/projects/0/permissions")).putArray("actions").add("discover");
+        ((ObjectNode) hello.at("/projects/0/permissions")).put("createSubproject", false);
+        ((ObjectNode) hello.at("/projects/0")).put("parentProjectId", id);
+        assertEquals("project_inaccessible", assertThrows(CorgiApiException.class,
+                () -> Corgi.plan(parentOptions)).getCode());
     }
 
     @Test void planAndRegisterOnlyExactMissingContent() throws Exception {

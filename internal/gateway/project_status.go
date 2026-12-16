@@ -13,6 +13,7 @@ const (
 )
 
 type projectStatusFields struct {
+	subproject      bool
 	Status          string     `json:"status"`
 	StatusReason    *string    `json:"status_reason"`
 	StatusChangedAt *time.Time `json:"status_changed_at"`
@@ -27,6 +28,9 @@ func (p Project) checkCreation() error {
 }
 
 func (p Project) checkWritable() error {
+	if p.subproject {
+		return errState
+	}
 	if p.Status == projectArchived {
 		return &apiError{http.StatusForbidden, "forbidden", "Project is archived"}
 	}
@@ -62,8 +66,11 @@ func setProjectStatus(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if p.Status == projectArchived {
+	if p.Status == projectArchived || p.subproject {
 		return reply{}, errState
+	}
+	if err := op.checkParentArchive(p); err != nil {
+		return reply{}, err
 	}
 	if err := op.changeProjectStatus(&p, projectArchived, body.Reason); err != nil {
 		return reply{}, err

@@ -169,6 +169,8 @@ export interface HttpRequestParams {
   allowInsecureHttp: boolean;
   allowRetry: boolean;
   conditional?: boolean;
+  /** Buffer successful creates so a dropped body can replay with the same key. */
+  subprojectCreate?: boolean;
   /** Only buffered native messages:send can replay after validating the original pin. */
   checkNativeSend?: () => void;
   retryPolicy: NormalizedRetryPolicy;
@@ -182,6 +184,7 @@ export interface HttpRequestParams {
 export async function executeHttpRequest(params: HttpRequestParams): Promise<Response> {
   validateUrl(params.url, params.allowInsecureHttp);
 
+  const buffered = params.subprojectCreate || !!params.checkNativeSend;
   const maxAttempts = params.allowRetry ? Math.max(1, params.retryPolicy.maxRetries + 1) : 1;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -194,22 +197,22 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
     try {
       response = await params.fetch(params.url, {
         method: params.method,
-        headers: params.checkNativeSend ? { ...params.headers } : params.headers,
+        headers: buffered ? { ...params.headers } : params.headers,
         body: params.body,
         redirect: "manual",
         signal: params.signal,
       });
-      if (params.checkNativeSend && response.status === 200) {
+      if (buffered && (response.status === 200 || params.subprojectCreate && response.status === 201)) {
         // Include a dropped response body in the same retry budget as fetch.
         const bytes = await response.arrayBuffer();
         params.signal?.throwIfAborted();
-        return new Response(bytes, { headers: response.headers });
+        return new Response(bytes, { status: response.status, headers: response.headers });
       }
     } catch (err) {
       if (err instanceof CorgiApiError || isAbortError(err, params.signal)) {
         throw err;
       }
-      const transient = !params.checkNativeSend || transientNetworkError(err);
+      const transient = !buffered || transientNetworkError(err);
       const isLast = !transient || attempt >= maxAttempts - 1;
       if (isLast) {
         throw new CorgiApiError({
@@ -249,7 +252,7 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
     const apiError = parseApiError(response.status, rawBody, response.headers.get("retry-after"));
 
     // A transient HTTP status must never override a definitive Gateway rejection.
-    if (params.checkNativeSend && apiError.retryable &&
+    if (buffered && apiError.retryable &&
         (/_(conflict|mismatch|revoked|disabled|suspended|denied|expired|canceled|cancelled)$/.test(apiError.code) ||
          ["dependency_unavailable", "unauthenticated", "approval_required"].includes(apiError.code))) {
       throw new CorgiApiError({ ...apiError, message: apiError.message, retryable: false });
@@ -259,7 +262,7 @@ export async function executeHttpRequest(params: HttpRequestParams): Promise<Res
       throw apiError;
     }
 
-    const delayMs = params.checkNativeSend
+    const delayMs = buffered
       ? Math.max(computeBackoffMs(attempt, params.retryPolicy), (apiError.retryAfterSeconds ?? 0) * 1000)
       : computeBackoffMs(attempt, params.retryPolicy, apiError.retryAfterSeconds);
     await sleepWithSignal(delayMs, params.signal);

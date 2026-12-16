@@ -32,6 +32,19 @@ def digest(value):
     return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
 
 
+WIRE = json.loads((ROOT.parent / "integration/testdata/subproject/cases.json").read_text())["wire"]
+SP = "/v1/projects/{project}/subprojects"
+RATE = "/v1/admin/workspaces/{workspace_id}/access-clients/{id}/subproject-policy"
+SP1 = {
+    (SP, "post"): "discover + createSubproject",
+    (SP, "get"): "discover",
+    (SP + "/{childId}", "get"): "discover",
+    (ADMIN + "subprojects", "get"): "settings.read",
+    (ADMIN + "subproject-policy", "patch"): "project.write",
+    (RATE, "patch"): "project.write",
+}
+
+
 class RegistrationTest(unittest.TestCase):
     def reject(self, name, *values):
         for value in values:
@@ -41,7 +54,8 @@ class RegistrationTest(unittest.TestCase):
         """Compare operations and every referenced schema, including nested resources."""
         gateway = json.loads((ROOT / "openapi-v1.json").read_text())
         names = {"Handshake": "HandshakeRequest", "HandshakeResult": "HandshakeResponse",
-                 "ProjectResult": "HandshakeProject"}
+                 "ProjectResult": "HandshakeProject", "Label": "Label", "Identifier": "Identifier",
+                 **{k: k for k in SCHEMAS if "Subproject" in k or k == "ExternalProjectId"}}
         checked = set()
 
         def project(value):
@@ -70,7 +84,7 @@ class RegistrationTest(unittest.TestCase):
                         param["name"] = "project"
                 for response in op["responses"].values():
                     response.setdefault("headers", {})["Cache-Control"] = {"$ref": "#/components/headers/CacheControl"}
-                if route.startswith(ADMIN):
+                if route.startswith("/v1/admin/"):
                     op["x-corgi-action"] = source["x-permission"]
                 self.assertEqual(gateway["paths"][path][verb], op, path)
 
@@ -80,15 +94,94 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(len(rows), 19)
         expected = {(path.replace("P/", P).replace("A/", ADMIN), method.lower()):
                     permission.replace(" / ", " | ") for method, path, permission in rows}
+        expected.update(SP1)
         actual = {}
         for path, methods in API["paths"].items():
             for method, op in methods.items():
                 actual[path, method] = op["x-permission"]
-                auth = "AdminSessionCookie" if path.startswith(ADMIN) else "WorkspaceBearer"
+                auth = "AdminSessionCookie" if path.startswith("/v1/admin/") else "WorkspaceBearer"
                 self.assertEqual(op["security"], [{auth: []}])
-                self.assertTrue({"400", "401", "403", "404", "409", "429"} <= op["responses"].keys())
-                self.assertEqual("requestBody" in op, method == "post")
+                required = {"400", "401", "403", "404"}
+                if (path, method) not in SP1 or method != "get":
+                    required.add("409")
+                if (path, method) not in SP1 or path.startswith(SP):
+                    required.add("429")
+                self.assertTrue(required <= op["responses"].keys())
+                self.assertEqual("requestBody" in op, method in ("post", "patch"))
         self.assertEqual(expected, actual)
+
+    def test_subproject_wire(self):
+        def check(schema, value):
+            return Draft202012Validator(dict(schema, components=API["components"]),
+                                        format_checker=FormatChecker()).is_valid(value)
+
+        for name in ("childHello", "mixedSelector"):
+            self.reject("Handshake", WIRE[name]["body"])
+        self.reject("HandshakeResult", WIRE["childHello"]["response"])
+        validator("HandshakeResult").validate(WIRE["parentHello"]["response"])
+        parent = WIRE["parentHello"]["response"]["projects"][0]
+        self.reject("ProjectResult", parent | dict(permissions=parent["permissions"] | dict(createSubproject=1)))
+
+        ops = API["paths"][SP]
+        header = next(p for p in ops["post"]["parameters"] if p["in"] == "header")
+        self.assertEqual((header["name"], header["required"]), ("Idempotency-Key", True))
+        retry = ops["post"]["responses"]["429"]["headers"]["Retry-After"]
+        self.assertTrue(retry["required"])
+        self.assertEqual(retry["schema"]["type"], "integer")
+        filters = {p["name"]: p["schema"] for p in ops["get"]["parameters"] if p["in"] == "query"}
+        self.assertEqual(set(filters), {"externalProjectId", "status", "limit", "cursor"})
+        self.assertEqual(filters["limit"], dict(type="integer", minimum=1, maximum=100, default=50))
+        self.assertTrue(check(filters["externalProjectId"], ".."))
+        self.assertFalse(check(filters["externalProjectId"], "a/b"))
+        detail = API["paths"][SP + "/{childId}"]["get"]
+        child = next(p for p in detail["parameters"] if p["name"] == "childId")
+        self.assertFalse(check(child["schema"], "testing"))
+
+        for name, case in WIRE.items():
+            path = case["path"].split("?")[0]
+            if not re.fullmatch(r"/v1/projects/[^/]+/subprojects(?:/prj_[^/]+)?", path):
+                continue
+            if case["method"] not in ("GET", "POST"):
+                continue
+            with self.subTest(name=name):
+                op = detail if "/subprojects/" in path else ops[case["method"].lower()]
+                if case["method"] == "POST":
+                    schema = op["requestBody"]["content"]["application/json"]["schema"]
+                    valid = check(schema, case["body"]) and check(
+                        header["schema"], case.get("headers", {}).get(header["name"]))
+                    self.assertEqual(valid, case["http"] != 400)
+                response = op["responses"][str(case["http"])]
+                self.assertTrue(check(response["content"]["application/json"]["schema"], case["response"]))
+
+    def test_subproject_admin(self):
+        overview = API["paths"][ADMIN + "subprojects"]["get"]
+        self.assertFalse(any(p["in"] == "query" for p in overview["parameters"]))
+        client = dict(accessClient="ac_erp", name="ERP", createSubproject=True, rateLimit=10, revision=1)
+        row = WIRE["createWorkspace"]["response"] | dict(
+            workspaceId="demo", accessClient="ac_erp", createdAt="2026-01-01T00:00:00Z", lastUsedAt=None)
+        page = dict(revision=1, limit=100, activeCount=1, pendingCount=1, clients=[client], subprojects=[row])
+        validator("SubprojectOverview").validate(page)
+        self.reject("SubprojectOverview", page | dict(nextCursor=None),
+                    page | dict(subprojects=[{k: v for k, v in row.items() if k != "lastUsedAt"}]))
+        self.assertEqual(SCHEMAS["SubprojectOverview"]["properties"]["limit"]["default"], 100)
+        self.assertEqual(SCHEMAS["SubprojectClient"]["properties"]["rateLimit"]["default"], 10)
+        for path, request in [(ADMIN + "subproject-policy", "SubprojectPolicyRequest"),
+                              (RATE, "SubprojectRateRequest")]:
+            op = API["paths"][path]["patch"]
+            self.assertEqual(op["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+                             "#/components/schemas/" + request)
+            self.assertEqual(op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+                             "#/components/schemas/SubprojectPolicyResult")
+        update = dict(revision=1, accessClient="ac_erp", createSubproject=False)
+        for body in [dict(revision=1, limit=2), update, update | dict(limit=2)]:
+            validator("SubprojectPolicyRequest").validate(body)
+        self.reject("SubprojectPolicyRequest", dict(revision=1), dict(limit=1), update | dict(limit=0),
+                    dict(revision=1, accessClient="ac_erp"), dict(revision=1, limit=1, createSubproject=True))
+        validator("SubprojectRateRequest").validate(dict(revision=1, rateLimit=10))
+        self.reject("SubprojectRateRequest", dict(revision=0, rateLimit=10), dict(revision=1, rateLimit=0),
+                    dict(revision=1, rateLimit=1.5), dict(revision=1))
+        validator("SubprojectPolicyResult").validate(dict(revision=2, auditId="audit_1"))
+        self.reject("SubprojectPolicyResult", dict(revision=2, auditId=1), dict(revision=2))
 
     def test_manifest_drift(self):
         schema = json.loads((ROOT / "consumer-manifest.schema.json").read_text().replace(

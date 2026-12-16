@@ -29,7 +29,9 @@ type consumerProject struct {
 
 const grantedProjects = ` FROM gateway_consumers c ` + activeClientJoin + `
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(c.workspace_id,c.project_id)
- WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.enabled AND p.status<>'archived' AND cardinality(` + effectiveActions + `)>0`
+ WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.enabled AND p.status<>'archived'
+ AND NOT p.is_subproject
+ AND cardinality(` + effectiveActions + `)>0`
 
 var consumerProjectID = regexp.MustCompile(`^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 

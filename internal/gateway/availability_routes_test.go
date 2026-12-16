@@ -25,3 +25,20 @@ func TestAvailabilityRouteScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSP12SubprojectAdmission(t *testing.T) {
+	p := Project{projectStatusFields: projectStatusFields{Status: projectSuspended}}
+	if err := p.checkWritable(); err != nil {
+		t.Fatalf("ordinary suspended project must remain manageable: %v", err)
+	}
+	for _, status := range []string{projectSuspended, projectActive} {
+		p.Status, p.subproject = status, true
+		if p.checkWritable() != errState || p.checkCreation() == nil {
+			t.Fatalf("child allowed ordinary writes or admission with status %s", status)
+		}
+		v := schedulingProject{project: p}
+		if reason, err := v.taskBlocker(nil, 0, schedulingKeyLimit{}); err != nil || reason != errPolicy.Code {
+			t.Fatalf("child dispatch with status %s: reason=%q err=%v", status, reason, err)
+		}
+	}
+}

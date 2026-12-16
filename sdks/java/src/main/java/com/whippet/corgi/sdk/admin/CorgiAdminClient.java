@@ -5,6 +5,8 @@ import com.whippet.corgi.sdk.RequestOptions;
 import com.whippet.corgi.sdk.RetryPolicy;
 import com.whippet.corgi.sdk.StaticTokenProvider;
 import com.whippet.corgi.sdk.TokenProvider;
+import com.whippet.corgi.sdk.Subproject;
+import java.time.Instant;
 import com.whippet.corgi.sdk.UrlGuard;
 
 import java.net.URI;
@@ -179,6 +181,52 @@ public final class CorgiAdminClient {
     }
     public record AccessClientResult(String accessClient, String name, boolean enabled,
                                      List<ProjectGrant> grants, long revision) {}
+
+    public record SubprojectClient(String accessClient, String name, boolean createSubproject,
+                                   int rateLimit, long revision) {}
+    public record ManagedSubproject(String id, String parentProjectId, String externalProjectId, String name,
+                                    Subproject.Status status, long revision, int configured, int available,
+                                    int total, Subproject.Permissions permissions, String workspaceId,
+                                    String accessClient, Instant createdAt, Instant lastUsedAt) {}
+    public record Subprojects(long revision, int limit, int activeCount, int pendingCount,
+                              List<SubprojectClient> clients, List<ManagedSubproject> subprojects) {
+        public Subprojects {
+            clients = List.copyOf(clients);
+            subprojects = List.copyOf(subprojects);
+        }
+    }
+
+    public record SubprojectPolicy(long revision, Integer limit, String accessClient, Boolean createSubproject) {
+        public SubprojectPolicy {
+            if (revision < 1 || limit != null && limit < 1 || limit == null && accessClient == null
+                    || (accessClient == null) != (createSubproject == null)
+                    || accessClient != null && accessClient.isBlank())
+                throw new IllegalArgumentException("Expected positive revision and limit or a paired client grant");
+        }
+    }
+
+    public record SubprojectRatePolicy(long revision, int rateLimit) {
+        public SubprojectRatePolicy {
+            if (revision < 1 || rateLimit < 1)
+                throw new IllegalArgumentException("Expected positive revision and rate limit");
+        }
+    }
+
+    public record SubprojectPolicyResult(long revision, String auditId) {}
+
+    public Subprojects listSubprojects(String ws, String project) {
+        return read(projectPath(ws, project) + "/subprojects", Subprojects.class);
+    }
+
+    public SubprojectPolicyResult updateSubprojectPolicy(String ws, String project, SubprojectPolicy policy) {
+        return write("PATCH", projectPath(ws, project) + "/subproject-policy",
+                policy, SubprojectPolicyResult.class, null);
+    }
+
+    public SubprojectPolicyResult updateSubprojectRateLimit(String ws, String accessClient, SubprojectRatePolicy policy) {
+        var path = workspace(ws) + "/access-clients/" + UrlGuard.encodePathSegment(accessClient) + "/subproject-policy";
+        return write("PATCH", path, policy, SubprojectPolicyResult.class, null);
+    }
 
     public record Keys(List<ApiKey> items, long revision,
                        @com.fasterxml.jackson.annotation.JsonProperty("next_cursor") String nextCursor) {}

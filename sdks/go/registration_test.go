@@ -302,7 +302,7 @@ func TestAC01ProjectBoundary(t *testing.T) {
 	if err := json.Unmarshal(sample.Response, &forged); err != nil {
 		t.Fatal(err)
 	}
-	forged.Projects[0].Permissions.CreateSubproject = true
+	forged.Projects[0].ParentProjectID = &p.ID
 	sample.Response, err = json.Marshal(forged)
 	if err != nil {
 		t.Fatal(err)

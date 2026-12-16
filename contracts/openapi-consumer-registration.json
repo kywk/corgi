@@ -6,6 +6,323 @@
     "description": "CR00。權限交集、逐項判定與狀態機見 docs/requirements/consumer-registration/interfaces.md。"
   },
   "paths": {
+    "/v1/projects/{project}/subprojects": {
+      "post": {
+        "operationId": "createSubproject",
+        "description": "母案 Key 須有 discover，另驗來源 Access Client 在母案的建立權。先驗權，再比對冪等鍵、外部 ID，最後檢查數量及速率。",
+        "security": [{"WorkspaceBearer": []}],
+        "x-permission": "discover + createSubproject",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [{"$ref": "#/components/schemas/ProjectId"}, {"$ref": "#/components/schemas/Slug"}],
+              "description": "母案正式 ID 或 Slug。"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSubprojectRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "回傳現況，不重扣額度。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectSummary"}}}
+          },
+          "201": {
+            "description": "新案待配置，無配給且停用。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectSummary"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated、credential_suspended",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectCredentialError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}}
+          },
+          "409": {
+            "description": "idempotency_conflict、external_project_id_conflict、invalid_state、subproject_limit_exceeded",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectCreateConflictError"}}}
+          },
+          "429": {
+            "description": "rate_limited",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRateLimitedError"}}},
+            "headers": {"Retry-After": {"required": true, "description": "等待秒數", "schema": {"type": "integer", "minimum": 1}}}
+          }
+        }
+      },
+      "get": {
+        "operationId": "listSubprojects",
+        "description": "只列可見子案，依內部 ID 排序。外部 ID 精確比對，游標綁定身分、母案及篩選，末頁 nextCursor 為 null。",
+        "security": [{"WorkspaceBearer": []}],
+        "x-permission": "discover",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [{"$ref": "#/components/schemas/ProjectId"}, {"$ref": "#/components/schemas/Slug"}],
+              "description": "母案正式 ID 或 Slug。"
+            }
+          },
+          {
+            "name": "externalProjectId",
+            "in": "query",
+            "required": false,
+            "schema": {"$ref": "#/components/schemas/ExternalProjectId"}
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {"$ref": "#/components/schemas/SubprojectStatus"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+          },
+          {"name": "cursor", "in": "query", "required": false, "schema": {"type": "string", "minLength": 1}}
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectPage"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated、credential_suspended",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectCredentialError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}}
+          },
+          "429": {
+            "description": "rate_limited",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRateLimitedError"}}},
+            "headers": {"Retry-After": {"required": true, "description": "等待秒數", "schema": {"type": "integer", "minimum": 1}}}
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/subprojects/{childId}": {
+      "get": {
+        "operationId": "getSubproject",
+        "description": "驗母子關係與單案存取，只傳回可見需求與原因。",
+        "security": [{"WorkspaceBearer": []}],
+        "x-permission": "discover",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [{"$ref": "#/components/schemas/ProjectId"}, {"$ref": "#/components/schemas/Slug"}],
+              "description": "母案正式 ID 或 Slug。"
+            }
+          },
+          {"name": "childId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProjectId"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectDetail"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated、credential_suspended",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectCredentialError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}}
+          },
+          "429": {
+            "description": "rate_limited",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRateLimitedError"}}},
+            "headers": {"Retry-After": {"required": true, "description": "等待秒數", "schema": {"type": "integer", "minimum": 1}}}
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/subprojects": {
+      "get": {
+        "operationId": "listAdminSubprojects",
+        "description": "母案政策與待配置清單，不分頁。母案與各 Client 的 revision 分別從 1 起算。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "settings.read",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/ProjectId"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectOverview"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectNotFoundError"}}}
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/subproject-policy": {
+      "patch": {
+        "operationId": "updateSubprojectPolicy",
+        "description": "限工作區管理員。帶母案 revision 更新未封存上限或指定 Client 建立權，省略欄位保持原值。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/ProjectId"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectPolicyRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectPolicyResult"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectNotFoundError"}}}
+          },
+          "409": {
+            "description": "revision_conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRevisionConflictError"}}}
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/access-clients/{id}/subproject-policy": {
+      "patch": {
+        "operationId": "updateSubprojectRateLimit",
+        "description": "限工作區管理員。使用 clients 中該 Access Client 的 revision 更新速率。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ClientId"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRateRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectPolicyResult"}}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}}
+          },
+          "404": {
+            "description": "not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectNotFoundError"}}}
+          },
+          "409": {
+            "description": "revision_conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectRevisionConflictError"}}}
+          }
+        }
+      }
+    },
     "/v1/handshake": {
       "post": {
         "operationId": "handshake",
@@ -699,6 +1016,367 @@
       }
     },
     "schemas": {
+      "ExternalProjectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+        "description": "母案內永久唯一，區分大小寫，允許純點號。",
+        "not": {"pattern": "[^A-Za-z0-9_.-]"}
+      },
+      "SubprojectStatus": {
+        "type": "string",
+        "enum": ["ARCHIVED", "SUSPENDED", "AVAILABLE", "PARTIALLY_AVAILABLE", "PENDING_CONFIGURATION", "UNAVAILABLE"]
+      },
+      "CreateSubprojectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["externalProjectId", "name"],
+        "properties": {
+          "externalProjectId": {"$ref": "#/components/schemas/ExternalProjectId"},
+          "name": {"$ref": "#/components/schemas/Label"}
+        }
+      },
+      "SubprojectSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parentProjectId",
+          "externalProjectId",
+          "name",
+          "status",
+          "revision",
+          "configured",
+          "available",
+          "total",
+          "permissions"
+        ],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ProjectId"},
+          "parentProjectId": {"$ref": "#/components/schemas/ProjectId"},
+          "externalProjectId": {"$ref": "#/components/schemas/ExternalProjectId"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "status": {"$ref": "#/components/schemas/SubprojectStatus"},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "configured": {"type": "integer", "minimum": 0},
+          "available": {"type": "integer", "minimum": 0},
+          "total": {"type": "integer", "minimum": 0},
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["access", "createSubproject", "rename", "archive"],
+            "properties": {
+              "access": {"type": "boolean"},
+              "createSubproject": {"const": false},
+              "rename": {"const": false},
+              "archive": {"const": false}
+            }
+          }
+        }
+      },
+      "SubprojectDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parentProjectId",
+          "externalProjectId",
+          "name",
+          "status",
+          "revision",
+          "configured",
+          "available",
+          "total",
+          "permissions",
+          "agents"
+        ],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ProjectId"},
+          "parentProjectId": {"$ref": "#/components/schemas/ProjectId"},
+          "externalProjectId": {"$ref": "#/components/schemas/ExternalProjectId"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "status": {"$ref": "#/components/schemas/SubprojectStatus"},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "configured": {"type": "integer", "minimum": 0},
+          "available": {"type": "integer", "minimum": 0},
+          "total": {"type": "integer", "minimum": 0},
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["access", "createSubproject", "rename", "archive"],
+            "properties": {
+              "access": {"type": "boolean"},
+              "createSubproject": {"const": false},
+              "rename": {"const": false},
+              "archive": {"const": false}
+            }
+          },
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/AgentStatus"}}
+        }
+      },
+      "SubprojectPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subprojects", "nextCursor"],
+        "properties": {
+          "subprojects": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectSummary"}},
+          "nextCursor": {"type": ["string", "null"], "minLength": 1}
+        }
+      },
+      "SubprojectClient": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["accessClient", "name", "createSubproject", "rateLimit", "revision"],
+        "properties": {
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "name": {"type": "string", "minLength": 1},
+          "createSubproject": {"type": "boolean", "default": false},
+          "rateLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 10,
+            "description": "同一來源 Access Client 跨母案、跨 Key 最近 60 秒的新增上限。"
+          },
+          "revision": {"$ref": "#/components/schemas/Revision"}
+        }
+      },
+      "AdminSubproject": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parentProjectId",
+          "externalProjectId",
+          "name",
+          "status",
+          "revision",
+          "configured",
+          "available",
+          "total",
+          "permissions",
+          "workspaceId",
+          "accessClient",
+          "createdAt",
+          "lastUsedAt"
+        ],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ProjectId"},
+          "parentProjectId": {"$ref": "#/components/schemas/ProjectId"},
+          "externalProjectId": {"$ref": "#/components/schemas/ExternalProjectId"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "status": {"$ref": "#/components/schemas/SubprojectStatus"},
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "configured": {"type": "integer", "minimum": 0},
+          "available": {"type": "integer", "minimum": 0},
+          "total": {"type": "integer", "minimum": 0},
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["access", "createSubproject", "rename", "archive"],
+            "properties": {
+              "access": {"type": "boolean"},
+              "createSubproject": {"const": false},
+              "rename": {"const": false},
+              "archive": {"const": false}
+            }
+          },
+          "workspaceId": {"$ref": "#/components/schemas/Identifier"},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "lastUsedAt": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "SubprojectOverview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "limit", "activeCount", "pendingCount", "clients", "subprojects"],
+        "properties": {
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "limit": {"type": "integer", "minimum": 1, "default": 100},
+          "activeCount": {"type": "integer", "minimum": 0},
+          "pendingCount": {"type": "integer", "minimum": 0},
+          "clients": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectClient"}},
+          "subprojects": {"type": "array", "items": {"$ref": "#/components/schemas/AdminSubproject"}}
+        }
+      },
+      "SubprojectPolicyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision"],
+        "properties": {
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "limit": {"type": "integer", "minimum": 1, "default": 100},
+          "accessClient": {"$ref": "#/components/schemas/ClientId"},
+          "createSubproject": {"type": "boolean"}
+        },
+        "minProperties": 2,
+        "dependentRequired": {"accessClient": ["createSubproject"], "createSubproject": ["accessClient"]}
+      },
+      "SubprojectRateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "rateLimit"],
+        "properties": {
+          "revision": {"$ref": "#/components/schemas/Revision"},
+          "rateLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 10,
+            "description": "同一來源 Access Client 跨母案、跨 Key 最近 60 秒的新增上限。"
+          }
+        }
+      },
+      "SubprojectPolicyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "auditId"],
+        "properties": {"revision": {"$ref": "#/components/schemas/Revision"}, "auditId": {"type": "string", "minLength": 1}}
+      },
+      "SubprojectInvalidRequestError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string", "enum": ["invalid_request"]}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      },
+      "SubprojectCredentialError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string", "enum": ["unauthenticated", "credential_suspended"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "SubprojectForbiddenError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string", "enum": ["forbidden"]}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      },
+      "SubprojectInaccessibleError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string", "enum": ["project_inaccessible"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "SubprojectCreateConflictError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": ["idempotency_conflict", "external_project_id_conflict", "invalid_state", "subproject_limit_exceeded"]
+              },
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "SubprojectRateLimitedError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string", "enum": ["rate_limited"]}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      },
+      "SubprojectUnauthenticatedError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string", "enum": ["unauthenticated"]}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      },
+      "SubprojectNotFoundError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string", "enum": ["not_found"]}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      },
+      "SubprojectRevisionConflictError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string", "enum": ["revision_conflict"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "Label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[^\\u0000]*[^\\u0000\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000][^\\u0000]*$",
+        "description": "最多 256 個 UTF-8 位元組，至少包含一個非空白字元，且不可含 NUL。"
+      },
+      "Identifier": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "description": "1 至 128 個 ASCII 字元，由英數起首，可含英數、點、底線、冒號與連字號。"
+      },
       "ProjectId": {"type": "string", "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
       "Slug": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "minLength": 3, "maxLength": 63},
       "Project": {
@@ -1123,7 +1801,8 @@
                 "const": true
               },
               "createSubproject": {
-                "const": false
+                "type": "boolean",
+                "description": "母案 discover 與來源 Access Client 建立權皆有效時才可為 true。"
               },
               "actions": {
                 "type": "array",

@@ -196,3 +196,38 @@ export interface AvailabilityResult extends Revision {
   available?: boolean;
   reason?: string | null;
 }
+
+export interface AdminSubprojectList extends Revision {
+  limit: number;
+  activeCount: number;
+  pendingCount: number;
+  clients: SubprojectClientPolicy[];
+  subprojects: AdminSubproject[];
+}
+
+export interface SubprojectClientPolicy extends Revision {
+  accessClient: string;
+  name: string;
+  createSubproject: boolean;
+  rateLimit: number;
+}
+
+export type AdminSubproject = import("../subprojects.js").SubprojectSummary & {
+  workspaceId: string;
+  accessClient: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export type SubprojectPolicyUpdate = Revision & (
+  | { limit: number; accessClient?: never; createSubproject?: never }
+  | { limit?: number; accessClient: string; createSubproject: boolean }
+);
+
+export interface SubprojectRateLimitUpdate extends Revision {
+  rateLimit: number;
+}
+
+export interface SubprojectPolicyResult extends Revision {
+  auditId: string;
+}

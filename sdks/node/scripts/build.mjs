@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const contracts = resolve(rootDir, "../../contracts");
 const checkOnly = process.argv.includes("--check");
 
 function findTsc() {
@@ -53,22 +54,26 @@ if (!checkOnly) {
   }
 }
 
-// Include only consumer response schemas and their transitive dependencies.
+// Include only consumer schemas and their transitive dependencies.
 if (!checkOnly) {
-  const { components } = JSON.parse(readFileSync(resolve(rootDir,
-    "../../contracts/openapi-consumer-registration.json"), "utf8"));
+  const { components } = JSON.parse(readFileSync(resolve(contracts,
+    "openapi-consumer-registration.json"), "utf8"));
+  const v1 = JSON.parse(readFileSync(resolve(contracts, "openapi-v1.json"), "utf8"));
   const schemas = {};
-  function include(name) {
+  function include(name, source = components.schemas) {
     if (schemas[name]) return;
-    schemas[name] = components.schemas[name];
+    schemas[name] = source[name];
+    if (!schemas[name]) throw Error("Missing OpenAPI schema: " + name);
     for (const [, dependency] of JSON.stringify(schemas[name]).matchAll(/#\/components\/schemas\/(\w+)/g))
-      include(dependency);
+      include(dependency, source);
   }
   include("HandshakeResult");
   include("Registration");
   include("Snapshot");
   include("Message");
   include("Task");
+  for (const name of ["CreateSubprojectRequest", "SubprojectDetail", "SubprojectPage"])
+    include(name, v1.components.schemas);
   for (const format of ["esm", "cjs"])
     writeFileSync(resolve(rootDir, "dist", format, "responses.cjs"),
       "module.exports = " + JSON.stringify({ components: { schemas } }) + ";\n");
