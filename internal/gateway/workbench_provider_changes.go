@@ -109,6 +109,7 @@ func (op *operation) modelDependencies(provider, model string) ([]modelDependenc
 	rows, err := op.rows(`SELECT 'agent', '', '', id, '' FROM gateway_company_agents
 		WHERE provider_id=$1 AND model_id=$2 AND deleted_at IS NULL AND $3::boolean
 		UNION ALL SELECT 'assignment',a.workspace_id,a.project_id,a.agent_id,'' FROM gateway_project_agents a
+        JOIN `+managedProjectRows+` p ON (p.workspace_id,p.id)=(a.workspace_id,a.project_id)
 		WHERE a.provider_id=$1 AND a.model_id=$2 AND `+agents+`
 		UNION ALL SELECT DISTINCT 'user',t.workspace_id,t.project_id,'',t.user_id
 		FROM gateway_task_model_bindings b JOIN gateway_tasks t ON t.id=b.task_id

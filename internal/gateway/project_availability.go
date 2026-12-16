@@ -37,7 +37,7 @@ func (op *operation) lockAvailabilityProject(action string, expected *int64) (Pr
 	if expected != nil && *expected != revision {
 		return Project{}, &apiError{409, "version_conflict", "Availability revision changed"}
 	}
-	p, err := scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE workspace_id=$1 AND id=$2"+lock, w, id))
+	p, err := scanProject(op.row("SELECT "+projectFields+" FROM "+managedProjectRows+" gateway_projects WHERE workspace_id=$1 AND id=$2"+lock, w, id))
 	op.event.PolicyVersion = p.PolicyVersion
 	return p, err
 }

@@ -54,7 +54,7 @@ type agentResourcePolicyConfiguredRef struct {
 func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (agentResourcePolicyImpactInputs, error) {
 	var input agentResourcePolicyImpactInputs
 	rows, err := op.rows(`SELECT p.workspace_id,p.id,p.policy_version,p.policy
-		FROM gateway_projects p ORDER BY p.workspace_id,p.id`)
+		FROM ` + managedProjectRows + ` p ORDER BY p.workspace_id,p.id`)
 	if err != nil {
 		return input, err
 	}
@@ -99,6 +99,9 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	}
 	for _, a := range assignments {
 		p := projects[a.Scope]
+		if p == nil { // Assignment belongs to a historical projection.
+			continue
+		}
 		a.Active = a.Active && slices.Contains(p.Policy.Capabilities, a.Capability)
 		p.Assignments = append(p.Assignments, a)
 	}
@@ -135,7 +138,9 @@ func readAgentResourcePolicyImpactSelections(rows *sql.Rows, projects map[Scope]
 		if err := rows.Scan(&s.WorkspaceID, &s.ProjectID, &s.Selection, &s.SelectionVersion, &s.PolicyRevision, &resourceID); err != nil {
 			return err
 		}
-		projects[s.Scope].Selections[resourceID] = s
+		if p := projects[s.Scope]; p != nil {
+			p.Selections[resourceID] = s
+		}
 	}
 	return rows.Err()
 }

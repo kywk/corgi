@@ -95,7 +95,7 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 		WHERE ($1='' OR d.project_id=$1) AND ($2='' OR d.workspace_id=$2)
 		AND ((d.workspace_id IS NULL AND $3) OR (d.workspace_id IS NOT NULL AND ` + visible + `
 			AND a.id IS NOT NULL AND EXISTS (
-				SELECT 1 FROM gateway_projects p WHERE p.workspace_id=d.workspace_id AND p.id=d.project_id
+				SELECT 1 FROM ` + managedProjectRows + ` p WHERE p.workspace_id=d.workspace_id AND p.id=d.project_id
 			)
 			AND (` + platform + ` OR (NOT d.platform_only AND EXISTS (
 				SELECT 1 FROM gateway_project_agents s WHERE s.workspace_id=d.workspace_id AND s.project_id=d.project_id
@@ -119,6 +119,7 @@ func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, p
 	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID}
 	visible := op.scopeFilter(op.gate, &assignmentArgs, "s.workspace_id", "s.project_id")
 	if err := op.row(`SELECT count(*) FROM gateway_project_agents s
+		JOIN `+managedProjectRows+` p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2)
 		AND `+visible,

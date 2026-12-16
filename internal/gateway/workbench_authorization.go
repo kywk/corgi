@@ -80,6 +80,13 @@ type workbenchDecision struct {
 	ReasonCode    string   `json:"reason_code"`
 }
 
+// Historical tasks and costs keep their original project FK. Use this relation
+// only for current management views, before counting or paginating rows.
+const managedProjectRows = `(SELECT p.* FROM gateway_projects p
+ WHERE NOT p.is_subproject OR EXISTS (
+ SELECT FROM gateway_subprojects s JOIN gateway_subproject_epochs e USING(project_id,workspace_id,epoch)
+ WHERE s.workspace_id=p.workspace_id AND s.project_id=p.id AND e.ended_at IS NULL))`
+
 // resolveScope checks that the Workspace, or Workspace and Project, exists.
 // The Workspace and Project APIs own creation; this is only a read.
 func (op *operation) resolveScope(scope Scope) (Scope, error) {
@@ -92,7 +99,16 @@ func (op *operation) resolveScope(scope Scope) (Scope, error) {
 	var found bool
 	var err error
 	if scope.ProjectID != "" {
-		err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_projects WHERE workspace_id=$1 AND id=$2)`, scope.WorkspaceID, scope.ProjectID).Scan(&found)
+		projects := managedProjectRows
+		// Task endpoints authorize the original Workspace even after a transfer.
+		// Their row filters still enforce current assignments and revocations.
+		if op.request != nil {
+			switch op.request.Pattern {
+			case "GET /v1/admin/tasks", "GET /v1/admin/tasks/{id}", "GET /v1/admin/tasks/{id}/diagnostics", "GET /v1/admin/tasks/{id}/agent-configuration":
+				projects = "gateway_projects"
+			}
+		}
+		err = op.row(`SELECT EXISTS (SELECT 1 FROM `+projects+` p WHERE workspace_id=$1 AND id=$2)`, scope.WorkspaceID, scope.ProjectID).Scan(&found)
 	} else {
 		err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_workspaces WHERE id=$1)`, scope.WorkspaceID).Scan(&found)
 	}

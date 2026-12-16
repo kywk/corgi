@@ -17,9 +17,8 @@ type EffectivePublication struct {
 
 // Both projections use the same reviewed revision, independent switches and
 // member eligibility. Keep disabled rows for the consumer status projection.
-const publicationScope = ` FROM gateway_publications p
+const publicationProjection = ` FROM gateway_publications p
  JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
- JOIN gateway_projects j ON j.workspace_id=p.workspace_id AND j.id=p.project_id
  JOIN gateway_publication_revisions r ON (r.workspace_id,r.project_id,r.publication_id,r.revision)=
  (p.workspace_id,p.project_id,p.id,p.current_revision)
  JOIN gateway_contract_versions c ON (c.workspace_id,c.project_id,c.contract_id,c.version)=
@@ -28,8 +27,13 @@ const publicationScope = ` FROM gateway_publications p
  COALESCE(r.agent_id,r.group_id)) t(kind,id)
  LEFT JOIN gateway_target_availability sw ON (sw.workspace_id,sw.project_id,sw.target_kind,sw.target_id)=
  (p.workspace_id,p.project_id,t.kind,t.id)
+`
+
+const publicationProject = ` j ON j.workspace_id=p.workspace_id AND j.id=p.project_id
  WHERE p.workspace_id=$1 AND p.project_id=$2 AND ($3='' OR p.alias=$3)
 `
+
+const publicationScope = publicationProjection + " JOIN " + managedProjectRows + publicationProject
 
 const eligiblePublicationMember = `EXISTS (SELECT FROM gateway_publication_members m
  JOIN gateway_agent_grants g USING(workspace_id,agent_id)
@@ -57,10 +61,15 @@ func (op *operation) effectivePublications(s Scope, alias string) ([]EffectivePu
 // Result delivery still checks the live contract and target grants. A
 // suspended or archived child only closes admission of new work.
 func (op *operation) reviewedPublications(s Scope, alias string, childResult bool) ([]EffectivePublication, error) {
+	scope := publicationScope
+	if childResult {
+		// Delivery rechecks the original task's publication, even after transfer.
+		scope = publicationProjection + " JOIN gateway_projects" + publicationProject
+	}
 	rows, err := op.rows(`SELECT p.alias,p.tool_name,r.revision,
  t.kind,t.id,
  to_jsonb(c)-'workspace_id'-'project_id'
-`+publicationScope+`
+`+scope+`
  AND (j.status='active' OR ($4 AND j.is_subproject)) AND p.enabled AND COALESCE(sw.enabled,true) AND `+eligiblePublicationMember+`
  ORDER BY p.alias`, s.WorkspaceID, s.ProjectID, alias, childResult)
 	if err != nil {
