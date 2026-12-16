@@ -73,8 +73,11 @@ func (p principal) hasConsumerAction(action string) bool {
 
 // The caller must resolve the publication inside this principal's Project.
 func (p principal) allows(action, alias string) bool {
-	return !registrationAction(action) && p.hasConsumerAction(action) &&
-		consumerAlias.MatchString(alias) && (slices.Contains(p.consumerTargets, "*") || slices.Contains(p.consumerTargets, alias))
+	return !registrationAction(action) && p.hasConsumerAction(action) && p.allowsTarget(alias)
+}
+
+func (p principal) allowsTarget(alias string) bool {
+	return consumerAlias.MatchString(alias) && (slices.Contains(p.consumerTargets, "*") || slices.Contains(p.consumerTargets, alias))
 }
 
 var errProjectInaccessible = &apiError{404, "project_inaccessible", "Project inaccessible"}

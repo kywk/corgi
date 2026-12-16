@@ -79,6 +79,9 @@ func (op *operation) runBinding(kind, run, action string, t runTarget) (runBindi
 	if err != nil {
 		return pin, err
 	}
+	if run != "" && !a.allowsTarget(alias) {
+		return pin, errNotFound
+	}
 	if !a.allows(action, alias) {
 		return pin, errForbidden
 	}
