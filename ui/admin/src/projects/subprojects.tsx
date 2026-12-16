@@ -5,6 +5,7 @@ import { DateTime, Panel, ReadFeedback, useAdminAction, useAdminRead } from '../
 import { useAccessRecovery } from '../enterprise/scoped-client';
 import { useUnsavedChanges } from '../unsaved-changes';
 import { canEditSubprojects, patchPolicy, readSubprojects, type Change, type ParentScope, type Subproject } from './subproject-policy';
+import { SubprojectEditor } from './subproject-editor';
 import './subprojects.css';
 
 export function Subprojects({ request, scope, session, archived, onAccessLost }: {
@@ -17,14 +18,18 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
   const editable = !archived && canEditSubprojects(session, scope);
   const [draft, setDraft] = useState<{ client?: string; value: string }>();
   const [receipt, setReceipt] = useState('');
+  const [selected, setSelected] = useState('');
+  const [result, setResult] = useState('');
+  const canConfigure = !archived && canEditSubprojects(session, scope, 'binding.manage');
+  const child = canConfigure && data?.subprojects.find(row => row.id === selected && row.status !== 'ARCHIVED');
   const trigger = useRef<HTMLElement | null>(null);
   const locked = directory.loading || action.busy;
   useEffect(() => {
-    if (!locked && trigger.current) {
+    if (!locked && !child && trigger.current) {
       trigger.current.focus();
       trigger.current = null;
     }
-  }, [locked]);
+  }, [locked, child]);
   useUnsavedChanges(editable && !denied && !!draft);
   if (denied) return null;
   if (!data || directory.error) return <ReadFeedback resource={directory} label="子專案清單" />;
@@ -107,13 +112,28 @@ export function Subprojects({ request, scope, session, archived, onAccessLost }:
           </div>)}
       </div>
     </Panel>
-    <SubprojectList rows={data.subprojects} />
+    {result && <p role="status">{result}</p>}
+    <SubprojectList rows={data.subprojects} configure={canConfigure ? (id, origin) => {
+      trigger.current = origin;
+      setSelected(id);
+      setResult('');
+    } : undefined} locked={locked} />
+    {child && <SubprojectEditor key={child.id} request={request} child={child} canToggle={editable}
+      reload={reload} onAccessLost={onAccessLost} close={message => {
+        setSelected('');
+        if (message) { setResult(message); reload(); }
+      }} />}
   </div>;
 }
 
-const statusLabel: Record<string, string> = { PENDING_CONFIGURATION: '待配置', SUSPENDED: '已暫停', UNAVAILABLE: '不可用' };
+const statusLabel: Record<string, string> = {
+  PENDING_CONFIGURATION: '待配置', SUSPENDED: '已暫停', UNAVAILABLE: '不可用',
+  PARTIALLY_AVAILABLE: '部分可用', AVAILABLE: '全部可用', ARCHIVED: '已封存',
+};
 
-function SubprojectList({ rows }: { rows: Subproject[] }) {
+export function SubprojectList({ rows, configure, locked }: {
+  rows: Subproject[]; configure?: (id: string, origin: HTMLElement) => void; locked: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [workspace, setWorkspace] = useState('');
@@ -155,6 +175,9 @@ function SubprojectList({ rows }: { rows: Subproject[] }) {
             <div><dt>建立時間</dt><dd><DateTime value={row.createdAt} utc /></dd></div>
             <div><dt>最近使用</dt><dd>{row.lastUsedAt ? <DateTime value={row.lastUsedAt} utc /> : '尚未使用'}</dd></div>
           </dl>
+          {row.status !== 'ARCHIVED' && (configure ?
+            <Button disabled={locked} aria-haspopup="dialog" onClick={event => configure(row.id, event.currentTarget)}>配置與啟停</Button> :
+            <p>僅供查閱，無權配置子專案。</p>)}
         </details>)}
       </div>}
   </Panel>;

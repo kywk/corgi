@@ -50,3 +50,13 @@ test('SP13 rejects a mixed directory before displaying any row', async () => {
       error => error instanceof AdminError && error.status === 404);
   }
 });
+
+test('SP22 binding.manage requires a named admin assignment on the owning workspace', () => {
+  const binding = { ...admin, actions: ['settings.read', 'binding.manage'] };
+  const allowed = (user: AdminSession) => canEditSubprojects(user, scope, 'binding.manage');
+  assert.ok(allowed(session(binding)));
+  assert.ok(!allowed(session(admin)));
+  assert.ok(!allowed(session(admin, { ...binding, scope: { workspace_id: 'other' } })));
+  assert.ok(!allowed(session({ ...binding, role: 'workspace manager' })));
+  assert.ok(!allowed({ ...session(binding), actor: { kind: 'token', id: 'token' } }));
+});
