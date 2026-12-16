@@ -1,12 +1,12 @@
 package gateway
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"slices"
 	"testing"
 
+	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
@@ -150,7 +150,23 @@ func seedScopedTask(t *testing.T, db *sql.DB, key ProjectKey, task Task) {
 func seedAgentTask(t *testing.T, g *Gateway, key ProjectKey, snapshot CompanyAgentSnapshot, idempKey string) (string, error) {
 	t.Helper()
 	workspaceID, projectID := key.WorkspaceID, key.ProjectID
-	ctx := context.Background()
+	ctx := t.Context()
+	a := principal{Identity: Identity{WorkspaceID: workspaceID, ProjectID: projectID}, keyID: key.ID, keyLineageID: key.LineageID}
+	err := g.db.QueryRowContext(ctx, `SELECT c.id,c.access_client_id,`+effectiveActions+`,`+effectiveTargets+`
+ FROM gateway_consumers c `+activeClientJoin+` JOIN gateway_keys k ON (k.workspace_id,k.lineage_id)=(c.workspace_id,c.lineage_id)
+ JOIN gateway_key_lineages l ON (l.workspace_id,l.lineage_id)=(c.workspace_id,c.lineage_id)
+ WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.lineage_id=$3 AND k.id=$4 AND c.enabled
+ AND l.suspended_at IS NULL AND l.revoked_at IS NULL AND k.revoked_at IS NULL AND k.expires_at>now()
+ AND (k.revoke_after IS NULL OR k.revoke_after>now())`, workspaceID, projectID, key.LineageID, key.ID).Scan(&a.consumerID, &a.accessClientID, pq.Array(&a.consumerActions), pq.Array(&a.consumerTargets))
+	if err != nil {
+		return "", err
+	}
+	releaseExec(t, g.db, `INSERT INTO gateway_principals VALUES($1,$2,$3,'alice','service','service',$3) ON CONFLICT DO NOTHING`, workspaceID, projectID, a.consumerID)
+	if err = g.db.QueryRow(`SELECT id FROM gateway_principals WHERE workspace_id=$1 AND project_id=$2 AND consumer_id=$3 AND kind='service'`, workspaceID, projectID, a.consumerID).Scan(&a.principalID); err != nil {
+		return "", err
+	}
+	a.UserID = a.principalID
+	snapshot = prepareSeedAgent(t, g, a, snapshot)
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -158,12 +174,8 @@ func seedAgentTask(t *testing.T, g *Gateway, key ProjectKey, snapshot CompanyAge
 	defer tx.Rollback()
 	op := operation{
 		ctx: ctx, tx: tx, now: now, gateway: g,
-		actor: principal{
-			Identity:      Identity{WorkspaceID: workspaceID, ProjectID: projectID, UserID: "alice"},
-			AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: "alice"}},
-			keyID:         key.ID, keyLineageID: key.LineageID,
-		},
-		event: AuditEvent{At: now, ProjectID: projectID, WorkspaceID: workspaceID, UserID: "alice"},
+		actor: a,
+		event: AuditEvent{At: now, ProjectID: projectID, WorkspaceID: workspaceID, UserID: a.UserID},
 	}
 	id, err := insertFixtureTask(&op, snapshot, idempKey, json.RawMessage(`{"text":"fixture"}`))
 	if err != nil {
@@ -177,15 +189,14 @@ func insertFixtureTask(op *operation, snapshot CompanyAgentSnapshot, key string,
 	if err != nil {
 		return "", err
 	}
-	snapshot, err = fixtureResourceSnapshot(op, p, snapshot)
-	if err != nil {
-		return "", err
-	}
 	id, err := randomID("task-")
 	if err != nil {
 		return "", err
 	}
-	return id, op.insertTask(id, p, snapshot, input, op.actor.keyID, key, jsonHash(key), nil)
+	if err = op.insertTask(id, p, snapshot, input, op.actor.keyID, key, jsonHash(key), nil); err != nil {
+		return "", err
+	}
+	return id, bindFixtureTask(op, id, WorkbenchTarget{"agent", snapshot.AgentID}, snapshot.AssignmentRevision)
 }
 
 // Use the production resolver for fixtures that supply their own publication or Agent revision.

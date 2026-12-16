@@ -43,6 +43,7 @@ func (f fixture) seedTask(token string, snapshot CompanyAgentSnapshot, key strin
 
 func (f fixture) seedTaskInput(token string, snapshot CompanyAgentSnapshot, key string, input json.RawMessage) string {
 	f.t.Helper()
+	snapshot = prepareSeedAgent(f.t, f.app, f.service(token), snapshot)
 	var id string
 	err := f.app.evaluationTx(f.t.Context(), func(op *operation) error {
 		a, err := fixtureConsumer(op, token)

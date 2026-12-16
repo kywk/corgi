@@ -13,6 +13,7 @@ import (
 
 	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/modelmeter"
+	"github.com/whippet/corgi/internal/testdb"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -156,6 +157,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		}
 		return id
 	}
+	approvedBinding(t, queue, testdb.BindingTarget{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, LineageID: f.service(key).keyLineageID, Alias: routeGateway})
 	gatewayTask := invoke(principal{}, routeGateway, "gateway-route")
 	gatewayAttempt := f.claimLoaded(gatewayNode, gatewayToken, "gateway-route")
 	call := modelCall{Version: gatewayAttempt.LeaseVersion, RequestID: "model-0",
@@ -284,7 +286,8 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
  VALUES ('ac_service','service',$1,$2,true,'{invoke}','{mixed}')`, scope.WorkspaceID, scope.ProjectID)
 	releaseExec(t, queue.db, `INSERT INTO gateway_principals VALUES ($1,$2,'service','principal','service','service','service')`, scope.WorkspaceID, scope.ProjectID)
 	releaseExec(t, queue.db, `INSERT INTO gateway_oauth_clients VALUES ('issuer','client',$1,$2,'service',true)`, scope.WorkspaceID, scope.ProjectID)
-	oauth := principal{Identity: Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: "principal"}, consumerID: "service", principalID: "principal", consumerActions: []string{"invoke"}, consumerTargets: []string{"mixed"}}
+	oauth := principal{Identity: Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: "principal"}, accessClientID: "ac_service", consumerID: "service", principalID: "principal", consumerActions: []string{"invoke"}, consumerTargets: []string{"mixed"}}
+	approvedBinding(t, queue, testdb.BindingTarget{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, ConsumerID: oauth.consumerID, Alias: "mixed"})
 	denied := invoke(oauth, "mixed", "disabled")
 	releaseExec(t, queue.db, `UPDATE gateway_oauth_clients SET enabled=false WHERE consumer_id='service'`)
 	f.want(204, "POST", "/nodes/"+gatewayNode+"/claim", gatewayToken, "", map[string]string{"request_id": "disabled", "task_id": denied})

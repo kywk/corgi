@@ -87,15 +87,20 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 			VALUES ($1,1,1) ON CONFLICT (resource_id) DO UPDATE SET revision=1,draft_version=1`, member.ref.ResourceID)
 	}
 	groupSkill := pw07Private("pw10-group-skill")
+	contract := aliasTestContract()
 	settings := workbenchPublicationSettings{
+		Aliases: []publicationBinding{
+			{WorkbenchTarget{"agent", primary}, primary, primary, contract},
+			{WorkbenchTarget{"group", groupID}, groupID, groupID, contract},
+		},
 		DirectAgentIDs: []string{primary},
 		Groups: map[string]workbenchGroup{groupID: {
 			WorkbenchGroupRoute: WorkbenchGroupRoute{Strategy: "ordered", AgentIDs: []string{primary, backup}},
 			Resources:           workbenchResourceMounts{Skills: []workbenchResourceMount{groupSkill}},
 		}},
 		Agents: map[string]workbenchAgentPin{
-			primary: {CompanyRevision: 1, AssignmentRevision: 1, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &primaryRef}}}},
-			backup:  {CompanyRevision: 1, AssignmentRevision: 1, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &backupRef}}}},
+			primary: {CompanyRevision: 1, AssignmentRevision: 1, Contract: &contract, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &primaryRef}}}},
+			backup:  {CompanyRevision: 1, AssignmentRevision: 1, Contract: &contract, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &backupRef}}}},
 		},
 	}
 	publish := func(base int64) int64 {
@@ -180,7 +185,9 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	oldGroupText := groupSkill.Private.TextBody
 	groupSkill.Private.TextBody = "Reviewed Group skill revision 2"
 	f.want(200, "PATCH", "/admin/company-agents/"+backup, testAdmin, "", map[string]string{"name": "Backup revision 2"})
+	f.assignAgent(scope.WorkspaceID, scope.ProjectID, backup)
 	backupPin := settings.Agents[backup]
+	backupPin.AssignmentRevision = 2
 	backupPin.CompanyRevision = 2
 	settings.Agents[backup] = backupPin
 	secondRevision := publish(firstRevision)
