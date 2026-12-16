@@ -69,6 +69,11 @@ const (
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
 type AdminConfig struct {
+	// LookupIdentity rechecks a different transfer requester's current roles.
+	// When set it is authoritative for all such lookups, including LDAP users.
+	// Return an empty identity for an unknown actor. Do not call back into Gateway.
+	LookupIdentity func(context.Context, string) (AdminIdentity, error) `json:"-"`
+
 	BasePath         string                `json:"base_path,omitempty"`
 	Identity         AdminIdentityProvider `json:"-"`
 	LDAP             *LDAPConfig           `json:"ldap,omitempty"`
@@ -100,6 +105,7 @@ type Gateway struct {
 	cipher           cipher.AEAD
 	adminOrigin      string
 	adminIdentity    AdminIdentityProvider
+	lookupIdentity   func(context.Context, string) (AdminIdentity, error)
 	adminBasePath    string
 	bootstrap        []bootstrapCredential
 	ldap             *ldapLogin
@@ -245,7 +251,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		instanceRetention:      cfg.InstanceRetention,
 
 		db: db, cipher: sealer, mux: http.NewServeMux(),
-		adminOrigin: adminOrigin, adminBasePath: basePath, adminIdentity: admin.Identity,
+		adminOrigin: adminOrigin, adminBasePath: basePath, adminIdentity: admin.Identity, lookupIdentity: admin.LookupIdentity,
 		remoteConfig: cfg.RemoteConfig, oauth: oauth, bootstrap: bootstrap, ldap: ldap,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL, clock: clock,
 		evaluationScopes:    evaluationScopes,
