@@ -64,6 +64,12 @@ type taskState struct {
 	resourcePolicy                *agentresources.PolicySnapshot
 }
 
+// A projection can become active again after a return transfer. Only the
+// task's own closed interval permits draining its retired local identity.
+const closedTaskEpochJoin = ` LEFT JOIN gateway_subproject_epochs closed ON
+ (closed.project_id,closed.epoch,closed.workspace_id)=(t.project_id,t.subproject_epoch,t.workspace_id)
+ AND closed.ended_at IS NOT NULL `
+
 // Managed external routes use an empty model ID. A NULL model has no worker route.
 const managedQueue = `t.status='queued' AND t.model_id IS NOT NULL
 	AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending`

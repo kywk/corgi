@@ -29,6 +29,7 @@ type invocationPublication struct {
 	dispatchPolicy    string
 	inheritedID       string
 	inheritedRevision int64
+	epoch             int64
 }
 
 func (op *operation) invocationTarget(alias, action string) (invocationPublication, error) {
@@ -227,12 +228,12 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	_, err = op.exec(`INSERT INTO gateway_tasks(id,workspace_id,project_id,user_id,key_id,key_lineage_id,consumer_id,principal_id,
  publication_id,publication_revision,a2a_context_id,agent_id,agent_snapshot,capability,tools,model_id,model_requests,
  input,background,policy_version,status,created_at,updated_at,
- source_key_id,source_lineage_id,source_consumer_id,parent_project_id,subproject_epoch,subproject_access_revision,subproject_prices)
+ source_key_id,source_lineage_id,source_consumer_id,parent_project_id,subproject_epoch,subproject_access_revision,subproject_prices,source_workspace_id)
  VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$4,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'queued',$20,$20,
- CASE WHEN $25::bigint>0 THEN $21 END,CASE WHEN $25>0 THEN $22 END,NULLIF($23,''),NULLIF($24,''),NULLIF($25,0),NULLIF($26::bigint,0),$27)`,
+ CASE WHEN $25::bigint>0 THEN $21 END,CASE WHEN $25>0 THEN $22 END,NULLIF($23,''),NULLIF($24,''),NULLIF($25,0),NULLIF($26::bigint,0),$27,CASE WHEN $25>0 THEN $28 END)`,
 		id, p.WorkspaceID, p.ID, a.principalID, key, lineage, a.consumerID, pub.id, pub.Revision, m.ContextID, snapshot.AgentID, raw,
 		snapshot.Capability, pq.Array(snapshot.Tools), model, snapshot.ModelRequests, []byte(m.Input), p.Background, p.PolicyVersion, op.now,
-		a.keyID, a.keyLineageID, a.sourceConsumerID, a.parentProjectID, a.subprojectEpoch, a.subprojectAccessRevision, prices)
+		a.keyID, a.keyLineageID, a.sourceConsumerID, a.parentProjectID, a.subprojectEpoch, a.subprojectAccessRevision, prices, a.sourceWorkspaceID)
 	if err != nil {
 		return "", err
 	}

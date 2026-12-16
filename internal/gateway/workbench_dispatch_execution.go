@@ -1,6 +1,10 @@
 package gateway
 
-import "github.com/whippet/corgi/internal/modelmeter"
+import (
+	"database/sql"
+
+	"github.com/whippet/corgi/internal/modelmeter"
+)
 
 var errWorkbenchModelNotSent = &apiError{502, "workbench_model_not_sent", "Gateway confirmed the model request was not sent"}
 
@@ -8,12 +12,16 @@ var errWorkbenchModelNotSent = &apiError{502, "workbench_model_not_sent", "Gatew
 // and principal binding. A Key grant authorizes admission, not the lifetime
 // of an accepted task. OAuth clients keep their separate execution policy.
 func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchState) error {
+	_, err := op.workbenchConsumerEpoch(t, d)
+	return err
+}
+
+func (op *operation) workbenchConsumerEpoch(t taskState, d workbenchDispatchState) (bool, error) {
 	if d.Scope != (Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) || !validID(t.UserID) {
-		return errPolicy
+		return false, errPolicy
 	}
-	var active bool
-	err := op.row(`SELECT EXISTS (
- SELECT FROM gateway_tasks t
+	var closed bool
+	err := op.row(`SELECT closed.epoch IS NOT NULL FROM gateway_tasks t `+closedTaskEpochJoin+`
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(t.workspace_id,t.project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
  LEFT JOIN gateway_keys k ON (k.workspace_id,k.id,k.lineage_id)=(w.id,t.key_id,t.key_lineage_id)
@@ -25,23 +33,23 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
  WHERE (o.workspace_id,o.project_id,o.consumer_id)=(w.id,p.id,c.id) AND o.enabled)
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(c.actions)
  AND ('*'=ANY(c.targets) OR b.alias=ANY(c.targets))))
- AND (t.consumer_id IS NULL OR (EXISTS (
+ AND (t.consumer_id IS NULL OR ((closed.epoch IS NOT NULL OR (b.enabled AND EXISTS (
  SELECT FROM gateway_access_client_projects cp JOIN gateway_access_clients ac
  ON (ac.workspace_id,ac.id)=(cp.workspace_id,cp.access_client_id)
  WHERE (cp.workspace_id,cp.access_client_id,cp.project_id)=(c.workspace_id,c.access_client_id,c.project_id)
  AND ac.enabled AND cp.enabled
  AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(cp.actions)
- AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets)))
- AND b.enabled AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
+ AND ('*'=ANY(cp.targets) OR b.alias=ANY(cp.targets)))))
+ AND t.cancel_requested_at IS NULL AND NOT t.reconciliation_pending
  AND t.principal_id=t.user_id AND t.publication_revision=$4 AND b.id=$5 AND p.policy->'capabilities' ? t.capability))
- )`, t.ID, t.WorkspaceID, t.ProjectID, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&active)
+ FOR SHARE OF p`, t.ID, t.WorkspaceID, t.ProjectID, d.Revision, publicationBinding{Target: d.Target}.id()).Scan(&closed)
+	if err == sql.ErrNoRows {
+		return false, errPolicy
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !active {
-		return errPolicy
-	}
-	return op.checkTaskResourcePolicy(t)
+	return closed, op.checkTaskResourcePolicy(t)
 }
 
 func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error {
@@ -55,10 +63,11 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	if err != nil {
 		return err
 	}
-	if err := op.checkWorkbenchConsumer(t, d); err != nil {
+	closed, err := op.workbenchConsumerEpoch(t, d)
+	if err != nil {
 		return err
 	}
-	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	active, err := op.acceptedCandidate(t, d, closed)
 	if err == nil {
 		// Candidate resolution already checks live policy. Compare its contents
 		// against the version pinned at admission, including the tool ceiling.
@@ -98,7 +107,8 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 	if err != nil {
 		return t, false, err
 	}
-	if err := op.checkWorkbenchConsumer(t, d); err != nil {
+	closed, err := op.workbenchConsumerEpoch(t, d)
+	if err != nil {
 		if !workbenchCandidateDenied(err) {
 			return t, false, err
 		}
@@ -117,7 +127,7 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 			return op.advanceQueuedWorkbenchCandidate(t, d, nil)
 		}
 	}
-	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	active, err := op.acceptedCandidate(t, d, closed)
 	if err == nil {
 		err = op.applyInvocationBinding(t.ID, &active.WorkbenchAttemptConfiguration)
 	}

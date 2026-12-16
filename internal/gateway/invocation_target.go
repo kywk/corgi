@@ -11,7 +11,9 @@ var errBindingRevision = &apiError{409, "revision_conflict", "Binding revision u
 
 // The adapter validates the request against Resolve before Send starts a
 // second transaction. Never admit against a different default in that gap.
-func (pub invocationPublication) pinToken() string { return crHash(reviewJSON(pub.pin)) }
+func (pub invocationPublication) pinToken() string {
+	return crHash(reviewJSON([]any{pub.scope, pub.epoch, pub.pin}))
+}
 
 // A standard transport can only select an explicit default. Replays and
 // continuations resolve against the original principal's task instead.
@@ -108,6 +110,7 @@ func (op *operation) resolveInvocation(m invocationMessage, action, prior string
 			child.Alias != pub.Alias || status != "enabled" {
 			return pub, errChildUnconfigured
 		}
+		pub.epoch = a.subprojectEpoch
 		pub.dispatchPolicy = "require-online"
 		pub.inheritedID, pub.inheritedRevision = child.RequirementID, child.RequirementRevision
 	}
