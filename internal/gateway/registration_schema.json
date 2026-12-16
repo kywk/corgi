@@ -775,6 +775,14 @@
         "type": "string",
         "minLength": 1
       },
+      "dispatchPolicy": {
+        "type": "string",
+        "enum": [
+          "require-online",
+          "allow-queue"
+        ],
+        "default": "require-online"
+      },
       "evidenceId": {
         "type": "string",
         "pattern": "^ev_[A-Za-z0-9_-]{1,125}$"
@@ -1380,6 +1388,13 @@
           "revoke",
           "set_default",
           "clear_default"
+        ]
+      },
+      "dispatchPolicy": {
+        "type": "string",
+        "enum": [
+          "require-online",
+          "allow-queue"
         ]
       },
       "evidenceId": {

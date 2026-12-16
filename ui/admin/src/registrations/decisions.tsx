@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Field } from '@agent-gateway/ui';
 import { ReadFeedback, useAdminRead } from '../components';
 import { candidatePin, dependencies, selection, states, trialBody } from './reviews';
-import type { Candidate, Item, Review, TrialChoice } from './reviews';
+import type { Candidate, DispatchPolicy, Item, Review, TrialChoice } from './reviews';
 import type { Trial, Workflow } from './workflow';
 
 export function Reason({ flow, id }: { flow: Workflow; id: string }) {
@@ -40,6 +40,33 @@ export function readiness(item: Item, items: Item[], enable: boolean, flow: Work
 }
 
 type Props = { item: Item; flow: Workflow; review: Review; candidate?: Candidate; policyRevision?: number };
+type DispatchProps = Pick<Props, 'item' | 'review' | 'flow'>;
+
+function dispatchChoice({ item, review, flow }: DispatchProps) {
+  const key = item.itemId + ':' + item.revision;
+  const approved = review.history?.find(e => e.target === 'item' && e.action === 'approve' &&
+    e.itemId === item.itemId && e.revision + 1 === item.revision && e.evidenceId === item.evidenceId)?.dispatchPolicy;
+  return { key, locked: !!approved, value: approved ?? flow.policies[key] ?? 'require-online' };
+}
+
+function DispatchField(props: DispatchProps) {
+  const { key, locked, value } = dispatchChoice(props);
+  return <Field label={props.item.name + ' 派工政策' + (locked ? '（沿用首審）' : '')}>{control =>
+    <select {...control} disabled={locked} value={value} onChange={e => {
+      const policy = e.target.value as DispatchPolicy;
+      props.flow.setPolicies(previous => ({ ...previous, [key]: policy }));
+    }}>
+      <option value="require-online">僅在線時接受任務</option>
+      <option value="allow-queue">離線或狀態未知時也允許排隊</option>
+    </select>}</Field>;
+}
+
+export function approvalFields(item: Item, review: Review, flow: Workflow) {
+  return { evidenceId: item.evidenceId, ...(item.kind === 'agent' && {
+    dispatchPolicy: dispatchChoice({ item, review, flow }).value,
+  }) };
+}
+
 export function Decisions({ item, flow, review, candidate, policyRevision }: Props) {
   const [owner, setOwner] = useState('');
   const [clients, setClients] = useState('');
@@ -88,15 +115,16 @@ export function Decisions({ item, flow, review, candidate, policyRevision }: Pro
         </>}
       </div>
       {status === 'testing' && <>
+        {kind === 'agent' && <DispatchField item={item} review={review} flow={flow} />}
         <p>作者不得自審。高風險項目由另一位具名管理者使用同一證據覆核。{blocked || activation}</p>
         {candidate && <p>核准時會核對所選候選與證據。更換配置請先重跑。</p>}
         <div className="review-actions">
           <Button disabled={!reason || !!blocked || !!candidate?.missing.length}
-            onClick={() => decide('approve', { evidenceId: item.evidenceId, ...(candidate && candidatePin(candidate)) })}>
+            onClick={() => decide('approve', { ...approvalFields(item, review, flow), ...(candidate && candidatePin(candidate)) })}>
             {kind === 'retirement' ? '核准退役' : '核准並視政策送交覆核'}</Button>
           {kind !== 'retirement' && flow.can(manage(item)) && <Button variant="primary"
             disabled={!reason || !!activation || !!candidate?.missing.length}
-            onClick={() => decide('approve_and_enable', { evidenceId: item.evidenceId, ...(candidate && candidatePin(candidate)) })}>核准並啟用</Button>}
+            onClick={() => decide('approve_and_enable', { ...approvalFields(item, review, flow), ...(candidate && candidatePin(candidate)) })}>核准並啟用</Button>}
         </div>
       </>}
     </section>}
@@ -183,10 +211,12 @@ export function Batch({ review, flow }: { review: Review; flow: Workflow }) {
       <label className="admin-check" key={i.itemId}><input type="checkbox" checked={checked.includes(i.itemId)}
         onChange={e => check(e.target.checked ? [...checked, i.itemId] : checked.filter(id => id !== i.itemId))} />
         {i.name} r{i.revision} · {reasonFor(i) || i.evidenceId}</label>)}
+    {eligible.filter(i => i.kind === 'agent').map(i =>
+      <DispatchField key={i.itemId} item={i} review={review} flow={flow} />)}
     <p>可執行 {eligible.length} · 跳過 {selected.length - eligible.length}（相依阻擋 {count}）。逐項重驗證據及覆核資格。</p>
     <Reason flow={flow} id="batch" />
     <Button disabled={!reason || !eligible.length} onClick={() => flow.decide(eligible.map(i => ({
-      ...selection(i), action: enable ? 'approve_and_enable' : 'approve', evidenceId: i.evidenceId, reason,
+      ...selection(i), action: enable ? 'approve_and_enable' : 'approve', ...approvalFields(i, review, flow), reason,
     })), 'batch')}>確認批次{enable ? '核准並啟用' : '核准'}</Button>
   </details>;
 }

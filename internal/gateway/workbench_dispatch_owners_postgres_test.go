@@ -240,24 +240,25 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	settings.Groups[groupID] = pausedGroup
 	pausedRevision := publish(secondRevision)
 
-	pw06Denied(t, queue, key, group, "not_found") // Replay rechecks eligibility.
+	pw06Denied(t, queue, key, group, "unpublished") // Replay rechecks eligibility.
 	group.IdempotencyKey = "new-during-group-pause"
-	pw06Denied(t, queue, key, group, "not_found")
+	pw06Denied(t, queue, key, group, "unpublished")
 	if replay := pw06Submit(t, queue, key, direct); replay != directID {
 		t.Fatalf("Group pause affected the direct target: %s", replay)
 	}
 	checkFault(t, other.releaseWant(404, "POST", publicationPath+"/effective-resources", policyTestAuthor,
 		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
 	notSent(other, beforePause)
+	other.want(204, "POST", nodePath+"/claim", worker, "", claimBody(beforePause.TaskID, "paused-fallback"))
 	stopped := pw06Trace(t, queue, beforePause.TaskID)
-	if stopped.Task.Status != "failed" || len(stopped.Dispatch.Attempts) != 1 ||
+	if stopped.Task.Status != "queued" || len(stopped.Dispatch.Attempts) != 1 ||
 		stopped.Dispatch.Attempts[0].Outcome != "not_sent" ||
-		!slices.Equal(stopped.Dispatch.Skipped, []workbenchSkippedAgent{{backup, "not_found"}}) {
-		t.Fatalf("paused Group selected a backup after confirmed non-delivery: %+v", stopped)
+		len(stopped.Dispatch.Skipped) != 0 || stopped.Dispatch.PublicationRevision != secondRevision {
+		t.Fatalf("paused Group did not preserve the pending fallback after confirmed non-delivery: %+v", stopped)
 	}
 	other.want(204, "POST", nodePath+"/claim", worker, "", claimBody(queuedBeforePause, "during-group-pause"))
 	stopped = pw06Trace(t, queue, queuedBeforePause)
-	if stopped.Task.Status != "cancelled" || len(stopped.Dispatch.Attempts) != 0 {
+	if stopped.Task.Status != "queued" || len(stopped.Dispatch.Attempts) != 0 || stopped.Dispatch.PublicationRevision != secondRevision {
 		t.Fatalf("paused Group assigned a queued task: %+v", stopped)
 	}
 	retained := pw06Trace(t, queue, groupTask)
@@ -267,6 +268,16 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	pausedGroup.Disabled = false
 	settings.Groups[groupID] = pausedGroup
 	currentRevision := publish(pausedRevision)
+
+	fallback := claim(other, beforePause.TaskID, "resumed-fallback")
+	pw10CheckResources(t, fallback, backup, backupRef, groupSkill.Private.TextBody)
+	if fallback.LeaseVersion != beforePause.LeaseVersion+1 || fallback.TaskID != beforePause.TaskID {
+		t.Fatalf("resumed fallback did not advance the original lease: %+v", fallback)
+	}
+	f.finish(200, node, worker, fallback, "cancelled", "")
+	waiting := claim(f, queuedBeforePause, "resumed-queue")
+	pw10CheckResources(t, waiting, primary, primaryRef, groupSkill.Private.TextBody)
+	f.finish(200, node, worker, waiting, "cancelled", "")
 
 	resumed := pw06Trace(t, queue, pw06Submit(t, queue, key, group))
 	if resumed.Dispatch.PublicationRevision != currentRevision || !slices.Equal(resumed.Dispatch.CandidateAgentIDs, pausedGroup.AgentIDs) {

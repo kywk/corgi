@@ -52,12 +52,12 @@ func (q *reviewRequest) action() (crObject, error) {
 	}
 	rev := reviewNumber(q.input, "expectedRevision")
 	pin := reviewPin{id, rev}
-	var state string
-	query := `SELECT access_client_id,status FROM gateway_binding_revisions WHERE workspace_id=$1 AND project_id=$2 AND binding_id=$3 AND revision=$4 FOR UPDATE`
+	var state, dispatch string
+	query := `SELECT access_client_id,status,dispatch_policy FROM gateway_binding_revisions WHERE workspace_id=$1 AND project_id=$2 AND binding_id=$3 AND revision=$4 FOR UPDATE`
 	if resource {
-		query = `SELECT source_client_id,status FROM gateway_registration_resource_revisions WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND revision=$4 FOR UPDATE`
+		query = `SELECT source_client_id,status,'' FROM gateway_registration_resource_revisions WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND revision=$4 FOR UPDATE`
 	}
-	err := q.row(query, q.scope.WorkspaceID, q.scope.ProjectID, id, rev).Scan(&q.actor.accessClientID, &state)
+	err := q.row(query, q.scope.WorkspaceID, q.scope.ProjectID, id, rev).Scan(&q.actor.accessClientID, &state, &dispatch)
 	if err == sql.ErrNoRows {
 		var exists bool
 		if err = q.row(`SELECT CASE WHEN $4 THEN EXISTS(SELECT FROM gateway_registration_resources WHERE workspace_id=$1 AND project_id=$2 AND id=$3) ELSE EXISTS(SELECT FROM gateway_agent_bindings WHERE workspace_id=$1 AND project_id=$2 AND id=$3) END`, q.scope.WorkspaceID, q.scope.ProjectID, id, resource).Scan(&exists); err != nil {
@@ -88,7 +88,7 @@ func (q *reviewRequest) action() (crObject, error) {
 	}
 	out := crObject{"revision": rev, "status": next, "impact": impact}
 	if action == "enable" {
-		if err = q.revalidate(pin, resource); err != nil {
+		if err = q.revalidate(pin, resource, dispatch); err != nil {
 			return nil, err
 		}
 	}
@@ -128,7 +128,7 @@ func (q *reviewRequest) updateApproved(pin reviewPin, resource bool, next string
  UPDATE gateway_registration_candidates SET status=$7,revision=revision+1 WHERE `+regScope+" AND id IN (SELECT candidate_id FROM affected)", q.regArgs(pin.ID, pin.Revision, resource, next)...)
 	return err
 }
-func (q *reviewRequest) revalidate(pin reviewPin, resource bool) error {
+func (q *reviewRequest) revalidate(pin reviewPin, resource bool, dispatch string) error {
 	if q.project.Status != "active" {
 		return errRegistrationDenied
 	}
@@ -150,6 +150,9 @@ func (q *reviewRequest) revalidate(pin reviewPin, resource bool) error {
 		ev, p, err := q.evidence(i, q.input, true)
 		if err != nil {
 			return err
+		}
+		if !resource {
+			p.Policy["dispatchPolicy"] = dispatch
 		}
 		if p.hash() != hash {
 			return errReviewEvidence

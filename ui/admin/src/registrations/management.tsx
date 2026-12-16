@@ -126,7 +126,7 @@ export function History({ flow, review }: { flow: Workflow; review: Review }) {
   const events = (review.history ?? []).map(e => ({
     at: e.createdAt, actor: e.actorId,
     text: [names.get(e.itemId), labels[e.action], { item: '項目', resource: '資源', binding: '配給' }[e.target] + ' r' + e.revision,
-      canTest && e.evidenceId].filter(Boolean).join(' · '),
+      e.dispatchPolicy, canTest && e.evidenceId].filter(Boolean).join(' · '),
   }));
   if (canTest) for (const t of review.trials ?? []) events.push({
     at: t.createdAt, actor: t.actorId, text: '隔離試跑 · ' + t.trialId + ' · ' +

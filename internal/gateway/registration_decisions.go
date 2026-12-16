@@ -117,6 +117,9 @@ func (q *reviewRequest) decisions() (crObject, error) {
 }
 func (q *reviewRequest) decideItem(i regItem, s crObject) (crObject, error) {
 	action := regString(s, "action")
+	if s["dispatchPolicy"] != nil && (i.kind != "agent" || (action != "approve" && action != "approve_and_enable")) {
+		return nil, invalid("Dispatch policy requires agent approval")
+	}
 	state := ""
 	out := crObject{}
 	switch action {
@@ -308,6 +311,9 @@ func (q *reviewRequest) approve(i regItem, s crObject) (crObject, error) {
 		return nil, errRegistrationDenied
 	}
 	out := crObject{"hash": hash, "evidenceId": ev.id, "config": auth.LDAPConfigID, "groups": append([]string{}, auth.LDAPGroups...), "candidateId": p.ID, "candidateRevision": p.Revision}
+	if i.kind == "agent" {
+		out["dispatchPolicy"] = p.Policy["dispatchPolicy"]
+	}
 	if p.Dual && len(ids) == 0 {
 		if err := q.record(i, s, "approve", out); err != nil {
 			return nil, err
