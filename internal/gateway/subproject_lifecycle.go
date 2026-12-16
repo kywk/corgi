@@ -62,36 +62,35 @@ func (op *operation) lockSubprojectLifecycle() (subprojectLifecycle, error) {
 		return c, invalid("Invalid child request")
 	}
 	op.event.WorkspaceID, op.event.ResourceID = w, id
-	// Consumer authentication holds the workspace, source and parent locks.
-	// Management takes the workspace lock before resolving the same parent.
-	if admin {
-		var active bool
-		if err := op.row("SELECT status='active' FROM gateway_workspaces WHERE id=$1 FOR UPDATE", w).Scan(&active); err != nil {
-			return c, err
-		}
-		if !active {
-			return c, errState
-		}
-	}
-	err := op.row(`SELECT p.id FROM gateway_subprojects s JOIN gateway_projects p
- ON (p.workspace_id,p.id)=(s.parent_workspace_id,s.parent_project_id)
- WHERE s.workspace_id=$1 AND s.parent_workspace_id=$1 AND s.project_id=$2
- AND ($3='' OR p.id=$3) FOR UPDATE OF p`, w, id, parent).Scan(&c.Parent)
-	if err == sql.ErrNoRows {
-		return c, errProjectInaccessible
-	}
+	// Admin routes identify the current projection. Consumer routes identify
+	// the original parent, even after the child changes workspace.
+	var source, local string
+	err := op.row(`SELECT parent_workspace_id,workspace_id,parent_project_id
+ FROM gateway_subprojects WHERE project_id=$1 AND
+ (($2 AND workspace_id=$3) OR (NOT $2 AND parent_workspace_id=$3 AND parent_project_id=$4))`, id, admin, w, parent).Scan(&source, &local, &c.Parent)
 	if err != nil {
+		return c, spAccessError(err)
+	}
+	if err = op.lockSpWorkspaces(source, local, true); err != nil {
 		return c, err
 	}
+	// Serialize quota release with creation and parent archival. Recheck the
+	// projection below after waiting for any concurrent transfer.
+	if err = op.row(`SELECT id FROM gateway_projects WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, source, c.Parent).Scan(&c.Parent); err != nil {
+		return c, spAccessError(err)
+	}
 	op.event.ProjectID = c.Parent
+	if admin && source != local {
+		op.event.ProjectID = id
+	}
 	c.ID = id
-	c.project.WorkspaceID, c.project.ID, c.project.subproject = w, id, true
+	c.project.WorkspaceID, c.project.ID, c.project.subproject = local, id, true
 	err = op.row(`SELECT s.external_id,s.creator_access_client_id,s.revision,p.name,p.status,p.policy_version,
  s.archived_at IS NOT NULL OR p.status='archived'
  FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
  JOIN gateway_subproject_epochs e ON (e.project_id,e.workspace_id,e.epoch)=(s.project_id,s.workspace_id,s.epoch)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1 AND s.parent_project_id=$3
- AND p.is_subproject AND e.ended_at IS NULL FOR UPDATE OF s,p FOR SHARE OF e`, w, id, c.Parent).Scan(
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$4 AND s.parent_project_id=$3
+ AND p.is_subproject AND e.ended_at IS NULL FOR UPDATE OF s,p FOR SHARE OF e`, local, id, c.Parent, source).Scan(
 		&c.External, &c.client, &c.Revision, &c.Name, &c.project.Status, &c.project.PolicyVersion, &c.archived)
 	if err == sql.ErrNoRows {
 		return c, errProjectInaccessible
@@ -106,9 +105,10 @@ func (op *operation) lockSubprojectLifecycle() (subprojectLifecycle, error) {
 	} else {
 		creator := c.client == a.accessClientID
 		c.client, c.targets = a.accessClientID, a.consumerTargets
-		err = op.row(`SELECT can_rename,can_archive FROM gateway_subproject_access
- WHERE source_workspace_id=$1 AND access_client_id=$2 AND project_id=$3
- AND NOT denied AND (derived OR independent) FOR SHARE`, w, c.client, id).Scan(&c.Permissions.Rename, &c.Permissions.Archive)
+		err = op.row(`SELECT a.can_rename,a.can_archive FROM gateway_subprojects s
+ JOIN gateway_subproject_access a ON (a.source_workspace_id,a.project_id)=(s.parent_workspace_id,s.project_id)
+ `+currentSubprojectMapping+` WHERE a.source_workspace_id=$1 AND a.access_client_id=$2 AND s.project_id=$3
+ AND NOT a.denied AND (a.derived OR a.independent) FOR SHARE`, source, c.client, id).Scan(&c.Permissions.Rename, &c.Permissions.Archive)
 		if err == sql.ErrNoRows {
 			return c, errProjectInaccessible
 		}
@@ -168,6 +168,11 @@ func (c *subprojectLifecycle) apply(op *operation, in subprojectChange) error {
 		return err
 	}
 	if in.reason != "" {
+		if _, err = op.exec(`UPDATE gateway_subproject_transfers
+ SET status='cancelled',decided_by=$3,decided_at=$4,decision_reason='subproject_archived'
+ WHERE project_id=$1 AND source_workspace_id=$2 AND status='pending'`, c.ID, w, op.actor.Actor.ID, op.now); err != nil {
+			return err
+		}
 		if err = op.changeProjectStatus(&c.project, projectArchived, in.reason); err != nil {
 			return err
 		}
