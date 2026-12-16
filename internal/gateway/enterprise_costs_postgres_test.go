@@ -274,7 +274,8 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 		t.Fatalf("missing usage or scheduled price changed settlement: %+v", entry)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	// Cancel only after dispatch so a slow database cannot turn this into a pre-send rejection.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	callDone := make(chan error, 1)
 	go func() {
@@ -284,6 +285,7 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 		callDone <- err
 	}()
 	waitFor(timed)
+	cancel()
 	if err := <-callDone; err == nil {
 		t.Fatal("transport cancellation unexpectedly acknowledged a model result")
 	}

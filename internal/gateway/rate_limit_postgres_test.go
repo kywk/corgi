@@ -12,6 +12,8 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	f := newPostgresFixture(t).
 		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: fixtureQA}}, "claim-one", "claim-two").
 		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "beta", ProjectID: fixtureQA}}, "claim-beta-workspace")
+	// Keep both leases live while checking the other Workspace and lineage.
+	f.config.LeaseTTL = 30 * time.Second
 	f, app := startConsumerLineageFixture(f, f.adminConfig(), time.Now)
 	peer := f
 	peer.base = peer.start()
