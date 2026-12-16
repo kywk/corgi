@@ -148,6 +148,7 @@ func TestSP4HistoryAC16Stream(t *testing.T) {
 	f := newSPExecutionFixture(t)
 	sp4Target(t, f)
 	p := f.create(t, "stream")
+	sp4Price(t, f, 1000)
 	f.enable(t, p, "writer")
 	pin := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
 	req := sp4HistoryRequest(t, f.caller, spRoot(p)+"/messages:stream", spMessage(pin, "in-flight"))
@@ -179,9 +180,16 @@ func TestSP4HistoryAC16Stream(t *testing.T) {
 		t.Fatal("missing stream task ID")
 	}
 	node := f.workers[p.id]
+	job := sp4Job{workspace, 1, 1000, pin, id, node}
 	work := claimFixtureTask(t, node, spWorker(p), id)
+	job.check(t, f, p, "running")
+	sp4Totals(t, f, 1, 1, 1, 0, 0)
 	sp4Move(t, f, p, workspace, otherWorkspace)
+	job.check(t, f, p, "running")
+	sp4Totals(t, f, 1, 1, 1, 0, 0)
 	finishFixtureTask(t, node, spWorker(p), work, "succeeded")
+	job.check(t, f, p, "succeeded")
+	sp4Totals(t, f, 1, 1, 0, 1, 1000)
 	for {
 		e := next()
 		if e["taskId"] != id {
