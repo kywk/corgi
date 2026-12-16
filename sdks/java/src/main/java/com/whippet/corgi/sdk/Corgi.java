@@ -71,6 +71,7 @@ public final class Corgi {
         final List<Project> projects;
         int attempts = 3;
         boolean insecure;
+        boolean automaticHeartbeat = true;
         String application, version, instanceId;
         Duration timeout = Duration.ofSeconds(5),
                 initial = Duration.ofSeconds(5), maximum = Duration.ofSeconds(60);
@@ -104,6 +105,8 @@ public final class Corgi {
         }
 
         public Options allowInsecureHttp(boolean value) { insecure = value; return this; }
+        /** Keep the initial handshake and manual refreshes, without periodic polling. */
+        public Options automaticHeartbeat(boolean value) { automaticHeartbeat = value; return this; }
         public Options retryPolicy(RetryPolicy policy) { retry = policy; return this; }
         public Options observe(String name, String version, UUID instance) {
             for (String value : new String[]{name, version})

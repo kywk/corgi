@@ -40,6 +40,33 @@ public final class SubprojectClient implements AutoCloseable {
         }
     }
 
+    private String resolveId() {
+        synchronized (parent.client) {
+            checkOpen();
+            if (project != null && project.id() != null) return project.id();
+        }
+        var item = parent.subproject(external).orElseThrow(() ->
+                new CorgiApiException(404, "project_inaccessible", "Project inaccessible", null, false, null));
+        synchronized (parent.client) { checkOpen(); }
+        return item.id();
+    }
+
+    public Subproject rename(String name, long revision) {
+        try {
+            return parent.renameSubproject(resolveId(), name, revision);
+        } catch (CorgiApiException e) {
+            throw new SubprojectException(e, external, null);
+        }
+    }
+
+    public Subproject archive(String reason, long revision) {
+        try {
+            return parent.archiveSubproject(resolveId(), reason, revision);
+        } catch (CorgiApiException e) {
+            throw new SubprojectException(e, external, null);
+        }
+    }
+
     /** Update availability without fetching the detail resource. */
     public void refresh() throws InterruptedException {
         try {
@@ -53,7 +80,7 @@ public final class SubprojectClient implements AutoCloseable {
     public Subproject.Detail status() throws InterruptedException {
         try {
             var child = connect(true);
-            var detail = parent.getSubproject(child.id());
+            var detail = parent.readDetail(child.id(), external);
             synchronized (parent.client) {
                 checkOpen();
                 child.checkDetail(detail, external);

@@ -116,6 +116,24 @@ try (var client = Corgi.connect(new Corgi.Options(endpoint, key, List.of("testin
 - `listSubprojects()` 預設每頁 50 筆。四個參數依序為外部 ID、狀態、筆數（1–100）、游標，null 表示省略。下一頁沿用相同身分、母案與篩選，傳入 `page.nextCursor()`，null 表示末頁。`subproject(externalProjectId)` 精確查詢，無可見結果回 `Optional.empty()`。`getSubproject(childId)` 只收正式子案 ID。
 - `SubprojectException` 繼承 `CorgiApiException`，保留 HTTP 狀態、業務碼、等待時間，以及請求有帶的 `getExternalProjectId()`、`getIdempotencyKey()`。401 停用 Key，403 檢查建立權，404 不區分不存在、錯母案或失權。409 不重試，請分別處理同鍵異內容 `idempotency_conflict`、外部 ID 異名 `external_project_id_conflict`、非法狀態 `invalid_state` 和超額 `subproject_limit_exceeded`。
 
+### 批查、更名與封存
+
+```java
+var rows = parent.subprojectStatuses(List.of("WS-001", "missing", "WS-001"));
+for (var row : rows) {
+    if (row.error() != null) System.out.println(row.index() + " " + row.error().code());
+}
+var child = rows.get(0).subproject();
+if (child != null && child.permissions().rename()) {
+    var renamed = parent.renameSubproject(child.id(), "Reviewed", child.revision());
+    // 封存不可逆，確認後才呼叫 parent.archiveSubproject(renamed.id(), reason, renamed.revision())
+}
+```
+
+批查接受 1–100 個外部 ID，依原順序保留重複列，索引從 0 開始。不存在或不可見只回逐列 `project_inaccessible`。三種操作都不新增子案握手或排程，也不自動重送。短期查詢程式可在連線前設定 `options.automaticHeartbeat(false)`，保留初次握手與手動更新，停用週期心跳，預設為 true。
+
+也可用子案參照的 `rename(name, revision)`、`archive(reason, revision)`，尚未連線時先以外部 ID 精確查詢。更名限有權的建立者，封存另需授權，兩者預設關閉。409 `revision_conflict` 須重讀再確認。封存保留外部 ID 與歷史。收到封存或失權結果時清除該子案的可用快照，遲到心跳無法恢復送件。關閉最後一個參照即釋放追蹤。
+
 ### 子案心跳與送件
 
 母案握手完成後，以下用同一把 Key 開啟兩案。服務重啟可直接沿用外部 ID。每個參照第一次呼叫 `status()`、`refresh()` 或 `invoke()` 才用 `subproject.parent` 和 `externalProjectId` 握手，僅用 discover。子案不能宣告需求、建立下一層或沿用母案配給。
@@ -281,6 +299,20 @@ var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
 
 清單不分頁，含 `activeCount`、`pendingCount` 與各案時間，未使用的 `lastUsedAt` 為 null。母案未封存上限預設 100，來源 Client 跨 Key、跨母案每 60 秒預設可新增 10 筆，兩者皆須正整數。只改上限時最後兩欄同傳 null，只改建立權時上限傳 null。修訂初始為 1，寫入回 `revision` 和 `auditId`。409 先重讀確認，不自動重送。
 
+### 子案授權與管理操作
+
+使用獨立的 `CorgiAdminClient`。母案的 `subprojectAccessImpact(ws, parentId, accessClient)` 回傳逐案的衍生、獨立與明拒狀態。子案用 `listSubprojectAccess(ws, childId)` 查詢完整 Grant。
+
+```java
+var grant = admin.createSubprojectAccess(ws, childId, new CorgiAdminClient.CreateGrant(
+        ws, "ac_audit", childRevision, true, false, false, false, "核准查核"));
+// 工作完成後撤回獨立授權
+admin.updateSubprojectAccess(ws, childId, grant.grantId(), new CorgiAdminClient.UpdateGrant(
+        grant.revision(), false, false, false, false, "結束查核"));
+```
+
+新增使用子案修訂並將其加一。更新使用授權修訂，僅增加授權修訂。四個旗標依序為 independent、denied、rename、archive，每次完整傳入。明拒優先，關閉獨立授權仍可能保有衍生存取。管理員另可用 `renameSubproject(ws, childId, name, revision)` 與 `archiveSubproject(ws, childId, reason, revision)`，成功回最新摘要。
+
 ### 單案配給與啟用
 
 在子案現屬工作區使用有 `binding.manage` 的具名工作區管理員會話。先以空清單預覽，從 `publications()` 選當地已啟用版本，依子案需求名稱提出變更。以下的 `revision` 取自管理清單的子案列。
@@ -297,6 +329,25 @@ System.out.println(applied.auditId());
 ```
 
 每次限一案、最多 100 個需求。確認時變更清單不可空，首次明確設定 `enabled=true` 才啟用新案。409 `revision_conflict` 須重讀並再次確認，`invalid_state` 先檢查需求及當地資源。
+
+### 批次配給與獨立來源
+
+單案與批次共用 `BindingPlan`。省略第四個參數時配置建立者。傳入 `new CorgiAdminClient.BindingPlan(childId, revision, changes, "ac_audit")` 可為同工作區已獨立授權的另一來源配置，只能看到該來源與建立者核准需求的交集，配給分開保存。
+
+```java
+var items = List.of(new CorgiAdminClient.BatchItem(planA, true),
+                    new CorgiAdminClient.BatchItem(planB, false));
+var preview = admin.previewSubprojectBindingBatch(ws, items);
+// 逐列核對預覽，全部成功且確認後才提交
+if (preview.results().stream().allMatch(r -> r.error() == null)) {
+    var applied = admin.applySubprojectBindingBatch(ws, items, preview);
+    for (var row : applied.results()) {
+        if (row.error() != null) System.out.println(row.index() + " " + row.error().code());
+    }
+}
+```
+
+每批 1–100 個不重複的子案，明確指定 `activate`。false 將所選配給存為停用，true 才依各項 enabled 啟用。未選配給與手動暫停維持不變，`activated()` 為目前儲存值。套用沿用預覽的 batchId 與逐列 previewHash。HTTP 200 仍可能部分失敗，成功列修訂加一，失權回 `project_inaccessible`，版本衝突回 `revision_conflict`。僅重讀失敗列並重新預覽、確認，避免重送成功列。完整流程見 [SP3 範例](../../examples/subproject/java/README.md)。
 
 ### Access Client 與共用身分
 

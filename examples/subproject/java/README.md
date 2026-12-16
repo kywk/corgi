@@ -20,3 +20,13 @@ bash examples/subproject/java/run.sh
 3. 收到 `SP2_CLOSED` 後，程序繼續等待。確認子案心跳停止後輸入 `EXIT`。各指令均須獨立一行。
 
 更多用法見 [Java SDK](../../../sdks/java/README.md)。
+
+## SP3 批查、授權與批次啟用
+
+此模式會修改兩個測試子案並**不可逆地封存 A**。沿用上方指令與環境變數，設定 `CORGI_SP3_LIVE=1`。先在母案 `testing` 準備外部 ID 為 `CORGI_EXTERNAL_ID` 與其後加 `-B` 的兩個待配置案，修訂均為 1，使用建立者的 Key。保留 `missing` 為查無結果的 ID。
+
+- 由宿主注入 `CORGI_ADMIN_ENDPOINT`、`CORGI_ADMIN_TOKEN`、`CORGI_WORKSPACE`。獨立的管理 Client 使用 Bearer provider，管理員需有授權管理與配給權限。僅允許 loopback 測試使用明文 HTTP。
+- `CORGI_PUBLICATION_A`、`CORGI_PUBLICATION_B` 指定兩案各自的 writer 發布 ID，`CORGI_REVISION_A`、`CORGI_REVISION_B` 填對應發布修訂。
+- 程式批查 A、missing、B、A，為 A 的衍生授權開啟更名與封存，再將 A 改為 Reviewed。接著預覽並啟用兩案的 writer，以修訂 3 封存 A，再次批查確認 B 未封存。
+
+此模式優先於 SP2，僅在啟動時握手母案，不建立子案連線、不排程背景心跳、不送件。成功輸出一行 `SP3_OK <A正式ID> <B正式ID>`，失敗以非零狀態結束。重跑前請準備新的一對測試子案。

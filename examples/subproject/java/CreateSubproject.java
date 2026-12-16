@@ -1,4 +1,8 @@
 import com.whippet.corgi.sdk.*;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient.BatchItem;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient.BindingChange;
+import com.whippet.corgi.sdk.admin.CorgiAdminClient.BindingPlan;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -53,18 +57,82 @@ class CreateSubproject {
         exchange(input, "SP2_CLOSED", "EXIT");
     }
 
+    private static void check(boolean ok) {
+        if (!ok) throw new IllegalStateException("Unexpected SP3 result");
+    }
+
+    private static BatchItem writer(Subproject child, String suffix) {
+        var change = new BindingChange("writer", System.getenv("CORGI_PUBLICATION_" + suffix),
+                Long.parseLong(System.getenv("CORGI_REVISION_" + suffix)), true);
+        return new BatchItem(new BindingPlan(child.id(), child.revision(), List.of(change)), true);
+    }
+
+    private static void governance(ProjectClient parent, String external) {
+        String ws = System.getenv("CORGI_WORKSPACE");
+        String endpoint = System.getenv("CORGI_ADMIN_ENDPOINT");
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(loopback(endpoint))
+                .tokenProvider(new StaticTokenProvider(System.getenv("CORGI_ADMIN_TOKEN"))).build();
+        String other = external + "-B";
+        var rows = parent.subprojectStatuses(List.of(external, "missing", other, external));
+        var a = rows.get(0).subproject();
+        var b = rows.get(2).subproject();
+        check(a != null && b != null && !a.id().equals(b.id()) && a.equals(rows.get(3).subproject())
+                && a.revision() == 1 && b.revision() == 1 && a.status() == Subproject.Status.PENDING_CONFIGURATION
+                && b.status() == Subproject.Status.PENDING_CONFIGURATION
+                && "project_inaccessible".equals(rows.get(1).error().code()));
+        var grant = admin.listSubprojectAccess(ws, a.id()).stream()
+                .filter(g -> g.derived() && a.id().equals(g.projectId()) && ws.equals(g.sourceWorkspaceId())
+                        && parent.plan().orElseThrow().project().accessClient().equals(g.accessClient()))
+                .findFirst().orElseThrow();
+        var updated = admin.updateSubprojectAccess(ws, a.id(), grant.grantId(),
+                new CorgiAdminClient.UpdateGrant(grant.revision(), false, false, true, true, "Review"));
+        check(updated.revision() == grant.revision() + 1 && updated.rename() && updated.archive()
+                && !updated.independent() && !updated.denied());
+        var reviewed = parent.renameSubproject(a.id(), "Reviewed", a.revision());
+        check(reviewed.revision() == 2 && "Reviewed".equals(reviewed.name()));
+        var items = List.of(writer(reviewed, "A"), writer(b, "B"));
+        var preview = admin.previewSubprojectBindingBatch(ws, items);
+        check(preview.results().stream().allMatch(row -> row.result() != null));
+        var applied = admin.applySubprojectBindingBatch(ws, items, preview);
+        check(applied.results().stream().allMatch(row -> row.result() != null && row.result().activated()));
+        var archived = parent.archiveSubproject(a.id(), "Complete", applied.results().get(0).result().revision());
+        check(archived.status() == Subproject.Status.ARCHIVED);
+        var after = parent.subprojectStatuses(List.of(external, other));
+        check(a.id().equals(after.get(0).subproject().id()) && after.get(0).subproject().status() == Subproject.Status.ARCHIVED
+                && b.id().equals(after.get(1).subproject().id()) && after.get(1).subproject().status() != Subproject.Status.ARCHIVED);
+        System.out.println("SP3_OK " + a.id() + " " + b.id());
+    }
+
+    private static boolean loopback(String endpoint) {
+        String host = URI.create(endpoint).getHost();
+        return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
+    }
+
     public static void main(String[] args) throws InterruptedException, IOException {
+        try {
+            run();
+        } catch (RuntimeException e) {
+            if (!"1".equals(System.getenv("CORGI_SP3_LIVE"))) throw e;
+            System.err.println("SP3 check failed");
+            System.exit(1);
+        }
+    }
+
+    private static void run() throws InterruptedException, IOException {
         String endpoint = System.getenv("CORGI_ENDPOINT");
         String parent = System.getenv("CORGI_PARENT");
         String external = System.getenv("CORGI_EXTERNAL_ID");
-        String host = URI.create(endpoint).getHost();
-        boolean loopback = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
+        boolean sp3 = "1".equals(System.getenv("CORGI_SP3_LIVE"));
         var options = new Corgi.Options(endpoint, System.getenv("CORGI_API_KEY"), List.of(parent))
-                .allowInsecureHttp(loopback);
+                .allowInsecureHttp(loopback(endpoint)).automaticHeartbeat(!sp3);
         try (var client = Corgi.connect(options)) {
             var project = client.project(parent);
             if (!project.waitUntilAvailable(Duration.ofSeconds(15)))
                 throw new IllegalStateException("Parent unavailable");
+            if (sp3) {
+                governance(project, external);
+                return;
+            }
             String key = UUID.randomUUID().toString();
             String name = "結帳流程測試";
             var created = project.createSubproject(external, name, key);
@@ -80,6 +148,7 @@ class CreateSubproject {
             if ("1".equals(System.getenv("CORGI_SP2_LIVE"))) live(project, created);
             else System.out.println(created.id());
         } catch (CorgiApiException e) {
+            if (sp3) throw e;
             System.err.println("Subproject request failed (HTTP " + e.getStatusCode() + ", " + e.getCode() + ")");
             System.exit(1);
         }

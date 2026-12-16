@@ -149,7 +149,7 @@ public final class ProjectClient {
         if (idempotencyKey == null || !idempotencyKey.matches("[!-~]+"))
             throw RegistrationProtocol.configuration("Invalid Idempotency-Key");
         var body = client.transport.writeJson(Map.of("externalProjectId", externalProjectId, "name", name));
-        var result = subprojectRequest("", externalProjectId, idempotencyKey, body, Subproject.class);
+        var result = subprojectRequest("POST", "", externalProjectId, idempotencyKey, body, Subproject.class);
         checkChild(result.id(), result.parentProjectId(), result.externalProjectId(), externalProjectId);
         return result;
     }
@@ -174,10 +174,64 @@ public final class ProjectClient {
             if (cursor.isEmpty()) throw RegistrationProtocol.configuration("Empty cursor");
             query.add("cursor=" + UrlGuard.encodeQueryParam(cursor));
         }
-        var page = subprojectRequest(query.toString(), externalProjectId, null, null, Subproject.Page.class);
+        var page = subprojectRequest("GET", query.toString(), externalProjectId, null, null, Subproject.Page.class);
         for (var item : page.subprojects())
-            checkChild(item.id(), item.parentProjectId(), item.externalProjectId(), externalProjectId);
+            checkSummary(item, externalProjectId);
         return page;
+    }
+
+    /** Ordered status rows, including duplicates and per-item visibility errors. */
+    public List<Subproject.StatusResult> subprojectStatuses(List<String> externalProjectIds) {
+        if (externalProjectIds == null || externalProjectIds.isEmpty() || externalProjectIds.size() > 100)
+            throw RegistrationProtocol.configuration("Expected 1 to 100 external IDs");
+        externalProjectIds.forEach(ProjectClient::validateExternalId);
+        var ids = List.copyOf(externalProjectIds);
+        var body = client.transport.writeJson(Map.of("externalProjectIds", ids));
+        var rows = subprojectRequest("POST", "/status-query", null, null, body, Subproject.StatusResponse.class).results();
+        if (rows == null || rows.size() != ids.size()) throw invalidChild();
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (row == null || !Objects.equals(row.index(), i) || (row.error() == null) == (row.subproject() == null))
+                throw invalidChild();
+            var item = row.subproject();
+            if (item != null) {
+                checkSummary(item, ids.get(i));
+            } else if ("project_inaccessible".equals(row.error().code())) {
+                client.invalidateChild(id(), ids.get(i), null, row.error().code());
+            }
+        }
+        return List.copyOf(rows);
+    }
+
+    private void checkSummary(Subproject item, String external) {
+        checkChild(item.id(), item.parentProjectId(), item.externalProjectId(), external);
+        if (item.revision() < 1 || item.status() == null || item.permissions() == null
+                || !item.permissions().access() || item.permissions().createSubproject()) throw invalidChild();
+        if (item.status() == Subproject.Status.ARCHIVED)
+            client.invalidateChild(id(), item.externalProjectId(), item.id(), "invalid_state");
+    }
+
+    public Subproject renameSubproject(String childId, String name, long revision) {
+        if (name == null || name.isBlank() || name.indexOf(0) >= 0 || name.getBytes(StandardCharsets.UTF_8).length > 256)
+            throw RegistrationProtocol.configuration("Invalid subproject name");
+        return mutateChild(childId, "PATCH", "", "name", name, revision);
+    }
+
+    public Subproject archiveSubproject(String childId, String reason, long revision) {
+        if (reason == null || reason.isBlank()) throw RegistrationProtocol.configuration("Reason required");
+        return mutateChild(childId, "POST", "/archive", "reason", reason, revision);
+    }
+
+    private Subproject mutateChild(String childId, String method, String suffix, String field, String value, long revision) {
+        Corgi.validateRef(childId);
+        if (!childId.startsWith("prj_") || revision < 1)
+            throw RegistrationProtocol.configuration("Expected child ID and revision");
+        var body = client.transport.writeJson(Map.of(field, value, "revision", revision));
+        var item = subprojectRequest(method, "/" + childId + suffix, null, null, body, Subproject.class);
+        if (!childId.equals(item.id()) || !suffix.isEmpty() && item.status() != Subproject.Status.ARCHIVED)
+            throw invalidChild();
+        checkSummary(item, null);
+        return item;
     }
 
     /** A lazy, independently closeable reference. No network traffic until first use. */
@@ -204,9 +258,15 @@ public final class ProjectClient {
     public Subproject.Detail getSubproject(String childId) {
         Corgi.validateRef(childId);
         if (!childId.startsWith("prj_")) throw RegistrationProtocol.configuration("Expected child project ID");
-        var detail = subprojectRequest("/" + childId, null, null, null, Subproject.Detail.class);
+        return readDetail(childId, null);
+    }
+
+    Subproject.Detail readDetail(String childId, String external) {
+        var detail = subprojectRequest("GET", "/" + childId, external, null, null, Subproject.Detail.class);
         checkChild(detail.id(), detail.parentProjectId(), detail.externalProjectId(), null);
         if (!childId.equals(detail.id())) throw invalidChild();
+        if (external == null && detail.status() == Subproject.Status.ARCHIVED)
+            client.invalidateChild(id(), detail.externalProjectId(), childId, "invalid_state");
         return detail;
     }
 
@@ -218,6 +278,7 @@ public final class ProjectClient {
             throw new CorgiApiException(403, "project_inaccessible", "Unexpected child", null, false, null);
         if (detail.revision() < 1 || detail.revision() < detailRevision) throw invalidChild();
         detailRevision = detail.revision();
+        if (detail.status() == Subproject.Status.ARCHIVED) stop(UNAUTHORIZED, "invalid_state");
     }
 
     private static void validateExternalId(String value) {
@@ -252,22 +313,25 @@ public final class ProjectClient {
         }
     }
 
-    private <T> T subprojectRequest(String suffix, String external, String key, byte[] body, Class<T> type) {
-        boolean create = body != null;
+    private <T> T subprojectRequest(String method, String suffix, String external, String key, byte[] body, Class<T> type) {
+        boolean create = key != null;
         try {
             requireSubprojectAccess(create);
             var uri = URI.create(client.endpoint + path() + "/subprojects" + suffix);
             var headers = new HashMap<>(client.headers);
             if (create) headers.put("Idempotency-Key", key);
-            var response = client.transport.sendBytes(create ? "POST" : "GET", uri, headers, body,
-                    client.timeout, true, () -> requireSubprojectAccess(create));
+            var response = client.transport.sendBytes(method, uri, headers, body,
+                    client.timeout, create || body == null, () -> requireSubprojectAccess(create));
             if (response.statusCode() != 200 && !(create && response.statusCode() == 201)) throw invalidChild();
+            requireSubprojectAccess(create);
             T value = client.transport.readJson(response.body(), type);
             if (value == null) throw invalidChild();
             return value;
         } catch (CorgiApiException e) {
             // A denied child must not invalidate the parent or its siblings.
             if (e.getStatusCode() == 401) client.invalidate("invalid_key");
+            if (e.getStatusCode() == 404 && suffix.startsWith("/prj_"))
+                client.invalidateChild(id(), null, suffix.split("/")[1], "project_inaccessible");
             throw new SubprojectException(e, external, key);
         }
     }
@@ -833,7 +897,7 @@ public final class ProjectClient {
                         else refresh.completeExceptionally(failure);
                         refresh = null;
                     }
-                    schedule(Heartbeat.delayMillis(spec.profile(), failures));
+                    if (client.automaticHeartbeat) schedule(Heartbeat.delayMillis(spec.profile(), failures));
                 }
             }
         }

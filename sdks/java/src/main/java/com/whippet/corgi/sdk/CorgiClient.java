@@ -13,6 +13,7 @@ import static com.whippet.corgi.sdk.Status.Connection.*;
 public final class CorgiClient implements AutoCloseable {
     final RegistrationProtocol protocol = new RegistrationProtocol(this);
     final int attempts;
+    final boolean automaticHeartbeat;
     final String endpoint;
     final StaticTokenProvider token;
     final HttpTransport transport;
@@ -43,6 +44,7 @@ public final class CorgiClient implements AutoCloseable {
 
     CorgiClient(Corgi.Options options, boolean start) {
         attempts = options.attempts;
+        automaticHeartbeat = options.automaticHeartbeat;
         URI uri = UrlGuard.parseAndValidate(options.endpoint, options.insecure);
         if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getPort() > 65535)
             throw new IllegalArgumentException("Invalid endpoint");
@@ -113,6 +115,14 @@ public final class CorgiClient implements AutoCloseable {
         child.leases++;
         resize();
         return child;
+    }
+
+    synchronized void invalidateChild(String parent, String external, String id, String code) {
+        var selected = children.get(new SubprojectClient.Selector(parent, external));
+        if (selected != null) selected.root().stop(UNAUTHORIZED, code);
+        var direct = refs.get(id);
+        if (direct != null && direct.plan().map(h -> parent.equals(h.project().parentProjectId())).orElse(false))
+            direct.stop(UNAUTHORIZED, code);
     }
 
     void release(ProjectClient project) {

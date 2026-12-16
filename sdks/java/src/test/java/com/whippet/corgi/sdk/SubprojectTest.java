@@ -20,6 +20,8 @@ class SubprojectTest {
     private final ObjectMapper mapper = HttpTransport.createObjectMapper();
     private final JsonNode wire = mapper.readTree(Path.of("../../integration/testdata/subproject/cases.json")
             .toFile()).get("wire");
+    private final Path samples = Path.of(System.getProperty("subproject.samples", "../../integration/testdata/subproject"));
+    private final JsonNode sp3 = mapper.readTree(samples.resolve("sp3.json").toFile()).required("wire");
     private final String parentId = wire.at("/parentHello/response/projects/0/id").asText();
     private final String childId = wire.at("/detail/response/id").asText();
     private final String path = "/v1/projects/" + parentId + "/subprojects";
@@ -175,6 +177,160 @@ class SubprojectTest {
         assertTrue(calls.isEmpty());
         reply = wire.get("list");
         assertEquals(1, project.listSubprojects().subprojects().size());
+    }
+
+    @Test void batchPreservesVisibilityOrderDuplicatesAndHasNoChildTimers() throws Exception {
+        ((ObjectNode) wire.at("/parentHello/response/projects/0/permissions")).put("createSubproject", false);
+        var parent = connect(RetryPolicy.defaults());
+        int timers = client.scheduler.getQueue().size();
+        reply = sp3.get("batch").deepCopy();
+        var ids = List.of("WS-001", "hidden", "WS-001");
+        var rows = parent.subprojectStatuses(ids);
+        assertEquals(reply.get("body"), mapper.readTree(calls.get(0).body()));
+        assertEquals(path + "/status-query", calls.get(0).uri());
+        assertEquals("POST", calls.get(0).method());
+        assertNull(calls.get(0).key());
+        assertEquals(rows.get(0).subproject(), rows.get(2).subproject());
+        assertEquals(2, rows.get(2).index());
+        assertNull(rows.get(1).subproject());
+        assertEquals("project_inaccessible", rows.get(1).error().code());
+        assertThrows(CorgiApiException.class, () -> parent.subprojectStatuses(List.of()));
+        assertThrows(CorgiApiException.class, () -> parent.subprojectStatuses(Collections.nCopies(101, "x")));
+        assertThrows(CorgiApiException.class, () -> parent.subprojectStatuses(List.of("a/b")));
+        assertEquals(1, calls.size());
+        var first = (ObjectNode) reply.at("/response/results/0");
+        first.put("index", 1);
+        assertThrows(CorgiApiException.class, () -> parent.subprojectStatuses(ids));
+        var results = ((ObjectNode) reply.get("response")).putArray("results");
+        for (int j = 0; j < 100; j++) results.add(first.deepCopy().put("index", j));
+        assertEquals(100, parent.subprojectStatuses(Collections.nCopies(100, "WS-001")).size());
+        assertEquals(1, client.status().items().size());
+        assertEquals(timers, client.scheduler.getQueue().size());
+    }
+
+    @Test void revisionedMutationsDoNotStartTrackingOrReplayConflicts() throws Exception {
+        var parent = connect(RetryPolicy.defaults());
+        reply = sp3.get("rename");
+        var renamed = parent.renameSubproject(childId, "更名", 1);
+        assertEquals(2, renamed.revision());
+        assertEquals("PATCH", calls.get(0).method());
+        assertEquals(path + "/" + childId, calls.get(0).uri());
+        assertEquals(reply.get("body"), mapper.readTree(calls.get(0).body()));
+        reply = sp3.get("stale");
+        assertEquals("revision_conflict", assertThrows(SubprojectException.class,
+                () -> parent.renameSubproject(childId, "更名", 1)).getCode());
+        reply = sp3.get("archive");
+        assertEquals(Subproject.Status.ARCHIVED, parent.archiveSubproject(childId, "完成", 2).status());
+        assertEquals("POST", calls.get(2).method());
+        assertEquals(path + "/" + childId + "/archive", calls.get(2).uri());
+        assertEquals(reply.get("body"), mapper.readTree(calls.get(2).body()));
+        assertEquals(3, calls.size());
+        assertEquals(1, client.status().items().size());
+        assertTrue(calls.stream().allMatch(call -> call.key() == null));
+    }
+
+    private void matchAdmin(int index) throws IOException {
+        var call = calls.get(index);
+        assertEquals("Bearer admin", call.auth());
+        assertEquals(reply.get("method").asText(), call.method());
+        assertEquals(reply.get("path").asText(), call.uri());
+        if (reply.has("body")) assertEquals(reply.get("body"), mapper.readTree(call.body()));
+    }
+
+    @Test void separateAdminGrantRevisionsImpactAndLifecycle() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        reply = sp3.get("grantCreate");
+        var grant = admin.createSubprojectAccess("demo", childId,
+                new CreateGrant("demo", "ac_audit", 3, true, false, false, false, "核准查核"));
+        assertEquals(mapper.treeToValue(reply.get("response"), Grant.class), grant);
+        matchAdmin(0);
+        reply = sp3.get("grantList");
+        assertEquals(List.of(grant), admin.listSubprojectAccess("demo", childId));
+        matchAdmin(1);
+        reply = sp3.get("impact");
+        assertEquals(List.of(new GrantImpact(childId, false, true, false)),
+                admin.subprojectAccessImpact("demo", parentId, "ac_audit"));
+        matchAdmin(2);
+        var revoke = new UpdateGrant(grant.revision(), false, false, false, false, "結束查核");
+        reply = sp3.get("grantRevoke");
+        var revoked = admin.updateSubprojectAccess("demo", childId, grant.grantId(), revoke);
+        assertEquals(mapper.treeToValue(reply.get("response"), Grant.class), revoked);
+        matchAdmin(3);
+        reply = sp3.get("grantStale");
+        assertEquals("revision_conflict", assertThrows(CorgiApiException.class,
+                () -> admin.updateSubprojectAccess("demo", childId, grant.grantId(), revoke)).getCode());
+        matchAdmin(4);
+        reply = sp3.get("adminRename");
+        assertEquals(2, admin.renameSubproject("demo", childId, "更名", 1).revision());
+        matchAdmin(5);
+        reply = sp3.get("adminArchive");
+        assertEquals(Subproject.Status.ARCHIVED, admin.archiveSubproject("demo", childId, "完成", 2).status());
+        matchAdmin(6);
+        reply = sp3.get("grantCrossWorkspace");
+        assertEquals("project_inaccessible", assertThrows(CorgiApiException.class,
+                () -> admin.createSubprojectAccess("demo", childId, new CreateGrant(
+                        "other", "ac_audit", 3, true, false, false, false, "核准查核"))).getCode());
+        matchAdmin(7);
+    }
+
+    @Test void batchWirePreviewAndApply() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        var items = new ArrayList<BatchItem>();
+        reply = sp3.get("batchPreview");
+        for (var row : reply.at("/body/items"))
+            items.add(new BatchItem(mapper.treeToValue(row, BindingPlan.class), row.get("activate").asBoolean()));
+        var preview = admin.previewSubprojectBindingBatch("demo", items);
+        matchAdmin(0);
+        reply = sp3.get("batchApply");
+        var applied = admin.applySubprojectBindingBatch("demo", items, preview);
+        matchAdmin(1);
+        assertTrue(applied.results().get(0).result().activated());
+        assertEquals("project_inaccessible", applied.results().get(1).error().code());
+        assertEquals("revision_conflict", applied.results().get(2).error().code());
+        assertEquals(2, calls.size());
+    }
+
+    @Test void batchActivateAndPartialApplyPreservePerItemFailures() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        var change = new BindingChange("writer", "pub_writer", 1, true);
+        var items = new ArrayList<BatchItem>();
+        var results = new ArrayList<BatchRow>();
+        var batchId = "batch_" + "a".repeat(43);
+        for (int i = 0; i < 20; i++) {
+            String id = childId.substring(0, childId.length() - 2) + "%02x".formatted(i);
+            items.add(new BatchItem(new BindingPlan(id, 1, List.of(change), i == 0 ? "ac_audit" : null), i != 0));
+            results.add(new BatchRow(i, id, new BatchBindingResult(id, 1, "sha256:" + "%064x".formatted(i),
+                    List.of(), List.of(), null, false), null));
+        }
+        assertThrows(IllegalArgumentException.class, () -> admin.previewSubprojectBindingBatch("demo", List.of()));
+        assertThrows(IllegalArgumentException.class, () -> admin.previewSubprojectBindingBatch("demo",
+                List.of(items.get(0), items.get(0))));
+        reply = mapper.valueToTree(Map.of("response", new BindingBatch(batchId, results)));
+        var preview = admin.previewSubprojectBindingBatch("demo", items);
+        var request = mapper.readTree(calls.get(0).body());
+        assertFalse(request.has("batchId"));
+        assertEquals("ac_audit", request.at("/items/0/accessClient").asText());
+        assertFalse(request.at("/items/1").has("accessClient"));
+        assertEquals("false", request.at("/items/0/activate").asText());
+        assertEquals("true", request.at("/items/1/activate").asText());
+        assertEquals("writer", request.at("/items/1/bindings/0/name").asText());
+        for (int i = 0; i < results.size(); i++) {
+            var row = results.get(i);
+            results.set(i, new BatchRow(i, row.projectId(), i >= 18 ? null :
+                    new BatchBindingResult(row.projectId(), 2, row.result().previewHash(), List.of(), List.of(),
+                            "audit", i != 0), i < 18 ? null :
+                    new BatchError(i == 18 ? "revision_conflict" : "project_inaccessible", "Rejected")));
+        }
+        reply = mapper.valueToTree(Map.of("response", new BindingBatch(batchId, results)));
+        var applied = admin.applySubprojectBindingBatch("demo", items, preview);
+        assertEquals(results, applied.results());
+        var body = mapper.readTree(calls.get(1).body());
+        assertEquals(batchId, body.get("batchId").asText());
+        assertEquals("ac_audit", body.at("/items/0/accessClient").asText());
+        assertFalse(body.at("/items/1").has("accessClient"));
+        for (int i = 0; i < 20; i++)
+            assertEquals(preview.results().get(i).result().previewHash(), body.at("/items/" + i + "/previewHash").asText());
+        assertEquals(2, calls.size());
     }
 
     @Test void adminOverviewAndRevisionedPolicyWrites() throws Exception {

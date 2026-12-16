@@ -20,6 +20,7 @@ class SubprojectExecutionTest {
     private final Path samples = Path.of(System.getProperty("subproject.samples", "../../integration/testdata/subproject"));
     private final JsonNode wire = mapper.readTree(samples.resolve("cases.json").toFile()).required("wire");
     private final JsonNode sp2 = mapper.readTree(samples.resolve("sp2.json").toFile()).required("wire");
+    private final JsonNode sp3 = mapper.readTree(samples.resolve("sp3.json").toFile()).required("wire");
     private final String id = wire.at("/childHello/response/projects/0/id").asText();
     private final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     private final String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -62,6 +63,9 @@ class SubprojectExecutionTest {
                     try { release.await(); } catch (InterruptedException e) { return; }
                 }
             } else if (path.endsWith("/messages:send")) sample = send;
+            else if (path.endsWith("/archive")) sample = sp3.get("archive");
+            else if (path.endsWith("/status-query")) sample = sp3.get("batch");
+            else if (exchange.getRequestMethod().equals("PATCH")) sample = sp3.get("rename");
             else if (path.endsWith("/preview")) sample = sp2.get("preview");
             else if (path.endsWith("/apply")) sample = sp2.get("apply");
             else if (path.contains("/subprojects?")) sample = wire.get("list");
@@ -195,6 +199,7 @@ class SubprojectExecutionTest {
         var parent = parent();
         try (var child = parent.openSubproject("WS-001")) {
             for (var state : Subproject.Status.values()) {
+                if (state == Subproject.Status.ARCHIVED) continue;
                 detail = sp2.get("partialDetail").deepCopy();
                 ((ObjectNode) detail.get("response")).put("status", state.name());
                 assertEquals(state, child.status().status());
@@ -208,6 +213,60 @@ class SubprojectExecutionTest {
             assertThrows(SubprojectException.class, () -> child.invoke("writer", SendMessageRequest.ofText("x")));
             assertTrue(calls.stream().noneMatch(c -> c.path.endsWith("/messages:send")));
         }
+    }
+
+    @Test void archivedDetailStopsTrackingEvenWhenLastHeartbeatWasAvailable() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("WS-001")) {
+            child.refresh();
+            detail = sp2.get("partialDetail").deepCopy();
+            ((ObjectNode) detail.get("response")).put("status", "ARCHIVED");
+            assertEquals(Subproject.Status.ARCHIVED, child.status().status());
+            assertTrue(client.project(id).plan().isEmpty());
+            assertThrows(SubprojectException.class, () -> child.invoke("writer", SendMessageRequest.ofText("x")));
+        }
+        assertEquals(1, client.status().items().size());
+    }
+
+    @Test void archiveInvalidatesSharedLeasesAndDiscardsLateHeartbeat() throws Exception {
+        var parent = parent();
+        try (var a = parent.openSubproject("WS-001"); var b = parent.openSubproject("WS-001")) {
+            a.refresh();
+            b.refresh();
+            var child = client.project(id);
+            assertTrue(child.agent("writer").isAvailable());
+            assertEquals(2, a.rename("更名", 1).revision());
+            block = true;
+            var pending = pool.submit(() -> { b.refresh(); return null; });
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            assertEquals(Subproject.Status.ARCHIVED, a.archive("完成", 2).status());
+            release.countDown();
+            assertThrows(ExecutionException.class, () -> pending.get(2, TimeUnit.SECONDS));
+            assertTrue(child.plan().isEmpty());
+            assertThrows(SubprojectException.class, () -> b.invoke("writer", SendMessageRequest.ofText("x")));
+            assertTrue(parent.isAvailable());
+            assertTrue(calls.stream().noneMatch(c -> c.path.endsWith("/messages:send")));
+        }
+        assertEquals(1, client.status().items().size());
+    }
+
+    @Test void revisedAvailabilityAndHiddenRowInvalidateOnlySelectedChild() throws Exception {
+        var parent = parent();
+        try (var child = parent.openSubproject("hidden")) {
+            child.refresh();
+            child.refresh();
+            assertTrue(client.project(id).agent("writer").isAvailable());
+            availability = availability.deepCopy();
+            ((ObjectNode) availability.get("response")).put("revision", 10).put("available", false);
+            child.refresh();
+            assertEquals(10, client.project(id).plan().orElseThrow().project().revision());
+            assertFalse(client.project(id).agent("writer").isAvailable());
+            parent.subprojectStatuses(List.of("WS-001", "hidden", "WS-001"));
+            assertTrue(client.project(id).plan().isEmpty());
+            assertThrows(SubprojectException.class, child::refresh);
+            assertTrue(parent.isAvailable());
+        }
+        assertEquals(1, client.status().items().size());
     }
 
     @Test void coalesceAndDiscardLateAvailabilityOnClose() throws Exception {
@@ -284,6 +343,20 @@ class SubprojectExecutionTest {
             assertEquals(parent.id(), direct.plan().orElseThrow().project().parentProjectId());
         }
         assertTrue(direct.plan().isPresent());
+    }
+
+    @Test void independentSourceIsExplicitOnSinglePreviewAndApply() throws Exception {
+        var admin = CorgiAdminClient.builder().baseUrl(endpoint).allowInsecureHttp(true).token("admin").build();
+        var original = mapper.treeToValue(sp2.at("/preview/body"), BindingPlan.class);
+        var plan = new BindingPlan(id, original.revision(), original.bindings(), "ac_audit");
+        var preview = admin.previewSubprojectBindings("demo", plan);
+        admin.applySubprojectBindings("demo", plan, preview.previewHash());
+        for (int i = 0; i < 2; i++) {
+            var expected = (ObjectNode) sp2.get(i == 0 ? "preview" : "apply").deepCopy();
+            ((ObjectNode) expected.get("body")).put("accessClient", "ac_audit");
+            matches(i, expected, "admin");
+        }
+        assertThrows(IllegalArgumentException.class, () -> new BindingPlan(id, 1, List.of(), ""));
     }
 
     @Test void previewThenApply() throws Exception {
