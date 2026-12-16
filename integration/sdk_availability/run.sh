@@ -20,4 +20,8 @@ trap 'rm -rf "$build"' EXIT
   npm run build
   cp "$src/probe.mjs" .
 )
-AT41_BUILD="$build" go test -tags at41 -count=1 -p 1 -v ./integration ./internal/gateway -run '^(TestWorkbenchAvailability|TestSDKAvailabilityReview|TestSDKAvailability|TestAT24InvokeWithoutDiscover)$'
+if [[ ${1:-} == export ]]; then
+  AT41_BUILD="$build" env -u GOROOT go test -tags at41 -count=1 -v ./integration -run '^TestSDKAvailabilityExport$'
+  exit
+fi
+AT41_BUILD="$build" env -u GOROOT go test -tags at41 -count=1 -p 1 -v ./integration ./internal/gateway -run '^(TestWorkbenchAvailability|TestSDKAvailabilityReview|TestSDKAvailability|TestSDKAvailabilityExport|TestAT24InvokeWithoutDiscover)$'

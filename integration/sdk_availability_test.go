@@ -257,6 +257,21 @@ func (f sdkFixture) start(t *testing.T, lang string, d sdkDeclaration) *sdkProbe
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/handshake":
 			p.hello.Add(1)
+			if d.hello == nil { // Consumer export
+				body, err := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				var hello struct {
+					Projects []struct {
+						ManifestHash string
+						Resources    []json.RawMessage
+					}
+				}
+				if err != nil || json.Unmarshal(body, &hello) != nil || len(hello.Projects) != 1 ||
+					hello.Projects[0].ManifestHash != d.hash || len(hello.Projects[0].Resources) != 0 ||
+					bytes.Contains(body, []byte(`"content"`)) {
+					t.Error("expected exported manifest index without resource bodies")
+				}
+			}
 		case "POST " + root + "/availability/query":
 			body, err := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
@@ -346,7 +361,16 @@ func (f sdkFixture) start(t *testing.T, lang string, d sdkDeclaration) *sdkProbe
 func (p *sdkProbe) wait(t *testing.T, op, name, want string) {
 	t.Helper()
 	for end := time.Now().Add(18 * time.Second); ; {
-		got := p.command(op, name)
+		var got string
+		if op == "bound" {
+			// Runtime keys do not see registration state. Compare the other fields.
+			got = p.command("status", name)
+			if i := strings.LastIndexByte(got, ' '); i >= 0 {
+				got = got[:i]
+			}
+		} else {
+			got = p.command(op, name)
+		}
 		if got == want {
 			return
 		}
@@ -390,28 +414,9 @@ func runSDKAvailability(t *testing.T, lang string) {
 	}
 	send := func(p *sdkProbe, name string, pin sdkPin) string {
 		t.Helper()
-		before := p.sends.Load()
-		result := p.command("send", name)
-		expect(t, "native send count", p.sends.Load()-before, 1)
-		id, ok := strings.CutPrefix(result, "task ")
-		if !ok || id == "" {
-			t.Fatalf("%s send = %q", name, result)
-		}
-		var got sdkPin
-		var hash string
-		if err := db.QueryRow("SELECT binding_id,binding_revision,manifest_hash FROM gateway_task_binding_pins WHERE project_id=$1 AND task_id=$2", f.p.id, id).Scan(&got.BindingID, &got.BindingRevision, &hash); err != nil {
-			t.Fatal("missing task pin", err)
-		}
-		expect(t, "executed binding", got, pin)
-		expect(t, "executed manifest", hash, p.manifest)
-		return id
+		return f.sendPinned(t, db, p, name, pin)
 	}
-	finish := func(id string) {
-		t.Helper()
-		work := claimFixtureTask(t, f.worker, sdkWorker, id)
-		expect(t, "assigned agent", work.AgentID, sdkTarget)
-		finishFixtureTask(t, f.worker, sdkWorker, work, "succeeded")
-	}
+	finish := func(id string) { t.Helper(); f.finish(t, id) }
 
 	// AC03: no refresh command or restart between review and activation.
 	v1 := f.register(t, true, "audit", "check", "read", "write")
@@ -473,4 +478,177 @@ func runSDKAvailability(t *testing.T, lang string) {
 	}
 	expect(t, "v1 sends", one.sends.Load(), 5)
 	expect(t, "v2 sends", two.sends.Load(), 1)
+}
+
+func (f sdkFixture) sendPinned(t *testing.T, db *sql.DB, p *sdkProbe, name string, pin sdkPin) string {
+	t.Helper()
+	before := p.sends.Load()
+	result := p.command("send", name)
+	expect(t, "native send count", p.sends.Load()-before, 1)
+	id, ok := strings.CutPrefix(result, "task ")
+	if !ok || id == "" {
+		t.Fatalf("%s send = %q", name, result)
+	}
+	var got sdkPin
+	var hash string
+	if err := db.QueryRow("SELECT binding_id,binding_revision,manifest_hash FROM gateway_task_binding_pins WHERE project_id=$1 AND task_id=$2", f.p.id, id).Scan(&got.BindingID, &got.BindingRevision, &hash); err != nil {
+		t.Fatal("missing task pin", err)
+	}
+	expect(t, "executed binding", got, pin)
+	expect(t, "executed manifest", hash, p.manifest)
+	return id
+}
+
+func (f sdkFixture) finish(t *testing.T, id string) {
+	t.Helper()
+	work := claimFixtureTask(t, f.worker, sdkWorker, id)
+	expect(t, "assigned agent", work.AgentID, sdkTarget)
+	finishFixtureTask(t, f.worker, sdkWorker, work, "succeeded")
+}
+
+func (f sdkFixture) export(t *testing.T, client string, pins map[string]sdkPin) sdkDeclaration {
+	t.Helper()
+	var bindings []object
+	for _, name := range slices.Sorted(maps.Keys(pins)) {
+		pin := pins[name]
+		bindings = append(bindings, object{"bindingId": pin.BindingID, "bindingRevision": pin.BindingRevision})
+	}
+	path := projectPath(workspace, f.p.id) + "/access-clients/" + client + "/export"
+	data := f.reviewer.want(t, 200, "POST", path, object{"operationId": "export", "bindings": bindings})
+	doc := readJSON[object](t, data)
+	expect(t, "export client", doc["accessClient"], any(client))
+	if bytes.Contains(data.body, []byte(`"content"`)) || bytes.Contains(data.body, []byte(f.token)) {
+		t.Fatal("unexpected body or credential in consumer export")
+	}
+	file := t.TempDir() + "/consumer.json"
+	if err := os.WriteFile(file, data.body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture contains only sorted, resource-free declarations. Compute the
+	// normalized index independently without changing the file read by the SDK.
+	digest := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+	}
+	delete(doc, "accessClient")
+	doc["resources"] = []object{}
+	requirements := map[string]string{}
+	agents := doc["agents"].([]any)
+	expect(t, "exported agents", len(agents), len(pins))
+	for _, raw := range agents {
+		a := raw.(object)
+		name := a["name"].(string)
+		expect(t, "exported binding", a["bindingId"], any(pins[name].BindingID))
+		expect(t, "exported revision", a["bindingRevision"], any(float64(pins[name].BindingRevision)))
+		a["required"] = true
+		requirements[name] = digest(a)
+	}
+	// cr-json-1 sorts the encoded objects, whose first key here is bindingId.
+	slices.SortFunc(agents, func(a, b any) int {
+		return strings.Compare(a.(object)["bindingId"].(string), b.(object)["bindingId"].(string))
+	})
+	return sdkDeclaration{file: file, hash: digest(doc), requirements: requirements}
+}
+
+func TestSDKAvailabilityExport(t *testing.T) {
+	for _, lang := range []string{"go", "java", "node"} {
+		t.Run(lang, func(t *testing.T) {
+			f := newSDKFixture(t)
+			d := f.register(t, true, "audit", "read")
+			pins := f.enable(t, d, "audit", "read")
+			if pins["audit"].BindingID == pins["read"].BindingID {
+				t.Fatal("expected distinct bindings")
+			}
+			client := readJSON[struct{ AccessClient string }](t, f.reviewer.want(t, 200, "GET", d.path, nil)).AccessClient
+			exported := f.export(t, client, pins)
+			runtime := func(name, accessClient string) sdkFixture {
+				t.Helper()
+				body := f.h.admin.keyBody(t, name, f.p)
+				if accessClient != "" {
+					body["accessClient"] = accessClient
+				}
+				body["grants"] = []object{{"projectId": f.p.id, "enabled": true, "actions": []string{"invoke", "read"}, "targets": []string{sdkTarget}}}
+				key := readJSON[consumerEventKey](t, f.h.admin.want(t, 201, "POST", workspaceKeys(workspace), body))
+				instance := f
+				instance.token = key.Token
+				instance.caller = f.h.serviceKey(key.Token)
+				return instance
+			}
+			db, err := sql.Open("postgres", f.h.cfg.DatabaseURL)
+			if err != nil {
+				t.Fatal("open fixture database")
+			}
+			defer db.Close()
+			tasks := func() int {
+				t.Helper()
+				var n int
+				if err := db.QueryRow("SELECT count(*) FROM gateway_tasks WHERE project_id=$1", f.p.id).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			t.Run("verify-only", func(t *testing.T) {
+				owner := runtime("runtime", client)
+				p := owner.start(t, lang, exported)
+				// A key without requestAgent is not entitled to registration state.
+				for _, name := range []string{"read", "audit"} {
+					pin := pins[name]
+					p.wait(t, "bound", name, fmt.Sprintf("CONNECTED true online true true %s@%d", pin.BindingID, pin.BindingRevision))
+				}
+				expect(t, "owner handshake", p.hello.Load(), 1)
+				expect(t, "owner registration or other calls", p.unexpected.Load(), 0)
+				f.finish(t, f.sendPinned(t, db, p, "read", pins["read"]))
+				f.finish(t, f.sendPinned(t, db, p, "audit", pins["audit"]))
+				expect(t, "native requests", p.sends.Load(), 2)
+			})
+			t.Run("cross-client", func(t *testing.T) {
+				before := tasks()
+				peer := runtime("peer", "")
+				other := peer.start(t, lang, exported)
+				other.wait(t, "reason", "read", "access_client_mismatch")
+				expect(t, "foreign SDK send", other.command("send", "read"), "blocked")
+				expect(t, "foreign handshake", other.hello.Load(), 1)
+				expect(t, "foreign sends", other.sends.Load(), 0)
+				expect(t, "foreign registration or other calls", other.unexpected.Load(), 0)
+				// Bypass the SDK guard to verify independent Gateway enforcement.
+				pin := pins["read"]
+				peer.caller.want(t, 404, "POST", "/v1/projects/"+f.p.id+"/messages:send", object{
+					"name": "read", "bindingId": pin.BindingID, "bindingRevision": pin.BindingRevision,
+					"manifestHash": exported.hash, "messageId": "foreign", "input": object{"note_id": "welcome"}})
+				expect(t, "foreign tasks", tasks()-before, 0)
+			})
+			// AC18 uses the registered declaration so export failures cannot mask it.
+			t.Run("context", func(t *testing.T) {
+				p := f.start(t, lang, d)
+				p.online(t, "read", pins["read"], true)
+				p.online(t, "audit", pins["audit"], true)
+				f.finish(t, f.sendPinned(t, db, p, "audit", pins["audit"]))
+				id := f.sendPinned(t, db, p, "read", pins["read"])
+				f.finish(t, id)
+				var contextID string
+				if err := db.QueryRow("SELECT a2a_context_id FROM gateway_tasks WHERE project_id=$1 AND id=$2", f.p.id, id).Scan(&contextID); err != nil || contextID == "" {
+					t.Fatal("missing read task context")
+				}
+				before := tasks()
+				result := p.command("follow", "audit")
+				if lang == "node" {
+					// Node remembers the original pin and rejects before transport.
+					expect(t, "incompatible context", result, "local version_mismatch")
+					expect(t, "native requests", p.sends.Load(), 2)
+					pin := pins["audit"]
+					f.caller.want(t, 409, "POST", "/v1/projects/"+f.p.id+"/messages:send", object{
+						"name": "audit", "bindingId": pin.BindingID, "bindingRevision": pin.BindingRevision,
+						"manifestHash": d.hash, "messageId": "new-audit", "contextId": contextID, "input": object{"note_id": "welcome"}})
+				} else {
+					expect(t, "incompatible context", result, "HTTP 409 revision_conflict")
+					expect(t, "native requests", p.sends.Load(), 3)
+				}
+				expect(t, "rejected context tasks", tasks()-before, 0)
+				expect(t, "registration or other calls", p.unexpected.Load(), 0)
+			})
+		})
+	}
 }

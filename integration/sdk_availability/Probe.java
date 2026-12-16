@@ -18,6 +18,7 @@ public class Probe {
                          && e.before().connection() == Status.Connection.DEGRADED
                          && e.after().connection() == Status.Connection.CONNECTED) recovered.set(true);
              })) {
+            String lastContext = null;
             for (String line; (line = in.readLine()) != null;) {
                 String[] f = line.split(" ");
                 var a = client.agent(f[1]);
@@ -29,15 +30,19 @@ public class Probe {
                                 s.bindingRevision() == null ? 0 : s.bindingRevision(), s.registration());
                     }
                     case "recovered" -> System.out.println(recovered.get());
-                    case "send" -> {
+                    case "reason" -> System.out.println(client.status().items().get(0).reason());
+                    case "send", "follow" -> {
                         var req = SendMessageRequest.ofData(Map.of("note_id", "welcome"));
                         req.getMessage().setMessageId(f[2]);
+                        if (f[0].equals("follow")) req.getMessage().setContextId(lastContext);
                         try {
-                            System.out.println("task " + a.sendMessage(req).getTask().getId());
-                        } catch (AgentUnavailableException e) {
+                            var task = a.sendMessage(req).getTask();
+                            lastContext = task.getContextId();
+                            System.out.println("task " + task.getId());
+                        } catch (AgentUnavailableException | ProjectUnavailableException e) {
                             System.out.println("blocked");
                         } catch (CorgiApiException e) {
-                            System.out.println("unexpected HTTP " + e.getStatusCode());
+                            System.out.println("HTTP " + e.getStatusCode() + " " + e.getCode());
                         }
                     }
                 }
