@@ -78,3 +78,38 @@ func ExampleAgentClient_StreamMessage() {
 		log.Print(err)
 	}
 }
+
+func ExampleConnection_ReloadManifest() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, err := corgi.Connect(ctx, corgi.Options{
+		Endpoint: os.Getenv("CORGI_ENDPOINT"), APIKey: os.Getenv("CORGI_API_KEY"),
+		Manifest: &corgi.ManifestInput{Path: "corgi.yaml"}, Registration: "verify-only",
+		HeartbeatProfile: "standard", RequireOnline: true,
+	})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	defer client.Close()
+	agent := client.Agent("invoice-reviewer")
+	off := client.Subscribe(func(e corgi.StatusEvent) {
+		if e.Type == "bindingChanged" {
+			fmt.Println(e.Alias, e.Before.BindingRevision, e.After.BindingRevision)
+		}
+	})
+	defer off()
+	wait, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	if err := agent.WaitUntilAvailable(wait); err != nil {
+		log.Print(err)
+		return
+	}
+	diff, err := client.ReloadManifest(wait, corgi.ManifestInput{Path: "next.yaml"}, corgi.WhenApproved)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	status := agent.Info()
+	fmt.Println(diff.Changed, status.ActiveRevision, status.DesiredRevision, status.PendingApproval)
+}

@@ -111,61 +111,23 @@ func pa21Fixture(t *testing.T) (*Gateway, string, string) {
 	return g, key, limited
 }
 
-const pa21Alpha = "/v1/projects/alpha/availability"
+const pa21Alpha = crPath + "/availability"
 
 func pa21Switch(t *testing.T, g *Gateway, key, alias string, on bool) {
 	t.Helper()
-	v := pa21Request(t, g, key, pa21Alpha, "", 200)
+	v := heartbeatCall(t, g, key, pa21Alpha, "", "", 200).data
 	path := "/v1/admin/workspaces/one/projects/" + projectA
 	if alias != "" {
 		path += "/publications/" + alias
 	}
-	keyCall(t, g, "root", "PUT", path+"/availability", fmt.Sprintf(`{"enabled":%t,"revision":%.0f}`, on, v["revision"]), 200)
-}
-
-func pa21Check(t *testing.T, g *Gateway, key string, active bool, reasons map[string]any) {
-	t.Helper()
-	v := pa21Request(t, g, key, pa21Alpha, "", 200)
-	p := v["project"].(map[string]any)
-	targets := v["targets"].([]any)
-	if p["enabled"] != active || p["available"] != active || len(targets) != len(reasons) || v["projectId"] != projectA {
-		t.Fatal(v)
-	}
-	for _, item := range targets {
-		target := item.(map[string]any)
-		alias := target["alias"].(string)
-		reason, ok := reasons[alias]
-		if !ok || len(target) != 5 || target["reason"] != reason ||
-			target["available"] != (reason == nil) || (target["kind"] == "group") != (alias == "g") ||
-			(active && target["enabled"] != (reason != "target_disabled")) {
-			t.Fatal(v)
-		}
-		delete(reasons, alias)
-	}
-	if len(reasons) > 0 || active && p["reason"] != nil || !active && p["reason"] != "project_suspended" {
-		t.Fatal(v)
-	}
-	b := pa21Request(t, g, key, "/v1/projects/beta/availability", "", 200)["targets"].([]any)
-	if len(b) != 1 || b[0].(map[string]any)["available"] != true || b[0].(map[string]any)["alias"] != "x" {
-		t.Fatal(b)
-	}
+	keyCall(t, g, "root", "PUT", path+"/availability", fmt.Sprintf(`{"enabled":%t,"revision":%v}`, on, v["revision"]), 200)
 }
 
 func TestPA21Visibility(t *testing.T) {
 	g, key, limited := pa21Fixture(t)
-	if len(pa21Request(t, g, limited, pa21Alpha, "", 200)["targets"].([]any)) != 0 {
-		t.Fatal("enumerated")
-	}
-	if len(pa21Request(t, g, limited, pa21Alpha+"?alias=x", "", 200)["targets"].([]any)) != 1 {
-		t.Fatal("missing known alias")
-	}
-	for _, alias := range []string{"y", "unknown"} {
-		e := pa21Request(t, g, limited, pa21Alpha+"?alias="+alias, "", 404)
-		if e["error"].(map[string]any)["code"] != "target_inaccessible" {
-			t.Fatal(e)
-		}
-	}
-	pa21Request(t, g, limited, pa21Alpha+"?alias=x&alias=y", "", 400)
+	pa21Request(t, g, limited, pa21Alpha, "", 403)
+	pa21Request(t, g, key, pa21Alpha+"?alias=x", "", 400)
+	pa21Request(t, g, key, "/v1/projects/alpha/availability", "", 404)
 	const path = "/v1/projects/alpha/agents"
 	if len(pa21Request(t, g, limited, path, "", 200)["items"].([]any)) != 0 {
 		t.Fatal("directory leak")
@@ -178,27 +140,19 @@ func TestPA21Visibility(t *testing.T) {
 
 func TestPA21ProjectSwitch(t *testing.T) {
 	g, key, _ := pa21Fixture(t)
-	pa21Switch(t, g, key, "x", false)
-	pa21Check(t, g, key, true, map[string]any{"x": "target_disabled", "y": nil, "g": nil})
+	first := heartbeatCall(t, g, key, pa21Alpha, "", "", 200)
 	pa21Switch(t, g, key, "", false)
-	pa21Check(t, g, key, false, map[string]any{"x": "project_suspended", "y": "project_suspended", "g": "project_suspended"})
+	suspended := heartbeatCall(t, g, key, pa21Alpha, "", first.tag, 200)
+	if suspended.data["available"] != false || suspended.tag == first.tag {
+		t.Fatal("suspended project")
+	}
 	if len(pa21Request(t, g, key, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 1 {
 		t.Fatal("suspended handshake")
 	}
 	pa21Switch(t, g, key, "", true)
-	pa21Check(t, g, key, true, map[string]any{"x": "target_disabled", "y": nil, "g": nil})
-}
-
-func TestPA21GroupSwitch(t *testing.T) {
-	g, key, _ := pa21Fixture(t)
-	pa21Switch(t, g, key, "g", false)
-	pa21Check(t, g, key, true, map[string]any{"g": "target_disabled", "x": nil, "y": nil})
-	pa21Switch(t, g, key, "g", true)
-	pa21Switch(t, g, key, "x", false)
-	pa21Switch(t, g, key, "y", false)
-	pa21Check(t, g, key, true, map[string]any{"g": "no_eligible_member", "x": "target_disabled", "y": "target_disabled"})
-	pa21Switch(t, g, key, "x", true)
-	pa21Check(t, g, key, true, map[string]any{"g": nil, "x": nil, "y": "target_disabled"})
+	if heartbeatCall(t, g, key, pa21Alpha, "", suspended.tag, 200).data["available"] != true {
+		t.Fatal("resumed project")
+	}
 }
 
 func TestPA21Admission(t *testing.T) {
@@ -225,10 +179,14 @@ func TestPA21Admission(t *testing.T) {
 	check(limited, "y", "", "target_inaccessible")
 	check(key, "unknown", "invoke", "target_inaccessible")
 	check(key, "x", "resume", "")
+	pa21Switch(t, g, key, "g", false)
+	check(key, "g", "invoke", "target_disabled")
+	pa21Switch(t, g, key, "g", true)
 	pa21Switch(t, g, key, "x", false)
 	check(key, "x", "resume", "target_disabled")
 	check(limited, "x", "resume", "action_denied")
 	check(limited, "x", "", "target_disabled")
+	check(key, "g", "invoke", "")
 	pa21Switch(t, g, key, "y", false)
 	check(key, "g", "invoke", "no_eligible_member")
 	if len(pa21Request(t, g, key, "/v1/projects/alpha/agents", "", 200)["items"].([]any)) != 0 {
@@ -276,18 +234,5 @@ func TestPA21ProjectCursor(t *testing.T) {
 	pa21Request(t, g, key, pa21Alpha, "", 404)
 	if len(pa21Request(t, g, key, list, "", 200)["items"].([]any)) != 1 {
 		t.Fatal("revoked grant visible")
-	}
-}
-
-func TestPA21DiscoverOnly(t *testing.T) {
-	g, key, _ := pa21Fixture(t)
-	releaseExec(t, g.db, `UPDATE gateway_publications SET enabled=false WHERE project_id=$1 AND alias='x'`, projectA)
-	pa21Check(t, g, key, true, map[string]any{"x": "unpublished", "y": nil, "g": nil})
-	body := strings.Replace(keyIssueBody, `"revision":0`, `"revision":4`, 1)
-	body = strings.Replace(body, `["invoke"]`, `["discover"]`, 1)
-	discover := keyCall(t, g, "alice", "POST", keyPath, body, 201)["token"].(string)
-	rows := pa21Request(t, g, discover, pa21Alpha, "", 200)["targets"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["reason"] != "action_denied" {
-		t.Fatal(rows)
 	}
 }

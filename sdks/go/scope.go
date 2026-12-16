@@ -69,13 +69,27 @@ func (co callOptions) rejection(api *APIError) error {
 	if co.existing && api.Code == "action_denied" {
 		return nil
 	}
+	if m := co.native; m != nil && m.view != nil && api.StatusCode != 401 && api.Code != "project_inaccessible" && api.Code != "project_archived" && api.Code != "project_suspended" {
+		st := m.view.statuses[m.Name]
+		if st.BindingID != m.BindingID || st.BindingRevision != m.BindingRevision {
+			return nil
+		}
+		if m.view != p.activeProjection(m.Name) {
+			if bindingRejected(api) {
+				st.block(api.Code)
+				m.view.statuses[m.Name] = st
+				p.epoch++
+			}
+			return nil
+		}
+	}
 	if !p.reject(api, co.alias) {
 		return nil
 	}
 	if p.state.State != Available {
 		return &ProjectUnavailableError{Status: p.state, Cause: api}
 	}
-	return &AgentUnavailableError{Status: effective(p.state, p.targets[co.alias], co.alias), Cause: api}
+	return &AgentUnavailableError{Status: effective(p.state, p.targets[co.alias], co.alias).clone(), Cause: api}
 }
 
 // List returns authorized projects without opening them.

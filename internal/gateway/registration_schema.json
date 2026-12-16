@@ -1,4 +1,59 @@
 {
+  "Query": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "manifestHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Selector"
+        },
+        "maxItems": 100,
+        "minItems": 1
+      },
+      "includeDiscovered": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "manifestHash",
+      "agents"
+    ]
+  },
+  "Selector": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "$ref": "#/$defs/Name"
+      },
+      "requirementHash": {
+        "$ref": "#/$defs/Digest"
+      },
+      "bindingId": {
+        "$ref": "#/$defs/BindingId"
+      },
+      "bindingRevision": {
+        "$ref": "#/$defs/Revision"
+      }
+    },
+    "required": [
+      "name",
+      "requirementHash"
+    ],
+    "dependentRequired": {
+      "bindingId": [
+        "bindingRevision"
+      ],
+      "bindingRevision": [
+        "bindingId"
+      ]
+    }
+  },
   "Handshake": {
     "type": "object",
     "additionalProperties": false,

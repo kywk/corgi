@@ -37,7 +37,7 @@ final class RegistrationProtocol {
             var plans = new ArrayList<Handshake>();
             var registrations = new ArrayList<Registration>();
             for (var project : options.projects) {
-                var plan = client.protocol.handshake(project, options.attempts);
+                var plan = client.protocol.handshake(project, options.attempts).value();
                 client.pin(plan);
                 plans.add(plan);
             }
@@ -49,14 +49,17 @@ final class RegistrationProtocol {
         }
     }
 
-    Handshake handshake(Corgi.Project spec, int attempts) throws InterruptedException {
+    record Exchange<T>(T value, Heartbeat.Time time) {}
+
+    Exchange<Handshake> handshake(Corgi.Project spec, int attempts) throws InterruptedException {
         var project = spec.manifest() == null
                 ? client.transport.objectMapper().createObjectNode().put("ref", spec.ref())
                     .put("manifestVersion", "1.0").put("source", "discover")
                 : spec.manifest().handshakeProject(spec.source().name().toLowerCase(Locale.ROOT));
         var body = Map.of("protocolVersion", "1.0", "projects", List.of(project),
                 "capabilities", Map.of("required", List.of("agent_bindings"), "optional", List.of("incremental_sync")));
-        var hello = post("/v1/handshake", body, Hello.class, attempts);
+        var reply = post("/v1/handshake", body, Hello.class, attempts);
+        var hello = reply.value();
         if (hello.projects() == null || hello.errors() == null
                 || hello.projects().size() + hello.errors().size() != 1
                 || hello.projects().contains(null) || hello.errors().contains(null))
@@ -82,7 +85,7 @@ final class RegistrationProtocol {
                 if (p.slug().startsWith("prj_")) throw invalid("project_inaccessible");
                 Corgi.validateRef(p.slug());
             }
-        } catch (IllegalArgumentException e) { throw invalid("project_inaccessible"); }
+        } catch (IllegalArgumentException | CorgiApiException e) { throw invalid("project_inaccessible"); }
         if (p.accessClient() == null || !p.accessClient().matches("ac_[A-Za-z0-9_-]{1,125}")
                 || project.has("accessClient") && !project.get("accessClient").asText().equals(p.accessClient()))
             throw invalid("access_client_mismatch");
@@ -95,19 +98,20 @@ final class RegistrationProtocol {
             String action = "skill".equals(resource.kind()) ? "registerSkill" : "registerHarness";
             if (!p.permissions().actions().contains(action)) throw invalid("permission_denied");
         }
-        var agents = reconcile(project, p, spec.source());
+        var agents = reconcile(project, p.agents(), spec.source());
         var result = new ProjectResult(0, p.id(), p.slug(), p.name(), p.parentProjectId(), p.accessClient(),
                 p.permissions(), p.available(), p.revision(), agents, p.missing(), p.errors(), p.serverMinInterval());
-        return new Handshake(spec.ref(), hello.workspace(), hello.apiKey(), hello.supported(), hello.negotiated(), result);
+        return new Exchange<>(new Handshake(spec.ref(), hello.workspace(), hello.apiKey(), hello.supported(), hello.negotiated(), result), reply.time());
     }
 
-    private List<AgentStatus> reconcile(JsonNode request, ProjectResult p, Corgi.Source source) {
+    static List<AgentStatus> reconcile(JsonNode request, List<AgentStatus> agents, Corgi.Source source) {
         var remaining = new LinkedHashMap<String, AgentStatus>();
-        for (var agent : p.agents()) {
-            if (agent.name() == null || !agent.name().matches("[a-z0-9]+(?:-[a-z0-9]+)*")
+        for (var agent : agents) {
+            if (agent == null || agent.name() == null || !agent.name().matches("[a-z0-9]+(?:-[a-z0-9]+)*")
                     || remaining.put(agent.name(), agent) != null)
                 throw invalid("version_conflict");
-            if ((agent.bindingId() == null) != (agent.bindingRevision() == null)
+            if (agent.observedAt() == null || agent.onlineValidUntil() == null || agent.statusValidUntil() == null
+                    || (agent.bindingId() == null) != (agent.bindingRevision() == null)
                     || agent.bindingId() != null && (!agent.bindingId().matches("bind_[A-Za-z0-9_-]{1,123}")
                     || agent.bindingRevision() < 1 || agent.bindingRevision() > 9007199254740991L)
                     || agent.enabled() && agent.bindingId() == null || agent.available() && !agent.enabled()
@@ -133,13 +137,13 @@ final class RegistrationProtocol {
 
     Registration submit(Corgi.Project spec, Handshake plan, int attempts) throws InterruptedException {
         var body = spec.manifest().registration(Set.copyOf(plan.project().missing()));
-        var result = post("/v1/projects/" + plan.project().id() + "/registrations", body, Registration.class, attempts);
+        var result = post("/v1/projects/" + plan.project().id() + "/registrations", body, Registration.class, attempts).value();
         if (result.registrationId() == null || !result.registrationId().matches("reg_[A-Za-z0-9_-]{1,124}"))
             throw invalid("invalid_response");
         return result;
     }
 
-    private <T> T post(String path, Object body, Class<T> type, int attempts) throws InterruptedException {
+    private <T> Exchange<T> post(String path, Object body, Class<T> type, int attempts) throws InterruptedException {
         var bytes = client.transport.writeJson(body);
         if (bytes.length > 4 * 1024 * 1024) throw configuration("Request exceeds 4 MiB");
         var uri = URI.create(client.endpoint + path);
@@ -148,6 +152,7 @@ final class RegistrationProtocol {
             if (Thread.interrupted()) throw new InterruptedException();
             client.checkControlKey();
             try {
+                long start = client.ticker.getAsLong();
                 var response = client.transport.check(uri, client.headers, bytes, client.timeout);
                 var result = client.transport.objectMapper().readerFor(type)
                         .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -167,14 +172,17 @@ final class RegistrationProtocol {
                     throw new CorgiApiException(200, error.code(), error.message(), delay, retry,
                             null, null, "HandshakeError", error);
                 }
-                return type.cast(result);
+                var time = response.headers().firstValue("Date").isPresent()
+                        ? Heartbeat.time(client, start, response)
+                        : new Heartbeat.Time(start, client.ticker.getAsLong(), client.clock.instant());
+                return new Exchange<>(type.cast(result), time);
             } catch (IOException e) {
                 throw new CorgiApiException(0, "invalid_response", "Malformed response", null, false, null,
                         null, type == Hello.class ? "HandshakeError" : "RegistrationError", null);
             } catch (CorgiApiException e) {
                 if (Thread.interrupted() || "interrupted".equals(e.getCode())) throw new InterruptedException();
                 if (attempt >= attempts || !e.isRetryable() || e.getCause() instanceof java.util.concurrent.TimeoutException
-                        || e.getCause() != null && e.getCause().getCause() instanceof java.net.http.HttpTimeoutException)
+                        || e.getCause() instanceof java.net.http.HttpTimeoutException)
                     throw new CorgiApiException(e.getStatusCode(), e.getCode(),
                             e.getProblem() == null ? "Control request failed" : e.getProblem().message(),
                             e.getRetryAfter(), e.isRetryable(), null, null,

@@ -71,9 +71,10 @@ class RegistrationProtocolTest {
             }
             boolean error = path.endsWith(failPath) && failures.getAndDecrement() > 0;
             boolean plan = path.equals("/v1/handshake");
-            byte[] data = mapper.writeValueAsBytes(error ? problem : plan ? hello : registration);
+            boolean query = path.endsWith("/availability/query");
+            byte[] data = mapper.writeValueAsBytes(error ? problem : plan ? hello : query ? project : registration);
             if (error && retryAfter != null) exchange.getResponseHeaders().set("Retry-After", retryAfter);
-            exchange.sendResponseHeaders(error ? 429 : plan ? 200 : success, data.length);
+            exchange.sendResponseHeaders(error ? 429 : plan || query ? 200 : success, data.length);
             exchange.getResponseBody().write(data);
         }
     }

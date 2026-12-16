@@ -16,7 +16,8 @@ func (g *Gateway) consumerAvailabilityRoutes() {
 	g.route("POST "+p+"/retirements", gateConsumer, "registration.retire", consumerRetire)
 	g.route("GET /v1/projects", gateConsumer, "", consumerProjects)
 	g.route("GET /v1/projects/{project}", gateConsumer, "", consumerProjectSummary)
-	g.route("GET /v1/projects/{project}/availability", gateConsumer, "", consumerAvailability)
+	g.route("GET "+p+"/availability", gateConsumer, "", consumerAvailability)
+	g.route("POST "+p+"/availability/query", gateConsumer, "", consumerAvailability)
 }
 
 type consumerProject struct {

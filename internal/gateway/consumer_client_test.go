@@ -74,9 +74,11 @@ func TestCR11Availability(t *testing.T) {
 	if proj["accessClient"] != a.accessClientID || fmt.Sprint(proj["permissions"].(map[string]any)["actions"]) != "[invoke]" {
 		t.Fatal("excess handshake permissions")
 	}
-	pa21Check(t, g, key, true, map[string]any{})
-	pa21Request(t, g, key, pa21Alpha+"?alias=x", "", 200)
-	pa21Request(t, g, key, pa21Alpha+"?alias=y", "", 404)
+	heartbeatCall(t, g, key, pa21Alpha, "", "", 403)
+	grant := resolvePA12(t, g, key, "alpha", "/", nil)
+	if !grant.allows("invoke", "x") || grant.allows("invoke", "y") {
+		t.Fatal("incorrect effective targets")
+	}
 	releaseExec(t, g.db, `UPDATE gateway_access_client_projects SET targets='{}' WHERE access_client_id=$1 AND project_id=$2`, a.accessClientID, projectA)
 	resolvePA12(t, g, key, "alpha", "/", errForbidden)
 	if len(pa21Request(t, g, key, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 0 {
@@ -99,7 +101,7 @@ func TestCR11RegistrationNamespace(t *testing.T) {
 	if len(pa21Request(t, g, token, "/v1/handshake", crHelloRefs("alpha"), 200)["projects"].([]any)) != 1 {
 		t.Fatal("empty project rejected")
 	}
-	pa21Request(t, g, token, pa21Alpha+"?alias=x", "", 404)
+	heartbeatCall(t, g, token, pa21Alpha, "", "", 403)
 	releaseExec(t, g.db, `INSERT INTO gateway_registration_namespaces(workspace_id,project_id,name) VALUES('one',$1,'erp'),('one',$1,'erp.team')`, projectA)
 	releaseExec(t, g.db, `INSERT INTO gateway_namespace_grants(workspace_id,project_id,namespace,access_client_id,can_manage,can_submit,can_reference)
  VALUES('one',$1,'erp',$2,true,false,false),('one',$1,'erp.team',$2,false,true,true)`, projectA, a.accessClientID)

@@ -14,8 +14,8 @@ import (
 // ProjectOptions overrides the connection defaults for one project.
 // Ref may be omitted when the manifest identifies the project.
 type ProjectOptions struct {
-	Ref, Source, Registration string
-	Manifest                  *ManifestInput
+	Ref, Source, Registration, HeartbeatProfile string
+	Manifest                                    *ManifestInput
 }
 
 type WorkspaceInfo struct{ ID, Name string }
@@ -62,6 +62,7 @@ type Registration struct {
 	Errors         []SDKError
 }
 type PlanResult struct {
+	timing                timing
 	ProtocolVersion       string
 	Supported, Negotiated []string
 	Workspace             WorkspaceInfo
@@ -73,6 +74,7 @@ type RegistrationResult struct{ PlanResult }
 
 type declaration struct {
 	ref, slug, source, mode string
+	period                  time.Duration
 	manifest                Manifest
 	body                    []byte
 }
@@ -95,6 +97,13 @@ func declarations(o Options, explicit bool) ([]declaration, error) {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		d := declaration{ref: e.Ref, source: e.Source, mode: e.Registration}
+		if e.HeartbeatProfile == "" {
+			e.HeartbeatProfile = o.HeartbeatProfile
+		}
+		d.period = profile(e.HeartbeatProfile)
+		if d.period == 0 {
+			return nil, configError("invalid_request", "unknown heartbeat profile")
+		}
 		if d.mode == "" {
 			d.mode = o.Registration
 		}
@@ -184,7 +193,7 @@ func control(ctx context.Context, o Options, write bool) (PlanResult, error) {
 	var out PlanResult
 	var first error
 	for i, d := range ds {
-		h, err := c.compare(ctx, d)
+		h, err := c.compare(ctx, d, c.opts.MaxAttempts)
 		if out.Workspace.ID == "" && h.Workspace.ID != "" {
 			out.ProtocolVersion, out.Supported, out.Negotiated = h.ProtocolVersion, h.Supported, h.Negotiated
 			out.Workspace, out.APIKey = h.Workspace, h.APIKey
@@ -218,9 +227,9 @@ func control(ctx context.Context, o Options, write bool) (PlanResult, error) {
 	return out, first
 }
 
-func (c *Connection) compare(ctx context.Context, d declaration) (PlanResult, error) {
+func (c *Connection) compare(ctx context.Context, d declaration, attempts int) (PlanResult, error) {
 	var h PlanResult
-	if err := c.post(ctx, "/v1/handshake", d.body, &h, "HandshakeError"); err != nil {
+	if err := c.post(ctx, "/v1/handshake", d.body, &h, "HandshakeError", attempts); err != nil {
 		return PlanResult{}, err
 	}
 	if h.ProtocolVersion != "1.0" || !slices.Contains(h.Supported, "agent_bindings") ||
@@ -229,7 +238,7 @@ func (c *Connection) compare(ctx context.Context, d declaration) (PlanResult, er
 		h.Projects == nil || len(h.Projects)+len(h.Errors) != 1 {
 		return PlanResult{}, invalidHandshake()
 	}
-	if err := c.acceptIdentity(h); err != nil {
+	if err := c.acceptIdentity(ctx, h); err != nil {
 		return PlanResult{}, err
 	}
 	if len(h.Errors) == 1 {
@@ -280,16 +289,19 @@ func (c *Connection) compare(ctx context.Context, d declaration) (PlanResult, er
 var agentName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var clientIDPattern = regexp.MustCompile(`^ac_[a-zA-Z0-9_-]{1,125}$`)
 
-func (c *Connection) acceptIdentity(h PlanResult) error {
+func (c *Connection) acceptIdentity(ctx context.Context, h PlanResult) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if c.workspace != "" && (c.workspace != h.Workspace.ID || c.keyName != h.APIKey.Name) {
 		return invalidHandshake()
 	}
 	c.workspace = h.Workspace.ID
 	c.keyName = h.APIKey.Name
-	if exp := h.APIKey.ExpiresAt; exp != nil && (c.expires.IsZero() || exp.Before(c.expires)) {
-		c.expires = *exp
+	if exp := h.APIKey.ExpiresAt; exp != nil && (c.expires.IsZero() || h.timing.deadline(*exp).Before(c.expires)) {
+		c.expires = h.timing.deadline(*exp)
 	}
 	c.expireKey()
 	if c.invalid {
@@ -408,7 +420,7 @@ func (c *Connection) submit(ctx context.Context, d declaration, p *ProjectResult
 		return err
 	}
 	var reg Registration
-	if err = c.post(ctx, "/v1/projects/"+p.ID+"/registrations", body, &reg, "RegistrationError"); err != nil {
+	if err = c.post(ctx, "/v1/projects/"+p.ID+"/registrations", body, &reg, "RegistrationError", c.opts.MaxAttempts); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(reg.RegistrationID, "reg_") || len(reg.Items) == 0 {

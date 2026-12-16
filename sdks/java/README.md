@@ -1,6 +1,6 @@
 # Corgi Java SDK
 
-已接上 [Manifest 1.0 與註冊協定](../../docs/requirements/consumer-registration/interfaces.md)。CR3 支援原生送件、串流和固定配給版續行。Gateway 須支援物件陣列握手及專案下的 `messages:send`、`messages:stream`。獨立 A2A 直連另有入口。
+已接上 [Manifest 1.0 與註冊協定](../../docs/requirements/consumer-registration/interfaces.md)。支援背景心跳、熱換版、原生送件、串流和固定配給版續行。Gateway 須支援物件陣列握手、可用性快照及專案下的 `messages:send`、`messages:stream`。獨立 A2A 直連另有入口。
 
 Java 17 以上，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。使用 JDK HttpClient 和 Jackson。Corgi 多專案模式、標準 A2A 1.0 直連、管理面各有獨立入口。
 
@@ -64,7 +64,7 @@ for (var application : result.registrations()) {
 
 - `plan` 僅執行單項 `POST /v1/handshake`，每個 Project 一次，沒有背景排程。握手要求 `agent_bindings`，選用 `incremental_sync`。結果依輸入排列，保留 workspace、apiKey、協商能力、正式 ID、可空的 slug、accessClient、permissions、逐項狀態、missing 與 errors。未回傳的宣告保留為 unassigned。
 - `register` 要求每個 Project 都有非空宣告且允許申請。它會先重新比對，再以正式 ID 呼叫 `POST /v1/projects/{id}/registrations`。每次都附原 Project、完整需求與資源索引，只有 missing 中種類、名稱、摘要都吻合的項目才附正文和行為。201 新建及 200 沿用都回傳申請結果。請一併檢查 `items()` 和 `errors()`，待審或遭拒的項目不可執行。
-- `Options` 建立時會驗證並保存 Manifest。檔案異動後請重新建立設定。請勿記錄正文、完整封包或憑證。
+- `Options` 建立時會驗證並保存 Manifest。檔案異動後請明確呼叫 reloadManifest。請勿記錄正文、完整封包或憑證。
 
 ## 背景連線與來源
 
@@ -73,7 +73,7 @@ var declared = new Corgi.Project(input, Corgi.Source.MANIFEST, Corgi.Registratio
 var multi = new Corgi.Options(endpoint, key, declared, new Corgi.Project("operations"));
 try (CorgiClient client = Corgi.connect(multi);
      var events = client.subscribe(change ->
-             System.out.println(change.projectId() + " " + change.after().state()))) {
+             System.out.println(change.projectId() + " " + change.type()))) {
     var project = client.project(declared.ref());
     // 宿主服務持有 client 直到關閉。以下本機查詢可能早於首次握手完成。
     project.plan().ifPresent(h -> System.out.println(h.project().accessClient()));
@@ -90,9 +90,44 @@ try (CorgiClient client = Corgi.connect(multi);
 | `new Corgi.Project(input, Corgi.Source.HYBRID, Corgi.Registration.AUTO)` | 需 discover，合併宣告與探索結果，同名異版報 version_conflict |
 | `Corgi.Registration.VERIFY_ONLY` | 僅比對，不自動申請，明確 register 在網路請求前拋出 ConfigurationError |
 
-`connect` 完成本機驗證即回傳，各專案獨立背景握手。AUTO 依缺件或可申請的未配給需求補送，已受理後不在每次更新重送。以 `project.plan()` 查看最近比對，以 `project.registration()` 查看自動申請回覆。空專案可連線成功。Project 可用、已核准、別名存在都不代表 SDK 能送件。Agent 的 `isAvailable()` 檢查最新有效握手的配給、available 和 invoke 權限。待審、缺版、停用或快照過期都不能送新件。
+`connect` 完成本機驗證即回傳，各專案獨立背景握手。AUTO 依缺件或可申請的未配給需求補送，已受理後不在每次更新重送。以 `project.plan()` 查看最近比對，以 `project.registration()` 查看自動申請回覆。空專案可連線成功。Project 可用、已核准、別名存在都不代表 SDK 能送件。Agent 的 `isAvailable()` 檢查最新有效快照的配給、available、在線政策和 invoke 權限。待審、缺版、停用或快照過期都不能送新件。
 
 單專案可省略選取，多專案用 `client.project(ref)`。相同探索專案的 ID 和 Slug 共用狀態。可用 `client.projects().open(ref)` 加入探索專案或重驗遭拒的專案。401 或 Key 過期會清除全部專案快照，需換 Key 重新連線。預設要求 HTTPS，僅測試時使用 `allowInsecureHttp(true)`。
+
+## 心跳、等待與換版
+
+用以下方式讓宿主服務管理 Client 的生命週期。程式啟動時產生一次隨機 UUID，省略 observe 或傳入 null ID 就不回報個體。名稱及版本限 1–64 個 ASCII 英數、點、底線或連字號。
+
+```java
+var spec = new Corgi.Project(input, Corgi.Source.MANIFEST, Corgi.Registration.AUTO)
+        .withProfile(Corgi.Profile.STANDARD)
+        .withDispatch(Corgi.Dispatch.REQUIRE_ONLINE);
+var config = new Corgi.Options(endpoint, key, spec)
+        .observe("billing", "1.0", java.util.UUID.randomUUID());
+var limit = java.time.Duration.ofSeconds(15);
+try (var client = Corgi.connect(config)) {
+    var reader = client.agent("invoice-reader");
+    try (var sub = reader.subscribe(event ->
+            System.out.println(event.type() + " " + event.after().online()))) {
+        if (!client.waitUntilAvailable(limit)) {
+            for (var item : client.project().status().unavailableItems())
+                System.out.println(item.name() + " " + item.reason());
+        }
+        if (reader.waitUntilReady(limit)) System.out.println(reader.capabilities().values());
+        // 宿主收到設定更新通知時執行，重新載入檔案。
+        Diff diff = client.reloadManifest(input, ReloadMode.WHEN_APPROVED);
+        client.refresh();
+        System.out.println(diff.desiredHash() + " " + reader.info().pendingApproval());
+    }
+}
+```
+
+- Client、Project、Agent 的 `status()` 都只讀本機。Client 的 items 是各專案，Project 的 items 是各需求。用 `unavailableItems()`、`notReadyItems()` 找出尚未達標的必要項目。整體等待只含 required 需求，沒有必要需求時仍等身分與比對成功。逾時、關閉或確定無法恢復回 false，可查 `lastError()`。等待遭中斷會拋出 InterruptedException。
+- `isOnline()` 僅在 online 為真。確認離線為 offline，失去證據為 unknown。`waitUntilAvailable` 允許忙碌但仍可排隊。`waitUntilReady` 要求在線且可立即執行。預設 REQUIRE_ONLINE，改 ALLOW_QUEUE 仍須快照明示 allowQueue 和 available。額滿、撤銷或快照逾期都會阻擋送件。
+- [心跳時間線](../../docs/requirements/consumer-registration/heartbeat.md)以 STANDARD 10 秒、REALTIME 5 秒或 BACKGROUND 30 秒為基準，抖動 ±10%。失敗退避 5、10、20、40、60 秒，遵守服務端下限與 Retry-After。一次失敗為 DEGRADED，超過連線期限為 DISCONNECTED。健康證據最多 30 秒，快照最多 90 秒，均扣除往返時間。
+- `refresh()` 等待同一專案共用的更新，失敗拋出 CorgiApiException，換版或關閉取消進行中的更新。DISCOVER 使用 GET，304 只更新通訊時間。有宣告時用 POST availability/query 傳名稱、需求摘要及指定版，HYBRID 加入探索。沒有 Agent 的 Manifest 無法組成合法 Query，改以唯讀握手重驗，不重送申請。
+- 訂閱回傳可關閉的物件。背景事件有 connectionChanged、projectStatusChanged、agentStatusChanged、registrationChanged、bindingChanged，以及 online、offline、available、unavailable。只在狀態變動時通知，事件含時間與前後快照，第一次觀測的 before 可為 null。回呼在獨立執行緒依序執行。
+- `project.reloadManifest(input)` 預設 WHEN_APPROVED，單專案可直接呼叫 Client。先離線驗證，失敗保留原設定。Diff 列出摘要與新增、變更、移除的名稱，資源索引改變時列入所有共同需求。每個需求獨立切換，透過 `info()` 查看 activeRevision、desiredRevision、pendingApproval。尚未取得新版版號時 desiredRevision 可為 null。等待期間分輪查詢新舊 Manifest，每輪至多一次，原證據過期仍須停止送件。IMMEDIATE 立即停止使用舊需求，待審期間不降版。切換不重播工作。
 
 ## 原生送件、串流與續行
 
@@ -114,11 +149,10 @@ try (var client = Corgi.connect(options)) {
 }
 ```
 
-- `send`、`sendMessage` 以 Workspace Key 呼叫 `POST /v1/projects/{正式 ID}/messages:send`。SDK 擷取同一份握手的 name、bindingId、bindingRevision，有 Manifest 時附 manifestHash。input 限單一文字或物件，不接受 A2A 組態、多段內容或單次權杖覆寫。省略 messageId 會產生 UUID。
+- `send`、`sendMessage` 以 Workspace Key 呼叫 `POST /v1/projects/{正式 ID}/messages:send`。SDK 原子擷取同一份快照的 name、bindingId、bindingRevision，有 Manifest 時附 manifestHash。input 限單一文字或物件，不接受 A2A 組態、多段內容或單次權杖覆寫。省略 messageId 會產生 UUID。
 - `streamMessage` 使用 `messages:stream`，每筆 SSE data 是一個 Task。用 `getId()`、`getContextId()`、`getState()` 和 `getOutput()` 取得原生欄位。status 保留服務端字串。`sendAndWait` 讀到串流結束並回傳最後一筆 Task，空串流拋出 missing_task。關閉串流會停止讀取，關閉 Client 也會釋放原生串流。
 - 收到要求補件的任務時，在同一 Client 的同一專案與需求呼叫 `agent.resumeInput(task.getId(), task.getContextId(), data)`，data 為 Map。串流補件可在 request.getMessage() 設定原 taskId 和 contextId。兩者都需 resume 權限，使用原配給 ID 和版本。提供 contextId 但省略 taskId 會建立新工作，Gateway 重新驗證相容性。
 - 每個專案在記憶體各保留最近 10,000 筆任務和明確指定的訊息識別碼。重連或紀錄淘汰後，未知任務拒絕續行。相同 messageId 重送須維持主體、輸入、Context 和配給版，由 Gateway 最終驗證。SDK 不會改用發布別名。遇 version_mismatch 或 resource_revoked 時停止使用該版，確認管理決策後再送新工作。
-- CR3 的等待沿用握手可送件判斷。即使 ready 為 false，available 仍可能允許排隊。完整的立即執行等待和心跳留待 CR4。
 
 [可執行範例](examples/NativeMessages.java) 使用 DISCOVER，需 discover 和 invoke。從儲存庫根目錄執行，先從外部注入 CORGI_ENDPOINT 與 CORGI_API_KEY，將 demo、reader 換成已授權專案和需求。每次執行都會送出新工作。範例假設應用程式以 input_required 表示待補件，設定 CORGI_EXAMPLE_ANSWER 才會在 send 模式補送 answer。
 
@@ -131,12 +165,11 @@ java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java s
 
 ### 重試、取消與錯誤
 
-- `timeout` 預設每次請求 5 秒。握手和申請各最多嘗試 3 次，`maxAttempts(1)` 關閉重試。暫時傳輸錯誤及可重試的 429、502–504 使用相同身分與內容，退避預設 5、10 秒，與 Retry-After 及錯誤內的 retryAfter 秒數取最大值。可用 `backoff(start, cap)` 調整。一般讀取和原生非串流送件另用 `retryPolicy`。
+- `timeout` 預設及上限為 5 秒。顯式 plan 和 register 的握手和申請各最多嘗試 3 次，`maxAttempts(1)` 關閉重試。暫時傳輸錯誤及可重試的 429、502–504 使用相同身分與內容，退避預設 5、10 秒，與 Retry-After 及錯誤內的 retryAfter 秒數取最大值。可用 `backoff(start, cap)` 調整。一般讀取和原生非串流送件另用 `retryPolicy`。
 - `messages:send`（含補件）遇暫時網路中斷或可重試的 429、502–504，預設初次後最多再試 3 次。退避依序為 200、400、800 毫秒，每次與標頭 `Retry-After`、正文 `error.retryAfter` 秒數取最長。用 `options.retryPolicy(RetryPolicy.noRetry())` 可一併關閉送件與讀取重試。
 - 每次重試沿用原憑證、專案及完整請求本文，包含自動產生或指定的 messageId、Context、輸入、配給 ID 和版本。執行緒中斷、關閉 Client、權限失效、衝突、撤銷或退避期間換版都會停止重試。串流（含 `sendAndWait`）與取消操作不自動重送，握手或心跳更新也不會觸發重送。
 - `CorgiApiException` 提供 `getCategory()`、`getCode()`、`getMessage()`、`getReasons()`、`getActionRequired()`、`getTraceId()`、`isRetryable()`、`getRetryAfter()`（Duration）。可用 `getProblem()` 讀取原始結構化問題。
 - 中斷 plan、register 或等待的執行緒會拋出 InterruptedException。取消等待不會關閉 Client。關閉 Client 會取消背景請求、重試與訂閱，已建立的申請仍由 Gateway 保存。
-- CR3 暫以握手更新狀態，`interval` 預設 30 秒、`ttl` 預設 90 秒，`project.refresh()` 可要求更新。新版 availability 心跳、完整等待與換版見 [CR4 計畫](../../docs/requirements/consumer-registration/plan.md)。
 
 ## 獨立標準 A2A 1.0
 
@@ -211,6 +244,6 @@ var shared = new CreateKeyRequest("notes", "摘要服務", null, "non_prod", "ow
 
 ## 驗證
 
-從儲存庫根目錄執行 `mvn -f sdks/java/pom.xml test`。JUnit 使用 loopback HTTP 伺服器和 [B0 樣本](../../integration/testdata/availability/cases.json) 驗證物件握手、逐項申請、固定版本續行、原生串流、重試取消、管理契約與標準 A2A。實際 Gateway 授權與跨語言去重另行驗收。
+從儲存庫根目錄執行 `mvn -f sdks/java/pom.xml test`。JUnit 使用 loopback HTTP 伺服器和可控單調時鐘驗證狀態期限、條件請求、等待取消、換版競態、物件握手、逐項申請、固定版本續行、原生串流、重試取消、管理契約與標準 A2A。實際 Gateway 授權與跨語言去重另行驗收。
 
 Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。

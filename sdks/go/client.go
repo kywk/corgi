@@ -181,7 +181,23 @@ func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body [
 	return req, nil
 }
 
+// Tie scoped HTTP work to Close without interrupting business calls on reload.
+func (co callOptions) lifetime(ctx context.Context) (context.Context, func()) {
+	owner := co.connection
+	if co.project != nil {
+		owner = co.project.c
+	}
+	if owner == nil {
+		return ctx, func() {}
+	}
+	child, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(owner.ctx, cancel)
+	return child, func() { stop(); cancel() }
+}
+
 func (c *Client) doBuffered(ctx context.Context, method, rawURL string, body []byte, headers http.Header, retryable bool, co callOptions) ([]byte, http.Header, error) {
+	ctx, release := co.lifetime(ctx)
+	defer release()
 	maxAttempts := 1
 	if retryable {
 		maxAttempts += c.retryPolicy.MaxRetries
@@ -231,7 +247,7 @@ func (c *Client) doBuffered(ctx context.Context, method, rawURL string, body []b
 		if co.native != nil {
 			problem := controlError(ctx, apiErr, "ExecutionError")
 			apiErr.Retryable = problem.Retryable
-			apiErr.RetryAfter = max(apiErr.RetryAfter, time.Duration(problem.RetryAfter)*time.Second)
+			apiErr.RetryAfter = max(apiErr.RetryAfter, seconds(problem.RetryAfter))
 		}
 		if !retryable || !apiErr.Retryable || attempt == maxAttempts-1 {
 			return nil, nil, apiErr
@@ -245,6 +261,13 @@ func (c *Client) doBuffered(ctx context.Context, method, rawURL string, body []b
 }
 
 func (c *Client) doStream(ctx context.Context, method, rawURL string, body []byte, headers http.Header, co callOptions) (*EventStream, error) {
+	ctx, release := co.lifetime(ctx)
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 	req, err := c.buildRequest(ctx, method, rawURL, body, headers, co)
 	if err != nil {
 		return nil, err
@@ -263,7 +286,10 @@ func (c *Client) doStream(ctx context.Context, method, rawURL string, body []byt
 		}
 		return nil, apiErr
 	}
-	return newEventStream(resp.Body), nil
+	stream := newEventStream(resp.Body)
+	stream.release = release
+	handedOff = true
+	return stream, nil
 }
 
 func (c *Client) backoffDelay(attempt int, retryAfter time.Duration) time.Duration {

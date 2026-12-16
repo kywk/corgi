@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
-import static com.whippet.corgi.sdk.Availability.State.*;
+import static com.whippet.corgi.sdk.Status.Connection.*;
 
 /** Owns one immutable credential. State transitions use this monitor, never held over HTTP or callbacks. */
 public final class CorgiClient implements AutoCloseable {
@@ -16,10 +16,10 @@ public final class CorgiClient implements AutoCloseable {
     final String endpoint;
     final StaticTokenProvider token;
     final HttpTransport transport;
-    final Map<String, String> headers;
+    final Map<String, String> headers, observation;
     final Clock clock;
     final LongSupplier ticker;
-    final Duration interval, timeout, ttl, initial, maximum;
+    final Duration timeout, initial, maximum;
     final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, daemon("corgi-check"));
     private final ExecutorService events = Executors.newSingleThreadExecutor(daemon("corgi-event"));
     private final Set<EventStream> streams = new HashSet<>();
@@ -28,6 +28,7 @@ public final class CorgiClient implements AutoCloseable {
     private final Projects projects = new Projects();
     private String workspace, accessClient;
     private Instant expiresAt;
+    private ScheduledFuture<?> keyExpiry;
     private boolean invalid;
     private volatile boolean closed;
 
@@ -51,9 +52,14 @@ public final class CorgiClient implements AutoCloseable {
         transport = new HttpTransport(null, options.retry, options.insecure);
         clock = options.clock;
         ticker = options.ticker;
-        interval = options.interval;
+        var metadata = new HashMap<>(headers);
+        metadata.put("Corgi-Sdk-Language", "java");
+        metadata.put("Corgi-Sdk-Version", "0.1.0-SNAPSHOT");
+        if (options.application != null) metadata.put("Corgi-App-Name", options.application);
+        if (options.version != null) metadata.put("Corgi-App-Version", options.version);
+        if (options.instanceId != null) metadata.put("Corgi-Instance-Id", options.instanceId);
+        observation = Map.copyOf(metadata);
         timeout = options.timeout;
-        ttl = options.ttl;
         initial = options.initial;
         maximum = options.maximum;
         scheduler.setRemoveOnCancelPolicy(true);
@@ -76,8 +82,8 @@ public final class CorgiClient implements AutoCloseable {
             synchronized (CorgiClient.this) {
                 checkKey();
                 ProjectClient p = refs.computeIfAbsent(ref, key -> new ProjectClient(CorgiClient.this, spec));
-                scheduler.setCorePoolSize(distinct().size());
-                if (p.state == INITIALIZING || p.state == UNAUTHORIZED) p.start();
+                scheduler.setCorePoolSize(distinct().size() + 1);
+                if (p.unstarted() || p.state == UNAUTHORIZED) p.start();
                 return p;
             }
         }
@@ -109,6 +115,56 @@ public final class CorgiClient implements AutoCloseable {
 
     public AgentClient agent(String alias) { return project().agent(alias); }
 
+    public synchronized Status status() {
+        expireKey();
+        var items = distinct().stream().map(ProjectClient::status).toList();
+        var connection = items.stream().map(Status::connection)
+                .max(Comparator.comparingInt(c -> c == INITIALIZING ? 1 : c == CONNECTED ? 0 : c.ordinal()))
+                .orElse(INITIALIZING);
+        return Status.group(connection, null, -1, items.stream().allMatch(Status::enabled),
+                null, items, null);
+    }
+
+    public boolean waitUntilReady(Duration timeout) throws InterruptedException { return await(null, null, timeout, true); }
+    public boolean waitUntilAvailable(Duration timeout) throws InterruptedException { return await(null, null, timeout, false); }
+
+    synchronized boolean await(ProjectClient project, String name, Duration timeout, boolean ready)
+            throws InterruptedException {
+        if (timeout == null || timeout.isNegative() || timeout.isZero())
+            throw RegistrationProtocol.configuration("Positive wait timeout required");
+        long start = System.nanoTime();
+        while (true) {
+            if (Thread.interrupted()) throw new InterruptedException();
+            boolean done = true;
+            for (var p : project == null ? distinct() : Set.of(project)) {
+                Status status = p.status(name);
+                if (ready ? status.ready() : status.available()) continue;
+                if (p.cannotWait(status)) return false;
+                done = false;
+            }
+            if (done) return true;
+            long left = timeout.toNanos() - (System.nanoTime() - start);
+            if (left <= 0) return false;
+            TimeUnit.NANOSECONDS.timedWait(this, left);
+        }
+    }
+
+    public void refresh() throws InterruptedException {
+        List<CompletableFuture<Void>> pending;
+        synchronized (this) {
+            pending = distinct().stream().map(ProjectClient::requestRefresh).toList();
+        }
+        awaitRefresh(CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new)));
+    }
+
+    static void awaitRefresh(CompletableFuture<Void> pending) throws InterruptedException {
+        try { pending.get(); }
+        catch (ExecutionException e) { throw (RuntimeException) e.getCause(); }
+    }
+
+    public Diff reloadManifest(ManifestInput input) { return project().reloadManifest(input); }
+    public Diff reloadManifest(ManifestInput input, ReloadMode mode) { return project().reloadManifest(input, mode); }
+
     <T> T get(ProjectClient p, String path, Class<T> type) {
         try {
             var response = transport.sendBytes("GET", URI.create(endpoint + path), headers, null, null, true,
@@ -130,7 +186,13 @@ public final class CorgiClient implements AutoCloseable {
         workspace = ws;
         accessClient = plan.project().accessClient();
         Instant expires = plan.apiKey().expiresAt();
-        if (expires != null && (expiresAt == null || expires.isBefore(expiresAt))) expiresAt = expires;
+        if (expires != null && (expiresAt == null || expires.isBefore(expiresAt))) {
+            expiresAt = expires;
+            if (keyExpiry != null) keyExpiry.cancel(false);
+            keyExpiry = scheduler.schedule(() -> {
+                synchronized (this) { expireKey(); }
+            }, TimeUnit.NANOSECONDS.convert(Duration.between(clock.instant(), expires)), TimeUnit.NANOSECONDS);
+        }
         checkControlKey();
     }
 
@@ -176,14 +238,15 @@ public final class CorgiClient implements AutoCloseable {
     synchronized void invalidate(String reason) {
         if (closed || invalid) return;
         invalid = true;
+        transport.cancelPending();
         closeStreams();
         distinct().forEach(p -> p.stop(UNAUTHORIZED, reason));
     }
 
     public final class Subscription implements AutoCloseable {
-        private final Consumer<Availability.Change> callback;
+        private final Consumer<StatusEvent> callback;
         private volatile boolean active = true;
-        private Subscription(Consumer<Availability.Change> callback) { this.callback = callback; }
+        private Subscription(Consumer<StatusEvent> callback) { this.callback = callback; }
         public void close() {
             synchronized (CorgiClient.this) {
                 active = false;
@@ -192,14 +255,14 @@ public final class CorgiClient implements AutoCloseable {
         }
     }
 
-    public synchronized Subscription subscribe(Consumer<Availability.Change> callback) {
+    public synchronized Subscription subscribe(Consumer<StatusEvent> callback) {
         checkKey();
         Subscription sub = new Subscription(Objects.requireNonNull(callback));
         listeners.add(sub);
         return sub;
     }
 
-    void publish(Availability.Change change) {
+    void publish(StatusEvent change) {
         if (closed || listeners.isEmpty()) return;
         var subscribers = List.copyOf(listeners);
         events.execute(() -> {
@@ -230,6 +293,7 @@ public final class CorgiClient implements AutoCloseable {
         if (closed) return;
         closed = true;
         listeners.clear();
+        transport.cancelPending();
         closeStreams();
         distinct().forEach(p -> p.stop(CLOSED, "closed"));
         scheduler.shutdownNow();

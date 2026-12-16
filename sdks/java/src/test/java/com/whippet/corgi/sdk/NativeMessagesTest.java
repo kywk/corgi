@@ -51,7 +51,8 @@ class NativeMessagesTest {
     private void serve(HttpExchange ex) throws IOException {
         try (ex) {
             String path = ex.getRequestURI().toString();
-            boolean hello = path.equals("/api/v1/handshake");
+            boolean snapshot = path.endsWith("/availability");
+            boolean hello = snapshot || path.equals("/api/v1/handshake");
             boolean stream = path.equals(BASE + "stream");
             String type = stream ? "text/event-stream" : "application/json";
             var headers = ex.getRequestHeaders();
@@ -59,7 +60,7 @@ class NativeMessagesTest {
                 paths.add(path);
                 bodies.add(HttpTransport.createObjectMapper().readTree(ex.getRequestBody()));
             }
-            if (!"POST".equals(ex.getRequestMethod()) || !"Bearer example".equals(headers.getFirst("Authorization"))
+            if (!(snapshot ? "GET" : "POST").equals(ex.getRequestMethod()) || !"Bearer example".equals(headers.getFirst("Authorization"))
                     || headers.containsKey("A2A-Version") || !type.equals(headers.getFirst("Accept"))
                     || !"application/json".equals(headers.getFirst("Content-Type"))) {
                 ex.sendResponseHeaders(400, -1);
@@ -78,14 +79,21 @@ class NativeMessagesTest {
                             .formatted(limited ? "rate_limited" : "transport_error", limited ? 1 : 0);
                 } else response = TASK;
             }
+            var sampled = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             String result = hello ? """
                     {"protocolVersion":"1.0","supported":["agent_bindings"],"negotiated":["agent_bindings"],
                      "workspace":{"id":"W","name":"Demo"},"apiKey":{"name":"K"},
                      "projects":[{"index":0,"id":"%s","slug":"demo","name":"Demo","accessClient":"ac_demo",
                      "permissions":{"access":true,"actions":[%s]},"revision":%d,"available":true,"missing":[],
                      "agents":[{"name":"reader","enabled":true,"bindingId":"bind_%d","bindingRevision":%d,
-                     "registration":"enabled","available":true,"online":"online","ready":true}]}],"errors":[]}
-                    """.formatted(ID, actions, revision, revision, revision) : response;
+                     "registration":"enabled","available":true,"online":"online","ready":true,
+                     "observedAt":"%s","onlineValidUntil":"%s","statusValidUntil":"%s"}]}],"errors":[]}
+                    """.formatted(ID, actions, revision, revision, revision, sampled,
+                            sampled.plusSeconds(30), sampled.plusSeconds(90)) : response;
+            if (snapshot) {
+                ex.getResponseHeaders().set("ETag", "v" + revision);
+                result = HttpTransport.createObjectMapper().readTree(result).at("/projects/0").toString();
+            }
             byte[] data = result.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", type);
             ex.sendResponseHeaders(code, data.length);
@@ -284,6 +292,10 @@ class NativeMessagesTest {
             var req = SendMessageRequest.ofText("first");
             req.getMessage().setMessageId("external-id");
             agent.sendMessage(req);
+            var changed = SendMessageRequest.ofText("different");
+            changed.getMessage().setMessageId("external-id");
+            assertEquals("version_mismatch", assertThrows(CorgiApiException.class,
+                    () -> agent.sendMessage(changed)).getCode());
             assertEquals("permission_denied", assertThrows(AgentUnavailableException.class,
                     () -> agent.resumeInput("t1", "c1", Map.of())).getCode());
             refresh(client);
@@ -295,10 +307,8 @@ class NativeMessagesTest {
 
     private void refresh(CorgiClient client) throws InterruptedException {
         revision = 8;
-        while (client.project().plan().orElseThrow().project().revision() != 8) {
-            client.project().refresh();
-            Thread.sleep(10);
-        }
+        client.project().refresh();
+        assertEquals(8, client.project().plan().orElseThrow().project().revision());
     }
 
     @Test void explicitManifestWorksWithoutDiscovery() throws Exception {

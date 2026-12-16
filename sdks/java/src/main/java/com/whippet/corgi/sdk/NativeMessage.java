@@ -8,15 +8,15 @@ import java.util.regex.Pattern;
 
 /** One native dispatch. Its binding never follows later handshake updates. */
 final class NativeMessage {
-    record Binding(String name, String id, long revision) {}
+    record Binding(String name, String id, long revision, String manifestHash) {}
     record Pin(Binding binding, String context) {}
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}");
     private final ProjectClient project;
     private final Binding binding, active;
-    private final Map<String, Object> body = new LinkedHashMap<>();
+    private final byte[] payload;
     private String taskId, contextId;
 
-    NativeMessage(ProjectClient project, Binding binding, Binding active, SendMessageRequest request, Manifest manifest) {
+    NativeMessage(ProjectClient project, Binding binding, Binding active, SendMessageRequest request) {
         this.project = project;
         this.binding = binding;
         this.active = active;
@@ -28,6 +28,7 @@ final class NativeMessage {
         if (part == null || (part.getText() == null) == (part.getData() == null) || part.getUrl() != null
                 || part.getRaw() != null || part.getMediaType() != null || part.getFilename() != null || part.getMetadata() != null)
             throw new IllegalArgumentException("Expected text or object input");
+        var body = new LinkedHashMap<String, Object>();
         body.put("name", binding.name());
         body.put("bindingId", binding.id());
         body.put("bindingRevision", binding.revision());
@@ -37,7 +38,12 @@ final class NativeMessage {
         contextId = msg.getContextId();
         if (taskId != null) body.put("taskId", checked(taskId));
         if (contextId != null) body.put("contextId", checked(contextId));
-        if (manifest != null) body.put("manifestHash", manifest.manifestHash());
+        if (binding.manifestHash() != null) body.put("manifestHash", binding.manifestHash());
+        payload = project.client.transport.writeJson(body);
+    }
+
+    String digest() {
+        return CrJson.textHash(new String(payload, java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private static String checked(String id) {
@@ -52,7 +58,6 @@ final class NativeMessage {
     SendMessageResponse send(Duration timeout) {
         var client = project.client;
         var target = uri("send");
-        var payload = client.transport.writeJson(body);
         var policy = client.transport.retryPolicy();
         byte[] data;
         for (int attempt = 1; ; attempt++) {
@@ -88,7 +93,7 @@ final class NativeMessage {
         headers.put("Accept", AgentClient.MEDIA_TYPE_SSE);
         try {
             var response = client.transport.sendStream("POST", uri("stream"), headers,
-                    client.transport.writeJson(body), timeout == null ? client.timeout : timeout);
+                    payload, timeout == null ? client.timeout : timeout);
             return client.track(new EventStream(response.body(), client.transport.objectMapper(), this));
         } catch (CorgiApiException e) {
             project.reject(binding, e);

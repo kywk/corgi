@@ -6,9 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,26 +28,36 @@ type transportFunc func(*http.Request) *http.Response
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r), nil }
 func response(code int, body string) *http.Response {
-	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Date": {time.Now().UTC().Format(http.TimeFormat)}}}
 }
 
 func fixture(t *testing.T) (map[string]exchange, map[string]string) {
-	raw, err := os.ReadFile("../../integration/testdata/availability/cases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var data struct {
-		Wire     map[string]exchange
-		Projects map[string]struct{ ID string }
-	}
-	if err = json.Unmarshal(raw, &data); err != nil {
-		t.Fatal(err)
-	}
+	t.Helper()
+	wire := map[string]exchange{}
 	ids := map[string]string{}
-	for name, p := range data.Projects {
-		ids[name] = p.ID
+	for i, name := range []string{"A", "B", "C", "D"} {
+		id := fmt.Sprintf("prj_019b4a2e-7c12-7000-8000-123456789ab%d", i)
+		ids[name] = id
+		slug := "demo-" + strings.ToLower(name)
+		ref := id
+		if i == 0 {
+			ref = slug
+		}
+		var request any
+		if err := json.Unmarshal([]byte(`{"protocolVersion":"1.0","capabilities":{"required":["agent_bindings"],"optional":["incremental_sync"]},"projects":[{"ref":"`+ref+`","manifestVersion":"1.0","source":"discover"}]}`), &request); err != nil {
+			t.Fatal(err)
+		}
+		result := `"projects": [],"errors":[{"index":0,"code":"project_inaccessible","message":"Project inaccessible","retryable":false,"actionRequired":"admin","traceId":"trace-demo"}]`
+		if i < 2 {
+			result = fmt.Sprintf(`"projects":[{"index":0,"accessClient":"ac_demo","id":"%s","slug": "%s","name":"%s","parentProjectId":null,
+ "permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]},
+ "available":true,"revision":1,"agents": [],"missing":[]}],"errors":[]`, id, slug, name)
+		}
+		body := `{"workspace":{"id":"W","name":"Demo"},"apiKey":{"name":"K","expiresAt":"2027-12-31T23:59:59Z"},
+ "protocolVersion":"1.0","supported":["agent_bindings","incremental_sync"],"negotiated":["agent_bindings","incremental_sync"],` + result + `}`
+		wire["hello"+name] = exchange{http.MethodPost, "/v1/handshake", request, 200, json.RawMessage(body)}
 	}
-	return data.Wire, ids
+	return wire, ids
 }
 func connectTest(t *testing.T, refs []string, f transportFunc, tune ...func(*Options)) *Connection {
 	opts := Options{Endpoint: "https://gateway.example", APIKey: "K", Projects: refs, HTTPClient: &http.Client{Transport: f}}
@@ -65,7 +75,7 @@ func send(a *AgentClient, id string) error {
 	return err
 }
 
-// Shared CR2 handshakes intentionally describe empty projects.
+// Add bound requirements at the synctest clock origin.
 func boundFixture(t *testing.T) (map[string]exchange, map[string]string) {
 	wire, ids := fixture(t)
 	for _, key := range []string{"helloA", "helloB"} {
@@ -75,14 +85,14 @@ func boundFixture(t *testing.T) (map[string]exchange, map[string]string) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"x", "y", "g"} {
-			h.Projects[0].Agents = append(h.Projects[0].Agents, AgentStatus{Name: name, BindingID: "bind_" + name, BindingRevision: 1, Enabled: true, Available: true, Ready: true, Online: "online", Registration: "enabled", StatusValidUntil: time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)})
+			h.Projects[0].Agents = append(h.Projects[0].Agents, AgentStatus{Name: name, BindingID: "bind_" + name, BindingRevision: 1, Enabled: true, Available: true, Ready: true, Online: "online", Registration: "enabled", ObservedAt: time.Unix(946684800, 0), OnlineValidUntil: time.Unix(946684830, 0), StatusValidUntil: time.Unix(946684890, 0)})
 		}
 		w.Response, _ = json.Marshal(h)
 		wire[key] = w
 	}
 	return wire, ids
 }
-func TestAT31ParallelHandshake(t *testing.T) {
+func TestConnectionParallelHandshake(t *testing.T) {
 	wire, ids := fixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -136,7 +146,7 @@ func TestAT31ParallelHandshake(t *testing.T) {
 	})
 }
 
-func TestAT35Open(t *testing.T) {
+func TestConnectionOpen(t *testing.T) {
 	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var n atomic.Int32
@@ -169,7 +179,7 @@ func TestAT35Open(t *testing.T) {
 	})
 }
 
-func TestAT32ExistingTasks(t *testing.T) {
+func TestConnectionExistingTasks(t *testing.T) {
 	wire, ids := fixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var requests atomic.Int32
@@ -203,7 +213,7 @@ func TestAT32ExistingTasks(t *testing.T) {
 	})
 }
 
-func TestAT33RetryBound(t *testing.T) {
+func TestConnectionRetryBound(t *testing.T) {
 	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var attempts int
@@ -236,7 +246,7 @@ func TestAT33RetryBound(t *testing.T) {
 	})
 }
 
-func TestAT31ReopenAndSharedKey(t *testing.T) {
+func TestConnectionReopenAndSharedKey(t *testing.T) {
 	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		var aHellos atomic.Int32
@@ -266,7 +276,7 @@ func TestAT31ReopenAndSharedKey(t *testing.T) {
 		if send(a.Agent("x"), "denied") == nil || a.Status().State != Unauthorized || !b.IsAvailable() {
 			t.Fatal(a.Status(), b.Status())
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(time.Second)
 		if aHellos.Load() != 1 {
 			t.Fatal("automatic reauthorization")
 		}
@@ -283,7 +293,7 @@ func TestAT31ReopenAndSharedKey(t *testing.T) {
 	})
 }
 
-func TestAT35ConcurrentBindings(t *testing.T) {
+func TestConnectionConcurrentBindings(t *testing.T) {
 	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -294,7 +304,7 @@ func TestAT35ConcurrentBindings(t *testing.T) {
 				return response(200, string(wire["helloA"].Response))
 			}
 			polls.Add(1)
-			return response(200, string(wire["A1"].Response))
+			return response(503, "")
 		})
 		defer c.Close()
 		a, b := c.Project("demo-a"), c.Project(ids["A"])
@@ -323,7 +333,7 @@ func TestAT35ConcurrentBindings(t *testing.T) {
 	})
 }
 
-func TestAT32CredentialExpiry(t *testing.T) {
+func TestConnectionCredentialExpiry(t *testing.T) {
 	wire, _ := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		expires := time.Now().Add(time.Second).Format(time.RFC3339)
@@ -333,7 +343,7 @@ func TestAT32CredentialExpiry(t *testing.T) {
 			if r.Method == "POST" {
 				return response(200, strings.Replace(string(wire["helloA"].Response), "2027-12-31T23:59:59Z", expires, 1))
 			}
-			return response(200, string(wire["A1"].Response))
+			return response(503, "")
 		})
 		defer c.Close()
 		synctest.Wait()
@@ -352,7 +362,7 @@ func TestAT32CredentialExpiry(t *testing.T) {
 	})
 }
 
-func TestAT32RevisionAndScope(t *testing.T) {
+func TestConnectionRevisionAndScope(t *testing.T) {
 	wire, ids := boundFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 

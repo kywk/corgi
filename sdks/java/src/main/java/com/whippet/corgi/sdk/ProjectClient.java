@@ -5,27 +5,39 @@ import java.util.*;
 import java.util.concurrent.*;
 import com.whippet.corgi.sdk.PlanResult.*;
 import com.whippet.corgi.sdk.RegistrationResult.Registration;
-import static com.whippet.corgi.sdk.Availability.State.*;
+import static com.whippet.corgi.sdk.Status.Connection.*;
 
 /** Project-local handshake and registration state, guarded by the owning client. */
 public final class ProjectClient {
     final CorgiClient client;
-    private final Corgi.Project spec;
+    private Corgi.Project spec;
     private final Set<String> required = new LinkedHashSet<>();
-    private final Map<String, Availability> observed = new HashMap<>();
+    private final Map<String, Evidence> desired = new LinkedHashMap<>(), retained = new LinkedHashMap<>();
+    private final Map<String, Status> observed = new HashMap<>();
+    private final Map<String, Long> targets = new LinkedHashMap<>();
+    private CompletableFuture<Void> refresh;
+    private boolean handshake = true;
+    private String tag;
+    private long disconnect, expires, minimum, earliest = Long.MIN_VALUE;
+    private int failures, rotation;
+    private long revision = -1;
+    private boolean enabled;
     private final Map<String, NativeMessage.Pin> tasks = recentPins();
-    private final Map<String, NativeMessage.Binding> messages = recentPins();
-    private final Map<NativeMessage.Binding, String> rejected = new HashMap<>();
+    private final Map<String, String> messages = recentPins();
+    private record Version(String id, long revision) {
+        Version(NativeMessage.Binding binding) { this(binding.id(), binding.revision()); }
+    }
+    private final Map<Version, String> rejected = new HashMap<>();
     private ProjectClient delegate;
     private Handshake plan;
     private Registration registration;
     private CorgiApiException failure;
-    private boolean running, submitted;
-    private long generation, confirmed;
+    private boolean running;
+    private long generation;
     private ScheduledFuture<?> check, expiry;
     private String reason = "not_ready";
     String id;
-    Availability.State state = INITIALIZING;
+    Status.Connection state = INITIALIZING;
 
     // Long-running clients retain only recent identifiers, never input or output.
     private static <T> Map<String, T> recentPins() {
@@ -38,10 +50,19 @@ public final class ProjectClient {
 
     ProjectClient(CorgiClient client, Corgi.Project spec) {
         this.client = client;
+        configure(spec);
+    }
+
+    private void configure(Corgi.Project spec) {
         this.spec = spec;
+        required.clear();
+        targets.clear();
         if (spec.manifest() != null) {
-            for (var agent : spec.manifest().document().path("agents"))
-                if (agent.path("required").asBoolean(true)) required.add(agent.get("name").asText());
+            for (var agent : spec.manifest().document().path("agents")) {
+                String name = agent.get("name").asText();
+                targets.put(name, agent.has("bindingRevision") ? agent.get("bindingRevision").asLong() : null);
+                if (agent.path("required").asBoolean(true)) required.add(name);
+            }
         }
     }
 
@@ -50,7 +71,10 @@ public final class ProjectClient {
     }
 
     void mergeInto(ProjectClient other) {
+        var pending = refresh;
+        refresh = null;
         cancel();
+        if (pending != null) pending.complete(null);
         delegate = other;
         client.notifyAll();
     }
@@ -74,7 +98,8 @@ public final class ProjectClient {
     }
 
     public AgentClient agent(String name) {
-        UrlGuard.encodePathSegment(name);
+        if (name == null || !name.matches("[a-z0-9]+(?:-[a-z0-9]+)*"))
+            throw RegistrationProtocol.configuration("Invalid agent name");
         return new AgentClient(this, name);
     }
 
@@ -94,38 +119,57 @@ public final class ProjectClient {
         return client.get(this, path() + "/agents" + CorgiClient.cursorQuery(cursor), AgentListPage.class);
     }
 
-    public Availability status() { return status(null); }
+    public Status status() { return status(null); }
     public boolean isAvailable() { return status().available(); }
+    public boolean isReady() { return status().ready(); }
 
-    Availability status(String name) {
+    Status status(String name) {
         synchronized (client) {
+            client.expireKey();
             var p = root();
-            p.expire();
-            return p.current(name);
+            p.changed(false);
+            return name == null ? p.observed.get(null) : p.current(name, "invoke");
         }
     }
 
-    public boolean waitUntilReady(Duration timeout) throws InterruptedException {
-        return waitUntilReady(null, timeout);
-    }
-
-    boolean waitUntilReady(String name, Duration timeout) throws InterruptedException {
-        long limit = timeout.toNanos(), start = System.nanoTime();
+    Capabilities capabilities(String name) {
         synchronized (client) {
-            while (true) {
-                var p = root();
-                if (status(name).available() && (name != null || p.required.stream().allMatch(n -> status(n).available())))
-                    return true;
-                long remaining = limit - (System.nanoTime() - start);
-                if (remaining <= 0 || p.terminal() || p.failure != null && !p.failure.isRetryable()) return false;
-                TimeUnit.NANOSECONDS.timedWait(client, remaining);
-            }
+            var status = status(name);
+            var active = root().active(name);
+            return new Capabilities(active != null && status.enabled() ? active.agent().capabilities() : List.of());
         }
+    }
+
+    public AutoCloseable subscribe(java.util.function.Consumer<StatusEvent> callback) {
+        Objects.requireNonNull(callback);
+        return client.subscribe(event -> {
+            synchronized (client) {
+                var project = root();
+                if (!event.projectId().equals(project.id) && !event.projectId().equals(project.spec.ref())) return;
+            }
+            callback.accept(event);
+        });
+    }
+
+    public boolean waitUntilReady(Duration timeout) throws InterruptedException { return await(null, timeout, true); }
+    public boolean waitUntilAvailable(Duration timeout) throws InterruptedException { return await(null, timeout, false); }
+
+    boolean await(String name, Duration timeout, boolean ready) throws InterruptedException {
+        return client.await(this, name, timeout, ready);
+    }
+
+    boolean cannotWait(Status status) {
+        var p = root();
+        if (p.terminal() || p.failure != null && !p.failure.isRetryable()) return true;
+        if (status.name() == null)
+            return status.items().stream().anyMatch(s -> p.required.contains(s.name()) && !s.available() && p.cannotWait(s));
+        return status.reason() != null && Set.of("binding_conflict", "version_mismatch", "rejected", "revoked", "retired", "permission_denied",
+                "resource_revoked", "version_conflict", "changes_requested").contains(status.reason());
     }
 
     void require() {
         synchronized (client) {
-            Availability project = status();
+            Status project = status();
             if (root().plan == null) throw new ProjectUnavailableException(project);
         }
     }
@@ -142,14 +186,15 @@ public final class ProjectClient {
                 if (pin == null || !pin.binding().name().equals(name) || !pin.context().equals(msg.getContextId()))
                     throw new CorgiApiException(0, "version_mismatch", "Unknown task or mismatched context", null, false, null);
                 binding = pin.binding();
-                if (p.rejected.containsKey(binding))
-                    throw new CorgiApiException(0, p.rejected.get(binding), "Binding unavailable", null, false, null);
+                if (p.rejected.containsKey(new Version(binding)))
+                    throw new CorgiApiException(0, p.rejected.get(new Version(binding)), "Binding unavailable", null, false, null);
             }
-            var call = new NativeMessage(p, binding, active, request, p.spec.manifest());
+            var call = new NativeMessage(p, binding, active, request);
             if (msg.getMessageId() != null) {
-                var previous = p.messages.putIfAbsent(msg.getMessageId(), binding);
-                if (previous != null && !previous.equals(binding))
-                    throw new CorgiApiException(0, "version_mismatch", "Message binding changed", null, false, null);
+                var digest = call.digest();
+                var previous = p.messages.putIfAbsent(msg.getMessageId(), digest);
+                if (previous != null && !previous.equals(digest))
+                    throw new CorgiApiException(0, "version_mismatch", "Message content or binding changed", null, false, null);
             }
             return call;
         }
@@ -157,11 +202,10 @@ public final class ProjectClient {
 
     private NativeMessage.Binding activeBinding(String name, boolean resume) {
         var project = status();
-        if (!project.available()) throw new ProjectUnavailableException(project);
+        if (plan == null || projectReason(now()) != null) throw new ProjectUnavailableException(project);
         var status = current(name, resume ? "resume" : "invoke");
         if (!status.available()) throw new AgentUnavailableException(status);
-        var agent = plan.project().agents().stream().filter(a -> name.equals(a.name())).findFirst().orElseThrow();
-        return new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision());
+        return active(name).binding();
     }
 
     // A continuation can already be pinned to an older task version when the call starts.
@@ -173,8 +217,8 @@ public final class ProjectClient {
                     throw new CorgiApiException(0, "interrupted", "Retry interrupted", null, false, null);
                 if (!active.equals(activeBinding(binding.name(), resume)))
                     throw new CorgiApiException(0, "version_mismatch", "Binding changed during retry", null, false, null);
-                if (rejected.containsKey(binding))
-                    throw new CorgiApiException(0, rejected.get(binding), "Binding unavailable", null, false, null);
+                if (rejected.containsKey(new Version(binding)))
+                    throw new CorgiApiException(0, rejected.get(new Version(binding)), "Binding unavailable", null, false, null);
                 var remaining = delay.minusNanos(System.nanoTime() - start);
                 if (remaining.isNegative() || remaining.isZero()) return;
                 try {
@@ -196,114 +240,8 @@ public final class ProjectClient {
         }
     }
 
-    private Availability current(String name) { return current(name, "invoke"); }
-
-    private Availability current(String name, String action) {
-        Instant now = client.clock.instant();
-        long revision = plan == null ? -1 : plan.project().revision();
-        if (name == null) return new Availability(state, state == AVAILABLE, reason, revision, now);
-        if (state != AVAILABLE) return new Availability(UNAVAILABLE, false, reason, revision, now);
-        for (var agent : plan.project().agents()) {
-            if (!name.equals(agent.name())) continue;
-            if (agent.registration() != null && !"enabled".equals(agent.registration()))
-                return new Availability(UNAVAILABLE, agent.enabled(), agent.error() != null
-                        ? agent.error().code() : agent.registration(), revision, now);
-            if (agent.available() && agent.error() == null) {
-                String denial = rejected.get(new NativeMessage.Binding(name, agent.bindingId(), agent.bindingRevision()));
-                if (agent.statusValidUntil() != null && !now.isBefore(agent.statusValidUntil())) denial = "snapshot_expired";
-                if (denial == null && !plan.project().permissions().actions().contains(action)) denial = "permission_denied";
-                return new Availability(denial == null ? AVAILABLE : UNAVAILABLE, true, denial, revision, now);
-            }
-        }
-        if (registration != null) {
-            for (var item : registration.items()) {
-                if ("agent".equals(item.kind()) && name.equals(item.name()) && !"enabled".equals(item.status()))
-                    return new Availability(UNAVAILABLE, false, item.error() == null ? item.status() : item.error().code(),
-                            revision, now);
-            }
-        }
-        for (var agent : plan.project().agents()) {
-            if (!name.equals(agent.name())) continue;
-            String why = agent.error() == null ? agent.reason() : agent.error().code();
-            if (why == null) why = agent.enabled() ? "agent_unavailable" : "unassigned";
-            return new Availability(UNAVAILABLE, agent.enabled(), why, revision, now);
-        }
-        return new Availability(UNAVAILABLE, false, "unassigned", revision, now);
-    }
-
-    private void changed() {
-        observe(null);
-        var names = new TreeSet<String>();
-        for (String name : observed.keySet()) if (name != null) names.add(name);
-        if (plan != null) for (var agent : plan.project().agents()) names.add(agent.name());
-        names.forEach(this::observe);
-        client.notifyAll();
-    }
-
-    private void observe(String name) {
-        Availability next = current(name);
-        Availability old = observed.put(name, next);
-        if (old == null) old = new Availability(INITIALIZING, false, "not_ready", -1, next.observedAt());
-        if (id != null && (old.state() != next.state() || !Objects.equals(old.reason(), next.reason())
-                || old.enabled() != next.enabled()))
-            client.publish(new Availability.Change(id, name, old, next));
-    }
-
-    private void expire() {
-        client.expireKey();
-        if (plan != null && state == AVAILABLE && client.ticker.getAsLong() - confirmed >= client.ttl.toNanos()) {
-            state = UNAVAILABLE;
-            reason = "snapshot_expired";
-            changed();
-        }
-    }
-
-    private boolean terminal() { return state == CLOSED || state == ARCHIVED || state == UNAUTHORIZED; }
-
-    void start() {
-        state = HANDSHAKING;
-        reason = "not_ready";
-        failure = null;
-        changed();
-        schedule(Duration.ZERO);
-    }
-
-    public void refresh() {
-        synchronized (client) {
-            ProjectClient p = root();
-            if (!p.terminal() && !p.running) p.schedule(Duration.ZERO);
-        }
-    }
-
-    private void schedule(Duration delay) {
-        if (check != null) check.cancel(false);
-        long seq = ++generation;
-        long nanos = delay.compareTo(Duration.ofNanos(Long.MAX_VALUE)) > 0 ? Long.MAX_VALUE : delay.toNanos();
-        check = client.scheduler.schedule(() -> poll(seq), nanos, TimeUnit.NANOSECONDS);
-    }
-
-    private void cancel() {
-        generation++;
-        if (check != null) check.cancel(true);
-        if (expiry != null) expiry.cancel(false);
-        running = false;
-    }
-
-    void stop(Availability.State next, String why) {
-        cancel();
-        state = next;
-        reason = why;
-        plan = null;
-        tasks.clear();
-        messages.clear();
-        rejected.clear();
-        registration = null;
-        submitted = false;
-        changed();
-    }
-
     private boolean needsSubmission(Handshake hello) {
-        if (submitted || spec.manifest() == null || spec.registration() == Corgi.Registration.VERIFY_ONLY)
+        if (spec.manifest() == null || spec.registration() == Corgi.Registration.VERIFY_ONLY)
             return false;
         var p = hello.project();
         var actions = p.permissions().actions();
@@ -322,66 +260,405 @@ public final class ProjectClient {
         return false;
     }
 
+    void reject(NativeMessage.Binding binding, CorgiApiException error) {
+        synchronized (client) {
+            if ("AuthenticationError".equals(error.getCategory())) client.invalidate("invalid_key");
+            else if (!root().terminal() && Set.of("project_inaccessible", "access_client_mismatch", "project_suspended").contains(error.getCode()))
+                root().stop(UNAUTHORIZED, error.getCode());
+            else if (binding != null && !terminal() && Set.of("version_mismatch", "resource_revoked",
+                    "binding_disabled", "binding_conflict", "version_conflict", "permission_denied", "evidence_expired").contains(error.getCode())) {
+                rejected.put(new Version(binding), error.getCode());
+                tag = null;
+                if (!running && active(binding.name()) != null && binding.equals(active(binding.name()).binding()))
+                    schedule(0);
+                changed();
+            }
+        }
+    }
+
+    private boolean terminal() { return state == CLOSED || state == UNAUTHORIZED; }
+    boolean unstarted() { return check == null; }
+    private long now() { return client.ticker.getAsLong(); }
+    private Evidence active(String name) { return retained.getOrDefault(name, desired.get(name)); }
+
+    private String projectReason(long now) {
+        if (plan == null || !enabled) return reason;
+        return now >= expires ? "snapshot_expired" : null;
+    }
+
+    private Status current(String name, String action) {
+        long now = now();
+        var evidence = active(name);
+        var a = evidence == null ? AgentStatus.unassigned(name) : evidence.agent();
+        var next = desired.get(name);
+        boolean holding = retained.containsKey(name);
+        var target = next == null ? null : next.agent();
+        String progress = target == null ? null : target.registration();
+        Long wanted = targets.get(name);
+        if (target != null) {
+            if (target.desiredRevision() != null) wanted = target.desiredRevision();
+            else if (target.bindingRevision() != null) wanted = target.bindingRevision();
+        }
+        var problem = a.error();
+        if (registration != null && progress == null && (target == null || !target.enabled())) {
+            for (var item : registration.items()) {
+                if ("agent".equals(item.kind()) && name.equals(item.name())) {
+                    progress = item.status();
+                    if (item.bindingRevision() != null) wanted = item.bindingRevision();
+                    if (!holding) problem = item.error();
+                    break;
+                }
+            }
+        }
+        String why = projectReason(now);
+        boolean valid = why == null && evidence != null && now < evidence.validUntil();
+        String denial = a.bindingId() == null ? null : rejected.get(new Version(evidence.binding()));
+        if (why == null && denial != null) why = denial;
+        if (why == null && !holding && progress != null && !"enabled".equals(progress))
+            why = problem != null && !"unassigned".equals(problem.code()) ? problem.code() : progress;
+        if (why == null && problem != null) why = problem.code();
+        if (why == null && !valid) why = "snapshot_expired";
+        if (why == null && !plan.project().permissions().actions().contains(action)) why = "permission_denied";
+        if (why == null && !a.available()) why = a.reason() == null ? "agent_unavailable" : a.reason();
+        String online = valid && denial == null && now < evidence.onlineUntil() ? a.online() : "unknown";
+        boolean live = "online".equals(online);
+        if (why == null && !live && !(a.allowQueue() && spec.dispatch() == Corgi.Dispatch.ALLOW_QUEUE))
+            why = "offline".equals(online) ? "agent_offline" : "online_unknown";
+        boolean available = why == null && a.enabled();
+        Long active = a.activeRevision() != null ? a.activeRevision() : a.enabled() ? a.bindingRevision() : null;
+        return new Status(state, id, name, revision, required.contains(name), valid && a.enabled() && denial == null, online,
+                available, available && live && a.ready(), why == null ? a.reason() : why,
+                a.bindingId(), a.bindingRevision(), progress, active, wanted,
+                holding || a.pendingApproval() || progress != null && Set.of("submitted", "pending_review",
+                        "reviewing", "testing", "approved").contains(progress),
+                a.observedAt(), a.lastOnlineAt(), a.onlineValidUntil(), a.statusValidUntil(), problem, List.of());
+    }
+
+    private void emit(String type, Status before, Status after) {
+        client.publish(new StatusEvent(type, id == null ? spec.ref() : id, after.name(), before, after, client.clock.instant()));
+    }
+
+    private void observe(Status next) {
+        var old = observed.put(next.name(), next);
+        if (next.name() == null) {
+            if (old == null || old.connection() != next.connection()) emit("connectionChanged", old, next);
+            if (!next.sameState(old)) emit("projectStatusChanged", old, next);
+            return;
+        }
+        if (!next.sameRegistration(old) && (old != null || next.registration() != null)) emit("registrationChanged", old, next);
+        if (!next.sameBinding(old) && (old != null || next.bindingId() != null)) emit("bindingChanged", old, next);
+        if (!next.sameState(old)) {
+            emit("agentStatusChanged", old, next);
+            if ((old == null || !old.online().equals(next.online())) && !"unknown".equals(next.online()))
+                emit(next.online(), old, next);
+            if (old == null ? next.available() : next.available() != old.available())
+                emit(next.available() ? "available" : "unavailable", old, next);
+        }
+    }
+
+    private void changed() { changed(true); }
+
+    private void changed(boolean signal) {
+        long now = now();
+        if (plan != null && now >= disconnect && !terminal() && state != INITIALIZING) state = DISCONNECTED;
+        var names = new LinkedHashSet<>(targets.keySet());
+        names.addAll(desired.keySet());
+        var items = names.stream().map(n -> current(n, "invoke")).toList();
+        String why = handshake && plan != null && !terminal() ? "not_ready" : projectReason(now);
+        observe(Status.group(state, id, revision, why == null, why, items, required));
+        items.forEach(this::observe);
+        for (var name : new ArrayList<>(observed.keySet())) {
+            if (name != null && !names.contains(name)) {
+                observe(current(name, "invoke"));
+                observed.remove(name);
+            }
+        }
+        if (signal) client.notifyAll();
+    }
+
+    private void armExpiry() {
+        if (expiry != null) expiry.cancel(false);
+        long now = now();
+        long next = Long.MAX_VALUE;
+        if (disconnect > now) next = disconnect;
+        if (expires > now) next = Math.min(next, expires);
+        for (var name : observed.keySet()) {
+            var e = active(name);
+            if (e == null) continue;
+            if (e.onlineUntil() > now) next = Math.min(next, e.onlineUntil());
+            if (e.validUntil() > now) next = Math.min(next, e.validUntil());
+        }
+        if (next == Long.MAX_VALUE) return;
+        expiry = client.scheduler.schedule(() -> {
+            synchronized (client) {
+                client.expireKey();
+                if (terminal() || delegate != null) return;
+                changed();
+                armExpiry();
+            }
+        }, next - now, TimeUnit.NANOSECONDS);
+    }
+
+    public Diff reloadManifest(ManifestInput input) { return reloadManifest(input, ReloadMode.WHEN_APPROVED); }
+
+    public Diff reloadManifest(ManifestInput input, ReloadMode mode) {
+        var manifest = Corgi.validate(input);
+        synchronized (client) {
+            client.checkKey();
+            return root().reload(manifest, Objects.requireNonNull(mode));
+        }
+    }
+
+    private static Map<String, String> hashes(Manifest manifest) {
+        var hashes = new LinkedHashMap<String, String>();
+        if (manifest != null) for (var item : manifest.handshakeProject("manifest").path("agents"))
+            hashes.put(item.path("name").asText(), item.path("requirementHash").asText());
+        return hashes;
+    }
+
+    private Diff reload(Manifest manifest, ReloadMode mode) {
+        var doc = manifest.document();
+        if (!spec.ref().equals(manifest.ref()) && !manifest.ref().equals(id)
+                && (plan == null || !manifest.ref().equals(plan.project().slug()))
+                || plan != null && (doc.has("accessClient") && !doc.path("accessClient").asText().equals(plan.project().accessClient())
+                || doc.path("project").has("slug") && !doc.at("/project/slug").asText().equals(plan.project().slug())))
+            throw RegistrationProtocol.configuration("Reload changed project or access client");
+        var prior = spec.manifest();
+        var before = hashes(prior);
+        var after = hashes(manifest);
+        var diff = new Diff(prior == null ? null : prior.manifestHash(), manifest.manifestHash(),
+                after.keySet().stream().filter(n -> !before.containsKey(n)).toList(),
+                after.keySet().stream().filter(n -> before.containsKey(n) && (!before.get(n).equals(after.get(n))
+                        || !prior.resources().equals(manifest.resources()))).toList(),
+                before.keySet().stream().filter(n -> !after.containsKey(n)).toList());
+        var replacement = new Corgi.Project(manifest.ref(), manifest,
+                spec.source() == Corgi.Source.HYBRID ? spec.source() : Corgi.Source.MANIFEST,
+                spec.registration(), spec.profile(), spec.dispatch());
+        var keep = new LinkedHashMap<String, Evidence>();
+        if (mode == ReloadMode.WHEN_APPROVED) for (var name : after.keySet()) {
+            var old = active(name);
+            if (old != null && old.manifest() != null && old.approved() && now() < old.validUntil()
+                    && !rejected.containsKey(new Version(old.binding()))) keep.put(name, old);
+        }
+        cancel();
+        retained.clear();
+        retained.putAll(keep);
+        desired.clear();
+        configure(replacement);
+        registration = null;
+        start();
+        return diff;
+    }
+
+    void start() {
+        state = INITIALIZING;
+        if (plan == null) reason = "not_ready";
+        failure = null;
+        handshake = true;
+        rotation = failures = 0;
+        tag = null;
+        changed();
+        armExpiry();
+        schedule(0);
+    }
+
+    public void refresh() throws InterruptedException {
+        CompletableFuture<Void> pending;
+        synchronized (client) { pending = requestRefresh(); }
+        CorgiClient.awaitRefresh(pending);
+    }
+
+    CompletableFuture<Void> requestRefresh() {
+        if (delegate != null) return root().requestRefresh();
+        if (terminal()) return CompletableFuture.failedFuture(failure == null
+                ? new ProjectUnavailableException(status()) : failure);
+        if (refresh == null) {
+            refresh = new CompletableFuture<>();
+            if (!running) schedule(0);
+        }
+        return refresh;
+    }
+
+    private void schedule(long delayMillis) {
+        if (check != null) check.cancel(false);
+        long seq = ++generation;
+        long delay = Math.max(TimeUnit.MILLISECONDS.toNanos(delayMillis),
+                earliest == Long.MIN_VALUE ? 0 : earliest - now());
+        check = client.scheduler.schedule(() -> poll(seq), delay, TimeUnit.NANOSECONDS);
+    }
+
+    private void cancel() {
+        generation++;
+        if (check != null) check.cancel(true);
+        if (expiry != null) expiry.cancel(false);
+        running = false;
+        if (refresh != null) refresh.cancel(false);
+        refresh = null;
+    }
+
+    void stop(Status.Connection next, String why) {
+        if (refresh != null && next == UNAUTHORIZED)
+            refresh.completeExceptionally(failure != null ? failure :
+                    new CorgiApiException(401, why, "Authorization lost", null, false, null));
+        cancel();
+        state = next;
+        reason = why;
+        plan = null;
+        desired.clear();
+        retained.clear();
+        tasks.clear();
+        messages.clear();
+        rejected.clear();
+        registration = null;
+        changed();
+    }
+
+    // Alternate desired and retained manifests. Each tick issues just one request.
+    private Corgi.Project nextProjection() {
+        if (retained.isEmpty() || rotation++ % 2 == 0) return spec;
+        var manifests = retained.values().stream().map(Evidence::manifest).distinct().toList();
+        var old = manifests.get((rotation / 2 - 1) % manifests.size());
+        return new Corgi.Project(old, Corgi.Source.MANIFEST, Corgi.Registration.VERIFY_ONLY);
+    }
+
+    private void accept(Corgi.Project projection, ProjectResult p, Heartbeat.Time time) {
+        if (p.revision() < revision || p.serverMinInterval() != null && p.serverMinInterval() < 0)
+            throw Heartbeat.invalid();
+        boolean old = projection != spec;
+        var updates = new LinkedHashMap<String, Evidence>();
+        for (var a : p.agents()) {
+            var prev = (old ? retained : desired).get(a.name());
+            if (old && (prev == null || prev.manifest() != projection.manifest())) continue;
+            if (prev != null && p.revision() == revision && a.observedAt() != null
+                    && prev.agent().observedAt() != null && a.observedAt().isBefore(prev.agent().observedAt()))
+                throw Heartbeat.invalid();
+            var e = Evidence.from(a, projection.manifest(), time, prev);
+            updates.put(a.name(), e);
+        }
+        for (var e : updates.values()) {
+            if (e.binding() == null) continue;
+            var version = new Version(e.binding());
+            if (e.agent().error() != null && "resource_revoked".equals(e.agent().error().code()))
+                rejected.put(version, "resource_revoked");
+            if (e.approved() && e.agent().available() && Set.of("permission_denied", "binding_disabled",
+                    "evidence_expired").contains(rejected.getOrDefault(version, ""))) rejected.remove(version);
+        }
+        if (old) {
+            updates.forEach((name, e) -> {
+                if (!retained.get(name).sameVersion(e) || !e.approved()) retained.remove(name);
+                else retained.put(name, e);
+            });
+        } else {
+            desired.clear();
+            desired.putAll(updates);
+            desired.forEach((name, e) -> {
+                var previous = retained.get(name);
+                if (previous != null && e.replaces(previous)) retained.remove(name);
+            });
+        }
+        enabled = p.available();
+        if (!enabled) retained.clear();
+        revision = p.revision();
+        reason = enabled ? null : "project_unavailable";
+        minimum = TimeUnit.SECONDS.toMillis(Objects.requireNonNullElse(p.serverMinInterval(), 0L));
+        expires = time.start() + TimeUnit.SECONDS.toNanos(90);
+    }
+
+    private boolean fresh() {
+        long now = now();
+        return now < expires && desired.values().stream().allMatch(e -> now < e.validUntil() && now < e.onlineUntil());
+    }
+
+    private static long after(long start, long delay) {
+        return start > Long.MAX_VALUE - delay ? Long.MAX_VALUE : start + delay;
+    }
+
+    private void success(Heartbeat.Time time) {
+        state = CONNECTED;
+        failures = 0;
+        failure = null;
+        disconnect = after(time.end(), TimeUnit.MILLISECONDS.toNanos(Heartbeat.connectionMillis(spec.profile(), minimum)));
+        earliest = after(time.end(), TimeUnit.MILLISECONDS.toNanos(minimum));
+        changed();
+        armExpiry();
+    }
+
     private void poll(long seq) {
+        Corgi.Project projection;
+        Handshake previous;
+        boolean hello;
+        String validator;
         synchronized (client) {
             client.expireKey();
             if (generation != seq) return;
             running = true;
+            previous = plan;
+            hello = handshake || spec.manifest() != null && targets.isEmpty();
+            projection = hello ? spec : nextProjection();
+            validator = fresh() ? tag : null;
         }
         boolean write = false;
-        Duration delay = client.interval;
         try {
-            Handshake hello = client.protocol.handshake(spec, client.attempts);
-            synchronized (client) {
-                if (generation != seq) return;
-                var p = hello.project();
-                if (id != null && !id.equals(p.id()))
-                    throw new CorgiApiException(403, "project_inaccessible", "Project changed", null, false, null);
-                if (plan != null && p.revision() < plan.project().revision())
-                    throw new CorgiApiException(409, "revision_conflict", "Stale response", null, false, null);
-                if (!client.bind(this, hello)) return;
-                id = p.id();
-                plan = hello;
-                if (!submitted || registration != null) failure = null;
-                confirmed = client.ticker.getAsLong();
-                state = p.available() ? AVAILABLE : UNAVAILABLE;
-                reason = p.available() ? null : "project_unavailable";
-                if (expiry != null) expiry.cancel(false);
-                expiry = client.scheduler.schedule(() -> {
-                    synchronized (client) { expire(); }
-                }, client.ttl.toNanos(), TimeUnit.NANOSECONDS);
-                if (p.serverMinInterval() != null && p.serverMinInterval() > delay.getSeconds())
-                    delay = Duration.ofSeconds(p.serverMinInterval());
-                write = needsSubmission(hello);
-                changed();
-            }
-            if (write) {
-                var result = client.protocol.submit(spec, hello, client.attempts);
+            if (hello) {
+                var reply = client.protocol.handshake(projection, 1);
+                var result = reply.value();
                 synchronized (client) {
                     if (generation != seq) return;
-                    registration = result;
-                    submitted = true;
-                    changed();
+                    var p = result.project();
+                    if (id != null && !id.equals(p.id()))
+                        throw new CorgiApiException(403, "project_inaccessible", "Project changed", null, false, null);
+                    if (!client.bind(this, result)) return;
+                    id = p.id();
+                    accept(projection, p, reply.time());
+                    plan = result;
+                    write = handshake && needsSubmission(result);
+                    handshake = false;
+                    success(reply.time());
+                }
+                if (write) {
+                    var resultItems = client.protocol.submit(projection, result, client.attempts);
+                    synchronized (client) {
+                        if (generation != seq) return;
+                        registration = resultItems;
+                        changed();
+                    }
+                }
+            } else {
+                var reply = Heartbeat.read(client, projection, previous.project(), validator);
+                synchronized (client) {
+                    client.expireKey();
+                    if (generation != seq) return;
+                    var snapshot = reply.snapshot();
+                    if (snapshot == null) {
+                        if (!fresh()) throw Heartbeat.invalid();
+                    } else {
+                        var updated = Heartbeat.projectWithAgents(previous.project(), snapshot, snapshot.agents());
+                        accept(projection, updated, reply.time());
+                        if (projection == spec) plan = new Handshake(previous.ref(), previous.workspace(),
+                                previous.apiKey(), previous.supported(), previous.negotiated(), updated);
+                    }
+                    tag = reply.tag();
+                    success(reply.time());
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            delay = null;
-        } catch (CorgiApiException e) {
+        } catch (RuntimeException error) {
             synchronized (client) {
                 if (generation != seq) return;
+                var e = error instanceof CorgiApiException api ? api : Heartbeat.invalid();
                 failure = e;
-                if (e.getStatusCode() == 401 || "AuthenticationError".equals(e.getCategory())) {
-                    client.invalidate("invalid_key");
-                } else if (!write && !e.isRetryable()) {
-                    stop(UNAUTHORIZED, e.getCode());
-                } else {
-                    if (!write && plan == null) {
-                        state = UNAVAILABLE;
-                        reason = e.getCode();
+                tag = null;
+                if ("AuthenticationError".equals(e.getCategory())) client.invalidate("invalid_key");
+                else if (!write && !e.isRetryable()) stop(UNAUTHORIZED, e.getCode());
+                else {
+                    if (!write) {
+                        if (state != DISCONNECTED) state = DEGRADED;
+                        if (plan == null) reason = e.getCode();
                     }
-                    if (write && !e.isRetryable()) submitted = true;
-                    if (e.getRetryAfter() != null && e.getRetryAfter().compareTo(delay) > 0) delay = e.getRetryAfter();
+                    failures++;
+                    long retry = e.getRetryAfter() == null ? 0 : TimeUnit.NANOSECONDS.convert(e.getRetryAfter());
+                    earliest = after(now(), Math.max(TimeUnit.MILLISECONDS.toNanos(minimum), retry));
                     changed();
                 }
             }
@@ -389,21 +666,13 @@ public final class ProjectClient {
             synchronized (client) {
                 if (generation == seq) {
                     running = false;
-                    if (delay != null) schedule(delay);
+                    if (refresh != null) {
+                        if (failure == null) refresh.complete(null);
+                        else refresh.completeExceptionally(failure);
+                        refresh = null;
+                    }
+                    schedule(Heartbeat.delayMillis(spec.profile(), failures));
                 }
-            }
-        }
-    }
-
-    void reject(NativeMessage.Binding binding, CorgiApiException error) {
-        synchronized (client) {
-            if (error.getStatusCode() == 401) client.invalidate("invalid_key");
-            else if (!root().terminal() && "project_inaccessible".equals(error.getCode()))
-                root().stop(UNAUTHORIZED, error.getCode());
-            else if (binding != null && !terminal() && Set.of("version_mismatch", "resource_revoked",
-                    "binding_disabled", "binding_conflict", "version_conflict").contains(error.getCode())) {
-                rejected.put(binding, error.getCode());
-                changed();
             }
         }
     }

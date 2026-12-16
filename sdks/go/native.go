@@ -8,11 +8,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var messageIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
 
 type nativeMessage struct {
+	view            *projection
 	Name            string          `json:"name"`
 	BindingID       string          `json:"bindingId"`
 	BindingRevision int64           `json:"bindingRevision"`
@@ -24,6 +26,7 @@ type nativeMessage struct {
 }
 
 type taskPin struct {
+	view                       *projection
 	name, bindingID, contextID string
 	revision                   int64
 }
@@ -34,19 +37,30 @@ func (m *nativeMessage) guard(p *Project) error {
 	defer p.c.mu.Unlock()
 	p = p.root()
 	p.expire()
-	if err := p.check(m.Name); err != nil {
+	if err := p.check(""); err != nil {
 		return err
 	}
 	st := p.targets[m.Name]
-	if st.BindingID != m.BindingID || st.BindingRevision != m.BindingRevision || m.BindingID == "" || m.BindingRevision < 1 {
-		return versionConflict()
-	}
 	action := "invoke"
 	if m.TaskID != "" {
 		action = "resume"
-		if p.tasks[m.TaskID] != (taskPin{m.Name, m.BindingID, m.ContextID, m.BindingRevision}) {
+		if p.tasks[m.TaskID] != (taskPin{m.view, m.Name, m.BindingID, m.ContextID, m.BindingRevision}) || m.view == nil {
 			return versionConflict()
 		}
+		if m.view != p.activeProjection(m.Name) {
+			st = m.view.statuses[m.Name].at(time.Now())
+		}
+	} else if m.view != p.activeProjection(m.Name) {
+		return versionConflict()
+	}
+	if !st.Available {
+		if m.view == p.activeProjection(m.Name) {
+			return p.check(m.Name)
+		}
+		return &AgentUnavailableError{Status: st.clone()}
+	}
+	if st.BindingID != m.BindingID || st.BindingRevision != m.BindingRevision || m.BindingID == "" || m.BindingRevision < 1 || st.ManifestHash != m.ManifestHash {
+		return versionConflict()
 	}
 	if !slices.Contains(p.result.Permissions.Actions, action) {
 		return denied("permission_denied")
@@ -90,9 +104,19 @@ func (a *AgentClient) nativeRequest(req SendMessageRequest, opts []CallOption) (
 	p.c.mu.Lock()
 	p = p.root()
 	st := p.targets[a.alias]
-	m := &nativeMessage{
+	view := p.activeProjection(a.alias)
+	if msg.TaskID != "" {
+		pin, ok := p.tasks[msg.TaskID]
+		if !ok || pin.name != a.alias || pin.contextID != msg.ContextID {
+			p.c.mu.Unlock()
+			return co, nil, versionConflict()
+		}
+		view = pin.view
+		st.BindingID, st.BindingRevision, st.ManifestHash = pin.bindingID, pin.revision, view.declaration.manifest.ManifestHash
+	}
+	m := &nativeMessage{view: view,
 		Name: a.alias, BindingID: st.BindingID, BindingRevision: st.BindingRevision,
-		ManifestHash: p.declaration.manifest.ManifestHash, MessageID: msg.MessageID,
+		ManifestHash: st.ManifestHash, MessageID: msg.MessageID,
 		ContextID: msg.ContextID, TaskID: msg.TaskID, Input: raw,
 	}
 	p.c.mu.Unlock()
@@ -121,10 +145,13 @@ func (m *nativeMessage) decode(p *Project, raw []byte) (*Task, error) {
 	default:
 		return nil, invalidTask()
 	}
-	pin := taskPin{m.Name, m.BindingID, out.ContextID, m.BindingRevision}
+	pin := taskPin{m.view, m.Name, m.BindingID, out.ContextID, m.BindingRevision}
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	p = p.root()
+	if p.ctx.Err() != nil {
+		return nil, context.Canceled
+	}
 	if prior, ok := p.tasks[out.TaskID]; ok && prior != pin {
 		return nil, versionConflict()
 	}

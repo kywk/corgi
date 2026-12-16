@@ -12,6 +12,9 @@ import (
 type State string
 
 const (
+	Connected    State = "CONNECTED"
+	Degraded     State = "DEGRADED"
+	Disconnected State = "DISCONNECTED"
 	Initializing State = "INITIALIZING"
 	Handshaking  State = "HANDSHAKING"
 	Available    State = "AVAILABLE"
@@ -23,15 +26,24 @@ const (
 )
 
 type Status struct {
-	Registration, BindingID string
-	BindingRevision         int64
-	ValidUntil              time.Time
-	ProjectID, Alias, Kind  string
-	State                   State
-	Enabled                 bool
-	Reason                  string
-	Revision                int64
-	ObservedAt              time.Time
+	DesiredManifestHash, DesiredReason               string
+	Registration, BindingID                          string
+	BindingRevision                                  int64
+	Connection                                       State
+	Name, Online, ManifestHash                       string
+	Available, Ready, AllowQueue, PendingApproval    bool
+	LastOnlineAt, OnlineValidUntil, StatusValidUntil time.Time
+	ActiveRevision, DesiredRevision                  int64
+	Error                                            *SDKError
+	Capabilities                                     Capabilities
+	UnavailableAgents, UnreadyAgents                 []string
+	health, valid                                    time.Time
+	ProjectID, Alias, Kind                           string
+	State                                            State
+	Enabled                                          bool
+	Reason                                           string
+	Revision                                         int64
+	ObservedAt                                       time.Time
 }
 type StatusEvent struct {
 	Type, ProjectID, Alias string
@@ -101,16 +113,46 @@ func (c *Connection) Subscribe(fn func(StatusEvent)) func() {
 	}
 }
 
-func (p *Project) notify(before, after Status) {
-	if before.State == after.State && before.Reason == after.Reason && before.Enabled == after.Enabled {
-		return
+type Capabilities []string
+type AgentInfo = Status
+
+func (s Status) clone() Status {
+	s.Error = s.Error.clone()
+	s.Capabilities = slices.Clone(s.Capabilities)
+	return s
+}
+
+func (s Status) at(now time.Time) Status {
+	if !now.Before(s.health) {
+		s.Online = "unknown"
+		s.health = time.Time{}
 	}
-	kind := "project.statusChanged"
-	if after.Alias != "" {
-		kind = "agent.statusChanged"
+	if s.Online != "online" {
+		s.Ready = false
+		if s.Available && !s.AllowQueue {
+			s.block("agent_offline")
+			if s.Online == "unknown" {
+				s.Reason = "online_unknown"
+			}
+		}
 	}
-	e := StatusEvent{kind, p.id, after.Alias, before, after, after.Reason, p.state.Revision, time.Now()}
+	if !now.Before(s.valid) {
+		if s.Available || !s.valid.IsZero() && s.Enabled && s.Error == nil {
+			s.block("status_expired")
+		}
+		s.valid = time.Time{}
+	}
+	return s
+}
+func (s *Status) block(reason string) {
+	s.State = Unavailable
+	s.Available = false
+	s.Ready = false
+	s.Reason = reason
+}
+func (p *Project) emit(kind string, b, a Status) {
 	for l := range p.c.listeners {
+		e := StatusEvent{kind, p.id, a.Alias, b.clone(), a.clone(), a.Reason, p.state.Revision, time.Now()}
 		l.queue = append(l.queue, e)
 		select {
 		case l.wake <- struct{}{}:
@@ -118,15 +160,61 @@ func (p *Project) notify(before, after Status) {
 		}
 	}
 }
+
+func (p *Project) notify(b, a Status) {
+	if a.Alias == "" {
+		if b.State != a.State || b.Reason != a.Reason || b.Enabled != a.Enabled || b.Connection != a.Connection {
+			p.emit("projectStatusChanged", b, a)
+		}
+		return
+	}
+	reg := b.DesiredManifestHash != a.DesiredManifestHash || b.DesiredReason != a.DesiredReason || b.Registration != a.Registration || b.PendingApproval != a.PendingApproval || b.DesiredRevision != a.DesiredRevision
+	binding := b.BindingID != a.BindingID || b.BindingRevision != a.BindingRevision || b.ActiveRevision != a.ActiveRevision
+	if reg || binding || b.State != a.State || b.Reason != a.Reason || b.Enabled != a.Enabled || b.Online != a.Online || b.Ready != a.Ready || b.AllowQueue != a.AllowQueue || !slices.Equal(b.Capabilities, a.Capabilities) {
+		p.emit("agentStatusChanged", b, a)
+	}
+	if reg {
+		p.emit("registrationChanged", b, a)
+	}
+	if binding {
+		p.emit("bindingChanged", b, a)
+	}
+}
+
+func (a *AgentClient) Subscribe(fn func(StatusEvent)) func() {
+	if a.project == nil || fn == nil {
+		return func() {}
+	}
+	return a.project.c.Subscribe(func(e StatusEvent) {
+		if e.Type != "agentStatusChanged" || e.Alias != a.alias || e.ProjectID != a.project.Status().ProjectID {
+			return
+		}
+		e.Type = "statusChanged"
+		fn(e)
+		if e.Before.Online != e.After.Online && e.After.Online != "unknown" {
+			e.Type = e.After.Online
+			fn(e)
+		}
+		if e.Before.Available != e.After.Available {
+			e.Type = "unavailable"
+			if e.After.Available {
+				e.Type = "available"
+			}
+			fn(e)
+		}
+	})
+}
+
 func effective(project, target Status, alias string) Status {
 	if target.State == "" {
-		target = Status{State: Unavailable, Reason: "not_ready", Revision: project.Revision}
+		target = Status{State: Unavailable, Online: "unknown", Reason: "not_ready", Revision: project.Revision}
 	}
 	target.ProjectID = project.ProjectID
 	target.Alias = alias
+	target.Name = alias
+	target.Connection = project.Connection
 	if project.State != Available {
-		target.State = Unavailable
-		target.Reason = project.Reason
+		target.block(project.Reason)
 		if project.State == Closed {
 			target.State = Closed
 		}
@@ -134,13 +222,51 @@ func effective(project, target Status, alias string) Status {
 	return target
 }
 
-// transition atomically publishes a snapshot. Callers hold the connection lock.
+func (c *Connection) signal() { close(c.changed); c.changed = make(chan struct{}) }
+func (c *Connection) projects() []*Project {
+	var projects []*Project
+	for _, ref := range slices.Sorted(maps.Keys(c.refs)) {
+		p := c.refs[ref]
+		if !slices.Contains(projects, p) {
+			projects = append(projects, p)
+		}
+	}
+	return projects
+}
+func (c *Connection) connectionState() State {
+	if c.closed {
+		return Closed
+	}
+	if c.invalid {
+		return Unauthorized
+	}
+	states := map[State]bool{}
+	for _, p := range c.refs {
+		states[p.state.Connection] = true
+	}
+	if len(states) == 1 {
+		for s := range states {
+			return s
+		}
+	}
+	if len(states) == 2 && states[Initializing] && states[Connected] {
+		return Initializing
+	}
+	return Degraded
+}
+
+// transition publishes all dimensions and re-arms only the earliest expiry.
+// All callers hold the connection lock.
 func (p *Project) transition(state Status, targets map[string]Status) {
 	old, previous := p.state, p.targets
 	p.state, p.targets = state, targets
-	close(p.changed)
-	p.changed = make(chan struct{})
-	if len(p.c.listeners) > 0 {
+	c := p.c
+	c.signal()
+	if next := c.connectionState(); next != c.aggregate {
+		p.emit("connectionChanged", Status{State: c.aggregate}, Status{State: next, Reason: state.Reason})
+		c.aggregate = next
+	}
+	if len(c.listeners) > 0 {
 		p.notify(old, state)
 		aliases := maps.Clone(p.known)
 		for k := range previous {
@@ -158,32 +284,22 @@ func (p *Project) transition(state Status, targets map[string]Status) {
 		p.expiry = nil
 	}
 	p.nextExpiry = time.Time{}
-	if state.State == Closed || state.State == Unauthorized || state.State == Archived {
+	if p.ctx.Err() != nil {
 		return
 	}
-	var deadline time.Time
-	consider := func(s Status) {
-		if s.ObservedAt.IsZero() || s.Reason == "snapshot_expired" {
-			return
-		}
-		d := s.ObservedAt.Add(p.c.opts.SnapshotTTL)
-		if !s.ValidUntil.IsZero() && s.ValidUntil.Before(d) {
-			d = s.ValidUntil
-		}
-		if deadline.IsZero() || d.Before(deadline) {
-			deadline = d
+	consider := func(d time.Time) {
+		if !d.IsZero() && (p.nextExpiry.IsZero() || d.Before(p.nextExpiry)) {
+			p.nextExpiry = d
 		}
 	}
-	consider(state)
+	consider(c.expires)
+	consider(p.disconnect)
 	for _, s := range targets {
-		consider(s)
+		consider(s.health)
+		consider(s.valid)
 	}
-	p.nextExpiry = deadline
-	if key := p.c.expires; !key.IsZero() && (deadline.IsZero() || key.Before(deadline)) {
-		deadline = key
-	}
-	if !deadline.IsZero() {
-		p.expiry = time.AfterFunc(time.Until(deadline), func() { p.c.mu.Lock(); defer p.c.mu.Unlock(); p.root().expire() })
+	if !p.nextExpiry.IsZero() {
+		p.expiry = time.AfterFunc(time.Until(p.nextExpiry), func() { c.mu.Lock(); defer c.mu.Unlock(); p.root().expire() })
 	}
 }
 func (p *Project) expire() {
@@ -192,50 +308,163 @@ func (p *Project) expire() {
 	if p.nextExpiry.IsZero() || now.Before(p.nextExpiry) {
 		return
 	}
-	expire := func(s Status) Status {
-		if !s.ObservedAt.IsZero() && (now.Sub(s.ObservedAt) >= p.c.opts.SnapshotTTL || !s.ValidUntil.IsZero() && !now.Before(s.ValidUntil)) {
-			s.State = Unavailable
-			s.Reason = "snapshot_expired"
-		}
-		return s
+	next := p.state
+	if !p.disconnect.IsZero() && !now.Before(p.disconnect) {
+		next.Connection = Disconnected
+		p.disconnect = time.Time{}
 	}
-	next := expire(p.state)
-	var targets map[string]Status
-	for k, s := range p.targets {
-		if v := expire(s); v != s {
-			if targets == nil {
-				targets = maps.Clone(p.targets)
-			}
-			targets[k] = v
+	targets := maps.Clone(p.targets)
+	for k, s := range targets {
+		v := s.at(now)
+		if v.valid != s.valid || v.health != s.health {
+			p.tag = ""
+		}
+		targets[k] = v
+	}
+	p.transition(next, targets)
+}
+func (p *Project) summary() Status {
+	s := p.state.clone()
+	s.Available = s.State == Available && !p.loading
+	s.Ready = s.Available
+	s.Error = p.problem.clone()
+	for _, a := range p.declaration.manifest.Agents {
+		if !a.Required {
+			continue
+		}
+		st := effective(p.state, p.targets[a.Name], a.Name)
+		if !st.Available {
+			s.Available = false
+			s.UnavailableAgents = append(s.UnavailableAgents, a.Name)
+		}
+		if !st.Ready {
+			s.Ready = false
+			s.UnreadyAgents = append(s.UnreadyAgents, a.Name)
 		}
 	}
-	if next != p.state || targets != nil {
-		if targets == nil {
-			targets = p.targets
-		}
-		p.transition(next, targets)
-	}
+	return s
 }
 func (p *Project) Status() Status {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	p = p.root()
 	p.expire()
-	return p.state
+	return p.summary()
 }
-func (p *Project) IsAvailable() bool                        { return p.Status().State == Available }
-func (p *Project) WaitUntilReady(ctx context.Context) error { return p.wait(ctx, "") }
-func (p *Project) wait(ctx context.Context, alias string) error {
-	for {
-		p.c.mu.Lock()
-		p = p.root()
+func (c *Connection) Status() Status {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := Status{Available: true, Ready: true}
+	for _, p := range c.projects() {
 		p.expire()
-		state, ch := p.state, p.changed
-		err := p.check(alias)
-		terminal := p.problem != nil && p.result == nil
-		p.c.mu.Unlock()
-		if terminal || err == nil || state.State == Closed || state.State == Archived || state.State == Unauthorized {
-			return err
+		v := p.summary()
+		s.Available = s.Available && v.Available
+		s.Ready = s.Ready && v.Ready
+		if s.Error == nil {
+			s.Error = v.Error
+		}
+		ref := p.id
+		if ref == "" {
+			ref = p.declaration.ref
+		}
+		for _, a := range v.UnavailableAgents {
+			s.UnavailableAgents = append(s.UnavailableAgents, ref+"/"+a)
+		}
+		for _, a := range v.UnreadyAgents {
+			s.UnreadyAgents = append(s.UnreadyAgents, ref+"/"+a)
+		}
+	}
+	s.State = c.connectionState()
+	s.Connection = s.State
+	return s
+}
+func (p *Project) IsAvailable() bool    { return p.Status().Available }
+func (p *Project) IsReady() bool        { return p.Status().Ready }
+func (c *Connection) IsAvailable() bool { return c.Status().Available }
+func (c *Connection) IsReady() bool     { return c.Status().Ready }
+
+func (p *Project) check(alias string) error {
+	if p.state.State != Available {
+		e := &ProjectUnavailableError{Status: p.state.clone()}
+		if p.problem != nil {
+			e.Cause = p.problem.clone()
+		}
+		return e
+	}
+	if alias != "" {
+		s := effective(p.state, p.targets[alias], alias)
+		if !s.Available {
+			e := &AgentUnavailableError{Status: s.clone()}
+			if s.Error != nil {
+				e.Cause = s.Error.clone()
+			}
+			return e
+		}
+	}
+	return nil
+}
+func (p *Project) condition(alias string, ready bool) (bool, error) {
+	p.expire()
+	if p.ctx.Err() != nil {
+		if err := p.check(""); err != nil {
+			return false, nativeError(context.Background(), err)
+		}
+		return false, p.ctx.Err()
+	}
+	if p.result == nil || p.loading && (alias == "" || p.held[alias] == nil) {
+		return false, nil
+	}
+	if alias == "" {
+		ok := p.state.State == Available
+		for _, a := range p.declaration.manifest.Agents {
+			if !a.Required {
+				continue
+			}
+			met, err := p.condition(a.Name, ready)
+			if err != nil {
+				return false, err
+			}
+			ok = ok && met
+		}
+		return ok, nil
+	}
+	s := effective(p.state, p.targets[alias], alias)
+	if s.Available && (!ready || s.Ready) {
+		return true, nil
+	}
+	switch s.Reason {
+	case "revision_conflict", "rejected", "changes_requested", "revoked", "resource_revoked", "permission_denied", "version_conflict", "binding_conflict", "version_mismatch", "retired":
+		return false, nativeError(context.Background(), p.check(alias))
+	}
+	if s.Reason == "not_ready" && p.declaration.source == "manifest" {
+		return false, configError("invalid_request", "unknown requirement")
+	}
+	return false, nil
+}
+func (c *Connection) wait(ctx context.Context, p *Project, alias string, ready bool) error {
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		c.mu.Lock()
+		ps := c.projects()
+		if p != nil {
+			ps = []*Project{p.root()}
+		}
+		ok := true
+		var failure error
+		for _, q := range ps {
+			met, err := q.condition(alias, ready)
+			if err != nil {
+				failure = err
+				break
+			}
+			ok = ok && met
+		}
+		ch := c.changed
+		c.mu.Unlock()
+		if failure != nil || ok {
+			return failure
 		}
 		select {
 		case <-ctx.Done():
@@ -244,52 +473,49 @@ func (p *Project) wait(ctx context.Context, alias string) error {
 		}
 	}
 }
-func (p *Project) check(alias string) error {
-	if p.state.State != Available {
-		if p.problem != nil {
-			return &ProjectUnavailableError{Status: p.state, Cause: p.problem.clone()}
-		}
-		return &ProjectUnavailableError{Status: p.state}
-	}
-	if alias != "" {
-		if s := effective(p.state, p.targets[alias], alias); s.State != Available {
-			return &AgentUnavailableError{Status: s}
-		}
-	}
-	return nil
+func (c *Connection) WaitUntilReady(ctx context.Context) error { return c.wait(ctx, nil, "", true) }
+func (c *Connection) WaitUntilAvailable(ctx context.Context) error {
+	return c.wait(ctx, nil, "", false)
 }
+func (p *Project) WaitUntilReady(ctx context.Context) error     { return p.c.wait(ctx, p, "", true) }
+func (p *Project) WaitUntilAvailable(ctx context.Context) error { return p.c.wait(ctx, p, "", false) }
 
-// Agent selects a requirement by name, including during handshake.
 func (p *Project) Agent(alias string) *AgentClient {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	p = p.root()
-	if !p.c.closed && validSegment(alias) && !p.known[alias] {
+	if !p.c.closed && agentName.MatchString(alias) {
 		p.known[alias] = true
 	}
 	return &AgentClient{client: p.c.client, project: p, alias: alias}
 }
 func (a *AgentClient) Status() Status {
 	if a.project == nil {
-		return Status{State: Available, Enabled: true}
+		return Status{State: Available, Enabled: true, Available: true, Ready: true, Online: "unknown"}
 	}
 	p := a.project
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	p = p.root()
 	p.expire()
-	return effective(p.state, p.targets[a.alias], a.alias)
+	return effective(p.state, p.targets[a.alias], a.alias).clone()
 }
-func (a *AgentClient) IsAvailable() bool { return a.Status().State == Available }
-func (a *AgentClient) WaitUntilReady(ctx context.Context) error {
+func (a *AgentClient) IsAvailable() bool          { return a.Status().Available }
+func (a *AgentClient) IsReady() bool              { return a.Status().Ready }
+func (a *AgentClient) IsOnline() bool             { return a.Status().Online == "online" }
+func (a *AgentClient) Info() AgentInfo            { return a.Status() }
+func (a *AgentClient) Capabilities() Capabilities { return a.Status().Capabilities }
+func (a *AgentClient) wait(ctx context.Context, ready bool) error {
 	if a.project == nil {
-		return nil
+		return ctx.Err()
 	}
-	if !validSegment(a.alias) {
-		return &AgentUnavailableError{Status: a.Status()}
+	if !agentName.MatchString(a.alias) {
+		return configError("invalid_request", "invalid agent name")
 	}
-	return a.project.wait(ctx, a.alias)
+	return a.project.c.wait(ctx, a.project, a.alias, ready)
 }
+func (a *AgentClient) WaitUntilReady(ctx context.Context) error     { return a.wait(ctx, true) }
+func (a *AgentClient) WaitUntilAvailable(ctx context.Context) error { return a.wait(ctx, false) }
 func (p *Project) base() string {
 	return p.c.client.baseURL + "/v1/projects/" + url.PathEscape(p.Status().ProjectID)
 }

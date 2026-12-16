@@ -12,7 +12,7 @@ public final class NativeMessages {
                 System.getenv("CORGI_API_KEY"), List.of(args[1]));
         try (var client = Corgi.connect(options)) {
             var agent = client.agent(args[2]);
-            if (!agent.waitUntilReady(Duration.ofSeconds(15))) {
+            if (!agent.waitUntilAvailable(Duration.ofSeconds(15))) {
                 System.err.println(agent.status().reason());
                 return;
             }
