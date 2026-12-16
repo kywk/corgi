@@ -54,3 +54,268 @@ CREATE VIEW gateway_cost_budget_exposure AS
            CASE WHEN c.state = 'reserved' THEN c.amount_micros ELSE 0 END
       FROM gateway_remote_costs c JOIN gateway_tasks t ON t.id = c.task_id
      WHERE c.state <> 'released' AND c.currency IS NOT NULL;
+
+-- SP11. A project projection keeps its role even after leaving a workspace.
+-- Composite FKs serialize role changes against concurrent parent/child inserts.
+ALTER TABLE gateway_projects
+    ADD COLUMN subproject_limit bigint NOT NULL DEFAULT 100 CHECK (subproject_limit > 0),
+    ADD COLUMN subproject_policy_revision bigint NOT NULL DEFAULT 1 CHECK (subproject_policy_revision > 0),
+    ADD COLUMN is_subproject boolean NOT NULL DEFAULT false,
+    ADD UNIQUE (workspace_id, id, is_subproject);
+ALTER TABLE gateway_access_clients
+    ADD COLUMN subproject_rate_limit bigint NOT NULL DEFAULT 10 CHECK (subproject_rate_limit > 0),
+    ADD COLUMN subproject_policy_revision bigint NOT NULL DEFAULT 1 CHECK (subproject_policy_revision > 0),
+    ADD COLUMN subproject_local boolean NOT NULL DEFAULT false;
+CREATE TRIGGER gateway_client_purpose BEFORE UPDATE OF subproject_local ON gateway_access_clients
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+ALTER TABLE gateway_access_client_projects
+    ADD COLUMN create_subproject boolean NOT NULL DEFAULT false;
+
+CREATE TABLE gateway_subprojects (
+    workspace_id text NOT NULL,
+    project_id text PRIMARY KEY,
+    parent_workspace_id text NOT NULL,
+    parent_project_id text NOT NULL CHECK (parent_project_id <> project_id),
+    external_id text COLLATE "C" NOT NULL CHECK (external_id ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    creator_access_client_id text NOT NULL,
+    epoch bigint NOT NULL DEFAULT 1 CHECK (epoch > 0),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    archived_at timestamptz,
+    parent_is_child boolean GENERATED ALWAYS AS (false) STORED,
+    UNIQUE (parent_workspace_id, parent_project_id, external_id),
+    UNIQUE (parent_workspace_id, parent_project_id, project_id),
+    FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects,
+    FOREIGN KEY (parent_workspace_id, parent_project_id, parent_is_child)
+        REFERENCES gateway_projects(workspace_id, id, is_subproject),
+    FOREIGN KEY (parent_workspace_id, creator_access_client_id, parent_project_id)
+        REFERENCES gateway_access_client_projects
+);
+CREATE INDEX gateway_subproject_rate ON gateway_subprojects
+    (parent_workspace_id, creator_access_client_id, created_at);
+CREATE INDEX gateway_subproject_quota ON gateway_subprojects
+    (parent_workspace_id, parent_project_id) WHERE archived_at IS NULL;
+CREATE TRIGGER gateway_subproject_identity BEFORE UPDATE OF project_id, parent_workspace_id,
+    parent_project_id, external_id, creator_access_client_id, created_at OR DELETE ON gateway_subprojects
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TABLE gateway_subproject_epochs (
+    project_id text NOT NULL REFERENCES gateway_subprojects,
+    epoch bigint NOT NULL CHECK (epoch > 0),
+    workspace_id text NOT NULL,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz CHECK (ended_at >= started_at),
+    actor_id text NOT NULL CHECK (btrim(actor_id) <> ''),
+    is_child boolean GENERATED ALWAYS AS (true) STORED,
+    PRIMARY KEY (project_id, epoch),
+    UNIQUE (project_id, epoch, workspace_id),
+    FOREIGN KEY (workspace_id, project_id, is_child)
+        REFERENCES gateway_projects(workspace_id, id, is_subproject)
+);
+CREATE UNIQUE INDEX gateway_subproject_current ON gateway_subproject_epochs(project_id)
+    WHERE ended_at IS NULL;
+ALTER TABLE gateway_subprojects ADD FOREIGN KEY (project_id, epoch, workspace_id)
+    REFERENCES gateway_subproject_epochs(project_id, epoch, workspace_id) DEFERRABLE INITIALLY DEFERRED;
+CREATE TRIGGER gateway_epoch_identity BEFORE UPDATE OF project_id, epoch, workspace_id,
+    started_at, actor_id OR DELETE ON gateway_subproject_epochs
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TABLE gateway_subproject_access (
+    source_workspace_id text NOT NULL,
+    access_client_id text NOT NULL,
+    project_id text NOT NULL REFERENCES gateway_subprojects,
+    derived boolean NOT NULL DEFAULT false,
+    independent boolean NOT NULL DEFAULT false,
+    denied boolean NOT NULL DEFAULT false,
+    can_rename boolean NOT NULL DEFAULT false,
+    can_archive boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    PRIMARY KEY (source_workspace_id, access_client_id, project_id),
+    FOREIGN KEY (source_workspace_id, access_client_id) REFERENCES gateway_access_clients
+);
+CREATE TRIGGER gateway_subproject_access_identity BEFORE UPDATE OF source_workspace_id,
+    access_client_id, project_id, derived OR DELETE ON gateway_subproject_access
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE TABLE gateway_subproject_idempotency (
+    parent_workspace_id text NOT NULL,
+    parent_project_id text NOT NULL,
+    access_client_id text NOT NULL,
+    idempotency_key text NOT NULL CHECK (btrim(idempotency_key) <> ''),
+    request_hash text NOT NULL CHECK (btrim(request_hash) <> ''),
+    project_id text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (parent_workspace_id, parent_project_id, access_client_id, idempotency_key),
+    FOREIGN KEY (parent_workspace_id, parent_project_id, project_id)
+        REFERENCES gateway_subprojects(parent_workspace_id, parent_project_id, project_id),
+    FOREIGN KEY (parent_workspace_id, access_client_id, project_id) REFERENCES gateway_subproject_access
+);
+CREATE TRIGGER gateway_subproject_replay BEFORE UPDATE OR DELETE ON gateway_subproject_idempotency
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- A new epoch must match the locked current relation. Close the previous
+-- interval at exactly the same instant, including on return to an old owner.
+CREATE FUNCTION gateway_check_subproject_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    current_child gateway_subprojects%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT current_child FROM gateway_subprojects WHERE project_id=NEW.project_id FOR UPDATE;
+    IF TG_OP='UPDATE' THEN
+        IF OLD.ended_at IS NOT NULL OR NEW.ended_at IS NULL OR current_child.epoch <> OLD.epoch+1 THEN
+            RAISE EXCEPTION 'Invalid epoch closure' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.ended_at IS NOT NULL OR (NEW.workspace_id, NEW.epoch) <>
+            (current_child.workspace_id, current_child.epoch) OR
+            (NEW.epoch > 1 AND NOT EXISTS (SELECT FROM gateway_subproject_epochs
+             WHERE project_id=NEW.project_id AND epoch=NEW.epoch-1 AND ended_at=NEW.started_at)) THEN
+        RAISE EXCEPTION 'Invalid ownership interval' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_check_epoch BEFORE INSERT OR UPDATE OF ended_at ON gateway_subproject_epochs
+    FOR EACH ROW EXECUTE FUNCTION gateway_check_subproject_epoch();
+
+CREATE FUNCTION gateway_bind_subproject() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='INSERT' THEN
+        IF NEW.workspace_id <> NEW.parent_workspace_id OR NEW.epoch <> 1 OR NEW.revision <> 1
+            OR NEW.archived_at IS NOT NULL THEN
+            RAISE EXCEPTION 'Invalid initial subproject' USING ERRCODE='23514';
+        END IF;
+    ELSIF OLD.archived_at IS NOT NULL OR NEW.epoch <> OLD.epoch+1 OR NEW.workspace_id=OLD.workspace_id THEN
+        RAISE EXCEPTION 'Invalid ownership change' USING ERRCODE='23514';
+    END IF;
+    UPDATE gateway_projects SET is_subproject=true
+        WHERE workspace_id=NEW.workspace_id AND id=NEW.project_id AND status='suspended';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Suspended projection required' USING ERRCODE='23514';
+    END IF;
+    IF TG_OP='INSERT' THEN
+        INSERT INTO gateway_subproject_epochs(project_id,epoch,workspace_id,started_at,actor_id)
+            VALUES (NEW.project_id,1,NEW.workspace_id,NEW.created_at,NEW.creator_access_client_id);
+        INSERT INTO gateway_subproject_access(source_workspace_id,access_client_id,project_id,derived)
+            VALUES (NEW.parent_workspace_id,NEW.creator_access_client_id,NEW.project_id,true);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_child_projection AFTER INSERT OR UPDATE OF workspace_id, epoch ON gateway_subprojects
+    FOR EACH ROW EXECUTE FUNCTION gateway_bind_subproject();
+
+CREATE FUNCTION gateway_check_subproject_access() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (NEW.derived OR NEW.can_rename) AND NOT EXISTS (
+        SELECT FROM gateway_subprojects WHERE project_id=NEW.project_id
+        AND parent_workspace_id=NEW.source_workspace_id AND creator_access_client_id=NEW.access_client_id
+    ) THEN
+        RAISE EXCEPTION 'Creator required' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_check_child_access BEFORE INSERT OR UPDATE ON gateway_subproject_access
+    FOR EACH ROW EXECUTE FUNCTION gateway_check_subproject_access();
+
+CREATE TABLE gateway_subproject_mappings (
+    source_workspace_id text NOT NULL,
+    access_client_id text NOT NULL,
+    project_id text NOT NULL,
+    epoch bigint NOT NULL,
+    workspace_id text NOT NULL,
+    local_access_client_id text NOT NULL,
+    consumer_id text NOT NULL UNIQUE,
+    PRIMARY KEY (source_workspace_id, access_client_id, project_id, epoch),
+    UNIQUE (workspace_id, local_access_client_id),
+    FOREIGN KEY (source_workspace_id, access_client_id, project_id) REFERENCES gateway_subproject_access,
+    FOREIGN KEY (project_id, epoch, workspace_id)
+        REFERENCES gateway_subproject_epochs(project_id, epoch, workspace_id),
+    FOREIGN KEY (workspace_id, project_id, local_access_client_id, consumer_id)
+        REFERENCES gateway_consumers(workspace_id, project_id, access_client_id, id)
+);
+CREATE TRIGGER gateway_mapping_identity BEFORE UPDATE OR DELETE ON gateway_subproject_mappings
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+CREATE FUNCTION gateway_check_subproject_mapping() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM gateway_subprojects WHERE project_id=NEW.project_id AND epoch=NEW.epoch
+        AND workspace_id=NEW.workspace_id AND archived_at IS NULL FOR SHARE;
+    IF NOT FOUND OR NOT EXISTS (SELECT FROM gateway_access_clients WHERE workspace_id=NEW.workspace_id
+            AND id=NEW.local_access_client_id AND subproject_local)
+        OR NOT EXISTS (SELECT FROM gateway_subproject_access WHERE source_workspace_id=NEW.source_workspace_id
+            AND access_client_id=NEW.access_client_id AND project_id=NEW.project_id
+            AND NOT denied AND (derived OR independent) FOR SHARE) THEN
+        RAISE EXCEPTION 'Inactive or invalid subproject mapping' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_check_mapping BEFORE INSERT ON gateway_subproject_mappings
+    FOR EACH ROW EXECUTE FUNCTION gateway_check_subproject_mapping();
+
+-- Client purpose and consumer identity are immutable. A local execution
+-- identity cannot issue credentials or stand in for a source client.
+CREATE FUNCTION gateway_require_source_client() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    source_id text;
+    source_ws text;
+BEGIN
+    IF TG_TABLE_NAME='gateway_oauth_clients' THEN
+        SELECT workspace_id,access_client_id INTO source_ws,source_id
+            FROM gateway_consumers WHERE id=NEW.consumer_id;
+    ELSIF TG_TABLE_NAME='gateway_subproject_access' THEN
+        source_ws := NEW.source_workspace_id;
+        source_id := NEW.access_client_id;
+    ELSE
+        source_ws := NEW.workspace_id;
+        source_id := NEW.access_client_id;
+    END IF;
+    IF EXISTS (SELECT FROM gateway_access_clients WHERE workspace_id=source_ws
+               AND id=source_id AND subproject_local) THEN
+        RAISE EXCEPTION 'Execution-only client' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_lineage_source BEFORE INSERT ON gateway_key_lineages
+    FOR EACH ROW EXECUTE FUNCTION gateway_require_source_client();
+CREATE TRIGGER gateway_oauth_source BEFORE INSERT ON gateway_oauth_clients
+    FOR EACH ROW EXECUTE FUNCTION gateway_require_source_client();
+CREATE TRIGGER gateway_access_source BEFORE INSERT ON gateway_subproject_access
+    FOR EACH ROW EXECUTE FUNCTION gateway_require_source_client();
+
+-- SP1 has no task source snapshot or binding yet. Fail closed even for
+-- internal jobs and OAuth-shaped rows. Push subscriptions already require a task.
+ALTER TABLE gateway_tasks
+    ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (false) STORED,
+    ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)
+        REFERENCES gateway_projects(workspace_id,id,is_subproject);
+ALTER TABLE gateway_workflow_runs
+    ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (false) STORED,
+    ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)
+        REFERENCES gateway_projects(workspace_id,id,is_subproject);
+ALTER TABLE gateway_linear_runs
+    ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (false) STORED,
+    ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)
+        REFERENCES gateway_projects(workspace_id,id,is_subproject);
+
+CREATE TRIGGER gateway_subproject_archived BEFORE UPDATE OF archived_at ON gateway_subprojects
+    FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS DISTINCT FROM OLD.archived_at)
+    EXECUTE FUNCTION gateway_reject_change();
+
+-- A dedicated consumer cannot be committed without its exact mapping.
+CREATE FUNCTION gateway_require_subproject_mapping() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM gateway_access_clients WHERE workspace_id=NEW.workspace_id
+            AND id=NEW.access_client_id AND subproject_local)
+        AND NOT EXISTS (SELECT FROM gateway_subproject_mappings
+            WHERE consumer_id=NEW.id AND workspace_id=NEW.workspace_id
+            AND project_id=NEW.project_id AND local_access_client_id=NEW.access_client_id) THEN
+        RAISE EXCEPTION 'Missing local consumer mapping' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER gateway_local_consumer_mapping AFTER INSERT ON gateway_consumers
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gateway_require_subproject_mapping();

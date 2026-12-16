@@ -46,3 +46,13 @@ scripts/flyway.sh validate
 - 任務分別綁定專案授權、主體與憑證。推播訂閱從任務固定發布與譜系，`push_key_id` 可使用同譜系輪替後的憑證。`gateway_active_push` 重驗目的地、憑證、譜系、授權、read 與目標。OAuth 的 issuer 與主體由傳送端重驗。內部事件沒有發布，不能進入此檢視。
 
 隔離測試庫設好 `GATEWAY_TEST_DATABASE_URL` 後執行 `env -u GOROOT go test -count=1 -v ./internal/testdb ./internal/gateway -run 'TestAgentGatewaySchema|TestAgentTasksSchema|TestAvailabilityTransactions|TestOpenChecksFlywayVersion'`。
+
+## SP11 子專案資料契約
+
+[V18](migrations/V18__remote_cost.sql) 合併子專案初始結構。由空庫執行本頁的 migrate、validate，使用新範本執行 `env -u GOROOT go test -count=1 -v ./internal/testdb -run '^TestSubprojectAC02$'`。
+
+- 在同一交易鎖定來源 Client 和母案。兩者的 `subproject_policy_revision` 各自從 1 開始。母案 `subproject_limit` 預設 100，與 `gateway_access_client_projects.create_subproject` 共用母案政策版號。Client 的 `subproject_rate_limit` 預設 10。建立權預設關閉，Gateway 另驗母案 discover、身分和 Key。
+- 先查 `gateway_subproject_idempotency`，再依母案完整鍵及區分大小寫的外部 ID 查重。用 `gateway_subprojects` 的來源工作區、建立者與成功時間計算最近 60 秒新增數，包含已封存案。數量上限只計同母案未封存列，包含移出者。
+- 先寫 suspended 的 Project，再寫關係。觸發器標記投影、建立 epoch 1 和建立者衍生存取。呼叫端同交易寫入冪等摘要與稽核。封存同步寫入投影狀態與關係的 `archived_at`，保留關係與外部 ID。
+- `gateway_subprojects` 前兩欄定位目前投影。歷程測試在同一交易切換目前投影、遞增 epoch、關閉前段並以相同時間開新段。移回沿用投影，保留先前歷程。當地專用 Client 禁用 Key 與 OAuth，consumer 和當期映射須同交易建立。歷史映射不可直接作為現權。
+- SP1 不提供移轉或執行。任務、工作流與線性流程用投影外鍵拒絕子案，推播沿用任務外鍵。開放執行前須另實作來源憑證、原主體、配給版本的不可變快照及費用查詢。
