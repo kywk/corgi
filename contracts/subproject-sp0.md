@@ -1,0 +1,75 @@
+# SP01 子專案目標契約（AC01）
+
+依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下操作尚未開放。SP1 起按批次更新正式契約及測試。SP02 另驗證歷史 FK 與跨工作區解析。
+
+## 現行差異（ec6b2d6）
+
+| 來源 | 現行約束 | 接入時須改動 |
+| --- | --- | --- |
+| [HTTP v1](http-v1.md) 與 [Gateway 握手](../internal/gateway/consumer_registration.go) | discover 使用 ref，母案欄為 null，建立權為 false。[身分解析](../internal/gateway/consumer_identity.go) 依 Key 所屬工作區查案 | 增加結構化選案、核准母案建立權與穩定子案映射 |
+| [v1](openapi-v1.json) 與 [註冊](openapi-consumer-registration.json) | 均無子案路由。RegistrationProjectRequest／ProjectRequest 必填 ref 且封閉。HandshakeProject／ProjectResult 限 null、false。v1 ConsumerProjectSummary 亦限 null | 同批更新兩份握手 schema、摘要、路由與錯誤。WorkspaceGrant 的 boolean default false 只描述預設，[Gateway](../internal/gateway/key_grants.go) 拒絕啟用列填 true，停用列清為 false |
+| [普通建立](../internal/gateway/scopes.go) | POST /v1/admin/workspaces/{workspace_id}/projects 的 CreateProjectRequest 僅收 name、slug、background、limits、policy。[decode](../internal/gateway/http.go) 拒絕未知欄位 | 保持封閉，普通建立不可指定母案、配給或啟用。limits、policy 仍為合法一般欄位 |
+| [Go](../sdks/go/registration.go) | 握手驗證拒絕非 nil ParentProjectID 或 true CreateSubproject | 分開檢查母案、子案及選案對應 |
+| [Java](../sdks/java/src/main/java/com/whippet/corgi/sdk/RegistrationProtocol.java) | 比對 ref 與 ID／Slug，拒絕 true，轉存 parentProjectId，該檢查未限制其必為 null | 驗證完整母子關係，保留來源身分 |
+| [Node.js](../sdks/node/src/registration.ts) | ProjectSummary 可為 string 或 null，ProjectResult 縮為 null、false，握手用 Ajv 驗證 | 同步型別、schema 與執行期比對 |
+
+三語沿用同一 Client，選母案後建立或按外部 ID 取得參照。建立、取得參照、列表及批查均不新增心跳。首次使用或主動開啟才握手，最後一位使用者 close 釋放。管理操作留在 admin。
+
+## 消費端操作與作用域
+
+P 為 `/v1/projects/{parent}/subprojects`，parent 為母案正式 ID 或 Slug。C 為 `P/{childId}`，只收正式內部 ID。下游業務工作區與業務專案各自直接映射到一個子案，兩者皆無權建立下一層。外部 ID 僅經 JSON 或 query 傳送，完整符合 `[A-Za-z0-9_.-]{1,128}`，含純點號，區分大小寫，在母案完整鍵下永久唯一。名稱沿用 Label，可用中文。
+
+| 批次與操作 | 權限與輸入 | 成功回應 |
+| --- | --- | --- |
+| SP1 POST P | 來源 Access Client × 母案建立權預設關閉，另驗 Key 上限。必填 Idempotency-Key，本文只收 externalProjectId、name | 201 新建，200 可見同案。回摘要，建立者取得衍生存取，起始無配給、停用 |
+| SP1 GET P | 母案清單權，逐案驗權。externalProjectId 精確、status，limit 預設 50 上限 100，cursor 綁身分、母案與篩選 | 200 subprojects 依內部 ID 排序，末頁 nextCursor 為 null |
+| SP1 GET C | 驗母子關係與子案存取 | 200 摘要加 agents，僅含可見需求及原因 |
+| SP2 POST /v1/handshake | projects 每項只選 ref 或 subproject，後者含 parent、externalProjectId，使用 discover，禁止寫入需求 | 200 逐 index 處理 projects／errors。母案才可回建立權 true。子案回正式 ID、母案 ID、來源 accessClient |
+| SP2 既有 availability、messages:send／stream、任務路由 | 正式子案 ID，逐次驗動作、目標、需求、當地配給版本與預算。獨立授權可直接走正式路由 | 沿用各入口回應。接受時固定歸屬與費率，歷史結果驗原主體及現權 |
+| SP3 POST P/status-query | externalProjectIds 為 1–100 個外部 ID | 200 results 保留重複與順序，零起算 index，逐項含 subproject 或 error |
+| SP3 PATCH C | 有更名權的建立者，只收 name、revision | 200 最新摘要 |
+| SP3 POST C/archive | 獨立封存權預設關閉，revision、reason | 200 封存摘要，重複不再寫入，保留外部 ID |
+
+摘要欄位見 createWorkspace。configured、available、total 只計可見需求。狀態依序判定 ARCHIVED、SUSPENDED、AVAILABLE、PARTIALLY_AVAILABLE、PENDING_CONFIGURATION、UNAVAILABLE，條件依 SDK 文件。建立者在母案的核准需求決定繼承集合，其他身分僅能使用交集。未配給不傳 bindingId／bindingRevision，有配給時兩者成對。證據使用 UTC。
+
+## 管理端操作與作用域
+
+W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。具名會話逐動作、逐案驗權。異動帶 revision，回新版本與稽核關聯。清單與預覽遮蔽其他團隊明細。
+
+| 操作 | 範圍及條件 |
+| --- | --- |
+| GET A/subprojects、PATCH A/subproject-policy | 母案管理清單、未封存數上限（預設 100，含已移轉）與各 Access Client 建立權 |
+| PATCH W/access-clients/{id}/subproject-policy | 來源管理員調整跨 Key、跨母案新增速率，預設 60 秒 10 筆 |
+| POST A/subproject-access、PATCH A/subproject-access/{grantId} | 子案現屬管理員以完整來源身分授權取得 grantId，管理獨立存取、拒絕、更名與封存 |
+| POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 同一現屬工作區，逐案預覽與確認，逐案重驗修訂、資源與權限。配置不自動啟用 |
+| POST A/transfers | 來源提出 targetWorkspaceId、reason。兼任者立即接受仍驗兩端 |
+| POST W/transfers/{id}/accept、reject、cancel | 目標接受或拒絕，來源取消，均附理由。接受切換歸屬並清配給、關閉更名及封存權 |
+| 既有 Project 啟停、封存、工作查詢 | 母案暫停阻擋所有子案新件。母案須待所有子案封存才可封存 |
+
+## 拒絕與重試矩陣
+
+先驗憑證、可見範圍及單案明拒。衍生路徑須現有母案存取與子案關係，獨立路徑須完整單案授權。不得拼接動作與目標。撤建立權保留已建存取，撤母案存取切斷衍生路徑。移轉後原 Key 只映射到該子案，同名身分、其他專案與舊訂閱不延續。每次讀寫與送件重驗。
+
+| HTTP | error.code | 判斷及處理 |
+| --- | --- | --- |
+| 400 | invalid_request | 缺欄、未知欄、無效 ID／名稱／游標、選案互斥或一般建立注入。修正請求 |
+| 401 | unauthenticated、credential_suspended | 無效、過期、撤銷或暫停憑證。停止使用 |
+| 403 | forbidden | 可見但缺操作權，含未開建立權 |
+| 403 | target_disabled、project_suspended | 目標停用或母子案暫停，阻擋新件 |
+| 404 | project_inaccessible | 不存在、錯母案、其他身分、單案拒絕均同形。批查放入該列，列表直接過濾 |
+| 409 | idempotency_conflict、external_project_id_conflict | 同鍵異內容、新鍵同外部 ID 異現名。先查冪等再查外部 ID，重播回現況，不改名或重扣 |
+| 409 | invalid_state、revision_conflict | 封存後重建、孫案或非法轉換遭拒。修訂過期重讀確認 |
+| 409 | subproject_limit_exceeded | 查重後才計額，需調上限或封存 |
+| 409 | agent_not_configured | SDK 保留 externalProjectId、需求名、retryable=false。無任務、預留、派工、排隊或回退 |
+| 429 | rate_limited | Retry-After 整數秒，等待後沿用原建立鍵 |
+
+錯誤外框沿用 HTTP v1 的 error.code、error.message。逾時結果未知僅建立可沿用原鍵重試。送件不自動重播，A2A、MCP、Group、工作流與工具共用拒絕判斷，保留各協定外框。
+
+## 共用向量
+
+[cases.json](../integration/testdata/subproject/cases.json) 的 services 對應母案各身分核准需求。wire 是案例名對交換物件，每筆含 method、path、http、response，按需帶 body、headers、responseHeaders。split、client 只供測試選情境。各案例獨立，省略共通認證與 Content-Type。
+
+- createWorkspace、createProject 示範同母案、同身分的兩種切分。replay 沿用第一筆鍵。衝突案例以第一筆已建立為前提。
+- otherClient 尚未授權，independent 已獨立授權。detail 的 writer、reviewer 與第二服務的 reviewer、auditor 只交集 reviewer。denied 假設單案明拒。
+- rename、archive 假設管理員已開權，stale 重用舊修訂。送件拒絕案例假設用戶端仍持舊配給參照。錯誤碼命名的案例各自預設對應的拒絕條件。
+- `env -u GOROOT go test -count=1 -v ./contracts -run SubprojectAC01` 核對 HTTP discover 樣本與兩份正式契約，另驗目標向量。這些合成資料不證明 Gateway 已開放或交易已落實。
