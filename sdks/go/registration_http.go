@@ -67,7 +67,7 @@ func controlError(ctx context.Context, err error, category string) *SDKError {
 
 // Each attempt gets its own deadline. Backoff and the whole operation share
 // the caller's context, including cancellation during Retry-After.
-func (c *Connection) post(ctx context.Context, path string, body []byte, out any, category string) error {
+func (c *Connection) post(ctx context.Context, path string, body []byte, out any, category string, attempts int) error {
 	delay := c.opts.InitialBackoff
 	headers := http.Header{"Accept": {MediaTypeJSON}, "Content-Type": {MediaTypeJSON}}
 	for attempt := 1; ; attempt++ {
@@ -103,7 +103,7 @@ func (c *Connection) post(ctx context.Context, path string, body []byte, out any
 			return nil
 		}
 		problem := controlError(ctx, err, category)
-		if !problem.Retryable || attempt >= c.opts.MaxAttempts {
+		if !problem.Retryable || attempt >= attempts {
 			return problem
 		}
 		wait := min(time.Duration(float64(delay)*(0.9+0.2*rand.Float64())), c.opts.MaxBackoff)

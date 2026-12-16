@@ -10,6 +10,7 @@ import (
 
 // EventStream reads native task events or independent A2A events.
 type EventStream struct {
+	release func()
 	native  func([]byte) (*Task, error)
 	body    io.ReadCloser
 	scanner *bufio.Scanner
@@ -132,6 +133,9 @@ func (s *EventStream) Close() error {
 		return nil
 	}
 	s.closed = true
+	if s.release != nil {
+		s.release()
+	}
 	if s.body != nil {
 		return s.body.Close()
 	}

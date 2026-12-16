@@ -51,7 +51,8 @@ type flight struct {
 	err  error
 }
 
-func (p *Project) launch() *flight {
+func (p *Project) launch() *flight { return p.launchWith(nil) }
+func (p *Project) launchWith(caller context.Context) *flight {
 	if p.flight != nil {
 		return p.flight
 	}
@@ -60,11 +61,16 @@ func (p *Project) launch() *flight {
 	}
 	f := &flight{done: make(chan struct{})}
 	p.flight = f
-	d := p.declaration
+	view := p.nextProjection()
+	d := view.declaration
 	tag := p.tag
+	if view != p.current {
+		tag = ""
+	}
 	ctx := p.ctx
 	id := p.id
-	initial := p.result == nil
+	initial := p.result == nil || p.loading
+	verifyOnly := p.verifyReload
 	epoch := p.epoch
 	go func() {
 		defer close(f.done)
@@ -75,19 +81,34 @@ func (p *Project) launch() *flight {
 		var err error
 		var supplement *SDKError
 		if initial {
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if caller != nil {
+				stop := context.AfterFunc(caller, cancel)
+				defer stop()
+			}
 			var h PlanResult
-			h, err = p.c.compare(ctx, d)
+			h, err = p.c.compare(request, d, p.c.opts.MaxAttempts)
 			if err == nil {
 				item = h.Projects[0]
 				clock = h.timing
-				err = p.bind(ctx, d, item)
-				if err == nil {
-					err = p.c.submit(ctx, d, &item, false)
+				err = p.bind(request, d, item)
+				if err == nil && !verifyOnly {
+					err = p.c.submit(request, d, &item, false)
 					if errors.As(err, &supplement) && supplement.Category != "AuthenticationError" && supplement.Code == "permission_denied" {
 						item.Errors = append(item.Errors, *supplement)
 						err = nil
 					}
 				}
+			}
+		} else if d.source == "manifest" && len(d.manifest.Agents) == 0 {
+			// Query requires at least one selector. A resource-only manifest
+			// cannot be widened to discovery. Compare without submitting.
+			var h PlanResult
+			h, err = p.c.compare(ctx, d, 1)
+			if err == nil {
+				item = h.Projects[0]
+				clock = h.timing
 			}
 		} else {
 			item, clock, nextTag, unchanged, err = p.fetch(ctx, id, d, tag)
@@ -105,6 +126,10 @@ func (p *Project) launch() *flight {
 			f.err = ctx.Err()
 			return
 		}
+		if caller != nil && caller.Err() != nil && err != nil {
+			// Never retry a canceled registration. Recovery may only compare.
+			p.verifyReload = true
+		}
 		if epoch != p.epoch {
 			f.err = versionConflict()
 			p.schedule(nil)
@@ -118,9 +143,11 @@ func (p *Project) launch() *flight {
 					p.connected(clock.end, p.state, p.targets)
 				}
 			} else {
-				err = p.publish(item, d, clock, initial)
+				err = p.publish(item, view, clock, initial)
 				if err == nil {
-					p.tag = nextTag
+					if view == p.current {
+						p.tag = nextTag
+					}
 					for _, s := range p.targets {
 						if s.valid.IsZero() || s.health.IsZero() {
 							p.tag = ""
@@ -245,7 +272,8 @@ func (p *Project) connected(at time.Time, s Status, targets map[string]Status) {
 	p.expire()
 }
 
-func (p *Project) publish(item ProjectResult, d declaration, clock timing, initial bool) error {
+func (p *Project) publish(item ProjectResult, view *projection, clock timing, initial bool) error {
+	d := view.declaration
 	if item.ID != p.id || item.AccessClient != p.accessClient {
 		return denied("access_client_mismatch")
 	}
@@ -253,15 +281,15 @@ func (p *Project) publish(item ProjectResult, d declaration, clock timing, initi
 		return invalidHandshake()
 	}
 	if !initial {
-		if item.Revision < p.state.Revision {
+		if item.Revision < view.revision || item.Revision < p.state.Revision {
 			return invalidHandshake()
 		}
 		if err := d.normalize(&item); err != nil {
 			return err
 		}
-		if item.Revision == p.state.Revision {
+		if item.Revision == view.revision {
 			for _, a := range item.Agents {
-				if !a.ObservedAt.IsZero() && a.ObservedAt.Before(p.targets[a.Name].ObservedAt) {
+				if !a.ObservedAt.IsZero() && a.ObservedAt.Before(view.statuses[a.Name].ObservedAt) {
 					return invalidHandshake()
 				}
 			}
@@ -270,18 +298,31 @@ func (p *Project) publish(item ProjectResult, d declaration, clock timing, initi
 		next.Agents, next.Revision, next.Available, next.ServerMinInterval = item.Agents, item.Revision, item.Available, item.ServerMinInterval
 		item = next
 	}
-	p.minimum = time.Duration(item.ServerMinInterval) * time.Second
-	p.result = &item
+	if view == p.current {
+		p.result = &item
+		p.loading = false
+		p.minimum = time.Duration(item.ServerMinInterval) * time.Second
+	} else {
+		p.minimum = max(p.minimum, time.Duration(item.ServerMinInterval)*time.Second)
+	}
 	p.discover = slices.Contains(item.Permissions.Actions, "discover")
 	s := Status{ProjectID: p.id, State: Available, Enabled: item.Available, Revision: item.Revision, ObservedAt: clock.end}
 	if !s.Enabled {
 		s.State = Unavailable
 		s.Reason = "project_unavailable"
 	}
-	targets := map[string]Status{}
+	view.revision = item.Revision
+	view.statuses = map[string]Status{}
 	for _, a := range item.Agents {
 		st := p.projectAgent(a, clock)
-		targets[a.Name] = st
+		st.Revision = item.Revision
+		st.ManifestHash = d.manifest.ManifestHash
+		st.DesiredManifestHash = st.ManifestHash
+		view.statuses[a.Name] = st
+	}
+	targets := p.combine()
+	for name, st := range targets {
+		targets[name] = st.at(time.Now())
 	}
 	p.connected(clock.end, s, targets)
 	return nil
@@ -315,7 +356,7 @@ func (p *Project) projectAgent(a AgentStatus, t timing) Status {
 		s.valid = earlier(t.deadline(earlier(a.StatusValidUntil, a.ObservedAt.Add(p.c.opts.SnapshotTTL))), t.start.Add(p.c.opts.SnapshotTTL))
 		s.health = earlier(s.health, t.start.Add(30*time.Second))
 	}
-	if a.Available && a.Enabled && a.Error == nil && !a.PendingApproval && (a.Registration == "" || a.Registration == "enabled") {
+	if a.Available && a.Error == nil && s.approved() {
 		if slices.Contains(p.result.Permissions.Actions, "invoke") || slices.Contains(p.result.Permissions.Actions, "resume") {
 			s.State = Available
 			s.Available = true
@@ -393,7 +434,11 @@ func (p *Project) fetch(parent context.Context, id string, d declaration, tag st
 		return item, clock, next, true, nil
 	}
 	if resp.StatusCode != 200 {
-		return item, clock, "", false, controlError(ctx, ParseAPIError(resp, raw), "HandshakeError")
+		problem := controlError(ctx, ParseAPIError(resp, raw), "HandshakeError")
+		if (resp.StatusCode == 403 || resp.StatusCode == 404) && problem.Category != "AuthenticationError" {
+			problem.Category = "AuthorizationError"
+		}
+		return item, clock, "", false, problem
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()

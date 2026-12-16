@@ -134,6 +134,23 @@ defer off()
 if err := p.Refresh(ctx); err != nil { return err }
 ```
 
+### 更新 Manifest
+
+檔案變動不會自動換版。以下沿用前面的 Project。單專案也可直接呼叫 `client.ReloadManifest`。參見[可編譯範例](native_example_test.go)。
+
+```go
+diff, err := p.ReloadManifest(ctx, corgi.ManifestInput{Path: "next.yaml"}, corgi.WhenApproved)
+if err != nil { return err }
+fmt.Println(diff.Added, diff.Changed, diff.Removed, diff.ResourcesChanged)
+s := p.Agent("invoice-reviewer").Info()
+fmt.Println(s.ActiveRevision, s.DesiredRevision, s.PendingApproval, s.DesiredReason)
+```
+
+- 先驗證本機設定與已知範圍，失敗保留原設定。成功後重新握手，沿用原註冊策略。原本只探索的專案載入清單後採 manifest，hybrid 仍合併探索。移除的需求不再以舊版接新件。
+- `corgi.WhenApproved`（或空字串）保留每一項仍有效的舊配給，核准啟用後逐項切換。`ManifestHash` 表示實際送件用的清單，`DesiredManifestHash` 是目標清單。尚未核發的版本可能為零。等待會檢查目前使用中的配給。需要新版才可送的程序應指定 `corgi.Immediate`，待審期間無法使用該項目。
+- 精查每次只能指定一份清單。新舊版本並存時，同一排程輪流更新目標清單、仍接件或尚有未完成任務的舊清單。版本愈多，每版間隔愈長。證據過期會暫停送件。只有資源、沒有 Agent 的 manifest 無法建立精查選取條件，改用唯讀握手重新比對，不補送。
+- `Diff.Changed` 依個別需求摘要判定。只修改資源正文時，請同時檢查 `ResourcesChanged` 和整份摘要 `Before`、`After`。
+
 ### 原生送件、串流與續行
 
 接續上面的 `p`，以 Manifest 需求名稱選取 Agent。新件需要 `invoke`，續行需要 `resume`。可編譯的[完整範例](native_example_test.go)示範兩種來源。
@@ -153,7 +170,7 @@ fmt.Println(task.ID, task.Status.State, task.Output)
 
 - `SendMessage` 呼叫 `POST /v1/projects/{projectId}/messages:send`。只接受一個文字或 JSON 物件 Part，不接受 A2A configuration、metadata 或附件。SDK 帶入正式專案 ID、需求名稱、配給 ID 與版本，有 Manifest 時附摘要。回應的 `taskId`、`contextId`、`status`、`output` 分別對應 `Task.ID`、`ContextID`、`Status.State`、`Output`。
 - `StreamMessage` 呼叫同專案的 `messages:stream`。每個 SSE data 都從 `stream.Event().Task` 讀取，迴圈結束檢查 `stream.Err()` 並關閉串流。`SendAndWait` 讀到串流結束並回傳最後一個 Task。斷線不自動重送。
-- `ResumeInput` 產生新的 messageId。也可以在兩種送件的 `Message` 同時指定原 `TaskID` 與 `ContextID`。SDK 在同一連線、同一專案記住未完成任務的配給，找不到原任務或版本不符時拒絕續行。跨連線不保留。Gateway 每次重新驗權。
+- `ResumeInput` 產生新的 messageId。也可以在兩種送件的 `Message` 同時指定原 `TaskID` 與 `ContextID`。SDK 在同一連線、同一專案記住未完成任務的配給，換版後續行仍帶原摘要和配給版本，找不到原任務、證據過期或原版失效時拒絕續行。跨連線不保留。Gateway 每次重新驗權。
 - 未指定 `MessageID` 時自動產生 UUID。一般送件暫時失敗預設最多重試三次，固定內容、身分與版本，取標頭和正文的較長等待時間。可設 `RetryPolicy: &corgi.RetryPolicy{DisableRetries: true}`。版本衝突或撤銷不換版重送。以 `errors.As` 讀取 `*corgi.SDKError`，HTTP 失敗也可用 `corgi.IsAPIError`。
 
 ## 獨立標準 A2A
@@ -313,7 +330,7 @@ func issue(ctx context.Context, workspaceID, projectID, ownerID, password string
 
 ## 驗證
 
-在儲存庫的 `sdks/go` 執行下列指令。Go 1.25 以上才能執行讀取 B0 共用樣本的 AT-31、32、33、35。舊工具鏈只執行其餘測試。
+在儲存庫的 `sdks/go` 執行下列指令。Go 1.25 以上才會執行以虛擬時鐘驗證的握手、心跳、換版與原生送件案例。
 
 ```bash
 env -u GOROOT go vet ./...

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"regexp"
-	"slices"
 )
 
 type ProjectInfo struct {
@@ -74,8 +73,11 @@ func (p *Project) reject(e *APIError, alias string) bool {
 		next.Enabled = false
 		next.Reason = e.Code
 		p.transition(next, nil)
-	case alias != "" && (slices.Contains([]string{"resource_revoked", "binding_disabled", "permission_denied", "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "unassigned"}, e.Code) || e.StatusCode == 403 && (e.Code == "target_disabled" || e.Code == "action_denied") || e.StatusCode == 404 && e.Code == "target_inaccessible"):
+	case alias != "" && bindingRejected(e):
 		targets := maps.Clone(p.targets)
+		if targets == nil {
+			return false
+		}
 		s := effective(p.state, targets[alias], alias)
 		s.block(e.Code)
 		s.Online = "unknown"
@@ -83,6 +85,9 @@ func (p *Project) reject(e *APIError, alias string) bool {
 			s.Enabled = false
 		}
 		targets[alias] = s
+		if v := p.activeProjection(alias); v != nil && v.statuses != nil {
+			v.statuses[alias] = s
+		}
 		p.transition(p.state, targets)
 	default:
 		return false
@@ -91,4 +96,16 @@ func (p *Project) reject(e *APIError, alias string) bool {
 	p.epoch++
 	p.tag = ""
 	return true
+}
+
+func bindingRejected(e *APIError) bool {
+	switch e.Code {
+	case "resource_revoked", "binding_disabled", "permission_denied", "revision_conflict", "version_conflict", "version_mismatch", "binding_conflict", "unassigned":
+		return true
+	case "target_disabled", "action_denied":
+		return e.StatusCode == 403
+	case "target_inaccessible":
+		return e.StatusCode == 404
+	}
+	return false
 }

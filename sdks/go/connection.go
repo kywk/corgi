@@ -75,6 +75,10 @@ type Project struct {
 	notBefore, disconnect time.Time
 	epoch                 uint64
 	accessClient          string
+	current               *projection
+	held                  map[string]*projection
+	cursor                int
+	loading, verifyReload bool
 
 	cancel     context.CancelFunc
 	expiry     *time.Timer
@@ -168,6 +172,10 @@ func (c *Connection) start(d declaration, p *Project) *Project {
 	p.disconnect = time.Time{}
 	p.backoff = 0
 	p.declaration = d
+	p.current = &projection{declaration: d}
+	p.held = nil
+	p.loading = false
+	p.verifyReload = false
 	p.problem = nil
 	p.result = nil
 	p.discover = false
@@ -258,6 +266,9 @@ func (p *Project) root() *Project {
 }
 func (p *Project) stop(state State, reason string) {
 	p.result = nil
+	p.held = nil
+	p.tasks = nil
+	p.current = nil
 	p.epoch++
 	if p.timer != nil {
 		p.timer.Stop()

@@ -193,7 +193,7 @@ func control(ctx context.Context, o Options, write bool) (PlanResult, error) {
 	var out PlanResult
 	var first error
 	for i, d := range ds {
-		h, err := c.compare(ctx, d)
+		h, err := c.compare(ctx, d, c.opts.MaxAttempts)
 		if out.Workspace.ID == "" && h.Workspace.ID != "" {
 			out.ProtocolVersion, out.Supported, out.Negotiated = h.ProtocolVersion, h.Supported, h.Negotiated
 			out.Workspace, out.APIKey = h.Workspace, h.APIKey
@@ -227,9 +227,9 @@ func control(ctx context.Context, o Options, write bool) (PlanResult, error) {
 	return out, first
 }
 
-func (c *Connection) compare(ctx context.Context, d declaration) (PlanResult, error) {
+func (c *Connection) compare(ctx context.Context, d declaration, attempts int) (PlanResult, error) {
 	var h PlanResult
-	if err := c.post(ctx, "/v1/handshake", d.body, &h, "HandshakeError"); err != nil {
+	if err := c.post(ctx, "/v1/handshake", d.body, &h, "HandshakeError", attempts); err != nil {
 		return PlanResult{}, err
 	}
 	if h.ProtocolVersion != "1.0" || !slices.Contains(h.Supported, "agent_bindings") ||
@@ -420,7 +420,7 @@ func (c *Connection) submit(ctx context.Context, d declaration, p *ProjectResult
 		return err
 	}
 	var reg Registration
-	if err = c.post(ctx, "/v1/projects/"+p.ID+"/registrations", body, &reg, "RegistrationError"); err != nil {
+	if err = c.post(ctx, "/v1/projects/"+p.ID+"/registrations", body, &reg, "RegistrationError", c.opts.MaxAttempts); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(reg.RegistrationID, "reg_") || len(reg.Items) == 0 {

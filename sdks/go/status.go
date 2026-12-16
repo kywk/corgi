@@ -26,6 +26,7 @@ const (
 )
 
 type Status struct {
+	DesiredManifestHash, DesiredReason               string
 	Registration, BindingID                          string
 	BindingRevision                                  int64
 	Connection                                       State
@@ -136,7 +137,7 @@ func (s Status) at(now time.Time) Status {
 		}
 	}
 	if !now.Before(s.valid) {
-		if !s.valid.IsZero() || s.Available {
+		if s.Available || !s.valid.IsZero() && s.Enabled && s.Error == nil {
 			s.block("status_expired")
 		}
 		s.valid = time.Time{}
@@ -167,7 +168,7 @@ func (p *Project) notify(b, a Status) {
 		}
 		return
 	}
-	reg := b.Registration != a.Registration || b.PendingApproval != a.PendingApproval || b.DesiredRevision != a.DesiredRevision
+	reg := b.DesiredManifestHash != a.DesiredManifestHash || b.DesiredReason != a.DesiredReason || b.Registration != a.Registration || b.PendingApproval != a.PendingApproval || b.DesiredRevision != a.DesiredRevision
 	binding := b.BindingID != a.BindingID || b.BindingRevision != a.BindingRevision || b.ActiveRevision != a.ActiveRevision
 	if reg || binding || b.State != a.State || b.Reason != a.Reason || b.Enabled != a.Enabled || b.Online != a.Online || b.Ready != a.Ready || b.AllowQueue != a.AllowQueue || !slices.Equal(b.Capabilities, a.Capabilities) {
 		p.emit("agentStatusChanged", b, a)
@@ -324,7 +325,7 @@ func (p *Project) expire() {
 }
 func (p *Project) summary() Status {
 	s := p.state.clone()
-	s.Available = s.State == Available
+	s.Available = s.State == Available && !p.loading
 	s.Ready = s.Available
 	s.Error = p.problem.clone()
 	for _, a := range p.declaration.manifest.Agents {
@@ -410,7 +411,7 @@ func (p *Project) condition(alias string, ready bool) (bool, error) {
 		}
 		return false, p.ctx.Err()
 	}
-	if p.result == nil {
+	if p.result == nil || p.loading && (alias == "" || p.held[alias] == nil) {
 		return false, nil
 	}
 	if alias == "" {
@@ -432,9 +433,7 @@ func (p *Project) condition(alias string, ready bool) (bool, error) {
 		return true, nil
 	}
 	switch s.Reason {
-	case "revision_conflict":
-		return false, nativeError(context.Background(), p.check(alias))
-	case "rejected", "changes_requested", "revoked", "resource_revoked", "permission_denied", "version_conflict", "binding_conflict", "version_mismatch", "retired":
+	case "revision_conflict", "rejected", "changes_requested", "revoked", "resource_revoked", "permission_denied", "version_conflict", "binding_conflict", "version_mismatch", "retired":
 		return false, nativeError(context.Background(), p.check(alias))
 	}
 	if s.Reason == "not_ready" && p.declaration.source == "manifest" {
