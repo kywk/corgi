@@ -1,5 +1,7 @@
 package com.whippet.corgi.sdk;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -117,6 +119,115 @@ public final class ProjectClient {
                 throw new CorgiApiException(403, "permission_denied", "Discovery not granted", null, false, null);
         }
         return client.get(this, path() + "/agents" + CorgiClient.cursorQuery(cursor), AgentListPage.class);
+    }
+
+    public Subproject createSubproject(String externalProjectId, String name) {
+        return createSubproject(externalProjectId, name, UUID.randomUUID().toString());
+    }
+
+    public Subproject createSubproject(String externalProjectId, String name, String idempotencyKey) {
+        validateExternalId(externalProjectId);
+        if (name == null || name.indexOf(0) >= 0 || name.matches("(?U)\\s*")
+                || name.getBytes(StandardCharsets.UTF_8).length > 256)
+            throw RegistrationProtocol.configuration("Invalid subproject name");
+        if (idempotencyKey == null || !idempotencyKey.matches("[!-~]+"))
+            throw RegistrationProtocol.configuration("Invalid Idempotency-Key");
+        var body = client.transport.writeJson(Map.of("externalProjectId", externalProjectId, "name", name));
+        var result = subprojectRequest("", externalProjectId, idempotencyKey, body, Subproject.class);
+        checkChild(result.id(), result.parentProjectId(), result.externalProjectId(), externalProjectId);
+        return result;
+    }
+
+    public Subproject.Page listSubprojects() {
+        return listSubprojects(null, null, null, null);
+    }
+
+    public Subproject.Page listSubprojects(String externalProjectId, Subproject.Status status,
+                                           Integer limit, String cursor) {
+        var query = new StringJoiner("&", "?", "").setEmptyValue("");
+        if (externalProjectId != null) {
+            validateExternalId(externalProjectId);
+            query.add("externalProjectId=" + UrlGuard.encodeQueryParam(externalProjectId));
+        }
+        if (status != null) query.add("status=" + status);
+        if (limit != null) {
+            if (limit < 1 || limit > 100) throw RegistrationProtocol.configuration("Invalid page limit");
+            query.add("limit=" + limit);
+        }
+        if (cursor != null) {
+            if (cursor.isEmpty()) throw RegistrationProtocol.configuration("Empty cursor");
+            query.add("cursor=" + UrlGuard.encodeQueryParam(cursor));
+        }
+        var page = subprojectRequest(query.toString(), externalProjectId, null, null, Subproject.Page.class);
+        for (var item : page.subprojects())
+            checkChild(item.id(), item.parentProjectId(), item.externalProjectId(), externalProjectId);
+        return page;
+    }
+
+    public Optional<Subproject> subproject(String externalProjectId) {
+        validateExternalId(externalProjectId);
+        var items = listSubprojects(externalProjectId, null, null, null).subprojects();
+        if (items.size() > 1) throw invalidChild();
+        return items.stream().findFirst();
+    }
+
+    public Subproject.Detail getSubproject(String childId) {
+        Corgi.validateRef(childId);
+        if (!childId.startsWith("prj_")) throw RegistrationProtocol.configuration("Expected child project ID");
+        var detail = subprojectRequest("/" + childId, null, null, null, Subproject.Detail.class);
+        checkChild(detail.id(), detail.parentProjectId(), detail.externalProjectId(), null);
+        if (!childId.equals(detail.id())) throw invalidChild();
+        return detail;
+    }
+
+    private static void validateExternalId(String value) {
+        if (value == null || !value.matches("[A-Za-z0-9_.-]{1,128}"))
+            throw RegistrationProtocol.configuration("Invalid external project ID");
+    }
+
+    private static CorgiApiException invalidChild() {
+        return new CorgiApiException(0, "invalid_response", "Unexpected subproject", null, false, null);
+    }
+
+    private void checkChild(String child, String parent, String external, String expected) {
+        try {
+            Corgi.validateRef(child);
+            validateExternalId(external);
+        } catch (CorgiApiException e) {
+            throw invalidChild();
+        }
+        if (!child.startsWith("prj_") || child.equals(parent) || !Objects.equals(id(), parent)
+                || expected != null && !expected.equals(external)) throw invalidChild();
+    }
+
+    private void requireSubprojectAccess(boolean create) {
+        synchronized (client) {
+            client.checkControlKey();
+            require();
+            var permissions = root().plan.project().permissions();
+            if (!permissions.actions().contains("discover") || create && !permissions.createSubproject())
+                throw new CorgiApiException(403, "forbidden", "Subproject operation not granted", null, false, null);
+        }
+    }
+
+    private <T> T subprojectRequest(String suffix, String external, String key, byte[] body, Class<T> type) {
+        boolean create = body != null;
+        try {
+            requireSubprojectAccess(create);
+            var uri = URI.create(client.endpoint + path() + "/subprojects" + suffix);
+            var headers = new HashMap<>(client.headers);
+            if (create) headers.put("Idempotency-Key", key);
+            var response = client.transport.sendBytes(create ? "POST" : "GET", uri, headers, body,
+                    client.timeout, true, () -> requireSubprojectAccess(create));
+            if (response.statusCode() != 200 && !(create && response.statusCode() == 201)) throw invalidChild();
+            T value = client.transport.readJson(response.body(), type);
+            if (value == null) throw invalidChild();
+            return value;
+        } catch (CorgiApiException e) {
+            // A denied child must not invalidate the parent or its siblings.
+            if (e.getStatusCode() == 401) client.invalidate("invalid_key");
+            throw new SubprojectException(e, external, key);
+        }
     }
 
     public Status status() { return status(null); }
