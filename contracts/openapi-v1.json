@@ -73,6 +73,262 @@
     }
   ],
   "paths": {
+    "/v1/admin/workspaces/{workspace_id}/transfers": {
+      "get": {
+        "operationId": "listSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。列出本端移轉紀錄，目標以 accepted 的 projectId 管理當期子案。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferList"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/transfers": {
+      "get": {
+        "operationId": "previewSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。僅限當期來源。canAcceptImmediately 是兼具管理權的 targets 子集，提交仍重驗。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferPreview"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      },
+      "post": {
+        "operationId": "requestSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。來源申請，每案至多一筆待決。立即接受須同時驗兩端，沿用申請理由。相同鍵及內容可重送。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "project_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}}, {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "minLength": 1, "pattern": "\\S", "not": {"pattern": "\\u0000"}}, "description": "僅一個有效 UTF-8 值，不得全空白或含 NUL。"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransfer"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state、idempotency_conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/transfers/{transferId}/accept": {
+      "post": {
+        "operationId": "acceptSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。目標接受，交易內重驗雙方現權並切換歸屬。同人同決定同理由同版本重送回原結果，版本過期回 revision_conflict，越界回 project_inaccessible。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "transferId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferDecision"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransfer"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/transfers/{transferId}/reject": {
+      "post": {
+        "operationId": "rejectSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。目標拒絕，保留配置。同人同決定同理由同版本重送回原結果，版本過期回 revision_conflict，越界回 project_inaccessible。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "transferId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferDecision"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransfer"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/transfers/{transferId}/cancel": {
+      "post": {
+        "operationId": "cancelSubprojectTransfer",
+        "description": "限具名 Workspace 管理員，按工作區驗 project.write。來源取消，保留配置。同人同決定同理由同版本重送回原結果，版本過期回 revision_conflict，越界回 project_inaccessible。",
+        "security": [{"AdminSessionCookie": []}],
+        "x-permission": "project.write",
+        "parameters": [{"name": "workspace_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}, {"name": "transferId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransferDecision"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectTransfer"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "invalid_request",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInvalidRequestError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "unauthenticated",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectUnauthenticatedError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectForbiddenError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "project_inaccessible",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectInaccessibleError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "revision_conflict、invalid_state",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SubprojectBindingConflictError"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-corgi-action": "project.write"
+      }
+    },
     "/v1/projects/{project}/subprojects/status-query": {
       "post": {
         "operationId": "querySubprojectStatus",
@@ -591,7 +847,8 @@
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
-            "schema": {"type": "string", "minLength": 1}
+            "description": "僅一個有效 UTF-8 值，不得全空白或含 NUL。",
+            "schema": {"type": "string", "minLength": 1, "pattern": "\\S", "not": {"pattern": "\\u0000"}}
           }
         ],
         "requestBody": {
@@ -31411,6 +31668,85 @@
       }
     },
     "schemas": {
+      "SubprojectTransferPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["targets", "epoch", "revision", "runningTasks", "requirements", "canAcceptImmediately"],
+        "properties": {
+          "targets": {"type": "array", "items": {"$ref": "#/components/schemas/Identifier"}},
+          "epoch": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "runningTasks": {"type": "integer", "minimum": 0},
+          "requirements": {"type": "integer", "minimum": 0},
+          "canAcceptImmediately": {"type": "array", "items": {"$ref": "#/components/schemas/Identifier"}}
+        }
+      },
+      "SubprojectTransferRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["targetWorkspaceId", "reason", "epoch", "revision", "acceptImmediately"],
+        "properties": {
+          "targetWorkspaceId": {"$ref": "#/components/schemas/Identifier"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+          "epoch": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "acceptImmediately": {"type": "boolean"}
+        }
+      },
+      "SubprojectTransferDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["epoch", "revision", "reason"],
+        "properties": {
+          "epoch": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"}
+        }
+      },
+      "SubprojectTransfer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["transferId", "projectId", "sourceWorkspaceId", "targetWorkspaceId", "status", "epoch", "revision", "reason", "decisionReason", "runningTasks", "requirements"],
+        "properties": {
+          "transferId": {"$ref": "#/components/schemas/Identifier"},
+          "projectId": {"$ref": "#/components/schemas/RegistrationProjectId"},
+          "sourceWorkspaceId": {"$ref": "#/components/schemas/Identifier"},
+          "targetWorkspaceId": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"]},
+          "epoch": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "revision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+          "decisionReason": {"type": "string", "maxLength": 500},
+          "runningTasks": {"type": "integer", "minimum": 0},
+          "requirements": {"type": "integer", "minimum": 0}
+        },
+        "description": "epoch、revision 固定為申請當刻子案版本。requirements 與 runningTasks 為需求數及執行中任務數。",
+        "if": {"properties": {"status": {"const": "pending"}}},
+        "then": {"properties": {"decisionReason": {"const": ""}}},
+        "else": {"properties": {"decisionReason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"}}}
+      },
+      "SubprojectTransferList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["transfers"],
+        "properties": {"transfers": {"type": "array", "items": {"$ref": "#/components/schemas/SubprojectTransfer"}}}
+      },
+      "SubprojectTransferConflictError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string", "enum": ["revision_conflict", "invalid_state", "idempotency_conflict"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
       "SubprojectRenameRequest": {
         "type": "object",
         "additionalProperties": false,

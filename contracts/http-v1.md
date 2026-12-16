@@ -90,7 +90,7 @@ enabled 表示配給啟用，online 區分 online、offline、unknown。availabl
 
 ### 子專案建立與查詢（SP1）
 
-沿用母案 Workspace API Key，建立及清單須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。SP3 限同一工作區，支援獨立授權，不開放移轉。
+沿用母案 Workspace API Key，建立及清單須有母案 `discover`。路徑中的 `{project}` 是母案正式 ID 或 Slug，`{childId}` 只接受子案正式 ID。每次重驗母案與單案存取。建立者 Access Client 自動取得該子案的衍生存取，關閉建立權不撤回既有存取，撤回母案存取則中止衍生存取。單案明拒優先。這些操作不啟動心跳。支援獨立授權。跨工作區移轉後仍沿用原母案與正式子案 ID，見下方 SP4。
 
 | 操作 | 請求與回應 |
 | --- | --- |
@@ -361,7 +361,7 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 ### 子案治理（SP3）
 
-使用同工作區具名管理會話。下表 A 除 impact 外均指子案。讀取需 `settings.read`，異動需 `project.write`。本文所列欄位均必填。不可見或跨範圍回同形 404 `project_inaccessible`，修訂過期回 409 `revision_conflict`。
+使用當期所屬工作區的具名管理會話。下表 A 除 impact 外均指子案。讀取需 `settings.read`，異動需 `project.write`。本文所列欄位均必填。不可見或跨範圍回同形 404 `project_inaccessible`，修訂過期回 409 `revision_conflict`。
 
 | 操作 | 本文及 200 回應 |
 | --- | --- |
@@ -374,9 +374,32 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 Grant 為 `{grantId,sourceWorkspaceId,accessClient,projectId,derived,independent,denied,rename,archive,revision}`。伺服器產生唯一 UUID 字串 `grantId`，固定來源工作區、Access Client 與正式子案 ID。`derived` 唯讀，`independent` 授予獨立存取，`denied` 優先於兩種允許。`rename` 仍限建立者，`archive` 另行授予。關閉獨立授權不會關閉衍生存取。
 
+### 跨 Workspace 移轉子案（SP4）
+
+W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`，此處 project_id 必須是當期子案正式 ID。六個操作都限具名 Workspace 管理員，含兩個 GET，逐端驗工作區範圍的 `project.write`。唯讀、單案權限與消費端 Key 均不足。下表所有本文欄位必填，禁止額外欄位。成功均回 200。
+
+| 操作 | 呼叫端與內容 |
+| --- | --- |
+| `GET W/transfers` | 來源或目標管理員查本端紀錄，回 `{transfers:[Transfer]}` |
+| `GET A/transfers` | 來源預覽，回 `{targets,epoch,revision,runningTasks,requirements,canAcceptImmediately}`。targets 是可選 workspaceId 字串陣列，canAcceptImmediately 是其中兼具管理權的 ID 陣列 |
+| `POST A/transfers` | 來源提交 `{targetWorkspaceId,reason,epoch,revision,acceptImmediately}`，必帶 `Idempotency-Key`。布林 false 等待目標決定，true 由兼任管理員一次完成，仍分別驗兩端並記錄雙方同意，決定沿用申請理由 |
+| `POST W/transfers/{transferId}/accept` | 目標接受，提交 `{revision,epoch,reason}` |
+| `POST W/transfers/{transferId}/reject` | 目標拒絕，提交 `{revision,epoch,reason}` |
+| `POST W/transfers/{transferId}/cancel` | 來源取消，提交 `{revision,epoch,reason}` |
+
+POST 直接回 Transfer，包含 `{transferId,projectId,sourceWorkspaceId,targetWorkspaceId,status,epoch,revision,reason,decisionReason,requirements,runningTasks}`。ID 均為字串。epoch、revision 是申請當刻子案的正整數歸屬期與修訂，即使已接受也保留原值。requirements、runningTasks 分別為需求及執行中任務的非負整數筆數。申請及決定的 reason 均須含非空白字元，最多 500 字。reason 保留申請理由，decisionReason 在 pending 時為空字串，決定後記錄理由。每案至多一筆 pending，僅可轉為 accepted、rejected 或 cancelled。待決期間仍由來源管理。拒絕或取消保留配置，封存關閉未決申請。
+
+申請鍵沿用建立規則，單一有效 UTF-8 值，不得全空白或含 NUL。逾時保留原鍵與原內容重送，同鍵異內容回 409 `idempotency_conflict`。決定重送須同一人、同一決定、理由及版本，驗權後回原結果。epoch 或 revision 過期回 409 `revision_conflict`，重讀後重新確認。非法轉換或重複待決回 409 `invalid_state`。格式錯誤回 400 `invalid_request`，未登入回 401 `unauthenticated`，可見但缺管理權回 403 `forbidden`。不存在、越界、錯端或舊投影均回 404 `project_inaccessible`，不得揭露歸屬。
+
+接受交易依序鎖定按 ID 排序的兩端工作區、母案、子案、授權及當地資源，重驗雙方現權、申請、當期歸屬、版本、封存與 Slug 衝突。失敗整筆回滾。成功關閉舊區間，增加 epoch 與子案修訂。當期清單及直接管理查詢排除舊投影。目標從 `GET W/transfers` 找到 accepted 的 projectId，在目標工作區用既有單案或批次 API 重新預覽、配給及明確啟用。舊移轉紀錄不授予當期存取權。
+
+- 保留原母案、外部 ID、來源 Workspace、Access Client、Key 與 lineage。衍生和獨立路徑各自重驗逐 Key 動作與目標限制，明拒優先。更名與封存權歸零，每筆 grant revision 加一。每期新建當地身分映射，禁止以同名身分重綁。A1 → B2 → A3 即使重用投影也不復活角色、發布、配給、訂閱、對話、檔案連結或工具租約。
+- HTTP v1、握手 1.0 及消費端欄位不變。原 Key 可依現權查詢，重配啟用前不接新件。修訂單調增加，切換使舊 ETag 與快照失效，遲到回應不能覆寫新版，304 不延長健康證據。
+- 送件與移轉依交易提交順序判定。先接受的任務按原快照完成，預留、費率、費用與收據固定於接受時的工作區，重送收據不重扣。移轉先提交則舊配給無效。任務、對話、附件及收據依原任務定位，另驗原主體與目前讀權，目標管理權不含舊資料。
+
 ### 單一子案配給
 
-單案配給與批次各列可選填 `accessClient`，省略時選建立者。指定同工作區其他來源時須有有效獨立授權，僅可配置雙方核准需求的交集。每個來源使用自己的需求版本、當地身分及配給。套用須沿用預覽的來源，授權修訂變動後須重新預覽。
+單案配給與批次各列可選填 `accessClient`，省略時選建立者。指定其他母案來源時須有有效獨立授權，僅可配置雙方核准需求的交集。每個來源使用自己的需求版本、當地身分及配給。套用須沿用預覽的來源，授權修訂變動後須重新預覽。
 
 封存後僅允許以 PATCH 收緊既有授權，指定 `denied=true`，並將 `independent`、`rename`、`archive` 全設為 false。這會切斷該來源的歷史讀取，不改寫既有任務或收據。
 

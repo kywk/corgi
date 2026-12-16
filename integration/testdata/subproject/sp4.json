@@ -1,0 +1,425 @@
+{
+  "wire": {
+    "preview": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "http": 200,
+      "response": {
+        "targets": [
+          "beta",
+          "gamma"
+        ],
+        "epoch": 1,
+        "revision": 7,
+        "runningTasks": 1,
+        "requirements": 2,
+        "canAcceptImmediately": [
+          "beta"
+        ]
+      }
+    },
+    "request": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-1"
+      },
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": false
+      },
+      "http": 200,
+      "response": {
+        "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "sourceWorkspaceId": "alpha",
+        "targetWorkspaceId": "beta",
+        "status": "pending",
+        "epoch": 1,
+        "revision": 7,
+        "reason": "交由營運團隊管理",
+        "decisionReason": "",
+        "runningTasks": 1,
+        "requirements": 2
+      }
+    },
+    "inbox": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/beta/transfers",
+      "http": 200,
+      "response": {
+        "transfers": [
+          {
+            "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "sourceWorkspaceId": "alpha",
+            "targetWorkspaceId": "beta",
+            "status": "pending",
+            "epoch": 1,
+            "revision": 7,
+            "reason": "交由營運團隊管理",
+            "decisionReason": "",
+            "runningTasks": 1,
+            "requirements": 2
+          }
+        ]
+      }
+    },
+    "accept": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/beta/transfers/019b4a2e-7c12-7000-8000-123456789ac1/accept",
+      "body": {
+        "epoch": 1,
+        "revision": 7,
+        "reason": "確認接管"
+      },
+      "http": 200,
+      "response": {
+        "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "sourceWorkspaceId": "alpha",
+        "targetWorkspaceId": "beta",
+        "status": "accepted",
+        "epoch": 1,
+        "revision": 7,
+        "reason": "交由營運團隊管理",
+        "decisionReason": "確認接管",
+        "runningTasks": 1,
+        "requirements": 2
+      }
+    },
+    "acceptedList": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/beta/transfers",
+      "http": 200,
+      "response": {
+        "transfers": [
+          {
+            "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+            "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+            "sourceWorkspaceId": "alpha",
+            "targetWorkspaceId": "beta",
+            "status": "accepted",
+            "epoch": 1,
+            "revision": 7,
+            "reason": "交由營運團隊管理",
+            "decisionReason": "確認接管",
+            "runningTasks": 1,
+            "requirements": 2
+          }
+        ]
+      }
+    },
+    "reject": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/beta/transfers/019b4a2e-7c12-7000-8000-123456789ac1/reject",
+      "body": {
+        "epoch": 1,
+        "revision": 7,
+        "reason": "資源不足"
+      },
+      "http": 200,
+      "response": {
+        "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "sourceWorkspaceId": "alpha",
+        "targetWorkspaceId": "beta",
+        "status": "rejected",
+        "epoch": 1,
+        "revision": 7,
+        "reason": "交由營運團隊管理",
+        "decisionReason": "資源不足",
+        "runningTasks": 1,
+        "requirements": 2
+      }
+    },
+    "cancel": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/transfers/019b4a2e-7c12-7000-8000-123456789ac1/cancel",
+      "body": {
+        "epoch": 1,
+        "revision": 7,
+        "reason": "撤回申請"
+      },
+      "http": 200,
+      "response": {
+        "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "sourceWorkspaceId": "alpha",
+        "targetWorkspaceId": "beta",
+        "status": "cancelled",
+        "epoch": 1,
+        "revision": 7,
+        "reason": "交由營運團隊管理",
+        "decisionReason": "撤回申請",
+        "runningTasks": 1,
+        "requirements": 2
+      }
+    },
+    "immediate": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-1"
+      },
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": true
+      },
+      "http": 200,
+      "response": {
+        "transferId": "019b4a2e-7c12-7000-8000-123456789ac1",
+        "projectId": "prj_019b4a2e-7c12-7000-8000-123456789ab1",
+        "sourceWorkspaceId": "alpha",
+        "targetWorkspaceId": "beta",
+        "status": "accepted",
+        "epoch": 1,
+        "revision": 7,
+        "reason": "交由營運團隊管理",
+        "decisionReason": "交由營運團隊管理",
+        "runningTasks": 1,
+        "requirements": 2
+      }
+    },
+    "missingKey": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {},
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": false
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "blankReason": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-1"
+      },
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": " ",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": false
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "emptyDecision": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/beta/transfers/019b4a2e-7c12-7000-8000-123456789ac1/reject",
+      "body": {
+        "epoch": 1,
+        "revision": 7,
+        "reason": ""
+      },
+      "http": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Invalid request"
+        }
+      }
+    },
+    "noSession": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/beta/transfers",
+      "http": 401,
+      "response": {
+        "error": {
+          "code": "unauthenticated",
+          "message": "Unauthenticated"
+        }
+      }
+    },
+    "readOnly": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "http": 403,
+      "response": {
+        "error": {
+          "code": "forbidden",
+          "message": "Forbidden"
+        }
+      }
+    },
+    "wrongSide": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/transfers/019b4a2e-7c12-7000-8000-123456789ac1/accept",
+      "body": {
+        "epoch": 1,
+        "revision": 7,
+        "reason": "確認接管"
+      },
+      "http": 404,
+      "response": {
+        "error": {
+          "code": "project_inaccessible",
+          "message": "Project inaccessible"
+        }
+      }
+    },
+    "oldProjection": {
+      "method": "GET",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "http": 404,
+      "response": {
+        "error": {
+          "code": "project_inaccessible",
+          "message": "Project inaccessible"
+        }
+      }
+    },
+    "staleEpoch": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/beta/transfers/019b4a2e-7c12-7000-8000-123456789ac1/accept",
+      "body": {
+        "epoch": 2,
+        "revision": 7,
+        "reason": "確認接管"
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "revision_conflict",
+          "message": "Revision conflict"
+        }
+      }
+    },
+    "staleRevision": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-1"
+      },
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 6,
+        "acceptImmediately": false
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "revision_conflict",
+          "message": "Revision conflict"
+        }
+      }
+    },
+    "keyConflict": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-1"
+      },
+      "body": {
+        "targetWorkspaceId": "gamma",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": false
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "idempotency_conflict",
+          "message": "Idempotency conflict"
+        }
+      }
+    },
+    "alreadyPending": {
+      "method": "POST",
+      "path": "/v1/admin/workspaces/alpha/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/transfers",
+      "headers": {
+        "Idempotency-Key": "move-2"
+      },
+      "body": {
+        "targetWorkspaceId": "beta",
+        "reason": "交由營運團隊管理",
+        "epoch": 1,
+        "revision": 7,
+        "acceptImmediately": false
+      },
+      "http": 409,
+      "response": {
+        "error": {
+          "code": "invalid_state",
+          "message": "Invalid state"
+        }
+      }
+    }
+  },
+  "ownership": [
+    {
+      "workspaceId": "alpha",
+      "epoch": 1,
+      "revision": 7,
+      "grantRevision": 2,
+      "configured": 2,
+      "rename": true,
+      "archive": true
+    },
+    {
+      "workspaceId": "beta",
+      "epoch": 2,
+      "revision": 8,
+      "grantRevision": 3,
+      "configured": 0,
+      "rename": false,
+      "archive": false
+    },
+    {
+      "workspaceId": "alpha",
+      "epoch": 3,
+      "revision": 10,
+      "grantRevision": 4,
+      "configured": 0,
+      "rename": false,
+      "archive": false
+    }
+  ],
+  "receipts": [
+    {
+      "taskId": "task_a",
+      "epoch": 1,
+      "units": 1000
+    },
+    {
+      "taskId": "task_b",
+      "epoch": 2,
+      "units": 500
+    },
+    {
+      "taskId": "task_a",
+      "epoch": 1,
+      "units": 1000
+    }
+  ],
+  "charged": {
+    "alpha": 1000,
+    "beta": 500
+  }
+}

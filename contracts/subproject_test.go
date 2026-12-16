@@ -29,7 +29,7 @@ func spRead(t *testing.T) spCases {
 	return data
 }
 
-// AC01 核對 HTTP v1 範例、母子案握手與 SP3 公開操作。
+// AC01 核對 HTTP v1 範例、母子案握手與 SP4 公開操作。
 func TestSubprojectAC01Published(t *testing.T) {
 	doc, err := os.ReadFile("http-v1.md")
 	if err != nil {
@@ -81,6 +81,11 @@ func TestSubprojectAC01Published(t *testing.T) {
 			const w = "/v1/admin/workspaces/{workspace_id}"
 			const a = w + "/projects/{project_id}"
 			wantRoutes := map[string][]string{
+				w + "/transfers":                             {"get"},
+				a + "/transfers":                             {"get", "post"},
+				w + "/transfers/{transferId}/accept":         {"post"},
+				w + "/transfers/{transferId}/reject":         {"post"},
+				w + "/transfers/{transferId}/cancel":         {"post"},
 				p:                                            {"get", "post"},
 				w + "/subproject-bindings/preview":           {"post"},
 				w + "/subproject-bindings/apply":             {"post"},

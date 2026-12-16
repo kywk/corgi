@@ -36,7 +36,13 @@ WIRE = json.loads((ROOT.parent / "integration/testdata/subproject/cases.json").r
 SP = "/v1/projects/{project}/subprojects"
 RATE = "/v1/admin/workspaces/{workspace_id}/access-clients/{id}/subproject-policy"
 BINDINGS = "/v1/admin/workspaces/{workspace_id}/subproject-bindings/"
+TRANSFERS = "/v1/admin/workspaces/{workspace_id}/transfers"
 SUBPROJECT_OPS = {
+    (TRANSFERS, "get"): "project.write",
+    (ADMIN + "transfers", "get"): "project.write",
+    (ADMIN + "transfers", "post"): "project.write",
+    **{(TRANSFERS + "/{transferId}/" + action, "post"): "project.write"
+       for action in ("accept", "reject", "cancel")},
     (BINDINGS + "preview", "post"): "binding.manage",
     (BINDINGS + "apply", "post"): "binding.manage",
     (SP, "post"): "discover + createSubproject",
@@ -221,10 +227,7 @@ class RegistrationTest(unittest.TestCase):
                 response = op["responses"][str(case["http"])]
                 self.assertTrue(check(response["content"]["application/json"]["schema"], case["response"]))
 
-    def test_subproject_governance(self):
-        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp3.json").read_text())["wire"]
-        for name in ("batch", "rename", "archive", "stale", "independent", "denied"):
-            self.assertEqual(wire[name], WIRE[name])
+    def check_subproject_wire(self, wire):
         for name, case in wire.items():
             with self.subTest(name=name):
                 path, _, query = case["path"].partition("?")
@@ -239,7 +242,11 @@ class RegistrationTest(unittest.TestCase):
                 if query:
                     key, value = query.split("=")
                     params[key] = value
+                params.update(case.get("headers", {}))
                 for param in op["parameters"]:
+                    if name == "missingKey" and param["in"] == "header":
+                        self.assertNotIn(param["name"], params)
+                        continue
                     self.assertTrue(param["required"])
                     Draft202012Validator({"components": API["components"], **param["schema"]},
                                          format_checker=FormatChecker()).validate(params.pop(param["name"]))
@@ -247,7 +254,7 @@ class RegistrationTest(unittest.TestCase):
                 if "requestBody" in op:
                     schema = op["requestBody"]["content"]["application/json"]["schema"]
                     request = validator(schema["$ref"].split("/")[-1])
-                    if case["http"] == 400:
+                    if case["http"] == 400 and name != "missingKey":
                         self.assertFalse(request.is_valid(case["body"]))
                     else:
                         request.validate(case["body"])
@@ -256,6 +263,66 @@ class RegistrationTest(unittest.TestCase):
                 if case["http"] == 404:
                     self.assertEqual(case["response"], WIRE["missing"]["response"])
 
+    def test_subproject_transfers(self):
+        data = json.loads((ROOT.parent / "integration/testdata/subproject/sp4.json").read_text())
+        wire = data["wire"]
+        self.check_subproject_wire(wire)
+        key = API["paths"][ADMIN + "transfers"]["post"]["parameters"][-1]
+        self.assertEqual(key, API["paths"][SP]["post"]["parameters"][-1])
+        self.assertTrue(key["required"])
+        for value in ("", "  ", "a\x00b"):
+            self.assertFalse(Draft202012Validator(key["schema"]).is_valid(value))
+        for name, suffix in (("request", "Request"), ("accept", "Decision")):
+            schema = "SubprojectTransfer" + suffix
+            body = wire[name]["body"]
+            validator(schema).validate(body | dict(reason="字" * 500))
+            self.reject(schema, body | dict(reason="字" * 501), body | dict(reason="  "),
+                        body | dict(epoch=0), body | dict(revision=1.5), body | dict(extra=True),
+                        *({k: v for k, v in body.items() if k != field} for field in body))
+        self.reject("SubprojectTransferRequest", wire["request"]["body"] | dict(acceptImmediately=1))
+        preview = wire["preview"]["response"]
+        self.assertLessEqual(set(preview["canAcceptImmediately"]), set(preview["targets"]))
+        pending = wire["request"]["response"]
+        self.assertEqual(wire["inbox"]["response"]["transfers"], [pending])
+        self.assertEqual(wire["acceptedList"]["response"]["transfers"], [wire["accept"]["response"]])
+        self.assertEqual(pending["status"], "pending")
+        for action, status in (("accept", "accepted"), ("reject", "rejected"),
+                               ("cancel", "cancelled"), ("immediate", "accepted")):
+            case = wire[action]
+            self.assertEqual(case["response"], pending | dict(status=status, decisionReason=case["body"]["reason"]))
+            for field in ("epoch", "revision"):
+                self.assertEqual(case["body"][field], preview[field])
+                self.assertEqual(pending[field], preview[field])
+        self.reject("SubprojectTransfer", pending | dict(decisionReason="提前決定"),
+                    pending | dict(status="accepted"), pending | dict(status="unknown"),
+                    pending | dict(requirements=[]), pending | dict(runningTasks=-1))
+        for name, code in (("staleEpoch", "revision_conflict"), ("staleRevision", "revision_conflict"),
+                           ("alreadyPending", "invalid_state"), ("keyConflict", "idempotency_conflict")):
+            self.assertEqual(wire[name]["response"]["error"]["code"], code)
+        history = data["ownership"]
+        self.assertEqual([(x["workspaceId"], x["epoch"]) for x in history],
+                         [("alpha", 1), ("beta", 2), ("alpha", 3)])
+        for old, new in zip(history, history[1:]):
+            self.assertGreater(new["revision"], old["revision"])
+            self.assertEqual(new["grantRevision"], old["grantRevision"] + 1)
+            self.assertEqual((new["configured"], new["rename"], new["archive"]), (0, False, False))
+        charged, tasks = {}, {}
+        for receipt in data["receipts"]:
+            task = receipt["taskId"]
+            if task in tasks:
+                self.assertEqual(receipt, tasks[task])
+                continue
+            tasks[task] = receipt
+            owner = history[receipt["epoch"] - 1]["workspaceId"]
+            charged[owner] = charged.get(owner, 0) + receipt["units"]
+        self.assertEqual(charged, data["charged"])
+        self.assertEqual(charged, {"alpha": 1000, "beta": 500})
+
+    def test_subproject_governance(self):
+        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp3.json").read_text())["wire"]
+        for name in ("batch", "rename", "archive", "stale", "independent", "denied"):
+            self.assertEqual(wire[name], WIRE[name])
+        self.check_subproject_wire(wire)
         for action in ("rename", "archive"):
             self.assertEqual(wire["admin" + action.title()]["response"], wire[action]["response"])
         summary = wire["rename"]["response"]
