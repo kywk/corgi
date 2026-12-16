@@ -122,6 +122,7 @@ CREATE TRIGGER gateway_epoch_identity BEFORE UPDATE OF project_id, epoch, worksp
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
 CREATE TABLE gateway_subproject_access (
+    grant_id text NOT NULL UNIQUE DEFAULT gen_random_uuid()::text,
     source_workspace_id text NOT NULL,
     access_client_id text NOT NULL,
     project_id text NOT NULL REFERENCES gateway_subprojects,
@@ -134,7 +135,7 @@ CREATE TABLE gateway_subproject_access (
     PRIMARY KEY (source_workspace_id, access_client_id, project_id),
     FOREIGN KEY (source_workspace_id, access_client_id) REFERENCES gateway_access_clients
 );
-CREATE TRIGGER gateway_subproject_access_identity BEFORE UPDATE OF source_workspace_id,
+CREATE TRIGGER gateway_subproject_access_identity BEFORE UPDATE OF grant_id, source_workspace_id,
     access_client_id, project_id, derived OR DELETE ON gateway_subproject_access
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
@@ -337,7 +338,7 @@ BEGIN
     WHERE (s.workspace_id,s.project_id,s.epoch,m.consumer_id)=
         (NEW.workspace_id,NEW.project_id,NEW.subproject_epoch,NEW.consumer_id)
         AND s.archived_at IS NULL AND m.source_workspace_id=s.parent_workspace_id
-        AND a.derived AND NOT a.denied AND a.revision=NEW.subproject_access_revision
+        AND (a.derived OR a.independent) AND NOT a.denied AND a.revision=NEW.subproject_access_revision
         AND p.kind='service' AND p.issuer='subproject' AND p.subject=c.id
     FOR SHARE;
     IF NOT FOUND THEN
