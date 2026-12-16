@@ -42,7 +42,7 @@ func (op *operation) handshakeSubproject(m, selector crObject) (crObject, error)
 	if err != nil {
 		return nil, err
 	}
-	return crObject{"name": s.name, "slug": s.slug, "id": child, "parentProjectId": a.parentProjectID, "accessClient": a.accessClientID,
+	return crObject{"revision": max(s.revision, 1), "name": s.name, "slug": s.slug, "id": child, "parentProjectId": a.parentProjectID, "accessClient": a.accessClientID,
 		"available": s.Available > 0, "agents": s.Agents, "missing": []crObject{},
 		"permissions": crObject{"access": true, "createSubproject": false, "actions": a.consumerActions}}, nil
 }

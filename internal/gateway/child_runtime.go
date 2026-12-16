@@ -29,13 +29,14 @@ func (op *operation) createSubprojectMapping(child string) error {
 
 // The grant writer holds the child and access locks. Re-enabling a grant
 // must retain its local consumer and therefore its original principals.
-func (op *operation) ensureSubprojectMapping(workspace, client, child string) error {
+func (op *operation) ensureSubprojectMapping(source, client, child string) error {
+	var workspace string
 	var epoch int64
 	var mapped bool
-	err := op.row(`SELECT s.epoch,EXISTS(SELECT FROM gateway_subproject_mappings m
+	err := op.row(`SELECT s.workspace_id,s.epoch,EXISTS(SELECT FROM gateway_subproject_mappings m
  WHERE (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch)=($1,$2,s.project_id,s.epoch))
- FROM gateway_subprojects s WHERE s.workspace_id=$1 AND s.parent_workspace_id=$1 AND s.project_id=$3
- FOR SHARE`, workspace, client, child).Scan(&epoch, &mapped)
+ FROM gateway_subprojects s WHERE s.parent_workspace_id=$1 AND s.project_id=$3
+ FOR SHARE`, source, client, child).Scan(&workspace, &epoch, &mapped)
 	if err != nil || mapped {
 		return err
 	}
@@ -64,9 +65,18 @@ func (op *operation) ensureSubprojectMapping(workspace, client, child string) er
 		return err
 	}
 	_, err = op.exec(`INSERT INTO gateway_subproject_mappings(source_workspace_id,access_client_id,project_id,epoch,workspace_id,local_access_client_id,consumer_id)
- VALUES($1,$2,$3,$6,$1,$4,$5)`, workspace, client, child, local, consumer, epoch)
+ VALUES($1,$2,$3,$6,$7,$4,$5)`, source, client, child, local, consumer, epoch, workspace)
 	return err
 }
+
+// Both parent-scoped discovery and direct URLs require a live execution identity
+// for the exact source grant and current ownership interval.
+const currentSubprojectMapping = ` JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch,m.workspace_id)=
+ (a.source_workspace_id,a.access_client_id,s.project_id,s.epoch,s.workspace_id)
+ JOIN gateway_access_clients l ON (l.workspace_id,l.id)=(m.workspace_id,m.local_access_client_id) AND l.subproject_local AND l.enabled
+ JOIN gateway_access_client_projects lp ON (lp.workspace_id,lp.access_client_id,lp.project_id)=(m.workspace_id,m.local_access_client_id,m.project_id) AND lp.enabled
+ JOIN gateway_consumers lc ON lc.id=m.consumer_id AND lc.enabled AND lc.lineage_id IS NULL
+`
 
 // An independent grant uses the lineage ceiling as a whole. A derived
 // grant can only narrow that same ceiling through the current parent grant.
@@ -77,11 +87,12 @@ func (op *operation) resolveSubprojectConsumer(p principal, child string) (princ
 		return principal{}, errProjectInaccessible
 	}
 	var archived bool
+	p.sourceWorkspaceID = p.WorkspaceID
 	err := op.row(`SELECT c.id,c.project_id,
  CASE WHEN a.independent THEN c.actions ELSE `+effectiveActions+` END,
  CASE WHEN a.independent THEN c.targets ELSE `+effectiveTargets+` END,
  parent.status='archived' OR child.status='archived' OR s.archived_at IS NOT NULL,
- m.consumer_id,m.local_access_client_id,m.epoch,a.revision,parent.status<>'active',s.activated
+ m.consumer_id,m.local_access_client_id,m.epoch,a.revision,s.workspace_id,parent.status<>'active',s.activated
  FROM gateway_consumers c
  JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.access_client_id,cp.project_id)=
  (c.workspace_id,c.access_client_id,c.project_id)
@@ -90,22 +101,17 @@ func (op *operation) resolveSubprojectConsumer(p principal, child string) (princ
  JOIN gateway_projects child ON (child.workspace_id,child.id)=(s.workspace_id,s.project_id)
  JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.access_client_id,a.project_id)=(c.workspace_id,c.access_client_id,s.project_id)
- JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch,m.workspace_id)=
- (c.workspace_id,c.access_client_id,s.project_id,s.epoch,s.workspace_id)
- JOIN gateway_access_clients l ON (l.workspace_id,l.id)=(m.workspace_id,m.local_access_client_id) AND l.subproject_local AND l.enabled
- JOIN gateway_access_client_projects lp ON (lp.workspace_id,lp.access_client_id,lp.project_id)=(m.workspace_id,m.local_access_client_id,m.project_id) AND lp.enabled
- JOIN gateway_consumers lc ON lc.id=m.consumer_id AND lc.enabled AND lc.lineage_id IS NULL
- WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.access_client_id=$3 AND c.enabled
- AND s.project_id=$4 AND s.workspace_id=c.workspace_id AND child.is_subproject AND NOT a.denied
+ `+currentSubprojectMapping+` WHERE c.workspace_id=$1 AND c.lineage_id=$2 AND c.access_client_id=$3 AND c.enabled
+ AND s.project_id=$4 AND child.is_subproject AND NOT a.denied
  AND (a.independent OR (a.derived AND cp.enabled AND s.creator_access_client_id=c.access_client_id))
- FOR SHARE`, p.WorkspaceID, p.keyLineageID, p.accessClientID, child).Scan(&p.sourceConsumerID, &p.parentProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets), &archived, &p.consumerID, &p.localAccessClientID, &p.subprojectEpoch, &p.subprojectAccessRevision, &p.parentSuspended, &p.childActivated)
+ FOR SHARE`, p.sourceWorkspaceID, p.keyLineageID, p.accessClientID, child).Scan(&p.sourceConsumerID, &p.parentProjectID, pq.Array(&p.consumerActions), pq.Array(&p.consumerTargets), &archived, &p.consumerID, &p.localAccessClientID, &p.subprojectEpoch, &p.subprojectAccessRevision, &p.WorkspaceID, &p.parentSuspended, &p.childActivated)
 	if err == sql.ErrNoRows {
 		return principal{}, errProjectInaccessible
 	}
 	if err != nil {
 		return principal{}, err
 	}
-	p.sourceWorkspaceID, p.ProjectID = p.WorkspaceID, child
+	p.ProjectID = child
 	p.consumerActions = slices.DeleteFunc(p.consumerActions, registrationAction)
 	if archived {
 		// Only protocol task reads, artifact delivery and an existing SSE poll

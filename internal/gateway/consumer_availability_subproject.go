@@ -20,7 +20,10 @@ type subprojectSnapshot struct {
 func (op *operation) subprojectAvailability(workspace, child, client string, targets []string) (subprojectSnapshot, error) {
 	var s subprojectSnapshot
 	var archived, suspended, active bool
-	err := op.row(`SELECT p.name,p.slug,w.availability_revision,
+	// The offset carries the previous epoch's final revision across transfers.
+	// A local approval and a source grant change can each invalidate the snapshot.
+	err := op.row(`SELECT p.name,p.slug,
+ s.availability_offset+w.availability_revision+CASE WHEN origin.id=w.id THEN 0 ELSE origin.availability_revision END,
  s.archived_at IS NOT NULL OR p.status='archived',
  parent.status<>'active' OR (p.status='suspended' AND s.activated),
  parent.status='active' AND p.status='active' AND s.activated AND s.archived_at IS NULL
@@ -29,7 +32,8 @@ func (op *operation) subprojectAvailability(workspace, child, client string, tar
  JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
  JOIN gateway_projects parent ON (parent.workspace_id,parent.id)=(s.parent_workspace_id,s.parent_project_id)
  JOIN gateway_workspaces w ON w.id=p.workspace_id
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1
+ JOIN gateway_workspaces origin ON origin.id=s.parent_workspace_id
+ WHERE s.workspace_id=$1 AND s.project_id=$2
  FOR SHARE OF s,e,p,parent`, workspace, child).Scan(&s.name, &s.slug, &s.revision, &archived, &suspended, &active)
 	if err == sql.ErrNoRows {
 		return s, errProjectInaccessible

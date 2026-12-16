@@ -88,10 +88,9 @@ func (op *operation) checkClientGrants(action, w, id string, grants []keyGrant, 
 			var independent bool
 			if err := op.row(`SELECT EXISTS(SELECT FROM gateway_subprojects s
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.project_id)=(s.parent_workspace_id,s.project_id)
- JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch,m.workspace_id)=
- (a.source_workspace_id,a.access_client_id,a.project_id,s.epoch,s.workspace_id)
- WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
- AND a.access_client_id=$3 AND a.independent AND NOT a.denied FOR SHARE OF s,a,m)`, w, g.ProjectID, id).Scan(&independent); err != nil {
+ JOIN gateway_subproject_epochs e ON (e.project_id,e.epoch,e.workspace_id)=(s.project_id,s.epoch,s.workspace_id) AND e.ended_at IS NULL
+ `+currentSubprojectMapping+` WHERE s.parent_workspace_id=$1 AND s.parent_project_id=$2
+ AND a.access_client_id=$3 AND a.independent AND NOT a.denied FOR SHARE)`, w, g.ProjectID, id).Scan(&independent); err != nil {
 				return err
 			}
 			if independent {
