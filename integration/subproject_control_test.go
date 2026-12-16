@@ -470,7 +470,7 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 	type counts struct {
 		Tasks, Reserved, Ledger, Charges, RemoteCosts  int64
 		Attempts, Remote, Dispatches, DispatchAttempts int64
-		Workflows, Linear, Registrations               int64
+		Workflows, Linear, Registrations, Leases       int64
 	}
 	snapshot := func() counts {
 		t.Helper()
@@ -487,10 +487,11 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 			(SELECT count(*) FROM gateway_dispatch_attempts),
 			(SELECT count(*) FROM gateway_workflow_runs),
 			(SELECT count(*) FROM gateway_linear_runs),
-			(SELECT count(*) FROM gateway_registrations)`).Scan(
+			(SELECT count(*) FROM gateway_registrations),
+			(SELECT count(*) FROM gateway_resource_leases)`).Scan(
 			&c.Tasks, &c.Reserved, &c.Ledger, &c.Charges, &c.RemoteCosts,
 			&c.Attempts, &c.Remote, &c.Dispatches, &c.DispatchAttempts,
-			&c.Workflows, &c.Linear, &c.Registrations)
+			&c.Workflows, &c.Linear, &c.Registrations, &c.Leases)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -506,13 +507,12 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 		}
 		defer conn.Close()
 		child := conn.Project(id)
-		if err := child.WaitForHandshake(ctx); err == nil || ctx.Err() != nil {
-			t.Fatalf("expected child handshake denial, got %v", err)
+		if err := child.WaitForHandshake(ctx); err != nil {
+			t.Fatalf("child discover handshake: %v", err)
 		}
 		task, err := child.Agent("writer").SendMessage(ctx, corgi.SendMessageRequest{Message: corgi.Message{Role: "ROLE_USER", Parts: []corgi.Part{corgi.NewTextPart("denied")}}})
-		var blocked *corgi.ProjectUnavailableError
-		var unavailable *corgi.AgentUnavailableError
-		if task != nil || (!errors.As(err, &blocked) && !errors.As(err, &unavailable)) {
+		var unavailable *corgi.SDKError
+		if task != nil || !errors.As(err, &unavailable) || unavailable.Code != "agent_not_configured" || unavailable.Retryable {
 			t.Fatalf("expected SDK refusal, got %T %v", err, err)
 		}
 		if after := snapshot(); after != before {
@@ -522,10 +522,10 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 	base := "/v1/projects/" + id
 	hello := object{"protocolVersion": "1.0", "capabilities": object{"required": []string{"agent_bindings"}, "optional": []string{}}, "projects": []object{{"ref": id, "manifestVersion": "1.0", "source": "discover"}}}
 	out := readJSON[struct{ Projects, Errors []object }](t, a.want(t, 200, "POST", "/v1/handshake", hello))
-	if len(out.Projects) != 0 || len(out.Errors) != 1 {
+	if len(out.Projects) != 1 || len(out.Errors) != 0 {
 		t.Fatalf("child handshake %+v", out)
 	}
-	spCheckFields(t, out.Errors[0], object{"index": float64(0), "code": "project_inaccessible"})
+	spCheckFields(t, out.Projects[0], object{"index": float64(0), "id": id, "available": false, "accessClient": spSource})
 	if after := snapshot(); after != before {
 		t.Fatalf("child handshake changed DB: before %+v, after %+v", before, after)
 	}
@@ -550,9 +550,11 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 		{"/agents/writer/http/message:send", noteMessage("direct")},
 		{"/agents/reviewer/http/message:send", noteMessage("group")},
 		{"/workflow-runs", workflow}, {"/linear-runs", linear}, {"/registrations", reg},
+		{"/resources/leases", object{"node_id": "worker-a", "idempotency_key": "child-lease"}},
+		{"/tool-grants/parent-grant/consume", object{"binding_sha256": strings.Repeat("a", 64), "arguments": object{}}},
 	} {
 		t.Run(test.path, func(t *testing.T) {
-			// SP1 grants only the control routes. These requests must stop at authorization.
+			// A pending child is visible, but has no executable binding.
 			r, err := a.request(t.Context(), "POST", base+test.path, test.body)
 			if err != nil {
 				t.Fatal(err)
@@ -560,15 +562,26 @@ func spControlDenied(t *testing.T, db *sql.DB, a api, id string, send object) {
 			if after := snapshot(); after != before {
 				t.Fatalf("side effects: before %+v, after %+v", before, after)
 			}
-			if r.status != 404 && r.status != 403 {
-				t.Fatalf("expected authorization denial, got HTTP %d", r.status)
-			}
-			if !strings.Contains(test.path, "/http/") {
-				code := readJSON[struct{ Error struct{ Code string } }](t, r).Error.Code
-				if !(r.status == 404 && code == "project_inaccessible" || r.status == 403 && code == "forbidden") {
-					t.Fatalf("unexpected denial %d %q", r.status, code)
+			if strings.HasPrefix(test.path, "/messages:") {
+				expect(t, "pending send", r.status, 409)
+				out := readJSON[struct {
+					Error struct {
+						Code      string
+						Retryable *bool
+					}
+				}](t, r)
+				if out.Error.Code != "agent_not_configured" || out.Error.Retryable == nil || *out.Error.Retryable {
+					t.Fatalf("unexpected pending error: %+v", out)
 				}
+				return
 			}
+			if strings.Contains(test.path, "/http/") {
+				// The A2A adapter maps an unconfigured binding (ErrState) to invalid params.
+				expect(t, "unconfigured A2A target", r.status, 400)
+				return
+			}
+			expect(t, "closed child route", r.status, 404)
+			expect(t, "closed child error", readJSON[struct{ Error struct{ Code string } }](t, r).Error.Code, "project_inaccessible")
 		})
 	}
 }
