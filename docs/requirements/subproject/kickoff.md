@@ -1,6 +1,8 @@
 # Subproject 開工入口
 
-[互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉與重配四個階段。
+[SP4 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。從 SP51 接手，每批驗收通過後提交並推送 main，確認遠端已收錄再接續下一批。
+
+[互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉、重配與移回五個階段。
 
 **SP4 已放行，下一批 SP5 從 SP51 開始。** 先讀[驗證與限制](verification.md)、[操作矩陣](../../../contracts/subproject-sp0.md)與[資料約束](data-model.md)。 本包承接 PA51。先讀 [Q1–Q41](spec.md)、[流程圖](architecture.md)、[現況差異](inventory.md)，再按[批次](plan.md)領取[任務](tasks.md)。設計依據為 [ADR-0013](../../adr/0013-subproject-agent-approval.md) 與 [ADR-0014](../../adr/0014-subproject-parent-key.md)。
 
