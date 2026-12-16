@@ -34,6 +34,15 @@ export type { Profile, Options, ProjectSummary, ProjectOptions, RegistrationMode
   RegistrationResult, Registration, ProjectResult, AgentStatus, Problem, RegistrationItem,
   RegistrationState } from "./registration.js";
 import type { ProjectSummary } from "./registration.js";
+export type ReloadMode = "when-approved" | "immediate";
+export interface Diff {
+  previousHash?: string;
+  manifestHash: string;
+  added: string[];
+  removed: string[];
+  changed: string[];
+  pending: string[];
+}
 export type ConnectOptions = Options;
 export type CorgiClient = Corgi;
 type Call = { signal?: AbortSignal };
@@ -79,12 +88,19 @@ export class Corgi {
 
   agent(name: string) { return this.project().agent(name); }
 
+  async reloadManifest(input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal): Promise<Diff> {
+    return this.project().reloadManifest(input, mode, signal);
+  }
+
   status() {
     const projects = [...new Set(this.#refs.values())].map(b => b.status());
     const blocked = projects.find(p => p.state !== "AVAILABLE");
     const connection = (["Closed", "Unauthorized", "Disconnected", "Degraded", "Initializing", "Connected"] as const)
       .find(c => projects.some(p => p.connection === c))!;
-    return { connection, state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects };
+    return { connection, state: blocked?.state ?? "AVAILABLE", reason: blocked?.reason ?? null, projects,
+      revision: Math.max(...projects.map(p => p.revision)),
+      unavailable: projects.flatMap(p => p.unavailable ?? []),
+      notReady: projects.flatMap(p => p.notReady ?? []) };
   }
 
   async refresh(signal?: AbortSignal): Promise<void> {
@@ -109,7 +125,7 @@ export class Corgi {
         : ref === undefined
           ? undefined
           : this.#refs.get(ref);
-    if (!binding) throw Error("Select a configured project or use projects.open(ref)");
+    if (!binding) throw failure("project_selection_required", "ConfigurationError");
     return binding.handle;
   }
 
@@ -329,9 +345,11 @@ class Binding {
   private failures = 0;
   private earliest = 0;
 
-  constructor(readonly declaration: Declaration, private host: Host) {
+  constructor(declaration: Declaration, private host: Host) {
     this.cache = new Cache(declaration);
   }
+
+  get declaration() { return this.cache.declaration; }
 
   get path() {
     return "/v1/projects/" + this.id;
@@ -386,6 +404,84 @@ class Binding {
     }
   }
 
+  async reload(input: ManifestInput, mode: ReloadMode = "when-approved", signal?: AbortSignal): Promise<Diff> {
+    signal?.throwIfAborted();
+    if (mode !== "when-approved" && mode !== "immediate") throw failure("invalid_mode", "ConfigurationError");
+    const current = this.declaration;
+    const next = declare({ manifest: input, source: current.source === "hybrid" ? "hybrid" : "manifest",
+      registration: current.mode, profile: current.profile, requireOnline: current.requireOnline });
+    if (!this.cache.project) {
+      await this.refresh(signal);
+      if (this.redirect) return this.current.reload(input, mode, signal);
+    }
+    this.guard();
+    const project = this.cache.project!;
+    const manifest = next.manifest!;
+    if (next.ref !== project.id && next.ref !== project.slug)
+      throw failure("project_inaccessible", "AuthorizationError");
+    if (manifest.accessClient && manifest.accessClient !== project.accessClient)
+      throw failure("access_client_mismatch", "AuthorizationError");
+    const delay = this.earliest - performance.now();
+    if (delay > 0)
+      throw new CorgiApiError({ statusCode: 429, code: "rate_limited", message: "Reload deferred",
+        retryable: true, retryAfterSeconds: Math.ceil(delay / 1000) });
+    const before = new Map(current.manifest?.agents.map(a => [a.name, a.requirementHash]));
+    const after = new Map(manifest.agents.map(a => [a.name, a.requirementHash]));
+    const diff: Diff = {
+      previousHash: current.manifest?.manifestHash, manifestHash: manifest.manifestHash,
+      added: [...after.keys()].filter(k => !before.has(k)),
+      removed: [...before.keys()].filter(k => !after.has(k)),
+      changed: [...after.keys()].filter(k => before.has(k) && before.get(k) !== after.get(k)),
+      pending: [],
+    };
+
+    this.stop();
+    const ctrl = this.active = new AbortController();
+    const combined = signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal;
+    this.cache.switching = mode === "immediate";
+    this.notify();
+    this.flight = this.exchange(next, project.accessClient, combined);
+    try {
+      await this.flight;
+      combined.throwIfAborted();
+      diff.pending = this.status().agents!.filter(a => a.pendingApproval).map(a => a.name!);
+      return diff;
+    } catch (err) {
+      if (!combined.aborted && err instanceof CorgiApiError) {
+        if (err.retryAfter) this.earliest = performance.now() + err.retryAfter * 1000;
+        if (err.category === "AuthenticationError") this.host.invalid(err);
+        else if (err.statusCode === 403 || err.code === "project_inaccessible" || err.code === "access_client_mismatch")
+          this.finish("UNAUTHORIZED", err.code, err);
+      }
+      throw err;
+    } finally {
+      if (this.active === ctrl) {
+        this.active = undefined;
+        this.flight = undefined;
+        this.cache.switching = false;
+        this.earliest = Math.max(this.earliest, performance.now() + this.cache.minimum);
+        this.schedule(Math.max(this.earliest - performance.now(), this.cache.period * (0.9 + Math.random() * 0.2)));
+        this.notify();
+      }
+    }
+  }
+
+  private async exchange(next: Declaration, client: string, signal: AbortSignal) {
+    const { hello, base, start } = await this.host.control.hello(next, signal);
+    signal.throwIfAborted();
+    this.host.bind(this, hello);
+    signal.throwIfAborted();
+    const p = hello.projects[0]!;
+    if (p.accessClient !== client) throw failure("access_client_mismatch", "AuthorizationError");
+    const receipt = await this.host.control.submit(next, p, false, signal);
+    signal.throwIfAborted();
+    this.cache.replace(next, !this.cache.switching);
+    this.cache.switching = false;
+    this.cache.receipt = receipt;
+    this.cache.install(p, base, start);
+    this.failures = 0;
+  }
+
   private async sync(ctrl: AbortController) {
     const { signal } = ctrl;
     signal.throwIfAborted();
@@ -395,7 +491,7 @@ class Binding {
       if (!cache.project) {
         if (this.sends.signal.aborted) this.sends = new AbortController();
         cache.state = "HANDSHAKING";
-        const { hello, base } = await this.host.control.hello(this.declaration, signal);
+        const { hello, base, start } = await this.host.control.hello(this.declaration, signal);
         signal.throwIfAborted();
         this.host.bind(this, hello);
         if (this.redirect) return this.current.refresh();
@@ -404,15 +500,15 @@ class Binding {
         const receipt = await this.host.control.submit(this.declaration, project, false, signal);
         signal.throwIfAborted();
         cache.receipt = receipt;
-        cache.install(project, base);
+        cache.install(project, base, start);
       } else {
         const p = cache.project;
         if (this.declaration.source === "manifest" && !this.declaration.manifest?.agents.length) {
-          const { hello, base } = await this.host.control.hello(this.declaration, signal);
+          const { hello, base, start } = await this.host.control.hello(this.declaration, signal);
           signal.throwIfAborted();
           this.host.bind(this, hello);
           signal.throwIfAborted();
-          cache.install(hello.projects[0]!, base);
+          cache.install(hello.projects[0]!, base, start);
           this.failures = 0;
           return;
         }
@@ -428,7 +524,7 @@ class Binding {
             const prev = p.agents.find(r => r.name === a.name);
             return prev && Date.parse(prev.observedAt) > Date.parse(a.observedAt);
           })) throw failure("stale_snapshot");
-          cache.install({ ...p, ...data }, base, etag);
+          cache.install({ ...p, ...data }, base, next.start, etag);
         }
       }
       this.failures = 0;
@@ -506,18 +602,21 @@ class Binding {
 
   private async submit(name: string, request: MessageRequest, stream: boolean, opts?: Call) {
     this.guard();
-    const status = this.status(name);
+    const req = message(request);
+    const original = req.taskId && this.messages.original(req.taskId, req.contextId, name);
+    const selected = () => original ? this.cache.continuation(name, original) : this.status(name);
+    const status = selected();
     if (!status.available || !status.bindingId || !status.bindingRevision)
       throw new AgentUnavailableError(status);
-    const req = message(request);
     if (req.taskId !== undefined && !this.cache.project?.permissions.actions.includes("resume"))
       throw failure("permission_denied", "AuthorizationError");
     const { bindingId, bindingRevision } = status;
     const { body, decode } = this.messages.prepare({ name, bindingId, bindingRevision }, req,
-      status.requirementHash ? this.declaration.manifest?.manifestHash : undefined);
+      status.manifestHash);
+    if (!original) this.cache.remember(status);
     const generation = this.declaration;
     const checkPin = () => {
-      const current = this.status(name);
+      const current = selected();
       if (!current.available) throw new AgentUnavailableError(current);
       if (this.current !== this || this.declaration !== generation ||
           current.bindingId !== bindingId || current.bindingRevision !== bindingRevision)
@@ -539,22 +638,14 @@ class Binding {
         } else if (["version_mismatch", "version_conflict", "binding_conflict", "binding_disabled",
           "binding_revoked", "resource_revoked", "target_disabled", "dependency_unavailable",
           "permission_denied"].includes(err.code)) {
-          const row = this.cache.project?.agents.find(a => a.name === name);
-          if (row?.bindingId === bindingId && row.bindingRevision === bindingRevision) {
-            row.available = row.ready = false;
-            row.reason = err.code;
-            this.cache.etag = undefined;
-            if (this.active) {
-              this.stop();
-              this.schedule(Math.max(0, this.earliest - performance.now()));
-            }
-            if (err.code.endsWith("_revoked")) {
-              row.online = "unknown";
-              row.registration = "revoked";
-              row.enabled = false;
-            }
-            this.notify();
+          if (!this.cache.deny(name, bindingId, bindingRevision, err.code)) throw err;
+          this.cache.etag = undefined;
+          if (this.active) {
+            this.stop();
+            this.cache.switching = false;
+            this.schedule(Math.max(0, this.earliest - performance.now()));
           }
+          this.notify();
         }
       }
       throw err;
@@ -577,6 +668,8 @@ class Binding {
 
   readonly handle = {
     ...this.observable(),
+    reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
+      this.current.reload(input, mode, signal),
     agent: (alias: string) => this.current.agent(alias),
     summary: async (opts?: Call) => {
       const b = this.current;
@@ -601,7 +694,7 @@ class Binding {
 
   private agent(alias: string) {
     if (typeof alias !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(alias))
-      throw TypeError("Invalid agent name");
+      throw failure("invalid_agent_name", "ConfigurationError");
     const get = () => this.current.host.agent(this.current, alias);
     const sendMessage = async (req: MessageRequest, opts?: Call): Promise<SendMessageResponse> => {
       const { response, decode } = await this.current.submit(alias, req, false, opts);
@@ -622,6 +715,7 @@ class Binding {
         sendMessage({ input, messageId: opts?.messageId }, opts),
       sendMessage,
       streamMessage,
+      stream: streamMessage,
       sendAndWait: async (req: MessageRequest, opts?: Call & { timeoutMs?: number }) => {
         const signal = opts?.timeoutMs === undefined ? opts?.signal :
           AbortSignal.any([AbortSignal.timeout(opts.timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
@@ -680,12 +774,12 @@ function wait(bindings: Binding[], { timeout, signal }: Wait, ready: boolean, al
         if (s.state === "CLOSED" || s.state === "UNAUTHORIZED") return done(new ProjectUnavailableError(s));
         const required = alias ? [s] : s.agents!.filter(a => a.required);
         for (const a of required) {
-          if (a.registration && ["rejected", "revoked", "retired"].includes(a.registration) ||
-              ["permission_denied", "version_conflict", "binding_revoked", "resource_revoked"].includes(a.reason ?? ""))
+          if (!a.available && (a.registration && ["rejected", "revoked", "retired"].includes(a.registration) ||
+              ["permission_denied", "version_conflict", "version_mismatch", "binding_revoked", "resource_revoked", "rejected"].includes(a.reason ?? "")))
             return done(new AgentUnavailableError(a));
           if (!(ready ? a.ready : a.available)) satisfied = false;
         }
-        if (s.state !== "AVAILABLE") satisfied = false;
+        if (s.state !== "AVAILABLE" || b.cache.switching) satisfied = false;
       }
       if (satisfied) done(true);
     };

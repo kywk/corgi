@@ -102,6 +102,24 @@ CommonJS 可用 `const { Corgi } = require("@whippet/corgi-sdk")`。單專案可
 - `status().connection` 顯示 Initializing、Connected、Degraded、Disconnected、Unauthorized 或 Closed。Agent 的 enabled、isOnline()、isAvailable()、isReady() 分別代表啟用、在線、可送件與可立即執行。info()、capabilities() 回傳本地副本。快照上限 90 秒，在線上限 30 秒，提前過期轉 unknown。離線或未知時只允許伺服器明示可排隊且可收件的需求。可設 `requireOnline: true` 收緊限制。
 - Client 的 on 支援 connectionChanged、projectStatusChanged、agentStatusChanged、registrationChanged、bindingChanged。Agent 可訂閱 online、offline、available、unavailable、statusChanged。事件含 previous、current、reason、revision、observedAt（毫秒）。取消訂閱請呼叫 on 回傳的函式。回呼應保持簡短。
 
+## 更新 Manifest
+
+[生命週期範例](examples/lifecycle.mjs)用 verify-only 觀察狀態，可按 Ctrl+C 取消等待。第三個參數可省略。設定端點和 API Key 後執行下列指令。
+
+```sh
+node examples/lifecycle.mjs ./corgi.yaml invoice-reader ./next.yaml
+```
+
+```js
+const diff = await project.reloadManifest("./next.yaml", "when-approved", AbortSignal.timeout(15000));
+console.log(diff.added, diff.removed, diff.changed, diff.pending);
+const { activeRevision, desiredRevision, pendingApproval } = agent.info();
+```
+
+- 單專案也能用 client.reloadManifest。只在明確呼叫時讀取檔案。先驗證同一 Project 和 Access Client，沿用註冊策略。驗證失敗保留原設定。diff 提供 previousHash、manifestHash 和按需求摘要比對的名稱清單。只有相依正文變更時也要比較整體摘要。
+- 預設 when-approved 在新版待審時沿用仍有效的舊配給及原摘要，核准啟用後逐項切換。等待判定以實際使用的版本為準。若只接受新版，指定 immediate，握手期間即停止新送件。新程序只依當次宣告比對。
+- 同名新版的心跳無法證明舊版健康。原證據到期後，舊版新件與補件都會受限，直到取得對應版本的有效證據。長時間並行部署時，各程序應分別載入各自的清單。既有任務不改版，請勿把舊 Context 用於新版新件。
+
 ## 固定配給送件、串流與續行
 
 使用 Manifest 的邏輯名稱選取 Agent。先設定環境變數 `CORGI_ENDPOINT` 和 `CORGI_API_KEY`，依實際輸入契約調整[送件範例](examples/messages.mjs)。範例使用 verify-only。以下兩個命令各建立一個新任務，請擇一執行。

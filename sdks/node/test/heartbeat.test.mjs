@@ -78,7 +78,7 @@ test("10/30/90 seconds, queue policy, recovery and cancellation of timers", asyn
   pending.push(() => new Promise(resolve => { reply = resolve; }));
   await tick(90000);
   assert.equal(agent.isAvailable(), false);
-  await assert.rejects(agent.send("blocked"), { code: "snapshot_expired" });
+  await assert.rejects(agent.send("blocked"), { code: "status_expired" });
   const refresh = Promise.all([agent.refresh(), client.refresh()]);
   reply(Response.json({ ...snapshot, agents: [row(90000)] }, { headers: headers(90000) }));
   await refresh;
@@ -163,4 +163,37 @@ test("scoped POST, full queue, terminal rejection, revocation and wrong Client",
   pending.push(() => Response.json({ ...snapshot, accessClient: "ac_other" }, { headers: headers(0) }));
   await assert.rejects(client.refresh(), { category: "AuthorizationError" });
   assert.equal(client.status().connection, "Unauthorized");
+});
+
+test("request time reduces TTL, cancellation detaches just one refresh waiter", async t => {
+  const { tick } = clock(t);
+  const { agent, pending, calls, snapshot } = await setup(t);
+  let finish;
+  pending.push(() => new Promise(resolve => { finish = resolve; }));
+  const refresh = agent.refresh();
+  const ctrl = new AbortController();
+  const cancelled = assert.rejects(agent.refresh(ctrl.signal), { name: "AbortError" });
+  ctrl.abort();
+  await cancelled;
+  await tick(2000);
+  snapshot.agents[0].onlineValidUntil = iso(5000);
+  finish(Response.json(snapshot, { headers: headers(0) }));
+  await refresh;
+  assert.equal(calls.length, 1);
+  await tick(4999);
+  assert.ok(agent.isReady());
+  await tick(5000);
+  assert.equal(agent.isOnline(), false);
+  assert.equal(agent.isAvailable(), false);
+});
+
+test("consumer can tighten offline queuing and a 401 clears all evidence", async t => {
+  const { agent, client, pending } = await setup(t, { requireOnline: true },
+    { online: "offline", ready: false, allowQueue: true });
+  assert.equal(agent.isAvailable(), false);
+  pending.push(() => Response.json({ error: problem("credential_suspended") }, { status: 401 }));
+  await assert.rejects(client.refresh(), { category: "AuthenticationError" });
+  assert.equal(client.status().connection, "Unauthorized");
+  assert.equal(agent.status().online, "unknown");
+  assert.equal(agent.status().bindingId, undefined);
 });

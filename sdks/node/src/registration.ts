@@ -276,7 +276,7 @@ export class Control {
 
   async hello(d: Declaration, signal: AbortSignal) {
     const result = await this.request("/v1/handshake", d.body, signal);
-    return { hello: verify(result.data, d), base: result.base };
+    return { hello: verify(result.data, d), base: result.base, start: result.start };
   }
 
   async poll(d: Declaration, project: ProjectResult, tag: string | undefined, signal: AbortSignal) {
@@ -314,7 +314,7 @@ export class Control {
         throw failure("version_conflict", "VersionConflictError");
       names.add(row.name);
     }
-    return { data, base, etag: body ? undefined : etag };
+    return { data, base, start: result.start, etag: body ? undefined : etag };
   }
 
   async submit(d: Declaration, p: ProjectResult, explicit: boolean, signal: AbortSignal) {
@@ -366,11 +366,11 @@ export class Control {
           if (observation && (!Number.isFinite(date) || !body && !etag))
             throw failure("invalid_snapshot");
           const base = start - (Number.isFinite(date) ? date : Date.now());
-          if (!body && res.status === 304) return { data: undefined, base, etag };
+          if (!body && res.status === 304) return { data: undefined, start, base, etag };
           if (res.status !== 200 && !(path.endsWith("/registrations") && res.status === 201))
             throw failure("invalid_response");
           const text = await res.text();
-          try { return { data: structuredClone(parseJSON(text)), base, etag }; }
+          try { return { data: structuredClone(parseJSON(text)), start, base, etag }; }
           catch { throw new SyntaxError("Invalid control response"); }
         });
         return await Promise.race([request, aborted]);
