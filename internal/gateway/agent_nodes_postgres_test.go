@@ -169,6 +169,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	direct.ModelRequests = 1
 	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int64{"model_requests": direct.ModelRequests})
 	f.seedTask(alphaKey.Token, direct, "version-fenced")
+	f.beatWant(200, nodePath, token, nil, accounting)
 	a = claim(200, "next-model")
 	modelPath = nodePath + "/attempts/" + a.AttemptID + "/model"
 	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID,
