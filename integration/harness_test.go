@@ -388,13 +388,9 @@ func workerHarness(t *testing.T, cfg gateway.Config, dir, ws, slug, pool string,
 	t.Helper()
 	// The setup Gateway lacks worker host approvals. Stop its lease sweeper
 	// before starting the Gateway that owns the approved worker pool.
-	var p project
-	if !t.Run("bootstrap", func(t *testing.T) {
-		setup := bootstrapHarness(t, cfg, ws)
-		p = setup.createProject(t, ws, slug, pool, models, tools)
-	}) {
-		t.FailNow()
-	}
+	setup := bootstrapHarness(t, cfg, ws)
+	p := setup.createProject(t, ws, slug, pool, models, tools)
+	setup.stop()
 	var hosts []gateway.AgentResourcePolicyHostApproval
 	for _, node := range nodes {
 		hosts = append(hosts, fixtureResourceHost(p, node, route))
@@ -404,9 +400,15 @@ func workerHarness(t *testing.T, cfg gateway.Config, dir, ws, slug, pool string,
 	return h, p
 }
 
-func bootstrapHarness(t *testing.T, cfg gateway.Config, ws string) harness {
+type setupHarness struct {
+	harness
+	stop func()
+}
+
+func bootstrapHarness(t *testing.T, cfg gateway.Config, ws string) setupHarness {
 	t.Helper()
-	h := harness{admin: api{base: governanceTestGateway(t, cfg, "", "fixture-author"), client: http.DefaultClient}}
+	url, stop := startGovernanceGateway(t, cfg, "", "fixture-author")
+	h := setupHarness{harness{admin: api{base: url, client: http.DefaultClient}}, stop}
 	h.createWorkspace(t, ws)
 	return h
 }

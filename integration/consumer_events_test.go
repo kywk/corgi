@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,12 @@ func governanceTestConfig(t *testing.T) gateway.Config {
 
 func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator string) string {
 	t.Helper()
+	url, _ := startGovernanceGateway(t, cfg, adminDir, operator)
+	return url
+}
+
+func startGovernanceGateway(t *testing.T, cfg gateway.Config, adminDir, operator string) (string, func()) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	admin := gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
@@ -45,10 +52,10 @@ func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator 
 	if err != nil {
 		t.Fatal("start Gateway failed")
 	}
-	t.Cleanup(func() { app.Close() })
 	server := httptest.NewServer(governanceHandler(app.Handler(), adminDir))
-	t.Cleanup(server.Close)
-	return server.URL
+	stop := sync.OnceFunc(func() { server.Close(); app.Close() })
+	t.Cleanup(stop)
+	return server.URL, stop
 }
 
 func governanceHandler(handler http.Handler, adminDir string) http.Handler {

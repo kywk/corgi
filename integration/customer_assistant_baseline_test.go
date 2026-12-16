@@ -103,6 +103,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	host.RuntimeCapabilities = append(host.RuntimeCapabilities, agentresources.GatewayToolsOnly)
 	sandboxHost := fixtureResourceHost(policyholder, customerAssistantSandbox, "gateway")
 	sandboxHost.RuntimeCapabilities = append(sandboxHost.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
+	setup.stop()
 	h := openHarness(t, cfg, "", host, sandboxHost)
 	policyholder.admin = h.admin
 	const platformLibrary = "/v1/admin/agent-resources"
