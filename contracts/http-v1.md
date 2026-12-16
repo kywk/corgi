@@ -77,13 +77,16 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 - `GET /v1/projects/{project}/bindings` 需 discover，只列授權範圍內的配給。
 - `POST /v1/projects/{project}/retirements` 只提交退役申請，需 requestAgent，按 operationId 去重。
 - `GET /v1/projects` 分頁列出 Key 可存取的專案，包含暫停項目。`GET /v1/projects/{project}` 回傳單一摘要（`id`、`slug`、`name`、`parentProjectId`）。列出專案不會自動連線，握手不核發 Session Token。`parentProjectId` 目前為 null，`createSubproject` 保留為 false。現行版本未提供建立子專案的消費端路由。
-- `GET /v1/projects/{project}/availability` 一次讀取一致快照，不分頁、不觸發推論。具 `discover` 時包含可見但停用的發布目標，完整結果中消失的目標立即失效。無 `discover` 時 `targets=[]`，具 `invoke` 者可用 `?alias=summary` 精查已知目標，只更新該目標的有效期。不可藉由查詢列舉未授權的別名或 Group 成員。
+- `GET /v1/projects/{project}/availability` 須有 discover，一次讀取該 Project 的可見需求。可傳 manifestHash，若有未過期的同範圍快照，可用 If-None-Match 驗證。304 無正文，只更新連線時間，不延長原先的健康證據。
+- `POST /v1/projects/{project}/availability/query` 指定已知需求及其摘要或固定配給，依輸入順序回應。無探索權時不可要求 includeDiscovered。每次回完整快照，未知與不可見配給同形。
+
+每一輪只需一個請求。兩者均先驗證 API Key 及正式 Project ID，不觸發推論。選填 serverMinInterval 單位為秒。回應的 available 表示專案狀態，各需求另有自己的四項判定。
 
 ```json
-{"projectId":"prj_019b4a2e-7c12-7000-8000-123456789abc","revision":42,"project":{"enabled":true,"available":true,"reason":null},"targets":[{"kind":"agent","alias":"summary","enabled":false,"available":false,"reason":"target_disabled"},{"kind":"group","alias":"desk","enabled":true,"available":true,"reason":null}]}
+{"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_reports","available":true,"revision":42,"agents":[{"name":"summary","bindingId":"bind_summary","bindingRevision":1,"enabled":true,"online":"online","available":true,"ready":false,"allowQueue":false,"reason":"capacity_busy","observedAt":"2026-12-16T02:00:00Z","onlineValidUntil":"2026-12-16T02:00:30Z","statusValidUntil":"2026-12-16T02:01:30Z"}]}
 ```
 
-`enabled` 表示自身開關。`available` 另計入授權、專案狀態、有效發布與合格成員。依序判定 `project_suspended`、`action_denied`、`target_disabled`、`unpublished`、`no_eligible_member`。所有目標停用仍可有可用專案。開關提交後即阻擋新送件與建立新工作的續行，既有工作照常處理，讀取及取消仍核對歸屬與權限。
+enabled 表示配給啟用，online 區分 online、offline、unknown。available 決定是否可送件，ready 表示目前有同一條健康且可立即執行的路徑，無法保留名額。詳見[心跳期限與觀測標頭](../docs/requirements/consumer-registration/heartbeat.md)。
 
 ### 配給、試跑與啟用
 

@@ -62,9 +62,6 @@ class RegistrationTest(unittest.TestCase):
             return {"$ref": "#/components/schemas/" + dest}
 
         for route, operations in API["paths"].items():
-            # CR40 owns the heartbeat and instance projections.
-            if route in {P + "availability", P + "availability/query", ADMIN + "access-clients/{accessClient}/instances"}:
-                continue
             path = route.replace("{projectId}", "{project}")
             for verb, source in operations.items():
                 op = project(source)

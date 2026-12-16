@@ -24596,6 +24596,690 @@
         "x-corgi-action": "binding.export"
       }
     },
+    "/v1/projects/{project}/availability": {
+      "get": {
+        "operationId": "getAvailability",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSnapshot"
+                }
+              }
+            },
+            "headers": {
+              "Date": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "ETag": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "證據仍有效且未改變",
+            "headers": {
+              "Date": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "ETag": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "discover",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          },
+          {
+            "name": "manifestHash",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationDigest"
+            }
+          },
+          {
+            "name": "Corgi-Instance-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Corgi-App-Name",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-Sdk-Language",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "go",
+                "java",
+                "node"
+              ]
+            }
+          },
+          {
+            "name": "Corgi-Sdk-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-Manifest-Hash",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationDigest"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/availability/query": {
+      "post": {
+        "operationId": "queryAvailability",
+        "security": [
+          {
+            "WorkspaceBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSnapshot"
+                }
+              }
+            },
+            "headers": {
+              "Date": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "413": {
+            "description": "超出大小或數量上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "invoke | requestAgent | discover",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          },
+          {
+            "name": "Corgi-Instance-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Corgi-App-Name",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-Sdk-Language",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "go",
+                "java",
+                "node"
+              ]
+            }
+          },
+          {
+            "name": "Corgi-Sdk-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+            }
+          },
+          {
+            "name": "Corgi-Manifest-Hash",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationDigest"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/access-clients/{accessClient}/instances": {
+      "get": {
+        "operationId": "listInstances",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationInstances"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "403": {
+            "description": "動作拒絕或身分不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "404": {
+            "description": "查無或不可見",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、狀態或冪等衝突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationFailure"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              }
+            }
+          }
+        },
+        "x-permission": "instance.read",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationProjectId"
+            }
+          },
+          {
+            "name": "accessClient",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RegistrationClientId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "x-corgi-action": "instance.read"
+      }
+    },
     "/v1/handshake": {
       "post": {
         "operationId": "handshake",
@@ -25567,129 +26251,6 @@
             "$ref": "#/components/responses/ProjectInaccessible"
           }
         }
-      }
-    },
-    "/v1/projects/{project}/availability": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/ConsumerProject"
-        }
-      ],
-      "get": {
-        "operationId": "getProjectAvailability",
-        "summary": "取得單一專案的可用性快照",
-        "security": [
-          {
-            "WorkspaceBearer": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "取得單一專案的可用性快照",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AvailabilitySnapshot"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "description": "缺少查詢動作權限。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "properties": {
-                            "code": {
-                              "enum": [
-                                "action_denied",
-                                "forbidden"
-                              ]
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "429": {
-            "$ref": "#/components/responses/GovernanceRateLimited"
-          },
-          "404": {
-            "description": "專案或目標不存在或不可見。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "error": {
-                          "properties": {
-                            "code": {
-                              "enum": [
-                                "project_inaccessible",
-                                "target_inaccessible"
-                              ]
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "alias",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
-            },
-            "description": "精確查詢已知別名，僅更新該目標。只有 invoke 而無 discover 時使用。"
-          }
-        ],
-        "description": "一致且不分頁，不執行推論。包含授權內的停用目標，不揭露群組成員。無 discover 且未指定 alias 時 targets 為空。enabled 為自身開關，available 為有效狀態。專案暫停仍可查詢。"
       }
     },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/availability": {
@@ -53087,6 +53648,163 @@
           "bindings"
         ]
       },
+      "RegistrationSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RegistrationProjectId"
+          },
+          "accessClient": {
+            "$ref": "#/components/schemas/RegistrationClientId"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationAgentStatus"
+            }
+          },
+          "serverMinInterval": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "accessClient",
+          "available",
+          "revision",
+          "agents"
+        ]
+      },
+      "RegistrationQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manifestHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationSelector"
+            },
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "includeDiscovered": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "manifestHash",
+          "agents"
+        ]
+      },
+      "RegistrationSelector": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/RegistrationName"
+          },
+          "requirementHash": {
+            "$ref": "#/components/schemas/RegistrationDigest"
+          },
+          "bindingId": {
+            "$ref": "#/components/schemas/RegistrationBindingId"
+          },
+          "bindingRevision": {
+            "$ref": "#/components/schemas/RegistrationRevision"
+          }
+        },
+        "required": [
+          "name",
+          "requirementHash"
+        ],
+        "dependentRequired": {
+          "bindingId": [
+            "bindingRevision"
+          ],
+          "bindingRevision": [
+            "bindingId"
+          ]
+        }
+      },
+      "RegistrationInstances": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "onlineCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "instanceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lastSeen": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "appName": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+                },
+                "appVersion": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+                },
+                "sdkLanguage": {
+                  "type": "string",
+                  "enum": [
+                    "go",
+                    "java",
+                    "node"
+                  ]
+                },
+                "sdkVersion": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+                },
+                "manifestHash": {
+                  "$ref": "#/components/schemas/RegistrationDigest"
+                }
+              },
+              "required": [
+                "instanceId",
+                "lastSeen",
+                "expiresAt"
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "instances",
+          "onlineCount"
+        ]
+      },
       "HandshakeRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -53765,94 +54483,6 @@
           "bindingRevision",
           "reason"
         ]
-      },
-      "TargetAvailability": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind",
-          "alias",
-          "enabled",
-          "available",
-          "reason"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "agent",
-              "group"
-            ]
-          },
-          "alias": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "available": {
-            "type": "boolean"
-          },
-          "reason": {
-            "enum": [
-              null,
-              "project_suspended",
-              "action_denied",
-              "target_disabled",
-              "unpublished",
-              "no_eligible_member"
-            ]
-          }
-        }
-      },
-      "AvailabilitySnapshot": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "projectId",
-          "revision",
-          "project",
-          "targets"
-        ],
-        "properties": {
-          "projectId": {
-            "$ref": "#/components/schemas/CanonicalProjectId"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "project": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "enabled",
-              "available",
-              "reason"
-            ],
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "available": {
-                "type": "boolean"
-              },
-              "reason": {
-                "enum": [
-                  null,
-                  "project_suspended"
-                ]
-              }
-            }
-          },
-          "targets": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TargetAvailability"
-            }
-          }
-        }
       },
       "SetAvailabilityRequest": {
         "type": "object",
