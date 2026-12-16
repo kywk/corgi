@@ -5,7 +5,7 @@
 ```sh
 curl --silent --show-error --fail-with-body --get \
   --cookie "${CORGI_ADMIN_COOKIE_JAR}" \
-  --data-urlencode 'project_id=pr-notes' \
+  --data-urlencode 'project_id=prj_00000000-0000-4000-8000-000000000001' \
   --data-urlencode 'provider_id=atlas' \
   --data-urlencode 'model_id=summary-v1' \
   "${CORGI_GATEWAY_URL}/v1/admin/workspaces/ws-notes/rudy/model-diagnosis"

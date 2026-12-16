@@ -11,11 +11,12 @@
 以下使用示意 ID。請用登入工作台後取得的各自 session，在採用同一 Gateway 的隔離環境操作。
 
 ```sh
+project=prj_00000000-0000-4000-8000-000000000001
 root="$GATEWAY_URL/v1/admin/workspaces/team-alpha/rudy"
 conversation=$(curl -fsS -b "$OWNER_COOKIE_JAR" -H 'Content-Type: application/json' \
   --data '{"evidence":{"kind":"task","work_id":"sample-task"}}' \
-  "$root/conversations?project_id=alpha-review" | jq -r '.conversation_id')
-preview=$(curl -fsS -b "$OWNER_COOKIE_JAR" -X POST "$root/conversations/$conversation/handoff-preview?project_id=alpha-review")
+  "$root/conversations?project_id=$project" | jq -r '.conversation_id')
+preview=$(curl -fsS -b "$OWNER_COOKIE_JAR" -X POST "$root/conversations/$conversation/handoff-preview?project_id=$project")
 printf '%s\n' "$preview" | jq '.summary'
 ```
 
@@ -24,9 +25,9 @@ printf '%s\n' "$preview" | jq '.summary'
 ```sh
 handoff=$(printf '%s\n' "$preview" | jq '{preview_token}' | \
   curl -fsS -b "$OWNER_COOKIE_JAR" -H 'Content-Type: application/json' --data-binary @- \
-    "$root/conversations/$conversation/handoffs?project_id=alpha-review" | jq -r '.handoff_id')
-curl -fsS -b "$RECIPIENT_COOKIE_JAR" "$root/handoffs/$handoff?project_id=alpha-review" | jq '.summary'
-curl -fsS -b "$OWNER_COOKIE_JAR" -X DELETE "$root/conversations/$conversation?project_id=alpha-review"
+    "$root/conversations/$conversation/handoffs?project_id=$project" | jq -r '.handoff_id')
+curl -fsS -b "$RECIPIENT_COOKIE_JAR" "$root/handoffs/$handoff?project_id=$project" | jq '.summary'
+curl -fsS -b "$OWNER_COOKIE_JAR" -X DELETE "$root/conversations/$conversation?project_id=$project"
 ```
 
 在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudyHistory(Handoff|GatewayAudit|Sandbox)$'`。 [API 契約](../../contracts/rudy-history-v1.md) · [RUDY-06 驗收](../../integration/README.md#rudy-06-私人歷程與交接)
