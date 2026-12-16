@@ -1,5 +1,7 @@
 # 多專案可用性分批計畫
 
+> B5／PA51 已由[子專案 Q1–Q41](../subproject/spec.md) 接手。實作與驗收依[新工作包](../subproject/kickoff.md)，本頁其餘批次維持原範圍。
+
 B1–B4 的原始交付見[歷史紀錄](verification.md#逐項證據)。目前開關回歸與 CR4 並行，三語生命週期依[消費端註冊計畫](../consumer-registration/plan.md)放行。B5 另案處理，預算與帳務彙總不在範圍內。
 
 [目標規格](spec.md) · [任務表](tasks.md) · [驗收矩陣](acceptance.md) · [驗證方式](verification.md)
@@ -11,7 +13,7 @@ B1–B4 的原始交付見[歷史紀錄](verification.md#逐項證據)。目前�
 | B2 握手與執行 | B1 有可查詢的授權與開關 | 部分專案延遲時其他專案可用，後臺停用後舊快取無法繞過 Gateway | AT-2x。直連 HTTP、發布路由、群組選員及跨範圍拒絕 |
 | B3 消費端與後臺 | B2 與 CR40 快照可用 | 三語 SDK 各自啟動、偵測與恢復。後臺可列出 Key 的完整授權及停用單一目標 | AT-3x。三語一致性測試、管理員與越權角色、Chromium 與 WebKit 驗測 |
 | B4 整合放行 | B1–B3 完成串接 | 操作者只停用 A 的 X，宿主仍能使用 A 的 Y 與 B 的 X。停用再恢復 A，X 保持停用 | AT-4x。真實 Gateway 跨語言重跑、範例、契約及權限回歸 |
-| B5 子專案（後續） | B4 後另批排程 | 有權限的 Key 建立獨立子專案，保留別名並驗證新授權，重試不重複建立 | AT-5x。並行建立、複製邊界、授權隔離及封存驗證 |
+| B5 子專案 | B4 後另批排程 | [SP0–SP6](../subproject/plan.md) | [AC01–18](../subproject/acceptance.md) |
 
 ## 決策與批次對照
 

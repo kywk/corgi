@@ -1,0 +1,54 @@
+# 三語 SDK 與下游串接
+
+[介面](interfaces.md) · [心跳基線](../consumer-registration/heartbeat.md) · [驗收](acceptance.md)
+
+## 同一把 Key 完成一次整合
+
+下列為提案名稱，不可直接對現行版本呼叫。用服務端既有 Client 選母案，不把憑證存入每個下游專案。由下游決定一個業務工作區或一個業務專案對應一個外部 ID。跨團隊移轉無須調整服務設定。
+
+| 動作 | Go | Java | Node.js |
+| --- | --- | --- | --- |
+| 建立／取得 | CreateSubproject / Subproject | createSubproject / subproject | createSubproject / subproject |
+| 查清單／批查 | ListSubprojects / SubprojectStatuses | listSubprojects / subprojectStatuses | listSubprojects / subprojectStatuses |
+| 狀態／呼叫 | Status / Invoke | status / invoke | status / invoke |
+| 更名／封存 | Rename / Archive | rename / archive | rename / archive |
+| 釋放追蹤 | Close | close | close |
+
+```ts
+// 概念流程。服務首次建立業務空間時呼叫一次。
+const parent = client.project("testing")
+await parent.createSubproject({ externalProjectId: "WS-001", name: "結帳流程測試" })
+
+// 服務重啟後直接選案，無須再次建立。
+const child = parent.subproject("WS-001")
+try {
+  const snapshot = await child.status()
+  const writer = snapshot.agents.find(a => a.name === "writer")
+  if (writer?.available) {
+    await child.invoke("writer", { input: "產生結帳測試" })
+  }
+} finally {
+  await child.close()
+}
+```
+
+即使先查可用，仍須處理送件時的拒絕。建立時 SDK 自動產生冪等鍵並沿用至本次重試結束。遇狀態未知，重啟後以原外部 ID 查詢，不另造 ID。更名與封存送預期 revision，版本衝突先取最新狀態，不自動覆寫。
+
+## 狀態計算
+
+先檢查身分與可見範圍，失權回錯誤並清掉可用快照。以下由上而下判斷，計數只含當前身分可見的需求。
+
+| 狀態 | 條件 |
+| --- | --- |
+| ARCHIVED | 子案已封存 |
+| SUSPENDED | 母案或子案暫停 |
+| AVAILABLE | 需求數大於零且全部能接新件 |
+| PARTIALLY_AVAILABLE | 至少一項能接新件，其餘受阻 |
+| PENDING_CONFIGURATION | 沒有需求，或全部仍待配給、核准、啟用或補件 |
+| UNAVAILABLE | 其餘零可用情況，例如已啟用但無可用資源且不可排隊 |
+
+摘要分開列出總數、已配置數與可用數。個別項目沿用現行派工與排隊政策。未配置、停用、失權不能排隊。資料過期或失聯沿用連線證據狀態，不冒充資源離線。SDK 錯誤保留 HTTP code、業務 code、外部 ID、需求與重試指示。
+
+## 連線生命週期
+
+建立回摘要，清單、批查及單純取得參照不新增心跳。主動開啟或首次使用才握手，以身分、Key 範圍及正式 ID 共用排程。管理員異動經原有預設 10 秒心跳或主動查詢取得，304 不延長證據。移轉使舊修訂失效，遲到回應不能蓋過新歸屬。最後一個使用者釋放時停止排程與訂閱，保留伺服器配置。重啟、關閉、輪替、並行查詢與取消須有三語共用測試。

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>子專案架構與移轉流程 · Corgi</title>
+<style>
+/* Offline subset of ui/packages/design-system/styles.css */
+:where(.ag-ui) {
+  --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, ui-monospace, monospace;
+  --ink: #16213f;
+  --blue: #1f3fae;
+  --blue-hover: #18328e;
+  --blue-active: #12266e;
+  --rail: #101c52;
+  --rail-2: #18286b;
+  --rail-3: #223585;
+  --rail-ink: #eef2ff;
+  --rail-muted: #b8c6f2;
+  --ground: #f4f6fb;
+  --surface: #ffffff;
+  --subtle: #eef2fa;
+  --line: #d6ddec;
+  --muted: #525e7d;
+  --copy-yellow: #f4d35e;
+  --copy-pink: #e88da3;
+  --copy-blue: #6f9ceb;
+  --ok: #166d42;
+  --ok-bg: #e6f5ec;
+  --run: #965800;
+  --run-bg: #fff4d6;
+  --bad: #b3261e;
+  --bad-bg: #fdecea;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --focus: #2b54db;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.6 var(--font-sans)}
+header{background:var(--rail);color:white}
+header div,main{max-width:1180px;margin:auto;padding:0 24px}
+header div{display:flex;height:60px;align-items:center;gap:12px}
+header svg{width:34px}
+header strong{font-size:21px}
+header span{color:var(--rail-muted);border-left:1px solid var(--rail-3);padding-left:16px;margin-left:4px}
+main{padding-block:24px 44px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,3vw,30px)}
+p{color:var(--muted)}
+h2{font-size:18px}
+section{margin-top:20px;background:white;border:1px solid var(--line);border-radius:var(--radius-lg);overflow:hidden}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
+button{background:white;border:none;font:inherit;color:var(--muted);padding:14px 4px;cursor:pointer;border-bottom:3px solid transparent}
+button:hover{background:var(--ground)}
+button[aria-pressed=true]{font-weight:600;color:var(--blue);background:var(--subtle);border-color:var(--blue)}
+button:focus-visible{outline:3px solid var(--focus);outline-offset:-4px}
+#tree{width:100%;max-width:1000px;display:block;margin:auto}
+#tree text{fill:var(--ink);font-size:17px;font-weight:600;text-anchor:middle}
+#tree .sub{font-size:14px;font-weight:400;fill:var(--muted)}
+#tree .root text{fill:white}
+#tree .root .sub{fill:var(--rail-ink)}
+#tree .good text{fill:var(--ok)}
+#tree .wait text{fill:var(--run)}
+#tree .leaf text{font-size:15px}
+aside{padding:16px 24px;background:var(--ground);border-top:1px solid var(--line)}
+article{margin:26px 0 0}
+ol{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:0;list-style:none;margin:12px 0}
+li{border-top:2px solid var(--line);padding-top:10px}
+li strong{color:var(--blue)}
+li p{font-size:14px;margin-top:4px}
+@media(max-width:760px){main,header div{padding-inline:14px}nav,ol{grid-template-columns:1fr 1fr}aside{padding:12px}button{font-size:14px;padding:11px 2px}#tree{max-width:420px}}
+@media(max-width:430px){ol{grid-template-columns:1fr}header span{font-size:13px}}
+@media print{main{padding:0}section,article{break-inside:avoid}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+<body class="ag-ui">
+<header><div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <rect x="1" y="1" width="38" height="38" rx="10" fill="#fff"/>
+  <path fill="#152f46" d="M5 28 9 21C6 16 6 8 8 5c4 0 8 3 11 7l4-1c1-4 4-7 6-7 2 4 2 10 0 15l6 2c2 1 2 3 0 5-2 3-6 5-11 6l-3 4c-6-1-12-4-16-8Z"/>
+  <path fill="#f5aa3c" d="m9 27 4-6C10 17 9 11 10 8c3 1 6 4 8 7l7-1 3 6 5 2c-2 3-7 5-13 5l-5 4Z"/>
+  <path fill="#fff" d="m11 11 5 6-3 1Zm14 2 3-5-1 7Zm-12 14 7-7c2-2 4-3 6-2l3 3 5 1-1 3c-4 3-8 3-12 4l-2 4Z"/>
+  <circle cx="24.5" cy="19.5" r="1.35" fill="#152f46"/>
+  <path fill="#152f46" d="m30 22 5-.5-1 3-3 .5Z"/>
+</svg><strong>Corgi</strong><span>架構設計　／　子專案</span></div></header>
+<main>
+<h1>一把母專案 Key，兩個獨立配給的子專案</h1>
+<p>下游服務以外部 ID 選案。切換階段，觀察「結帳測試」的執行權與費用歸屬。</p>
+<section>
+<nav aria-label="流程階段">
+<button aria-pressed="true">01　建立子案</button>
+<button aria-pressed="false">02　部分啟用</button>
+<button aria-pressed="false">03　移轉生效</button>
+<button aria-pressed="false">04　重新配給</button>
+</nav>
+<svg id="tree" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="母子專案與 Agent 配給"></svg>
+<aside aria-live="polite"><h2 id="phase"></h2><p id="note"></p></aside>
+</section>
+<article>
+<h2>移轉前後的管理責任</h2>
+<ol>
+<li><strong>01　消費端建立</strong><p>指定外部 ID 與名稱。兩案沿用母案的撰寫、審查需求及必要 Skill。</p></li>
+<li><strong>02　來源管理員啟用</strong><p>只啟用撰寫。審查仍不可送件，也不會改用母案資源。</p></li>
+<li><strong>03　雙方同意移轉</strong><p>舊任務留在 A 完成及結算。新件停收，更名與封存權關閉。</p></li>
+<li><strong>04　目標管理員重配</strong><p>在 B 重新配置並啟用兩項需求。原 Key 恢復送件，新費用歸 B。</p></li>
+</ol>
+</article>
+<noscript>請啟用瀏覽器 JavaScript 顯示互動樹狀圖。</noscript>
+</main>
+<script>
+const phases=[
+ ['待配置','建立後可查詢狀態。所有 Agent 均未配給，不建立任務或產生推論費用。'],
+ ['部分可用','工作區 A 已啟用撰寫，審查仍待配置。已接受的工作按 A 的配給與費率執行。'],
+ ['移轉後待配置','工作區 B 接受移轉。原 Key 可查詢，但新件必須等 B 的管理員重新啟用。'],
+ ['全部可用','同一把母案 Key 與 WS-001 繼續使用。新任務由工作區 B 承接，平臺毋須回填憑證。']
+]
+const tree=document.querySelector('#tree'), buttons=[...document.querySelectorAll('button')]
+const mobile=matchMedia('(max-width: 760px)')
+let step=0
+function draw(){
+ const small=mobile.matches, w=small?360:960
+ const group=step<2?'A':'B', state=phases[step][0]
+ const labels=['結帳測試','登入測試']
+ const agents=['撰寫','審查']
+ const ink='var(--muted)'
+ let paths='',nodes=''
+ function line(d){paths+='<path d="'+d+'" fill="none" stroke="'+ink+'" stroke-width="1.35"/>'}
+ function box(x,y,width,height,title,sub,cls='',bg='surface'){
+   nodes+='<g class="'+cls+'" transform="translate('+x+' '+y+')"><rect x="'+(-width/2)+'" width="'+width+'" height="'+height+'" rx="8" fill="var(--'+bg+')" stroke="var(--line)"/><text y="26">'+title+'</text><text class="sub" y="48">'+sub+'</text></g>'
+ }
+ box(w/2,20,small?316:354,66,'測試平臺　／　母專案','同一把 API Key · 撰寫與審查','root','rail')
+ if(small) line('M180 86 V103 H14 V345 H36 M14 143 H36')
+ else line('M480 86 V112 H248 V138 M480 112 H712 V138')
+ for(let i=0;i<2;i++){
+   const x=small?190:248+i*464, y=small?111+i*202:138, gap=small?80:104
+   const place=i?'A':group, summary=i?'全部可用':state
+   box(x,y,small?308:364,64,labels[i]+'　·　WS-00'+(i+1),'工作區 '+place+'　／　'+summary,'',i?'ground':'subtle')
+   line('M'+x+' '+(y+64)+' v20 h-'+gap+' v20 M'+x+' '+(y+84)+' h'+gap+' v20')
+   for(let j=0;j<2;j++){
+     const on=i===1||step===3||(step===1&&j===0)
+     box(x+(j?gap:-gap),y+104,small?148:184,62,agents[j]+' Agent',on?'已啟用 · '+place:'待配置','leaf '+(on?'good':'wait'),on?'ok-bg':'run-bg')
+   }
+ }
+ tree.setAttribute('viewBox','0 0 '+w+' '+(small?500:330))
+ tree.innerHTML=paths+nodes
+ tree.setAttribute('aria-label','母案的結帳測試屬工作區 '+group+'，'+state+'。登入測試維持工作區 A，全部可用。')
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===step)))
+ document.querySelector('#phase').textContent='WS-001　'+state
+ document.querySelector('#note').textContent=phases[step][1]
+}
+buttons.forEach((b,i)=>b.onclick=()=>{step=i;draw()})
+mobile.addEventListener('change',draw)
+draw()
+</script>
+</body>
+</html>

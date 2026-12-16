@@ -1,5 +1,7 @@
 # 契約與實作清冊
 
+> B5／PA51 已由[子專案 Q1–Q41](../subproject/spec.md) 接手。實作與驗收依[新工作包](../subproject/kickoff.md)，本頁其餘批次維持原範圍。
+
 供[任務分工](tasks.md)與 AT-01 使用。下表列出現行實作入口，行為以[介面設計](interfaces.md)為準。Go 檔名未註明目錄時均指 `internal/gateway/`。
 
 | 批次 | 現行入口 | 核對與修改範圍 |
@@ -12,7 +14,7 @@
 | B3 | [Go](../../../sdks/go/)、[Java](../../../sdks/java/)、[Node.js](../../../sdks/node/) | 從 client.go、CorgiClient.java、src/client.ts 及各自 admin 模組追查。核對配給、固定版本送件與心跳。保留通用 A2A，隔離 Corgi 身分與狀態 |
 | B3 | [Key 管理](../../../ui/admin/src/keys/keys.tsx)、ui/admin/src/api.ts、ui/packages/design-system、ui/scripts | 核對 Workspace Key 畫面、授權摘要、管理權限、專案與發布目標開關及雙瀏覽器案例 |
 | B4 | [串接指南](../../../docs/guides/consumer-integration.md)、[範例](../../../examples/)、[整合](../../../integration/README.md) | 每批同步維護各語 README、embedded、customer-assistant、consumer-rate-limit 與 stem-demo。核對 workbench、A2、A4、governance、project_status_test.go、agent-gateway/interop 與打包資料 |
-| B5（未開放） | [子專案決策](../../adr/0010-subproject-fork.md)、專案建立與發布、三語 SDK | 核對複製清單、單層關係、獨立發布身分、授權與冪等性，不開發預算功能 |
+| B5（未開放） | [子專案決策](../../adr/0013-subproject-agent-approval.md)、專案建立與發布、三語 SDK | 核對需求繼承與配給隔離、單層關係、獨立發布身分、授權與冪等性，不開發預算功能 |
 
 ## PA01 · AT-01 追查入口
 

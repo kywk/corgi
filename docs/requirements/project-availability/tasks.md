@@ -1,5 +1,7 @@
 # 分工、寫入範圍與交接
 
+> B5／PA51 已由[子專案 Q1–Q41](../subproject/spec.md) 接手。實作與驗收依[新工作包](../subproject/kickoff.md)，本頁其餘批次維持原範圍。
+
 依[分批計畫](plan.md)與[清冊](inventory.md)核對維護範圍。PA 編號供追溯原分工，CR4 實作及共享檔案依[註冊分工](../consumer-registration/tasks.md)。PA51 另案處理。Go 檔名相對於 `internal/gateway/`。
 
 | 任務 | 主責與寫入範圍 | 前置任務 | 交付與退出條件 |
@@ -17,7 +19,7 @@
 | PA34 · B3 | 前端，`ui/admin/src/` 的 keys、projects、publication、consumer-grants 及共用導覽與 API | PA02，串接需 PA12、PA13、PA21 | 授權摘要與展開、搜尋、權限控制、專案及目標開關、雙瀏覽器證據 |
 | PA41 · B4 | QA，`integration/`、`examples/` | PA21、PA22、PA31–PA34 | 在每個受影響批次同步維護案例，最終跑真實 Gateway、三語及範例，核對[驗收矩陣](acceptance.md) |
 | PA42 · B4 | 整合者，正式契約、組裝及串接指南 | PA41 | 彙整各批證據，查核舊介面與文件引用已清除，回報可放行範圍 |
-| PA51 · B5 | 子專案整合者，交由 PA11–PA42 原領域主責分工 | PA42 | 一層 Fork、冪等重試、上限、權限及設定複製、SDK 加入新專案與後臺分組。獨立驗收，不新增預算功能 |
+| PA51 · B5 | [子專案工作包](../subproject/tasks.md) | PA42 | SP0–SP5 核心交付，SP6 另驗預算與報表 |
 
 **共通 SDK 驗收**依[三語規格](../consumer-registration/sdk.md)與[心跳](../consumer-registration/heartbeat.md)核對等待、取消、通知、失效、重載與固定版本送件。
 

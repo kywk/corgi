@@ -1,5 +1,7 @@
 # 開工說明
 
+> B5／PA51 已由[子專案 Q1–Q41](../subproject/spec.md) 接手。實作與驗收依[新工作包](../subproject/kickoff.md)，本頁其餘批次維持原範圍。
+
 先核對[開關規格](spec.md)、[分工](tasks.md)與[驗證入口](verification.md)。CR4 依[註冊交接](../../handoff/consumer-registration.md)確認進度。子專案另案處理。
 
 ## 進場
@@ -16,7 +18,7 @@
 | PA31–PA33 | [三語 SDK](../consumer-registration/sdk.md)、[心跳](../consumer-registration/heartbeat.md)、[多專案狀態](sdk.md)與各語言 README |
 | PA34 | [後臺規格](admin.md)、[產品](../../../ui/admin/PRODUCT.md)、[設計](../../../ui/admin/DESIGN.md)、[可操作原型](../../design/agent-platform/index.html) |
 | PA41、PA42 | [整合驗收入口](../../../integration/README.md)、[串接指南](../../guides/consumer-integration.md) |
-| PA51 | [子專案決策](../../adr/0010-subproject-fork.md) 及原領域文件 |
+| PA51 | [子專案決策](../../adr/0013-subproject-agent-approval.md) 及原領域文件 |
 
 ## 交付前
 
