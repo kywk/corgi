@@ -38,18 +38,7 @@ func TestAgentTasksSchema(t *testing.T) {
         INSERT INTO gateway_principals VALUES ('w',`+projectA+`,'c','u','delegated','issuer','user'),
             ('w',`+projectA+`,'c','v','delegated','issuer','other');
         INSERT INTO gateway_contexts VALUES ('w',`+projectA+`,'c','u','ctx'),('w',`+projectA+`,'c','v','other');
-        INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
-            VALUES ('r','Remote',false,'summary','free',0,'','remote');
-        INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id)
-            VALUES ('r','https://example.invalid/card','direct',60,'fixed');
-        INSERT INTO gateway_remote_revisions(agent_id,revision,card_url,connection_mode,timeout_seconds,cost_policy_id,
-            endpoint,protocol_version,capabilities,digest)
-            SELECT agent_id,n,card_url,connection_mode,timeout_seconds,cost_policy_id,
-                'https://example.invalid/http','1.0','{}','digest-'||n
-            FROM gateway_remote_agents CROSS JOIN generate_series(1,2) n;
-        INSERT INTO gateway_remote_approvals(agent_id,revision,approved_by,review)
-            VALUES ('r',1,'reviewer','{}'),('r',2,'reviewer','{}');
-        UPDATE gateway_remote_agents SET approved_revision=1;
+`+remoteAgentFixture+`
         INSERT INTO gateway_agent_grants VALUES ('w','r',true,1,'approved');
         INSERT INTO gateway_project_agents(workspace_id,project_id,agent_id,kind,allow_project_customization,remote_revision)
             VALUES ('w',`+projectA+`,'r','remote',false,1);
@@ -166,3 +155,17 @@ func TestAgentTasksSchema(t *testing.T) {
         UPDATE gateway_keys SET revoke_after=now() WHERE id='next'`)
 	assertPush(false)
 }
+
+const remoteAgentFixture = `
+        INSERT INTO gateway_company_agents(id,name,enabled,capability,pricing_kind,price_amount_minor,price_currency,kind)
+            VALUES ('r','Remote',false,'summary','free',0,'','remote');
+        INSERT INTO gateway_remote_agents(agent_id,card_url,connection_mode,timeout_seconds,cost_policy_id)
+            VALUES ('r','https://example.invalid/card','direct',60,'fixed');
+        INSERT INTO gateway_remote_revisions(agent_id,revision,card_url,connection_mode,timeout_seconds,cost_policy_id,
+            endpoint,protocol_version,capabilities,digest)
+            SELECT agent_id,n,card_url,connection_mode,timeout_seconds,cost_policy_id,
+                'https://example.invalid/http','1.0','{}','digest-'||n
+            FROM gateway_remote_agents CROSS JOIN generate_series(1,2) n;
+        INSERT INTO gateway_remote_approvals(agent_id,revision,approved_by,review)
+            VALUES ('r',1,'reviewer','{}'),('r',2,'reviewer','{}');
+        UPDATE gateway_remote_agents SET approved_revision=1;`

@@ -10,13 +10,13 @@ import (
 	"github.com/lib/pq"
 )
 
-func TestSubprojectAC02(t *testing.T) {
+func subprojectDB(t *testing.T) (func(pq.ErrorCode, string, ...any), func(string)) {
 	db, err := sql.Open("postgres", New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	const ok, check, fk, duplicate = "", "23514", "23503", "23505"
+	t.Cleanup(func() { db.Close() })
+	const ok = ""
 	run := func(want pq.ErrorCode, query string, args ...any) {
 		t.Helper()
 		_, err := db.Exec(query, args...)
@@ -35,6 +35,12 @@ func TestSubprojectAC02(t *testing.T) {
 			t.Fatalf("%s: %v, %v", query, pass, err)
 		}
 	}
+	return run, assert
+}
+
+func TestSubprojectAC02(t *testing.T) {
+	const ok, check, fk, duplicate = "", "23514", "23503", "23505"
+	run, assert := subprojectDB(t)
 	run(ok, `INSERT INTO gateway_workspaces(id,name) VALUES ('a','A'),('b','B');
         INSERT INTO gateway_access_clients(workspace_id,id,name) VALUES ('a','ac_erp','ERP'),('b','ac_erp','ERP');
         INSERT INTO gateway_projects(workspace_id,id,name,background,policy,policy_version,limits,status)
@@ -104,10 +110,10 @@ func TestSubprojectAC02(t *testing.T) {
 	run(check, `INSERT INTO gateway_subproject_access(source_workspace_id,access_client_id,project_id,derived)
         VALUES ('b','ac_erp',`+moving+`,true)`)
 	run(check, `UPDATE gateway_subproject_epochs SET ended_at=now() WHERE project_id=`+moving)
-	run(fk, `UPDATE gateway_subprojects SET workspace_id='b',epoch=2 WHERE project_id=`+moving)
+	run(fk, `UPDATE gateway_subprojects SET workspace_id='b',epoch=2,revision=revision+1 WHERE project_id=`+moving)
 	move := func(ws string, epoch int) {
 		t.Helper()
-		run(ok, fmt.Sprintf(`UPDATE gateway_subprojects SET workspace_id='%[1]s',epoch=%[2]d WHERE project_id=%[3]s;
+		run(ok, fmt.Sprintf(`UPDATE gateway_subprojects SET workspace_id='%[1]s',epoch=%[2]d,revision=revision+1 WHERE project_id=%[3]s;
             UPDATE gateway_subproject_epochs SET ended_at=now() WHERE project_id=%[3]s AND ended_at IS NULL;
             INSERT INTO gateway_subproject_epochs(workspace_id,project_id,epoch,started_at,actor_id)
                 VALUES ('%[1]s',%[3]s,%[2]d,now(),'admin')`, ws, epoch, moving))

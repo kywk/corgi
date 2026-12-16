@@ -80,6 +80,7 @@ CREATE TABLE gateway_subprojects (
     epoch bigint NOT NULL DEFAULT 1 CHECK (epoch > 0),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
+    availability_offset bigint NOT NULL DEFAULT 0 CHECK (availability_offset>=0),
     last_used_at timestamptz,
     archived_at timestamptz,
     parent_is_child boolean GENERATED ALWAYS AS (false) STORED,
@@ -119,6 +120,59 @@ ALTER TABLE gateway_subprojects ADD FOREIGN KEY (project_id, epoch, workspace_id
 CREATE TRIGGER gateway_epoch_identity BEFORE UPDATE OF project_id, epoch, workspace_id,
     started_at, actor_id OR DELETE ON gateway_subproject_epochs
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- Keep the application snapshot on the source interval, even after a return.
+CREATE TABLE gateway_subproject_transfers (
+    transfer_id text PRIMARY KEY CHECK (btrim(transfer_id)<>''),
+    project_id text NOT NULL,
+    source_workspace_id text NOT NULL,
+    target_workspace_id text NOT NULL REFERENCES gateway_workspaces(id),
+    epoch bigint NOT NULL,
+    revision bigint NOT NULL CHECK (revision>0),
+    requested_by text NOT NULL CHECK (btrim(requested_by)<>''),
+    decided_by text CHECK (btrim(decided_by)<>''),
+    status text NOT NULL CHECK (status IN ('pending','accepted','rejected','cancelled')),
+    reason text NOT NULL CHECK (btrim(reason)<>''),
+    decision_reason text NOT NULL DEFAULT '',
+    requirements bigint NOT NULL CHECK (requirements>=0),
+    running_tasks bigint NOT NULL CHECK (running_tasks>=0),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    decided_at timestamptz,
+    idempotency_key text NOT NULL CHECK (btrim(idempotency_key)<>''),
+    accept_immediately boolean NOT NULL,
+    UNIQUE (source_workspace_id,requested_by,idempotency_key),
+    FOREIGN KEY (project_id,epoch,source_workspace_id)
+        REFERENCES gateway_subproject_epochs(project_id,epoch,workspace_id),
+    CHECK (source_workspace_id<>target_workspace_id),
+    CHECK ((status='pending' AND decided_by IS NULL AND decided_at IS NULL AND decision_reason='')
+        OR (status<>'pending' AND decided_by IS NOT NULL AND decided_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX gateway_subproject_pending ON gateway_subproject_transfers(project_id)
+    WHERE status='pending';
+CREATE UNIQUE INDEX gateway_subproject_accepted ON gateway_subproject_transfers(project_id,epoch)
+    WHERE status='accepted';
+CREATE INDEX gateway_transfer_target ON gateway_subproject_transfers(target_workspace_id,requested_at);
+CREATE INDEX gateway_transfer_source ON gateway_subproject_transfers(source_workspace_id,requested_at);
+CREATE TRIGGER gateway_transfer_identity BEFORE UPDATE OF transfer_id, project_id, source_workspace_id,
+    target_workspace_id, epoch, revision, requested_by, reason, requirements, running_tasks,
+    requested_at, idempotency_key, accept_immediately OR DELETE ON gateway_subproject_transfers
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_transfer_final BEFORE UPDATE ON gateway_subproject_transfers
+    FOR EACH ROW WHEN (OLD.status<>'pending') EXECUTE FUNCTION gateway_reject_change();
+
+-- The decision and the epoch switch may be written in either order.
+CREATE FUNCTION gateway_check_transfer_target() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM gateway_subproject_epochs WHERE project_id=NEW.project_id
+            AND epoch=NEW.epoch+1 AND workspace_id=NEW.target_workspace_id) THEN
+        RAISE EXCEPTION 'Missing accepted ownership interval' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER gateway_transfer_target_epoch AFTER INSERT OR UPDATE ON gateway_subproject_transfers
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status='accepted')
+    EXECUTE FUNCTION gateway_check_transfer_target();
 
 CREATE TABLE gateway_subproject_access (
     grant_id text NOT NULL UNIQUE DEFAULT gen_random_uuid()::text,
@@ -184,7 +238,7 @@ BEGIN
             OR NEW.archived_at IS NOT NULL THEN
             RAISE EXCEPTION 'Invalid initial subproject' USING ERRCODE='23514';
         END IF;
-    ELSIF OLD.archived_at IS NOT NULL OR NEW.epoch <> OLD.epoch+1 OR NEW.workspace_id=OLD.workspace_id THEN
+    ELSIF OLD.archived_at IS NOT NULL OR NEW.revision<=OLD.revision OR NEW.epoch <> OLD.epoch+1 OR NEW.workspace_id=OLD.workspace_id THEN
         RAISE EXCEPTION 'Invalid ownership change' USING ERRCODE='23514';
     END IF;
     UPDATE gateway_projects SET is_subproject=true
@@ -206,11 +260,12 @@ CREATE TRIGGER gateway_child_projection AFTER INSERT OR UPDATE OF workspace_id, 
 
 CREATE FUNCTION gateway_check_subproject_access() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF (NEW.derived OR NEW.can_rename) AND NOT EXISTS (
+    IF NOT EXISTS (
         SELECT FROM gateway_subprojects WHERE project_id=NEW.project_id
-        AND parent_workspace_id=NEW.source_workspace_id AND creator_access_client_id=NEW.access_client_id
+        AND parent_workspace_id=NEW.source_workspace_id
+        AND (NOT (NEW.derived OR NEW.can_rename) OR creator_access_client_id=NEW.access_client_id)
     ) THEN
-        RAISE EXCEPTION 'Creator required' USING ERRCODE='23514';
+        RAISE EXCEPTION 'Invalid source workspace or creator' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END;
@@ -293,6 +348,7 @@ ALTER TABLE gateway_principals DROP CONSTRAINT gateway_principals_check,
         OR (issuer='subproject' AND subject<>consumer_id));
 
 ALTER TABLE gateway_tasks
+    ADD COLUMN source_workspace_id text,
     ADD COLUMN source_key_id text,
     ADD COLUMN source_lineage_id text,
     ADD COLUMN source_consumer_id text,
@@ -301,21 +357,33 @@ ALTER TABLE gateway_tasks
     ADD COLUMN subproject_access_revision bigint,
     ADD COLUMN subproject_prices jsonb,
     ADD COLUMN subproject_execution boolean GENERATED ALWAYS AS (subproject_epoch IS NOT NULL) STORED,
-    ADD CHECK (num_nonnulls(source_key_id,source_lineage_id,source_consumer_id,parent_project_id,
-        subproject_epoch,subproject_access_revision,subproject_prices) IN (0,7)),
+    ADD CHECK (num_nonnulls(source_workspace_id,source_key_id,source_lineage_id,source_consumer_id,parent_project_id,
+        subproject_epoch,subproject_access_revision,subproject_prices) IN (0,8)),
     ADD CHECK (NOT subproject_execution OR (consumer_id IS NOT NULL AND key_id IS NULL
         AND principal_id=user_id AND subproject_access_revision>0 AND jsonb_typeof(subproject_prices)='object')),
     ADD FOREIGN KEY (workspace_id,project_id,subproject_execution)
         REFERENCES gateway_projects(workspace_id,id,is_subproject),
-    ADD FOREIGN KEY (workspace_id,parent_project_id,project_id)
+    ADD FOREIGN KEY (source_workspace_id,parent_project_id,project_id)
         REFERENCES gateway_subprojects(parent_workspace_id,parent_project_id,project_id),
     ADD FOREIGN KEY (project_id,subproject_epoch,workspace_id)
         REFERENCES gateway_subproject_epochs(project_id,epoch,workspace_id),
-    ADD FOREIGN KEY (workspace_id,source_lineage_id,source_key_id)
+    ADD FOREIGN KEY (source_workspace_id,source_lineage_id,source_key_id)
         REFERENCES gateway_keys(workspace_id,lineage_id,id),
-    ADD FOREIGN KEY (workspace_id,parent_project_id,source_consumer_id,source_lineage_id)
+    ADD FOREIGN KEY (source_workspace_id,parent_project_id,source_consumer_id,source_lineage_id)
         REFERENCES gateway_consumers(workspace_id,project_id,id,lineage_id);
-CREATE TRIGGER gateway_freeze_task_source BEFORE UPDATE OF source_key_id,source_lineage_id,
+-- The execution workspace owns the charge. Only the immutable parent
+-- workspace can supply the credential and original consumer.
+CREATE FUNCTION gateway_task_source_workspace() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT parent_workspace_id INTO NEW.source_workspace_id
+    FROM gateway_subprojects WHERE project_id=NEW.project_id;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_task_source_workspace BEFORE INSERT ON gateway_tasks
+    FOR EACH ROW WHEN (NEW.subproject_epoch IS NOT NULL AND NEW.source_workspace_id IS NULL)
+    EXECUTE FUNCTION gateway_task_source_workspace();
+CREATE TRIGGER gateway_freeze_task_source BEFORE UPDATE OF source_workspace_id,source_key_id,source_lineage_id,
     source_consumer_id,parent_project_id,subproject_epoch,subproject_access_revision,subproject_prices
     ON gateway_tasks FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
 
@@ -334,6 +402,10 @@ BEGIN
     JOIN gateway_subproject_bindings x ON
         (x.workspace_id,x.project_id,x.epoch,x.access_client_id,x.local_access_client_id,x.binding_id,x.binding_revision)=
         (m.workspace_id,m.project_id,m.epoch,m.access_client_id,b.access_client_id,b.binding_id,b.binding_revision)
+    JOIN gateway_binding_revisions r ON
+        (r.workspace_id,r.project_id,r.access_client_id,r.binding_id,r.revision)=
+        (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.binding_revision)
+        AND r.status='enabled' AND r.is_default
     WHERE (s.workspace_id,s.project_id,s.epoch,m.consumer_id)=
         (NEW.workspace_id,NEW.project_id,NEW.subproject_epoch,NEW.consumer_id)
         AND s.archived_at IS NULL AND m.source_workspace_id=s.parent_workspace_id
@@ -354,7 +426,11 @@ CREATE OR REPLACE FUNCTION gateway_capture_model_cost_key() RETURNS trigger LANG
 BEGIN
     SELECT coalesce(t.source_key_id,t.key_id),coalesce(t.source_lineage_id,t.key_lineage_id)
     INTO NEW.key_id,NEW.key_lineage_id
-    FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.id=NEW.attempt_id;
+    FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.id=NEW.attempt_id
+        AND (t.workspace_id,t.project_id)=(NEW.workspace_id,NEW.project_id);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid ledger ownership' USING ERRCODE='23514';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -474,5 +550,116 @@ CREATE TABLE gateway_subproject_bindings (
     FOREIGN KEY (workspace_id,project_id,local_access_client_id,binding_id,binding_revision)
         REFERENCES gateway_binding_revisions
 );
+-- Check the mutable approval head only at pin creation. Later replacement
+-- or retirement must not invalidate the saved execution history.
+CREATE FUNCTION gateway_check_subproject_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM gateway_subprojects s
+    JOIN gateway_inherited_requirements h ON (h.workspace_id,h.project_id,h.access_client_id)=
+        (s.parent_workspace_id,s.parent_project_id,NEW.access_client_id)
+    JOIN gateway_binding_revisions b ON (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)=
+        (s.workspace_id,s.project_id,NEW.local_access_client_id,NEW.binding_id,NEW.binding_revision)
+    WHERE (s.workspace_id,s.project_id,s.epoch)=(NEW.workspace_id,NEW.project_id,NEW.epoch)
+        AND s.archived_at IS NULL AND NOT h.removed
+        AND (h.requirement_id,h.revision,h.inherited_id)=(NEW.requirement_id,NEW.requirement_revision,NEW.inherited_id)
+        AND (b.requirement_id,b.requirement_revision)=(h.requirement_id,h.revision)
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid inherited approval or epoch' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_check_subproject_binding BEFORE INSERT ON gateway_subproject_bindings
+    FOR EACH ROW EXECUTE FUNCTION gateway_check_subproject_binding();
 CREATE TRIGGER gateway_freeze_subproject_binding BEFORE UPDATE OR DELETE ON gateway_subproject_bindings
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- A history read never grants a fresh subscription, including after a
+-- return to the original workspace. Serialize registration with transfer.
+CREATE FUNCTION gateway_check_subscription_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM gateway_tasks WHERE id=NEW.task_id AND subproject_execution)
+        AND NOT EXISTS (SELECT FROM gateway_tasks t JOIN gateway_subprojects s
+            ON (s.workspace_id,s.project_id,s.epoch)=(t.workspace_id,t.project_id,t.subproject_epoch)
+            WHERE t.id=NEW.task_id AND s.archived_at IS NULL FOR SHARE OF s) THEN
+        RAISE EXCEPTION 'Inactive subscription epoch' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER gateway_subscription_epoch BEFORE INSERT OR UPDATE OF cancelled_at ON gateway_task_subscriptions
+    FOR EACH ROW WHEN (NEW.cancelled_at IS NULL) EXECUTE FUNCTION gateway_check_subscription_epoch();
+
+CREATE TRIGGER gateway_freeze_ledger_key BEFORE UPDATE OF key_id,key_lineage_id ON gateway_model_ledger
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+CREATE TRIGGER gateway_freeze_charge BEFORE UPDATE ON gateway_task_charges
+    FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- The queue and running attempts share the same closed set of allowed states.
+-- Disabled work may finish but cannot be issued again until re-enabled.
+CREATE VIEW gateway_execution_bindings AS
+    SELECT p.*, m.agent_id, m.permission_ceiling,
+           b.status <> 'disabled' AND NOT deps.paused AS dispatchable
+    FROM gateway_execution_binding_pins p
+    JOIN gateway_binding_members m USING (workspace_id, project_id, access_client_id, binding_id, binding_revision)
+    JOIN gateway_binding_revisions b ON
+        (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision) =
+        (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision)
+    JOIN gateway_tasks t ON (t.workspace_id,t.project_id,t.id)=(p.workspace_id,p.project_id,p.task_id)
+    -- A closed epoch may drain a pinned task after local publication and
+    -- mapping shutdown. Keep workspace, agent and resource revocations live.
+    LEFT JOIN gateway_subproject_epochs closed ON (closed.project_id,closed.epoch,closed.workspace_id)=
+        (t.project_id,t.subproject_epoch,t.workspace_id) AND closed.ended_at IS NOT NULL
+    JOIN gateway_workspaces w ON w.id=p.workspace_id AND w.status='active'
+    JOIN gateway_projects j ON j.workspace_id=w.id AND j.id=p.project_id
+        AND (closed.epoch IS NOT NULL OR j.status='active' OR (j.status='archived' AND j.is_subproject))
+        -- A live lease retains its approved version. Current policy is also
+        -- enforced at each model, tool and resource boundary.
+        AND b.policy_snapshot->'policyRevision'=to_jsonb(t.policy_version)
+        AND (closed.epoch IS NOT NULL OR t.status='running' OR t.policy_version=j.policy_version OR EXISTS (
+            SELECT FROM gateway_policy_versions v
+            WHERE (v.workspace_id,v.project_id,v.version)=(t.workspace_id,t.project_id,t.policy_version)
+              AND v.policy-'model_request_budget'-'max_concurrency'=j.policy-'model_request_budget'-'max_concurrency'))
+        AND coalesce(b.policy_snapshot->>'capability',t.capability)=t.capability
+    JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id) =
+        (p.workspace_id,p.project_id,b.publication_id) AND (closed.epoch IS NOT NULL OR pub.enabled)
+    JOIN gateway_access_clients ac ON ac.workspace_id=w.id AND ac.id=p.access_client_id AND (closed.epoch IS NOT NULL OR ac.enabled)
+    JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.project_id,cp.access_client_id) =
+        (p.workspace_id,p.project_id,p.access_client_id) AND (closed.epoch IS NOT NULL OR (cp.enabled
+        AND (CASE WHEN t.resume_input IS NULL THEN 'invoke' ELSE 'resume' END)=ANY(cp.actions)
+        AND ('*'=ANY(cp.targets) OR pub.alias=ANY(cp.targets))))
+    JOIN gateway_agent_grants g ON g.workspace_id=p.workspace_id AND g.agent_id=m.agent_id
+        AND g.enabled AND b.policy_snapshot->'grants'->m.agent_id = to_jsonb(g.revision)
+    JOIN LATERAL (
+        SELECT coalesce(bool_or(r.status='disabled'),false) AS paused,
+               coalesce(bool_and(CASE WHEN br.source='platform'
+                   THEN pg.resource_id IS NOT NULL AND pg.revoked_at IS NULL
+                   ELSE ng.can_reference IS TRUE AND r.status IS NOT NULL AND r.status IN ('enabled','disabled','retired') END),true) AS allowed
+        FROM gateway_binding_resources br
+        LEFT JOIN gateway_registration_resource_revisions r ON
+            (r.workspace_id,r.project_id,r.resource_id,r.revision) =
+            (br.workspace_id,br.project_id,br.project_resource_id,br.resource_revision)
+        LEFT JOIN gateway_registration_resources rr ON
+            (rr.workspace_id,rr.project_id,rr.id)=(br.workspace_id,br.project_id,br.project_resource_id)
+        LEFT JOIN gateway_namespace_grants ng ON
+            (ng.workspace_id,ng.project_id,ng.namespace,ng.access_client_id)=
+            (rr.workspace_id,rr.project_id,rr.namespace,br.access_client_id)
+        LEFT JOIN gateway_platform_resource_grants pg ON
+            (pg.workspace_id,pg.project_id,pg.access_client_id,pg.resource_id,pg.resource_revision) =
+            (br.workspace_id,br.project_id,br.access_client_id,br.platform_resource_id,br.resource_revision)
+        WHERE (br.workspace_id,br.project_id,br.access_client_id,br.binding_id,br.binding_revision) =
+              (p.workspace_id,p.project_id,p.access_client_id,p.binding_id,p.binding_revision)
+    ) deps ON deps.allowed
+    WHERE b.status IN ('enabled','disabled','retired');
+
+-- Keep the authorization joins out of the scheduler's join search. The
+-- task predicate stays inside the function so both pin sources use their
+-- task indexes. No permission result is cached across statements.
+CREATE FUNCTION gateway_task_bindings(requested_task text)
+RETURNS SETOF gateway_execution_bindings
+LANGUAGE sql STABLE STRICT ROWS 4
+SET join_collapse_limit = 3
+AS $$
+    SELECT * FROM gateway_execution_bindings WHERE task_id=requested_task
+$$;

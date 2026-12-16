@@ -55,9 +55,16 @@ scripts/flyway.sh validate
 - 先查 `gateway_subproject_idempotency`，再依母案完整鍵及區分大小寫的外部 ID 查重。用 `gateway_subprojects` 的來源工作區、建立者與成功時間計算最近 60 秒新增數，包含已封存案。數量上限只計同母案未封存列，包含移出者。
 - 先寫 suspended 的 Project，再寫關係。觸發器標記投影、建立 epoch 1 和建立者衍生存取。呼叫端同交易寫入冪等摘要與稽核。封存同步寫入投影狀態與關係的 `archived_at`，保留關係與外部 ID。
 - `gateway_subprojects` 前兩欄定位目前投影。歷程測試在同一交易切換目前投影、遞增 epoch、關閉前段並以相同時間開新段。移回沿用投影，保留先前歷程。當地專用 Client 禁用 Key 與 OAuth，consumer 和當期映射須同交易建立。歷史映射不可直接作為現權。
-- SP21 在 V18 追蹤母案已核准的需求版本，以建立者 Access Client 隔離來源。單案核准建立不可改寫的當地配給版本。工作流、線性流程及跨工作區移轉仍未開放給子案。
+- SP21 在 V18 追蹤母案已核准的需求版本，以建立者 Access Client 隔離來源。單案核准建立不可改寫的當地配給版本。子案仍禁止工作流與線性流程。
 - 子案任務接受時以當期映射核對來源 Key、lineage、consumer、母案、epoch、授權與配給版本，固定各路由費率。入列時計入待領件的模型請求量，領件後由既有預留計數接手，完成後釋放與結算。驗證入口為 `go test -count=1 -v ./integration -run '^TestSubprojectAC0[678]'`。
 
 ## SP3 授權與封存
 
 空庫重建至 V18。V12 提前建立 is_subproject，讓封存前已接受的子案任務仍能完成。V18 固定 grant_id 及來源身分，任務來源約束接受合法衍生或獨立存取，保留明拒、映射與版本檢查。以 [AC10–13](../docs/requirements/subproject/verification.md) 核對逐案交易、歷史結算及重送。
+
+## SP4 跨工作區移轉
+
+- V18 的 `gateway_subproject_transfers` 以來源工作區、申請人與冪等鍵去重。每案最多一筆待決，每個來源 epoch 最多接受一次。申請快照與終態不可改寫。接受交易提交時必須已有目標的下一個歸屬區間。雙方管理權、修訂比對及封存取消由 Gateway 在交易內處理。
+- 切換時遞增 revision 和 epoch，`availability_offset` 預設為零且不得為負。來源仍是母案工作區。每次重新建立當地身分映射，配給寫入時核對當期歸屬、來源需求識別碼與版本。撤下舊發布，舊配給改為 retired 並取消預設，同步取消訂閱。舊任務不得重新訂閱。
+- `gateway_tasks.source_workspace_id` 由子案關係自動填入，來源 Key、譜系與 consumer 外鍵綁定母案工作區。當地任務保留空的 key_id 與 key_lineage_id。V18 在建立歸屬表後才建立派工檢視。已結束區間的任務按原配給完成，仍檢查工作區、Agent 授權與資源。模型帳本與任務費保留原來源 Key，依接受時的工作區與專案結算。
+- 從空庫執行 migrate、validate，再以 `go test -count=1 -v ./internal/testdb -run '^TestSubproject'` 驗證 A1 → B2 → A3 的約束與延後結算。
