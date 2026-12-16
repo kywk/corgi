@@ -1,6 +1,6 @@
 # 開工說明
 
-B0 基準為 `f0d8319`，B0～B4 以 `cbf9068` 交付。B5 僅在另行排程後執行。接手時先看[實測紀錄](verification.md)，再確認[計畫](plan.md)中最近已驗收的批次，再依[任務表](tasks.md)判斷可開始的工作。可直接使用[派工指令](pm-prompt.md)。
+先核對[開關規格](spec.md)、[分工](tasks.md)與[驗證入口](verification.md)。CR4 依[註冊交接](../../handoff/consumer-registration.md)確認進度。子專案另案處理。
 
 ## 進場
 
@@ -13,7 +13,7 @@ B0 基準為 `f0d8319`，B0～B4 以 `cbf9068` 交付。B5 僅在另行排程後
 | PA01、PA02 | [架構](architecture.md)、[介面](interfaces.md)、[既有消費端契約](../../../contracts/agent-consumers.md) |
 | PA11–PA13 | [資料模型](data-model.md)、[Flyway](../../../db/README.md)、[消費端治理](../consumer-governance/spec.md) |
 | PA21、PA22 | [架構](architecture.md)、[介面](interfaces.md)、[A2A 與 MCP](../../../contracts/a2a.md) |
-| PA31–PA33 | [SDK 狀態機](sdk.md)、[介面](interfaces.md)、[SDK 決策](../../adr/0007-web-consumer-sdks.md)、[握手決策](../../adr/0008-corgi-sdk-project-handshake.md) 與各語言 README |
+| PA31–PA33 | [三語 SDK](../consumer-registration/sdk.md)、[心跳](../consumer-registration/heartbeat.md)、[多專案狀態](sdk.md)與各語言 README |
 | PA34 | [後臺規格](admin.md)、[產品](../../../ui/admin/PRODUCT.md)、[設計](../../../ui/admin/DESIGN.md)、[可操作原型](../../design/agent-platform/index.html) |
 | PA41、PA42 | [整合驗收入口](../../../integration/README.md)、[串接指南](../../guides/consumer-integration.md) |
 | PA51 | [子專案決策](../../adr/0010-subproject-fork.md) 及原領域文件 |
