@@ -1,29 +1,26 @@
-# AT-41 真實 Gateway 與三語 SDK
+# CR4 三語 SDK 心跳整合測試
 
-在儲存庫根目錄注入隔離 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後執行下列指令。沿用 [整合測試](../README.md) 的 Flyway 範本與測試庫權限，另需 Go 專案工具鏈、JDK 17 以上、Maven、Node.js 20 以上及 npm。
+在儲存庫根目錄注入隔離 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後執行下列指令。沿用[整合測試](../README.md)的 Flyway 空庫範本與測試庫權限，另需 Go 專案工具鏈、JDK 17 以上（含 keytool）、Maven、Node.js 20 以上及 npm。
 
 ```sh
 ./integration/sdk_availability/run.sh
 ```
 
-入口從本次簽出的三套 SDK 原始碼建置，暫存目錄於離開時移除。使用 `at41` 建置標籤，避免一般 Go 測試依賴 Java 或 Node.js。未指定隔離庫或缺少工具時直接失敗。Key 由管理端核發，透過標準輸入交給本機子行程。SDK 只連線至測試用回環 HTTP 監聽器，名片與直接協定檢查走測試 Gateway 的 HTTPS 入口。
+CI 保留 `at41` 標籤、`TestWorkbenchAvailability`、`TestAT24InvokeWithoutDiscover` 和 `TestSDKAvailability/{go,java,node}`。腳本從目前簽出的 SDK 和契約在暫存目錄建置，結束後清除。只驗證註冊、審核、版本隔離與原生送件時可單獨執行下列測試。
 
-- `TestWorkbenchAvailability` 先驗證直接 HTTP、跨範圍拒絕與稽核。各語言再於獨立資料庫重用相同的雙 Gateway、發布與 Worker 測試工具。
-- `TestSDKAvailability/{go,java,node}` 以 A 的 Slug 和 B 的正式 ID 獨立握手。背景週期設為 200 毫秒。切換前鎖住快照讀取，確認舊狀態仍可用，對照真實送件路徑、HTTP 狀態、Gateway 原因、SDK 錯誤與解鎖前的快取狀態。解鎖後等待狀態收斂，檢查本機錯誤類別及零業務請求。
-- AT-22、24 各跑兩輪 A/X 停用、A 暫停及恢復、X 恢復，並用 A/Y 與 B/X 對照。另以名片核對過的 HTTP 網址與 JSON-RPC 直接送件。`TestAT24InvokeWithoutDiscover` 補驗 MCP、已知網址及遠端派送零次。
-- AT-23 驗證 G 自身開關、只剩 Y、無合格成員時 A 仍啟用，以及恢復 Y 後的實際選員。AT-25 先移除 A 授權，再撤銷共用 Key，確認已受理的 B 任務可完成。另一把 Key 仍可用，封存 A 後仍能呼叫 B。
-- 每次遠端拒絕後核對資料庫任務與執行嘗試總數。成功送件按回傳任務 ID 領件，核對專案與實際 Agent 後完成。執行次數指測試 Worker 實際領件並完成的次數，未呼叫外部模型。SDK 統計不含另行直送的協定探測。
+```sh
+env -u GOROOT go test -tags at41 -count=1 ./integration -run '^TestSDKAvailabilityReview$'
+```
 
-## AT-41 驗收紀錄
+每個案例獨立建庫。管理端核發限單一發布目標的 Key，授予 requestAgent、invoke 和 read。具名 LDAP 審核者逐批預覽候選、試跑並用通過的證據核准啟用。測試 Worker 透過節點 API 登錄、領件及回報完成，無須外部推論。
 
-基準 `5ff1d56` 的 Go 通過。Java 與 Node.js 各有 5 次 403 把原因解析成數字字串，快照解鎖前仍顯示可用。原有工作台案例也曾在恢復後領件收到 204。保留原因碼、立即失效與領件斷言。
+SDK 透過標準輸入取得 Key，信任測試用 TLS 憑證，使用 Manifest 和 verify-only。每個程序只握手一次。背景心跳以單次 POST availability/query 精查完整需求集。測試核對需求摘要、四維狀態、原生送件次數及資料庫中的任務配給版本與 Manifest 摘要。
 
-以同一基準暫存組裝 Java `6b741d3`、Node.js `bac3d1c` 和 `1df0924` 的 `integration/project_status_test.go`，執行上述入口，退出碼 0。三語、工作台與 AT-24 協定案例全數通過，無略過。單獨簽出未含修復的基準重跑仍會重現 SDK 問題。
+| 案例 | 斷言 |
+| --- | --- |
+| AC03 | 四項需求先配三項，待審項在本機阻擋。核准第四項後，同一程序靠背景心跳更新並成功送件。 |
+| AC06 | 同名需求變更 required，兩程序共用 Key。新版待審時舊版仍可送件，核准後各用固定版。獨立測試另驗混用 Manifest 與配給版本回 409。 |
+| AC08 部分 | Worker 唯一名額忙碌時，require-online 與 allow-queue 配給均在線、可送件且無法立即執行。實際排隊並完成任務後驗證恢復。 |
+| AC09 部分 | 中斷舊版程序的心跳連線，保留有效證據。驗證 Degraded、重新連線、恢復事件及業務零重送。 |
 
-| SDK | 握手 | 快照 A / B | 業務 HTTP | Gateway 拒絕 | 本機拒絕 | 任務 / 執行 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Go | 4 | 25 / 24 | 29 | 8 | 18 | 21 / 21 |
-| Java | 4 | 23 / 23 | 29 | 8 | 18 | 21 / 21 |
-| Node.js | 4 | 28 / 31 | 29 | 8 | 18 | 21 / 21 |
-
-快照次數隨排程變動。每語切換 13 次，另各執行一次撤權、撤銷和封存。兩輪結束時累計 16 次 SDK 送件、4 次遠端拒絕、10 次本機拒絕及 12 次執行。全程 8 次舊快取拒絕包含 5 次 403、2 次 404 和 1 次 401，均未增加任務或執行次數。每語另有 HTTP 與 JSON-RPC 各 2 次直接拒絕。
+此入口未涵蓋離線、滿佇列、Group 混合成員、精確時間邊界、證據提前過期、GET 304 或遲到回應。完整驗收依[註冊驗收表](../../docs/requirements/consumer-registration/acceptance.md)另行核對。
