@@ -95,7 +95,7 @@ export interface ProjectResult extends ProjectSummary {
   parentProjectId: null;
   index: number;
   accessClient: string;
-  permissions: { access: true; createSubproject: false; actions: string[] };
+  permissions: { access: true; createSubproject: boolean; actions: string[] };
   available: boolean;
   revision: number;
   agents: AgentStatus[];
@@ -120,6 +120,9 @@ const ajv = new Ajv2020({ strict: false, ownProperties: true });
 (formats as unknown as typeof import("ajv-formats").default)(ajv);
 export const validMessage = ajv.compile({ ...schemas, $ref: "#/components/schemas/Message" });
 export const validTask = ajv.compile<import("./messages.js").NativeTask>({ ...schemas, $ref: "#/components/schemas/Task" });
+export function subprojectSchema<T>(name: string) {
+  return ajv.compile<T>({ ...schemas, $ref: "#/components/schemas/" + name });
+}
 const processId = randomUUID();
 export type Snapshot = Pick<ProjectResult, "id" | "accessClient" | "available" | "revision" | "agents" | "serverMinInterval">;
 const snapshot = ajv.compile<Snapshot>({ ...schemas, $ref: "#/components/schemas/Snapshot" });
@@ -201,6 +204,7 @@ function verify(data: unknown, d: Declaration): PlanResult {
   if (m?.accessClient && m.accessClient !== p.accessClient)
     throw failure("access_client_mismatch", "AuthorizationError");
   const actions = p.permissions?.actions ?? [];
+  if (p.permissions.createSubproject && !actions.includes("discover")) throw failure("invalid_handshake");
   const exact = d.source === "manifest" && (actions.includes("invoke") ||
     actions.includes("requestAgent") || !m?.agents.length &&
     actions.some(action => action === "registerSkill" || action === "registerHarness"));

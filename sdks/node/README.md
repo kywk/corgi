@@ -241,3 +241,54 @@ try {
 - 專案使用 getProjectAvailability 與 setProjectAvailability。Agent 和 Group 使用上述 Publication 方法。Key 與開關寫入須提供目前 revision，收到 409 時重新查詢差異再決定是否更新。
 
 Corgi 模式只接受同源、同部署前綴的 `/artifacts/download`，且查詢字串必須含唯一的 `project`，值為目前專案正式 ID。將 Gateway 提供的簽章網址原樣傳入，勿自行組合或替換參數。
+
+## SP1 子專案建立與查詢
+
+母案可用正式 ID 或 Slug。所有操作沿用母案 Workspace API Key，需有 `discover`。建立另需管理員對來源 Access Client 和母案開權，預設關閉。母案握手的 `parentProjectId` 仍為 `null`，`permissions.createSubproject` 可為 `true`。Gateway 會逐次驗權。以下操作不啟動子案握手、心跳或送件。
+
+```js
+import { randomUUID } from "node:crypto";
+import { Corgi } from "@whippet/corgi-sdk";
+
+const client = Corgi.connect({
+  endpoint: process.env.CORGI_ENDPOINT, apiKey: process.env.CORGI_API_KEY,
+  ref: process.env.CORGI_PARENT,
+});
+try {
+  const parent = client.project();
+  const input = { externalProjectId: "WS-001", name: "結帳流程測試" };
+  const options = { idempotencyKey: randomUUID() };
+  const created = await parent.createSubproject(input, options);
+  const found = await parent.subproject(input.externalProjectId);
+  const detail = await parent.getSubproject(created.id);
+  const page = await parent.listSubprojects({ status: "PENDING_CONFIGURATION", limit: 50 });
+} finally {
+  await client.close();
+}
+```
+
+- 建立僅收外部 ID 和名稱。外部 ID 在同一母案下唯一，區分大小寫，限 1–128 個英數字、底線、連字號或點，允許 `.` 和 `..`。名稱可用中文，最多 256 UTF-8 位元組。新建（201）和重送（200）都回傳摘要，新案為 `PENDING_CONFIGURATION`。
+- 省略 `idempotencyKey` 時每次呼叫產生 UUID。暫時網路錯誤、讀取成功本文時斷線、429 或 502–504 預設最多再試 3 次，沿用原鍵和本文，遵守 `Retry-After`。可用 `retryPolicy.maxRetries: 0` 關閉重試。跨程序重送請保存原鍵和本文。結果未知時，先用原外部 ID 查詢。
+- `subproject(externalProjectId)` 精確查詢，無可見項目回傳 `undefined`。`listSubprojects` 可帶 `externalProjectId`、`status`、`limit`（預設 50，最多 100）與 `cursor`，末頁 `nextCursor` 為 `null`。翻頁時保留篩選條件。`getSubproject` 只收子案正式 ID，回傳摘要及可見的 `agents`，未配給原因為 `agent_not_configured`。四個方法都可在第二個參數傳入 `signal`。
+- `CorgiApiError` 保留 `statusCode`、`code`、`retryable`、`retryAfterSeconds` 和請求中已知的 `externalProjectId`。400、401、403、404、409 不重試。詳情的錯母案、無權與不存在同回 404 `project_inaccessible`。409 的 `idempotency_conflict` 請核對原請求，`external_project_id_conflict` 請查現名，`subproject_limit_exceeded` 請聯絡管理員。
+
+### 管理子專案
+
+使用 `@whippet/corgi-sdk/admin` 的 `CorgiAdminClient` 和管理員憑證。讀取需 `settings.read`，寫入限有 `project.write` 的工作區管理員。
+
+```js
+const overview = await admin.listSubprojects(workspaceId, projectId);
+const source = overview.clients.find(c => c.accessClient === accessClient);
+if (source) {
+  await admin.updateSubprojectPolicy(workspaceId, projectId, {
+    revision: overview.revision, limit: 100, accessClient, createSubproject: true,
+  });
+  await admin.updateSubprojectRateLimit(workspaceId, accessClient, {
+    revision: source.revision, rateLimit: 10,
+  });
+}
+```
+
+管理清單不分頁，含 `activeCount`、`pendingCount`、`clients` 和 `subprojects`。母案未封存上限預設 100，可單獨修改，`accessClient` 與 `createSubproject` 必須成對。來源 Client 跨母案、跨 Key 最近 60 秒新增上限預設 10。兩種上限均為正整數，各自修訂從 1 起。兩種 PATCH 都回傳 `{ revision, auditId }`，不自動重送。遇 `revision_conflict` 先重讀確認。
+
+從儲存庫根目錄執行 [範例](../../examples/subproject/node/README.md)。SDK 測試讀取 [SP1 共用向量](../../integration/testdata/subproject/cases.json)。建置預設使用儲存庫的 `contracts/`，跨工作樹驗證可將 `CORGI_CONTRACTS_DIR` 設為含兩份 SP1 OpenAPI 的契約目錄絕對路徑。

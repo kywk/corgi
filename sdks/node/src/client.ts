@@ -1,3 +1,6 @@
+import { subprojects, type SubprojectRequest } from "./subprojects.js";
+export type { CreateSubprojectOptions, CreateSubprojectRequest, ListSubprojectsQuery,
+  SubprojectStatus, SubprojectSummary, SubprojectDetail, SubprojectPage } from "./subprojects.js";
 import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
 import { Messages, message, events, type MessageRequest, type MessageInput, type NativeTask, type SendMessageResponse } from "./messages.js";
 export type { NativeTask, NativeMessage, NativeStreamEvent as StreamEvent, SendMessageResponse, MessageRequest, MessageInput } from "./messages.js";
@@ -187,6 +190,15 @@ export class Corgi {
       b = new Binding(d, {
         endpoint: this.#endpoint,
         control: this.#control,
+        subprojectRequest: ({ path, signal, body, key }) => executeHttpRequest({
+          url: this.#endpoint + path, fetch: this.#transport(),
+          method: body ? "POST" : "GET", body, subprojectCreate: !!body,
+          signal: signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal,
+          headers: { Authorization: "Bearer " + this.#options.apiKey, Accept: "application/json",
+            ...(key && { "Content-Type": "application/json", "Idempotency-Key": key }) },
+          allowRetry: true, retryPolicy: normalizeRetryPolicy(this.#options.retryPolicy),
+          allowInsecureHttp: !!this.#options.allowInsecureHttp,
+        }),
         bind: (binding, hello) => this.#bind(binding, hello),
         get: <T>(path: string, opts: Call | undefined, b: Binding) =>
           this.#get<T>(path, opts, b),
@@ -321,6 +333,7 @@ function query(cursor?: string) {
 interface Host {
   endpoint: string;
   control: Control;
+  subprojectRequest: SubprojectRequest;
   bind: (b: Binding, h: PlanResult) => void;
   get: <T>(path: string, opts: Call | undefined, b: Binding) => Promise<T>;
   post: (b: Binding, stream: boolean, body: string, signal?: AbortSignal, checkNativeSend?: () => void) => Promise<Response>;
@@ -670,6 +683,8 @@ class Binding {
 
   readonly handle = {
     ...this.observable(),
+    ...subprojects(() => this.current.id ?? this.current.declaration.ref,
+      request => this.host.subprojectRequest(request)),
     reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
       this.current.reload(input, mode, signal),
     agent: (alias: string) => this.current.agent(alias),
