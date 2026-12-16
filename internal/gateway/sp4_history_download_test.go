@@ -28,6 +28,10 @@ func TestSP4HistoryDownload(t *testing.T) {
 	draft := unpack[ReleaseDraft](t, f.base.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(1, "publish", settings)))
 	pw07Publish(t, f.base, draft, path, policyTestAuthor, policyTestReviewer)
 	f.call(f.preview(1), 200)
+	// The publication server predates the worker host approval. Retire its
+	// background sweeper before handing execution to the approved Gateways.
+	f.base.app.stop()
+	f.base.app.background.Wait()
 	worker := f.base.withResourceHosts(routeNodeDirect, []Scope{scope}, "worker")
 	worker.config.PublicBaseURL = "https://example.invalid"
 	worker.config.Artifacts = &ArtifactConfig{Backend: "local", LocalDir: t.TempDir(), InlineBytes: 1}
@@ -42,6 +46,12 @@ func TestSP4HistoryDownload(t *testing.T) {
 		t.Fatalf("claim: %d, %v", claim.code, err)
 	}
 	work := unpack[map[string]assignment](t, claim)["assignment"]
+	// Both transfer Gateways must still accept the worker's resource policy.
+	for _, app := range []*Gateway{f.g, f.second} {
+		if err := app.evaluationTx(t.Context(), func(op *operation) error { return op.expire() }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	worker.loadTaskResources("worker", token, work)
 	if work.TaskID != ref.Task {
 		t.Fatal("wrong assignment")

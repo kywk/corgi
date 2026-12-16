@@ -8,20 +8,45 @@ SP0–SP4 已通過 [AC01–16](acceptance.md)。已開放跨工作區移轉、�
 
 ## 從儲存庫根目錄執行
 
+以下完整回歸另需 rg、uv、能以 SSL_CERT_FILE 信任測試 CA 的 Python 3 和 UI 的 Playwright 環境。確認目前 Python 使用的瀏覽器目錄同時含 Chromium、WebKit。若設定 PLAYWRIGHT_BROWSERS_PATH，兩個引擎都要安裝在該目錄。A2、A4 由腳本先建置子程序，主套件排除這兩案，另行核對腳本各命中一案。三語範例和 SDK 測試依序執行，避免同時重建 dist。
+
 ```sh
+set -e
+unset GOROOT
 git diff --check
 scripts/flyway.sh migrate
 scripts/flyway.sh validate
-env -u GOROOT go test -count=1 -v ./contracts ./internal/gateway ./integration
-(cd sdks/go && env -u GOROOT go test -count=1 -race ./...)
+npm run build --prefix ui
+npm test --prefix ui/admin
+export CORGI_TEST_LIVE_SDK=1 CORGI_TEST_INTEROP=1
+export GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python"
+export GATEWAY_RUDY_HISTORY_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
+export GATEWAY_RUDY_SANDBOX_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
+export RUDY_BROWSER_PYTHON="$GATEWAY_TEST_BROWSER_PYTHON"
+for key in $(rg --no-filename -o 'GATEWAY_TEST_[A-Z0-9_]+_ADMIN_DIR' internal/gateway integration -g '*_test.go' | sort -u); do
+  export "$key=$PWD/ui/admin/dist"
+done
+go test -count=1 -v ./contracts ./examples/embedded ./internal/testdb
+go test -count=1 -timeout=35m -v ./internal/gateway
+bash integration/run.sh A2
+bash integration/run.sh A4
+go test -count=1 -timeout=35m -v ./integration -skip '^(TestA2$|TestA4$|TestSubprojectBrowser)'
+for browser in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER="$browser" go test -count=1 -timeout=15m -v ./integration -run '^TestSubprojectBrowser'
+done
+(cd sdks/go && go test -count=1 -race ./...)
 mvn -f sdks/java/pom.xml test
 npm test --prefix sdks/node
-npm run build --prefix ui
+uv run --no-project --with openapi-spec-validator --with pyyaml python -B -m unittest discover -v -s contracts -p 'test_*.py'
+uv run --no-project --with openapi-spec-validator python -B -c 'import json, openapi_spec_validator as v
+for name in ("openapi-v1", "openapi-consumer-registration"):
+    v.OpenAPIV31SpecValidator(json.load(open("contracts/"+name+".json"))).validate()'
+go vet ./...
 ```
 
 - SP0 起將共用向量放入 integration/testdata/subproject，由三語及 Gateway 消費。新增契約與交易案例需逐一對應 AC 編號。檢查實際測試數與 skip 原因。
 - SP1 起驗證併發建立、收到回應前中斷、限流與拒絕副作用。SP2 起使用[子案整合入口](../../../integration/README.md)，分別記錄三語與 HTTP 直連的狀態、任務、派工、預留及收據數。
-- SP3 起參考[瀏覽器驗證方式](../project-availability/verification.md)，擴充 ui/scripts/subproject.py。Chromium、WebKit 各驗寬窄畫面與無權角色。SP4 使用兩個 Gateway 實例交錯執行接受移轉、舊快照送件與原任務讀取。
+- SP3 起參考[瀏覽器驗證方式](../project-availability/verification.md)，以 integration 的 TestSubprojectBrowser 系列驗證。Chromium、WebKit 各驗寬窄畫面與無權角色。SP4 使用兩個 Gateway 實例交錯執行接受移轉、舊快照送件與原任務讀取。
 - SP5 從乾淨環境跑完整鏈路、[範例](../../../examples/)與[指南](../../guides/consumer-integration.md)。SP6 增加跨期、併發、警示與去重對帳。合成向量、真實整合、瀏覽器結果分列。
 
 | 批次 | 必要證據 | 目前狀態 |
@@ -235,7 +260,7 @@ done
 (cd sdks/go && go test -race -count=1 -v ./...)
 mvn -o -f sdks/java/pom.xml test
 npm test --prefix sdks/node
-npm test --prefix ui
+npm test --prefix ui/admin
 npm run build --prefix ui
 go test -count=1 -v ./contracts ./examples/embedded
 python -B -m unittest discover -v -s contracts -p 'test_*.py'
