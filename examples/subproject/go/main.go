@@ -5,11 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	corgi "github.com/whippet/corgi/sdks/go"
@@ -18,7 +22,7 @@ import (
 
 func main() {
 	timeout := 45 * time.Second
-	if os.Getenv("CORGI_SP2_LIVE") == "1" || os.Getenv("CORGI_SP4_LIVE") == "1" {
+	if os.Getenv("CORGI_SP2_LIVE") == "1" || os.Getenv("CORGI_SP4_LIVE") == "1" || os.Getenv("CORGI_SP5_LIVE") == "1" {
 		timeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -26,7 +30,9 @@ func main() {
 	cancel()
 	if err != nil {
 		var problem *corgi.SDKError
-		if os.Getenv("CORGI_SP4_LIVE") == "1" {
+		if os.Getenv("CORGI_SP5_LIVE") == "1" {
+			fmt.Fprintln(os.Stderr, "SP5 驗證失敗")
+		} else if os.Getenv("CORGI_SP4_LIVE") == "1" {
 			fmt.Fprintln(os.Stderr, "SP4 驗證失敗")
 		} else if os.Getenv("CORGI_SP3_LIVE") == "1" {
 			fmt.Fprintln(os.Stderr, "SP3 驗證失敗")
@@ -43,14 +49,18 @@ func main() {
 }
 
 func run(ctx context.Context) (string, error) {
-	client, err := corgi.NewSubprojectClient(ctx, corgi.Options{
+	opts := corgi.Options{
 		Endpoint: os.Getenv("CORGI_ENDPOINT"), APIKey: os.Getenv("CORGI_API_KEY"),
 		Projects: []string{os.Getenv("CORGI_PARENT")}, AllowInsecureHTTP: true, // SDK 僅允許 loopback HTTP。
-	})
+	}
+	external := os.Getenv("CORGI_EXTERNAL_ID")
+	if os.Getenv("CORGI_SP5_LIVE") == "1" {
+		return "", liveSP5(ctx, opts, external, os.Stdin, os.Stdout)
+	}
+	client, err := corgi.NewSubprojectClient(ctx, opts)
 	if err != nil {
 		return "", err
 	}
-	external := os.Getenv("CORGI_EXTERNAL_ID")
 	if os.Getenv("CORGI_SP4_LIVE") == "1" {
 		return "", liveSP4(ctx, client, external, os.Stdin, os.Stdout)
 	}
@@ -346,6 +356,176 @@ func liveSP4(ctx context.Context, client *corgi.SubprojectClient, external strin
 		}
 		if _, err = fmt.Fprintln(out, fields...); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// SP5 keeps one child handle across the transfer. Only the controller changes grants and bindings.
+func liveSP5(ctx context.Context, opts corgi.Options, external string, in io.Reader, out io.Writer) error {
+	opts.HTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client, err := corgi.NewSubprojectClient(ctx, opts)
+	if err != nil {
+		return err
+	}
+	project, err := client.CreateSubproject(ctx, corgi.CreateSubprojectRequest{ExternalProjectID: external, Name: "結帳流程測試"})
+	if err != nil {
+		return err
+	}
+	if project.Status != "PENDING_CONFIGURATION" {
+		return errors.New("expected pending project")
+	}
+	input := bufio.NewScanner(in)
+	advance := func(command string, fields ...any) error {
+		if _, err := fmt.Fprintln(out, fields...); err != nil {
+			return err
+		}
+		if !input.Scan() || input.Text() != command {
+			return fmt.Errorf("expected %s", command)
+		}
+		return nil
+	}
+	if err := advance("ENABLED", "SP5_CREATED", project.ID); err != nil {
+		return err
+	}
+	child, err := client.Open(ctx, external)
+	if err != nil {
+		return err
+	}
+	defer child.Close()
+	revision := project.Revision
+	status := func() (*corgi.SubprojectDetail, error) {
+		detail, err := child.Status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if detail.ID != project.ID || detail.ParentProjectID != project.ParentProjectID || detail.Revision <= revision {
+			return nil, errors.New("unexpected project or revision")
+		}
+		revision = detail.Revision
+		return detail, nil
+	}
+	req := corgi.SendMessageRequest{Message: corgi.Message{Parts: []corgi.Part{corgi.NewDataPart(map[string]string{"note_id": "welcome"})}}}
+	reject := func(name, code string) error {
+		_, err := child.Invoke(ctx, name, req)
+		var problem *corgi.SDKError
+		if !errors.As(err, &problem) || problem.Code != code || problem.Retryable || problem.AgentName != name || problem.ExternalProjectID != external {
+			return fmt.Errorf("expected local rejection: %s", code)
+		}
+		if _, remote := corgi.IsAPIError(err); remote {
+			return errors.New("unexpected remote rejection")
+		}
+		return nil
+	}
+	detail, err := status()
+	if err != nil {
+		return err
+	}
+	agents := map[string]corgi.AgentStatus{}
+	for _, a := range detail.Agents {
+		agents[a.Name] = a
+	}
+	if detail.Status != "PARTIALLY_AVAILABLE" || !agents["writer"].Available || agents["reviewer"].Available || agents["reviewer"].Reason != "agent_not_configured" {
+		return errors.New("expected partial availability")
+	}
+	if err := reject("reviewer", "agent_not_configured"); err != nil {
+		return err
+	}
+	a, err := child.Invoke(ctx, "writer", req)
+	if err != nil {
+		return err
+	}
+	if err := advance("MOVED", "SP5_A1", a.ID); err != nil {
+		return err
+	}
+	if err := child.Refresh(ctx); err != nil {
+		return err
+	}
+	detail, err = status()
+	if err != nil {
+		return err
+	}
+	if detail.Status != "PENDING_CONFIGURATION" || detail.Configured != 0 || detail.Available != 0 {
+		return errors.New("expected cleared bindings")
+	}
+	if err := reject("writer", "agent_not_configured"); err != nil {
+		return err
+	}
+	if err := advance("RECONFIGURED", "SP5_PENDING"); err != nil {
+		return err
+	}
+	if err := child.Refresh(ctx); err != nil {
+		return err
+	}
+	detail, err = status()
+	if err != nil {
+		return err
+	}
+	if detail.Status != "PARTIALLY_AVAILABLE" && detail.Status != "AVAILABLE" {
+		return errors.New("expected reconfiguration")
+	}
+	b, err := child.Invoke(ctx, "writer", req)
+	if err != nil {
+		return err
+	}
+	if a.ID == b.ID {
+		return errors.New("duplicate task")
+	}
+	if err := advance("ARCHIVED", "SP5_B2", b.ID); err != nil {
+		return err
+	}
+	detail, err = status()
+	if err != nil {
+		return err
+	}
+	if detail.Status != "ARCHIVED" {
+		return errors.New("expected archive")
+	}
+	if err := reject("writer", "project_archived"); err != nil {
+		return err
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if err := checkHistory(ctx, opts, project.ID, id, http.StatusOK); err != nil {
+			return err
+		}
+	}
+	if err := advance("REVOKED", "SP5_ARCHIVED"); err != nil {
+		return err
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if err := checkHistory(ctx, opts, project.ID, id, http.StatusNotFound); err != nil {
+			return err
+		}
+	}
+	child.Close()
+	_, err = fmt.Fprintln(out, "SP5_OK")
+	return err
+}
+
+// Subproject exposes Invoke but no GetTask. Read the A2A resource with the same consumer credentials.
+func checkHistory(ctx context.Context, opts corgi.Options, project, id string, want int) error {
+	endpoint := strings.TrimRight(opts.Endpoint, "/") + "/v1/projects/" + url.PathEscape(project) + "/agents/writer/http/tasks/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+opts.APIKey)
+	req.Header.Set("A2A-Version", corgi.A2AProtocolVersion)
+	req.Header.Set("Accept", corgi.MediaTypeA2AJSON)
+	resp, err := opts.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != want {
+		return fmt.Errorf("unexpected history status %d", resp.StatusCode)
+	}
+	if want == http.StatusOK {
+		var task struct {
+			ID string `json:"id"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&task) != nil || task.ID != id {
+			return errors.New("unexpected history task")
 		}
 	}
 	return nil

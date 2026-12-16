@@ -34,4 +34,19 @@
 | A 重新配給並啟用 writer | `ENABLE` | `SP4_RETURN <taskId>` |
 | 釋放參照並結束 | `CLOSE` | `SP4_CLOSED` |
 
-在 `sdks/go` 執行 `env -u GOROOT go test -race ../../examples/subproject/go/*.go` 可用模擬 HTTP 伺服器驗證 SP3、SP4。
+在 `sdks/go` 執行 `env -u GOROOT go test -race ../../examples/subproject/go/*.go` 可用模擬 HTTP 伺服器驗證 SP3、SP4 與 SP5。
+
+## SP5 單一連線驗收（AC17）
+
+沿用上方四個消費端環境變數，指定尚未使用的 `CORGI_EXTERNAL_ID`，以 `CORGI_SP5_LIVE=1 bash examples/subproject/go/run.sh` 啟動。請使用可封存及撤權的隔離測試資料。管理操作由 PM 在另一程序執行，範例只使用母案 Key。控制端收到每行 stdout 後，完成下一列操作，再向 stdin 寫入該列指令與換行。
+
+| 操作與驗證 | stdin | stdout |
+| --- | --- | --- |
+| 建立一案，確認待配置 | 無 | `SP5_CREATED <childId>` |
+| A 只啟用 writer。範例開啟子案，驗證部分可用、reviewer 本地拒送，送出 writer | `ENABLED` | `SP5_A1 <taskId>` |
+| A 移轉至 B 且 B 已接受。確認配給清空、writer 拒送 | `MOVED` | `SP5_PENDING` |
+| B 重配並啟用 writer。原連線送出第二件 | `RECONFIGURED` | `SP5_B2 <taskId>` |
+| 封存子案。確認 writer 拒送，A1、B2 歷史皆回 200 且 ID 各自相符 | `ARCHIVED` | `SP5_ARCHIVED` |
+| 撤銷子案讀權，保留有效母案 Key。確認兩件歷史皆回 404，釋放子案參照 | `REVOKED` | `SP5_OK` |
+
+Go SDK 的 `Subproject` 未提供歷史查詢方法。範例共用同一 HTTP 用戶端，直接讀取 `GET /v1/projects/{childId}/agents/writer/http/tasks/{taskId}`，不另做握手。指令錯誤、提前結束輸入或驗證失敗時以非零狀態結束，stderr 只顯示固定錯誤訊息。實際執行次數與稽核關聯由控制端依輸出的 ID 核對。
