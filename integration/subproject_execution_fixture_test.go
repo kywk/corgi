@@ -51,16 +51,7 @@ func newSPExecutionFixture(t *testing.T) *spExecutionFixture {
 	h.createAgent(t, "alternate", "gateway", spOtherProvider, modelID, nil, fixedPrice(2*priceMinor))
 	h.publish(t, p, agents...)
 	registerGatewayFixtureNode(t, h, p, "parent-worker")
-	issue := func(client string) consumerEventKey {
-		t.Helper()
-		gs := grants(p.id)
-		gs[0]["actions"] = append(gs[0]["actions"].([]string), "requestAgent")
-		h.admin.want(t, 200, "PUT", "/v1/admin/workspaces/"+workspace+"/access-clients/"+client, object{"name": client, "enabled": true, "revision": h.admin.revision(t, workspace), "grants": gs})
-		body := h.admin.keyBody(t, client, p)
-		body["accessClient"], body["grants"] = client, gs
-		return readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(workspace), body))
-	}
-	k := issue(spSource)
+	k := spIssueClient(t, h, p, spSource)
 	f.token, f.lineage = k.Token, k.Key.LineageID
 	// SDK probes retain the original URL and counters as immutable host
 	// approvals change. Direct fixture traffic bypasses only the counters.
@@ -73,13 +64,23 @@ func newSPExecutionFixture(t *testing.T) *spExecutionFixture {
 	f.caller = api{base: endpoint.URL, client: endpoint.Client(), token: k.Token}
 	f.parent.consumer = f.caller
 	f.other = f.caller
-	f.other.token = issue("ac_audit").Token
+	f.other.token = spIssueClient(t, h, p, "ac_audit").Token
 	h.assignDefault(t, f.parent, "writer")
 	h.assignDefault(t, f.parent, "reviewer")
 	p.consumer = f.other
 	h.assignDefault(t, p, "auditor")
 	f.owner.want(t, 200, "PATCH", projectPath(workspace, p.id)+"/subproject-policy", object{"revision": 1, "accessClient": spSource, "createSubproject": true})
 	return f
+}
+
+func spIssueClient(t *testing.T, h harness, p project, client string) consumerEventKey {
+	t.Helper()
+	gs := grants(p.id)
+	gs[0]["actions"] = append(gs[0]["actions"].([]string), "requestAgent")
+	h.admin.want(t, 200, "PUT", "/v1/admin/workspaces/"+p.workspace+"/access-clients/"+client, object{"name": client, "enabled": true, "revision": h.admin.revision(t, p.workspace), "grants": gs})
+	body := h.admin.keyBody(t, client, p)
+	body["accessClient"], body["grants"] = client, gs
+	return readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(p.workspace), body))
 }
 
 func (f *spExecutionFixture) route(t *testing.T, h harness) {
@@ -147,17 +148,19 @@ func (f *spExecutionFixture) proposal(t *testing.T, p project, name, alias strin
 	var id string
 	var revision int64
 	if err := f.db.QueryRowContext(t.Context(), `SELECT id,current_revision FROM gateway_publications
- WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND enabled`, workspace, p.id, alias).Scan(&id, &revision); err != nil {
+ WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND enabled`, p.workspace, p.id, alias).Scan(&id, &revision); err != nil {
 		t.Fatal(err)
 	}
 	return object{"name": name, "publicationId": id, "publicationRevision": revision, "enabled": enabled}
 }
 
+func spBindingsPath(w string) string { return "/v1/admin/workspaces/" + w + "/subproject-bindings" }
+
 func (f *spExecutionFixture) preview(t *testing.T, p project, rows ...object) object {
 	t.Helper()
 	detail := readJSON[struct{ Revision int64 }](t, f.caller.want(t, 200, "GET", spDetail(p), nil))
 	body := object{"projectId": p.id, "revision": detail.Revision, "bindings": rows}
-	plan := readJSON[struct{ PreviewHash string }](t, f.owner.want(t, 200, "POST", spBindingPath+"/preview", body))
+	plan := readJSON[struct{ PreviewHash string }](t, f.owner.want(t, 200, "POST", spBindingsPath(p.workspace)+"/preview", body))
 	if plan.PreviewHash == "" {
 		t.Fatal("missing preview hash")
 	}
@@ -171,7 +174,7 @@ func (f *spExecutionFixture) configure(t *testing.T, p project, name, alias stri
 	result := readJSON[struct {
 		Revision int64
 		AuditID  string
-	}](t, f.owner.want(t, 200, "POST", spBindingPath+"/apply", body))
+	}](t, f.owner.want(t, 200, "POST", spBindingsPath(p.workspace)+"/apply", body))
 	if result.Revision <= body["revision"].(int64) || result.AuditID == "" {
 		t.Fatalf("missing revision or audit reference: %+v", result)
 	}

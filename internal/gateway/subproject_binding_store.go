@@ -18,20 +18,19 @@ func (op *operation) lockBindingSource(w, child string, apply bool) (string, err
 	if apply {
 		lock = " FOR UPDATE"
 	}
-	if _, err := op.exec("SELECT FROM gateway_workspaces WHERE id=$1"+lock, w); err != nil {
+	if _, err := op.exec(`SELECT FROM gateway_workspaces
+ WHERE id=$1 OR id=(SELECT parent_workspace_id FROM gateway_subprojects WHERE workspace_id=$1 AND project_id=$2)
+ ORDER BY id`+lock, w, child); err != nil {
 		return "", err
 	}
 	var parent string
-	err := op.row(`SELECT s.parent_project_id FROM gateway_subprojects s
+	err := op.row(`SELECT p.id FROM gateway_subprojects s
+ JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.parent_workspace_id,s.parent_project_id)
  JOIN gateway_access_clients c ON (c.workspace_id,c.id)=(s.parent_workspace_id,s.creator_access_client_id)
- WHERE s.workspace_id=$1 AND s.parent_workspace_id=$1 AND s.project_id=$2 FOR SHARE OF c`, w, child).Scan(&parent)
+ WHERE s.workspace_id=$1 AND s.project_id=$2 FOR SHARE OF c,p`, w, child).Scan(&parent)
 	if err == sql.ErrNoRows {
 		return "", errProjectInaccessible
 	}
-	if err != nil {
-		return "", err
-	}
-	_, err = op.exec("SELECT FROM gateway_projects WHERE workspace_id=$1 AND id=$2 FOR SHARE", w, parent)
 	return parent, err
 }
 
@@ -43,11 +42,13 @@ func (op *operation) lockBindingAccess(w, child, client string) (int64, error) {
  JOIN gateway_subproject_mappings m ON (m.workspace_id,m.project_id,m.epoch)=(s.workspace_id,s.project_id,s.epoch)
  JOIN gateway_subproject_access a ON (a.source_workspace_id,a.project_id,a.access_client_id)=(m.source_workspace_id,m.project_id,m.access_client_id)
  JOIN gateway_access_clients c ON (c.workspace_id,c.id)=(m.workspace_id,m.local_access_client_id)
+ JOIN gateway_consumers lc ON (lc.workspace_id,lc.project_id,lc.access_client_id,lc.id)=
+ (m.workspace_id,m.project_id,m.local_access_client_id,m.consumer_id)
  JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.project_id,cp.access_client_id)=(m.workspace_id,m.project_id,m.local_access_client_id)
- WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.source_workspace_id=$1 AND m.access_client_id=$3
- AND (s.creator_access_client_id=$3 OR (a.independent AND NOT a.denied))
- AND c.enabled AND cp.enabled
- FOR SHARE OF a,c,cp`, w, child, client).Scan(&revision)
+ WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.source_workspace_id=s.parent_workspace_id AND m.access_client_id=$3
+ AND NOT a.denied AND (a.independent OR (a.derived AND s.creator_access_client_id=$3))
+ AND c.subproject_local AND c.enabled AND cp.enabled AND lc.enabled AND lc.lineage_id IS NULL
+ FOR SHARE OF a,c,cp,lc`, w, child, client).Scan(&revision)
 	if err == sql.ErrNoRows {
 		return 0, errProjectInaccessible
 	}

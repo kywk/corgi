@@ -83,6 +83,10 @@ func TestSP31Lifecycle(t *testing.T) {
 	call("PATCH", c, rename, "", 404)
 	releaseExec(t, g.db, `INSERT INTO gateway_subproject_access(source_workspace_id,access_client_id,project_id,independent)
  VALUES ('one',$1,$2,true)`, otherClient, child)
+	call("PATCH", c, rename, "", 404)
+	if err := g.evaluationTx(t.Context(), func(op *operation) error { return op.ensureSubprojectMapping("one", otherClient, child) }); err != nil {
+		t.Fatal(err)
+	}
 	call("PATCH", c, rename, "", 403)
 	token = full
 	releaseExec(t, g.db, `UPDATE gateway_subproject_access SET denied=true,independent=true,can_rename=true,can_archive=true WHERE project_id=$1 AND access_client_id=$2`, child, client)

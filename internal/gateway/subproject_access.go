@@ -64,7 +64,7 @@ func spAccessList(op *operation) (reply, error) {
 	w, p := op.request.PathValue("workspace_id"), op.request.PathValue("project_id")
 	rows, err := op.rows(`SELECT `+spAccessFields+`
  FROM gateway_subproject_access a JOIN gateway_subprojects s USING(project_id)
- WHERE s.workspace_id=$1 AND s.parent_workspace_id=$1 AND a.source_workspace_id=$1 AND s.project_id=$2
+ WHERE s.workspace_id=$1 AND a.source_workspace_id=s.parent_workspace_id AND s.project_id=$2
  ORDER BY a.access_client_id`, w, p)
 	if err != nil {
 		return reply{}, err
@@ -107,7 +107,7 @@ func spAccessImpact(op *operation) (reply, error) {
 	visible := op.scopeFilter(op.gate, &args, "s.workspace_id", "s.project_id")
 	rows, err := op.rows(`SELECT s.project_id,a.derived,a.independent,a.denied
  FROM gateway_subprojects s JOIN gateway_subproject_access a USING(project_id)
- WHERE s.parent_workspace_id=$1 AND s.workspace_id=$1 AND s.parent_project_id=$2
+ WHERE s.parent_workspace_id=$1 AND s.parent_project_id=$2
  AND a.source_workspace_id=$1 AND a.access_client_id=$3 AND `+visible+` ORDER BY s.project_id`, args...)
 	if err != nil {
 		return reply{}, err
@@ -186,31 +186,31 @@ func spAccessWrite(op *operation) (reply, error) {
 			return reply{}, errProjectInaccessible
 		}
 		// Read immutable identity only. Lock the grant after the source and projects.
-		err = op.row(`SELECT access_client_id FROM gateway_subproject_access
- WHERE source_workspace_id=$1 AND project_id=$2 AND grant_id=$3`, w, p, id).Scan(&in.client)
+		err = op.row(`SELECT a.source_workspace_id,a.access_client_id
+ FROM gateway_subproject_access a JOIN gateway_subprojects s USING(project_id)
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND a.grant_id=$3
+ AND a.source_workspace_id=s.parent_workspace_id`, w, p, id).Scan(&in.source, &in.client)
 		if err != nil {
 			return reply{}, spAccessError(err)
 		}
 		op.event.ResourceID = id
-	} else if in.source != w {
-		return reply{}, errProjectInaccessible
 	}
 	op.event.TargetActorID = in.client
 	// History remains readable by an authorized original principal. Allow
 	// administrators to cut off that access without reopening an archived child.
 	denyOnly := id != "" && in.denied && !in.independent && !in.rename && !in.archive
-	parent, revision, err := op.lockSpAccess(w, p, in.client, denyOnly)
+	parent, revision, err := op.lockSpAccess(w, p, in.source, in.client, denyOnly)
 	if err != nil {
 		return reply{}, spAccessError(err)
 	}
-	op.event.Reason = fmt.Sprintf("parent=%s independent=%t denied=%t rename=%t archive=%t %s",
-		parent, in.independent, in.denied, in.rename, in.archive, in.reason)
+	op.event.Reason = fmt.Sprintf("source=%s parent=%s independent=%t denied=%t rename=%t archive=%t %s",
+		in.source, parent, in.independent, in.denied, in.rename, in.archive, in.reason)
 	grant, err := op.saveSpAccess(w, p, id, revision, in)
 	if err != nil {
 		return reply{}, err
 	}
 	if grant.Independent && !grant.Denied {
-		if err = op.ensureSubprojectMapping(w, in.client, p); err != nil {
+		if err = op.ensureSubprojectMapping(in.source, in.client, p); err != nil {
 			return reply{}, err
 		}
 	}
@@ -228,37 +228,59 @@ func spAccessError(err error) error {
 	return err
 }
 
-// Lock in creation order. A disabled parent grant still identifies the source
-// for an independent grant. Runtime checks enforce each lineage's own limits.
-func (op *operation) lockSpAccess(w, p, client string, denyOnly bool) (string, int64, error) {
+// Lock both ends in transfer order. Lifecycle changes also advance the
+// current workspace's availability revision.
+func (op *operation) lockSpWorkspaces(source, local string, write bool) error {
+	lock := " FOR SHARE"
+	if write {
+		lock = " FOR UPDATE"
+	}
 	var active bool
-	err := op.row(`SELECT w.status='active' FROM gateway_workspaces w
- JOIN gateway_access_clients c ON c.workspace_id=w.id
- WHERE w.id=$1 AND c.id=$2 AND NOT c.subproject_local FOR SHARE OF w,c`, w, client).Scan(&active)
+	err := op.row(`SELECT bool_and(status='active') AND count(*)=CASE WHEN $1=$2 THEN 1 ELSE 2 END
+ FROM (SELECT status FROM gateway_workspaces WHERE id IN ($1,$2) ORDER BY id`+lock+`) locked`, source, local).Scan(&active)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errState
+	}
+	return nil
+}
+
+// A disabled parent grant still identifies the source for an independent
+// grant. Never select a client by its name in the current workspace.
+func (op *operation) lockSpAccess(w, p, source, client string, denyOnly bool) (string, int64, error) {
+	var exists bool
+	err := op.row(`SELECT EXISTS(SELECT FROM gateway_subprojects
+ WHERE workspace_id=$1 AND project_id=$2 AND parent_workspace_id=$3)`, w, p, source).Scan(&exists)
 	if err != nil {
 		return "", 0, err
 	}
-	if !active {
-		return "", 0, errState
+	if !exists {
+		return "", 0, errProjectInaccessible
+	}
+	if err = op.lockSpWorkspaces(source, w, false); err != nil {
+		return "", 0, err
 	}
 	var parent string
 	err = op.row(`SELECT s.parent_project_id FROM gateway_subprojects s
  JOIN gateway_projects parent ON (parent.workspace_id,parent.id)=(s.parent_workspace_id,s.parent_project_id)
  JOIN gateway_access_client_projects cp ON (cp.workspace_id,cp.project_id)=(parent.workspace_id,parent.id)
- WHERE s.workspace_id=$1 AND s.parent_workspace_id=$1 AND s.project_id=$2 AND cp.access_client_id=$3
- FOR SHARE OF parent,cp`, w, p, client).Scan(&parent)
+ JOIN gateway_access_clients c ON (c.workspace_id,c.id)=(cp.workspace_id,cp.access_client_id)
+ WHERE s.workspace_id=$1 AND s.parent_workspace_id=$4 AND s.project_id=$2 AND cp.access_client_id=$3
+ AND NOT c.subproject_local FOR SHARE OF c,parent,cp`, w, p, client, source).Scan(&parent)
 	if err != nil {
 		return "", 0, err
 	}
-	if op.revokedAction(op.gate.actions(), Scope{WorkspaceID: w, ProjectID: parent}) {
+	if source == w && op.revokedAction(op.gate.actions(), Scope{WorkspaceID: w, ProjectID: parent}) {
 		return "", 0, errProjectInaccessible
 	}
 	var revision int64
 	var archived bool
 	err = op.row(`SELECT s.revision,s.archived_at IS NOT NULL OR p.status='archived'
  FROM gateway_subprojects s JOIN gateway_projects p ON (p.workspace_id,p.id)=(s.workspace_id,s.project_id)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1 AND s.parent_project_id=$3
- FOR UPDATE OF s,p`, w, p, parent).Scan(&revision, &archived)
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$4 AND s.parent_project_id=$3
+ FOR UPDATE OF s,p`, w, p, parent, source).Scan(&revision, &archived)
 	if err != nil {
 		return "", 0, err
 	}
@@ -282,7 +304,7 @@ func (op *operation) saveSpAccess(w, p, id string, childRevision int64, in spAcc
 		grant, err := scanSpAccess(op.row(`INSERT INTO gateway_subproject_access AS a
  (source_workspace_id,access_client_id,project_id,independent,denied,can_archive)
  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (source_workspace_id,access_client_id,project_id) DO NOTHING
- RETURNING `+spAccessFields, w, in.client, p, in.independent, in.denied, in.archive))
+ RETURNING `+spAccessFields, in.source, in.client, p, in.independent, in.denied, in.archive))
 		if err == sql.ErrNoRows {
 			return zero, conflict
 		}
@@ -295,7 +317,7 @@ func (op *operation) saveSpAccess(w, p, id string, childRevision int64, in spAcc
 	var derived bool
 	var current int64
 	err := op.row(`SELECT derived,revision FROM gateway_subproject_access
- WHERE source_workspace_id=$1 AND project_id=$2 AND grant_id=$3 FOR UPDATE`, w, p, id).Scan(&derived, &current)
+ WHERE source_workspace_id=$1 AND project_id=$2 AND grant_id=$3 FOR UPDATE`, in.source, p, id).Scan(&derived, &current)
 	if err != nil {
 		return zero, spAccessError(err)
 	}
@@ -308,5 +330,5 @@ func (op *operation) saveSpAccess(w, p, id string, childRevision int64, in spAcc
 	return scanSpAccess(op.row(`UPDATE gateway_subproject_access AS a SET independent=$4,denied=$5,
  can_rename=$6,can_archive=$7,revision=revision+1
  WHERE source_workspace_id=$1 AND project_id=$2 AND grant_id=$3 RETURNING `+spAccessFields,
-		w, p, id, in.independent, in.denied, in.rename, in.archive))
+		in.source, p, id, in.independent, in.denied, in.rename, in.archive))
 }

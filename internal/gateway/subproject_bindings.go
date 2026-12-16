@@ -31,8 +31,8 @@ const inheritedBindings = `SELECT r.name,m.local_access_client_id,h.inherited_id
  coalesce(b.candidate_hash::text,''),coalesce(b.requirement_revision,0)
  FROM gateway_subprojects s
  JOIN gateway_subproject_epochs e ON (e.project_id,e.workspace_id,e.epoch)=(s.project_id,s.workspace_id,s.epoch) AND e.ended_at IS NULL
- JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch)=
- (s.parent_workspace_id,$3,s.project_id,s.epoch)
+ JOIN gateway_subproject_mappings m ON (m.source_workspace_id,m.access_client_id,m.project_id,m.epoch,m.workspace_id)=
+ (s.parent_workspace_id,$3,s.project_id,s.epoch,s.workspace_id)
  JOIN gateway_inherited_requirements h ON (h.workspace_id,h.project_id,h.access_client_id)=
  (s.parent_workspace_id,s.parent_project_id,$3) AND NOT h.removed
  JOIN gateway_agent_requirements r ON (r.workspace_id,r.project_id,r.access_client_id,r.id)=
@@ -43,13 +43,15 @@ const inheritedBindings = `SELECT r.name,m.local_access_client_id,h.inherited_id
  (v.workspace_id,v.project_id,v.access_client_id,v.candidate_id,v.requirement_hash)
  LEFT JOIN LATERAL (
  SELECT x.binding_id,x.binding_revision FROM gateway_subproject_bindings x
- WHERE (x.project_id,x.epoch,x.access_client_id,x.inherited_id)=(s.project_id,s.epoch,$3,h.inherited_id)
+ WHERE (x.workspace_id,x.local_access_client_id,x.parent_workspace_id,x.parent_project_id)=
+ (s.workspace_id,m.local_access_client_id,s.parent_workspace_id,s.parent_project_id)
+ AND (x.project_id,x.epoch,x.access_client_id,x.inherited_id)=(s.project_id,s.epoch,$3,h.inherited_id)
  ORDER BY x.child_revision DESC LIMIT 1
  ) pin ON true
  LEFT JOIN gateway_binding_revisions b ON (b.workspace_id,b.project_id,b.access_client_id,b.binding_id,b.revision)=
  (s.workspace_id,s.project_id,m.local_access_client_id,pin.binding_id,pin.binding_revision)
  LEFT JOIN gateway_publications pub ON (pub.workspace_id,pub.project_id,pub.id)=(b.workspace_id,b.project_id,b.publication_id)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND s.parent_workspace_id=$1
+ WHERE s.workspace_id=$1 AND s.project_id=$2
  AND (s.creator_access_client_id=$3 OR EXISTS (
  SELECT FROM gateway_inherited_requirements origin
  JOIN gateway_agent_requirements req ON (req.workspace_id,req.project_id,req.access_client_id,req.id)=
@@ -194,7 +196,7 @@ func (op *operation) parentResourcesMatch(b subprojectBinding, hashes []string) 
  ON (m.workspace_id,m.project_id,m.epoch,m.local_access_client_id)=(s.workspace_id,s.project_id,s.epoch,$5)
  JOIN gateway_binding_revisions src ON
  (src.workspace_id,src.project_id,src.access_client_id)=(s.parent_workspace_id,s.parent_project_id,m.access_client_id)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND src.requirement_id=$3 AND src.requirement_revision=$4
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND m.source_workspace_id=s.parent_workspace_id AND src.requirement_id=$3 AND src.requirement_revision=$4
  AND src.status IN ('approved','enabled','disabled','revoked','retired')
  ORDER BY src.created_at DESC,src.revision DESC LIMIT 1 FOR SHARE OF src`, op.actor.WorkspaceID, op.actor.ProjectID, b.sourceID, b.RequirementRevision, b.LocalClient).Scan(pq.Array(&approved))
 	if err == sql.ErrNoRows {

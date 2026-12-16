@@ -33,6 +33,7 @@ func listAccessClients(op *operation) (reply, error) {
 	COALESCE((SELECT jsonb_agg(jsonb_build_object('projectId',p.project_id,'enabled',p.enabled,
 	 'actions',p.actions,'targets',p.targets,'createSubproject',false) ORDER BY p.project_id)
 	 FROM gateway_access_client_projects p
+     JOIN gateway_projects j ON (j.workspace_id,j.id)=(p.workspace_id,p.project_id) AND NOT j.is_subproject
 	 WHERE (p.workspace_id,p.access_client_id)=(a.workspace_id,a.id)),'[]')
 	FROM gateway_access_clients a WHERE a.workspace_id=$1 AND NOT a.subproject_local ORDER BY a.id`, w)
 	if err != nil {

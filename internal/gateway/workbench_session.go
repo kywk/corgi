@@ -34,7 +34,7 @@ func (op *operation) adminSessionView() (adminSessionView, error) {
 		view.Assignments = append(view.Assignments, sessionAssignment{a, actions})
 	}
 	rows, err := op.rows(`SELECT w.id,COALESCE(p.id,'') FROM gateway_workspaces w
-		LEFT JOIN gateway_projects p ON p.workspace_id=w.id ORDER BY w.id,p.id`)
+		LEFT JOIN ` + managedProjectRows + ` p ON p.workspace_id=w.id ORDER BY w.id,p.id`)
 	if err != nil {
 		return view, err
 	}
