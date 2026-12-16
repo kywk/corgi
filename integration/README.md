@@ -2,6 +2,14 @@
 
 驗收從空的 PostgreSQL 開始，由 Flyway 建立範本。各 Go 案例複製乾淨資料庫，透過 Gateway API 建立 Workspace、Project、Provider、Agent、發布清冊和 Key，結束後回收自己的測試資料庫。GA12 與 GA13 會調整測試 Key 的譜系建立時間，讓週期複核及閒置通知能當場驗證。
 
+## 消費端註冊與生命週期
+
+在空白測試資料庫設定 GATEWAY_TEST_DATABASE_URL 後使用下列入口。測試會從 Flyway 範本複製隔離資料庫，使用具名管理工作階段完成審核。
+
+- `CORGI_TEST_LIVE_SDK=1 go test -count=1 ./integration -run '^TestRegistration'` 驗證增量握手、重送、部分核准與三語載入匯出檔。
+- `bash integration/sdk_availability/run.sh` 以 Go、Java、Node.js 三套 SDK 驗真實 Gateway。涵蓋不重啟啟用第四項、兩版同時執行、等待容量、網路中斷與恢復。需要三語建置工具和 keytool。
+- `CORGI_PA41=1 go test -count=1 ./integration/agent-gateway/interop -run '^TestPA41$'` 用可控制的 HTTP 回應驗證三語條件式查詢和授權失效。
+
 ## 多專案驗收
 
 建立 Project 時可選填 Slug，將回應的 `prj_` UUID 用於節點核准清單、授權、管理操作與 A2A 網址。需要節點的案例先在同一個測試庫建立 Project，再以正式 ID 啟動執行端 Gateway。兩個 Project 可以發布相同別名。

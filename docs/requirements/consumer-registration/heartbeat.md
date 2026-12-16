@@ -26,6 +26,14 @@ stateDiagram-v2
 {"revision":42,"agents":[{"name":"invoice-reviewer","bindingId":"bind_review","bindingRevision":7,"enabled":true,"online":"online","available":true,"ready":false,"reason":"capacity_busy","registration":"enabled","observedAt":"2026-12-16T02:00:00Z","lastOnlineAt":"2026-12-16T02:00:00Z","onlineValidUntil":"2026-12-16T02:00:30Z","statusValidUntil":"2026-12-16T02:01:30Z"}]}
 ```
 
+## 執行與觀測設定
+
+每個 Project 的排隊上限採目前政策的 max_concurrency。每次接收新訊息以前重新檢查佇列，滿額時拒收。已接受的相同訊息可查回原任務，不能用重送延長期限。等待時間採固定發布契約的 timeout_seconds，自當次訊息首次接受時起算。未開始派工且超時的任務以 queue_timeout 結束。推論、工具與計費仍受 Project、Key 和配給的個別限制。
+
+- 受管節點需有相容的能力、模型和資源載入環境。node_direct 使用節點回報的模型，external 使用指定的 Worker 席位。gateway 路徑另查推論服務 session 的心跳及剩餘席位。僅同步模型目錄的服務無法提供在線證據，需使用 outbound session，或由管理者明確核准可離線排隊的配給。
+- 遠端每 10 秒獨立取樣，對核准的 REST 或 RPC 端點送 HEAD。服務以 200 回傳原 Corgi-Health-Nonce、Corgi-Health（ready、busy 或 offline）及正整數秒的 Corgi-Health-Ttl。期限從送出前計，最長 30 秒。未支援此介面時為 unknown。隔離網段依 [Connector 說明](../../../deploy/outbound-sessions/connector.md) 設定。
+- Gateway Config.InstanceRetention 預設 24 小時，最短 90 秒。管理端 instance.read 只可查授權範圍。最後一次心跳時間不能用來推論最後送件，請按任務配給紀錄確認。
+
 ## 時間軸驗收
 
 以可控制時鐘測試。t=0 完整快照，t=10 更新失敗轉 Degraded。若未再收到證據，t=30 在線過期，require-online 阻擋，允許排隊者仍可嘗試。t=90 快照過期全部阻擋。重新驗權後恢復。若 t=12 底層證據先到期，則 t=12 先轉 unknown。明確撤銷不等超時。連線、在線與可送件各用獨立期限，時間線見下方 CR00 向量。

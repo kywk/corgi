@@ -78,6 +78,8 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 
 Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./integration/rudy.sh all` 重播。 [工作台操作指南](docs/guides/rudy-assistant.md) · [三旅程驗收](integration/rudy.sh)
 
+[消費端設定與使用指南](docs/guides/consumer-registration.md)涵蓋 Manifest、審核、指定版本送件與心跳。預設每 10 秒更新。等待可送件使用 Available，等待當下具執行容量使用 Ready。詳見[實連驗證](integration/README.md#消費端註冊與生命週期)。
+
 三語消費端 SDK 可各自獨立驗證：`cd sdks/go && go test -race ./...`、`cd sdks/node && npm run typecheck && npm test`、`cd sdks/java && mvn test`。
 
 ## 同源管理台與節點

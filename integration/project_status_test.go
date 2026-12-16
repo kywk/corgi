@@ -53,7 +53,7 @@ func TestWorkbenchAvailability(t *testing.T) {
 	a, b, c := create("alpha"), create("bravo"), create("hidden")
 	setup.createWorkspace(t, otherWorkspace)
 	foreign := setup.createProject(t, otherWorkspace, "alpha", "default", []string{modelID}, nil)
-	// setup.stop() // 主分支提供，整合時啟用以停止舊 Gateway 的租約清理。
+	setup.stop()
 	h := openHarness(t, cfg, "", fixtureResourceHost(a, "worker-a", "gateway"), fixtureResourceHost(b, "worker-b", "gateway"))
 	// A model catalog alone provides no live inference evidence.
 	h.externalProvider(t, workspace, gatewayProviderID, modelID)
