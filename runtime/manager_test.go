@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type testTransport func(*http.Request) (*http.Response, error)
@@ -127,5 +129,38 @@ func TestManagerReconcilesOrphansBeforeUsingFreeCapacity(t *testing.T) {
 	}
 	if err := manager.Run(ctx); err != nil || finishes != 2 || claims != 1 {
 		t.Fatalf("restart = %v, finishes = %d, claims = %d", err, finishes, claims)
+	}
+}
+
+func TestManagerOffersResourcesBeforeFirstClaim(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		config := ManagerConfig{Capacity: 1}
+		if enabled {
+			config.RuntimeCapabilities = []string{agentresources.LayeredLoad}
+		}
+		var got nodeReadiness
+		client := testNode(t, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path != "/v1/nodes/node-1/register" {
+				t.Fatalf("unexpected %s", req.URL.Path)
+			}
+			if err := json.NewDecoder(req.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			return respond(401, map[string]string{"error": "unauthorized"})
+		})
+		manager, err := NewManager(client, func(context.Context, Assignment) (Outcome, error) { return Outcome{}, nil }, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err = manager.Run(ctx)
+		cancel()
+		if !registrationRejected(err) {
+			t.Fatalf("expected registration rejection, got %v", err)
+		}
+		caps := got.AgentResourceCapabilities
+		if (caps != nil) != enabled || enabled && IntersectResourceCapabilities(caps, caps) == nil {
+			t.Fatalf("enabled=%t, registration capabilities=%+v", enabled, caps)
+		}
 	}
 }

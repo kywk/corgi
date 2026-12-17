@@ -31,7 +31,7 @@ Workspace 內的 Project 資源預覽成功時回 `policy_resolution` 中繼資�
 
 ## 節點能力與強制載入
 
-1. 節點使用 `agent_resource_capabilities` 宣告 `manifest_versions:[2]`、`content_formats:["text/plain"]`、解碼後文字容量、`runtime_capabilities` 及選用的套件能力。Gateway 回傳已接受的能力。註冊省略或傳 `null` 表示未宣告，session 心跳省略沿用現值，`null` 清除能力。
+1. 節點使用 `agent_resource_capabilities` 宣告 `manifest_versions:[2]`、`content_formats:["text/plain"]`、解碼後文字容量、`runtime_capabilities` 及選用的套件能力。Gateway 回傳已接受的能力。Go Manager 設定資源能力時，在首次註冊及重新註冊都送出宣告，並用回應與本機能力的交集驗證首件任務。註冊省略或傳 `null` 表示未宣告，session 心跳省略沿用現值，`null` 清除能力。
 2. `runtime_capabilities` 使用 `layered_load`、`gateway_tools_only`、`egress_isolation`、`gateway_verified_finish`。部署控制面依已核發 node、Workspace／Project 與模型路由核准能力。每個必要能力須同時出現在部署核准與節點目前宣告，並通過 B4 的格式、容量、套件及範圍檢查。套件就緒以 `(workspace_id,project_id,ref)` 為鍵。
 3. 所有 Agent 任務均使用 v2 並要求 `layered_load`。規則限制工具時另要求 `gateway_tools_only`，需要 Gateway 驗證步驟時另要求 `gateway_verified_finish`。具外連限制的宿主須由部署者驗證隔離。
 4. 無相容節點時任務維持排隊，符合其他派工條件但資源能力不符的原因為 `resource_policy_host_not_ready`。HTTP `claim` 回 204，MCP 回 `empty`。Gateway 於派工與續租重驗能力、政策、資源與緊急封鎖，失去必要核准或能力的租約進入取消與回收。

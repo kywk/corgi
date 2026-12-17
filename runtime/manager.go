@@ -178,15 +178,19 @@ func (m *Manager) Run(ctx context.Context) error {
 		}
 		m.running.Store(false)
 	}()
+	// Claim can race the first session heartbeat. Negotiate capabilities in
+	// every registration so reconcile has the accepted offer before claiming.
+	registration := m.ready
+	registration.AgentResourceCapabilities = session.resourceOffer()
 	for ctx.Err() == nil {
-		h, err := m.client.register(ctx, m.config, m.ready)
+		h, err := m.client.register(ctx, m.config, registration)
 		if err == nil {
 			err = session.reconcile(h, 0)
 		}
 		if err == nil {
 			m.registered()
 			session.link = newSessionLink(m.client, m.config.sessionTuning, func(ctx context.Context) (heartbeat, error) {
-				return m.client.register(ctx, m.config, m.ready)
+				return m.client.register(ctx, m.config, registration)
 			})
 			session.link.start(context.WithoutCancel(ctx))
 			defer session.link.stop()
