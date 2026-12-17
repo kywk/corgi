@@ -669,3 +669,53 @@ SET join_collapse_limit = 3
 AS $$
     SELECT * FROM gateway_execution_bindings WHERE task_id=requested_task
 $$;
+
+-- Fixed success fees are independent of model and remote usage budgets.
+CREATE TABLE gateway_task_budgets (
+    workspace_id text NOT NULL REFERENCES gateway_workspaces(id),
+    scope text NOT NULL CHECK (scope IN ('workspace','key','parent','child')),
+    subject_id text NOT NULL CHECK (subject_id <> ''),
+    period text NOT NULL CHECK (period IN ('day','month')),
+    currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    mode text NOT NULL CHECK (mode IN ('hard','shadow')),
+    limit_minor bigint NOT NULL CHECK (limit_minor >= 0),
+    version bigint NOT NULL CHECK (version > 0),
+    updated_at timestamptz NOT NULL,
+    PRIMARY KEY (workspace_id,scope,subject_id,period,currency),
+    CHECK (scope <> 'workspace' OR subject_id = workspace_id)
+);
+
+-- These four projections share one task, even after a transfer. A parent
+-- executing its own work has no source override and enters the same pool.
+CREATE INDEX gateway_task_budget_workspace ON gateway_tasks(workspace_id,created_at);
+CREATE INDEX gateway_task_budget_key ON gateway_tasks
+    (coalesce(source_workspace_id,workspace_id),coalesce(source_lineage_id,key_lineage_id),created_at);
+CREATE INDEX gateway_task_budget_parent ON gateway_tasks
+    (coalesce(source_workspace_id,workspace_id),coalesce(parent_project_id,project_id),created_at);
+
+CREATE VIEW gateway_task_budget_subjects AS
+    SELECT id AS task_id,created_at,workspace_id,'workspace'::text AS scope,workspace_id AS subject_id
+    FROM gateway_tasks
+    UNION ALL
+    SELECT id,created_at,coalesce(source_workspace_id,workspace_id),'key',coalesce(source_lineage_id,key_lineage_id)
+    FROM gateway_tasks WHERE coalesce(source_lineage_id,key_lineage_id) IS NOT NULL
+    UNION ALL
+    SELECT id,created_at,coalesce(source_workspace_id,workspace_id),'parent',coalesce(parent_project_id,project_id)
+    FROM gateway_tasks
+    UNION ALL
+    SELECT id,created_at,workspace_id,'child',project_id FROM gateway_tasks WHERE subproject_execution;
+
+-- A receipt replaces the live reservation. The active remote hold is unique
+-- per task. Pending reconciliation and continuations retain their reservation.
+CREATE VIEW gateway_task_fee_exposure AS
+    SELECT t.id AS task_id,c.task_id IS NOT NULL AS settled,
+        CASE WHEN c.task_id IS NOT NULL THEN c.amount_minor
+             WHEN r.task_id IS NOT NULL THEN r.amount_minor
+             WHEN t.agent_snapshot #>> '{pricing,kind}' = 'free' THEN 0
+             WHEN t.agent_snapshot #>> '{pricing,kind}' = 'fixed'
+                THEN (t.agent_snapshot #>> '{pricing,amount_minor}')::bigint END AS amount_minor,
+        coalesce(c.currency,r.currency,t.agent_snapshot #>> '{pricing,currency}') AS currency
+    FROM gateway_tasks t
+    LEFT JOIN gateway_task_charges c ON c.task_id=t.id
+    LEFT JOIN gateway_remote_costs r ON r.task_id=t.id AND r.state='reserved'
+    WHERE c.task_id IS NOT NULL OR t.status NOT IN ('failed','cancelled','rejected','succeeded');

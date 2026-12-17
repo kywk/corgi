@@ -64,6 +64,8 @@ func (j remoteJob) admit(op *operation, price AgentPricing) (string, error) {
 		return reason, err
 	}
 	switch err := j.reserveFee(op, w, p, price); err {
+	case errTaskBudgetExhausted, errTaskPriceUnavailable:
+		return err.Error(), nil
 	case errCostBudget:
 		return "remote_budget_exhausted", nil
 	case errCostRoute:

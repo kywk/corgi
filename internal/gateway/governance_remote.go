@@ -45,6 +45,9 @@ func (j remoteJob) reserveFee(op *operation, w, p string, price AgentPricing) er
 		return errCostRoute
 	}
 	if !existing {
+		if err := op.checkTaskFee(j.task, price); err != nil {
+			return err
+		}
 		at = op.now
 	}
 	var b costBudget
