@@ -263,7 +263,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
     case 'costs': {
       const canEditBudget = Boolean(scope.workspace_id && scope.project_id) &&
         (globalAdministrator || workbenchAction(session, 'budget.write', scope));
-      return <CostPage read={resources.costs!} route={route} scope={scope} onAccessLost={onAccessLost}
+      const taskBudget = workspaceID && !projectID && !injectedResources && workbenchAction(session, 'cost.read', { workspace_id: workspaceID })
+        ? { request, canWrite: workbenchAction(session, 'budget.write', { workspace_id: workspaceID }) } : undefined;
+      return <CostPage taskBudget={taskBudget} read={resources.costs!} route={route} scope={scope} onAccessLost={onAccessLost}
         canOpenTask={canReadTasks} budgetRequest={canEditBudget ? request : undefined} />;
     }
     case 'tasks': return route.detail === 'agent-configuration' && !canCompare ? <Notice message="目前無法存取任務配置比對。" />
