@@ -49,6 +49,8 @@ CORGI_TEST_LIVE_SDK=1 go test -v -count=1 ./integration -run '^TestSubprojectLiv
 
 ## 單一服務從建立到撤權（SP51）
 
-先按[整合入口](../../integration/README.md)執行隔離回歸。手動驗證時，每語準備不同的全新外部 ID。原母案 Key 需有 discover、invoke、read，母案已核准 writer、reviewer，兩端的 writer 都能接收 `{"note_id":"welcome"}`。只開啟 `CORGI_SP5_LIVE=1`，管理員使用獨立具名會話。互動指令見 [Go](go/README.md)、[Java](java/README.md)、[Node.js](node/README.md)。
+先按[整合入口](../../integration/README.md)執行隔離回歸。測試控制端會設定各語的旗標、Key 和外部 ID，並檢查兩筆收據及重送結果。無須向範例提供管理憑證。
+
+手動驗證時，每語準備不同的全新外部 ID。原母案 Key 需有 discover、invoke、read，母案已核准 writer、reviewer，兩端的 writer 都能接收 `{"note_id":"welcome"}`。只開啟 `CORGI_SP5_LIVE=1`，管理員使用獨立具名會話。互動指令見 [Go](go/README.md)、[Java](java/README.md)、[Node.js](node/README.md)。
 
 **這個流程會送出兩筆任務、永久封存子案，並明拒來源身分。** 只使用專供驗收的資料。每次收到任務 ID，須先確認實際執行、附件與收據，再移轉或封存。請保留原程序及原 Key，移轉後不可重送前一筆業務請求。最後的 `SP5_OK` 只代表消費端檢查通過。實際執行次數與扣款仍需依任務及稽核紀錄核對。

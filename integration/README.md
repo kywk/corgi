@@ -12,7 +12,7 @@ CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^Tes
 
 [測試](sp5_sdk_test.go)依序啟動 [Go、Java 與 Node.js 範例](../examples/subproject/README.md)。每語建立全新子案，管理員在範例程序外分別提出與接受移轉。確認雙方各有申請與接受稽核，沿用原參照與母案 Key，兩筆 writer 任務各派工及執行一次。未啟用的 reviewer、移轉後待配給的 writer 與封存後的呼叫不得發出送件請求。Node.js 於修訂變更時在原參照重新握手，測試分別記錄移轉前及總握手次數。另直接送舊快照驗證 409 及零副作用。
 
-逐案核對領件預留、結案釋放、兩期收據與結案重播。來源 1,000、目標 500，合計 1,500 個最小貨幣單位。封存後同一把 Key 讀兩筆歷史均回 200，明拒後均回 404。此處使用測試節點與可控供應商。正式部署仍須依[驗收矩陣](../docs/requirements/subproject/acceptance.md)另取 AC17 證據。
+逐案核對領件預留、結案釋放、兩期收據與結案重播。來源 1,000、目標 500，合計 1,500 個最小貨幣單位。封存後同一把 Key 讀兩筆歷史均回 200，明拒後均回 404。此處使用測試節點與可控供應商。依[驗收矩陣](../docs/requirements/subproject/acceptance.md)以本機隔離結果放行 AC17。正式環境將另行全新部署。
 
 ## 子專案 SP2（AC06–09）
 

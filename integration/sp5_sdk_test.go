@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// This isolated regression drives the same consumer protocol as the deployment
-// check. Its workers and directory are fixtures, so it cannot certify AC17.
+// AC17 runs the consumer examples against an isolated Gateway. The directory
+// and workers are fixtures, so this does not verify a deployed provider.
 func TestSubprojectLiveLifecycle(t *testing.T) {
 	if os.Getenv("CORGI_TEST_LIVE_SDK") != "1" {
 		t.Skip("set CORGI_TEST_LIVE_SDK=1 to run the lifecycle examples")

@@ -1,6 +1,6 @@
 # 現況盤點與改動入口
 
-SP1 已由 [HTTP v1](../../../contracts/http-v1.md) 提供建立、查詢及管理政策。SP2 由 Gateway 逐案解析來源與當地映射，僅允許同工作區已核准的 Agent，資料庫驗證任務歸屬與配給版本。SP3 已整合授權、生命週期、批查與批次配置，含三語 SDK、後臺及[實際 Gateway 驗收](../../../integration/README.md)。SP4 已以 V18 的移轉申請、歸屬區間及映射取代早期查詢試驗。歷史投影保留，當期操作使用新映射。控制面見 internal/gateway/sp4_control_store.go，切換見 internal/gateway/subproject_ownership.go，雙實例驗收見 integration/sp4_race_test.go。以下保留 SP0 盤點基準。
+SP1 已由 [HTTP v1](../../../contracts/http-v1.md) 提供建立、查詢及管理政策。SP2 由 Gateway 逐案解析來源與當地映射，僅允許同工作區已核准的 Agent，資料庫驗證任務歸屬與配給版本。SP3 已整合授權、生命週期、批查與批次配置，含三語 SDK、後臺及[實際 Gateway 驗收](../../../integration/README.md)。SP4 已以 V18 的移轉申請、歸屬區間及映射取代早期查詢試驗。歷史投影保留，當期操作使用新映射。控制面見 internal/gateway/sp4_control_store.go，切換見 internal/gateway/subproject_ownership.go，雙實例驗收見 integration/sp4_race_test.go。SP5 由 [三語整合測試](../../../integration/sp5_sdk_test.go)協調[單案範例](../../../examples/subproject/README.md)，獨立驗證原參照與任務歷史。HTTP、SDK 與 schema 沿用 SP4。以下保留 SP0 盤點基準。
 
 SP02 於 2026-12-16 依 ec6b2d6 重核儲存與授權依賴。[HTTP v1](../../../contracts/http-v1.md) 當時尚未提供建立路由。舊 B5、預留欄位或合成資料不可當放行證據。
 
