@@ -797,6 +797,33 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 `external` 由宿主持有模型與供應商行為。[直連協定](agent-nodes-v1.md#受管模型帳務與路由嘗試)
 
+### 任務成功費預算與彙總
+
+管理路徑為 `/v1/admin/workspaces/{workspace_id}/task-budgets`。GET 必填 `scope`、`subject_id`、`period`、`currency` 四個查詢參數。選填 `at` 為 RFC 3339 時間，預設查當期。依任務接受時間歸入 UTC 日（day）或曆月（month），含起點、不含終點。歷史用量採現行門檻比較。金額為最小貨幣單位十進位字串，不換匯。模型費的 micros 預算仍獨立檢查。
+
+| scope | subject_id | 用量與權限 |
+| --- | --- | --- |
+| workspace | 路徑的 Workspace ID | 本區接受的任務 |
+| key | 來源 Key 的 lineage ID | 輪替前後及跨區沿用同一譜系 |
+| parent | 母案正式 ID | 母案與所有子案各計一次，含移出後的用量。另需來源區 budget.write |
+| child | 子案正式 ID | 只含路徑所在區持有期間接受的任務。移出後仍可查原區彙總 |
+
+查詢與警示需 Workspace 級 `cost.read`。具名人員另有該區 `budget.write` 才能 PUT，子案僅限當期持有區且未封存。不得以母案彙總讀取其他區的任務明細。明細沿用 `/v1/admin/costs` 的時間基準與範圍檢查。
+
+PUT 不帶查詢參數。首次設定傳版本 0，其後傳上次讀取的版本。上限為 0 到 9223372036854775807。異動原因需非空白，最多 256 字。409 `version_conflict` 時重讀設定再確認。範例中的識別碼需改成實際母案 ID。
+
+```json
+{"scope":"parent","subject_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","period":"month","currency":"TWD","mode":"hard","limit_minor":"10000","expected_version":0,"reason":"核定本月共用額度"}
+```
+
+GET、PUT 成功均回 200。未設定時 mode 為 none、version 為 0、limit_minor 為 "0"，不設限。已設定的 hard 零額度會阻擋正費用。已結加預留達門檻時回 hard_limit_reached 或 shadow_limit_reached，未達為 normal。遇未知費率或無法比較的幣別回 unpriced，金額僅包含可比較部分。
+
+```json
+{"scope":"parent","subject_id":"prj_019b4a2e-7c12-7000-8000-123456789abc","period":"month","currency":"TWD","from":"2026-12-01T00:00:00Z","before":"2027-01-01T00:00:00Z","mode":"hard","limit_minor":"10000","version":1,"settled_minor":"8000","reserved_minor":"2000","state":"hard_limit_reached"}
+```
+
+送件時逐項檢查所有適用 hard 設定，已結算加未結預留再加本次費用不得超限。固定費與任一 hard 幣別不符或缺價會拒絕，明確免費為零。shadow 僅在報表與工作台警示。原生送件超額回 409 `task_budget_exhausted`，無法計價回 403 `task_price_unavailable`。A2A HTTP 兩者均為 403，保留對應 reason。拒絕不改變啟用狀態。已受理的重送沿用原收據。候補換價會重新驗算，超限的候選不派工。
+
 ### 模型成本、預算與對帳
 
 以下路徑以 `/v1/admin` 開頭。成本讀取開放具 `cost.read` 的管理角色，清單、分頁與彙總套用同一組有效 Workspace／Project 授權。價目、預算設定與人工對帳需要對應 Project 的 `budget.write` 或 `cost.reconcile`。
@@ -831,7 +858,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 | PUT `P/api-keys/{lineage}/cost-alerts/{currency}` | `period`（`day` 或 `month`）、`warning_micros`（十進位非負整數字串） | 200 `{period,warning_micros}` | `budget.write` |
 | DELETE `P/api-keys/{lineage}/cost-alerts/{currency}` | | 204 | `budget.write` |
 
-費用警示限該專案已授權的譜系，以專案、譜系、幣別及週期保存，使用 UTC 日或曆月。Key 輪替後沿用門檻與週期累計。超過門檻每週期發出一次 `key.cost_warning`，請求可繼續處理。硬上限設於 Project。Project 預算進入警示或硬上限時，每個週期每種狀態各發出一次 `budget.warning` 或 `budget.exhausted`。
+費用警示限該專案已授權的譜系，以專案、譜系、幣別及週期保存，使用 UTC 日或曆月。Key 輪替後沿用門檻與週期累計。超過門檻每週期發出一次 `key.cost_warning`，請求可繼續處理。模型費硬上限設於 Project，固定任務成功費另有四層預算。Project 預算進入警示或硬上限時，每個週期每種狀態各發出一次 `budget.warning` 或 `budget.exhausted`。
 
 每秒請求數以各 Gateway 實例的權杖桶近似限制，容量為 `ceil(rate_limit_rps / GATEWAY_INSTANCE_COUNT)`，實例數預設 1。超出回 429 `rate_limited`，並帶整數秒的 `Retry-After`。並行嘗試數由共用資料庫按譜系精確計算，達上限時新任務維持排隊並顯示 `key_concurrency_exhausted`。Key 上限高於適用的 Project 上限時回 400 `invalid_request`。內嵌宿主身分不套用 Key 層級限制。
 

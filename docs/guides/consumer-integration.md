@@ -211,3 +211,11 @@ Go、Java、Node.js 都沿用原 Client、母案 Key、連線及外部 ID。HTTP
 依[整合環境](../../integration/README.md)準備空庫範本。設 `CORGI_TEST_LIVE_SDK=1` 後執行 `go test -count=1 -v ./integration -run '^TestSubprojectLiveLifecycle$'`。測試依序啟動三語程序，控制端負責兩端管理操作。以兩筆不同的任務 ID 核對執行結果和各期收據。修訂變更可觸發重新握手，請保留原參照，勿重送已受理的任務。
 
 [三語單案範例](../../examples/subproject/README.md)提供選用的 `CORGI_SP5_LIVE=1` 驗收流程。封存後，原連線停止送件。範例使用原端點、正式子案 ID 和原 Key 讀取 writer 的 A2A 任務，逐筆核對 ID。管理員明拒該身分後，兩次歷史查詢都應回 404，請勿以另一個身分重試。此旗標只供範例使用，SDK 呼叫方式、預設值和錯誤處理維持不變。
+
+## 任務成功費達上限時（SP6）
+
+原有送件方式、母案 Key、連線與預設重試設定不變。原生送件收到 409 `task_budget_exhausted` 時，請由管理員核對持有區、來源 Key 譜系、母案池與子案額度。403 `task_price_unavailable` 表示缺價或費用無法與硬上限比較。A2A HTTP 以 403 和相同的 reason 表示這兩項拒絕。SDK 不自動重試這兩種拒絕，也不會停用連線。不要切換到其他專案或 Key 規避限制。
+
+管理程序以獨立會話讀取[任務成功費預算](../../contracts/http-v1.md#任務成功費預算與彙總)。Go 使用 GetTaskBudget／PutTaskBudget，Java 與 Node.js 使用 getTaskBudget／putTaskBudget。依 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) 的管理範例取回 version 後再設定上限。版本衝突要重讀最新設定並重新確認。實際金額皆為最小貨幣單位字串。
+
+母案池已含自身和所有子案，子案移轉後仍沿用原池。報表以接受時點計入 UTC 期間。完成前看 reserved_minor，完成後看 settled_minor。各層會呈現同一筆任務，不能跨層相加。歷史期間所示狀態按現行門檻推算。狀態 unpriced 時，請先核對費率與幣別。

@@ -255,3 +255,17 @@ done
 ```
 
 [共用測資](testdata/subproject/sp4.json)供契約檢查。AC16 的兩個 Gateway 共用同一資料庫。第三連線鎖住子案，以 pg_blocking_pids 核對等待順序才釋放。分別驗送件先與移轉先，核對 A1、B2 任務及移回 A3 後的帳務。串流案例另驗已有預留的工作跨移轉結案。詳細結果見[驗證紀錄](../docs/requirements/subproject/verification.md)。
+
+## 子專案 SP61 預算與彙總（AC18）
+
+依上方步驟從空庫建立本版 Flyway V18 範本並建置後臺。準備可執行 Playwright 的 GATEWAY_TEST_BROWSER_PYTHON。從儲存庫根目錄執行
+
+```sh
+env -u GOROOT go test -count=1 -v ./internal/gateway -run '^Test(TaskBudget|SP6)'
+env -u GOROOT go test -count=1 -v ./integration -run '^TestSP6AC18'
+for browser in chromium webkit; do
+  CORGI_SUBPROJECT_BROWSER="$browser" env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectBrowserBudgets$' || exit 1
+done
+```
+
+[並行、跨區與晚結](sp6_accounting_test.go)用 PostgreSQL 鎖等待確認兩名競爭者均已抵達，並驗證原期收據。跨月使用獨立時鐘的 Gateway，沿用 Worker 核准及供應商心跳。[層級、權限與原生及 A2A 拒絕](sp6_budget_test.go)核對拒絕前後的任務、訊息、派工與扣款。[工作台](sp6_browser_test.go)以具名測試會話設定上限，驗證唯讀範圍與實際送件。單獨執行 `ui/admin/scripts/task-budgets.py` 可再驗固定回應下的版本衝突、草稿與失權清除。

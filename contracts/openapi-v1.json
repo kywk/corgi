@@ -15749,6 +15749,177 @@
         }
       }
     },
+    "/v1/admin/workspaces/{workspace_id}/task-budgets": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "查詢任務成功費彙總與警示",
+        "description": "依 UTC 日或曆月、幣別及接受時歸屬統計。需 Workspace cost.read，母案彙總另需 budget.write。",
+        "operationId": "getTaskBudget",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "期間用量與現行門檻，金額為最小貨幣單位。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskBudgetReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "workspace",
+                "key",
+                "parent",
+                "child"
+              ]
+            },
+            "in": "query"
+          },
+          {
+            "name": "subject_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          },
+          {
+            "name": "period",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "month"
+              ]
+            },
+            "in": "query"
+          },
+          {
+            "name": "currency",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostCurrency"
+            },
+            "in": "query"
+          },
+          {
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query"
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Project 管理"
+        ],
+        "summary": "設定任務成功費預算",
+        "description": "具名管理員須有 Workspace budget.write 與 cost.read，初版 expected_version 為零。",
+        "operationId": "putTaskBudget",
+        "security": [
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskBudgetChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "期間用量與現行門檻，金額為最小貨幣單位。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskBudgetReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          }
+        ]
+      }
+    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}": {
       "parameters": [
         {
@@ -23740,7 +23911,7 @@
     "/v1/projects/{project}/messages:send": {
       "post": {
         "operationId": "sendMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -23915,7 +24086,7 @@
     "/v1/projects/{project}/messages:stream": {
       "post": {
         "operationId": "streamMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -53748,6 +53919,151 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512
+          }
+        }
+      },
+      "TaskBudgetChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "subject_id",
+          "period",
+          "currency",
+          "mode",
+          "limit_minor",
+          "expected_version",
+          "reason"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "key",
+              "parent",
+              "child"
+            ]
+          },
+          "subject_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month"
+            ]
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CostCurrency"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "hard",
+              "shadow"
+            ]
+          },
+          "limit_minor": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "TaskBudgetReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "subject_id",
+          "period",
+          "currency",
+          "mode",
+          "limit_minor",
+          "version",
+          "settled_minor",
+          "reserved_minor",
+          "state",
+          "from",
+          "before"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "key",
+              "parent",
+              "child"
+            ]
+          },
+          "subject_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month"
+            ]
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CostCurrency"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "hard",
+              "shadow"
+            ]
+          },
+          "limit_minor": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "format": "int64"
+          },
+          "settled_minor": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "reserved_minor": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "hard_limit_reached",
+              "shadow_limit_reached",
+              "unpriced"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

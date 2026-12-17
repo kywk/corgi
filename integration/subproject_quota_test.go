@@ -75,7 +75,7 @@ func spQuotaSetup(t *testing.T, separateClients bool) *spQuotaFixture {
 func (f *spQuotaFixture) spQuotaStart(t *testing.T) {
 	t.Helper()
 	for i := range f.urls {
-		app, err := gateway.OpenWithClock(t.Context(), f.cfg, func() time.Time { return time.Unix(f.now.Load(), 0).UTC() })
+		app, err := gateway.OpenWithClock(t.Context(), f.cfg, gateway.AdminConfig{}, func() time.Time { return time.Unix(f.now.Load(), 0).UTC() })
 		if err != nil {
 			t.Fatal(err)
 		}

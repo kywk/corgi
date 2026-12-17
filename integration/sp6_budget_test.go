@@ -120,13 +120,28 @@ func TestSP6AC18Permissions(t *testing.T) {
 	spCheckFields(t, row, object{"mode": "hard", "limit_minor": "10000", "version": float64(1)})
 }
 
+func sp6A2ADenied(t *testing.T, f *spExecutionFixture, code string) {
+	t.Helper()
+	before := sp4Effects(t, f)
+	r := f.parent.consumer.want(t, 403, "POST", f.parent.httpPath("writer")+"/message:send", noteMessage("denied-"+code))
+	out := readJSON[struct {
+		Error struct{ Details []struct{ Reason string } }
+	}](t, r)
+	if len(out.Error.Details) == 0 || out.Error.Details[0].Reason != code {
+		t.Fatalf("A2A budget reason: %s", r.body)
+	}
+	expect(t, "A2A rejection side effects", sp4Effects(t, f), before)
+}
+
 func TestSP6AC18ParentOwnTask(t *testing.T) {
 	f := newSPExecutionFixture(t)
 	p := f.create(t, "own")
 	f.enable(t, p, "writer")
 	pin := sp6Pin(t, f, p)
 	pool := sp6Source(f, "parent", f.parent.id)
-	pool.put(t, "hard", priceMinor, 0)
+	pool.put(t, "hard", 0, 0)
+	sp6A2ADenied(t, f, "task_budget_exhausted")
+	pool.put(t, "hard", priceMinor, 1)
 	id := f.parent.submit(t, "parent-own", "writer")
 	expect(t, "parent replay", f.parent.submit(t, "parent-own", "writer"), id)
 	sp6Reject(t, f, p, pin, "over-pool", 409, "task_budget_exhausted")
@@ -189,6 +204,7 @@ func TestSP6AC18Currency(t *testing.T) {
 	pool := sp6Source(f, "parent", f.parent.id)
 	pool.currency = "USD"
 	pool.put(t, "hard", 10000, 0)
+	sp6A2ADenied(t, f, "task_price_unavailable")
 	sp6Reject(t, f, p, pin, "currency", 403, "task_price_unavailable")
 	pool.put(t, "shadow", 10000, 1)
 	j := sp4Job{workspace, 1, priceMinor, pin, f.send(t, p, pin, "currency"), f.workers[p.id]}

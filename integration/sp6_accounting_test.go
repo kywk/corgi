@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/http/httptest"
 	"testing"
@@ -195,10 +196,16 @@ func TestSP6AC18LateReceipt(t *testing.T) {
 	node := spWorker(p)
 	worker := f.workers[p.id]
 	work := claimFixtureTask(t, worker, node, id)
+	if !work.ExpiresAt.After(next) {
+		t.Fatalf("lease expires %v before settlement %v", work.ExpiresAt, next)
+	}
 	for _, b := range []sp6Budget{day, month} {
 		b.at(t, accepted, 0, priceMinor, "hard_limit_reached")
 	}
-	app, err := gateway.OpenWithClock(t.Context(), f.h.cfg, func() time.Time { return next })
+	cfg := f.h.cfg
+	cfg.BootstrapToken = rand.Text()
+	admin := gateway.AdminConfig{AgentResourcePolicyHostApprovals: f.hosts}
+	app, err := gateway.OpenWithClock(t.Context(), cfg, admin, func() time.Time { return next })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +213,14 @@ func TestSP6AC18LateReceipt(t *testing.T) {
 	server := httptest.NewServer(app.Handler())
 	defer server.Close()
 	worker.base = server.URL
-	for range 2 {
+	// Provider availability expires after 60 seconds, independently of the node lease.
+	f.renewProviderAt(server.URL)
+	for i := range 2 {
+		var status, reason string
+		if err := f.db.QueryRowContext(t.Context(), "SELECT status,coalesce(reason_code,'') FROM gateway_tasks WHERE id=$1", id).Scan(&status, &reason); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("finish %d status=%s reason=%s expiry=%s", i, status, reason, work.ExpiresAt)
 		finishFixtureTask(t, worker, node, work, "succeeded")
 		for _, b := range []sp6Budget{day, month} {
 			b.at(t, accepted, priceMinor, 0, "hard_limit_reached")

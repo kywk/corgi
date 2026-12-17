@@ -54,3 +54,9 @@ CORGI_TEST_LIVE_SDK=1 go test -v -count=1 ./integration -run '^TestSubprojectLiv
 手動驗證時，每語準備不同的全新外部 ID。原母案 Key 需有 discover、invoke、read，母案已核准 writer、reviewer，兩端的 writer 都能接收 `{"note_id":"welcome"}`。只開啟 `CORGI_SP5_LIVE=1`，管理員使用獨立具名會話。互動指令見 [Go](go/README.md)、[Java](java/README.md)、[Node.js](node/README.md)。
 
 **這個流程會送出兩筆任務、永久封存子案，並明拒來源身分。** 只使用專供驗收的資料。每次收到任務 ID，須先確認實際執行、附件與收據，再移轉或封存。請保留原程序及原 Key，移轉後不可重送前一筆業務請求。最後的 `SP5_OK` 只代表消費端檢查通過。實際執行次數與扣款仍需依任務及稽核紀錄核對。
+
+## 母子共用任務預算（SP6）
+
+先在[隔離環境](../../integration/README.md)執行 `go test -count=1 -v ./integration -run '^TestSP6AC18'`。在工作台選擇 Workspace，進入「成本與預算」的「任務成功費預算」。選擇母案共用池，輸入正式母案 ID，以每日 TWD 設硬上限 10,000。同區三個子案分別設 3,000、5,000、5,000。以同一母案 Key 執行範例，保留任務 ID。若已有 8,000 結算及 1,000 預留，兩件各 1,000 的並行送件只有一件能通過。重送已接受的同一訊息不再占用額度。
+
+不要將管理憑證存入消費端。以獨立管理會話查詢母案池及當地子案，依[指南](../../docs/guides/consumer-integration.md#任務成功費達上限時sp6)處理拒絕。切換到 shadow 仍顯示警示，超限不阻擋送件。移轉後在目標 Workspace 另外設定當地限額，來源保留自己的歷史區間。

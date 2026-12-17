@@ -40,7 +40,7 @@ func (s *protocolService) run(ctx context.Context, action string, fn func(*opera
 	var fault *apiError
 	if errors.As(err, &fault) {
 		switch fault.Code {
-		case "target_disabled", "project_suspended", "action_denied", "no_eligible_member", "unpublished":
+		case "task_budget_exhausted", "task_price_unavailable", "target_disabled", "project_suspended", "action_denied", "no_eligible_member", "unpublished":
 			return &protocol.TargetError{Reason: fault.Code, Err: protocol.ErrDenied}
 		case "target_inaccessible", "project_inaccessible":
 			return &protocol.TargetError{Reason: fault.Code, Err: protocol.ErrMissing}

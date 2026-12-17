@@ -26,6 +26,7 @@ type spExecutionFixture struct {
 	token, lineage       string
 	workers              map[string]api
 	renewProvider        func()
+	renewProviderAt      func(string)
 	hosts                []gateway.AgentResourcePolicyHostApproval
 	backend              atomic.Pointer[url.URL]
 }
@@ -41,7 +42,9 @@ func newSPExecutionFixture(t *testing.T) *spExecutionFixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	f := &spExecutionFixture{h: h, db: db, parent: p, owner: spControlAdmins(t, cfg)("owner"), workers: map[string]api{}}
-	f.renewProvider = h.externalProvider(t, workspace, gatewayProviderID, modelID)
+	f.renewProviderAt = h.providerHeartbeat(t, workspace, gatewayProviderID, modelID)
+	base := h.admin.base
+	f.renewProvider = func() { f.renewProviderAt(base) }
 	h.externalProvider(t, workspace, spOtherProvider, modelID)
 	agents := []string{"writer", "reviewer", "auditor", "editor"}
 	for _, id := range agents {

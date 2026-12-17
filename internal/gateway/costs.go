@@ -13,6 +13,9 @@ func (g *Gateway) costRoutes() {
 	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudget)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/remote-cost-reconciliations", workbenchBudgetWrite, "remote.reconcile", reconcileRemoteUsage)
+	const taskBudgets = "/v1/admin/workspaces/{workspace_id}/task-budgets"
+	g.route("GET "+taskBudgets, workbenchCostRead, "", getTaskBudget)
+	g.route("PUT "+taskBudgets, workbenchBudgetWrite, "task_budget.update", putTaskBudget)
 	g.keyCostAlertRoutes()
 }
 

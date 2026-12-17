@@ -577,6 +577,12 @@ func (h harness) configureDirectModel(t *testing.T, workspaces ...string) {
 
 func (h harness) externalProvider(t *testing.T, ws, provider string, models ...string) func() {
 	t.Helper()
+	renew := h.providerHeartbeat(t, ws, provider, models...)
+	return func() { renew(h.admin.base) }
+}
+
+func (h harness) providerHeartbeat(t *testing.T, ws, provider string, models ...string) func(string) {
+	t.Helper()
 	path := providersPath + "/" + provider
 	h.admin.want(t, 200, "PUT", path, object{
 		"kind": "mcp_manager", "name": provider, "connection_mode": "outbound", "enabled": true, "expected_version": 0,
@@ -590,8 +596,10 @@ func (h harness) externalProvider(t *testing.T, ws, provider string, models ...s
 		"max_workers": 1, "busy_workers": 0,
 	}))
 	h.grantProvider(t, ws, provider)
-	return func() {
-		caller.want(t, 200, "POST", opened.Transports.LongPoll, object{"revision": 1, "max_workers": 1, "busy_workers": 0, "free_slots": 1, "wait_seconds": 1})
+	return func(base string) {
+		client := caller
+		client.base = base
+		client.want(t, 200, "POST", opened.Transports.LongPoll, object{"revision": 1, "max_workers": 1, "busy_workers": 0, "free_slots": 1, "wait_seconds": 1})
 	}
 }
 
