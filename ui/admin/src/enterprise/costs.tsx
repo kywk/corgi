@@ -9,6 +9,7 @@ import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import type { CostBudgetAlert, CostEntry, CostPriceTotal, CostQuery, CostReport, CostTotals } from './model';
 import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
+import { TaskBudgets } from './task-budgets';
 import { useAccessRecovery } from './scoped-client';
 
 const numbers = new Intl.NumberFormat('zh-TW');
@@ -178,13 +179,14 @@ export function queryDate(date: string) {
   return date.length === 10 ? `${date}T00:00:00Z` : date || undefined;
 }
 
-export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true, budgetRequest, embedded = false }: {
+export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true, budgetRequest, taskBudget, embedded = false }: {
   read: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   route: AdminRoute;
   scope: AdminScope;
   onAccessLost: () => void;
   canOpenTask?: boolean;
   budgetRequest?: AdminRequest;
+  taskBudget?: { request: AdminRequest; canWrite: boolean };
   embedded?: boolean;
 }) {
   const { project_id, workspace_id } = scope;
@@ -226,7 +228,9 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
     key_lineage_id: budgets ? undefined : keyLineageId, group_by: budgets ? undefined : groupBy,
   }, signal), [read, workspace_id, project_id, agentId, currency, from, before, source,
     atBasis, offset, windowEnd, taskId, attemptId, requestId, providerId, executionKind, budgets, keyLineageId, groupBy]);
-  const result = useAdminRead(readReport);
+  const tasks = !embedded && workspace_id && !project_id ? taskBudget : undefined;
+  const showTasks = Boolean(tasks && route.query.get('view') === 'task-budgets');
+  const result = useAdminRead(readReport, undefined, !showTasks);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const report = result.data;
   const page = (position: number) => adminHref(targetPage, routeOpts({
@@ -239,11 +243,16 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
   return <>
     {!embedded ? <OverviewDrilldownHeader returnTo={returnTo} title="成本與預算" description={description} /> : null}
     <SectionNav label="成本與預算分頁" items={[
-      { label: '成本明細', icon: 'costs', current: !budgets,
+      { label: '成本明細', icon: 'costs', current: !budgets && !showTasks,
         href: adminHref(targetPage, routeOpts({ ...shared, currency, from, before, view: undefined })) },
       { label: 'Project 預算', icon: 'shield', current: budgets,
         href: adminHref(targetPage, routeOpts({ ...shared, currency, from, before, view: 'budgets' })) },
+      ...(tasks ? [{ label: '任務成功費預算', icon: 'shield' as const, current: showTasks,
+        href: adminHref(targetPage, routeOpts({ ...shared, currency, from, before, view: 'task-budgets' })) }] : []),
     ]} />
+    {showTasks && tasks && workspace_id
+      ? <TaskBudgets key={JSON.stringify([workspace_id, tasks.canWrite])} workspace={workspace_id} {...tasks} onAccessLost={onAccessLost} />
+      : <>
     <Panel title={budgets ? '預算查詢' : '查詢期間'} actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理</Button>}>
       {returnTo || embedded ? <p className="ag-hint">{description}</p> : null}
       <form className="ag-stack" key={JSON.stringify([currency, from, before, providerId, executionKind, keyLineageId, groupBy])}
@@ -312,6 +321,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
         {report.next_offset !== undefined ? <a href={page(report.next_offset)}>下一頁</a> : null}
       </nav> : null}
     </Panel> : null}
+    </>}
   </>;
 }
 
