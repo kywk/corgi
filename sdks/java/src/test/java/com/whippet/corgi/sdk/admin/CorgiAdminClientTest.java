@@ -42,6 +42,47 @@ class CorgiAdminClientTest {
     }
 
     @Test
+    void taskBudgetUsesMinorUnitsAndExpectedVersion() throws IOException {
+        var seen = new AtomicReference<String>();
+        var body = new AtomicReference<JsonNode>();
+        String path = "/v1/admin/workspaces/ws/task-budgets";
+        server.createContext(path, ex -> {
+            seen.set(ex.getRequestMethod() + " " + ex.getRequestURI());
+            if ("PUT".equals(ex.getRequestMethod()) && body.getAndSet(MAPPER.readTree(ex.getRequestBody())) != null) {
+                sendJson(ex, 409, "{}");
+                return;
+            }
+            sendJson(ex, 200, """
+                    {"scope":"parent","subject_id":"p+1","period":"month","currency":"USD",
+                     "from":"2026-01-01T00:00:00Z","before":"2026-02-01T00:00:00Z","mode":"none",
+                     "limit_minor":"0","version":0,"settled_minor":"9007199254740993","reserved_minor":"2","state":"normal"}
+                    """);
+        });
+        var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var current = admin.getTaskBudget("ws", new CorgiAdminClient.TaskBudgetQuery("parent", "p+1", "month", "USD", at));
+        assertEquals("GET " + path + "?scope=parent&subject_id=p%2B1&period=month&currency=USD&at=2026-01-01T00%3A00%3A00Z", seen.get());
+        assertEquals(at, current.from());
+        assertEquals("9007199254740993", current.settledMinor());
+        assertEquals("2", current.reservedMinor());
+        assertEquals("none", current.mode());
+        var reason = "🌱".repeat(256);
+        var request = new CorgiAdminClient.PutTaskBudgetRequest("parent", current.subjectId(), "month", "USD",
+                "hard", current.settledMinor(), current.version(), reason);
+        assertEquals("normal", admin.putTaskBudget("ws", request).state());
+        assertEquals("PUT " + path, seen.get());
+        assertEquals(MAPPER.readTree("""
+                {"scope":"parent","subject_id":"p+1","period":"month","currency":"USD","mode":"hard",
+                 "limit_minor":"9007199254740993","expected_version":0,"reason":"%s"}
+                """.formatted(reason)), body.get());
+        var conflict = assertThrows(com.whippet.corgi.sdk.CorgiApiException.class, () -> admin.putTaskBudget("ws", request));
+        assertEquals(409, conflict.getStatusCode());
+        for (String invalid : List.of(" ", reason + "a"))
+            assertThrows(IllegalArgumentException.class, () -> new CorgiAdminClient.PutTaskBudgetRequest(
+                    "parent", "p", "month", "USD", "shadow", "10", 0, invalid));
+    }
+
+    @Test
     void sessionCookieFlowForTokenLoginLdapLoginGetSessionAndLogout() {
         AtomicReference<String> seenOrigin = new AtomicReference<>();
         AtomicReference<String> seenCookie = new AtomicReference<>();

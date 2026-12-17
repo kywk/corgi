@@ -305,6 +305,22 @@ var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
 
 清單不分頁，含 `activeCount`、`pendingCount` 與各案時間，未使用的 `lastUsedAt` 為 null。母案未封存上限預設 100，來源 Client 跨 Key、跨母案每 60 秒預設可新增 10 筆，兩者皆須正整數。只改上限時最後兩欄同傳 null，只改建立權時上限傳 null。修訂初始為 1，寫入回 `revision` 和 `auditId`。409 先重讀確認，不自動重送。
 
+### 固定 Agent 任務成功費預算
+
+以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名 human 和 Workspace 的 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
+
+```java
+var query = new CorgiAdminClient.TaskBudgetQuery("parent", parentId, "month", "TWD", null);
+var current = admin.getTaskBudget(ws, query);
+var saved = admin.putTaskBudget(ws, new CorgiAdminClient.PutTaskBudgetRequest(
+        query.scope(), query.subjectId(), query.period(), query.currency(),
+        "hard", "10000", current.version(), "核定母案月額度"));
+```
+
+- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/costs`。
+- UTC 日或月（`day`、`month`）預設查當期，GET 可用 `at`（`Instant`，當期傳 `null`） 查歷史。幣別為三碼大寫英文字母。上限、已結算與預留金額均為最小貨幣單位的十進位字串，不換匯，與模型 micros 預算及遠端計量分開。
+- 未設定時 `mode=none`、`limit_minor="0"`、`version=0`。`shadow` 只告警。`hard` 超額時原生 `messages:send` 回 409 `task_budget_exhausted`，缺價或幣別不符回 403 `task_price_unavailable`。A2A 兩者均回 403，由 `details` 的 `reason` 區分。從 `CorgiApiException.getCode()` 讀取錯誤碼，SDK 不重試，也不改變連線或 Agent 啟停狀態。
+
 ### 子案移轉管理
 
 兩端各用具名 Workspace 管理員的 `CorgiAdminClient`，每端均須具備工作區 `project.write`。以下以當期子案正式 ID 預覽、申請，再由目標端獨立查詢並接受。

@@ -122,6 +122,8 @@ const GATEWAY_REASONS = new Map([
   ["target_disabled", 403],
   ["project_suspended", 403],
   ["action_denied", 403],
+  ["task_budget_exhausted", 403],
+  ["task_price_unavailable", 403],
   ["no_eligible_member", 403],
   ["unpublished", 403],
   ["target_inaccessible", 404],
