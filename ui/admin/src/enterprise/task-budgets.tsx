@@ -16,7 +16,7 @@ const alerts = {
   unpriced: ['缺少費率或幣別不符', 'danger'],
 } as const;
 
-type Target = { scope: keyof typeof subjects; subject_id: string; period: 'day' | 'month'; currency: 'TWD' };
+type Target = { scope: keyof typeof subjects; subject_id: string; period: 'day' | 'month'; currency: string };
 type Query = Target & { at?: string };
 type Report = Target & {
   from: string; before: string; mode: keyof typeof modes; state: keyof typeof alerts;
@@ -54,7 +54,7 @@ export function TaskSummary({ report }: { report: Report }) {
   const exposure = settled + reserved;
   const limit = BigInt(report.limit_minor);
   const amount = (value: bigint) => value.toLocaleString('zh-TW');
-  return <Panel title="任務成功費彙總（TWD）" actions={<StatusBadge tone={tone}>{label}</StatusBadge>}>
+  return <Panel title={`任務成功費彙總（${report.currency}）`} actions={<StatusBadge tone={tone}>{label}</StatusBadge>}>
     <div className="ag-stack" aria-live="polite">
       <p className="project-page-id">{subjects[report.scope]} · <code>{report.subject_id}</code></p>
       <p>{utcBoundary(report.from)} 至 {utcBoundary(report.before)}（UTC，不含結束日） · {modes[report.mode]} · 版本 {report.version}</p>
@@ -75,7 +75,8 @@ export function TaskBudgets({ request, workspace, canWrite, onAccessLost }: {
   request: AdminRequest; workspace: string; canWrite: boolean; onAccessLost: () => void;
 }) {
   const [scope, setScope] = useState<Target['scope']>('workspace');
-  const [query, setQuery] = useState<Query | undefined>({ scope, subject_id: workspace, period: 'month', currency: 'TWD' });
+  const [currency, setCurrency] = useState('TWD');
+  const [query, setQuery] = useState<Query | undefined>({ scope, subject_id: workspace, period: 'month', currency });
   const [draft, setDraft] = useState<Draft>();
   const [saved, setSaved] = useState(false);
   const action = useAdminAction();
@@ -91,7 +92,7 @@ export function TaskBudgets({ request, workspace, canWrite, onAccessLost }: {
   return <>
     <Panel title="固定 Agent 任務成功費">
       <div className="ag-stack">
-        <p className="ag-hint">依任務接受時間歸入 UTC 週期。金額為 TWD 最小貨幣單位，不換匯，與模型預算及遠端計量分開。</p>
+        <p className="ag-hint">依任務接受時間歸入 UTC 週期。金額以 {currency || '所選幣別'} 的最小貨幣單位顯示，不換匯，與模型預算及遠端計量分開。</p>
         <form className="admin-filter-bar enterprise-filters" onChange={() => {
           setQuery(undefined);
           setSaved(false);
@@ -101,7 +102,7 @@ export function TaskBudgets({ request, workspace, canWrite, onAccessLost }: {
           const data = new FormData(event.currentTarget);
           const date = field(data, 'at');
           setQuery({ scope, subject_id: scope === 'workspace' ? workspace : field(data, 'subject_id'),
-            period: field(data, 'period') === 'day' ? 'day' : 'month', currency: 'TWD',
+            period: field(data, 'period') === 'day' ? 'day' : 'month', currency,
             ...(date ? { at: date + 'T00:00:00Z' } : {}) });
           setSaved(false);
         }}>
@@ -115,9 +116,12 @@ export function TaskBudgets({ request, workspace, canWrite, onAccessLost }: {
           <Field label="週期（UTC）">{control => <select {...control} name="period" disabled={locked} defaultValue="month">
             <option value="month">每月</option><option value="day">每日</option>
           </select>}</Field>
+          <TextField label="幣別（三碼大寫）" name="currency" required pattern="[A-Z]{3}" maxLength={3}
+            disabled={locked} value={currency} onChange={event => setCurrency(event.currentTarget.value.toUpperCase())} />
           <TextField label="指定日期（留空查當期）" name="at" type="date" disabled={locked} />
           <Button type="submit" disabled={locked || result.loading}>查詢預算</Button>
         </form>
+        <p className="ag-hint">歷史查詢依指定週期內接受的任務統計用量，並以現行預算門檻比對。</p>
         {scope === 'parent' && <p className="ag-hint">含母案自身與跨 Workspace 子案。各層為同一筆費用的不同檢視，請勿加總。</p>}
         {scope === 'child' && <p className="ag-hint">僅計入此 Workspace 持有子案期間接受的任務。</p>}
         {scope === 'key' && <p className="ag-hint">請輸入來源 Key 譜系 ID，請勿輸入密鑰。</p>}
@@ -153,9 +157,9 @@ export function TaskBudgets({ request, workspace, canWrite, onAccessLost }: {
                 onChange={event => setDraft({ ...draft, mode: event.currentTarget.value === 'hard' ? 'hard' : 'shadow' })}>
                 <option value="shadow">僅警示</option><option value="hard">硬上限</option>
               </select>}</Field>
-              <TextField label="上限（TWD 最小貨幣單位）" required name="limit_minor" inputMode="numeric" pattern="[0-9]+"
+              <TextField label={`上限（${report.currency} 最小貨幣單位）`} required name="limit_minor" inputMode="numeric" pattern="[0-9]+"
                 disabled={action.busy} value={draft.limit_minor} onChange={event => setDraft({ ...draft, limit_minor: event.currentTarget.value })} />
-              <TextField label="異動原因" required name="reason" pattern=".*\S.*" disabled={action.busy}
+              <TextField label="異動原因（最多 256 字）" maxLength={256} required name="reason" pattern=".*\S.*" disabled={action.busy}
                 value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.currentTarget.value })} />
             </div>
             <div className="admin-filter-bar">

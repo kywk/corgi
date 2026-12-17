@@ -54,11 +54,25 @@ def verify(browser, width):
     page.route('**/*', handle)
     page.goto(URL)
     expect(page.get_by_text('已達硬上限')).to_be_visible()
+    assert reads[-1]['currency'] == 'TWD'
+    currency = page.locator('[name=currency]')
+    expect(currency).to_have_value('TWD')
+    currency.fill('U2D')
+    page.get_by_text('查詢預算', exact=True).click()
+    assert not currency.evaluate('el => el.checkValidity()')
+    currency.fill('usd')
+    expect(currency).to_have_value('USD')
     page.select_option('[name=scope]', 'parent')
     subject = 'p' * 128
     page.fill('[name=subject_id]', subject)
     page.get_by_text('查詢預算', exact=True).click()
     page.get_by_text('編輯預算', exact=True).click()
+    assert reads[-1]['currency'] == 'USD'
+    expect(page.get_by_text('任務成功費彙總（USD）')).to_be_visible()
+    expect(page.get_by_text('上限（USD 最小貨幣單位）')).to_be_visible()
+    expect(currency).to_be_disabled()
+    page.fill('[name=reason]', '字' * 257)
+    expect(page.locator('[name=reason]')).to_have_value('字' * 256)
     page.fill('[name=limit_minor]', '9007199254740993')
     page.fill('[name=reason]', '調整額度')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -70,7 +84,7 @@ def verify(browser, width):
     assert len(writes) == 1
     save.click()
     expect(page.get_by_text('已儲存預算', exact=False)).to_be_visible()
-    assert writes == [dict(scope='parent', subject_id=subject, currency='TWD', period='month',
+    assert writes == [dict(scope='parent', subject_id=subject, currency='USD', period='month',
                            mode='hard', limit_minor='9007199254740993', reason='調整額度',
                            expected_version=v) for v in (1, 2)]
     page.select_option('[name=scope]', 'child')
@@ -80,7 +94,8 @@ def verify(browser, width):
     search = page.get_by_text('查詢預算', exact=True)
     search.click()
     expect(page.get_by_text('子案 · local')).to_be_visible()
-    assert reads[-1] == dict(scope='child', subject_id='local', period='day', currency='TWD', at='2026-01-01T00:00:00Z')
+    expect(page.get_by_text('現行預算門檻', exact=False)).to_be_visible()
+    assert reads[-1] == dict(scope='child', subject_id='local', period='day', currency='USD', at='2026-01-01T00:00:00Z')
     expect(page.get_by_text('編輯預算')).to_have_count(0)
     actions.remove('budget.write')
     page.reload()
