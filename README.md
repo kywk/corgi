@@ -1,5 +1,7 @@
 # Corgi
 
+**實驗環境與下游改接**　[空庫部署及驗收](deploy/README.md) · [下游安裝 SDK 與 API 改接](docs/guides/subproject-consumer.md) · [可執行範例](examples/subproject/README.md) · [SP6 交接](docs/handoff/subproject.md)。本版更新既有 V12、V18，請勿以最高版本相同判定可沿用舊庫。
+
 Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
 
 - [消費端註冊與握手進度](docs/requirements/consumer-registration/kickoff.md) · [消費端設定指南](docs/guides/consumer-registration.md) · [三語註冊範例](examples/consumer-registration/README.md)
@@ -40,7 +42,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 
 ## 啟動獨立服務
 
-準備 Go 1.26.0 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先設定 `FLYWAY_URL`（JDBC）、`FLYWAY_USER` 與 `FLYWAY_PASSWORD`，以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
+準備 Go 1.26.0 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先設定 `FLYWAY_URL`（JDBC）、`FLYWAY_USER` 與 `FLYWAY_PASSWORD`，從空庫依序執行 `scripts/flyway.sh migrate` 及 `scripts/flyway.sh validate`（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
 
 | 環境變數 | 用途 |
 | --- | --- |

@@ -1,8 +1,10 @@
 # Corgi Go SDK
 
+[取得與 Gateway 同版的 SDK](../../docs/guides/subproject-consumer.md) · [子案範例](../../examples/subproject/go/README.md) · [HTTP 契約](../../contracts/http-v1.md)。子案由母案繼承需求，無須另行註冊 Manifest。
+
 支援 [Manifest 1.0 與註冊](../../docs/requirements/consumer-registration/sdk.md)的離線驗證、握手、比對與增量補送，固定配給版本送件及[可用性心跳](../../docs/requirements/consumer-registration/heartbeat.md)。需要支援 CR4 契約的 Gateway。
 
-Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。安裝指令為 `env -u GOROOT go get github.com/whippet/corgi/sdks/go`。
+Go 1.23 以上，YAML、離線 JSON Schema 與安全開檔套件版本見 [go.mod](go.mod)。完整驗收使用 Go 1.25 以上的 `testing/synctest` 虛擬時鐘。實驗環境從同一提交的 sdks/go 模組引入，見[本機模組設定](../../docs/guides/subproject-consumer.md#go)。
 
 ## 離線驗證 Manifest 1.0
 
@@ -436,7 +438,7 @@ for _, policy := range overview.Clients {
 
 ### 固定 Agent 任務成功費預算
 
-以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名 human 和 Workspace 的 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
+以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名人員同時具備 Workspace 的 `cost.read` 與 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
 
 ```go
 q := admin.TaskBudgetQuery{Scope: "parent", SubjectID: parentID, Period: "month", Currency: "TWD"}
@@ -449,7 +451,7 @@ _, err = adminClient.PutTaskBudget(ctx, workspaceID, admin.PutTaskBudgetRequest{
 if err != nil { return err }
 ```
 
-- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/costs`。
+- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/v1/admin/costs`。主體 ID 須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`。SDK 會在送出前拒絕非法 ID、超過 9223372036854775807 的上限及含空字元的原因。
 - UTC 日或月（`day`、`month`）預設查當期，GET 可用 `At`（`*time.Time`） 查歷史。幣別為三碼大寫英文字母。上限、已結算與預留金額均為最小貨幣單位的十進位字串，不換匯，與模型 micros 預算及遠端計量分開。
 - 未設定時 `mode=none`、`limit_minor="0"`、`version=0`。`shadow` 只告警。`hard` 超額時原生 `messages:send` 回 409 `task_budget_exhausted`，缺價或幣別不符回 403 `task_price_unavailable`。A2A 兩者均回 403，由 `details` 的 `reason` 區分。從 原生 `SDKError.Code` 與 A2A `APIError.Code` 讀取錯誤碼，SDK 不重試，也不改變連線或 Agent 啟停狀態。
 

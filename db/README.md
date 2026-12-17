@@ -3,7 +3,8 @@
 Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，設定見 `flyway.toml`。
 
 ```sh
-export FLYWAY_URL=jdbc:postgresql://<主機>:<埠>/<資料庫> FLYWAY_USER=<帳號> FLYWAY_PASSWORD=<密碼>
+set -eu
+: "${FLYWAY_URL:?請注入 JDBC URL}" "${FLYWAY_USER:?請注入資料庫使用者}" "${FLYWAY_PASSWORD:?請注入密碼}"
 scripts/flyway.sh migrate
 scripts/flyway.sh validate
 ```
@@ -13,7 +14,7 @@ scripts/flyway.sh validate
 - Gateway 啟動時比對 `flyway_schema_history` 最新成功版本與 `db/migrations` 最大版本號，不一致拒絕啟動。
 - 清空重建只限本地或測試資料庫：`FLYWAY_CLEAN_DISABLED=false scripts/flyway.sh clean`，再 `migrate`。
 - Go 測試用 `internal/testdb`：以遷移內容雜湊命名範本資料庫，每個測試複製一份獨立資料庫；`GATEWAY_TEST_DATABASE_URL` 需具 `CREATEDB`。
-- compose 內由一次性 `flyway` 服務套用，Gateway 等它成功後才啟動。
+- 若使用 Compose，請安排一次性 Flyway 作業並等待 migrate、validate 都成功後才啟動 Gateway。詳見[空庫部署與必要物件檢查](../deploy/README.md)。
 
 ## Agent Gateway 的 Flyway 版本
 
@@ -29,7 +30,7 @@ scripts/flyway.sh validate
 | [V15](migrations/V15__mcp_tools.sql) | 受管分配與 MCP 工具的核准綁定。工具授權保留呼叫時的核准證據。 |
 | [V16](migrations/V16__workflow_identity.sql) | 試點及線性流程以消費端與已解析的主體取代譜系欄位。啟動鍵在 Workspace、Project、消費端與主體內唯一。 |
 | [V17](migrations/V17__connector.sql) | Connector 路由固定部署與政策。加密呼叫紀錄供短期交換，已領取的請求不重新排隊。 |
-| [V18](migrations/V18__remote_cost.sql) | 遠端固定任務費納入預算。每件工作同時最多一筆未釋放費用，續行沿用預留，終態交易成功結算或失敗、取消、拒絕時釋放。 |
+| [V18](migrations/V18__remote_cost.sql) | 子專案、跨區移轉、四層預算與彙總檢視。遠端固定任務費納入預算。每件工作同時最多一筆未釋放費用，續行沿用預留，終態交易成功結算或失敗、取消、拒絕時釋放。 |
 
 消費端授權見[身分契約](../contracts/agent-consumers.md)，任務與成果交付見[A2A 與 MCP](../contracts/a2a.md)，調度與對帳見[費用契約](../contracts/workbench-dispatch-v1.md)。
 
@@ -68,3 +69,7 @@ scripts/flyway.sh validate
 - 切換時遞增 revision 和 epoch，`availability_offset` 預設為零且不得為負。來源仍是母案工作區。每次重新建立當地身分映射，配給寫入時核對當期歸屬、來源需求識別碼與版本。撤下舊發布，舊配給改為 retired 並取消預設，同步取消訂閱。舊任務不得重新訂閱。
 - `gateway_tasks.source_workspace_id` 由子案關係自動填入，來源 Key、譜系與 consumer 外鍵綁定母案工作區。當地任務保留空的 key_id 與 key_lineage_id。V18 在建立歸屬表後才建立派工檢視。已結束區間的任務按原配給完成，仍檢查工作區、Agent 授權與資源。模型帳本與任務費保留原來源 Key，依接受時的工作區與專案結算。
 - 從空庫執行 migrate、validate，再以 `go test -count=1 -v ./internal/testdb -run '^TestSubproject'` 驗證 A1 → B2 → A3 的約束與延後結算。
+
+## SP6 任務成功費預算
+
+V18 包含 gateway_task_budgets 設定表、gateway_task_budget_subjects 歸屬檢視及 gateway_task_fee_exposure 費用檢視。用[唯讀 SQL](../deploy/check-subproject.sql)核對子案資料表與檢視，預期沒有缺項。它不能取代 Flyway validate。若既有庫 V12 或 V18 校驗碼不符，改以本版空庫重新部署。鎖定順序與預留釋放規則見[預算交易](../docs/requirements/subproject/data-model.md#sp61-預算交易)。

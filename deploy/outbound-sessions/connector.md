@@ -6,7 +6,7 @@
 
 ## Gateway 接線
 
-先以 Flyway 執行 V17。以下程式片段放在模組內的宿主，使用 internal/gateway 與 internal/connector/session。spec 是解碼後的 session.Config，cfg 是既有 gateway.Config。所有 Gateway 共用資料庫、加密金鑰與路由設定。
+Connector 結構始於 V17。部署本版請依[空庫部署指南](../README.md)套用及驗證全部遷移至 V18。以下程式片段放在模組內的宿主，使用 internal/gateway 與 internal/connector/session。spec 是解碼後的 session.Config，cfg 是既有 gateway.Config。所有 Gateway 共用資料庫、加密金鑰與路由設定。
 
 ```go
 routes, err := gateway.NewConnectors(map[string]gateway.ConnectorConfig{

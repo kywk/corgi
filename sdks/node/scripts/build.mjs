@@ -47,7 +47,7 @@ if (checkOnly) {
 
 // Ship the frozen contract in both packages without a runtime repository dependency.
 if (!checkOnly) {
-  const schema = JSON.parse(readFileSync(resolve(rootDir, "../../contracts/consumer-manifest.schema.json"), "utf8"));
+  const schema = JSON.parse(readFileSync(resolve(contracts, "consumer-manifest.schema.json"), "utf8"));
   for (const format of ["esm", "cjs"]) {
     writeFileSync(resolve(rootDir, "dist", format, "manifest/schema.cjs"),
       "module.exports = " + JSON.stringify(schema) + ";\n");

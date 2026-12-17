@@ -81,10 +81,10 @@ function positive(value: number) {
 }
 
 function budgetSubject({ scope, subject_id, period, currency }: TaskBudgetQuery) {
-  if (!["workspace", "key", "parent", "child"].includes(scope) ||
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requiredText(subject_id)) || !["workspace", "key", "parent", "child"].includes(scope) ||
       !["day", "month"].includes(period) || typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))
     throw TypeError("Invalid task budget subject");
-  return { scope, subject_id: requiredText(subject_id), period, currency };
+  return { scope, subject_id, period, currency };
 }
 
 function transferBody({ epoch, revision, reason }: SubprojectTransferDecision) {
@@ -390,6 +390,7 @@ export class CorgiAdminClient {
   putTaskBudget(workspaceId: string, req: PutTaskBudgetRequest, opts?: AdminRequestOptions) {
     const { mode, limit_minor, expected_version, reason } = req;
     if (!["hard", "shadow"].includes(mode) || typeof limit_minor !== "string" || !/^\d+$/.test(limit_minor) ||
+        (limit_minor.replace(/^0+/, "").length > 19 || BigInt(limit_minor) > 9223372036854775807n) ||
         [...requiredText(reason)].length > 256)
       throw TypeError("Invalid task budget update");
     return this.#workspace<TaskBudget>(workspaceId, "PUT", "/task-budgets",

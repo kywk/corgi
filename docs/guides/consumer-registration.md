@@ -1,5 +1,7 @@
 # 消費端設定與使用指南
 
+使用子專案時，只在母案申請與核准需求。子案沿用來源身分，以 discover 取得當地配給，不另送 Manifest。見[下游服務改接](subproject-consumer.md)。
+
 可從[三語可執行範例](../../examples/consumer-registration/README.md)開始，先驗證 Manifest，再選擇申請或載入管理員匯出的配給。身分、憑證、送件與串流另見[消費端串接指南](consumer-integration.md)。
 
 ## 先選一條接入路徑

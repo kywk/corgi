@@ -1,5 +1,7 @@
 # Corgi Java SDK
 
+[取得與 Gateway 同版的 SDK](../../docs/guides/subproject-consumer.md) · [子案範例](../../examples/subproject/java/README.md) · [HTTP 契約](../../contracts/http-v1.md)。子案由母案繼承需求，無須另行註冊 Manifest。
+
 已接上 [Manifest 1.0 與註冊協定](../../docs/requirements/consumer-registration/interfaces.md)。支援背景心跳、熱換版、原生送件、串流和固定配給版續行。Gateway 須支援物件陣列握手、可用性快照及專案下的 `messages:send`、`messages:stream`。獨立 A2A 直連另有入口。
 
 Java 17 以上，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。使用 JDK HttpClient 和 Jackson。Corgi 多專案模式、標準 A2A 1.0 直連、管理面各有獨立入口。
@@ -307,7 +309,7 @@ var rate = admin.updateSubprojectRateLimit(ws, source.accessClient(),
 
 ### 固定 Agent 任務成功費預算
 
-以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名 human 和 Workspace 的 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
+以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名人員同時具備 Workspace 的 `cost.read` 與 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
 
 ```java
 var query = new CorgiAdminClient.TaskBudgetQuery("parent", parentId, "month", "TWD", null);
@@ -317,7 +319,7 @@ var saved = admin.putTaskBudget(ws, new CorgiAdminClient.PutTaskBudgetRequest(
         "hard", "10000", current.version(), "核定母案月額度"));
 ```
 
-- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/costs`。
+- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/v1/admin/costs`。主體 ID 須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`。SDK 會在送出前拒絕非法 ID、超過 9223372036854775807 的上限及含空字元的原因。
 - UTC 日或月（`day`、`month`）預設查當期，GET 可用 `at`（`Instant`，當期傳 `null`） 查歷史。幣別為三碼大寫英文字母。上限、已結算與預留金額均為最小貨幣單位的十進位字串，不換匯，與模型 micros 預算及遠端計量分開。
 - 未設定時 `mode=none`、`limit_minor="0"`、`version=0`。`shadow` 只告警。`hard` 超額時原生 `messages:send` 回 409 `task_budget_exhausted`，缺價或幣別不符回 403 `task_price_unavailable`。A2A 兩者均回 403，由 `details` 的 `reason` 區分。從 `CorgiApiException.getCode()` 讀取錯誤碼，SDK 不重試，也不改變連線或 Agent 啟停狀態。
 

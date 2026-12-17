@@ -1,5 +1,7 @@
 # Corgi HTTP v1
 
+子專案接入請依[下游改接順序](../docs/guides/subproject-consumer.md)核對[消費端註冊 OpenAPI](openapi-consumer-registration.json)。管理預算操作收錄於完整 OpenAPI。
+
 機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應。標準協定綁定與簽章下載另見下文。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。
 
 範圍統一為 Workspace ⊃ Project。標準委派與工具呼叫依 [A2A 與消費端 MCP](a2a.md) 驗證，以下通用格式適用於 `/v1`。
@@ -799,7 +801,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 ### 任務成功費預算與彙總
 
-管理路徑為 `/v1/admin/workspaces/{workspace_id}/task-budgets`。GET 必填 `scope`、`subject_id`、`period`、`currency` 四個查詢參數。選填 `at` 為 RFC 3339 時間，預設查當期。依任務接受時間歸入 UTC 日（day）或曆月（month），含起點、不含終點。歷史用量採現行門檻比較。金額為最小貨幣單位十進位字串，不換匯。模型費的 micros 預算仍獨立檢查。
+管理路徑為 `/v1/admin/workspaces/{workspace_id}/task-budgets`。GET 必填 `scope`、`subject_id`、`period`、`currency` 四個查詢參數。`subject_id` 必須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`，使用正式主體 ID，不能用外部 ID 取代。選填 `at` 為 RFC 3339 時間，預設查當期。依任務接受時間歸入 UTC 日（day）或曆月（month），含起點、不含終點。歷史用量採現行門檻比較。金額為最小貨幣單位十進位字串，不換匯。模型費的 micros 預算仍獨立檢查。
 
 | scope | subject_id | 用量與權限 |
 | --- | --- | --- |

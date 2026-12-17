@@ -201,7 +201,7 @@ public final class CorgiAdminClient {
 
     private static void validateBudget(String scope, String subjectId, String period, String currency) {
         if (scope == null || !List.of("workspace", "key", "parent", "child").contains(scope)
-                || subjectId == null || subjectId.isBlank() || !("day".equals(period) || "month".equals(period))
+                || subjectId == null || !subjectId.matches("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$") || !("day".equals(period) || "month".equals(period))
                 || currency == null || !currency.matches("[A-Z]{3}")) throw new IllegalArgumentException("Invalid task budget subject");
     }
 
@@ -217,8 +217,9 @@ public final class CorgiAdminClient {
             validateBudget(scope, subjectId, period, currency);
             if (!("hard".equals(mode) || "shadow".equals(mode)) || expectedVersion < 0
                     || limitMinor == null || !limitMinor.matches("[0-9]+") || reason == null
-                    || reason.matches("(?U)\\s*") || reason.codePointCount(0, reason.length()) > 256)
+                    || reason.matches("(?U)\\s*") || reason.indexOf(0) >= 0 || reason.codePointCount(0, reason.length()) > 256)
                 throw new IllegalArgumentException("Invalid task budget update");
+            Long.parseLong(limitMinor); // Reject overflow before sending the decimal string.
         }
     }
 

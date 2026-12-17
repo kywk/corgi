@@ -1,5 +1,7 @@
 # 發布別名與 A2A 1.0
 
+送件遇到[任務成功費硬上限](http-v1.md#任務成功費預算與彙總)時，A2A HTTP 回 403。讀取 error.details 中的 reason，task_budget_exhausted 表示額度不足，task_price_unavailable 表示無法計價。請勿改派或自動重送。
+
 Agent 與 Group 的發布別名在 Project 內唯一。Corgi 使用正式 Project ID 產生名片、介面及任務網址，保留公開部署前綴。管理者交付完整名片 URL、核准的業務輸入輸出 Schema、範例及認證方式。已知 URL 可直接查名片。持 Workspace API Key 需要動態探索時可使用 [分頁目錄](http-v1.md#消費端)。
 
 | 路徑 | 用途 |

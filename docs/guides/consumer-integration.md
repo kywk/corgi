@@ -1,5 +1,7 @@
 # 消費端串接指南
 
+首次改接子專案，請從[同版 SDK 安裝與改接清單](subproject-consumer.md)開始。直接呼叫 API 時以[完整 OpenAPI](../../contracts/openapi-v1.json)及[消費端註冊 OpenAPI](../../contracts/openapi-consumer-registration.json)為準。
+
 本頁說明現行介面。Manifest、申請與配給範例另見[消費端設定與使用指南](consumer-registration.md)與[三語範例](../../examples/consumer-registration/README.md)。
 
 先向[發布管理者](agent-publication.md)取得 Gateway 公開基底、專案正式 ID 或 Slug、需求名稱、已啟用的配給版本、名片與 MCP 網址、工具名、輸入輸出 Schema、範例及保存期限。瀏覽器只連產品後端，AI Agent 使用獨立憑證。

@@ -1,5 +1,7 @@
 # 對外常駐連線部署指南
 
+使用本版子專案時，請先完成[新庫及 Gateway 部署](../../deploy/README.md)。以下步驟處理節點與代理連線。全新環境須重新核發節點身分。
+
 狀態：S5 負載演練已依本機隔離環境校對（結果見第五節）；測試環境試行中（見文末）。契約見 [node-sessions v1](../../contracts/node-sessions-v1.md)，部署順序見[實作計畫](../requirements/outbound-sessions/implementation.md)。
 
 ## 結論

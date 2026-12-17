@@ -4,7 +4,7 @@ import { CorgiAdminClient, StaticTokenProvider } from "../dist/esm/admin/index.j
 
 test("admin task budget preserves minor units, query scope and optimistic version", async () => {
   const baseUrl = "https://gateway.invalid";
-  const subject = { scope: "parent", subject_id: "p+1", period: "month", currency: "USD" };
+  const subject = { scope: "parent", subject_id: "p:1", period: "month", currency: "USD" };
   const at = "2026-01-01T00:00:00Z";
   const current = { ...subject, from: at, before: "2026-02-01T00:00:00Z", mode: "none",
     limit_minor: "0", version: 0, settled_minor: "7", reserved_minor: "2", state: "normal" };
@@ -31,5 +31,8 @@ test("admin task budget preserves minor units, query scope and optimistic versio
   await assert.rejects(admin.putTaskBudget("ws", update), { statusCode: 409 });
   for (const reason of [" ", update.reason + "a"])
     assert.throws(() => admin.putTaskBudget("ws", { ...update, reason }), TypeError);
+  for (const subject_id of ["p+1", "x".repeat(129)])
+    assert.throws(() => admin.getTaskBudget("ws", { ...subject, subject_id }), TypeError);
+  assert.throws(() => admin.putTaskBudget("ws", { ...update, limit_minor: "9223372036854775808" }), TypeError);
   assert.equal(calls, 3);
 });

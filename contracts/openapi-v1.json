@@ -15820,7 +15820,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             },
             "in": "query"
           },
@@ -53947,7 +53949,9 @@
           },
           "subject_id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "period": {
             "type": "string",
@@ -53968,6 +53972,7 @@
           },
           "limit_minor": {
             "type": "string",
+            "description": "十進位字串，範圍為 0 至 9223372036854775807，單位為最小貨幣單位。",
             "pattern": "^[0-9]+$"
           },
           "expected_version": {
@@ -54011,7 +54016,9 @@
           },
           "subject_id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "period": {
             "type": "string",

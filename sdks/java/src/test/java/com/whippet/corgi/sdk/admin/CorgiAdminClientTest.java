@@ -53,15 +53,15 @@ class CorgiAdminClientTest {
                 return;
             }
             sendJson(ex, 200, """
-                    {"scope":"parent","subject_id":"p+1","period":"month","currency":"USD",
+                    {"scope":"parent","subject_id":"p:1","period":"month","currency":"USD",
                      "from":"2026-01-01T00:00:00Z","before":"2026-02-01T00:00:00Z","mode":"none",
                      "limit_minor":"0","version":0,"settled_minor":"9007199254740993","reserved_minor":"2","state":"normal"}
                     """);
         });
         var admin = CorgiAdminClient.builder().baseUrl(baseUrl).allowInsecureHttp(true).token("fixture").build();
         var at = Instant.parse("2026-01-01T00:00:00Z");
-        var current = admin.getTaskBudget("ws", new CorgiAdminClient.TaskBudgetQuery("parent", "p+1", "month", "USD", at));
-        assertEquals("GET " + path + "?scope=parent&subject_id=p%2B1&period=month&currency=USD&at=2026-01-01T00%3A00%3A00Z", seen.get());
+        var current = admin.getTaskBudget("ws", new CorgiAdminClient.TaskBudgetQuery("parent", "p:1", "month", "USD", at));
+        assertEquals("GET " + path + "?scope=parent&subject_id=p%3A1&period=month&currency=USD&at=2026-01-01T00%3A00%3A00Z", seen.get());
         assertEquals(at, current.from());
         assertEquals("9007199254740993", current.settledMinor());
         assertEquals("2", current.reservedMinor());
@@ -72,12 +72,17 @@ class CorgiAdminClientTest {
         assertEquals("normal", admin.putTaskBudget("ws", request).state());
         assertEquals("PUT " + path, seen.get());
         assertEquals(MAPPER.readTree("""
-                {"scope":"parent","subject_id":"p+1","period":"month","currency":"USD","mode":"hard",
+                {"scope":"parent","subject_id":"p:1","period":"month","currency":"USD","mode":"hard",
                  "limit_minor":"9007199254740993","expected_version":0,"reason":"%s"}
                 """.formatted(reason)), body.get());
         var conflict = assertThrows(com.whippet.corgi.sdk.CorgiApiException.class, () -> admin.putTaskBudget("ws", request));
         assertEquals(409, conflict.getStatusCode());
-        for (String invalid : List.of(" ", reason + "a"))
+        for (String id : List.of("p+1", "x".repeat(129)))
+            assertThrows(IllegalArgumentException.class, () -> new CorgiAdminClient.TaskBudgetQuery(
+                    "parent", id, "month", "USD", at));
+        assertThrows(IllegalArgumentException.class, () -> new CorgiAdminClient.PutTaskBudgetRequest(
+                "parent", "p", "month", "USD", "hard", "9223372036854775808", 0, reason));
+        for (String invalid : List.of(" ", reason + "a", "a\0b"))
             assertThrows(IllegalArgumentException.class, () -> new CorgiAdminClient.PutTaskBudgetRequest(
                     "parent", "p", "month", "USD", "shadow", "10", 0, invalid));
     }

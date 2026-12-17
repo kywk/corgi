@@ -312,3 +312,11 @@ SP5 的 `bc76399` 推送確認後，從該版開發 SP6。QA `f775ed5`、帳務 
 ### 整批結果
 
 Flyway V1–V18 空庫 migrate、validate 通過。Gateway 422、Integration 78、DB 約束 5、Go SDK race 76、Java 103、Node.js 101、UI 145、Go 契約與嵌入範例 42、Python 契約 22。依頂層測試名稱去重共 994 項，最終失敗 0、略過 0。另有 23 個 Go 套件、雙 OpenAPI、UI 建置、Go vet 通過。A2、A4 預建子程序後併入整合套件。Chromium、WebKit 均驗證 1440 與 390 像素。AC01–17 回歸與 AC18 通過，計畫至此完成。
+
+## SP6 放行後的下游交付檢查（2026-12-17）
+
+從 `9e74905` 核對[部署](../../../deploy/README.md)、[消費端改接](../../guides/subproject-consumer.md)及[套件驗證](../../../integration/README.md#下游套件與實驗環境交接)。修正預算主體 ID、金額上限與異動原因的三語驗證。Node.js 跨工作樹建置改為由同一契約目錄取得 Manifest schema 與兩份 OpenAPI。
+
+- PostgreSQL 17 新庫 V1–V18 migrate、validate 成功。必要物件檢查在新庫回零列，在未套用遷移的空庫找出 11 個缺項。Gateway 與節點建置、管理台建置與首頁、健康檢查通過。首次探測早於監聽，重試後正常。
+- 三語套件以獨立消費端驗證 Go 匯入、Java JAR 與內含 schema、npm 安裝及 ESM／CommonJS 執行與型別解析。Go SDK race 76、Java 103、Node.js 101、整合 11、Gateway 預算 4、Go 契約與嵌入範例 42、Python 契約 25，共 362 項。嵌入範例首輪缺測試庫設定而略過，補載後重跑通過。最終失敗與略過均為零。雙 OpenAPI、Go vet 及 Node.js typecheck 通過。
+- 上述為本次針對性複驗，與前次完整回歸分開計算。未部署實驗環境，未驗外部專案的實際業務流程。
