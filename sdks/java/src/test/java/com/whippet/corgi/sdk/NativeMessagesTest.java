@@ -183,6 +183,30 @@ class NativeMessagesTest {
         }
     }
 
+    @Test void taskBudgetDenialsPreserveAgentAndA2aReason() throws Exception {
+        try (var client = connect()) {
+            var agent = client.agent("reader");
+            for (String code : List.of("task_budget_exhausted", "task_price_unavailable")) {
+                paths.clear();
+                status = code.equals("task_budget_exhausted") ? 409 : 403;
+                response = """
+                        {"error":{"code":"%s","retryable":true}}""".formatted(code);
+                var error = assertThrows(CorgiApiException.class, () -> agent.send("x"));
+                assertEquals(code, error.getCode());
+                assertEquals(status, error.getStatusCode());
+                assertFalse(error.isRetryable());
+                assertEquals(List.of(BASE + "send"), paths);
+                assertTrue(agent.isAvailable());
+
+                var a2a = CorgiApiException.fromHttpResponse(403, """
+                        {"error":{"code":403,"details":[{"reason":"%s"},{"reason":"PERMISSION_DENIED"}]}}
+                        """.formatted(code), null, HttpTransport.createObjectMapper());
+                assertEquals(code, a2a.getCode());
+                assertFalse(a2a.isRetryable());
+            }
+        }
+    }
+
     @Test void boundsRetriesAndNeverReplaysStreamOrPermanentErrors() throws Exception {
         try (var client = connect(RetryPolicy.builder().initialDelay(Duration.ZERO).build())) {
             var agent = client.agent("reader");

@@ -348,3 +348,32 @@ export interface SubprojectTransfer extends SubprojectTransferDecision {
 export interface SubprojectTransferList {
   transfers: SubprojectTransfer[];
 }
+
+interface TaskBudgetSubject {
+  scope: "workspace" | "key" | "parent" | "child";
+  subject_id: string;
+  period: "day" | "month";
+  currency: string;
+}
+
+export interface TaskBudgetQuery extends TaskBudgetSubject {
+  at?: string;
+}
+
+export interface PutTaskBudgetRequest extends TaskBudgetSubject {
+  mode: "hard" | "shadow";
+  limit_minor: string;
+  expected_version: number;
+  reason: string;
+}
+
+export interface TaskBudget extends TaskBudgetSubject {
+  from: string;
+  before: string;
+  mode: "none" | "hard" | "shadow";
+  limit_minor: string;
+  version: number;
+  settled_minor: string;
+  reserved_minor: string;
+  state: "normal" | "hard_limit_reached" | "shadow_limit_reached" | "unpriced";
+}

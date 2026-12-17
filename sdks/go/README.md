@@ -434,6 +434,25 @@ for _, policy := range overview.Clients {
 
 母案 `Limit` 預設 100，可單獨傳入正整數指標，或與成對的 `AccessClient`、`CreateSubproject` 一起更新。撤權傳入指向 false 的指標。來源 Client 的 `RateLimit` 為正整數，預設跨母案及 Key 合計每 60 秒新增 10 案。
 
+### 固定 Agent 任務成功費預算
+
+以具名管理員的登入工作階段讀取母案當月預算，再用讀到的版本設定硬上限。GET 需要 Workspace 的 `cost.read`，母案跨工作區彙總另需該 Workspace 的 `budget.write`。PUT 需要具名 human 和 Workspace 的 `budget.write`，原因不可空白，最多 256 字。版本衝突回 409，請重讀並核對變更。
+
+```go
+q := admin.TaskBudgetQuery{Scope: "parent", SubjectID: parentID, Period: "month", Currency: "TWD"}
+current, err := adminClient.GetTaskBudget(ctx, workspaceID, q)
+if err != nil { return err }
+_, err = adminClient.PutTaskBudget(ctx, workspaceID, admin.PutTaskBudgetRequest{
+    Scope: q.Scope, SubjectID: q.SubjectID, Period: q.Period, Currency: q.Currency,
+    Mode: "hard", LimitMinor: "10000", ExpectedVersion: current.Version, Reason: "核定母案月額度",
+})
+if err != nil { return err }
+```
+
+- `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/costs`。
+- UTC 日或月（`day`、`month`）預設查當期，GET 可用 `At`（`*time.Time`） 查歷史。幣別為三碼大寫英文字母。上限、已結算與預留金額均為最小貨幣單位的十進位字串，不換匯，與模型 micros 預算及遠端計量分開。
+- 未設定時 `mode=none`、`limit_minor="0"`、`version=0`。`shadow` 只告警。`hard` 超額時原生 `messages:send` 回 409 `task_budget_exhausted`，缺價或幣別不符回 403 `task_price_unavailable`。A2A 兩者均回 403，由 `details` 的 `reason` 區分。從 原生 `SDKError.Code` 與 A2A `APIError.Code` 讀取錯誤碼，SDK 不重試，也不改變連線或 Agent 啟停狀態。
+
 ### 跨工作區移轉子案
 
 以下方法使用 `admin.Client` 與具名 Workspace 管理員的登入工作階段。兩端各自驗證 `project.write`。來源管理員以當期子案 ID 預覽，從 `Targets` 選擇目標。每次新申請提供唯一的 `IdempotencyKey`，只在相同內容重送時沿用。預設 `AcceptImmediately=false`，兼任管理員可對 `CanAcceptImmediately` 中的目標設為 true。

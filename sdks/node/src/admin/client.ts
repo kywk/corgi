@@ -10,6 +10,7 @@ import {
 import type { FetchLike } from "../types.js";
 import type {
   AccessClientList,
+  TaskBudget, TaskBudgetQuery, PutTaskBudgetRequest,
   AdminSubprojectList,
   SubprojectTransfer, SubprojectTransferList, SubprojectTransferPreview,
   SubprojectTransferDecision, SubprojectTransferRequest, SubprojectTransferOptions,
@@ -77,6 +78,13 @@ function extractSessionCookie(headers: Headers): string | undefined {
 
 function positive(value: number) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+function budgetSubject({ scope, subject_id, period, currency }: TaskBudgetQuery) {
+  if (!["workspace", "key", "parent", "child"].includes(scope) ||
+      !["day", "month"].includes(period) || typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))
+    throw TypeError("Invalid task budget subject");
+  return { scope, subject_id: requiredText(subject_id), period, currency };
 }
 
 function transferBody({ epoch, revision, reason }: SubprojectTransferDecision) {
@@ -325,11 +333,13 @@ export class CorgiAdminClient {
     workspaceId: string,
     method: string,
     suffix: string,
-    body: Revision | undefined,
+    body: Revision | PutTaskBudgetRequest | undefined,
     opts?: AdminRequestOptions,
     idempotencyKey?: string,
   ): Promise<T> {
-    if (method !== "GET" && (!body || !Number.isSafeInteger(body.revision) || body.revision < 0))
+    const revision = body && (suffix === "/task-budgets" && "expected_version" in body
+      ? body.expected_version : "revision" in body ? body.revision : undefined);
+    if (method !== "GET" && (revision === undefined || !Number.isSafeInteger(revision) || revision < 0))
       throw TypeError("Invalid revision");
     if (body && "grants" in body && body.grants !== undefined) {
       const grants = body.grants;
@@ -369,6 +379,21 @@ export class CorgiAdminClient {
   listSubprojects(workspaceId: string, projectId: string, opts?: AdminRequestOptions) {
     return this.#workspace<AdminSubprojectList>(workspaceId, "GET",
       `/projects/${segment(projectId)}/subprojects`, undefined, opts);
+  }
+
+  getTaskBudget(workspaceId: string, query: TaskBudgetQuery, opts?: AdminRequestOptions) {
+    const params = new URLSearchParams(budgetSubject(query));
+    if (query.at !== undefined) params.set("at", requiredText(query.at));
+    return this.#workspace<TaskBudget>(workspaceId, "GET", `/task-budgets?${params}`, undefined, opts);
+  }
+
+  putTaskBudget(workspaceId: string, req: PutTaskBudgetRequest, opts?: AdminRequestOptions) {
+    const { mode, limit_minor, expected_version, reason } = req;
+    if (!["hard", "shadow"].includes(mode) || typeof limit_minor !== "string" || !/^\d+$/.test(limit_minor) ||
+        [...requiredText(reason)].length > 256)
+      throw TypeError("Invalid task budget update");
+    return this.#workspace<TaskBudget>(workspaceId, "PUT", "/task-budgets",
+      { ...budgetSubject(req), mode, limit_minor, expected_version, reason }, opts);
   }
 
   listSubprojectTransfers(workspaceId: string, opts?: AdminRequestOptions) {

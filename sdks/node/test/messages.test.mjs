@@ -212,3 +212,18 @@ test("reject A2A envelopes, switched stream IDs and pre-cancelled calls without 
   await assert.rejects(agent.send("cancel", { signal: AbortSignal.abort() }), { name: "AbortError" });
   assert.equal(calls.length, 2);
 });
+
+test("task budget denials preserve native codes and A2A reasons without disabling the agent", async t => {
+  const { parseApiError } = await import("../dist/esm/errors.js");
+  for (const [status, code] of [[409, "task_budget_exhausted"], [403, "task_price_unavailable"]]) {
+    const { agent, calls, path } = await setup(t, () => problem(status, code, true));
+    await assert.rejects(agent.send("new"), { code, statusCode: status, retryable: false });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, path + "/messages:send");
+    assert.equal(agent.status().available, true);
+    const error = parseApiError(403, JSON.stringify({ error: { code: 403,
+      details: [{ reason: code }, { reason: "PERMISSION_DENIED" }] } }));
+    assert.equal(error.code, code);
+    assert.equal(error.retryable, false);
+  }
+});

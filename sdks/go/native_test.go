@@ -273,3 +273,36 @@ func TestNativeAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskBudgetDenials(t *testing.T) {
+	wire, ids := boundFixture(t)
+	for code, status := range map[string]int{"task_budget_exhausted": 409, "task_price_unavailable": 403} {
+		t.Run(code, func(t *testing.T) {
+			a2a := ParseAPIError(&http.Response{StatusCode: 403}, []byte(`{"error":{"code":403,"details":[{"reason":"`+code+`"},{"reason":"PERMISSION_DENIED"}]}}`))
+			if a2a.Code != code || a2a.Retryable {
+				t.Fatal(a2a)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				c := connectTest(t, []string{"demo-a"}, func(r *http.Request) *http.Response {
+					if r.URL.Path == "/v1/handshake" {
+						return response(200, string(wire["helloA"].Response))
+					}
+					if r.URL.Path != "/v1/projects/"+ids["A"]+"/messages:send" {
+						t.Errorf("unexpected path %s", r.URL.Path)
+					}
+					calls++
+					return response(status, `{"error":{"code":"`+code+`","retryable":true}}`)
+				})
+				defer c.Close()
+				synctest.Wait()
+				a := c.Agent("x")
+				err := send(a, "budget")
+				var e *SDKError
+				if !errors.As(err, &e) || e.Code != code || e.Retryable || calls != 1 || !a.IsAvailable() {
+					t.Fatal(err, calls, a.Status())
+				}
+			})
+		})
+	}
+}

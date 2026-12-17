@@ -1,5 +1,6 @@
 package com.whippet.corgi.sdk.admin;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.whippet.corgi.sdk.HttpTransport;
 import com.whippet.corgi.sdk.RequestOptions;
 import com.whippet.corgi.sdk.RetryPolicy;
@@ -196,6 +197,49 @@ public final class CorgiAdminClient {
             clients = List.copyOf(clients);
             subprojects = List.copyOf(subprojects);
         }
+    }
+
+    private static void validateBudget(String scope, String subjectId, String period, String currency) {
+        if (scope == null || !List.of("workspace", "key", "parent", "child").contains(scope)
+                || subjectId == null || subjectId.isBlank() || !("day".equals(period) || "month".equals(period))
+                || currency == null || !currency.matches("[A-Z]{3}")) throw new IllegalArgumentException("Invalid task budget subject");
+    }
+
+    public record TaskBudgetQuery(String scope, String subjectId, String period, String currency, Instant at) {
+        public TaskBudgetQuery { validateBudget(scope, subjectId, period, currency); }
+    }
+
+    public record PutTaskBudgetRequest(String scope, @JsonProperty("subject_id") String subjectId,
+                                       String period, String currency, String mode,
+                                       @JsonProperty("limit_minor") String limitMinor,
+                                       @JsonProperty("expected_version") long expectedVersion, String reason) {
+        public PutTaskBudgetRequest {
+            validateBudget(scope, subjectId, period, currency);
+            if (!("hard".equals(mode) || "shadow".equals(mode)) || expectedVersion < 0
+                    || limitMinor == null || !limitMinor.matches("[0-9]+") || reason == null
+                    || reason.matches("(?U)\\s*") || reason.codePointCount(0, reason.length()) > 256)
+                throw new IllegalArgumentException("Invalid task budget update");
+        }
+    }
+
+    public record TaskBudget(String scope, @JsonProperty("subject_id") String subjectId, String period,
+                             String currency, Instant from, Instant before, String mode,
+                             @JsonProperty("limit_minor") String limitMinor, long version,
+                             @JsonProperty("settled_minor") String settledMinor,
+                             @JsonProperty("reserved_minor") String reservedMinor, String state) {}
+
+    public TaskBudget getTaskBudget(String ws, TaskBudgetQuery query) {
+        var qs = new StringBuilder();
+        appendQuery(qs, "scope", query.scope());
+        appendQuery(qs, "subject_id", query.subjectId());
+        appendQuery(qs, "period", query.period());
+        appendQuery(qs, "currency", query.currency());
+        if (query.at() != null) appendQuery(qs, "at", query.at().toString());
+        return read(workspace(ws) + "/task-budgets?" + qs, TaskBudget.class);
+    }
+
+    public TaskBudget putTaskBudget(String ws, PutTaskBudgetRequest request) {
+        return write("PUT", workspace(ws) + "/task-budgets", request, TaskBudget.class, null);
     }
 
     public enum TransferStatus {
