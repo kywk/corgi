@@ -217,6 +217,9 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 	if err != nil {
 		return err
 	}
+	if err := op.checkTaskFee(id, snapshot.Pricing); err != nil {
+		return err
+	}
 	if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
 		id, ref.ProviderID, ref.ModelID); err != nil {
 		return err

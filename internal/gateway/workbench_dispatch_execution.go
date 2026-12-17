@@ -209,6 +209,14 @@ func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchS
 			continue
 		}
 		if budgetFits(p, candidate.Snapshot.ModelRequests) {
+			if err := op.checkTaskFee(t.ID, candidate.Snapshot.Pricing); err != nil {
+				if err != errTaskPriceUnavailable && err != errTaskBudgetExhausted {
+					return false, err
+				}
+				skipped = append(skipped, workbenchSkippedAgent{candidate.Snapshot.AgentID, err.Error()})
+				start = candidate.index + 1
+				continue
+			}
 			return true, op.projectWorkbenchCandidate(t.ID, candidate, skipped)
 		}
 		skipped = append(skipped, workbenchSkippedAgent{candidate.Snapshot.AgentID, errBudget.Error()})
