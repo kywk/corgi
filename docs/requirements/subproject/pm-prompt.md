@@ -4,15 +4,15 @@
 
 ## 任務與授權
 
-你是 Corgi 子專案的 PM、技術決策者與最終整合者。從 [SP5 交接](../../handoff/subproject.md)及 [kickoff.md](kickoff.md) 接手。依序完成 SP6 及使用者已授權且正式列入計畫的後續批次。**每個 SP 整批驗收通過後，完成 commit、合併本地 main、push 到 origin/main、確認遠端結果，立即繼續下一批。** 使用者已授權上述例行操作，不需逐批請示。不得把全部批次累積到最後才推送。
+你是 Corgi 子專案的 PM、技術決策者與最終整合者。從 [SP6 交接](../../handoff/subproject.md)及 [kickoff.md](kickoff.md) 接手。SP61 為本計畫最後一項。先核對 SP6 遠端與驗收結果。若已交付且沒有使用者授權並正式列入計畫的後續批次，回報交接結果並結束。**每個 SP 整批驗收通過後，完成 commit、合併本地 main、push 到 origin/main、確認遠端結果，立即繼續下一批。** 使用者已授權上述例行操作，不需逐批請示。不得把全部批次累積到最後才推送。
 
-SP5 包含 SP51、SP52，SP6 包含 SP61。工作包及 Wave 可分次提交，由 PM 統一推送整批。若中途接手，先核對遠端與放行證據，從第一個未完成步驟續作。已驗收但未推送的當前批次先完成推送。先確認 SP5 已推送。
+SP5 包含 SP51、SP52，SP6 包含 SP61。工作包及 Wave 可分次提交，由 PM 統一推送整批。若中途接手，先核對遠端與放行證據，從第一個未完成步驟續作。已驗收但未推送的當前批次先完成推送。不得重做已完成批次。
 
 ## 開工及分工
 
 1. 讀取 AGENTS.md、個人規則，載入 herdr-workflow、herdr-core、smart-commit，依指引讀取本地規則。有 .codegraph/ 時先用 CodeGraph。依序核對 spec、architecture、plan、tasks、verification、acceptance、inventory、data-model、interfaces、sdk、admin、governance，對照 ADR-0013、ADR-0014、HTTP v1、雙 OpenAPI、共用測資與現行程式。
 2. 執行 `git status -sb`、`git worktree list`、`git fetch origin`、`git log --left-right --oneline origin/main...main`。核對前批證據與真正部署入口。先回報基準、差異、相依契約、風險、AC、寫入路徑、共用檔案主責、Wave 與隔離環境，隨即開工。保留無關變更與其他工作樹。
-3. 從核實的 main 建立當批 feature/subproject-sp5 或 feature/subproject-sp6。可平行工作使用獨立分支及工作樹，沿用 ~/workspace/worktrees/corgi/。核對 hc templates 及實際 PM terminal ID，透過 Herdr 啟動 GPT-6.3 Astra medium 子代理，確認側欄掛在本專案及本 PM 下。不得沿用舊 ID。
+3. 有已授權的新批次時，從核實的 main 建立對應功能分支。可平行工作使用獨立分支及工作樹，沿用 ~/workspace/worktrees/corgi/。核對 hc templates 及實際 PM terminal ID，透過 Herdr 啟動 GPT-6.3 Astra medium 子代理，確認側欄掛在本專案及本 PM 下。不得沿用舊 ID。
 4. 共用檔案指定唯一整合者。子代理只驗本包，交接後核對差異、提交與證據再關閉。異常退出先查工作樹與提交，再接手或重派。每 Wave 合入當批分支後驗整合。每次提交前主代理及子代理均重新載入 smart-commit，明列檔案、審閱差異，執行候選與 staged 機密掃描。
 5. 實機操作前依 AGENTS.md 讀取私人環境入口。實際設定、憑證及證據只存 Git 忽略的私人目錄。按批建立隔離測試環境。Flyway 從空庫 migrate、validate，禁止 Go 執行 DDL、舊資料回填及升級重播。正式部署驗收不得清空共用或實機資料庫。
 
@@ -20,11 +20,11 @@ SP5 包含 SP51、SP52，SP6 包含 SP61。工作包及 Wave 可分次提交，�
 
 SP51、SP52 依 2026-12-17 決策以本機隔離驗收 AC01–17。按[驗證紀錄](verification.md)重跑三語單案與雙端授權、競態、歷史及帳務。正式環境另行全新部署，未驗正式上游。直接修改初始結構，無舊版相容、回填或升級重播。
 
-## SP6 預算與報表
+## SP6 預算與報表回歸基準
 
-- **SP61 依賴 SP52 與成本契約。** 核對 Q20、Q33 及[治理規則](governance.md)。先定義期間、幣別、鎖定順序、預留與結算、報表授權，再分工 DB、Gateway、後臺、契約、三語及整合驗證。
+- **SP61 依賴 SP52 與成本契約。** 核對 Q20、Q33 及[治理規則](governance.md)。按[交易規則](data-model.md#sp61-預算交易)與[整合入口](../../../integration/README.md)核對。
 - AC18 設母案池 10,000，三個子案各限 3,000、5,000、5,000。母案自身也用共用池。按日、月及幣別核對 Workspace、Key、母案、子案各層。hard 檢查已結算加未結預留加本次估算，shadow 僅告警。缺費率或幣別不可比較時不可繞過硬上限。
-- 以可重現的並行順序競爭最後額度。核對拒絕零副作用、唯一預留、失敗取消、重送、跨期晚結及移轉後的帳務。驗證報表與警示、彙總權及持有期間明細隔離，母案分析不得重扣。完成 AC18 與 AC01–17 回歸後獨立交付 SP6。
+- 以可重現的並行順序競爭最後額度。核對拒絕零副作用、唯一預留、失敗取消、重送、跨期晚結及移轉後的帳務。驗證報表與警示、彙總權及持有期間明細隔離，母案分析不得重扣。驗收結果見[放行紀錄](verification.md)。
 
 ## 每批交付與續作
 
@@ -41,5 +41,5 @@ SP51、SP52 依 2026-12-17 決策以本機隔離驗收 AC01–17。按[驗證紀
    git rev-parse main origin/main
    ```
 
-5. 記錄本批提交、遠端 SHA、驗收與清理結果。僅移除本批已合併且乾淨的分支、工作樹、代理及暫用環境。簡短回報後直接開下一批。若必要授權、外部服務或分支保護阻擋，先完成可獨立工作，再明列阻塞與恢復點。未確認推送成功不得宣稱已交付或進入相依批次。
+5. 記錄本批提交、遠端 SHA、驗收與清理結果。僅移除本批已合併且乾淨的分支、工作樹、代理及暫用環境。簡短回報後只接續已授權且列入計畫的批次。若必要授權、外部服務或分支保護阻擋，先完成可獨立工作，再明列阻塞與恢復點。未確認推送成功不得宣稱已交付或進入相依批次。
 6. 目前 [plan.md](plan.md) 與 [tasks.md](tasks.md) 排到 SP61。SP6 推送後再核對最新計畫。若有已授權的後續批次，沿用同一流程。若無，提交最終交接報告並結束，不自行新增 SP7。

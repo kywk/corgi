@@ -2,7 +2,7 @@
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉與重配四個階段。
 
-**Q1–Q41 已確認。已開放至 SP5，含治理、批次配置與跨工作區移轉。原母案 Key 可在目標重配後恢復呼叫。SP5 已通過本機隔離驗收，SP6 共用預算與彙總報表待完成。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
+**Q1–Q41 已確認。已開放至 SP6，含治理、批次配置與跨工作區移轉。原母案 Key 可在目標重配後恢復呼叫。SP6 已開放任務成功費共用預算與彙總報表。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
 
 [開工](kickoff.md) · [流程圖](architecture.md) · [介面](interfaces.md) · [資料模型](data-model.md) · [SDK](sdk.md) · [後臺](admin.md) · [計畫](plan.md) · [任務](tasks.md) · [驗收](acceptance.md)
 
@@ -43,6 +43,6 @@
 
 三語 SDK 使用相同的母案與外部 ID 選案。清單與批查不啟動心跳，主動開啟或使用才追蹤，可釋放。逐 Agent 顯示原因及六種[整體狀態](sdk.md)。未配置或停用立即拒絕，不排隊、重試、改送或收費。後臺提供[集中管理與批次確認](admin.md)。
 
-任務在接受時固定 Workspace、母子案、配給、費率及預留歸屬。移轉前後分別入帳。子案累計與母案彙總為同一用量的分析檢視。所有適用硬上限均須通過，警示模式只告警。核心批次保留既有預算檢查並固定歸屬，完整共用預算與報表另批。見[成本與授權](governance.md)。
+任務在接受時固定 Workspace、母子案、配給、費率及預留歸屬。移轉前後分別入帳。子案累計與母案彙總為同一用量的分析檢視。所有適用硬上限均須通過，警示模式只告警。母案自身也使用共用池，模型費與任務成功費分開檢查。見[成本與授權](governance.md)。
 
 **決策邊界**　Q1–Q41 決定以上產品行為。配套文件的路徑、欄位、交易、狀態優先序與批次切法為本包工程設計。若母案有多個 Access Client，預設以建立者在母案的核准需求為繼承來源，避免混用其他服務的需求。SP0 必須用兩個服務需求不同的案例確認此邊界。

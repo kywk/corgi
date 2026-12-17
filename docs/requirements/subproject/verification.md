@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-SP0–SP5 已通過本機隔離驗收 [AC01–17](acceptance.md)。已開放跨工作區移轉、目標重配與原 Key 恢復執行。SP6 及 AC18 待驗。
+SP0–SP6 已通過本機隔離驗收 [AC01–18](acceptance.md)。已開放跨工作區移轉、目標重配、原 Key 恢復執行與任務成功費共用預算。
 
 ## 環境
 
@@ -57,7 +57,7 @@ go vet ./...
 | SP3 | 治理、雙瀏覽器、逐案交易與歷史結算 | AC10–13 通過 |
 | SP4 | 跨域、移轉競態、歷史歸屬 | AC14–16 通過 |
 | SP5 | 完整情境、限制、交接 | AC17 以本機隔離驗收放行 |
-| SP6 | 預算競爭與彙總對帳 | 待開始 |
+| SP6 | 預算競爭與彙總對帳 | AC18 與 AC01–17 回歸通過 |
 
 每次補日期、HEAD、工具版本、案例、命中數、通過、失敗、略過、待環境驗證與證據位置。未命中與略過均不得標示通過。
 
@@ -292,3 +292,23 @@ go vet ./...
 - [三語範例](../../../examples/subproject/README.md)與[消費端指南](../../guides/consumer-integration.md)使用現行 HTTP v1、握手 1.0、Flyway V18。SDK 呼叫方式、預設值及錯誤處理未變。母子共用預算與跨案報表留待 SP61。
 - SP52 首輪 TestPostgresEA6NodeDirectFallback 發生 unsupported_format，獨立重跑十次有四次失敗。Manager 註冊漏送資源能力，首件可能早於心跳回應。修正 `b9f8cf6` 讓首次及重連註冊都攜帶已設定的宣告，維持 Gateway 核准及能力交集檢查。新增註冊測試先重現再通過，備援連跑十二次、Runtime race 及教室範例五項通過。三語消費端 SDK 不參與節點註冊。
 - 修正後從空庫重跑，Flyway V1–V18 migrate、validate 通過。Gateway 418、Integration 70、DB 5、Go SDK race 74、Java 101、Node.js 99、UI 142、Go 契約與嵌入範例 42、Python 契約 22，共 973 項，失敗 0、略過 0。另有 23 個 Go 套件、雙 OpenAPI、UI 建置、Go vet 通過。A2、A4 預建子程序，三語範例與 SDK 依序執行。Chromium、WebKit 均通過 1440 與 390 像素。
+
+## SP61 共用預算與彙總（2026-12-17）
+
+SP5 的 `bc76399` 推送確認後，從該版開發 SP6。QA `f775ed5`、帳務 `7ebc280`、工作台 `276e1be`、三語 `4234c49`，PM 整合至 `99410cc`。使用[本機隔離環境與重現指令](../../../integration/README.md)，以本版 V18 從空庫建立範本。未操作正式環境。
+
+### AC18 證據索引
+
+- TestSP6AC18LastSlot 設母池 10,000、子限 3,000／5,000／5,000。已有 8,000 結算及 1,000 預留，以資料庫鎖等待核對兩名競爭者到齊。兩筆各 1,000 僅一筆成功，另一筆 409，重送仍為原任務。最後 10 筆任務，8 筆收費，預留 2,000。
+- TestSP6AC18ParentOwnTask、LayersAndShadow、Currency 驗證母案自身與子案競爭、Workspace／Key／子案限制、日月、失敗取消與重送。hard 超限與異幣在原生及 A2A 拒絕，副作用計數不變。shadow 超限仍能結案。TestTaskBudget 系列補驗缺價、候補、遠端未結與首次新增異幣設定的競爭。
+- TestSP6AC18Transfer 在來源 Key 限額 1,499 時拒絕 B2，調高後 B2 先結 500，A1 晚結 1,000。原區與目標區分別只見當地用量，母池及來源譜系各呈現 1,500，實際僅兩筆扣款。TestSP6AC18LateReceipt 跨日及跨月重送收據仍歸原期。
+- TestSP6BudgetAdmin、TestSP6AC18Permissions 核對稽核、版本、明細與彙總授權。TestSubprojectBrowserBudgets 以隔離 Gateway 的具名會話讀取預留、設定母池、拒絕下一件並檢查唯讀者畫面。固定回應腳本僅補驗草稿與版本衝突。
+- [費用契約](../../../contracts/http-v1.md#任務成功費預算與彙總)只涵蓋固定任務成功費。警示隨查詢顯示，歷史用量採現行門檻比對，不換匯，不跨層加總。
+
+### 首輪差異與複驗
+
+跨月測試首次缺少第二個 Gateway 啟動設定，補足後又因時鐘前進超過供應商心跳期限而回 stale_lease。沿用已核准主機與供應商，在第二個時鐘下續心跳並驗證 Worker 租約。新增 A2A 斷言時，母案已有排隊任務，先觸發 400。調整為先測零額度拒絕，再提高上限送母案自身任務。跨期與兩種 A2A 案例各連跑兩次，七項整合案例再次合跑通過。保留首次紀錄與逐案重跑索引。
+
+### 整批結果
+
+Flyway V1–V18 空庫 migrate、validate 通過。Gateway 422、Integration 78、DB 約束 5、Go SDK race 76、Java 103、Node.js 101、UI 145、Go 契約與嵌入範例 42、Python 契約 22。依頂層測試名稱去重共 994 項，最終失敗 0、略過 0。另有 23 個 Go 套件、雙 OpenAPI、UI 建置、Go vet 通過。A2、A4 預建子程序後併入整合套件。Chromium、WebKit 均驗證 1440 與 390 像素。AC01–17 回歸與 AC18 通過，計畫至此完成。

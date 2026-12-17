@@ -62,3 +62,7 @@ try {
 三語消費端沿用母案、外部 ID 和 Key。待決時仍由來源執行。接受後主動更新或等候共用心跳，待配置時可查不可送。目標重新核准並啟用後，依個別需求可用性恢復呼叫。不得自動重送業務請求。
 
 Gateway 以 availability_offset 累積前期版本，計入當地與不同區的母案可用性修訂。舊查詢與心跳不得覆蓋較新證據。管理端另提供清單、預覽、申請、接受、拒絕及取消，消費端無須管理憑證。見[共用測資](../../../integration/testdata/subproject/sp4.json)。
+
+## SP61 管理端
+
+Go 使用 GetTaskBudget／PutTaskBudget，Java 與 Node.js 使用 getTaskBudget／putTaskBudget。金額是最小貨幣單位字串。管理會話與消費端分離。預算拒絕不改變連線或自動重送。見[錯誤處理與各語範例](../../guides/consumer-integration.md#任務成功費達上限時sp6)。

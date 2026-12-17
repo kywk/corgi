@@ -69,3 +69,7 @@ W = `/v1/admin/workspaces/{workspace_id}`，A = `W/projects/{project_id}`。依�
 | 429 rate_limited | Retry-After 整數秒，等待後沿用原建立鍵 |
 
 建立及移轉申請逾時可用原鍵與原內容重試。原決定人重送相同決定、版本與理由可取回原結果，送件不因狀態變更自動重播。沿用 A2A 與 MCP 既有錯誤外框映射，不得走另一入口規避拒絕。
+
+## SP61 任務成功費
+
+GET、PUT `/v1/admin/workspaces/{workspace_id}/task-budgets` 共用[HTTP v1 欄位與範例](../../../contracts/http-v1.md#任務成功費預算與彙總)。管理端首次設定傳 expected_version 0，後續帶讀回版本與異動原因。送件超限回 409 task_budget_exhausted，不能計價回 403 task_price_unavailable。A2A HTTP 兩者皆回 403 並區分 reason。
