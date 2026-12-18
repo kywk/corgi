@@ -22,7 +22,7 @@
 
 ### CP
 
-瀏覽器用客服 API 的 GET /catalog、POST /messages、GET /turns/{turn_id}。後端把 turnId、contextId、taskId 與 traceId 關聯，透過 Java SDK 連線、訂閱及 streamMessage，按需 getTask、cancelTask。核對 Gateway 公開 HTTPS 基底、部署前綴及獨立 Artifact 儲存，實測 getTask 與 cancelTask 路由可達。保留串流分段與取消，宿主期限小於後端期限，後端期限小於前端期限。連續送件需區分席位不足、同一輪重送與不同輪次。input_required 依客服現有失敗流程處理，不將工具參數回傳給瀏覽器。
+瀏覽器用客服 API 的 GET /catalog、POST /messages、GET /turns/{turn_id}。後端把 turnId、contextId、taskId 與 traceId 關聯，透過 Java SDK 連線、訂閱及 streamMessage，按需 getTask、cancelTask。核對 Gateway 公開 HTTPS 基底、部署前綴及獨立 Artifact 儲存，實測 getTask 與 cancelTask 路由可達。一般專案依握手正式 ID、原 Key、受理時的需求名稱和任務 ID 查回及取消。查詢使用 GET，取消使用同一路徑加 `:cancel` 的 POST，詳見[原生任務契約](../../../../contracts/http-v1.md)。使用 `metadata_only` 時，首次交付即驗證並保存下游成果，重連後核對原任務與狀態。保留串流分段與取消，宿主期限小於後端期限，後端期限小於前端期限。連續送件需區分席位不足、同一輪重送與不同輪次。input_required 依客服現有失敗流程處理，不將工具參數回傳給瀏覽器。
 
 ### 惠比特
 

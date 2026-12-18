@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-[SP8 驗證與復原](sp8/verification.md) 為待執行計畫，以下為既有批次紀錄。
+[SP8 驗證與復原](sp8/verification.md) 列出切換與復原順序。實測結果見 [SP8 驗收矩陣](sp8/acceptance.md)。以下為歷史批次紀錄。
 
 SP0–SP7 已通過本機隔離驗收 [AC01–24](acceptance.md)。已開放跨工作區移轉、目標重配、原 Key 恢復執行與任務成功費共用預算。
 

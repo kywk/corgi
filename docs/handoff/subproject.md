@@ -1,6 +1,19 @@
 # Corgi 子專案交接｜SP0–SP8
 
-**SP8 已交付設計，實作從 SP81 開始。** 先讀[影響盤點](../requirements/subproject/sp7-consumer-impact.md)、[開工入口](../requirements/subproject/sp8/kickoff.md)與[後續 Agent 指令](../requirements/subproject/sp8/pm-prompt.md)。上一次放行為 SP7 `deda7a8`，AC01–24 已通過本機隔離驗收。SP8 的 AC25–34 尚未執行。
+**SP8 已完成受控入口切換與 AC25–34 驗收（2026-12-18）。** 先讀[影響盤點](../requirements/subproject/sp7-consumer-impact.md)、[開工入口](../requirements/subproject/sp8/kickoff.md)與[後續 Agent 指令](../requirements/subproject/sp8/pm-prompt.md)。前批為 SP7 `deda7a8`，AC01–24 已通過本機隔離驗收。SP8 各項進度、版本及限制以[實測矩陣](../requirements/subproject/sp8/acceptance.md)為準。
+
+## SP8 接手摘要
+
+| 元件 | 版本 | 接手時先核對 |
+| --- | --- | --- |
+| Gateway | `6a31149` | 已配置的子案遇供應商暫時離線時，保留配給且不可排隊。實際授權仍在每次呼叫檢查。 |
+| SDK 與節點 | `b5e5892` | 與上述 Gateway 同一 SDK 來源。一般專案查回及取消用原需求名，獨立 A2A 用發布別名。 |
+| CP | 前端 `73ff5ef9`、後端 `e8964e21d` | 核對實際載入的清冊、三份技能和預設配給。清冊摘要影響握手結果，變更預設前先核對兩版。 |
+| 惠比特 | Web `f4a2dc2`、Server `39dcab9` | 同一工作區兩角色共用一個正式子案。遇到 409 先核原任務、配給版本與稽核，避免重新建案或改送母案。 |
+
+目前 CP 使用 Muse，惠比特使用 DeepSeek，各限一案一席。兩系列均已在兩端取得實際成果。CP 黃金測試僅抽測，惠比特三套測試的覆蓋界線見實測矩陣。
+
+成果只交付一次時，消費端應在收到時保存業務結果。後續核對任務、穩定回條欄位、原始身分及費用。復原前先停止新收件，按[切換及復原程序](../requirements/subproject/sp8/verification.md)保留未結工作與帳務。實際版本摘要、登入參照、服務啟停與復原檔由環境私人入口管理。
 
 ## SP7 接手摘要
 

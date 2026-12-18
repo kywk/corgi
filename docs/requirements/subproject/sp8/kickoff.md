@@ -1,6 +1,6 @@
 # SP8 開工入口
 
-**第一批文件已備妥。下一位 Agent 從 SP81 開始。** 目標為 Corgi、CP 前後端、惠比特與本機兩台 Manager 的整合驗證。尚無 SP8 實機通過紀錄。
+**先查[實測紀錄](acceptance.md)與私人交接，再從首個未通過項目接續。** 目標為 Corgi、CP 前後端、惠比特與本機兩台 Manager 的整合驗證。已有正式子案時沿原工作區與建立鍵查回。
 
 1. 讀根目錄 AGENTS.md、[SP7 影響盤點](../sp7-consumer-impact.md)、[SP8 規格與決策](spec.md)及[架構圖](architecture.md)。先確認兩個 Workspace 的語意及下游差異。
 2. 按[介面](interfaces.md)、[分批計畫](plan.md)、[檔案所有權](tasks.md)領取工作。先讀各庫規範、目前分支及未提交變更。

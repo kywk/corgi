@@ -1,6 +1,6 @@
 # 驗收矩陣與決策追溯
 
-[SP8 跨專案驗收 AC25–34](sp8/acceptance.md) 尚未執行，與下表分開統計。
+[SP8 跨專案驗收 AC25–34](sp8/acceptance.md) 與下表分開統計。
 
 [執行入口](verification.md) · [分工](tasks.md)。SP0–SP7 已通過本機隔離驗收 AC01–24。AC09 的可控測試另以 AC15 真實移轉延遲心跳補驗。準備 A、B 兩個 Workspace，A 有兩個母案，來源服務有完整及受限兩把 Key，另一身分也可使用母案。兩端各有管理員與唯讀者，另備兼任管理員。需求 writer 與 reviewer 各有可追蹤的測試執行器。
 
