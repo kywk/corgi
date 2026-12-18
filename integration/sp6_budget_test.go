@@ -85,7 +85,17 @@ func sp6Pin(t *testing.T, f *spExecutionFixture, p project) availabilityAgent {
 func sp6Reject(t *testing.T, f *spExecutionFixture, p project, pin availabilityAgent, id string, status int, code string) {
 	t.Helper()
 	before := sp4Effects(t, f)
-	wantError(t, f.caller, status, code, "POST", spRoot(p)+"/messages:send", spMessage(pin, id))
+	problem := readJSON[struct {
+		Error struct {
+			Code, Message, ActionRequired, TraceID string
+			Retryable                              *bool
+		}
+	}](t, f.caller.want(t, status, "POST", spRoot(p)+"/messages:send", spMessage(pin, id))).Error
+	expect(t, "budget error", problem.Code, code)
+	expect(t, "action required", problem.ActionRequired, map[string]string{"task_budget_exhausted": "consumer", "task_price_unavailable": "admin"}[code])
+	if problem.Message == "" || problem.TraceID == "" || problem.Retryable == nil || *problem.Retryable {
+		t.Fatalf("incomplete or retryable budget rejection: %s", code)
+	}
 	expect(t, "rejection side effects", sp4Effects(t, f), before)
 	expect(t, "binding after rejection", sp6Pin(t, f, p).BindingID, pin.BindingID)
 }

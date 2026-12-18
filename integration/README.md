@@ -275,3 +275,26 @@ done
 先在 sdks/node 執行 npm ci，再從儲存庫根目錄執行 `bash scripts/check-consumer-sdks.sh`。需要 Go、JDK 17 以上、Maven、Node.js 20 以上及 npm。此檢查會重建 dist，請與三語整合測試依序執行。它會在暫存專案檢查 Go 模組、Java JAR、Node.js 套件安裝及兩種模組格式的 TypeScript 宣告，不需連線至 Gateway。
 
 已準備隔離測試庫後，執行 `CORGI_TEST_LIVE_SDK=1 env -u GOROOT go test -count=1 -v ./integration -run '^TestSubprojectLive|^TestSP6AC18'`，檢查每個語言均有執行且無略過。此命令會啟動隔離實例，與[實驗環境部署檢查](../deploy/README.md)及[下游業務驗證](../docs/guides/subproject-consumer.md)分開記錄。
+
+## 子案執行面 SP75（AC24）
+
+先按上方步驟設定隔離 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 與同版 Flyway V18 範本。從根目錄執行，無須外部 Key、模型或三語工具鏈。
+
+```sh
+bin=$(mktemp -d)
+env -u GOROOT go build -o "$bin/worker-mcp" ./cmd/worker-mcp &&
+CORGI_INTEGRATION_WORKER_MCP="$bin/worker-mcp" env -u GOROOT go test -count=1 -v ./integration -run '^Test(SP75.*|RegistrationPartialActivation|SubprojectAC08Availability|SP6AC18(ParentOwnTask|Currency|LayersAndShadow))$' &&
+env -u GOROOT go test -count=1 -v ./internal/gateway -run '^TestCR32Native$'
+```
+
+請核對八案均 PASS。未設資料庫或 Worker 路徑造成的 SKIP 不算通過。各案獨立建庫，測試 Key 不共用。操作見[範例指南](../examples/subproject/README.md#sp75-從母案註冊到子案執行)。
+
+| 項目 | 證據 |
+| --- | --- |
+| S1 | [TestSP75RegistrationKey](sp75_test.go) 用完整動作的母案 Key 握手並取得註冊 ID。[TestRegistrationPartialActivation](consumer_registration_test.go) 另用同份 Manifest 實跑命名空間、試跑與部分核准。 |
+| S2 | [TestSubprojectAC08Availability](subproject_execution_test.go) 逐項核准，確認可用數由 0 到 1 再到 2，另驗暫停、撤權和拒絕。 |
+| S3、S6 | [TestSP75WorkerSkill](sp75_test.go) 用真實 Worker MCP、測試宿主與平台套件。子案 writer 綁 local-writer，reviewer 留待配置。宿主讀取入口與參考檔，逐檔驗證後回報 loaded，以參考檔內容結案。重送只得到原任務與輸出，沒有重複派工或收費。 |
+| S4 | [SP6AC18](sp6_budget_test.go) 驗證共用池、各層限額、警示模式與幣別，檢查原生錯誤欄位、A2A 原因及零副作用。 |
+| S5、S6 | 範例列出狀態對照。[TestCR32Native](../internal/gateway/invocation_native_test.go) 驗證終態重播與讀權對輸出的影響。 |
+
+此組測試驗證 Worker 下發與宿主讀檔。模型如何使用內容、消費端查詢載入證據與回條查核另驗。

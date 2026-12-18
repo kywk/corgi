@@ -62,3 +62,90 @@ CORGI_TEST_LIVE_SDK=1 go test -v -count=1 ./integration -run '^TestSubprojectLiv
 先在[隔離環境](../../integration/README.md)執行 `go test -count=1 -v ./integration -run '^TestSP6AC18'`。在工作台選擇 Workspace，進入「成本與預算」的「任務成功費預算」。選擇母案共用池，輸入正式母案 ID，以每日 TWD 設硬上限 10,000。同區三個子案分別設 3,000、5,000、5,000。以同一母案 Key 執行範例，保留任務 ID。若已有 8,000 結算及 1,000 預留，兩件各 1,000 的並行送件只有一件能通過。重送已接受的同一訊息不再占用額度。
 
 不要將管理憑證存入消費端。以獨立管理會話查詢母案池及當地子案，依[指南](../../docs/guides/consumer-integration.md#任務成功費達上限時sp6)處理拒絕。切換到 shadow 仍顯示警示，超限不阻擋送件。移轉後在目標 Workspace 另外設定當地限額，來源保留自己的歷史區間。
+
+## SP75 從母案註冊到子案執行
+
+從[隔離測試入口](../../integration/README.md#子案執行面-sp75ac24)重跑。註冊案例用 accounting 母案與 [first.json](../../integration/testdata/consumer-registration/first.json)，子案案例用 testing 母案與 writer、reviewer 兩項已核准需求。以下步驟可套用到自己的測試專案。
+
+### 1. 核發測試 Key 並核准母案需求
+
+管理員在測試 Workspace 設定 Access Client 的母案授權上限，核發 non_prod Key 時給相同範圍。以下為測試用 grants，請替換正式母案 ID。萬用目標只供隔離驗收。正式服務按用途縮限，Key 僅存服務端。
+
+```json
+[{"projectId":"<parent-id>","enabled":true,"targets":["*"],
+  "actions":["discover","invoke","read","resume","cancel","requestAgent","registerSkill"]}]
+```
+
+1. 以母案握手，提交需求與單正文 Skill 到 `POST /v1/projects/{parent}/registrations`，保留 201 的 registrationId。建立子案另需管理員為此 Access Client 開放母案建立權。子案不接受註冊。
+2. 具名審核者在母案註冊中心指派命名空間與提交者，將相依 Skill 與 Agent 需求一起送審。範例選 erp.read、erp.check 和 invoice-reader。先發布可滿足需求的 Agent，再預覽候選，僅選無缺件者。
+3. 用候選版本和 policyRevision 試跑，取得 passed 與 evidenceId。重新核對各項 revision，帶證據執行 approve_and_enable。確認 bindings 已出現。預覽和發布本身都不會授權。
+
+### 2. 配給子案並確認可用
+
+以本文開頭的程式建立子案，保留正式 ID。以下對照 [prepare、configure、enable](../../integration/subproject_execution_fixture_test.go)。
+
+1. 新案為 PENDING_CONFIGURATION。管理員在子案設定資源池、能力、模型、併發與預算，授予當地 Agent，確認供應商、節點與 Skill 適用範圍。節點須對該子案報到。
+2. 在子案建立發布草稿，固定公司 Agent 與當地配置版本，預檢、覆核並發布。記下各自的 publicationId、publicationRevision。即使母子案別名相同，也要取子案版本。
+3. 讀取子案最新 revision，向 `/v1/admin/workspaces/{workspace}/subproject-bindings/preview` POST 下列內容。確認預覽相符後，把回傳的 previewHash 加進原物件，POST 到同一目錄的 `apply`。保留 auditId。若版本衝突，重讀並重新確認。
+
+```json
+{"projectId":"<child-id>","revision":1,"bindings":[
+  {"name":"writer","publicationId":"<child-publication-id>","publicationRevision":1,"enabled":true}
+]}
+```
+
+4. 用母案 Key 查 `GET /v1/projects/{parent}/subprojects/{child-id}`。writer 可用時為 PARTIALLY_AVAILABLE（1/2）。對 reviewer 取新版本重做步驟 3，兩項都可用才是 AVAILABLE。缺配給回 409 agent_not_configured，停止送件。若已啟用卻回 runtime_unavailable，檢查節點、模型及套件就緒狀態。
+
+### 3. 讓真實 Worker 載入當地套件
+
+[Worker 案例](../../integration/sp75_test.go)只啟用 writer。平台作者建立 writing Skill，包含文字指示、入口 SKILL.md 及 references/style.md，逐檔上傳，再由另一位管理員覆核發布。平台政策預設 blocked，僅為指定 Workspace、子案和 local-writer 設 required，固定資源 revision，預檢與覆核後發布政策，再發布子案 Agent。此例 Agent 無工具。政策省略 tool_allowlist，空陣列會要求此外部宿主未提供的 gateway_tools_only 能力。
+
+依[套件部署指南](../../docs/guides/agent-resources.md#套件型-skill)安裝原檔與 .corgi-package.json，設定 package_installations、子案專用節點與 layered_load 核准。宿主報到宣告 package_hosts，領件後從 package_entrypoints 讀檔。核對子案、資源版本、套件摘要、正文和逐檔 SHA-256，全部吻合後才回報 resources_loaded。測試宿主以參考檔文字作為結果，不需外部推論。
+
+消費端另以 `GET /v1/projects/{child-id}/requirements/{name}/tasks/{taskId}/resources` 比對 skills 的 name、version、manifestSha256、files 和 loaded。缺證或摘要不符時停止採用結果。載入證據與執行回條分開查核，請勿在任務內放入機密。
+
+### 4. 判讀同步回應與預算拒絕
+
+非串流 Invoke 回傳當下快照。以下是同一訊息初次送件及完成後重播的原生回應節錄。重播須保留相同 messageId、輸入與配給，正常查進度請用需求名和 taskId 查詢。具讀權且能取回單一文字或資料 part 時才可能有 output。檔案或多段結果請走支援 artifact 的傳輸。
+
+```json
+{"taskId":"task-example","contextId":"context-example","status":"queued"}
+```
+
+```json
+{"taskId":"task-example","contextId":"context-example","status":"completed","output":{"summary":"Use short sentences.\n"}}
+```
+
+| 原生 status | A2A status.state |
+| --- | --- |
+| queued | TASK_STATE_SUBMITTED |
+| working、cancelling | TASK_STATE_WORKING |
+| input_required | TASK_STATE_INPUT_REQUIRED |
+| auth_required | TASK_STATE_AUTH_REQUIRED |
+| completed | TASK_STATE_COMPLETED |
+| failed | TASK_STATE_FAILED |
+| canceled | TASK_STATE_CANCELED |
+| rejected | TASK_STATE_REJECTED |
+
+以下片段假設已有子案控制代碼 child 和為此業務請求保存的 messageId。任一終態都停止輪詢。只有 completed 才進入結果查核。input_required 和 auth_required 須處理對應互動。
+
+```go
+task, err := child.Invoke(ctx, "writer", corgi.SendMessageRequest{Message: corgi.Message{
+    MessageID: messageId, Parts: []corgi.Part{corgi.NewDataPart(map[string]string{"note_id": "welcome"})},
+}})
+if err != nil { return err }
+fmt.Println(task.ID, task.Status.State)
+```
+
+```java
+var req = SendMessageRequest.ofData(Map.of("note_id", "welcome"));
+var task = child.invoke("writer", req.withMessage(req.getMessage().withMessageId(messageId))).getTask();
+System.out.println(task.getId() + " " + task.getState());
+```
+
+```js
+const { task } = await child.invoke("writer", { messageId, input: { note_id: "welcome" } });
+console.log(task.taskId, task.status);
+```
+
+原生拒絕讀取 error.code、message、retryable、actionRequired 與 traceId。409 task_budget_exhausted 由 consumer 核對額度與預留，403 task_price_unavailable 由 admin 檢查價格和幣別。兩者 retryable 均為 false，保留 traceId，請勿自動重送。A2A 兩者均為 403，依 reason 判斷。
