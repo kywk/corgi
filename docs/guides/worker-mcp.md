@@ -6,10 +6,10 @@
 
 ## 部署轉接器
 
-1. 在 Gateway 建立 Workspace、Project、能力與資源池政策，核發獨立 `worker/self_managed/external` 節點身分。以下範例假設 `notes` Workspace 的 `notes-project` 開放 `notes.summarize`、`notes.read` 與 `external` 資源池。
+1. 在 Gateway 建立 Workspace、Project、能力與資源池政策，核發獨立 `worker/self_managed/external` 節點身分。以下範例假設 `notes` Workspace 的 `notes-project` 開放 `notes.summarize`、`notes.read` 與 `default` 資源池。核發與本機設定的 project_id 都要填入建立時回傳的正式 ID。
 
    ```json
-   {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","pool_id":"external","capacity":1,"projects":[{"workspace_id":"notes","project_id":"notes-project"}]}
+   {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","pool_id":"default","capacity":1,"projects":[{"workspace_id":"notes","project_id":"prj_00000000-0000-4000-8000-000000000001"}]}
    ```
 
    使用 `POST /v1/admin/nodes` 建立身分。先確認 MCP Manager Provider 在線、已授權給 Workspace，且 Worker 群組宣告對應的 Provider 與模型。依[上游指南](agent-publication.md)分配並發布 external 路由的受管 Agent。參見 [Gateway 配置與報到](../../contracts/agent-nodes-v1.md#gateway-配置與報到)。

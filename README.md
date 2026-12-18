@@ -1,6 +1,6 @@
 # Corgi
 
-**實驗環境與下游改接**　[空庫部署及驗收](deploy/README.md) · [下游安裝 SDK 與 API 改接](docs/guides/subproject-consumer.md) · [可執行範例](examples/subproject/README.md) · [SP7 交接](docs/handoff/subproject.md)。SP7 更新既有 V11，請勿以最高版本相同判定可沿用舊庫。
+**部署與接入**　[建置、空庫及換版腳本](deploy/README.md) · [新專案設定指南](docs/guides/new-project.md) · [三語 SDK 安裝](docs/guides/subproject-consumer.md) · [可執行範例](examples/consumer-registration/README.md) · [雙消費端交接](docs/handoff/subproject.md)
 
 Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
 
@@ -22,7 +22,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 | --- | --- |
 | `gateway.go` | 宿主內嵌用的公開 Go API |
 | `internal/gateway/` | Gateway HTTP 路由、排程、資料存取、與套件測試；不含 DDL，schema 在 `db/migrations/` |
-| `cmd/` | 可執行程式入口：`gateway`、`node`、`worker-mcp` |
+| `cmd/` | 可執行程式入口含 `gateway`、`node`、`worker-mcp` 與[消費端 CLI](cmd/corgi/README.md) |
 | `runtime/` | 節點、Manager、Worker 與 MCP 用戶端共用的 Go 套件 |
 | `ui/` | 管理前台、Starter 與共用設計元件 |
 | `contracts/`、`integration/` | 對外協定與 OpenAPI 契約測試、跨程序整合測試 |
@@ -41,6 +41,8 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2
 3. AI Agent 可選名片中的 JSON-RPC 介面委派，或在專案的 `/v1/projects/{project}/mcp` 以 Streamable HTTP 探索並呼叫工具。另行登錄消費端，驗證同一 Project 的兩個主體不能互讀任務。[消費端身分](contracts/agent-consumers.md)
 
 ## 啟動獨立服務
+
+標準部署使用[版本包與分階段命令](deploy/README.md)。以下供從原始碼啟動時查閱。
 
 準備 Go 1.26.0 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先設定 `FLYWAY_URL`（JDBC）、`FLYWAY_USER` 與 `FLYWAY_PASSWORD`，從空庫依序執行 `scripts/flyway.sh migrate` 及 `scripts/flyway.sh validate`（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
 

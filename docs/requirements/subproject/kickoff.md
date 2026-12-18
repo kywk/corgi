@@ -1,6 +1,6 @@
 # Subproject 開工入口
 
-**目前進度**　[SP8 開工](sp8/kickoff.md) · [規格](sp8/spec.md) · [計畫](sp8/plan.md) · [分工](sp8/tasks.md) · [下一位 PM 指令](sp8/pm-prompt.md)。部署與驗收進度見 [AC25–34](sp8/acceptance.md)。
+**SP8 已完成**　[部署流程](../../../deploy/README.md) · [新專案設定](../../guides/new-project.md) · [SP8 開工紀錄](sp8/kickoff.md) · [規格](sp8/spec.md) · [計畫](sp8/plan.md) · [分工](sp8/tasks.md) · [下一位 PM 指令](sp8/pm-prompt.md)。實測與限制見 [AC25–34](sp8/acceptance.md)。
 
 [SP7 交接摘要](../../handoff/subproject.md) · [SP7 歷史指令](pm-prompt.md)。**SP7 子案執行面補強已通過本機隔離驗收**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
 

@@ -13,14 +13,14 @@
 
 政策一律強制執行：每個 Project 皆繼承平台基準，新建的平台資源預設不開放。送件、派工、工具、附件和結果等入口都經過政策閘門。 [執行閘門盤點](../requirements/agent-resource-policy/enforcement.md)
 
-將以下欄位合併至既有 `GATEWAY_ADMIN_CONFIG` JSON。範例核准受管節點於 `qa` Workspace 的 `p5-qa` Project 使用 `gateway` 模型路由，支援分層載入與 Gateway 驗證結果。
+將以下欄位合併至既有 `GATEWAY_ADMIN_CONFIG` JSON。範例核准受管節點於 `qa` Workspace 的 `p5-qa` Project 使用 `gateway` 模型路由，支援分層載入與 Gateway 驗證結果。請以建立時回傳的正式 ID 取代下方 project_id。
 
 ```json
 {
   "agent_resource_policy_host_approvals": [
     {
       "node_id": "p5-qa-worker",
-      "project_id": "p5-qa",
+      "project_id": "prj_019b4a2e-7c12-7000-8000-123456789abc",
       "workspace_id": "qa",
       "model_route": "gateway",
       "runtime_capabilities": ["layered_load", "gateway_verified_finish"]
@@ -37,16 +37,16 @@
 
 `redact_literals` v1 是由 Gateway 執行的必要步驟。部署者透過 PostgreSQL 安裝不可變的 profile 版本，並逐 Project 核准。具名平台作者在政策中只填步驟代碼、遮罩規則代碼及版號。Gateway 在預檢與執行期間驗證 profile 核准與摘要。
 
-以下為隔離 QA 範例。先建立 `p5-qa` Project，再以部署身分在 Gateway 使用的 schema 執行。範例的 SHA-256 對應合成字串 `p5-fixture-secret`。實際設定從受控的部署資料取得字串，以 UTF-8 位元組排序，使用 `corgi-agent-resource-redaction-profile-v1\n` 前綴，逐筆加上位元組長度、TAB、字串與 LF 後計算摘要。 [Profile 格式與限制](../../contracts/agent-resource-runtime-v2.md#gateway-工具與必要步驟)
+以下為隔離 QA 範例。先在 `qa` Workspace 建立 `p5-qa` Project，以 psql 的 `-v workspace_id=qa -v project_id=正式ID` 傳入兩個正式識別碼，再以部署身分在 Gateway 使用的 schema 執行。範例的 SHA-256 對應合成字串 `p5-fixture-secret`。實際設定從受控的部署資料取得字串，以 UTF-8 位元組排序，使用 `corgi-agent-resource-redaction-profile-v1\n` 前綴，逐筆加上位元組長度、TAB、字串與 LF 後計算摘要。 [Profile 格式與限制](../../contracts/agent-resource-runtime-v2.md#gateway-工具與必要步驟)
 
 ```sql
 BEGIN;
 SELECT pg_advisory_xact_lock(741409, 1);
 
 INSERT INTO gateway_agent_resource_policy_step_profiles
-  (profile_id, profile_revision, project_id, sha256)
+  (profile_id, profile_revision, workspace_id, project_id, sha256)
 VALUES
-  ('p5-qa-redact', 1, 'p5-qa',
+  ('p5-qa-redact', 1, :'workspace_id', :'project_id',
    'f790db0645b9a5946da5818bcbc632f8c9b32359fccd698faa62cb05f092b142');
 
 INSERT INTO gateway_agent_resource_redaction_profiles

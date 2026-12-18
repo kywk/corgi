@@ -1,6 +1,6 @@
 # 消費端串接指南
 
-首次改接子專案，請從[同版 SDK 安裝與改接清單](subproject-consumer.md)開始。直接呼叫 API 時以[完整 OpenAPI](../../contracts/openapi-v1.json)及[消費端註冊 OpenAPI](../../contracts/openapi-consumer-registration.json)為準。
+新服務先讀[專案與 SDK 設定](new-project.md)。首次改接子專案，請從[同版 SDK 安裝與改接清單](subproject-consumer.md)開始。直接呼叫 API 時以[完整 OpenAPI](../../contracts/openapi-v1.json)及[消費端註冊 OpenAPI](../../contracts/openapi-consumer-registration.json)為準。
 
 本頁說明現行介面。Manifest、申請與配給範例另見[消費端設定與使用指南](consumer-registration.md)與[三語範例](../../examples/consumer-registration/README.md)。
 
