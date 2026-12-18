@@ -1,8 +1,8 @@
 import { Corgi, CorgiApiError } from "@whippet/corgi-sdk";
 
 const [, , manifest, name, mode = "send"] = process.argv;
-if (!manifest || !name || !["send", "stream"].includes(mode)) {
-  console.error("node examples/messages.mjs <manifest> <agent> [send|stream]");
+if (!manifest || !name || !["send", "stream", "stream-cancel"].includes(mode)) {
+  console.error("node examples/messages.mjs <manifest> <agent> [send|stream|stream-cancel]");
   process.exitCode = 2;
 } else {
   let client;
@@ -21,17 +21,24 @@ if (!manifest || !name || !["send", "stream"].includes(mode)) {
       const signal = AbortSignal.timeout(60000);
       const input = { invoice: "範例發票" };
       let task;
-      if (mode === "stream") {
+      if (mode !== "send") {
         for await (const event of agent.streamMessage({ input }, { signal })) {
           task = event.task;
           console.log(task.taskId, task.status);
+          if (mode === "stream-cancel") {
+            const current = await agent.getTask(task.taskId, { signal });
+            console.log(current.id, current.status.state);
+            const result = await agent.cancelTask(current.id, { signal });
+            console.log(result.id, result.status.state);
+            break;
+          }
         }
       } else {
         ({ task } = await agent.send(input, { signal }));
         console.log(task.taskId, task.status);
       }
       // 依該 Agent 的補件契約調整狀態值和欄位。
-      if (task?.status === "input_required") {
+      if (mode !== "stream-cancel" && task?.status === "input_required") {
         const result = await agent.resumeInput(task.taskId, task.contextId, { currency: "TWD" }, { signal });
         console.log(result.task.taskId, result.task.status);
       }

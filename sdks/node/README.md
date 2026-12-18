@@ -125,11 +125,12 @@ const { activeRevision, desiredRevision, pendingApproval } = agent.info();
 
 ## 固定配給送件、串流與續行
 
-使用 Manifest 的邏輯名稱選取 Agent。先設定環境變數 `CORGI_ENDPOINT` 和 `CORGI_API_KEY`，依實際輸入契約調整[送件範例](examples/messages.mjs)。範例使用 verify-only。以下兩個命令各建立一個新任務，請擇一執行。
+使用 Manifest 的邏輯名稱選取 Agent。先設定環境變數 `CORGI_ENDPOINT` 和 `CORGI_API_KEY`，依實際輸入契約調整[送件範例](examples/messages.mjs)。範例使用 verify-only。以下命令各建立一個新任務，請擇一執行。模式 `stream-cancel` 會在收到第一筆事件後查詢並要求取消，需具備 read 和 cancel 權限。
 
 ```sh
 node examples/messages.mjs ./corgi.yaml invoice-reader send
 node examples/messages.mjs ./corgi.yaml invoice-reader stream
+node examples/messages.mjs ./corgi.yaml invoice-reader stream-cancel
 ```
 
 Project 連線成功後，SDK 逐項檢查握手的 enabled、available、bindingId、bindingRevision 和 invoke 授權。未指派、待審、撤銷或缺版時不送件，其他有效配給仍可用。申請回條和發布別名都不能授予執行權。Client、Project 的等待只計必要需求，Agent 可以單獨等待。可排隊時 `waitUntilAvailable({ timeout, signal })` 可先成功，`waitUntilReady` 還要求 ready。逾時回 false，取消等待回 AbortError。逾時後可從 Project 的 status().unavailable 或 notReady 查詢未達標的必要項目。
@@ -147,6 +148,8 @@ if (await agent.waitUntilAvailable({ timeout: 15000 })) {
 
 - `send(input, { messageId?, signal? })` 和 `sendMessage({ input, messageId?, contextId?, taskId? }, { signal? })` 呼叫正式 Project ID 下的 `POST messages:send`。輸入為文字或 JSON 物件。SDK 固定握手的名稱和配給版本，已宣告需求另帶 manifestHash。省略 messageId 時產生 UUID。回傳 `SendMessageResponse` 的 task 是原生 `NativeTask`，含 taskId、contextId、字串 status 和選填 output。
 - `streamMessage({ input }, { signal? })` 呼叫 `POST messages:stream`。以 `for await (const event of ...)` 讀取每筆 `StreamEvent` 的 event.task。`sendAndWait` 讀到串流結束，回傳最後一筆 Task，可傳 timeoutMs。兩種訊息方法也接受 `SendMessageRequest` 中單一使用者 text 或 data part，不接受 A2A 專屬設定。
+- 一般專案的 `agent.getTask(taskId, { signal })` 用 GET 查詢 `/v1/projects/{project}/requirements/{name}/tasks/{taskId}`。`agent.cancelTask(taskId, { signal })` 對同一路徑加上 `:cancel`，以 POST 送出 `{}`，不自動重試。兩者可省略選項。重連後沿用原 Key、專案、受理時的需求名及任務 ID，不需重新送件或查發布別名。
+- 兩者直接回傳 `Task`，以 `id`、`contextId` 和 `status.state` 讀取結果。狀態沿用原生字串，`cancelling` 表示取消中，已結案則回原狀態。停止串流不會取消任務。失敗時可從 `CorgiApiError` 取得 code 和 traceId。
 - 續行需 resume 權限。使用同一 Client、Project 和 Agent，沿用原 taskId、contextId 和配給版本，新補件使用新 messageId。串流續行可直接傳 `{ input, taskId, contextId }`。SDK 在記憶體保留非終態任務的配給，未知任務、跨 Agent 或對話不符回 version_mismatch。重新連線後不會用新配給猜測原任務的版本。
 - 一般專案的 `send`、`sendMessage` 和 `resumeInput` 遇暫時網路錯誤或可重試的 HTTP 429、502–504，初次送出後預設最多再試 3 次。每次沿用同一主體、專案、messageId、Context、taskId、完整輸入、配給 ID 與版本，由 Gateway 重新驗權。若結果仍未知，請保留原識別碼和完整請求，勿另建新工作。
 - 在 `Corgi.connect` 設 `retryPolicy: { maxRetries: 0 }` 可關閉送件及一般讀取重試，與控制請求的 `maxAttempts` 分開。預設從 200 毫秒倍增退避並加入抖動，上限 5 秒。實際等待取退避、標頭 `Retry-After` 與正文 `error.retryAfter`（秒）三者最長值。
