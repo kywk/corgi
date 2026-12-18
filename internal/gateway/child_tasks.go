@@ -26,6 +26,7 @@ var (
 
 func (g *Gateway) childTaskRoutes() {
 	g.mux.HandleFunc("GET "+childTaskPath, g.childTaskHandler("read", "", nil))
+	g.mux.HandleFunc("POST "+childTaskPath+"/tool-results", g.childTaskHandler("resume", "task.resume", (*operation).submitChildToolResult))
 	g.mux.HandleFunc("POST "+childTaskPath+"/receipt:verify", g.childTaskHandler("read", "", (*operation).verifyChildReceipt))
 	g.mux.HandleFunc("POST "+childTaskPath, g.childTaskHandler("cancel", "task.cancel", nil))
 }
@@ -141,6 +142,13 @@ func (g *Gateway) childTaskHandler(action, audit string, operationFn func(*opera
 
 // Only completed child executions with current read access can carry proof.
 func (op *operation) nativeExtras(t protocol.Task) (crObject, error) {
+	if t.Status == "waiting_input" {
+		call, err := op.nativeToolCall(t)
+		if err != nil || call == nil {
+			return nil, err
+		}
+		return crObject{"toolCall": call}, nil
+	}
 	if t.Status != "succeeded" || op.actor.parentProjectID == "" || !op.actor.allows("read", t.Alias) {
 		return nil, nil
 	}

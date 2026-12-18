@@ -23,27 +23,51 @@ var (
 	nativeDigest  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
-func nativeMessage(r *http.Request) (invocationMessage, error) {
-	var msg invocationMessage
+func nativeObject(r *http.Request) (crObject, error) {
 	bad := invalid("Invalid message")
 	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if typ != "application/json" || r.URL.RawQuery != "" || r.Body == nil {
-		return msg, bad
+		return nil, bad
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, requestLimit+1))
 	if err != nil || len(raw) > requestLimit || !utf8.Valid(raw) || !json.Valid(raw) || !pairedSurrogates(raw) {
-		return msg, bad
+		return nil, bad
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	v, err := jsonTree(d, 0)
 	m, ok := v.(crObject)
 	if err != nil || !ok {
-		return msg, bad
+		return nil, bad
 	}
+	return m, nil
+}
+
+func nativeMessage(r *http.Request) (invocationMessage, error) {
+	var msg invocationMessage
+	m, err := nativeObject(r)
+	if err != nil {
+		return msg, err
+	}
+	bad := invalid("Invalid message")
 	for k, v := range m {
 		switch k {
 		case "name", "bindingId", "bindingRevision", "messageId", "input":
+		case "consumerTools":
+			tools, ok := v.([]any)
+			if !ok {
+				return msg, bad
+			}
+			seen := map[string]bool{}
+			for _, entry := range tools {
+				tool, _ := entry.(crObject)
+				name := regString(tool, "name")
+				if len(tool) != 2 || !validID(name) || seen[name] || tool["execution"] != "consumer" {
+					return msg, bad
+				}
+				seen[name] = true
+				msg.ConsumerTools = append(msg.ConsumerTools, tool)
+			}
 		case "contextId", "taskId":
 			if !validID(regString(m, k)) {
 				return msg, bad
@@ -70,6 +94,9 @@ func nativeMessage(r *http.Request) (invocationMessage, error) {
 		return msg, bad
 	}
 	msg.MessageID, msg.ContextID, msg.TaskID = regString(m, "messageId"), regString(m, "contextId"), regString(m, "taskId")
+	if msg.TaskID != "" && m["consumerTools"] != nil {
+		return msg, bad
+	}
 	if !validID(msg.MessageID) || msg.TaskID != "" && msg.ContextID == "" {
 		return msg, bad
 	}
@@ -170,6 +197,9 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 			}
 			if m.TaskID != "" {
 				op.event.Action, permission = "task.resume", "resume"
+			}
+			if len(m.ConsumerTools) > 0 && op.actor.parentProjectID == "" {
+				return reply{}, errConsumerToolDenied
 			}
 			task, err = op.sendInvocation(m)
 			if err == nil {
