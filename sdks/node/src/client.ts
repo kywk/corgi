@@ -3,6 +3,9 @@ export type { CreateSubprojectOptions, CreateSubprojectRequest, ListSubprojectsQ
   RenameSubprojectRequest, ArchiveSubprojectRequest, SubprojectStatusRow, SubprojectStatuses,
   SubprojectStatus, SubprojectSummary, SubprojectDetail, SubprojectPage } from "./subprojects.js";
 import { validate, type ManifestInput, type Manifest } from "./manifest/index.js";
+import { validReceipt, validResources, validResult, validTask } from "./registration.js";
+import type { ExecutionReceipt, TaskResources, ToolResult } from "./messages.js";
+export type { ConsumerTool, ToolCall, ToolResult, ExecutionReceipt, TaskResources } from "./messages.js";
 import { Messages, message, events, type MessageRequest, type MessageInput, type NativeTask, type SendMessageResponse } from "./messages.js";
 export type { NativeTask, NativeMessage, NativeStreamEvent as StreamEvent, SendMessageResponse, MessageRequest, MessageInput } from "./messages.js";
 import { AgentClient } from "./agent-client.js";
@@ -869,6 +872,11 @@ export interface SubprojectClient {
   open(opts?: Call): Promise<void>;
   status(opts?: Call): Promise<SubprojectDetail>;
   refresh(opts?: Call): Promise<void>;
+  getTask(name: string, taskId: string, opts?: Call): Promise<NativeTask>;
+  cancelTask(name: string, taskId: string, opts?: Call): Promise<NativeTask>;
+  submitToolResult(name: string, taskId: string, result: ToolResult, opts?: Call): Promise<NativeTask>;
+  verifyReceipt(name: string, taskId: string, receipt: ExecutionReceipt, opts?: Call): Promise<boolean>;
+  getTaskResources(name: string, taskId: string, opts?: Call): Promise<TaskResources>;
   invoke(name: string, request: MessageRequest, opts?: Call): Promise<SendMessageResponse>;
   close(): Promise<void>;
 }
@@ -908,7 +916,50 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
     }
   }
 
+  function taskRequest<T>(name: string, taskId: string, suffix: string, opts: Call | undefined,
+    decode: (data: unknown) => T, payload?: object, validate?: (value: unknown) => boolean) {
+    return use(opts, async (child, signal) => {
+      if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
+          typeof taskId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(taskId))
+        throw failure("invalid_request", "ConfigurationError");
+      let body: string | undefined;
+      if (validate || payload) {
+        try {
+          body = JSON.stringify(payload);
+          if (validate && !validate(JSON.parse(body))) throw Error();
+        } catch {
+          throw failure("invalid_request", "ConfigurationError");
+        }
+      }
+      const path = child.path + "/requirements/" + name + "/tasks/" + encodeURIComponent(taskId) + suffix;
+      const response = await host.subprojectRequest({ path, signal, body, method: body ? "POST" : undefined });
+      const data: unknown = await response.json().catch(() => undefined);
+      signal.throwIfAborted();
+      return decode(data);
+    }, name);
+  }
+
+  function task(id: string) {
+    return (data: unknown) => {
+      if (!validTask(data) || data.taskId !== id) throw failure("invalid_task", "ExecutionError");
+      return data;
+    };
+  }
+
   return {
+    getTask: (name, id, opts) => taskRequest(name, id, "", opts, task(id)),
+    cancelTask: (name, id, opts) => taskRequest(name, id, ":cancel", opts, task(id), {}),
+    submitToolResult: (name, id, result, opts) =>
+      taskRequest(name, id, "/tool-results", opts, task(id), result, validResult),
+    verifyReceipt: (name, id, receipt, opts) => taskRequest(name, id, "/receipt:verify", opts, data => {
+      if (!data || typeof data !== "object" || !("valid" in data) || data.valid !== true)
+        throw failure("invalid_response", "ExecutionError");
+      return true;
+    }, receipt, validReceipt),
+    getTaskResources: (name, id, opts) => taskRequest(name, id, "/resources", opts, data => {
+      if (!validResources(data)) throw failure("invalid_response", "ExecutionError");
+      return data;
+    }),
     open: opts => use(opts, async () => {}),
     refresh: opts => use(opts, async () => {}, undefined, true),
     status: opts => use(opts, async (child, signal) => {

@@ -227,3 +227,12 @@ test("task budget denials preserve native codes and A2A reasons without disablin
     assert.equal(error.retryable, false);
   }
 });
+
+test("SP7 native stream sends consumer tools and keeps the tool call", async t => {
+  const consumerTools = [{ name: "count", execution: "consumer" }];
+  const toolCall = { toolCallId: "call-1", name: "count", arguments: { values: [] } };
+  const { agent, calls } = await setup(t, () => sse({ ...task, toolCall }));
+  for await (const event of agent.streamMessage({ input: "count", consumerTools }))
+    assert.deepEqual(event.task.toolCall, toolCall);
+  assert.deepEqual(calls[0].body.consumerTools, consumerTools);
+});
