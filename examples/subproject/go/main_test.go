@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -315,5 +316,47 @@ func TestSubprojectLiveSP5(t *testing.T) {
 				t.Fatal(err, out.String(), opens, sends, beats, reads, ids)
 			}
 		})
+	}
+}
+
+func TestSP7FreshProcess(t *testing.T) {
+	hello, detail := subprojectFixtures(t)
+	base := "/v1/projects/" + detail.ID + "/requirements/writer/tasks/"
+	receipt := fmt.Sprintf(`{"receiptId":"receipt","taskId":"done","nodeId":"worker","attemptId":"attempt","leaseVersion":1,"resultDigest":"%s","issuedAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-02T00:00:00Z"}`, strings.Repeat("a", 64))
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", "Thu, 01 Jan 2026 00:00:00 GMT")
+		if r.Header.Get("Authorization") != "Bearer example" {
+			t.Error("wrong credentials")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/handshake":
+			calls = append(calls, "open")
+			json.NewEncoder(w).Encode(hello)
+		case "GET " + base + "done":
+			calls = append(calls, "read")
+			fmt.Fprintf(w, `{"taskId":"done","contextId":"ctx","status":"completed","output":{"summary":"fixture result"},"executionReceipt":%s}`, receipt)
+		case "POST " + base + "done/receipt:verify":
+			calls = append(calls, "verify")
+			var proof corgi.ExecutionReceipt
+			if json.NewDecoder(r.Body).Decode(&proof) != nil || proof.ReceiptID != "receipt" {
+				t.Error("missing proof")
+			}
+			fmt.Fprint(w, `{"valid":true}`)
+		case "POST " + base + "pending:cancel":
+			calls = append(calls, "cancel")
+			fmt.Fprint(w, `{"taskId":"pending","contextId":"ctx2","status":"canceled"}`)
+		default:
+			t.Error(r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cmd := exec.Command("bash", "run.sh")
+	cmd.Env = append(os.Environ(), "CORGI_ENDPOINT="+srv.URL, "CORGI_API_KEY=example", "CORGI_PARENT=testing", "CORGI_EXTERNAL_ID=WS-001", "CORGI_SP7_TASK_ID=done", "CORGI_SP7_CANCEL_ID=pending", "CORGI_SP5_LIVE=")
+	out, err := cmd.CombinedOutput()
+	srv.Close()
+	if err != nil || string(out) != "SP7_OK\n" || strings.Join(calls, ",") != "open,read,verify,cancel" {
+		t.Fatal(err, string(out), calls)
 	}
 }
