@@ -225,6 +225,24 @@ async function lifecycle(parent, { id, externalProjectId }, endpoint, apiKey) {
   }
 }
 
+async function reopened(parent, externalProjectId, taskId, cancelId) {
+  assert.ok(taskId && cancelId && taskId !== cancelId);
+  const child = parent.subprojectRef(externalProjectId);
+  try {
+    await child.open();
+    const task = await child.getTask("writer", taskId);
+    assert.equal(task.status, "completed");
+    assert.equal(task.output?.summary, "fixture result");
+    assert.ok(task.executionReceipt);
+    assert.equal(await child.verifyReceipt("writer", taskId, task.executionReceipt), true);
+    const canceled = await child.cancelTask("writer", cancelId);
+    assert.equal(canceled.status, "canceled");
+  } finally {
+    await child.close();
+  }
+  return "SP7_OK";
+}
+
 async function main() {
   const { CORGI_ENDPOINT: endpoint, CORGI_API_KEY: apiKey, CORGI_PARENT: ref,
     CORGI_EXTERNAL_ID: externalProjectId } = process.env;
@@ -235,6 +253,8 @@ async function main() {
   const client = Corgi.connect({ endpoint, apiKey, ref, deferHandshake: sp3, allowInsecureHttp: loopback(endpoint) });
   try {
     const parent = client.project(ref);
+    if (process.env.CORGI_SP7_TASK_ID !== undefined)
+      return await reopened(parent, externalProjectId, process.env.CORGI_SP7_TASK_ID, process.env.CORGI_SP7_CANCEL_ID);
     if (process.env.CORGI_SP4_LIVE === "1") return await transfer(parent, externalProjectId);
     if (sp3) return await governance(parent, externalProjectId);
     const input = { externalProjectId, name: "結帳流程測試" };
