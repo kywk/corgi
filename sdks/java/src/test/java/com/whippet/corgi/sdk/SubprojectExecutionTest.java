@@ -200,16 +200,14 @@ class SubprojectExecutionTest {
             taskCall("GET", "", null);
             assertEquals(1, calls.stream().filter(c -> c.path.equals("/v1/handshake")).count());
             String digest = "ab".repeat(32);
-            var receipt = Map.of("taskId", taskId, "attemptId", "a1", "nodeId", "n1", "receiptId", "r1",
-                    "resultDigest", digest, "leaseVersion", 2, "issuedAt", "2026-01-01T00:00:00.100Z",
-                    "expiresAt", "2026-01-02T08:00:00+08:00");
-            reply(200, Map.of("taskId", taskId, "contextId", "ctx_example", "status", "completed",
-                    "output", "ok", "executionReceipt", receipt));
+            var sp7 = mapper.readTree(samples.resolve("sp7.json").toFile()).required("wire");
+            var receipt = sp7.at("/verify/body");
+            reply(200, sp7.at("/completed/response"));
             var result = new ToolResult("call1", "msg1", "completed", Map.of("value", 7));
             var done = child.submitToolResult("writer", taskId, result);
             taskCall("POST", "/tool-results", Map.of("toolCallId", "call1", "messageId", "msg1",
                     "status", "completed", "output", Map.of("value", 7)));
-            assertEquals("ok", done.getOutput().asText());
+            assertEquals("fixture result", done.getOutput().get("summary").asText());
             for (int i = 0; i < 2; i++) {
                 assertEquals("completed", child.cancelTask("writer", taskId).getState());
                 taskCall("POST", ":cancel", Map.of());
@@ -224,6 +222,9 @@ class SubprojectExecutionTest {
             taskCall("GET", "/resources", null);
             assertEquals("1", loaded.version());
             assertEquals(new TaskResources.File("references/a.md", digest), loaded.files().get(0));
+            reply(200, Map.of("valid", false));
+            assertEquals("invalid_response", assertThrows(SubprojectException.class,
+                    () -> child.verifyReceipt("writer", taskId, done.getExecutionReceipt())).getCode());
             reply(200, Map.of("valid", "true"));
             assertEquals("invalid_response", assertThrows(SubprojectException.class,
                     () -> child.verifyReceipt("writer", taskId, done.getExecutionReceipt())).getCode());

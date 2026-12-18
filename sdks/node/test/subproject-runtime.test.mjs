@@ -471,11 +471,9 @@ test("AC15 a replacement key has its own lease, evidence and ETag after rotation
 
 const { taskId } = sp2.send.response;
 const taskPath = `/v1/projects/${id}/requirements/writer/tasks/${taskId}`;
-const receipt = {
-  receiptId: "receipt-1", taskId, nodeId: "node-1", attemptId: "attempt-1", leaseVersion: 2,
-  resultDigest: "a".repeat(64), issuedAt: "2026-12-18T01:00:00Z", expiresAt: "2026-12-18T02:00:00Z",
-};
-const completed = { ...sp2.send.response, status: "completed", output: "ok", executionReceipt: receipt };
+const sp7 = vectors("sp7.json");
+const completed = sp7.completed.response;
+const receipt = sp7.verify.body;
 const result = { toolCallId: "call-1", messageId: "result-1", status: "completed", output: { count: 3 } };
 
 test("SP7 fresh client reads by requirement without a current agent or a local pin", async t => {
@@ -499,7 +497,7 @@ test("SP7 fresh client reads by requirement without a current agent or a local p
   assert.equal(await child.verifyReceipt("writer", taskId, read.executionReceipt), true);
   for (let i = 0; i < 2; i++) assert.deepEqual(await child.cancelTask("writer", taskId), completed);
   assert.deepEqual(requests, [
-    ["GET", taskPath, undefined], ["POST", taskPath + "/receipt:verify", receipt],
+    ["GET", sp7.completed.path, undefined], ["POST", sp7.verify.path, receipt],
     ["POST", taskPath + ":cancel", {}], ["POST", taskPath + ":cancel", {}],
   ]);
   await child.close();

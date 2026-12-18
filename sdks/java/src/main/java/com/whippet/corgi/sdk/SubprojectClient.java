@@ -138,8 +138,8 @@ public final class SubprojectClient implements AutoCloseable {
 
     public boolean verifyReceipt(String name, String taskId, ExecutionReceipt receipt) {
         return request(name, taskId, "/receipt:verify", Objects.requireNonNull(receipt), node -> {
-            if (!node.path("valid").isBoolean()) throw NativeMessage.invalidResponse();
-            return node.get("valid").booleanValue();
+            if (!node.path("valid").isBoolean() || !node.get("valid").booleanValue()) throw NativeMessage.invalidResponse();
+            return true;
         });
     }
 

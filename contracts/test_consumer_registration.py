@@ -185,6 +185,16 @@ class RegistrationTest(unittest.TestCase):
         validator("ToolResult").validate(result | {"status": "failed", "output": "unavailable"})
         self.reject("ToolResult", result | {"status": "working"}, result | {"attemptId": "a1"})
 
+    def test_sp7_sdk_evidence(self):
+        wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp7.json").read_text())["wire"]
+        task, verify = wire["completed"]["response"], wire["verify"]
+        validator("Task").validate(task)
+        validator("ExecutionReceipt").validate(verify["body"])
+        validator("ReceiptVerification").validate(verify["response"])
+        self.assertEqual(task["executionReceipt"], verify["body"])
+        answer = json.dumps(task["output"], separators=(",", ":")).encode()
+        self.assertEqual(hashlib.sha256(answer).hexdigest(), verify["body"]["resultDigest"])
+
     def test_task_evidence(self):
         receipt = dict(receiptId="r1", taskId="t1", nodeId="n1", attemptId="a1", leaseVersion=2,
                        resultDigest="a" * 64, issuedAt="2026-12-18T00:00:00Z", expiresAt="2026-12-18T01:00:00Z")

@@ -1,0 +1,45 @@
+{
+  "wire": {
+    "completed": {
+      "method": "GET",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/requirements/writer/tasks/task_example",
+      "http": 200,
+      "response": {
+        "taskId": "task_example",
+        "contextId": "ctx_example",
+        "status": "completed",
+        "output": {
+          "summary": "fixture result"
+        },
+        "executionReceipt": {
+          "receiptId": "sample-receipt",
+          "taskId": "task_example",
+          "nodeId": "node-example",
+          "attemptId": "attempt-example",
+          "leaseVersion": 2,
+          "resultDigest": "82b448f3725c92d24603a69cf1d9fe1340e742859ae85018412c82c6567e5dab",
+          "issuedAt": "2026-01-01T00:00:00.123456Z",
+          "expiresAt": "2026-01-02T00:00:00.123456Z"
+        }
+      }
+    },
+    "verify": {
+      "method": "POST",
+      "path": "/v1/projects/prj_019b4a2e-7c12-7000-8000-123456789ab1/requirements/writer/tasks/task_example/receipt:verify",
+      "http": 200,
+      "body": {
+        "receiptId": "sample-receipt",
+        "taskId": "task_example",
+        "nodeId": "node-example",
+        "attemptId": "attempt-example",
+        "leaseVersion": 2,
+        "resultDigest": "82b448f3725c92d24603a69cf1d9fe1340e742859ae85018412c82c6567e5dab",
+        "issuedAt": "2026-01-01T00:00:00.123456Z",
+        "expiresAt": "2026-01-02T00:00:00.123456Z"
+      },
+      "response": {
+        "valid": true
+      }
+    }
+  }
+}

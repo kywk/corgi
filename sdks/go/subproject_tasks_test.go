@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -15,6 +16,14 @@ import (
 
 func TestSubprojectTaskLifecycle(t *testing.T) {
 	cases := runtimeCases(t)
+	data, err := os.ReadFile("../../integration/testdata/subproject/sp7.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample struct{ Wire map[string]subprojectCase }
+	if err := json.Unmarshal(data, &sample); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		const id = "task_example"
@@ -23,8 +32,8 @@ func TestSubprojectTaskLifecycle(t *testing.T) {
 		base := strings.TrimSuffix(send.Path, "/messages:send")
 		path := base + "/requirements/writer/tasks/" + id
 		digest := strings.Repeat("a", 64)
-		receipt := fmt.Sprintf(`{"receiptId":"r","taskId":"task_example","nodeId":"node","attemptId":"attempt","leaseVersion":2,"issuedAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-02T00:00:00Z","resultDigest":"%s"}`, digest)
-		complete := `{"taskId":"task_example","contextId":"ctx_example","status":"completed","output":"ok","executionReceipt":` + receipt + "}"
+		receipt := string(sample.Wire["verify"].Body)
+		complete := string(sample.Wire["completed"].Response)
 		waiting := `{"taskId":"task_example","contextId":"ctx_example","status":"input_required","toolCall":{"toolCallId":"call","name":"lookup","arguments":{"id":"a"}}}`
 		send.Body = json.RawMessage(`{"name":"writer","bindingId":"bind_writer","bindingRevision":1,"messageId":"sample-1","input":"測試","consumerTools":[{"name":"lookup","execution":"consumer"}]}`)
 		send.Response = json.RawMessage(waiting)
@@ -44,11 +53,12 @@ func TestSubprojectTaskLifecycle(t *testing.T) {
 		}
 		add("", "", waiting, 200)
 		add("/tool-results", result, complete, 200)
-		add("", "", complete, 200)
+		steps = append(steps, sample.Wire["completed"])
 		for range 2 {
 			add(":cancel", "{}", complete, 200)
 		}
-		add("/receipt:verify", receipt, `{"valid":true}`, 200)
+		steps = append(steps, sample.Wire["verify"])
+		add("/receipt:verify", receipt, `{"valid":false}`, 200)
 		add("/resources", "", resources, 200)
 		add("/resources", "", strings.Replace(resources, "refs/a", "../a", 1), 200)
 		add("", "", strings.Replace(complete, id, "other", 1), 200)
@@ -111,7 +121,7 @@ func TestSubprojectTaskLifecycle(t *testing.T) {
 			t.Fatal(task, err)
 		}
 		task, err = h.GetTask(ctx, name, id)
-		if err != nil || task.Output != "ok" || task.ExecutionReceipt == nil {
+		if err != nil || task.Output.(map[string]any)["summary"] != "fixture result" || task.ExecutionReceipt == nil {
 			t.Fatal(task, err)
 		}
 		for range 2 {
@@ -123,6 +133,9 @@ func TestSubprojectTaskLifecycle(t *testing.T) {
 		proof := *task.ExecutionReceipt
 		if valid, err := h.VerifyReceipt(ctx, name, id, proof); err != nil || !valid {
 			t.Fatal(valid, err)
+		}
+		if _, err = h.VerifyReceipt(ctx, name, id, proof); err == nil {
+			t.Fatal("accepted invalid verification response")
 		}
 		loaded, err := h.GetTaskResources(ctx, name, id)
 		if err != nil || len(loaded.Skills) != 1 || loaded.Skills[0].Files[0].SHA256 != digest {

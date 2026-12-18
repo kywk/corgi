@@ -148,7 +148,7 @@ func (h *Subproject) VerifyReceipt(ctx context.Context, name, taskID string, rec
 		return false, err
 	}
 	var result struct{ Valid *bool }
-	if json.Unmarshal(raw, &result) != nil || result.Valid == nil {
+	if json.Unmarshal(raw, &result) != nil || result.Valid == nil || !*result.Valid {
 		return false, h.wrap(invalidTask(), name)
 	}
 	return *result.Valid, nil
