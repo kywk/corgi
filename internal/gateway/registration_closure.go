@@ -41,6 +41,7 @@ func reviewRef(raw any) (string, crObject) {
 }
 
 type reviewClosure struct {
+	inherited            *subprojectBinding
 	op                   *operation
 	local                map[resourceKey]regItem
 	root                 string
@@ -89,6 +90,9 @@ func (c *reviewClosure) resolve(k resourceKey, ref crObject) error {
 		pin, err = c.op.proposedResource(local)
 	} else {
 		pin, err = c.op.grantedResource(k, ref)
+		if err == sql.ErrNoRows && c.inherited != nil && k.kind == "skill" && !strings.HasPrefix(k.name, "platform.") {
+			pin, err = c.op.inheritedSkill(*c.inherited, k, ref)
+		}
 	}
 	if err == sql.ErrNoRows {
 		return block("dependency_unavailable")

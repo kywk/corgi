@@ -192,8 +192,14 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 
 func pw07PublishPackage(t *testing.T, f fixture) agentresources.Ref {
 	t.Helper()
+	return publishTestSkillPackage(t, f, "summary", "Published Skill instructions.\n")
+}
+
+func publishTestSkillPackage(t *testing.T, f fixture, slug, body string) agentresources.Ref {
+	t.Helper()
 	entry, aux := []byte("# Skill"), []byte("Fixture notes")
 	settings := testAgentResourcePackageSettings(entry)
+	settings.Slug, settings.TextBody = slug, body
 	settings.Package.Attachments = append(settings.Package.Attachments, agentresources.Attachment{
 		Path: "notes.txt", SizeBytes: len(aux), SHA256: agentresources.Digest(aux),
 	})

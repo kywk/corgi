@@ -151,14 +151,21 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 	if err != nil {
 		return p, err
 	}
-	closure := reviewClosure{op: op, seen: map[resourceKey]reviewResource{}, active: map[resourceKey]bool{}, missing: []string{}, tools: []string{}, caps: []string{}}
+	closure := reviewClosure{op: op, inherited: &b, seen: map[resourceKey]reviewResource{}, active: map[resourceKey]bool{}, missing: []string{}, tools: []string{}, caps: []string{}}
 	if err := closure.visit(p.Item.declaration); err != nil {
 		return p, err
 	}
 	p.Missing, p.Resources, p.Tools, p.Caps = closure.missing, closure.pins, reviewSet(closure.tools), reviewSet(closure.caps)
 	skills, harnesses, hashes := []crObject{}, []crObject{}, []string{}
+	localHashes := []string{}
+	var packages []reviewResource
 	for _, r := range p.Resources {
 		hashes = append(hashes, r.Hash)
+		if r.Source == "override" {
+			packages = append(packages, r)
+		} else {
+			localHashes = append(localHashes, r.Hash)
+		}
 		if r.Kind == "skill" {
 			skills = append(skills, r.ref())
 		} else {
@@ -175,13 +182,24 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 		}
 	}
 	p.Contract = crObject{"skills": skills, "harnesses": harnesses, "capabilities": p.Caps, "requiredTools": p.Tools}
-	p.Policy = crObject{"policyRevision": project.PolicyVersion, "requiredTools": p.Tools, "governance": governance, "resourceHashes": hashes, "dispatchPolicy": "require-online"}
+	p.Policy = crObject{"policyRevision": project.PolicyVersion, "requiredTools": p.Tools, "governance": governance, "resourceHashes": localHashes, "dispatchPolicy": "require-online"}
+	// The project policy already pins and loads these packages. Do not
+	// create a second registration mount or import parent namespace grants.
+	if len(packages) > 0 {
+		p.Policy["inheritedResourceHashes"] = hashes
+		p.Resources = slices.DeleteFunc(p.Resources, func(r reviewResource) bool { return r.Source == "override" })
+	}
 	plans, err := op.publicationPlans(p, project)
 	if err != nil {
 		return p, err
 	}
 	for _, plan := range plans {
 		if plan.ID == id && plan.Revision == rev {
+			for _, r := range packages {
+				if len(plan.Members) != 1 || !hasChildPackage(plan.snapshots[plan.Members[0]], r) {
+					plan.Missing = append(plan.Missing, "dependency_unavailable:skill:"+r.Name)
+				}
+			}
 			return plan, nil
 		}
 	}
@@ -189,18 +207,70 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 	return p, nil
 }
 
-func (op *operation) parentResourcesMatch(b subprojectBinding, hashes []string) (bool, error) {
-	var approved []string
-	err := op.row(`SELECT ARRAY(SELECT jsonb_array_elements_text(src.policy_snapshot->'resourceHashes'))
- FROM gateway_subprojects s JOIN gateway_subproject_mappings m
- ON (m.workspace_id,m.project_id,m.epoch,m.local_access_client_id)=(s.workspace_id,s.project_id,s.epoch,$5)
+const parentBindingSource = `WITH src AS (SELECT src.* FROM gateway_subprojects s JOIN gateway_subproject_mappings m
+ ON (m.workspace_id,m.project_id,m.epoch,m.local_access_client_id)=(s.workspace_id,s.project_id,s.epoch,$3)
  JOIN gateway_binding_revisions src ON
  (src.workspace_id,src.project_id,src.access_client_id)=(s.parent_workspace_id,s.parent_project_id,m.access_client_id)
- WHERE s.workspace_id=$1 AND s.project_id=$2 AND m.source_workspace_id=s.parent_workspace_id AND src.requirement_id=$3 AND src.requirement_revision=$4
+ WHERE s.workspace_id=$1 AND s.project_id=$2 AND m.source_workspace_id=s.parent_workspace_id AND src.requirement_id=$4 AND src.requirement_revision=$5
  AND src.status IN ('approved','enabled','disabled','revoked','retired')
- ORDER BY src.created_at DESC,src.revision DESC LIMIT 1 FOR SHARE OF src`, op.actor.WorkspaceID, op.actor.ProjectID, b.sourceID, b.RequirementRevision, b.LocalClient).Scan(pq.Array(&approved))
+ ORDER BY src.created_at DESC,src.revision DESC LIMIT 1 FOR SHARE OF src)`
+
+func (op *operation) parentResourcesMatch(b subprojectBinding, hashes []string) (bool, error) {
+	var approved []string
+	err := op.row(parentBindingSource+`SELECT ARRAY(SELECT jsonb_array_elements_text(src.policy_snapshot->'resourceHashes'))
+ FROM src`, op.regArgs(b.sourceID, b.RequirementRevision)...).Scan(pq.Array(&approved))
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
 	return slices.Equal(hashes, approved), err
+}
+
+// Match only an approved parent pin for this mapping and an explicit local
+// override. The registration hash includes dependencies, while text_sha256
+// identifies the actual package instructions.
+func (op *operation) inheritedSkill(b subprojectBinding, k resourceKey, ref crObject) (reviewResource, error) {
+	r := reviewResource{Name: k.name, Kind: k.kind, Source: "override", Status: "enabled"}
+	var raw []byte
+	var label string
+	var matches int
+	err := op.row(parentBindingSource+`
+ SELECT o.resource_id,o.resource_revision,v.content_hash,c.declaration,coalesce(c.declaration->>'version',''),count(*) OVER ()
+ FROM src JOIN gateway_binding_resources br ON (br.workspace_id,br.project_id,br.access_client_id,br.binding_id,br.binding_revision)=
+ (src.workspace_id,src.project_id,src.access_client_id,src.binding_id,src.revision)
+ JOIN gateway_registration_resources r ON (r.workspace_id,r.project_id,r.id)=(br.workspace_id,br.project_id,br.project_resource_id)
+ JOIN gateway_namespace_grants g ON (g.workspace_id,g.project_id,g.namespace,g.access_client_id)=(r.workspace_id,r.project_id,r.namespace,br.access_client_id)
+ JOIN gateway_registration_resource_revisions v ON (v.workspace_id,v.project_id,v.resource_id,v.revision)=(r.workspace_id,r.project_id,r.id,br.resource_revision)
+ JOIN gateway_registration_candidates c ON (c.workspace_id,c.project_id,c.access_client_id,c.id)=(v.workspace_id,v.project_id,v.source_client_id,v.candidate_id)
+ JOIN gateway_agent_resource_policy_project_overrides o ON (o.workspace_id,o.project_id)=($1,$2)
+ JOIN gateway_agent_resource_policy_current cur ON (cur.resource_id,cur.revision)=(o.resource_id,o.policy_revision)
+ JOIN gateway_agent_resource_versions a ON (a.resource_id,a.revision)=(o.resource_id,o.resource_revision)
+ WHERE src.status IN ('approved','enabled','disabled') AND g.can_reference AND r.kind='skill' AND r.namespace||'.'||r.name=$6 AND v.status='enabled'
+ AND v.managed_resource_id IS NULL AND ($7::bigint IS NULL OR v.revision=$7)
+ AND a.settings->>'slug'=r.name AND a.text_sha256=c.text_sha256 AND a.settings#>>'{package,version}' IS NOT NULL
+ AND (c.declaration->>'version' IS NULL OR a.settings#>>'{package,version}'=c.declaration->>'version')`, op.regArgs(b.sourceID, b.RequirementRevision, k.name, ref["revision"])...).Scan(&r.ID, &r.Revision, &r.Hash, &raw, &label, &matches)
+	if err != nil {
+		return r, err
+	}
+	if matches != 1 || !regVersionMatch(regString(ref, "version"), label) {
+		return r, sql.ErrNoRows
+	}
+	r.Declaration, err = regObject(raw)
+	return r, err
+}
+
+func hasChildPackage(s CompanyAgentSnapshot, r reviewResource) bool {
+	if s.Resources == nil || s.ResourcePolicy == nil {
+		return false
+	}
+	for _, d := range s.ResourcePolicy.Decisions {
+		if !d.Included || d.PolicySource != "project_override" || d.ResourceID != r.ID || d.ResourceRevision != r.Revision {
+			continue
+		}
+		for _, e := range s.Resources.Entries {
+			if e.Kind == "skill" && e.Package != nil && e.Ref != nil && e.Ref.ResourceID == r.ID && e.Ref.Revision == r.Revision {
+				return true
+			}
+		}
+	}
+	return false
 }

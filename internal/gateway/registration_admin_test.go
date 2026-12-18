@@ -19,6 +19,10 @@ type reviewFixture struct {
 }
 
 func newReviewFixture(t *testing.T, resources bool) *reviewFixture {
+	return newVersionedReviewFixture(t, resources, "")
+}
+
+func newVersionedReviewFixture(t *testing.T, resources bool, version string) *reviewFixture {
 	g, key, _ := pa21Fixture(t)
 	g.ldap = &ldapLogin{issuer: "fixture", configID: "registration"}
 	f := &reviewFixture{t: t, g: g, key: key, sessions: map[string]string{}}
@@ -40,6 +44,9 @@ func newReviewFixture(t *testing.T, resources bool) *reviewFixture {
 	if resources {
 		a["requiredSkills"] = []any{"erp.check"}
 		r = append(r, crObject{"kind": "skill", "name": "erp.check", "content": "check"})
+	}
+	if version != "" {
+		r[0].(crObject)["version"] = version
 	}
 	m := crDeclaration("alpha", []any{a}, r)
 	v := pa21Request(t, g, key, crReg, crWire(m), 201)

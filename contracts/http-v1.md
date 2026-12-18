@@ -142,6 +142,8 @@ P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Worksp
 
 首次使用或主動開啟才握手。使用正式子案 ID 呼叫 `GET /v1/projects/{project}/availability`。傳入 manifestHash 或改用 POST availability/query 回 400 `invalid_request`。預設每 10 秒更新，同身分、Key 範圍及正式 ID 共用追蹤，最後一個使用者釋放後停止。304 不延長證據，失權時丟棄舊快照。
 
+子案配給預覽可用當地管理端套件滿足母案已核准的專案 Skill。Gateway 依目前移轉期與來源 Access Client 核對母案配給固定的技能版本、命名空間引用權與啟用狀態。子案須以專案例外掛載唯一相符的套件，套件 slug 對應技能短名、文字 SHA-256 相同，母案有版本標籤時套件版本也須相同。選定的當地 Agent 必須實際納入該版本。缺件時預覽回報 `dependency_unavailable:skill:<完整名稱>`。此途徑不授予子案註冊權，也不重複載入技能文字。
+
 子案持續繼承建立者在母案已核准的需求與必要 Skill。新增需求待配置，移除或不相容的版本立即阻擋該項新件。摘要的 `configured`、`available`、`total` 分別計算可見的已配置、可接新件與全部需求。狀態依序判定如下。
 
 | 狀態 | 條件 |

@@ -176,6 +176,8 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 
 ## 使用同一把母案 Key 執行多個子案（SP2）
 
+若母案需求引用 `team.summary`，管理員可將 slug 為 `summary` 的已發布 Skill 套件透過子案專案例外掛載給當地 Agent。套件文字須與母案核准內容逐位元組相同，已宣告的版本標籤也須相符。預覽若列出 `dependency_unavailable`，請核對母案技能狀態、命名空間引用權、當地套件與 Agent 適用範圍，再重新預覽。Go、Java 與 Node.js 仍只在母案送出 Manifest。
+
 1. 在同一工作區為來源保留母案 `discover`、`invoke` 與所需目標權限。管理員為每案選擇當地 Agent 發布版本，預覽後明確核准與啟用。兩案可將同一需求配給不同供應商。只啟用 writer 時，兩案都會顯示 `PARTIALLY_AVAILABLE`。
 2. 以不同外部 ID 在同一 Client 取得兩個參照。Go 使用 `NewSubprojectClient` 的 `Open(ctx, id)`，Java 使用 `project.openSubproject(id)`，Node.js 使用 `parent.subprojectRef(id)` 再呼叫 `open()`。依需求名稱呼叫 writer，SDK 會帶入該案的正式 ID 和配給版本。子案只做 discover 握手，不傳 Manifest。
 3. 使用狀態查詢確認各項可用性。預設約每 10 秒更新，主動 refresh 會與進行中的更新共用請求。304 不延長證據。未配給的 reviewer 回 `agent_not_configured`，等待重新核准後再更新狀態，不自動重送或改送母案。失權時丟棄快照。
