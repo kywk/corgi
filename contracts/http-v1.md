@@ -198,13 +198,13 @@ HTTP v1 與握手 1.0 沿用原版本。以下以正式子案 ID、接受時的�
 
 #### 消費端工具
 
-messages:send 和 messages:stream 可加 `"consumerTools":[{"name":"lookup","execution":"consumer"}]`，限需求核准的工具。等待時 Task 帶 `"status":"input_required","toolCall":{"toolCallId":"call1","name":"lookup","arguments":{"id":42}}`。消費端負責授權、執行、去重與稽核，使用受管帳密，任務及工具欄位禁止夾帶秘密。子案仍禁止直接核銷、取得租約、註冊、工作流及借用母案授權。
+messages:send 和 messages:stream 可加 `"consumerTools":[{"name":"lookup","execution":"consumer"}]`，宣告隨核准的子案需求及配給固定，僅限受管節點。名稱由消費端選定，不加入節點工具權限。等待時 Task 帶 `"status":"input_required","toolCall":{"toolCallId":"call1","name":"lookup","arguments":{"id":42}}`。消費端負責授權、執行、去重與稽核，使用受管帳密，任務及工具欄位禁止夾帶秘密。子案仍禁止直接核銷、取得租約、註冊、工作流及借用母案授權。
 
 以原主體、有效配給回填 `{"toolCallId":"call1","messageId":"m2","status":"completed","output":{"found":true}}`。失敗用 `failed`，仍須提供 output。完全相同的重送回原結果，內容衝突或不在等待中回 409 `tool_result_conflict`，未核准或未宣告回 403 `tool_not_allowed`。回填僅代表消費端陳述。
 
 #### 最終執行回條
 
-Gateway 僅依已接受的最終執行紀錄產生 `executionReceipt`，限具 read 的原主體及子案可見節點。無法證實時省略，禁止以最新派工推斷。欄位為字串 receiptId、taskId、nodeId、attemptId，整數 leaseVersion，小寫十六進位 SHA-256 resultDigest，以及 RFC 3339 時間 issuedAt、expiresAt。回條自簽發起有效 24 小時。查核逐欄比對伺服器紀錄及結果摘要。偽造、錯誤 attempt 或撤銷回 403 `receipt_invalid`，過期回 410 `receipt_expired`。消費端須查核成功且結果摘要相符才採認。
+Gateway 僅依已接受的最終執行紀錄產生 `executionReceipt`，限具 read 的原主體及子案可見節點。無法證實時省略，禁止以最新派工推斷。欄位為字串 receiptId、taskId、nodeId、attemptId，整數 leaseVersion，小寫十六進位 SHA-256 resultDigest，以及 RFC 3339 時間 issuedAt、expiresAt。issuedAt 為完成時間，回條自完成起有效 24 小時，重讀不展延。resultDigest 取自受管節點成功完成後 Gateway 保存的 answer 資料 part 原始位元組。查核逐欄比對伺服器紀錄及結果摘要。偽造、錯誤 attempt 或撤銷回 403 `receipt_invalid`，過期回 410 `receipt_expired`。消費端須查核成功且結果摘要相符才採認。
 
 #### 技能載入證據
 

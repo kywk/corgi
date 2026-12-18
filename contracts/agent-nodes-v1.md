@@ -176,3 +176,13 @@ runtime 套用核准的 `max_tokens` 或 `max_completion_tokens`，由供應商�
 | A2 | 先確認 Gateway 無法連 fixture provider，僅開 `node_direct`。用已分配 Agent ID 送件，核對一次 provider 呼叫、同一 attempt 的模型收據，以及原使用者可讀的 `result_ref`。更換節點後，原請求重送仍回原任務，同一 Agent 可接受新工作。Gateway 掛於子路徑時，`gateway_url` 須包含該前綴。 | 移除該 Project 的就緒模型，claim 回 204、任務排隊。復原就緒後若 provider 中斷，對帳為 `unknown` 或 `failed`，Gateway 無 provider 呼叫。另一個 Project 的同名模型無法使任務就緒。 |
 | A3 | `gateway` 路由的節點用 `/model` 完成任務且重送不再次呼叫 provider。直連 attempt 預留兩次，`succeeded` 一次、`unknown` 一次，重送後回收仍只增加兩次已使用額度。 | 兩條路徑對使用者取消後的新呼叫回 `409 stale_lease`，超出額度回 `409 model_budget_exhausted`。更換直連摘要回 `409 idempotency_conflict`。直連 provider 失敗時可關聯收據，回應及紀錄不含憑證。 |
 | A5 | `manager/gateway` 與 `worker/node_direct` 各以獨立 ID、token 及設定報到。停止其中一個，另一個繼續心跳。重啟以原身分完成對帳再領件，兩者皆由節點主動連出。 | 用 Manager token 呼叫 Worker 的節點路徑回 `404 not_found`。以 Worker 的 token 提報 `kind: "manager"` 回 `409 invalid_state`。`/corgi` 路徑誤寫、TLS 未信任或憑證失效時皆無法完成報到。 |
+
+## 子案消費端工具
+
+受管節點從領件的 `consumer_tools` 讀取這次宣告。自訂 Worker 僅可對清單內的名稱請求消費端操作，不能藉此取得 Corgi grant、租約或執行權。完成當次回收後以原租約版本提交以下本文，省略 output、result_ref 和 dispatch_outcome。
+
+```json
+{"lease_version":1,"reclaimed":true,"status":"waiting_input","tool_call":{"toolCallId":"lookup-1","name":"lookup","arguments":{"id":"example"}}}
+```
+
+同一任務不得重用呼叫 ID。未宣告回 403 `tool_not_allowed`，重複呼叫衝突回 409 `tool_result_conflict`。消費端以 [HTTP v1 的工具回填](http-v1.md#消費端工具)回覆。下一次領件從 `resume_input.toolResult` 讀取結果。結果由消費端陳述，不能取代執行回條。參數及結果不得攜帶秘密。見[自訂 Worker 範例](../runtime/README.md)。

@@ -24224,7 +24224,7 @@
     "/v1/projects/{project}/messages:send": {
       "post": {
         "operationId": "sendMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 限已核准工具，越權回 403 tool_not_allowed。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 隨核准配給固定，由消費端自行授權。一般專案或遠端派工宣告工具回 403 tool_not_allowed。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -24399,7 +24399,7 @@
     "/v1/projects/{project}/messages:stream": {
       "post": {
         "operationId": "streamMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 限已核准工具，越權回 403 tool_not_allowed。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 隨核准配給固定，由消費端自行授權。一般專案或遠端派工宣告工具回 403 tool_not_allowed。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -37831,6 +37831,10 @@
           "policy_version"
         ],
         "properties": {
+          "consumer_tools": {
+            "$ref": "#/components/schemas/RegistrationMessage/properties/consumerTools",
+            "description": "只供子案要求消費端執行，不授予節點執行權。"
+          },
           "worker_pool": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -38149,6 +38153,7 @@
           "reclaimed"
         ],
         "properties": {
+          "tool_call": {"$ref": "#/components/schemas/RegistrationTask/properties/toolCall"},
           "lease_version": {
             "$ref": "#/components/schemas/PositiveInteger"
           },
@@ -38192,6 +38197,13 @@
           }
         },
         "allOf": [
+          {
+            "if": {"required": ["tool_call"]},
+            "then": {
+              "properties": {"status": {"const": "waiting_input"}},
+              "not": {"anyOf": [{"required": ["output"]}, {"required": ["result_ref"]}]}
+            }
+          },
           {
             "if": {
               "required": [
@@ -55202,7 +55214,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "toolCallId": {"type": "string", "minLength": 1},
+              "toolCallId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
               "name": {"type": "string", "minLength": 1},
               "arguments": {"type": "object"}
             },
@@ -55221,7 +55233,7 @@
           "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
           "nodeId": {"type": "string", "minLength": 1},
           "attemptId": {"type": "string", "minLength": 1},
-          "leaseVersion": {"type": "integer"},
+          "leaseVersion": {"type": "integer", "minimum": 1},
           "resultDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "issuedAt": {"type": "string", "format": "date-time"},
           "expiresAt": {"type": "string", "format": "date-time"}
@@ -55232,7 +55244,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "toolCallId": {"type": "string", "minLength": 1},
+          "toolCallId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
           "messageId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
           "status": {"type": "string", "enum": ["completed", "failed"]},
           "output": {"type": ["object", "string"]}
@@ -55287,6 +55299,7 @@
           "manifestHash": {"$ref": "#/components/schemas/RegistrationDigest"},
           "consumerTools": {
             "type": "array",
+            "uniqueItems": true,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -55296,7 +55309,8 @@
           }
         },
         "required": ["name", "messageId", "bindingId", "bindingRevision", "input"],
-        "dependentRequired": {"taskId": ["contextId"]}
+        "dependentRequired": {"taskId": ["contextId"]},
+        "not": {"required": ["taskId", "consumerTools"]}
       },
       "RegistrationQueue": {
         "type": "object",

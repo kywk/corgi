@@ -183,7 +183,19 @@ func TestSP75WorkerSkill(t *testing.T) {
 	expect(t, "distinct files", len(files), len(sp75Files))
 	m.ok(t, "resources_loaded", object{"attempt_id": a.AttemptID, "event_id": "writing-loaded", "status": "loaded", "manifest_sha256": manifest.ManifestSHA256, "policy_snapshot_digest": manifest.PolicySnapshotDigest})
 	m.ok(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": fmt.Sprintf(`{"summary":%q}`, files["references/style.md"])})
+	path := spRoot(p) + "/requirements/writer/tasks/" + a.TaskID
+	evidence := readJSON[object](t, f.caller.want(t, 200, "GET", path+"/resources", nil))
+	var digests []any
+	for _, file := range e.Package.Attachments {
+		digests = append(digests, object{"path": file.Path, "sha256": file.SHA256})
+	}
+	spCheckFields(t, evidence, object{"skills": []any{object{"name": "platform.writing", "version": "1.0.0", "manifestSha256": manifest.ManifestSHA256, "loaded": true, "files": digests}}})
 	replay := send()
+	r, ok := replay["executionReceipt"].(object)
+	if !ok {
+		t.Fatal("replay omitted execution receipt")
+	}
+	spCheckFields(t, readJSON[object](t, f.caller.want(t, 200, "POST", path+"/receipt:verify", r)), object{"valid": true})
 	spCheckFields(t, replay, object{"taskId": a.TaskID, "contextId": first["contextId"], "status": "completed", "output": object{"summary": sp75Files["references/style.md"]}})
 	f.checkCounts(t, p, spExecutionCounts{Tasks: 1, Dispatches: 1, Receipts: 1})
 }

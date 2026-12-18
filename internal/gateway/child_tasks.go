@@ -27,6 +27,7 @@ var (
 func (g *Gateway) childTaskRoutes() {
 	g.mux.HandleFunc("GET "+childTaskPath, g.childTaskHandler("read", "", nil))
 	g.mux.HandleFunc("POST "+childTaskPath+"/tool-results", g.childTaskHandler("resume", "task.resume", (*operation).submitChildToolResult))
+	g.mux.HandleFunc("GET "+childTaskPath+"/resources", g.childTaskHandler("read", "", (*operation).childResources))
 	g.mux.HandleFunc("POST "+childTaskPath+"/receipt:verify", g.childTaskHandler("read", "", (*operation).verifyChildReceipt))
 	g.mux.HandleFunc("POST "+childTaskPath, g.childTaskHandler("cancel", "task.cancel", nil))
 }
