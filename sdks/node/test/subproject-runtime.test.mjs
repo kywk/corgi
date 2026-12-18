@@ -581,3 +581,71 @@ test("SP7 Gateway errors retain status, cause and trace without replay or alias 
     assert.equal(count, before + 1);
   }
 });
+
+function taskStream(...tasks) {
+  return new Response(tasks.map(task => "data: " + JSON.stringify(task) + "\n\n").join(""),
+    { headers: { "Content-Type": "text/event-stream" } });
+}
+
+test("SP7 child stream pins writer, forwards tools and yields native events lazily", async t => {
+  const consumerTools = [{ name: "count", execution: "consumer" }];
+  const waiting = { ...sp2.send.response, status: "input_required",
+    toolCall: { toolCallId: result.toolCallId, name: "count", arguments: { list: [1] } } };
+  const requests = [];
+  const { parent } = setup(t, (path, body, init) => {
+    if (path === wire.childHello.path) return hello();
+    requests.push([path, init.method, init.headers.Accept, body]);
+    return requests.length === 1 ? taskStream(sp2.send.response, waiting) : taskStream(completed);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  const stream = child.streamMessage("writer", { input: "測試", messageId: "sample-1", consumerTools });
+  assert.equal(requests.length, 0);
+  const tasks = [];
+  for await (const event of stream) {
+    assert.equal(event.kind, "task");
+    assert.equal(event.task, event.raw);
+    tasks.push(event.task);
+  }
+  assert.deepEqual(tasks, [sp2.send.response, waiting]);
+  assert.deepEqual(requests, [[`/v1/projects/${id}/messages:stream`, "POST", "text/event-stream",
+    { ...sp2.send.body, consumerTools }]]);
+  const terminal = child.streamMessage("writer", { input: "完成" });
+  assert.deepEqual((await terminal.next()).value.task, completed);
+  assert.equal((await terminal.next()).done, true);
+});
+
+test("SP7 child stream preserves denial and decoding context without retries", async t => {
+  let sends = 0;
+  const { parent } = setup(t, path => {
+    if (path === wire.childHello.path) return hello();
+    if (++sends === 1) return Response.json({ error: { code: "busy", message: "busy", traceId: "s7" } },
+      { status: 503 });
+    return taskStream(sp2.send.response, { ...completed, taskId: "other" });
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  const start = name => child.streamMessage(name, { input: "測試" });
+  await assert.rejects(start("reviewer").next(),
+    { code: "agent_not_configured", externalProjectId, agentName: "reviewer", retryable: false });
+  assert.equal(sends, 0);
+  await assert.rejects(start("writer").next(),
+    { code: "busy", statusCode: 503, traceId: "s7", externalProjectId, agentName: "writer" });
+  assert.equal(sends, 1);
+  const stream = start("writer");
+  await stream.next();
+  await assert.rejects(stream.next(), { code: "invalid_task", externalProjectId, agentName: "writer" });
+  assert.equal(sends, 2);
+});
+
+test("SP7 abort and child close stop buffered stream events", async t => {
+  const { parent } = setup(t, path => path === wire.childHello.path ? hello() : taskStream(sp2.send.response, completed));
+  const child = parent.subprojectRef(externalProjectId);
+  const controller = new AbortController();
+  const first = child.streamMessage("writer", { input: "測試" }, { signal: controller.signal });
+  await first.next();
+  controller.abort();
+  await assert.rejects(first.next(), { name: "AbortError" });
+  const second = child.streamMessage("writer", { input: "測試" });
+  await second.next();
+  await child.close();
+  await assert.rejects(second.next(), { code: "closed", externalProjectId, agentName: "writer" });
+});

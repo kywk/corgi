@@ -6,7 +6,7 @@ import { validate, type ManifestInput, type Manifest } from "./manifest/index.js
 import { validReceipt, validResources, validResult, validTask } from "./registration.js";
 import type { ExecutionReceipt, TaskResources, ToolResult } from "./messages.js";
 export type { ConsumerTool, ToolCall, ToolResult, ExecutionReceipt, TaskResources } from "./messages.js";
-import { Messages, message, events, type MessageRequest, type MessageInput, type NativeTask, type SendMessageResponse } from "./messages.js";
+import { Messages, message, events, type MessageRequest, type MessageInput, type NativeStreamEvent, type NativeTask, type SendMessageResponse } from "./messages.js";
 export type { NativeTask, NativeMessage, NativeStreamEvent as StreamEvent, SendMessageResponse, MessageRequest, MessageInput } from "./messages.js";
 import { AgentClient } from "./agent-client.js";
 import { StaticTokenProvider } from "./auth.js";
@@ -878,6 +878,7 @@ export interface SubprojectClient {
   verifyReceipt(name: string, taskId: string, receipt: ExecutionReceipt, opts?: Call): Promise<boolean>;
   getTaskResources(name: string, taskId: string, opts?: Call): Promise<TaskResources>;
   invoke(name: string, request: MessageRequest, opts?: Call): Promise<SendMessageResponse>;
+  streamMessage(name: string, request: MessageRequest, opts?: Call): AsyncGenerator<NativeStreamEvent>;
   close(): Promise<void>;
 }
 
@@ -910,10 +911,14 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
         throw failure("identity_mismatch", "AuthorizationError");
       return await action(child, signal);
     } catch (err) {
-      if (!(err instanceof CorgiApiError)) throw err;
-      throw new CorgiApiError({ ...err, message: err.message, cause: err, externalProjectId, agentName,
-        retryable: err.code === "agent_not_configured" ? false : err.retryable });
+      throw childError(err, agentName);
     }
+  }
+
+  function childError(err: unknown, agentName?: string) {
+    if (!(err instanceof CorgiApiError)) return err;
+    return new CorgiApiError({ ...err, message: err.message, cause: err, externalProjectId, agentName,
+      retryable: err.code === "agent_not_configured" ? false : err.retryable });
   }
 
   function taskRequest<T>(name: string, taskId: string, suffix: string, opts: Call | undefined,
@@ -977,6 +982,16 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
     }),
     invoke: (name, request, opts) => use(opts, (child, signal) =>
       child.handle.agent(name).sendMessage(request, { signal }), name),
+    async *streamMessage(name, request, opts) {
+      const stream = await use(opts, async (child, signal) =>
+        child.handle.agent(name).streamMessage(request, { signal }), name);
+      // The native generator submits and decodes only during iteration.
+      try {
+        yield* stream;
+      } catch (err) {
+        throw childError(err, name);
+      }
+    },
     async close() {
       if (lifetime.signal.aborted) return;
       lifetime.abort(failure("closed"));
