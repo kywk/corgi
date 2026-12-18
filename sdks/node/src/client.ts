@@ -26,6 +26,7 @@ import type {
   AgentCatalogPage,
   FetchLike,
   ListTasksQuery,
+  Task,
 } from "./types.js";
 
 export {
@@ -231,8 +232,8 @@ export class Corgi {
             return;
           child.observeSummary(row.summary);
         },
-        subprojectRequest: ({ path, signal, body, key, method }) => executeHttpRequest({
-          url: this.#endpoint + path, fetch: this.#transport(),
+        projectRequest: ({ path, signal, body, key, method }, binding) => executeHttpRequest({
+          url: this.#endpoint + path, fetch: this.#transport(binding),
           method: method ?? (key ? "POST" : "GET"), body, subprojectCreate: !!key,
           signal: signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal,
           headers: { Authorization: "Bearer " + this.#options.apiKey, Accept: "application/json",
@@ -380,12 +381,26 @@ function query(cursor?: string) {
   return cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
 }
 
+function requirementTaskPath(project: Binding, name: string, taskId: string) {
+  if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
+      typeof taskId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(taskId))
+    throw failure("invalid_request", "ConfigurationError");
+  return project.path + "/requirements/" + name + "/tasks/" + encodeURIComponent(taskId);
+}
+
+function decodeTask(id: string) {
+  return (data: unknown) => {
+    if (!validTask(data) || data.taskId !== id) throw failure("invalid_task", "ExecutionError");
+    return data;
+  };
+}
+
 interface Host {
   endpoint: string;
   control: Control;
   acquire: (d: Declaration) => Binding;
   release: (b: Binding) => void;
-  subprojectRequest: SubprojectRequest;
+  projectRequest: (request: Parameters<SubprojectRequest>[0], binding?: Binding) => Promise<Response>;
   invalidateReads: (project: ProjectResult) => void;
   observeChild: (parent: Binding, row: SubprojectObservation) => void;
   bind: (b: Binding, h: PlanResult) => void;
@@ -784,7 +799,7 @@ class Binding {
       if (!this.host.check()) throw b.cache.error ?? failure("closed");
       if (b.declaration.subproject || b.cache.project?.parentProjectId) throw failure("invalid_state");
       return b.id ?? b.declaration.ref;
-    }, request => this.host.subprojectRequest(request), row => this.host.observeChild(this.current, row),
+    }, request => this.host.projectRequest(request), row => this.host.observeChild(this.current, row),
       this.pendingReads),
     reloadManifest: (input: ManifestInput, mode?: ReloadMode, signal?: AbortSignal) =>
       this.current.reload(input, mode, signal),
@@ -814,6 +829,20 @@ class Binding {
     if (typeof alias !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(alias))
       throw failure("invalid_agent_name", "ConfigurationError");
     const get = () => this.current.host.agent(this.current, alias);
+    const requirementTask = async (id: string, cancel: boolean, opts?: Call):
+      Promise<Task & Pick<NativeTask, "output" | "executionReceipt" | "toolCall">> => {
+      const project = this.current;
+      project.guard();
+      const path = requirementTaskPath(project, alias, id);
+      const response = await project.host.projectRequest({
+        path: cancel ? path + ":cancel" : path, signal: opts?.signal,
+        ...(cancel && { method: "POST", body: "{}" }),
+      }, project);
+      const data: unknown = await response.json().catch(() => undefined);
+      opts?.signal?.throwIfAborted();
+      const { taskId, status, ...fields } = decodeTask(id)(data);
+      return { id: taskId, status: { state: status }, ...fields };
+    };
     const sendMessage = async (req: MessageRequest, opts?: Call): Promise<SendMessageResponse> => {
       const { response, decode } = await this.current.submit(alias, req, false, opts);
       return { task: decode(await response.text()) };
@@ -849,9 +878,9 @@ class Binding {
           throw failure("permission_denied", "AuthorizationError");
         return get().discoverCard(opts);
       },
-      getTask: async (id: string, opts?: Call) => get().getTask(id, opts),
+      getTask: (id: string, opts?: Call) => requirementTask(id, false, opts),
       listTasks: async (query?: ListTasksQuery, opts?: Call) => get().listTasks(query, opts),
-      cancelTask: async (id: string, opts?: Call) => get().cancelTask(id, opts),
+      cancelTask: (id: string, opts?: Call) => requirementTask(id, true, opts),
       async *subscribeTask(id: string, opts?: Call) {
         yield* get().subscribeTask(id, opts);
       },
@@ -924,9 +953,7 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
   function taskRequest<T>(name: string, taskId: string, suffix: string, opts: Call | undefined,
     decode: (data: unknown) => T, payload?: object, validate?: (value: unknown) => boolean) {
     return use(opts, async (child, signal) => {
-      if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
-          typeof taskId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(taskId))
-        throw failure("invalid_request", "ConfigurationError");
+      const path = requirementTaskPath(child, name, taskId) + suffix;
       let body: string | undefined;
       if (validate || payload) {
         try {
@@ -936,26 +963,18 @@ function childReference(parent: Binding, host: Host, externalProjectId: string):
           throw failure("invalid_request", "ConfigurationError");
         }
       }
-      const path = child.path + "/requirements/" + name + "/tasks/" + encodeURIComponent(taskId) + suffix;
-      const response = await host.subprojectRequest({ path, signal, body, method: body ? "POST" : undefined });
+      const response = await host.projectRequest({ path, signal, body, method: body ? "POST" : undefined });
       const data: unknown = await response.json().catch(() => undefined);
       signal.throwIfAborted();
       return decode(data);
     }, name);
   }
 
-  function task(id: string) {
-    return (data: unknown) => {
-      if (!validTask(data) || data.taskId !== id) throw failure("invalid_task", "ExecutionError");
-      return data;
-    };
-  }
-
   return {
-    getTask: (name, id, opts) => taskRequest(name, id, "", opts, task(id)),
-    cancelTask: (name, id, opts) => taskRequest(name, id, ":cancel", opts, task(id), {}),
+    getTask: (name, id, opts) => taskRequest(name, id, "", opts, decodeTask(id)),
+    cancelTask: (name, id, opts) => taskRequest(name, id, ":cancel", opts, decodeTask(id), {}),
     submitToolResult: (name, id, result, opts) =>
-      taskRequest(name, id, "/tool-results", opts, task(id), result, validResult),
+      taskRequest(name, id, "/tool-results", opts, decodeTask(id), result, validResult),
     verifyReceipt: (name, id, receipt, opts) => taskRequest(name, id, "/receipt:verify", opts, data => {
       if (!data || typeof data !== "object" || !("valid" in data) || data.valid !== true)
         throw failure("invalid_response", "ExecutionError");

@@ -25,7 +25,7 @@ async function setup(t, reply, { sdk = Corgi, configure = () => {}, manifest, re
   const calls = [];
   const client = sdk.connect({ endpoint, apiKey: "K", ref: p.slug, manifest, retryPolicy, fetch: async (url, init) => {
     if (url === endpoint + "/v1/handshake") return Response.json(h);
-    const body = JSON.parse(init.body);
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
     calls.push({ url, ...init, raw: init.body, body });
     return reply(body, calls.length);
   } });
@@ -235,4 +235,43 @@ test("SP7 native stream sends consumer tools and keeps the tool call", async t =
   for await (const event of agent.streamMessage({ input: "count", consumerTools }))
     assert.deepEqual(event.task.toolCall, toolCall);
   assert.deepEqual(calls[0].body.consumerTools, consumerTools);
+});
+
+test("stream, read and cancel use the accepted requirement and original key", async t => {
+  const active = { ...task, status: "working" };
+  const { agent, calls, path } = await setup(t, (_, n) => n === 1 ? sse(active) :
+    Response.json(n === 2 ? active : { ...task, status: "cancelling" }),
+    { configure: p => p.permissions.actions.push("read", "cancel") });
+  for await (const { task: event } of agent.streamMessage({ input: "start" })) {
+    assert.deepEqual(await agent.getTask(event.taskId), {
+      id: event.taskId, contextId: event.contextId, status: { state: "working" },
+    });
+    assert.deepEqual(await agent.cancelTask(event.taskId), {
+      id: event.taskId, contextId: event.contextId, status: { state: "cancelling" },
+    });
+  }
+  const url = path + "/requirements/review/tasks/task-1";
+  assert.deepEqual(calls.map(c => [c.method, c.url]), [
+    ["POST", path + "/messages:stream"], ["GET", url], ["POST", url + ":cancel"],
+  ]);
+  assert.equal(calls[1].raw, undefined);
+  assert.equal(calls[2].raw, "{}");
+  assert.equal(calls[2].headers["Content-Type"], "application/json");
+  for (const call of calls) assert.equal(call.headers.Authorization, "Bearer K");
+});
+
+test("fresh connection reads without a pin and never falls back on errors", async t => {
+  const replies = [Response.json(done), Response.json(task), problem(404, "task_not_found"),
+    problem(403, "task_action_denied"), problem(503, "transport_error")];
+  const { agent, calls } = await setup(t, () => replies.shift(), {
+    configure: p => { p.agents = []; p.permissions.actions = ["discover", "read", "cancel"]; },
+  });
+  assert.deepEqual((await agent.getTask(task.taskId)).output, done.output);
+  await assert.rejects(agent.getTask("../other"), { code: "invalid_request" });
+  await assert.rejects(agent.getTask("other"), { code: "invalid_task" });
+  await assert.rejects(agent.getTask("missing"), { code: "task_not_found", traceId: "trace-demo" });
+  await assert.rejects(agent.cancelTask(task.taskId), { code: "task_action_denied", traceId: "trace-demo" });
+  await assert.rejects(agent.cancelTask(task.taskId), { code: "transport_error", traceId: "trace-demo" });
+  assert.equal(calls.length, 5);
+  for (const call of calls) assert.match(call.url, /\/requirements\/review\/tasks\//);
 });
