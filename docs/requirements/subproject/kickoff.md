@@ -1,6 +1,6 @@
 # Subproject 開工入口
 
-[SP6 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。計畫目前止於 SP61。接手時先核對交付提交、遠端與最新計畫。
+[SP6 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。**下一批為 SP7 子案執行面補強**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉、重配與移回五個階段。
 
