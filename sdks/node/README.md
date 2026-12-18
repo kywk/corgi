@@ -446,7 +446,23 @@ try {
 - `invoke("writer", { input, consumerTools: [{ name: "count", execution: "consumer" }] })` 回 { task }。原生 sendMessage、streamMessage 同樣可宣告，預設省略。遇 input_required 且有 toolCall 時，消費端核准 name、驗證 arguments、依 toolCallId 去重並自行執行及稽核。禁止夾帶秘密，子案無直接核銷與租約。
 - 具 resume 權限時用 `child.submitToolResult("writer", taskId, { toolCallId, messageId, status: "completed", output })` 回填並取得 NativeTask。失敗用 failed。完全相同的回填可重送，衝突回 409 tool_result_conflict，未核准回 403 tool_not_allowed。
 - 回條與技能證據各自需要 read。verifyReceipt 直接送出整份回條，成功回 true，無效或過期分別回 403 receipt_invalid、410 receipt_expired。採認前還要核對結果 SHA-256 與 resultDigest，缺回條不可推定節點已完成。技能缺證或摘要不符回 409 resource_load_unverified、resource_digest_mismatch。
-- 五個方法末參數可傳 { signal }。POST 不自動重送。CorgiApiError 保留 statusCode、code 與 traceId。403 project_inaccessible 或 task_action_denied 表示需檢查授權，404 task_not_found 涵蓋錯案、錯名及非本人任務，409 task_binding_changed 或 task_project_transferred 時停止輪詢，不改送到新目標。
+- 任務方法末參數可傳 { signal }。POST 不自動重送。CorgiApiError 保留 statusCode、code 與 traceId。403 project_inaccessible 或 task_action_denied 表示需檢查授權，404 task_not_found 涵蓋錯案、錯名及非本人任務，409 task_binding_changed 或 task_project_transferred 時停止輪詢，不改送到新目標。
+
+#### 子案串流
+
+`child.streamMessage(name, request, opts?)` 與 `invoke` 共用需求名、配給檢查及工具宣告。第一次迭代時才向正式子案送出 `POST messages:stream`，不自動重送。每個事件的 `task` 都是 NativeTask，依狀態可含 toolCall、output 或 executionReceipt。
+
+```js
+const request = { input: "統計筆數", consumerTools: [{ name: "count", execution: "consumer" }] };
+for await (const { task } of child.streamMessage("writer", request, { signal })) {
+  if (task.status === "input_required" && task.toolCall) {
+    // 交由消費端驗權、去重與執行，完成後用 submitToolResult 回填。
+    break;
+  }
+}
+```
+
+可省略 `{ signal }`。中止訊號或關閉子案參照會停止串流。若要取消 Gateway 任務，另呼叫 `cancelTask`。
 
 ### 跨工作區移轉子案
 
