@@ -357,6 +357,9 @@ func writeError(w http.ResponseWriter, err *apiError) {
 var adminRegistrationPath = regexp.MustCompile(`^/v1/admin/workspaces/[^/]+/projects/[^/]+/(registrations(/[^/]+(/(preview|test|decisions|trials/[^/]+))?)?|(bindings|resources)/[^/]+/actions|access-clients/[^/]+/(export|instances))$`)
 
 func registrationHTTP(r *http.Request) bool {
+	if r.Context().Value(childTaskRoute{}) != nil {
+		return true
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
 		return adminRegistrationPath.MatchString(r.URL.Path)
 	}
