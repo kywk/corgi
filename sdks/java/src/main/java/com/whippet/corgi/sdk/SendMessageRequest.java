@@ -11,10 +11,16 @@ public final class SendMessageRequest {
     private SendMessageConfiguration configuration;
     private Map<String, Object> metadata;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public List<ConsumerTool> getConsumerTools() { return consumerTools; }
+
+    private List<ConsumerTool> consumerTools = List.of();
+
     public SendMessageRequest() {}
 
     private SendMessageRequest(Builder builder) {
         this.message = builder.message;
+        this.consumerTools = builder.consumerTools;
         this.configuration = builder.configuration;
         this.metadata = builder.metadata;
     }
@@ -43,6 +49,7 @@ public final class SendMessageRequest {
 
     public SendMessageRequest withMessage(Message updatedMessage) {
         SendMessageRequest copy = new SendMessageRequest();
+        copy.consumerTools = consumerTools;
         copy.setMessage(updatedMessage);
         copy.setConfiguration(this.configuration);
         copy.setMetadata(this.metadata);
@@ -77,6 +84,13 @@ public final class SendMessageRequest {
         private Message message;
         private SendMessageConfiguration configuration;
         private Map<String, Object> metadata;
+
+        private List<ConsumerTool> consumerTools = List.of();
+
+        public Builder consumerTools(List<ConsumerTool> tools) {
+            consumerTools = List.copyOf(tools);
+            return this;
+        }
 
         private Builder() {}
 

@@ -4,7 +4,35 @@ import { sseData } from "./sse.js";
 import type { SendMessageRequest } from "./types.js";
 
 export type MessageInput = string | Record<string, unknown>;
+export interface ConsumerTool { name: string; execution: "consumer" }
+export interface ToolCall { toolCallId: string; name: string; arguments: Record<string, unknown> }
+export interface ToolResult {
+  toolCallId: string;
+  messageId: string;
+  status: "completed" | "failed";
+  output: MessageInput;
+}
+export interface ExecutionReceipt {
+  receiptId: string;
+  taskId: string;
+  nodeId: string;
+  attemptId: string;
+  leaseVersion: number;
+  resultDigest: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+export interface TaskResources {
+  skills: {
+    name: string;
+    version: string;
+    manifestSha256: string;
+    files: { path: string; sha256: string }[];
+    loaded: true;
+  }[];
+}
 export interface NativeMessage {
+  consumerTools?: readonly ConsumerTool[];
   input: MessageInput;
   messageId?: string;
   contextId?: string;
@@ -15,6 +43,8 @@ export interface NativeTask {
   contextId: string;
   status: string;
   output?: MessageInput;
+  executionReceipt?: ExecutionReceipt;
+  toolCall?: ToolCall;
 }
 export interface SendMessageResponse { task: NativeTask }
 export type MessageRequest = NativeMessage | SendMessageRequest;
@@ -39,9 +69,9 @@ function invalid(): never {
 export function message(req: MessageRequest): NativeMessage {
   if (!req || typeof req !== "object") invalid();
   if ("input" in req) {
-    if (Object.keys(req).some(k => !["input", "messageId", "contextId", "taskId"].includes(k))) invalid();
-    const { input, messageId, taskId, contextId } = req;
-    return { input, messageId, taskId, contextId };
+    if (Object.keys(req).some(k => !["consumerTools", "input", "messageId", "contextId", "taskId"].includes(k))) invalid();
+    const { input, messageId, taskId, contextId, consumerTools } = req;
+    return { input, messageId, taskId, contextId, consumerTools };
   }
   const m = req.message;
   const part = m?.parts?.[0];
@@ -75,7 +105,7 @@ export class Messages {
     if ([messageId, taskId, contextId].some(id => id !== undefined && typeof id !== "string")) invalid();
     let body: string;
     try {
-      body = JSON.stringify({ ...pin, messageId, input, contextId, taskId, manifestHash });
+      body = JSON.stringify({ ...pin, messageId, input, contextId, taskId, manifestHash, consumerTools: req.consumerTools });
     } catch {
       invalid();
     }

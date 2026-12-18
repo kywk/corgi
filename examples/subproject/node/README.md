@@ -76,3 +76,13 @@ CORGI_SP5_LIVE=1 bash examples/subproject/node/run.sh
 | 明確拒絕來源身分的子案授權，保留原 Key 有效 | `REVOKED` | `SP5_OK` |
 
 A1、B2 的 ID 表示任務已受理，供 PM 核對稽核與實際執行次數。程式驗證部分可用時 reviewer、移轉待配置時 writer 都在本機收到 `agent_not_configured`，封存後 writer 在本機收到 `archived`。封存後以原 Key 直接查詢子案 writer 的 A2A 任務，兩筆都須回 200 且 ID 各自相符，撤權後都須回 404。關閉子案與 Client 後才輸出 `SP5_OK`。指令錯序、輸入中斷或驗證失敗時以非零狀態結束，僅輸出通用錯誤訊息。
+
+## 獨立程序讀回與取消（SP7）
+
+沿用原主體的 Key、端點、母案與已建立子案的外部 ID，需有 discover、read 和 cancel。由測試程序先送出兩筆 writer 任務，第一筆完成並取得回條，第二筆留在 queued。另開程序執行下列指令，勿同時啟用其他 SP 模式。
+
+```bash
+CORGI_SP7_TASK_ID="$completed_id" CORGI_SP7_CANCEL_ID="$queued_id" bash examples/subproject/node/run.sh
+```
+
+此模式不建立子案、不重新送件。程式先以 writer 和第一筆 ID 確認 completed、output.summary 等於 `fixture result`，再交由 Gateway 查核回條。通過後會**取消第二筆任務**並確認 canceled。成功只輸出 `SP7_OK`，驗證失敗以非零狀態結束。

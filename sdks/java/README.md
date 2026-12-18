@@ -162,9 +162,49 @@ try (var a = parent.openSubproject("WS-001");
 - 同一 Client 內的相同子案共用一份排程，繼承母案的心跳頻率（預設 10 秒）與排隊設定。以正式 ID 讀取 availability，帶 ETag，不傳 manifestHash。主動更新與進行中的心跳合併，304 不延長證據。最後一個參照 `close()` 即停止追蹤，伺服器配置保留。若另用 `client.projects().open(childId)` 明確開啟，該連線持續到 Client 關閉。輪替 Key 時關閉舊 Client 並重新連線。
 - 握手逐案送出，HTTP 200 的 `errors[0]` 仍會拋出例外，保留業務碼與追蹤資訊。子案送件不自動重播。未配給會在本機阻擋（狀態碼 0）或由 Gateway 回 409 `agent_not_configured`，兩者均可讀取外部 ID、需求名稱與 `isRetryable() == false`，不排隊也不轉送母案。
 
+### 依需求名讀回子案任務
+
+HTTP v1、握手 1.0。送件取得當下快照，可能是 `queued`，同一 messageId 重播也可能直接得到 `completed`。保存母案、外部 ID、需求名與 taskId。以同一主體重新連線，等母案可用後即可[在新程序讀回](../../examples/subproject/java/README.md)。不需發布別名、目前可接新件的配給或原 JVM。首次查詢若無正式子案 ID，SDK 以母案 discover 精確查詢並保存 ID。
+
+```java
+try (var child = parent.openSubproject("WS-001")) {
+    Task task = child.getTask("writer", taskId);
+    var receipt = task.getExecutionReceipt();
+    if (receipt != null && child.verifyReceipt("writer", taskId, receipt)) {
+        // 採認前另比對 receipt.resultDigest() 與實際結果的 SHA-256。
+        var resources = child.getTaskResources("writer", taskId);
+        for (var skill : resources.skills()) {
+            System.out.println(skill.name() + " " + skill.version());
+        }
+    }
+}
+```
+
+- 查詢、回條與載入證據需 read。取消用 `child.cancelTask("writer", taskId)`，需 cancel，回傳 Task。執行中可能回 cancelling，已終態重送維持原狀。沒有 read 時不提供 output 或回條。只有可內嵌的單一文字或資料結果才有 output。
+- 回條可省略。查核傳送完整原物件，含 nodeId、attemptId、整數 leaseVersion、RFC 3339 時間與小寫十六進位 resultDigest。無效或過期分別回 403 `receipt_invalid`、410 `receipt_expired`。載入證據可獨立查詢，請比對管理員核准的版本、manifestSha256 與 files 中的 path、sha256。缺證或不符回 409 `resource_load_unverified`、`resource_digest_mismatch`。
+- 五個任務端點均不自動重送。捕捉 `SubprojectException` 查看 getStatusCode()、getCode()、getTraceId()。403 `project_inaccessible`、`task_action_denied` 表示不可見或缺權。404 `task_not_found` 不區分錯名、跨案、他人任務或不存在。409 `task_project_transferred`、`task_binding_changed` 表示移轉或換配給，請停止輪詢，不改投新目標。
+
+### 消費端工具
+
+原生 invoke 和 streamMessage 預設省略工具。只宣告已核准工具，SDK 固定送出 execution=consumer。以下假設服務已實作 executeOnce，依任務與呼叫 ID 驗權、去重、執行及稽核。
+
+```java
+var request = SendMessageRequest.builder().data(java.util.Map.of("note", "welcome"))
+        .consumerTools(List.of(new ConsumerTool("lookup"))).build();
+Task task = child.invoke("writer", request).getTask();
+var call = task.getToolCall();
+if ("input_required".equals(task.getState()) && call != null && "lookup".equals(call.name())) {
+    var output = executeOnce(task.getId(), call.toolCallId(), call.arguments());
+    var result = new ToolResult(call.toolCallId(), java.util.UUID.randomUUID().toString(), "completed", output);
+    task = child.submitToolResult("writer", task.getId(), result);
+}
+```
+
+串流用 try-with-resources 關閉 `child.streamMessage("writer", request)`，從事件 getTask() 取相同欄位。回填需 resume，失敗用 failed。保存完整回填，重送須沿用 messageId 與所有內容。未宣告回 403 `tool_not_allowed`，衝突或非等待中回 409 `tool_result_conflict`。回填只代表消費端陳述。帳密由消費端保管，禁止夾帶秘密。子案不開放直接核銷、租約、註冊或工作流。
+
 ### 跨工作區移轉後繼續送件
 
-沿用原 Client、母案 Key、外部 ID 和已開啟的 `SubprojectClient`。申請待決時原配給仍有效。接受後用 `child.status()` 主動確認，或等心跳更新。移轉到目標端與移回來源端都會先進入 `PENDING_CONFIGURATION`。管理員重新配給並啟用後，確認 writer 的 `available()` 為 true 才呼叫 `child.invoke("writer", request)` 送新件。既有任務依原任務 ID 與當下讀權查詢。
+沿用原 Client、母案 Key、外部 ID 和已開啟的 `SubprojectClient`。申請待決時原配給仍有效。接受後用 `child.status()` 主動確認，或等心跳更新。移轉到目標端與移回來源端都會先進入 `PENDING_CONFIGURATION`。管理員重新配給並啟用後，確認 writer 的 `available()` 為 true 才呼叫 `child.invoke("writer", request)` 送新件。既有 A2A 歷史查詢依原任務 ID 與當下讀權處理。需求名查詢仍受上述移轉限制。
 
 SDK 分別檢查詳情與 availability 修訂。若兩次讀取間配給已變更，立即停用舊配給並清除 ETag。詳情顯示可用時會再取執行快照。遲到的舊修訂可能回 `invalid_response`，可重新查狀態。失權時丟棄快照，單案明拒優先於衍生與獨立授權。請勿自動重送業務請求。
 

@@ -270,6 +270,10 @@ func collectRoutes(t *testing.T, body ast.Node, scope, globals map[string]string
 						role = value.Value
 					}
 				}
+				// ServeMux 的萬用字元須占滿路徑段，Gateway 另以 CutSuffix 驗證取消動作。
+				if selector.Sel.Name == "HandleFunc" && pattern == "POST /v1/projects/{project}/requirements/{name}/tasks/{taskId}" {
+					pattern += ":cancel"
+				}
 				routes[pattern] = role
 			}
 			return true

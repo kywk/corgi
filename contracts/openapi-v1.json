@@ -23910,10 +23910,321 @@
         }
       }
     },
+    "/v1/projects/{project}/requirements/{name}/tasks/{taskId}": {
+      "get": {
+        "operationId": "getRequirementTask",
+        "description": "依接受時的需求與原主體查詢，可重啟後讀取終態。",
+        "security": [{"WorkspaceBearer": []}],
+        "parameters": [
+          {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationName"}},
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationTask"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}, "Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "project_inaccessible、task_action_denied",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "task_project_transferred、task_binding_changed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-permission": "read"
+      }
+    },
+    "/v1/projects/{project}/requirements/{name}/tasks/{taskId}:cancel": {
+      "post": {
+        "operationId": "cancelRequirementTask",
+        "description": "冪等取消，終態維持原狀。無 read 時省略 output 與 executionReceipt。",
+        "security": [{"WorkspaceBearer": []}],
+        "parameters": [
+          {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationName"}},
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationTask"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}, "Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "project_inaccessible、task_action_denied",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "task_project_transferred、task_binding_changed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-permission": "cancel",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false}}}}
+      }
+    },
+    "/v1/projects/{project}/requirements/{name}/tasks/{taskId}/tool-results": {
+      "post": {
+        "operationId": "submitRequirementToolResult",
+        "description": "相同回填重送回原結果。",
+        "security": [{"WorkspaceBearer": []}],
+        "parameters": [
+          {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationName"}},
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationTask"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}, "Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "project_inaccessible、task_action_denied、tool_not_allowed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "task_project_transferred、task_binding_changed、tool_result_conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-permission": "resume",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationToolResult"}}}}
+      }
+    },
+    "/v1/projects/{project}/requirements/{name}/tasks/{taskId}/receipt:verify": {
+      "post": {
+        "operationId": "verifyRequirementReceipt",
+        "description": "回條自簽發起有效 24 小時。逐欄比對最終執行紀錄及結果摘要。",
+        "security": [{"WorkspaceBearer": []}],
+        "parameters": [
+          {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationName"}},
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationReceiptVerification"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}, "Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "project_inaccessible、task_action_denied、receipt_invalid",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "task_project_transferred、task_binding_changed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "410": {
+            "description": "receipt_expired",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-permission": "read",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationExecutionReceipt"}}}
+        }
+      }
+    },
+    "/v1/projects/{project}/requirements/{name}/tasks/{taskId}/resources": {
+      "get": {
+        "operationId": "getRequirementTaskResources",
+        "description": "僅列該次執行已驗證載入的核准 Skill 套件。",
+        "security": [{"WorkspaceBearer": []}],
+        "parameters": [
+          {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationName"}},
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationTaskResources"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "400": {
+            "description": "格式或必要能力不符",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "401": {
+            "description": "憑證失效",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "429": {
+            "description": "限流或額度不足",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}, "Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "5XX": {
+            "description": "服務端錯誤",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "403": {
+            "description": "project_inaccessible、task_action_denied",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          },
+          "409": {
+            "description": "task_project_transferred、task_binding_changed、resource_load_unverified、resource_digest_mismatch",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RegistrationFailure"}}},
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}}
+          }
+        },
+        "x-permission": "read"
+      }
+    },
     "/v1/projects/{project}/messages:send": {
       "post": {
         "operationId": "sendMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 限已核准工具，越權回 403 tool_not_allowed。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -24088,7 +24399,7 @@
     "/v1/projects/{project}/messages:stream": {
       "post": {
         "operationId": "streamMessage",
-        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。",
+        "description": "子案須使用當地配給。未配給或配給版本失效回 409 agent_not_configured，停用或暫停回 403 target_disabled 或 project_suspended，失權回 404 project_inaccessible。任務成功費硬上限不足回 409 task_budget_exhausted，無法定價回 403 task_price_unavailable。 子案 consumerTools 限已核准工具，越權回 403 tool_not_allowed。",
         "security": [
           {
             "WorkspaceBearer": []
@@ -54880,78 +55191,112 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "taskId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
-          },
-          "contextId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
-          },
+          "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "contextId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
           "status": {
             "type": "string",
-            "minLength": 1
+            "enum": ["queued", "working", "cancelling", "input_required", "auth_required", "completed", "failed", "canceled", "rejected"]
           },
-          "output": {
-            "type": [
-              "object",
-              "string"
-            ]
+          "output": {"type": ["object", "string"]},
+          "toolCall": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "toolCallId": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1},
+              "arguments": {"type": "object"}
+            },
+            "required": ["toolCallId", "name", "arguments"]
+          },
+          "executionReceipt": {"$ref": "#/components/schemas/RegistrationExecutionReceipt"}
+        },
+        "required": ["taskId", "contextId", "status"],
+        "dependentSchemas": {"toolCall": {"properties": {"status": {"const": "input_required"}}}}
+      },
+      "RegistrationExecutionReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "receiptId": {"type": "string", "minLength": 1},
+          "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "nodeId": {"type": "string", "minLength": 1},
+          "attemptId": {"type": "string", "minLength": 1},
+          "leaseVersion": {"type": "integer"},
+          "resultDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "issuedAt": {"type": "string", "format": "date-time"},
+          "expiresAt": {"type": "string", "format": "date-time"}
+        },
+        "required": ["receiptId", "taskId", "nodeId", "attemptId", "leaseVersion", "resultDigest", "issuedAt", "expiresAt"]
+      },
+      "RegistrationToolResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "toolCallId": {"type": "string", "minLength": 1},
+          "messageId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "status": {"type": "string", "enum": ["completed", "failed"]},
+          "output": {"type": ["object", "string"]}
+        },
+        "required": ["toolCallId", "messageId", "status", "output"]
+      },
+      "RegistrationReceiptVerification": {"type": "object", "additionalProperties": false, "properties": {"valid": {"const": true}}, "required": ["valid"]},
+      "RegistrationTaskResources": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "version": {"type": "string", "minLength": 1},
+                "manifestSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*$"},
+                      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                    },
+                    "required": ["path", "sha256"]
+                  }
+                },
+                "loaded": {"const": true}
+              },
+              "required": ["name", "version", "manifestSha256", "files", "loaded"]
+            }
           }
         },
-        "required": [
-          "taskId",
-          "contextId",
-          "status"
-        ]
+        "required": ["skills"]
       },
       "RegistrationMessage": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "name": {
-            "$ref": "#/components/schemas/RegistrationName"
-          },
-          "messageId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
-          },
-          "bindingId": {
-            "$ref": "#/components/schemas/RegistrationBindingId"
-          },
-          "bindingRevision": {
-            "$ref": "#/components/schemas/RegistrationRevision"
-          },
-          "input": {
-            "type": [
-              "object",
-              "string"
-            ]
-          },
-          "contextId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"
-          },
-          "manifestHash": {
-            "$ref": "#/components/schemas/RegistrationDigest"
+          "name": {"$ref": "#/components/schemas/RegistrationName"},
+          "messageId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "bindingId": {"$ref": "#/components/schemas/RegistrationBindingId"},
+          "bindingRevision": {"$ref": "#/components/schemas/RegistrationRevision"},
+          "input": {"type": ["object", "string"]},
+          "contextId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "taskId": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$"},
+          "manifestHash": {"$ref": "#/components/schemas/RegistrationDigest"},
+          "consumerTools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"name": {"type": "string", "minLength": 1}, "execution": {"const": "consumer"}},
+              "required": ["name", "execution"]
+            }
           }
         },
-        "required": [
-          "name",
-          "messageId",
-          "bindingId",
-          "bindingRevision",
-          "input"
-        ],
-        "dependentRequired": {
-          "taskId": [
-            "contextId"
-          ]
-        }
+        "required": ["name", "messageId", "bindingId", "bindingRevision", "input"],
+        "dependentRequired": {"taskId": ["contextId"]}
       },
       "RegistrationQueue": {
         "type": "object",

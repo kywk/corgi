@@ -9,6 +9,21 @@ import java.util.Map;
  * Native Corgi or A2A 1.0 task.
  */
 public final class Task {
+    public record ToolCall(String toolCallId, String name, JsonNode arguments) {
+        public ToolCall {
+            if (toolCallId.isBlank() || name.isBlank() || !arguments.isObject())
+                throw new IllegalArgumentException("Invalid tool call");
+        }
+    }
+
+    private ExecutionReceipt executionReceipt;
+    private ToolCall toolCall;
+
+    public ExecutionReceipt getExecutionReceipt() { return executionReceipt; }
+    void setExecutionReceipt(ExecutionReceipt receipt) { executionReceipt = receipt; }
+    public ToolCall getToolCall() { return toolCall; }
+    void setToolCall(ToolCall call) { toolCall = call; }
+
     private JsonNode output;
 
     public JsonNode getOutput() { return output; }

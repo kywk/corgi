@@ -122,8 +122,43 @@ export interface RegistrationResult extends PlanResult {
 
 const ajv = new Ajv2020({ strict: false, ownProperties: true });
 (formats as unknown as typeof import("ajv-formats").default)(ajv);
-export const validMessage = ajv.compile({ ...schemas, $ref: "#/components/schemas/Message" });
-export const validTask = ajv.compile<import("./messages.js").NativeTask>({ ...schemas, $ref: "#/components/schemas/Task" });
+const text = { type: "string", minLength: 1 };
+const digest = { type: "string", pattern: "^[a-f0-9]{64}$" };
+const timestamp = { type: "string", format: "date-time" };
+const record = (properties: Record<string, unknown>) => ({
+  type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+});
+const array = (items: object) => ({ type: "array", items });
+const receipt = record({
+  receiptId: text, taskId: text, nodeId: text, attemptId: text,
+  leaseVersion: { type: "integer", maximum: Number.MAX_SAFE_INTEGER },
+  resultDigest: digest, issuedAt: timestamp, expiresAt: timestamp,
+});
+const { Message, Task } = schemas.components.schemas;
+function nativeSchema(base: typeof Task, fields: Record<string, unknown>) {
+  return { ...schemas, ...base, properties: { ...fields, ...base.properties } };
+}
+export const validMessage = ajv.compile(nativeSchema(Message, {
+  consumerTools: array(record({ name: text, execution: { const: "consumer" } })),
+}));
+const taskSchema = ajv.compile<import("./messages.js").NativeTask>(nativeSchema(Task, {
+  executionReceipt: receipt,
+  toolCall: record({ toolCallId: text, name: text, arguments: { type: "object" } }),
+}));
+export function validTask(value: unknown): value is import("./messages.js").NativeTask {
+  return taskSchema(value) && (!value.executionReceipt || value.executionReceipt.taskId === value.taskId);
+}
+export const validReceipt = ajv.compile(receipt);
+export const validResult = ajv.compile(record({
+  toolCallId: text, messageId: Message.properties.messageId,
+  status: { enum: ["completed", "failed"] }, output: Message.properties.input,
+}));
+export const validResources = ajv.compile<import("./messages.js").TaskResources>(record({
+  skills: array(record({
+    name: text, version: text, manifestSha256: digest, loaded: { const: true },
+    files: array(record({ path: { ...text, pattern: "^(?!/|[A-Za-z]:|.*(?:^|/)[.]{1,2}(?:/|$)|.*\\\\).+" }, sha256: digest })),
+  })),
+}));
 export function subprojectSchema<T>(name: string) {
   return ajv.compile<T>({ ...schemas, $ref: "#/components/schemas/" + name });
 }

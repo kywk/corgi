@@ -61,6 +61,9 @@ func run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if id := os.Getenv("CORGI_SP7_TASK_ID"); id != "" {
+		return liveSP7(ctx, client, external, id, os.Getenv("CORGI_SP7_CANCEL_ID"))
+	}
 	if os.Getenv("CORGI_SP4_LIVE") == "1" {
 		return "", liveSP4(ctx, client, external, os.Stdin, os.Stdout)
 	}
@@ -502,7 +505,7 @@ func liveSP5(ctx context.Context, opts corgi.Options, external string, in io.Rea
 	return err
 }
 
-// Subproject exposes Invoke but no GetTask. Read the A2A resource with the same consumer credentials.
+// SP5 checks A2A history across transfers. The SP7 requirement route rejects transferred tasks.
 func checkHistory(ctx context.Context, opts corgi.Options, project, id string, want int) error {
 	endpoint := strings.TrimRight(opts.Endpoint, "/") + "/v1/projects/" + url.PathEscape(project) + "/agents/writer/http/tasks/" + url.PathEscape(id)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -529,4 +532,39 @@ func checkHistory(ctx context.Context, opts corgi.Options, project, id string, w
 		}
 	}
 	return nil
+}
+
+// liveSP7 starts in a new process with only the original selectors and task IDs.
+func liveSP7(ctx context.Context, client *corgi.SubprojectClient, external, id, cancelID string) (string, error) {
+	if cancelID == "" || cancelID == id {
+		return "", errors.New("expected a separate queued task")
+	}
+	child, err := client.Open(ctx, external)
+	if err != nil {
+		return "", err
+	}
+	defer child.Close()
+	task, err := child.GetTask(ctx, "writer", id)
+	if err != nil {
+		return "", err
+	}
+	output, ok := task.Output.(map[string]any)
+	if task.Status.State != "completed" || !ok || output["summary"] != "fixture result" || task.ExecutionReceipt == nil {
+		return "", errors.New("unexpected result or missing receipt")
+	}
+	valid, err := child.VerifyReceipt(ctx, "writer", id, *task.ExecutionReceipt)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
+		return "", errors.New("unverified receipt")
+	}
+	canceled, err := child.CancelTask(ctx, "writer", cancelID)
+	if err != nil {
+		return "", err
+	}
+	if canceled.Status.State != "canceled" {
+		return "", errors.New("expected canceled task")
+	}
+	return "SP7_OK", nil
 }

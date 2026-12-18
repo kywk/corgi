@@ -49,4 +49,14 @@
 | 封存子案。確認 writer 拒送，A1、B2 歷史皆回 200 且 ID 各自相符 | `ARCHIVED` | `SP5_ARCHIVED` |
 | 撤銷子案讀權，保留有效母案 Key。確認兩件歷史皆回 404，釋放子案參照 | `REVOKED` | `SP5_OK` |
 
-Go SDK 的 `Subproject` 未提供歷史查詢方法。範例共用同一 HTTP 用戶端，直接讀取 `GET /v1/projects/{childId}/agents/writer/http/tasks/{taskId}`，不另做握手。指令錯誤、提前結束輸入或驗證失敗時以非零狀態結束，stderr 只顯示固定錯誤訊息。實際執行次數與稽核關聯由控制端依輸出的 ID 核對。
+SP5 需跨移轉查歷史，SP7 的需求名路徑遇移轉會回 409。範例共用同一 HTTP 用戶端，直接讀取 `GET /v1/projects/{childId}/agents/writer/http/tasks/{taskId}`，不另做握手。指令錯誤、提前結束輸入或驗證失敗時以非零狀態結束，stderr 只顯示固定錯誤訊息。實際執行次數與稽核關聯由控制端依輸出的 ID 核對。
+
+## SP7 獨立程序讀回與取消
+
+沿用 `CORGI_ENDPOINT`、`CORGI_API_KEY`、`CORGI_PARENT`、`CORGI_EXTERNAL_ID`，關閉 SP2–5 模式。先由另一程序在同一子案以 writer 建立兩筆任務，再於儲存庫根目錄執行以下指令。原主體需有 discover、read 與 cancel 權限。
+
+```sh
+CORGI_SP7_TASK_ID="$completed_id" CORGI_SP7_CANCEL_ID="$queued_id" bash examples/subproject/go/run.sh
+```
+
+第一筆須為 completed，output.summary 為 `fixture result` 且有有效執行回條。新程序開啟既有子案，按需求名與任務 ID 查詢，向 Gateway 查核回條成功才會取消第二筆。第二筆請選用可立即取消的 queued 測試任務。收到 canceled 後只輸出 `SP7_OK`。任何檢查失敗皆以非零狀態結束。

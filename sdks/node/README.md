@@ -276,7 +276,7 @@ try {
 
 ### 同一把 Key 開啟多個子案
 
-`parent.subprojectRef(externalProjectId)` 只取得參照。首次呼叫 `open()`、`status()`、`refresh()` 或 `invoke()` 時，以 `{ subproject: { parent, externalProjectId }, source: "discover" }` 握手，核對母案正式 ID 與來源 Access Client。子案的 `parentProjectId` 是字串，`createSubproject` 固定為 false。已知正式 ID 也可用 `ref` 直接探索。子案不接受 Manifest 或需求寫入。
+`parent.subprojectRef(externalProjectId)` 只取得參照。首次開啟、查狀態、刷新、送件或操作任務時，以 `{ subproject: { parent, externalProjectId }, source: "discover" }` 握手，核對母案正式 ID 與來源 Access Client。子案的 `parentProjectId` 是字串，`createSubproject` 固定為 false。已知正式 ID 也可用 `ref` 直接探索。子案不接受 Manifest 或需求寫入。
 
 以下程式放在上述 `client.close()` 前，兩個外部 ID 須已存在。服務重啟時可以直接選案。
 
@@ -423,6 +423,30 @@ const saved = await admin.putTaskBudget(workspace, {
 - `scope` 選 `workspace`、`key`、`parent` 或 `child`，`subject_id` 依序填工作區 ID、來源 Key lineage、母案 ID 或子案 ID。母案池含母案自身，子案只計當地持有期間。只回彙總，明細查 `/v1/admin/costs`。主體 ID 須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`。SDK 會在送出前拒絕非法 ID、超過 9223372036854775807 的上限及含空字元的原因。
 - UTC 日或月（`day`、`month`）預設查當期，GET 可用 `at`（RFC3339 字串） 查歷史。幣別為三碼大寫英文字母。上限、已結算與預留金額均為最小貨幣單位的十進位字串，不換匯，與模型 micros 預算及遠端計量分開。
 - 未設定時 `mode=none`、`limit_minor="0"`、`version=0`。`shadow` 只告警。`hard` 超額時原生 `messages:send` 回 409 `task_budget_exhausted`，缺價或幣別不符回 403 `task_price_unavailable`。A2A 兩者均回 403，由 `details` 的 `reason` 區分。從 `CorgiApiError.code` 讀取錯誤碼，SDK 不重試，也不改變連線或 Agent 啟停狀態。
+
+### 重新開啟子案與查詢任務（SP7）
+
+保留母案、外部 ID、需求名及 taskId。以原主體重新連線後，即使目前不能送新件，也能請 Gateway 依現權查核原任務。使用需求名（例如 writer），不需發布別名或 SDK 記憶體中的配給。見[跨程序範例](../../examples/subproject/node/README.md)。
+
+```js
+const child = parent.subprojectRef(externalProjectId);
+try {
+  const task = await child.getTask("writer", taskId);
+  if (task.executionReceipt) {
+    await child.verifyReceipt("writer", taskId, task.executionReceipt);
+  }
+  const { skills } = await child.getTaskResources("writer", taskId);
+  // 以核准清單核對 skills 的版本、manifestSha256 和每個 files[].sha256。
+} finally {
+  await child.close();
+}
+```
+
+- `getTask` 需 read。`cancelTask("writer", taskId)` 需 cancel，重複取消終態回原狀態，取消中為 cancelling。兩者直接回 NativeTask。沒有 read 時不提供 output 或 executionReceipt。
+- `invoke("writer", { input, consumerTools: [{ name: "count", execution: "consumer" }] })` 回 { task }。原生 sendMessage、streamMessage 同樣可宣告，預設省略。遇 input_required 且有 toolCall 時，消費端核准 name、驗證 arguments、依 toolCallId 去重並自行執行及稽核。禁止夾帶秘密，子案無直接核銷與租約。
+- 具 resume 權限時用 `child.submitToolResult("writer", taskId, { toolCallId, messageId, status: "completed", output })` 回填並取得 NativeTask。失敗用 failed。完全相同的回填可重送，衝突回 409 tool_result_conflict，未核准回 403 tool_not_allowed。
+- 回條與技能證據各自需要 read。verifyReceipt 直接送出整份回條，成功回 true，無效或過期分別回 403 receipt_invalid、410 receipt_expired。採認前還要核對結果 SHA-256 與 resultDigest，缺回條不可推定節點已完成。技能缺證或摘要不符回 409 resource_load_unverified、resource_digest_mismatch。
+- 五個方法末參數可傳 { signal }。POST 不自動重送。CorgiApiError 保留 statusCode、code 與 traceId。403 project_inaccessible 或 task_action_denied 表示需檢查授權，404 task_not_found 涵蓋錯案、錯名及非本人任務，409 task_binding_changed 或 task_project_transferred 時停止輪詢，不改送到新目標。
 
 ### 跨工作區移轉子案
 

@@ -65,3 +65,13 @@ CORGI_SP5_LIVE=1 bash examples/subproject/java/run.sh
 | `SP5_OK` | 兩筆歷史都回 HTTP 404，已釋放連線 | 程序結束 |
 
 封存後由母案查詳情，使原子案連線停止送件。歷史查詢使用 SDK 的 A2A 介面，以相同端點、Key 和子案正式 ID 讀取 writer 任務，無須再次握手。指令不符、輸入中斷或驗證失敗時，程序以非零狀態結束，標準錯誤只回報 `SP5 check failed`。
+
+## SP7 在新程序讀回並取消任務
+
+先由另一個程序以同一主體在既有子案的 writer 送兩筆任務。第一筆須已完成，回傳資料的 `summary` 是 `fixture result` 且回條仍有效。第二筆須留在 queued。沿用上方四個環境變數，Key 另需 read 與 cancel，無須建立權。以下命令會實際取消第二筆任務。
+
+```bash
+CORGI_SP7_TASK_ID="$completed_id" CORGI_SP7_CANCEL_ID="$queued_id" bash examples/subproject/java/run.sh
+```
+
+新 JVM 只開啟既有子案，依需求名與任務 ID 查詢第一筆、比對輸出並向 Gateway 查核回條。通過後才取消第二筆並確認狀態為 canceled。成功只輸出 `SP7_OK`。執行其他模式前請清除這兩個變數。

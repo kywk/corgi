@@ -468,3 +468,116 @@ test("AC15 a replacement key has its own lease, evidence and ETag after rotation
   assert.deepEqual(sent, ["after"]);
   await Promise.all([old.close(), replacement.close()]);
 });
+
+const { taskId } = sp2.send.response;
+const taskPath = `/v1/projects/${id}/requirements/writer/tasks/${taskId}`;
+const receipt = {
+  receiptId: "receipt-1", taskId, nodeId: "node-1", attemptId: "attempt-1", leaseVersion: 2,
+  resultDigest: "a".repeat(64), issuedAt: "2026-12-18T01:00:00Z", expiresAt: "2026-12-18T02:00:00Z",
+};
+const completed = { ...sp2.send.response, status: "completed", output: "ok", executionReceipt: receipt };
+const result = { toolCallId: "call-1", messageId: "result-1", status: "completed", output: { count: 3 } };
+
+test("SP7 fresh client reads by requirement without a current agent or a local pin", async t => {
+  const first = setup(t, path => path === wire.childHello.path ? hello() : reply(sp2.send));
+  const original = first.parent.subprojectRef(externalProjectId);
+  const { task } = await original.invoke("writer", { input: "測試" });
+  await original.close();
+  await first.client.close();
+
+  const requests = [];
+  const { parent } = setup(t, (path, body, init) => {
+    if (path === wire.childHello.path) return hello({ ...partial, available: false, agents: [] });
+    requests.push([init.method, path, body]);
+    if (path.endsWith("/receipt:verify")) return Response.json({ valid: true });
+    return Response.json(completed);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  await child.open();
+  const read = await child.getTask("writer", task.taskId);
+  assert.deepEqual(read, completed);
+  assert.equal(await child.verifyReceipt("writer", taskId, read.executionReceipt), true);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await child.cancelTask("writer", taskId), completed);
+  assert.deepEqual(requests, [
+    ["GET", taskPath, undefined], ["POST", taskPath + "/receipt:verify", receipt],
+    ["POST", taskPath + ":cancel", {}], ["POST", taskPath + ":cancel", {}],
+  ]);
+  await child.close();
+  await assert.rejects(child.getTask("writer", taskId), { code: "closed" });
+});
+
+test("SP7 consumer tool declaration, input and explicit result submission", async t => {
+  const consumerTools = [{ name: "count", execution: "consumer" }];
+  const toolCall = { toolCallId: result.toolCallId, name: "count", arguments: { list: [1, 2, 3] } };
+  const requests = [];
+  const { parent } = setup(t, (path, body, init) => {
+    if (path === wire.childHello.path) return hello();
+    requests.push([init.method, path, body]);
+    return Response.json(path === sp2.send.path ? { ...sp2.send.response, status: "input_required", toolCall } : completed);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  const req = { input: "測試", messageId: "sample-1", consumerTools };
+  assert.deepEqual((await child.invoke("writer", req)).task.toolCall, toolCall);
+  assert.deepEqual(await child.submitToolResult("writer", taskId, result), completed);
+  await assert.rejects(child.invoke("writer", { ...req, consumerTools: [{ name: "count", execution: "node" }] }),
+    { code: "invalid_request" });
+  await assert.rejects(child.submitToolResult("writer", taskId, { ...result, status: "queued" }), { code: "invalid_request" });
+  assert.deepEqual(requests, [
+    ["POST", sp2.send.path, { ...sp2.send.body, consumerTools }], ["POST", taskPath + "/tool-results", result],
+  ]);
+});
+
+test("SP7 reject malformed evidence, mismatched tasks and unsafe paths", async t => {
+  const file = { path: "references/spec.md", sha256: "b".repeat(64) };
+  const resources = { skills: [{ name: "notes", version: "1", manifestSha256: "c".repeat(64), files: [file], loaded: true }] };
+  let data = resources;
+  const { parent } = setup(t, (path, body, init) => {
+    if (path === wire.childHello.path) return hello();
+    if (data === resources) assert.deepEqual([init.method, path], ["GET", taskPath + "/resources"]);
+    return Response.json(data);
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  assert.deepEqual(await child.getTaskResources("writer", taskId), resources);
+  for (const patch of [{ loaded: false }, { files: [{ ...file, path: "../secret" }] }, { manifestSha256: "bad" }]) {
+    data = { skills: [{ ...resources.skills[0], ...patch }] };
+    await assert.rejects(child.getTaskResources("writer", taskId), { code: "invalid_response" });
+  }
+  data = { valid: false };
+  await assert.rejects(child.verifyReceipt("writer", taskId, receipt), { code: "invalid_response" });
+  for (const patch of [{ taskId: "other" }, { leaseVersion: 1.5 }, { issuedAt: "today" }, { resultDigest: "A".repeat(64) }]) {
+    data = { ...completed, executionReceipt: { ...receipt, ...patch } };
+    await assert.rejects(child.getTask("writer", taskId), { code: "invalid_task" });
+  }
+  data = { ...sp2.send.response, taskId: "other" };
+  await assert.rejects(child.getTask("writer", taskId), { code: "invalid_task" });
+  await assert.rejects(child.getTask("..", taskId), { code: "invalid_request" });
+  await assert.rejects(child.cancelTask("writer", "../other"), { code: "invalid_request" });
+});
+
+test("SP7 Gateway errors retain status, cause and trace without replay or alias fallback", async t => {
+  let code, statusCode, count = 0;
+  const { parent } = setup(t, path => {
+    if (path === wire.childHello.path) return hello();
+    assert.ok(path.startsWith(taskPath));
+    count++;
+    return Response.json({ error: { code, message: "denied", traceId: "trace-7", retryable: statusCode === 503 } },
+      { status: statusCode });
+  });
+  const child = parent.subprojectRef(externalProjectId);
+  for (const [method, status, reason, ...args] of [
+    ["getTask", 403, "project_inaccessible"], ["cancelTask", 403, "task_action_denied"],
+    ["getTask", 404, "task_not_found"], ["getTask", 409, "task_binding_changed"],
+    ["getTask", 409, "task_project_transferred"], ["submitToolResult", 403, "tool_not_allowed", result],
+    ["submitToolResult", 409, "tool_result_conflict", result], ["verifyReceipt", 403, "receipt_invalid", receipt],
+    ["verifyReceipt", 410, "receipt_expired", receipt], ["getTaskResources", 409, "resource_load_unverified"],
+    ["getTaskResources", 409, "resource_digest_mismatch"], ["cancelTask", 503, "busy"],
+    ["submitToolResult", 503, "busy", result],
+  ]) {
+    code = reason;
+    statusCode = status;
+    const before = count;
+    await assert.rejects(child[method]("writer", taskId, ...args),
+      { code, statusCode, traceId: "trace-7", externalProjectId, agentName: "writer" });
+    assert.equal(count, before + 1);
+  }
+});

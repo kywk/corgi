@@ -1,5 +1,10 @@
 package com.whippet.corgi.sdk;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.concurrent.CompletableFuture;
 
 import static com.whippet.corgi.sdk.Status.Connection.UNAUTHORIZED;
@@ -12,6 +17,7 @@ public final class SubprojectClient implements AutoCloseable {
     private final String external;
     private ProjectClient project;
     private boolean closed;
+    private String resolvedId;
 
     SubprojectClient(ProjectClient parent, String external) {
         this.parent = parent;
@@ -44,11 +50,15 @@ public final class SubprojectClient implements AutoCloseable {
         synchronized (parent.client) {
             checkOpen();
             if (project != null && project.id() != null) return project.id();
+            if (resolvedId != null) return resolvedId;
         }
         var item = parent.subproject(external).orElseThrow(() ->
                 new CorgiApiException(404, "project_inaccessible", "Project inaccessible", null, false, null));
-        synchronized (parent.client) { checkOpen(); }
-        return item.id();
+        synchronized (parent.client) {
+            checkOpen();
+            resolvedId = item.id();
+            return resolvedId;
+        }
     }
 
     public Subproject rename(String name, long revision) {
@@ -102,6 +112,68 @@ public final class SubprojectClient implements AutoCloseable {
         try {
             return connect(false).agent(name).sendMessage(request);
         } catch (CorgiApiException e) {
+            throw new SubprojectException(e, external, null, name);
+        }
+    }
+
+    public EventStream streamMessage(String name, SendMessageRequest request) throws InterruptedException {
+        try {
+            return connect(false).agent(name).streamMessage(request);
+        } catch (CorgiApiException e) {
+            throw new SubprojectException(e, external, null, name);
+        }
+    }
+
+    public Task getTask(String name, String taskId) {
+        return taskRequest(name, taskId, "", null);
+    }
+
+    public Task cancelTask(String name, String taskId) {
+        return taskRequest(name, taskId, ":cancel", Map.of());
+    }
+
+    public Task submitToolResult(String name, String taskId, ToolResult result) {
+        return taskRequest(name, taskId, "/tool-results", Objects.requireNonNull(result));
+    }
+
+    public boolean verifyReceipt(String name, String taskId, ExecutionReceipt receipt) {
+        return request(name, taskId, "/receipt:verify", Objects.requireNonNull(receipt), node -> {
+            if (!node.path("valid").isBoolean()) throw NativeMessage.invalidResponse();
+            return node.get("valid").booleanValue();
+        });
+    }
+
+    public TaskResources getTaskResources(String name, String taskId) {
+        return request(name, taskId, "/resources", null, node -> {
+            if (!node.path("skills").isArray()) throw NativeMessage.invalidResponse();
+            for (var skill : node.get("skills"))
+                if (!skill.path("loaded").isBoolean()) throw NativeMessage.invalidResponse();
+            try {
+                return parent.client.transport.objectMapper().convertValue(node, TaskResources.class);
+            } catch (IllegalArgumentException e) {
+                throw NativeMessage.invalidResponse();
+            }
+        });
+    }
+
+    private Task taskRequest(String name, String taskId, String suffix, Object body) {
+        return request(name, taskId, suffix, body, node -> NativeMessage.decodeTask(parent.client, node, taskId, null));
+    }
+
+    // Historical actions use the original requirement, never the current dispatch binding.
+    private <T> T request(String name, String taskId, String suffix, Object body, Function<JsonNode, T> decode) {
+        var client = parent.client;
+        var path = "/requirements/" + UrlGuard.encodePathSegment(name)
+                + "/tasks/" + UrlGuard.encodePathSegment(NativeMessage.checked(taskId)) + suffix;
+        try {
+            var uri = URI.create(client.endpoint + "/v1/projects/" + resolveId() + path);
+            var response = client.transport.sendBytes(body == null ? "GET" : "POST", uri, client.headers,
+                    body == null ? null : client.transport.writeJson(body), client.timeout, false);
+            synchronized (client) { checkOpen(); }
+            if (response.statusCode() != 200) throw NativeMessage.invalidResponse();
+            return decode.apply(client.transport.readJson(response.body(), JsonNode.class));
+        } catch (CorgiApiException e) {
+            if (e.getStatusCode() == 401) client.invalidate("invalid_key");
             throw new SubprojectException(e, external, null, name);
         }
     }
