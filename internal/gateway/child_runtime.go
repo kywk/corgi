@@ -16,6 +16,9 @@ func (op *operation) childRuntimeRoute(project string) bool {
 	}
 	path := op.request.URL.Path
 	prefix := "/v1/projects/" + project
+	if op.ctx.Value(childTaskRoute{}) != nil && strings.HasPrefix(path, prefix+"/requirements/") {
+		return true
+	}
 	switch path {
 	case prefix, prefix + "/availability", prefix + "/availability/query", prefix + "/messages:send", prefix + "/messages:stream", prefix + "/mcp", "/artifacts/download":
 		return true
@@ -117,7 +120,7 @@ func (op *operation) resolveSubprojectConsumer(p principal, child string) (princ
 		// Only protocol task reads, artifact delivery and an existing SSE poll
 		// can consume historical data. Never grant discovery or continuation.
 		path := op.request.URL.Path
-		if !p.hasConsumerAction("read") || !(path == "/artifacts/download" || strings.HasSuffix(path, "/mcp") ||
+		if !p.hasConsumerAction("read") || !(op.ctx.Value(childTaskRoute{}) == "read" || path == "/artifacts/download" || strings.HasSuffix(path, "/mcp") ||
 			strings.Contains(path, "/agents/") || strings.HasSuffix(path, "/messages:stream") && op.ctx.Value(childStreamPoll{}) != nil) {
 			return principal{}, errProjectInaccessible
 		}

@@ -19,6 +19,7 @@ type protocolInternal struct{}
 
 func (g *Gateway) protocolRoutes() {
 	g.consumerAvailabilityRoutes()
+	g.childTaskRoutes()
 	g.mux.HandleFunc("POST /v1/projects/{project}/messages:send", g.nativeInvocation(false))
 	g.mux.HandleFunc("POST /v1/projects/{project}/messages:stream", g.nativeInvocation(true))
 	if g.publicBase == "" {

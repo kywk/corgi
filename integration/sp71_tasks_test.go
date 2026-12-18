@@ -1,0 +1,108 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestSP7AliasTaskAccess(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	sp4Target(t, f)
+	b := f.create(t, "team-b")
+	f.prepare(t, b, "alternate")
+	f.configure(t, b, "writer", "alternate", true)
+	pin := f.state(t, b, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
+	path := spRoot(b) + "/requirements/writer/tasks/"
+	id := f.send(t, b, pin, "m-1")
+	check := func(id, method, status string) {
+		t.Helper()
+		url := path + id
+		var body any
+		if method == "POST" {
+			url += ":cancel"
+			body = object{}
+		}
+		r := readJSON[struct {
+			TaskID, ContextID, Status string
+			Output                    struct{ Summary string }
+		}](t, f.caller.want(t, 200, method, url, body))
+		if r.TaskID != id || r.ContextID == "" || r.Status != status || status == "completed" && r.Output.Summary != "fixture result" {
+			t.Fatalf("unexpected task %+v", r)
+		}
+	}
+	wantError(t, f.caller, 404, "task_not_found", "POST", path+id, object{})
+	wantError(t, f.caller, 400, "invalid_request", "POST", path+id+":cancel", object{"alias": "alternate"})
+	check(id, "GET", "queued")
+	for _, name := range []string{"alternate", "reviewer"} {
+		wantError(t, f.caller, 404, "task_not_found", "GET", spRoot(b)+"/requirements/"+name+"/tasks/"+id, nil)
+	}
+	check(id, "POST", "canceled")
+	check(id, "POST", "canceled")
+	check(id, "GET", "canceled")
+	done := f.send(t, b, pin, "m-2")
+	f.finish(t, b, done)
+	before := f.counts(t, b)
+	check(done, "GET", "completed")
+	check(done, "POST", "completed")
+	f.checkCounts(t, b, before)
+	other := f.create(t, "team-c")
+	wantError(t, f.caller, 404, "task_not_found", "GET", spRoot(other)+"/requirements/writer/tasks/"+done, nil)
+	peer := f.caller
+	body := f.h.admin.keyBody(t, "peer", f.parent)
+	body["accessClient"] = spSource
+	peer.token = readJSON[consumerEventKey](t, f.h.admin.want(t, 201, "POST", workspaceKeys(workspace), body)).Token
+	wantError(t, peer, 404, "task_not_found", "GET", path+done, nil)
+	grant := f.creatorGrant(t, b)
+	grant = f.changeGrant(t, b, grant, spGrantChange(grant, false, true, false, false))
+	wantError(t, f.caller, 403, "project_inaccessible", "GET", path+done, nil)
+	f.changeGrant(t, b, grant, spGrantChange(grant, false, false, false, false))
+	f.prepare(t, b, "writer")
+	f.configure(t, b, "writer", "writer", true)
+	conflict := func(reason string) {
+		t.Helper()
+		wantError(t, f.caller, 409, reason, "GET", path+done, nil)
+		wantError(t, f.caller, 409, reason, "POST", path+done+":cancel", object{})
+	}
+	conflict("task_binding_changed")
+	sp4Move(t, f, b, workspace, otherWorkspace)
+	conflict("task_project_transferred")
+}
+
+// Each SDK starts after completion with no in-memory binding or task state.
+func TestSP7RestartAC20(t *testing.T) {
+	if os.Getenv("CORGI_TEST_LIVE_SDK") != "1" {
+		t.Skip("set CORGI_TEST_LIVE_SDK=1 to run the SP7 examples")
+	}
+	for _, lang := range []string{"go", "java", "node"} {
+		t.Run(lang, func(t *testing.T) {
+			f := newSPExecutionFixture(t)
+			external := "restart-" + lang
+			p := f.create(t, external)
+			f.prepare(t, p, "alternate")
+			f.configure(t, p, "writer", "alternate", true)
+			pin := f.state(t, p, "PARTIALLY_AVAILABLE", 1, 1, "writer", "reviewer")["writer"]
+			done := f.send(t, p, pin, "finished")
+			f.finish(t, p, done)
+			queued := f.send(t, p, pin, "queued")
+			before := f.counts(t, p)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			cmd := subprojectExample(ctx, lang, f.h.proxy.base, f.token, external, "0")
+			cmd.Env = append(cmd.Env, "CORGI_SP7_TASK_ID="+done, "CORGI_SP7_CANCEL_ID="+queued)
+			out, err := cmd.CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("SP7_OK")) || bytes.Contains(out, []byte(f.token)) {
+				t.Fatalf("restart %v: %s", err, bytes.ReplaceAll(out, []byte(f.token), []byte("[redacted]")))
+			}
+			path := spRoot(p) + "/requirements/writer/tasks/"
+			for _, suffix := range []string{done, done + "/receipt:verify", queued + ":cancel"} {
+				if f.h.proxy.count(path+suffix, 200) == 0 {
+					t.Fatalf("missing successful request %s", suffix)
+				}
+			}
+			f.checkCounts(t, p, before)
+		})
+	}
+}
