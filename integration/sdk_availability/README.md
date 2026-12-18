@@ -12,6 +12,8 @@ CI 保留 `at41` 標籤、`TestWorkbenchAvailability`、`TestAT24InvokeWithoutDi
 env -u GOROOT go test -tags at41 -count=1 ./integration -run '^TestSDKAvailabilityReview$'
 ```
 
+預設入口另跑 `TestSDKRequirementTask`。這個一般專案案例另授 cancel，將 writer 配給 reporting，從原生串流取得任務，領件後取消兩次，回收後再取消一次。核對任務、派工、預留與扣款數，並驗證已完成任務的輸出與終態。可用 `go test -tags at41 -count=1 ./integration -run '^TestSDKRequirementTask$'` 單獨驗證。
+
 只驗證 AC02 與 AC18 的 Context 隔離時，執行 `./integration/sdk_availability/run.sh export`。這會建置相同的三語 Probe，只跑 `TestSDKAvailabilityExport/{go,java,node}`。預設入口也包含此測試。
 
 每種語言獨立建庫。管理端核發限單一發布目標的 Key，授予 requestAgent、invoke 和 read。具名 LDAP 審核者逐批預覽候選、試跑並用通過的證據核准啟用。測試 Worker 透過節點 API 登錄、領件及回報完成，無須外部推論。

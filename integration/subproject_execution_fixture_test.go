@@ -209,8 +209,13 @@ type spExecutionCounts struct{ Tasks, Dispatches, Reservations, Receipts int }
 
 func (f *spExecutionFixture) counts(t *testing.T, p project) spExecutionCounts {
 	t.Helper()
+	return executionCounts(t, f.db, p)
+}
+
+func executionCounts(t *testing.T, db *sql.DB, p project) spExecutionCounts {
+	t.Helper()
 	var c spExecutionCounts
-	if err := f.db.QueryRowContext(t.Context(), `SELECT
+	if err := db.QueryRowContext(t.Context(), `SELECT
  (SELECT count(*) FROM gateway_tasks WHERE workspace_id=$1 AND project_id=$2),
  (SELECT count(*) FROM gateway_dispatches WHERE workspace_id=$1 AND project_id=$2),
  model_reserved,

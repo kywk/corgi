@@ -171,6 +171,12 @@ P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Worksp
 
 新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。以配給 actions 的 `set_default` 明確指定預設版，改派前用 `clear_default` 清除原預設。啟用本身不改派。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
 
+### 一般專案原生任務
+
+以正式專案 ID、受理時的需求名和任務 ID 組成 `T = /v1/projects/{project}/requirements/{name}/tasks/{taskId}`。原生送件或串流取得 taskId 後，使用原專案 Key 身分呼叫 `GET T`（read）或 `POST T:cancel`（cancel，本文 `{}`）。兩者均回 200 原生 Task。取消中回 `cancelling`，重送維持終態，不重派、不重扣。裸 POST 回 404。工具、回條及資源子路徑仍限子案。
+
+Gateway 逐次檢查現權，依受理時的配給紀錄核對 Access Client、消費端、主體、需求及原發布目標。需求名與發布別名可不同，改派後也不跟隨新目標。不可存取的專案回 403 `project_inaccessible`，缺動作回 403 `task_action_denied`，可見專案內錯名、錯主體、目標不在授權範圍或任務不存在回 404 `task_not_found`。錯誤含 traceId。無 read 時取消只回狀態與識別碼。output 依原發布保存政策提供，`metadata_only` 在交付後清除內容。
+
 ### 子案原生任務（SP7）
 
 HTTP v1 與握手 1.0 沿用原版本。以下以正式子案 ID、接受時的需求名及任務 ID 組成 `T = /v1/projects/{project}/requirements/{name}/tasks/{taskId}`。程序重啟後可重新開啟子案直接查詢或取消，不需記憶體中的配給、發布目錄或接新件資格。

@@ -188,11 +188,21 @@ func TestConnectionExistingTasks(t *testing.T) {
 			case "/v1/handshake":
 				return response(200, string(wire["helloA"].Response))
 			}
-			requests.Add(1)
-			if !strings.HasPrefix(r.URL.Path, "/v1/projects/"+ids["A"]+"/agents/x/http/tasks/T") {
+			n := requests.Add(1)
+			want := "GET /v1/projects/" + ids["A"] + "/requirements/x/tasks/T"
+			if n == 2 {
+				want = "POST /v1/projects/" + ids["A"] + "/requirements/x/tasks/T:cancel"
+				if b, err := io.ReadAll(r.Body); err != nil || string(b) != "{}" {
+					t.Fatal("invalid cancellation body")
+				}
+			}
+			if r.Method+" "+r.URL.Path != want || r.Header.Get("A2A-Version") != "" {
 				t.Error(r.URL)
 			}
-			return response(200, `{"id":"T"}`)
+			if n == 3 {
+				return response(404, `{"error":{"code":"task_not_found","traceId":"trace"}}`)
+			}
+			return response(200, `{"taskId":"T","contextId":"C","status":"canceled"}`)
 		})
 		defer c.Close()
 		x := c.Project("").Agent("x")
@@ -204,10 +214,14 @@ func TestConnectionExistingTasks(t *testing.T) {
 		if _, err := x.GetTask(ctx, "T"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := x.CancelTask(ctx, "T"); err != nil {
+		if got, err := x.CancelTask(ctx, "T"); err != nil || got.ID != "T" || got.Status.State != "canceled" {
+			t.Fatal(got, err)
+		}
+		var sdk *SDKError
+		if _, err := x.GetTask(ctx, "T"); !errors.As(err, &sdk) || sdk.Code != "task_not_found" || sdk.TraceID != "trace" {
 			t.Fatal(err)
 		}
-		if _, err := x.ResumeInput(ctx, "T", "context", nil); err == nil || requests.Load() != 2 {
+		if _, err := x.ResumeInput(ctx, "T", "context", nil); err == nil || requests.Load() != 3 {
 			t.Fatal(err, requests.Load())
 		}
 	})

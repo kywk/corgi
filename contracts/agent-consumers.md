@@ -75,4 +75,6 @@ OAuth PUT 範例
 
 以 `WorkspaceID`、`ProjectID` 限定發布查詢，再用 `principal.allows(action, alias)` 檢查實際別名。清單逐筆過濾，呼叫時重新解析。任務及對話另須核對 `consumerID` 與 `principalID`。專案狀態、發布可用性與流量限制由業務入口檢查。[目錄](http-v1.md#消費端)與 [A2A、MCP](a2a.md) 使用相同的消費端授權。
 
+[一般專案原生任務](http-v1.md#一般專案原生任務)依原需求名查詢與取消。獨立 A2A 仍使用發布別名。
+
 子案依需求名查詢、取消、回填工具、查核回條及讀取技能載入證據時，依[子案原生任務](http-v1.md#子案原生任務sp7)逐次驗權。這五條路由在查任務前將專案不存在與不可見統一為 403 `project_inaccessible`。原主體與接受時需求快照仍須匹配。
