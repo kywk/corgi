@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,10 +29,10 @@ func subprojectExample(ctx context.Context, lang, endpoint, token, external, liv
 	cmd.Dir = ".."
 	// The SP3 controller adds its own credentials explicitly. Never inherit
 	// another scenario or the operator's management access in an SDK process.
-	cmd.Env = append(os.Environ(), "GATEWAY_TEST_DATABASE_URL=", "FLYWAY_PASSWORD=",
+	env := slices.DeleteFunc(os.Environ(), func(s string) bool { return strings.HasPrefix(s, "CORGI_SP7_") })
+	cmd.Env = append(env, "GATEWAY_TEST_DATABASE_URL=", "FLYWAY_PASSWORD=",
 		"CORGI_ADMIN_ENDPOINT=", "CORGI_ADMIN_TOKEN=", "CORGI_WORKSPACE=",
 		"CORGI_SP3_LIVE=", "CORGI_SP4_LIVE=", "CORGI_SP5_LIVE=",
-		"CORGI_SP7_TASK_ID=", "CORGI_SP7_CANCEL_ID=",
 		"CORGI_ENDPOINT="+endpoint, "CORGI_API_KEY="+token, "CORGI_PARENT=testing",
 		"CORGI_EXTERNAL_ID="+external, "CORGI_SP2_LIVE="+live)
 	return cmd

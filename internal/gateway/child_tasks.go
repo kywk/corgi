@@ -25,8 +25,9 @@ var (
 )
 
 func (g *Gateway) childTaskRoutes() {
-	g.mux.HandleFunc("GET "+childTaskPath, g.childTaskHandler("read", ""))
-	g.mux.HandleFunc("POST "+childTaskPath, g.childTaskHandler("cancel", "task.cancel"))
+	g.mux.HandleFunc("GET "+childTaskPath, g.childTaskHandler("read", "", nil))
+	g.mux.HandleFunc("POST "+childTaskPath+"/receipt:verify", g.childTaskHandler("read", "", (*operation).verifyChildReceipt))
+	g.mux.HandleFunc("POST "+childTaskPath, g.childTaskHandler("cancel", "task.cancel", nil))
 }
 
 // Use the task's source lineage and original principal before checking for a
@@ -80,10 +81,11 @@ func (op *operation) childTask(name, id, action string) (protocol.Task, error) {
 	return t, errChildTaskChanged
 }
 
-func (g *Gateway) childTaskHandler(action, audit string) http.HandlerFunc {
+func (g *Gateway) childTaskHandler(action, audit string, operationFn func(*operation, string) (crObject, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), childTaskRoute{}, action))
 		var task protocol.Task
+		var extra crObject
 		out, err := g.execute(r, gateConsumer, audit, func(op *operation) (reply, error) {
 			name, id := r.PathValue("name"), r.PathValue("taskId")
 			if action == "cancel" {
@@ -104,6 +106,10 @@ func (g *Gateway) childTaskHandler(action, audit string) http.HandlerFunc {
 			if e != nil {
 				return reply{}, e
 			}
+			if operationFn != nil {
+				body, e := operationFn(op, id)
+				return respond(200, body), e
+			}
 			if action == "cancel" && !task.Terminal() && task.Status != "cancelling" {
 				if e = op.cancelPublished(task.Alias, id); e != nil {
 					return reply{}, e
@@ -116,7 +122,8 @@ func (g *Gateway) childTaskHandler(action, audit string) http.HandlerFunc {
 			if !op.actor.allows("read", task.Alias) {
 				return respond(200, nativeTask(task)), nil
 			}
-			return reply{}, nil
+			extra, e = op.nativeExtras(task)
+			return reply{}, e
 		})
 		if errors.Is(err, errProjectInaccessible) {
 			err = errChildTaskProject
@@ -128,6 +135,18 @@ func (g *Gateway) childTaskHandler(action, audit string) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		g.writeNativeTask(w, r, task, false)
+		g.writeNativeTask(w, r, task, extra, false)
 	}
+}
+
+// Only completed child executions with current read access can carry proof.
+func (op *operation) nativeExtras(t protocol.Task) (crObject, error) {
+	if t.Status != "succeeded" || op.actor.parentProjectID == "" || !op.actor.allows("read", t.Alias) {
+		return nil, nil
+	}
+	receipt, err := op.childReceipt(t.ID)
+	if err != nil || receipt == nil {
+		return nil, err
+	}
+	return crObject{"executionReceipt": receipt}, nil
 }

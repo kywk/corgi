@@ -106,8 +106,11 @@ func nativeTask(t protocol.Task) crObject {
 
 // Native output is one authorized text or structured part. Leave multipart
 // and file deliveries untouched for the artifact-capable transports.
-func (g *Gateway) writeNativeTask(w http.ResponseWriter, r *http.Request, t protocol.Task, stream bool) bool {
+func (g *Gateway) writeNativeTask(w http.ResponseWriter, r *http.Request, t protocol.Task, extra crObject, stream bool) bool {
 	body := nativeTask(t)
+	for k, v := range extra {
+		body[k] = v
+	}
 	if t.Status == "succeeded" && g.artifacts != nil {
 		svc := protocolService{g: g, r: r}
 		result, err := svc.Get(r.Context(), t.Alias, t.ID, true)
@@ -155,6 +158,7 @@ func writeNativeEvent(w http.ResponseWriter, r *http.Request, body crObject, str
 func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var task protocol.Task
+		var extra crObject
 		permission := "invoke"
 		_, err := g.execute(r, gateConsumer, "task.create", func(op *operation) (reply, error) {
 			if err := op.nativeScope(); err != nil {
@@ -168,6 +172,9 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 				op.event.Action, permission = "task.resume", "resume"
 			}
 			task, err = op.sendInvocation(m)
+			if err == nil {
+				extra, err = op.nativeExtras(task)
+			}
 			return reply{}, err
 		})
 		if err != nil {
@@ -178,7 +185,7 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !stream {
 			w.Header().Set("Content-Type", "application/json")
-			g.writeNativeTask(w, r, task, false)
+			g.writeNativeTask(w, r, task, extra, false)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -189,7 +196,7 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 		var version int64
 		for {
 			if task.Version != version {
-				if !g.writeNativeTask(w, r, task, true) {
+				if !g.writeNativeTask(w, r, task, extra, true) {
 					return
 				}
 				version = task.Version
@@ -212,6 +219,7 @@ func (g *Gateway) nativeInvocation(stream bool) http.HandlerFunc {
 				next, e := op.protocolTask(task.Alias, task.ID, permission)
 				if e == nil {
 					task = next
+					extra, e = op.nativeExtras(task)
 				}
 				return reply{}, e
 			})
