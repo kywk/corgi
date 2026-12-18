@@ -438,3 +438,38 @@ func TestSubprojectAC08ConcurrentDenial(t *testing.T) {
 	wantError(t, f.caller, 404, "project_inaccessible", "GET", spDetail(p), nil)
 	f.checkCounts(t, p, spExecutionCounts{})
 }
+
+func TestSubprojectAC33ProviderOffline(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	p := f.create(t, "provider-offline")
+	f.enable(t, p, "writer")
+	f.enable(t, p, "reviewer")
+	before := f.state(t, p, "AVAILABLE", 2, 2, "writer", "reviewer")
+	f.mutate(t, "UPDATE gateway_providers SET available_until=now()-interval '1 minute' WHERE id=$1", gatewayProviderID)
+	offline := f.state(t, p, "UNAVAILABLE", 2, 0, "writer", "reviewer")
+	for name, pin := range before {
+		a := offline[name]
+		if !a.Enabled || a.Available || a.Ready || a.AllowQueue || a.Reason != "dependency_unavailable" || a.BindingID != pin.BindingID || a.BindingRevision != pin.BindingRevision {
+			t.Fatalf("unexpected offline state for %s: %+v", name, a)
+		}
+		for _, op := range []string{"send", "stream"} {
+			wantError(t, f.caller, 403, "policy_denied", "POST", spRoot(p)+"/messages:"+op, spMessage(pin, "offline-"+name+"-"+op))
+			f.checkCounts(t, p, spExecutionCounts{})
+		}
+	}
+	f.renew(t)
+	after := f.state(t, p, "AVAILABLE", 2, 2, "writer", "reviewer")
+	for name, pin := range before {
+		if a := after[name]; a.BindingID != pin.BindingID || a.BindingRevision != pin.BindingRevision {
+			t.Fatalf("binding changed for %s", name)
+		}
+		f.finish(t, p, f.send(t, p, pin, "restored-"+name))
+	}
+	f.mutate(t, "UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id=$1 AND provider_id=$2", workspace, gatewayProviderID)
+	revoked := f.state(t, p, "PENDING_CONFIGURATION", 2, 0, "writer", "reviewer")
+	for name, a := range revoked {
+		if a.Enabled || a.Reason != "agent_not_configured" {
+			t.Fatalf("revoked grant still configured for %s", name)
+		}
+	}
+}

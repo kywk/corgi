@@ -97,7 +97,7 @@ func (op *operation) reviewPlans(item regItem, items []regItem) ([]reviewPlan, e
 		return nil, err
 	}
 	p.Policy["dispatchPolicy"] = "require-online"
-	plans, err := op.publicationPlans(p, project)
+	plans, err := op.publicationPlans(p, project, op.requireAgentModel)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ type reviewPublication struct {
 	granted, existing bool
 }
 
-func (op *operation) publicationPlans(base reviewPlan, project Project) ([]reviewPlan, error) {
+func (op *operation) publicationPlans(base reviewPlan, project Project, checkModel agentModelCheck) ([]reviewPlan, error) {
 	d := base.Item.declaration
 	rows, err := op.rows(`SELECT p.id,p.alias,p.current_revision,coalesce(r.agent_id,r.group_id),r.group_id IS NOT NULL,to_jsonb(c),
  ('*'=ANY(cp.targets) OR p.alias=ANY(cp.targets)) AND 'invoke'=ANY(cp.actions),
@@ -226,7 +226,7 @@ func (op *operation) publicationPlans(base reviewPlan, project Project) ([]revie
 		if pub.contract.SideEffects != "" && pub.contract.SideEffects != "none" {
 			p.Dual = true
 		}
-		if err := op.reviewMembers(&p, project, scope, pub); err != nil {
+		if err := op.reviewMembers(&p, project, scope, pub, checkModel); err != nil {
 			return nil, err
 		}
 		if len(p.Members) == 0 {
@@ -237,7 +237,7 @@ func (op *operation) publicationPlans(base reviewPlan, project Project) ([]revie
 	}
 	return out, nil
 }
-func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, pub reviewPublication) error {
+func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, pub reviewPublication, checkModel agentModelCheck) error {
 	rows, err := op.rows(`SELECT agent_id,assignment_revision,coalesce(company_revision,0),coalesce(remote_revision,0)
  FROM gateway_publication_members WHERE workspace_id=$1 AND project_id=$2 AND publication_id=$3 AND revision=$4 ORDER BY position`, scope.WorkspaceID, scope.ProjectID, p.ID, p.Revision)
 	if err != nil {
@@ -293,7 +293,7 @@ func (op *operation) reviewMembers(p *reviewPlan, project Project, scope Scope, 
 			}
 			continue
 		}
-		cfg, err := op.workbenchConfiguration(project, scope, settings, p.Revision, pub.target, id, time.Time{})
+		cfg, err := op.resolveWorkbenchConfiguration(project, scope, settings, p.Revision, pub.target, id, time.Time{}, checkModel)
 		if err != nil {
 			var fault *apiError
 			if errors.As(err, &fault) {

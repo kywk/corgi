@@ -126,6 +126,13 @@ func (op *operation) checkWorkbenchResourcePins(scope Scope, refs []agentresourc
 
 func (op *operation) workbenchConfiguration(p Project, scope Scope, settings *workbenchPublicationSettings, revision int64,
 	target WorkbenchTarget, agentID string, admittedAt time.Time) (WorkbenchAttemptConfiguration, error) {
+	return op.resolveWorkbenchConfiguration(p, scope, settings, revision, target, agentID, admittedAt, op.requireAgentModel)
+}
+
+type agentModelCheck func(string, CompanyAgent) error
+
+func (op *operation) resolveWorkbenchConfiguration(p Project, scope Scope, settings *workbenchPublicationSettings, revision int64,
+	target WorkbenchTarget, agentID string, admittedAt time.Time, checkModel agentModelCheck) (WorkbenchAttemptConfiguration, error) {
 	if !slices.Contains(settings.members(target), agentID) {
 		return WorkbenchAttemptConfiguration{}, errNotFound
 	}
@@ -137,7 +144,7 @@ func (op *operation) workbenchConfiguration(p Project, scope Scope, settings *wo
 	if !s.Agent.allowedBy(p.Policy) || !subset(s.Customization.Skills, s.Agent.Skills) {
 		return WorkbenchAttemptConfiguration{}, errPolicy
 	}
-	if err := op.requireAgentModel(scope.WorkspaceID, s.Agent); err != nil {
+	if err := checkModel(scope.WorkspaceID, s.Agent); err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
 	mounts := workbenchRouteMounts{agent: pin.Resources}

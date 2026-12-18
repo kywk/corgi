@@ -190,7 +190,7 @@ func (op *operation) manageBindingItem(in spBindingRequest, apply bool) (reply, 
 		if selected {
 			id, on = change.PublicationID, in.enabled(change)
 			local := op.bindingScope(w, in.child, b.LocalClient)
-			plan, err := local.subprojectPlan(*b, id, change.PublicationRevision)
+			plan, err := local.subprojectPlan(*b, id, change.PublicationRevision, local.requireAgentModel)
 			if err != nil {
 				return reply{}, err
 			}

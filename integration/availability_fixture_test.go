@@ -105,7 +105,7 @@ type availabilitySnapshot struct {
 type availabilityAgent struct {
 	Name, BindingID, Online, Reason                string
 	BindingRevision                                int64
-	Enabled, Available, Ready                      bool
+	Enabled, Available, Ready, AllowQueue          bool
 	Error                                          *struct{ Code string }
 	ObservedAt, OnlineValidUntil, StatusValidUntil time.Time
 }

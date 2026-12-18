@@ -65,18 +65,23 @@ type schedulingModel struct {
 	version             int64
 	routes              []string
 	enabled             bool
+	present             bool
 	credential          bool
 }
 
-func (m schedulingModel) readyOn(route string) bool {
+func (m schedulingModel) configuredOn(route string) bool {
 	if route == routeExternal {
-		return m.enabled && m.providerKind == providerManager && m.credential
+		return m.enabled && m.providerKind == providerManager && m.present
 	}
-	return m.enabled && slices.Contains(m.routes, route) && (route != routeGateway || m.credential)
+	return m.enabled && slices.Contains(m.routes, route) && (route != routeGateway || m.present)
 }
 
-const schedulingModelFields = `m.provider_id,m.model_id,p.kind,m.version,m.routes,
-	(m.present AND a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))`
+func (m schedulingModel) readyOn(route string) bool {
+	return m.configuredOn(route) && (route == routeNodeDirect || m.credential)
+}
+
+const schedulingModelFields = `m.provider_id,m.model_id,p.kind,m.version,m.routes,m.present,
+	(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))`
 
 const grantedProviderModels = ` FROM gateway_provider_models m
 	JOIN gateway_providers p ON p.id=m.provider_id
@@ -86,7 +91,7 @@ const grantedProviderModels = ` FROM gateway_provider_models m
 
 func scanSchedulingModel(row scanner) (schedulingModel, error) {
 	var m schedulingModel
-	err := row.Scan(&m.providerID, &m.modelID, &m.providerKind, &m.version, pq.Array(&m.routes), &m.credential)
+	err := row.Scan(&m.providerID, &m.modelID, &m.providerKind, &m.version, pq.Array(&m.routes), &m.present, &m.credential)
 	m.enabled = err == nil
 	return m, err
 }
@@ -151,6 +156,16 @@ func (op *operation) findProviderModel(workspaceID, modelID, route string) (sche
 func (op *operation) schedulingProviderModel(workspaceID string, ref ProviderModelRef) (schedulingModel, error) {
 	return scanSchedulingModel(op.row(`SELECT `+schedulingModelFields+grantedProviderModels+`
 		AND m.provider_id=$3 AND m.model_id=$4`, workspaceID, op.now, ref.ProviderID, ref.ModelID))
+}
+
+// Reconstruct an approved binding without depending on the provider heartbeat.
+// Runtime status and admission still require readyProviderModel.
+func (op *operation) requireConfiguredAgentModel(workspaceID string, agent CompanyAgent) error {
+	m, err := op.schedulingProviderModel(workspaceID, agent.providerModel())
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !m.configuredOn(agent.ModelRoute) {
+		return errPolicy
+	}
+	return err
 }
 
 func (op *operation) readyProviderModel(workspaceID string, ref ProviderModelRef, route string) (schedulingModel, error) {

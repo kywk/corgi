@@ -183,6 +183,9 @@ Gateway 預設保留觀測 24 小時，可設定 `GATEWAY_INSTANCE_RETENTION`（
 1. 在同一工作區為來源保留母案 `discover`、`invoke` 與所需目標權限。管理員為每案選擇當地 Agent 發布版本，預覽後明確核准與啟用。兩案可將同一需求配給不同供應商。只啟用 writer 時，兩案都會顯示 `PARTIALLY_AVAILABLE`。
 2. 以不同外部 ID 在同一 Client 取得兩個參照。Go 使用 `NewSubprojectClient` 的 `Open(ctx, id)`，Java 使用 `project.openSubproject(id)`，Node.js 使用 `parent.subprojectRef(id)` 再呼叫 `open()`。依需求名稱呼叫 writer，SDK 會帶入該案的正式 ID 和配給版本。子案只做 discover 握手，不傳 Manifest。
 3. 使用狀態查詢確認各項可用性。預設約每 10 秒更新，主動 refresh 會與進行中的更新共用請求。304 不延長證據。未配給的 reviewer 回 `agent_not_configured`，等待重新核准後再更新狀態，不自動重送或改送母案。失權時丟棄快照。
+
+   已啟用的配給遇到供應商心跳過期時，若授權、模型及資源仍有效，配給會保留原版本與啟用狀態。若因此全案都無法接件或排隊，子案回報 `UNAVAILABLE`，受影響的需求標示 `dependency_unavailable`。此時直接送件或串流可能收到 403 `policy_denied`，請先重新查詢狀態，勿自動重送。等狀態更新並確認目標的 `available=true` 後再送新件。只要配給未變，就沿用原本的 `bindingId` 和 `bindingRevision`，無須重新申請。
+
 4. 使用完畢以 Go `defer child.Close()`、Java try-with-resources 或 Node.js `finally` 中的 `close()` 釋放。最後一個參照釋放後停止該案心跳，伺服器仍保留配給。
 
 可用[三語實例](../../examples/subproject/README.md)核對同一筆結果，詳見 [HTTP v1](../../contracts/http-v1.md)。

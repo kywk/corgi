@@ -99,7 +99,7 @@ func (op *operation) subprojectBindings(workspace, child, client string, targets
 			continue
 		}
 		local := op.bindingScope(workspace, child, b.LocalClient)
-		plan, err := local.subprojectPlan(*b, b.PublicationID, b.PublicationRevision)
+		plan, err := local.subprojectPlan(*b, b.PublicationID, b.PublicationRevision, local.requireConfiguredAgentModel)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +129,7 @@ func (op *operation) bindingScope(w, child, local string) *operation {
 
 // Reuse the registration closure and publication review, with no caller
 // supplied declaration, parent publication preference or registration rights.
-func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (reviewPlan, error) {
+func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64, checkModel agentModelCheck) (reviewPlan, error) {
 	p := reviewPlan{Requirement: b.sourceID, RequirementRevision: b.RequirementRevision,
 		Item: regItem{resourceKey: resourceKey{"agent", b.Name}, hash: b.hash, declaration: without(b.declaration, "bindingId", "bindingRevision")}}
 	var enabled bool
@@ -189,7 +189,7 @@ func (op *operation) subprojectPlan(b subprojectBinding, id string, rev int64) (
 		p.Policy["inheritedResourceHashes"] = hashes
 		p.Resources = slices.DeleteFunc(p.Resources, func(r reviewResource) bool { return r.Source == "override" })
 	}
-	plans, err := op.publicationPlans(p, project)
+	plans, err := op.publicationPlans(p, project, checkModel)
 	if err != nil {
 		return p, err
 	}
