@@ -66,6 +66,13 @@ class SubprojectExecutionTest {
                     try { release.await(); } catch (InterruptedException e) { return; }
                 }
             } else if (path.endsWith("/messages:send")) sample = send;
+            else if (path.endsWith("/messages:stream")) {
+                byte[] data = ("data: " + send.get("response") + "\n\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                exchange.sendResponseHeaders(200, data.length);
+                exchange.getResponseBody().write(data);
+                return;
+            } else if (path.contains("/requirements/")) sample = send;
             else if (path.endsWith("/archive")) sample = sp3.get("archive");
             else if (path.endsWith("/status-query")) sample = sp3.get("batch");
             else if (exchange.getRequestMethod().equals("PATCH")) sample = sp3.get("rename");
@@ -150,6 +157,114 @@ class SubprojectExecutionTest {
             assertFalse(stale.isRetryable());
             assertEquals("trace_example", stale.getTraceId());
             assertEquals(2, calls.stream().filter(c -> c.path.endsWith("/messages:send")).count());
+        }
+    }
+
+    private void reply(int http, Object response) {
+        send = mapper.valueToTree(Map.of("http", http, "response", response));
+    }
+
+    private void taskCall(String method, String suffix, Object body) {
+        var call = calls.get(calls.size() - 1);
+        assertEquals(method, call.method());
+        assertEquals("/v1/projects/" + id + "/requirements/writer/tasks/task_example" + suffix, call.path());
+        assertEquals("Bearer fixture", call.token());
+        if (body == null) assertTrue(call.body().isMissingNode());
+        else assertEquals(mapper.valueToTree(body), call.body());
+    }
+
+    @Test void toolsAndEvidenceSurviveNewClient() throws Exception {
+        var tool = Map.of("toolCallId", "call1", "name", "lookup", "arguments", Map.of("index", 3));
+        var taskId = "task_example";
+        reply(200, Map.of("taskId", taskId, "contextId", "ctx_example", "status", "input_required", "toolCall", tool));
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            child.refresh();
+            var req = SendMessageRequest.builder().data(Map.of("note", "test"))
+                    .consumerTools(List.of(new ConsumerTool("lookup"))).build();
+            var tools = mapper.valueToTree(List.of(Map.of("name", "lookup", "execution", "consumer")));
+            var call = child.invoke("writer", req).getTask().getToolCall();
+            assertEquals("lookup", call.name());
+            assertEquals(3, call.arguments().get("index").asInt());
+            assertEquals(tools, calls.get(calls.size() - 1).body().get("consumerTools"));
+            try (var stream = child.streamMessage("writer", req)) {
+                assertEquals(call, stream.iterator().next().getTask().getToolCall());
+                assertEquals(tools, calls.get(calls.size() - 1).body().get("consumerTools"));
+            }
+        }
+        client.close();
+        calls.clear();
+        ((ObjectNode) wire.at("/list/response/subprojects/0")).put("id", id).put("externalProjectId", "WS-001");
+        try (var child = parent().openSubproject("WS-001")) {
+            assertEquals("call1", child.getTask("writer", taskId).getToolCall().toolCallId());
+            taskCall("GET", "", null);
+            assertEquals(1, calls.stream().filter(c -> c.path.equals("/v1/handshake")).count());
+            String digest = "ab".repeat(32);
+            var receipt = Map.of("taskId", taskId, "attemptId", "a1", "nodeId", "n1", "receiptId", "r1",
+                    "resultDigest", digest, "leaseVersion", 2, "issuedAt", "2026-01-01T00:00:00.100Z",
+                    "expiresAt", "2026-01-02T08:00:00+08:00");
+            reply(200, Map.of("taskId", taskId, "contextId", "ctx_example", "status", "completed",
+                    "output", "ok", "executionReceipt", receipt));
+            var result = new ToolResult("call1", "msg1", "completed", Map.of("value", 7));
+            var done = child.submitToolResult("writer", taskId, result);
+            taskCall("POST", "/tool-results", Map.of("toolCallId", "call1", "messageId", "msg1",
+                    "status", "completed", "output", Map.of("value", 7)));
+            assertEquals("ok", done.getOutput().asText());
+            for (int i = 0; i < 2; i++) {
+                assertEquals("completed", child.cancelTask("writer", taskId).getState());
+                taskCall("POST", ":cancel", Map.of());
+            }
+            reply(200, Map.of("valid", true));
+            assertTrue(child.verifyReceipt("writer", taskId, done.getExecutionReceipt()));
+            taskCall("POST", "/receipt:verify", receipt);
+            var skill = Map.of("name", "notes", "version", "1", "loaded", true, "manifestSha256", digest,
+                    "files", List.of(Map.of("path", "references/a.md", "sha256", digest)));
+            reply(200, Map.of("skills", List.of(skill)));
+            var loaded = child.getTaskResources("writer", taskId).skills().get(0);
+            taskCall("GET", "/resources", null);
+            assertEquals("1", loaded.version());
+            assertEquals(new TaskResources.File("references/a.md", digest), loaded.files().get(0));
+            reply(200, Map.of("valid", "true"));
+            assertEquals("invalid_response", assertThrows(SubprojectException.class,
+                    () -> child.verifyReceipt("writer", taskId, done.getExecutionReceipt())).getCode());
+        }
+    }
+
+    @Test void taskErrorsPreserveReasonWithoutReplayOrRedirect() throws Exception {
+        try (var child = parent().openSubproject("WS-001")) {
+            child.refresh();
+            for (String code : List.of("project_inaccessible", "task_action_denied", "task_not_found",
+                    "task_project_transferred", "task_binding_changed", "tool_result_conflict", "tool_not_allowed",
+                    "receipt_invalid", "receipt_expired", "resource_load_unverified", "resource_digest_mismatch",
+                    "rate_limited")) {
+                int http = switch (code) {
+                    case "task_not_found" -> 404;
+                    case "receipt_expired" -> 410;
+                    case "project_inaccessible", "task_action_denied", "tool_not_allowed", "receipt_invalid" -> 403;
+                    case "rate_limited" -> 429;
+                    default -> 409;
+                };
+                reply(http, Map.of("error", Map.of("code", code, "message", "Denied", "traceId", "trace_example",
+                        "retryable", http == 429, "actionRequired", "consumer")));
+                int before = calls.size();
+                var error = assertThrows(SubprojectException.class, () -> {
+                    if (code.startsWith("resource")) child.getTaskResources("writer", "task_example");
+                    else if (code.startsWith("receipt")) child.verifyReceipt("writer", "task_example",
+                            new ExecutionReceipt("r", "task_example", "n", "a", 1, "a".repeat(64),
+                                    "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"));
+                    else if (code.startsWith("tool")) child.submitToolResult("writer", "task_example",
+                            new ToolResult("call1", "msg1", "failed", "denied"));
+                    else child.cancelTask("writer", "task_example");
+                });
+                assertEquals(before + 1, calls.size());
+                assertEquals(code, error.getCode());
+                assertEquals(http, error.getStatusCode());
+                assertEquals("trace_example", error.getTraceId());
+                assertEquals("writer", error.getAgentName());
+            }
+            reply(200, Map.of("taskId", "other", "contextId", "ctx", "status", "completed"));
+            assertEquals("invalid_response", assertThrows(SubprojectException.class,
+                    () -> child.getTask("writer", "task_example")).getCode());
         }
     }
 

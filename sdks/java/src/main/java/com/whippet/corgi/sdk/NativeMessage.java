@@ -41,6 +41,7 @@ final class NativeMessage {
         if (taskId != null) body.put("taskId", checked(taskId));
         if (contextId != null) body.put("contextId", checked(contextId));
         if (binding.manifestHash() != null) body.put("manifestHash", binding.manifestHash());
+        if (!request.getConsumerTools().isEmpty()) body.put("consumerTools", request.getConsumerTools());
         payload = project.client.transport.writeJson(body);
     }
 
@@ -48,8 +49,8 @@ final class NativeMessage {
         return CrJson.textHash(new String(payload, java.nio.charset.StandardCharsets.UTF_8));
     }
 
-    private static String checked(String id) {
-        if (!ID.matcher(id).matches()) throw new IllegalArgumentException("Invalid native message identifier");
+    static String checked(String id) {
+        if (id == null || !ID.matcher(id).matches()) throw new IllegalArgumentException("Invalid native message identifier");
         return id;
     }
 
@@ -104,6 +105,18 @@ final class NativeMessage {
     }
 
     Task decode(JsonNode node) {
+        var task = decodeTask(project.client, node, taskId, contextId);
+        project.remember(task.getId(), new Pin(binding, task.getContextId()));
+        taskId = task.getId();
+        contextId = task.getContextId();
+        return task;
+    }
+
+    static CorgiApiException invalidResponse() {
+        return new CorgiApiException(0, "invalid_response", "Invalid native response", null, false, null);
+    }
+
+    static Task decodeTask(CorgiClient client, JsonNode node, String taskId, String contextId) {
         String id = node.path("taskId").asText("");
         String context = node.path("contextId").asText("");
         var status = node.path("status");
@@ -113,15 +126,28 @@ final class NativeMessage {
                 || !status.isTextual() || status.asText().isEmpty()
                 || output != null && !output.isTextual() && !output.isObject()
                 || taskId != null && !taskId.equals(id) || contextId != null && !contextId.equals(context))
-            throw new CorgiApiException(0, "invalid_response", "Invalid native task", null, false, null);
-        project.remember(id, new Pin(binding, context));
-        taskId = id;
-        contextId = context;
+            throw invalidResponse();
         var task = new Task();
         task.setId(id);
         task.setContextId(context);
         task.setStatus(new TaskStatus(status.textValue(), null, null));
         task.setOutput(output);
+        var mapper = client.transport.objectMapper();
+        try {
+            if (node.has("executionReceipt")) {
+                var receipt = node.get("executionReceipt");
+                var version = receipt.path("leaseVersion");
+                if (!version.isIntegralNumber() || !version.canConvertToLong() || !id.equals(receipt.path("taskId").textValue()))
+                    throw invalidResponse();
+                task.setExecutionReceipt(mapper.convertValue(receipt, ExecutionReceipt.class));
+            }
+            if (node.has("toolCall")) {
+                if (!node.get("toolCall").isObject() || !"input_required".equals(task.getState())) throw invalidResponse();
+                task.setToolCall(mapper.convertValue(node.get("toolCall"), Task.ToolCall.class));
+            }
+        } catch (IllegalArgumentException e) {
+            throw invalidResponse();
+        }
         return task;
     }
 
