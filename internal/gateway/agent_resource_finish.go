@@ -19,6 +19,7 @@ type finishAttemptV1 struct {
 
 type finishAttemptRequest struct {
 	finishAttemptV1
+	ToolCall        json.RawMessage `json:"tool_call"`
 	Output          json.RawMessage `json:"output"`
 	DispatchOutcome json.RawMessage `json:"dispatch_outcome"`
 	raw             json.RawMessage
@@ -36,6 +37,11 @@ func decodeFinishAttempt(r *http.Request) (finishAttemptRequest, error) {
 		return body, invalid("Invalid JSON object or fields")
 	}
 	body.raw = raw
+	if body.ToolCall != nil {
+		if body.Status != "waiting_input" || body.checkVerifiedFields() != nil {
+			return body, invalid("Invalid tool call")
+		}
+	}
 	if body.Version <= 0 || !body.Reclaimed || body.ResultRef != "" &&
 		(!resultRef.MatchString(body.ResultRef) || strings.HasPrefix(body.ResultRef, gatewayResultPrefix)) {
 		return body, invalid("Invalid lease version, result reference or reclamation confirmation")
@@ -85,6 +91,9 @@ func (body finishAttemptRequest) deliveryInput(verified bool) (string, []byte, e
 }
 
 func (body finishAttemptRequest) finishHash() []byte {
+	if body.ToolCall != nil {
+		return jsonHash([]any{body.finishAttemptV1, body.ToolCall})
+	}
 	if body.DispatchOutcome == nil {
 		return jsonHash(body.finishAttemptV1)
 	}
@@ -107,7 +116,7 @@ func (body finishAttemptRequest) checkVerifiedFields() error {
 			return invalid("Invalid or repeated completion field")
 		}
 		switch name {
-		case "lease_version", "status", "reclaimed", "output", "dispatch_outcome":
+		case "lease_version", "status", "reclaimed", "output", "dispatch_outcome", "tool_call":
 		default:
 			return invalid("Unexpected Gateway-verified completion field")
 		}

@@ -47,8 +47,21 @@ type Lease struct {
 	LeaseVersion int64  `json:"lease_version"`
 }
 
+// ConsumerTool is a request channel only. It never grants local execution.
+type ConsumerTool struct {
+	Name      string `json:"name"`
+	Execution string `json:"execution"`
+}
+
+type ConsumerToolCall struct {
+	ToolCallID string         `json:"toolCallId"`
+	Name       string         `json:"name"`
+	Arguments  map[string]any `json:"arguments"`
+}
+
 type Assignment struct {
-	OutputRequired bool `json:"output_required,omitempty"`
+	ConsumerTools  []ConsumerTool `json:"consumer_tools,omitempty"`
+	OutputRequired bool           `json:"output_required,omitempty"`
 	Lease
 	ExpiresAt          time.Time                      `json:"expires_at"`
 	TaskID             string                         `json:"task_id"`
@@ -208,13 +221,14 @@ func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome, no
 		dispatchOutcome = "not_sent"
 	}
 	return c.attempt(ctx, lease, "/finish", struct {
-		LeaseVersion    int64   `json:"lease_version"`
-		Status          string  `json:"status"`
-		Reclaimed       bool    `json:"reclaimed"`
-		ResultRef       string  `json:"result_ref,omitempty"`
-		Output          *string `json:"output,omitempty"`
-		DispatchOutcome string  `json:"dispatch_outcome,omitempty"`
-	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output, dispatchOutcome}, nil)
+		LeaseVersion    int64             `json:"lease_version"`
+		Status          string            `json:"status"`
+		Reclaimed       bool              `json:"reclaimed"`
+		ResultRef       string            `json:"result_ref,omitempty"`
+		Output          *string           `json:"output,omitempty"`
+		DispatchOutcome string            `json:"dispatch_outcome,omitempty"`
+		ToolCall        *ConsumerToolCall `json:"tool_call,omitempty"`
+	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output, dispatchOutcome, result.ToolCall}, nil)
 }
 
 // Model sends a non-streaming Chat Completions request through the Gateway.

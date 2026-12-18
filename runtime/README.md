@@ -71,3 +71,21 @@
 若工具由 MCP 伺服器提供，可在 `projects` 的對應 Project 下加入 `mcp` 設定。Worker 從伺服器探索工具 schema，使用授權該 Project 的 Workspace API Key 消費 grant，再透過 Streamable HTTP 呼叫工具。[MCP 設定範例與契約](../contracts/mcp.md)
 
 自治宿主可直接注入 `ToolExecutor`、`ResultStore`，用 `NewMCPChatWorker` 加入 MCP，或提供自訂 `Worker` 處理其他能力及 `waiting_input`。Worker 必須等待本機資源回收才回傳。[自治宿主範例](../examples/embedded/README.md)
+
+### 子案消費端工具
+
+自訂 Worker 可從 `Assignment.ConsumerTools`（線上欄位 `consumer_tools`）讀取這次任務的宣告，回傳下列結果讓 Manager 送出 `tool_call`。
+
+```go
+return runtime.Outcome{
+    Status: runtime.WaitingInput,
+    ToolCall: &runtime.ConsumerToolCall{
+        ToolCallID: "lookup-1", Name: "lookup",
+        Arguments: map[string]any{"id": "item"},
+    },
+}, nil
+```
+
+同一任務的每次呼叫使用不同 ID。下一次領件的 `ResumeInput` 會包含 `{"toolResult":{"toolCallId":"lookup-1","messageId":"reply","status":"completed","output":{"value":"example"}}}`，也可能收到 `failed`。回填僅代表消費端陳述，不能當成執行證明。請勿在參數或結果放入機密。
+
+宣告隨母案繼承需求與子案核准配給固定在任務，名稱由消費端提供。消費端自行核對允許清單、授權、去重、執行與稽核。宣告不會加入 Corgi 的 `requiredTools`、節點工具清單或授予核銷、租約權限。內建 Worker 不會自動執行這些工具。

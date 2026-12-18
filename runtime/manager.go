@@ -27,6 +27,7 @@ const (
 )
 
 type Outcome struct {
+	ToolCall  *ConsumerToolCall
 	Status    Status
 	ResultRef string
 	// Output is the candidate for a successful publication or gateway_verified assignment.
@@ -304,6 +305,9 @@ func (s *nodeSession) claim(ctx context.Context) error {
 }
 
 func (a Assignment) validOutcome(outcome Outcome) bool {
+	if call := outcome.ToolCall; call != nil {
+		return outcome.Status == WaitingInput && outcome.ResultRef == "" && outcome.Output == nil && identifier.MatchString(call.ToolCallID) && call.Arguments != nil && slices.Contains(a.ConsumerTools, ConsumerTool{Name: call.Name, Execution: "consumer"})
+	}
 	if a.RequiresOutput() {
 		if outcome.Status == Succeeded {
 			return outcome.ResultRef == "" && outcome.Output != nil && a.ValidOutput(*outcome.Output)

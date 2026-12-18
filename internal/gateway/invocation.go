@@ -13,6 +13,8 @@ import (
 
 // Action auth is supplied only after the adapter verifies the authorization.
 type invocationMessage struct {
+	ConsumerTools                               []crObject `json:",omitempty"`
+	ToolCallID                                  string     `json:",omitempty"`
 	Alias, MessageID, ContextID, TaskID, Action string
 	Input                                       json.RawMessage
 	Name, ManifestHash, Source                  string
@@ -212,6 +214,9 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 		return "", err
 	}
 	snapshot, remote := member.Snapshot, member.remote
+	if len(m.ConsumerTools) > 0 && (remote || pub.inheritedID == "") {
+		return "", errConsumerToolDenied
+	}
 	var model any
 	if !remote {
 		model = snapshot.managedModelID()
@@ -244,6 +249,10 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	authorization := crObject{"agentId": snapshot.AgentID, "policyRevision": p.PolicyVersion, "tools": snapshot.Tools, "snapshotHash": crHash(string(raw)), "action": "invoke"}
 	if a.parentProjectID != "" {
 		authorization["inheritedId"], authorization["requirementRevision"] = pub.inheritedID, pub.inheritedRevision
+		if len(m.ConsumerTools) > 0 {
+			authorization["consumerTools"] = m.ConsumerTools
+			authorization["consumerRequirement"] = m.Name
+		}
 		authorization["alias"], authorization["accessClient"] = pub.Alias, a.accessClientID
 	}
 	_, err = op.exec(`INSERT INTO gateway_task_binding_pins(workspace_id,project_id,access_client_id,consumer_id,principal_id,publication_id,publication_revision,task_id,binding_id,binding_revision,resolution_source,manifest_hash,authorization_snapshot,created_at)
@@ -398,7 +407,17 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	if t.pending || t.reconciling || t.Status != "waiting_"+m.Action {
 		return errState
 	}
-	if m.Action == "input" && !pub.Contract.Capabilities["input_required"] {
+	if op.actor.parentProjectID != "" {
+		call, err := op.childToolCall(t.ID)
+		if err != nil {
+			return err
+		}
+		if regString(call, "toolCallId") != m.ToolCallID {
+			return errConsumerToolConflict
+		}
+	}
+	// A matching node-requested tool turn is separate from arbitrary user input.
+	if m.Action == "input" && m.ToolCallID == "" && !pub.Contract.Capabilities["input_required"] {
 		return errPolicy
 	}
 	if !slices.Contains(p.Policy.Capabilities, t.Capability) {

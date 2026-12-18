@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
@@ -78,6 +79,7 @@ type assignment struct {
 }
 
 type AssignmentWork struct {
+	ConsumerTools      json.RawMessage `json:"consumer_tools,omitempty"`
 	OutputRequired     bool            `json:"output_required,omitempty"`
 	ProjectID          string          `json:"project_id"`
 	WorkspaceID        string          `json:"workspace_id"`
@@ -633,6 +635,13 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 		ProjectID:      t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, AgentID: t.AgentID, Capability: t.Capability,
 		Input: t.Input, Background: t.Background, Tools: t.Tools, PolicyVersion: t.PolicyVersion,
 		ResumeInput: t.ResumeInput, PriorResultRef: t.PriorResultRef, ModelID: t.ModelID, ModelRequests: t.ModelRequests,
+	}
+	if t.outputRequired {
+		var tools []byte
+		if err := op.row("SELECT authorization_snapshot->'consumerTools' FROM gateway_task_binding_pins WHERE task_id=$1", t.ID).Scan(&tools); err != nil && err != sql.ErrNoRows {
+			return assignment{}, err
+		}
+		a.ConsumerTools = tools
 	}
 	if snapshot := t.AgentSnapshot; snapshot != nil {
 		a.ModelRoute = snapshot.ModelRoute
@@ -1201,6 +1210,11 @@ func finishAttempt(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	case "waiting_input":
+		if body.ToolCall != nil {
+			if err := op.recordConsumerToolCall(t.ID, a.ID, body.ToolCall); err != nil {
+				return reply{}, err
+			}
+		}
 		t.ReasonCode = "input_required"
 	case "failed":
 		t.ReasonCode = "execution_failed"

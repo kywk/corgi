@@ -261,3 +261,9 @@ CREATE TABLE gateway_task_binding_members (
 );
 CREATE TRIGGER gateway_freeze_task_binding_member BEFORE UPDATE ON gateway_task_binding_members
     FOR EACH ROW EXECUTE FUNCTION gateway_reject_change();
+
+-- Only accepted node attempts can originate a consumer tool turn.
+ALTER TABLE gateway_attempts ADD COLUMN consumer_tool_call jsonb;
+CREATE UNIQUE INDEX gateway_attempts_consumer_call
+    ON gateway_attempts (task_id, (consumer_tool_call->>'toolCallId'))
+    WHERE consumer_tool_call IS NOT NULL;
