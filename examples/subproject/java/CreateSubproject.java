@@ -204,11 +204,30 @@ class CreateSubproject {
         return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
     }
 
+    private static void resumeTasks(ProjectClient parent, String external, String taskId) {
+        String cancelId = System.getenv("CORGI_SP7_CANCEL_ID");
+        if (cancelId == null || cancelId.isBlank() || cancelId.equals(taskId))
+            throw new IllegalArgumentException("Expected a separate queued task");
+        try (var child = parent.openSubproject(external)) {
+            var task = child.getTask("writer", taskId);
+            if (!"completed".equals(task.getState()) || task.getOutput() == null
+                    || !"fixture result".equals(task.getOutput().path("summary").textValue()))
+                throw new IllegalStateException("Unexpected writer result");
+            var receipt = task.getExecutionReceipt();
+            if (receipt == null || !child.verifyReceipt("writer", taskId, receipt))
+                throw new IllegalStateException("Unverified execution");
+            if (!"canceled".equals(child.cancelTask("writer", cancelId).getState()))
+                throw new IllegalStateException("Expected canceled task");
+        }
+    }
+
     public static void main(String[] args) throws InterruptedException, IOException {
         boolean sp5 = "1".equals(System.getenv("CORGI_SP5_LIVE"));
         try {
-            run(sp5);
-            if (sp5) {
+            String taskId = System.getenv("CORGI_SP7_TASK_ID");
+            run(sp5, taskId);
+            if (taskId != null) System.out.println("SP7_OK");
+            else if (sp5) {
                 System.out.println("SP5_OK");
                 System.out.flush();
             }
@@ -228,7 +247,7 @@ class CreateSubproject {
         }
     }
 
-    private static void run(boolean sp5) throws InterruptedException, IOException {
+    private static void run(boolean sp5, String taskId) throws InterruptedException, IOException {
         String endpoint = System.getenv("CORGI_ENDPOINT");
         String parent = System.getenv("CORGI_PARENT");
         String external = System.getenv("CORGI_EXTERNAL_ID");
@@ -241,6 +260,10 @@ class CreateSubproject {
             var project = client.project(parent);
             if (!project.waitUntilAvailable(Duration.ofSeconds(15)))
                 throw new IllegalStateException("Parent unavailable");
+            if (taskId != null) {
+                resumeTasks(project, external, taskId);
+                return;
+            }
             if (sp5) {
                 lifecycle(project, external, endpoint, apiKey);
                 return;
