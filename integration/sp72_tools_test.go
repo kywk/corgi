@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/whippet/corgi/runtime"
 )
@@ -98,4 +99,22 @@ func TestSP72ConsumerTools(t *testing.T) {
 	submit()
 	result["messageId"] = "duplicate"
 	wantError(t, f.caller, 409, "tool_result_conflict", "POST", path, result)
+
+	// Tool arguments and the reply follow the same retention as task input.
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	f.mutate(t, "UPDATE gateway_tasks SET updated_at=$1 WHERE id=$2", old, task.TaskID)
+	for _, attempt := range []string{work.AttemptID, next.AttemptID, last.AttemptID} {
+		f.mutate(t, "UPDATE gateway_attempts SET reclaimed_at=$1 WHERE id=$2", old, attempt)
+	}
+	f.h.admin.want(t, 200, "POST", "/v1/admin/retention/purge", object{
+		"scope":               object{"workspace_id": workspace, "project_id": p.id},
+		"task_payload_before": old.Add(time.Hour), "task_replay_before": old.Add(time.Hour),
+	})
+	var purged bool
+	err := f.db.QueryRowContext(t.Context(), `SELECT t.payload_purged_at IS NOT NULL AND t.resume_input IS NULL
+ AND NOT EXISTS(SELECT FROM gateway_attempts a WHERE a.task_id=t.id AND a.consumer_tool_call IS NOT NULL)
+ FROM gateway_tasks t WHERE t.id=$1`, task.TaskID).Scan(&purged)
+	if err != nil || !purged {
+		t.Fatalf("retained consumer tool payload: %v", err)
+	}
 }

@@ -141,8 +141,8 @@ const purgeTaskPayloadSQL = `WITH eligible AS MATERIALIZED (
 		WHERE a.task_id=t.id AND (l.state IN ('reserved','started') OR l.state='pending' AND l.price_snapshot IS NOT NULL))
 	ORDER BY t.updated_at,t.id LIMIT $4
 ), finishes AS (
-	UPDATE gateway_attempts a SET finish_response=a.finish_response-'result_ref'
-	FROM eligible WHERE a.task_id=eligible.id AND a.finish_response ? 'result_ref'
+	UPDATE gateway_attempts a SET finish_response=a.finish_response-'result_ref',consumer_tool_call=NULL
+	FROM eligible WHERE a.task_id=eligible.id AND (a.finish_response ? 'result_ref' OR a.consumer_tool_call IS NOT NULL)
 ), verified_results AS (
 	UPDATE gateway_agent_resource_verified_results r SET result_ref=NULL,output=NULL
 	FROM eligible WHERE r.task_id=eligible.id AND r.output IS NOT NULL

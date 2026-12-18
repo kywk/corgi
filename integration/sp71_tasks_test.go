@@ -106,3 +106,41 @@ func TestSP7RestartAC20(t *testing.T) {
 		})
 	}
 }
+
+// A terminal cancel may return status without granting read access. Read-only
+// keys cannot cancel or resume even if they know the exact task selector.
+func TestSP7TaskActionBoundaries(t *testing.T) {
+	f := newSPExecutionFixture(t)
+	p := f.create(t, "limited")
+	f.enable(t, p, "writer")
+	id := f.send(t, p, sp6Pin(t, f, p), "limited")
+	f.finish(t, p, id)
+	path := spRoot(p) + "/requirements/writer/tasks/" + id
+	receipt := readJSON[object](t, f.caller.want(t, 200, "GET", path, nil))["executionReceipt"]
+	if receipt == nil {
+		t.Fatal("missing completion evidence")
+	}
+	before := f.counts(t, p)
+	set := func(actions ...string) {
+		t.Helper()
+		gs := grants(f.parent.id)
+		gs[0]["actions"] = actions
+		admin := f.h.admin
+		admin.want(t, 200, "PATCH", workspaceKeys(workspace)+"/"+f.lineage, object{"revision": admin.revision(t, workspace), "grants": gs})
+	}
+	set("discover", "read")
+	wantError(t, f.caller, 403, "task_action_denied", "POST", path+":cancel", object{})
+	wantError(t, f.caller, 403, "task_action_denied", "POST", path+"/tool-results", object{})
+	set("discover", "invoke", "cancel")
+	wantError(t, f.caller, 403, "task_action_denied", "GET", path, nil)
+	wantError(t, f.caller, 403, "task_action_denied", "GET", path+"/resources", nil)
+	wantError(t, f.caller, 403, "task_action_denied", "POST", path+"/receipt:verify", receipt)
+	got := readJSON[object](t, f.caller.want(t, 200, "POST", path+":cancel", object{}))
+	if len(got) != 3 || got["status"] != "completed" || got["taskId"] != id || got["contextId"] == nil {
+		t.Fatal("cancel leaked data or changed the task")
+	}
+	for _, suffix := range []string{"/tool-grants/parent-grant/consume", "/resources/leases", "/registrations", "/workflow-runs"} {
+		wantError(t, f.caller, 404, "project_inaccessible", "POST", spRoot(p)+suffix, object{})
+	}
+	f.checkCounts(t, p, before)
+}
