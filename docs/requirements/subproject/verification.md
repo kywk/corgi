@@ -1,6 +1,6 @@
 # 驗證入口與放行紀錄
 
-SP0–SP6 已通過本機隔離驗收 [AC01–18](acceptance.md)。已開放跨工作區移轉、目標重配、原 Key 恢復執行與任務成功費共用預算。
+SP0–SP7 已通過本機隔離驗收 [AC01–24](acceptance.md)。已開放跨工作區移轉、目標重配、原 Key 恢復執行與任務成功費共用預算。
 
 ## 環境
 
@@ -30,6 +30,9 @@ go test -count=1 -v ./contracts ./examples/embedded ./internal/testdb
 go test -count=1 -timeout=35m -v ./internal/gateway
 bash integration/run.sh A2
 bash integration/run.sh A4
+bin=$(mktemp -d)
+go build -o "$bin/worker-mcp" ./cmd/worker-mcp
+export CORGI_INTEGRATION_WORKER_MCP="$bin/worker-mcp"
 go test -count=1 -timeout=35m -v ./integration -skip '^(TestA2$|TestA4$|TestSubprojectBrowser)'
 for browser in chromium webkit; do
   CORGI_SUBPROJECT_BROWSER="$browser" go test -count=1 -timeout=15m -v ./integration -run '^TestSubprojectBrowser'
@@ -58,6 +61,7 @@ go vet ./...
 | SP4 | 跨域、移轉競態、歷史歸屬 | AC14–16 通過 |
 | SP5 | 完整情境、限制、交接 | AC17 以本機隔離驗收放行 |
 | SP6 | 預算競爭與彙總對帳 | AC18 與 AC01–17 回歸通過 |
+| SP7 | 任務操作、工具與回條、技能載入 | AC19–24 與 AC01–18 回歸通過 |
 
 每次補日期、HEAD、工具版本、案例、命中數、通過、失敗、略過、待環境驗證與證據位置。未命中與略過均不得標示通過。
 
@@ -320,3 +324,25 @@ Flyway V1–V18 空庫 migrate、validate 通過。Gateway 422、Integration 78�
 - PostgreSQL 17 新庫 V1–V18 migrate、validate 成功。必要物件檢查在新庫回零列，在未套用遷移的空庫找出 11 個缺項。Gateway 與節點建置、管理台建置與首頁、健康檢查通過。首次探測早於監聽，重試後正常。
 - 三語套件以獨立消費端驗證 Go 匯入、Java JAR 與內含 schema、npm 安裝及 ESM／CommonJS 執行與型別解析。Go SDK race 76、Java 103、Node.js 101、整合 11、Gateway 預算 4、Go 契約與嵌入範例 42、Python 契約 25，共 362 項。嵌入範例首輪缺測試庫設定而略過，補載後重跑通過。最終失敗與略過均為零。雙 OpenAPI、Go vet 及 Node.js typecheck 通過。
 - 上述為本次針對性複驗，與前次完整回歸分開計算。未部署實驗環境，未驗外部專案的實際業務流程。
+
+## SP7 執行面驗收（2026-12-18）
+
+程式基準 `8f5c2d8619e21c350531c4c31f440d69b64740cf`。隔離 PostgreSQL 16.16（pgvector）以 Flyway 13.13.0 從空庫 migrate、validate V1–18，含修訂後的 V11。AC01–18 回歸及 AC19–24 通過。原始紀錄保存在 Git 忽略的私人驗收目錄。
+
+| 案例 | 驗證結果 |
+| --- | --- |
+| AC19 | TestSP7AliasTaskAccess 以 writer 發布成 alternate，依需求名重讀終態與輸出。同一 Client 換 Key 無法讀取。 |
+| AC20 | TestSP7RestartAC20 讓 Go、Java、Node.js 在任務完成後各開新程序查詢、驗回條並取消排隊任務。TestSP7TaskActionBoundaries 分驗唯讀、僅取消及拒絕越權。子案無母案租約、核銷、註冊或工作流權限。 |
+| AC21 | TestSP72ConsumerTools 驗宣告、錯誤回填、串流及 GET、兩輪回填與重試冪等，另驗保留期限後清除。 |
+| AC22 | TestSP73Receipt、TestSP73ChildReceipt 驗受管成功任務的執行證據、欄位竄改及到期拒絕。每次簽發新 receiptId，期限固定從完成起算 24 小時，摘要取 answer 原始位元組。 |
+| AC23 | TestSP74SkillEvidence、TestSP74ChildResources 比對已載入版本與摘要。TestAgentResourcePackageValidation 驗路徑越界及大小限制。 |
+| AC24 | TestSP75RegistrationKey、TestRegistrationPartialActivation、TestSubprojectAC08Availability 驗握手、逐項啟用及撤權。TestSP75WorkerSkill 以實際 worker-mcp 與受控測試主機比對 SKILL.md、references/style.md 和 loaded 事件摘要，重讀結果並驗回條。另核對 AC18 預算錯誤與 traceId。 |
+
+沿用 SP6 統計口徑，依套件及案例去重共 1,022 案通過。Gateway 424、Integration 86、DB 5、Go SDK race 77、Java 105、Node.js 109、管理前台 145、Go 契約 38 與嵌入範例 4、Python 29。另通過 runtime 33 案、其他 Go 套件 86 案、雙 OpenAPI 3.1、go vet、前台建置（有分包大小警告）及 Chromium／WebKit 寬窄畫面。工具為 Go 1.27.5、Java 21.0.9、Maven 3.9.16、Node.js 22.24.0、Python 3.13.15。
+
+### 首輪問題與補驗
+
+- Gateway 互通測試首次以系統 Python 3.9 驗測試 CA 失敗。切換 Python 3.13.15 並指定測試 CA 後，managed-echo、go-echo、python-echo 各 15 次通過。
+- 路由整合前契約比對失敗，資源查詢回 404，未指定 Worker 執行檔時略過實機程序案例。整合後契約通過，重建 worker-mcp 並設定 CORGI_INTEGRATION_WORKER_MCP、CORGI_TEST_LIVE_SDK=1，八項 SP7 整合案例全過。依最終 Go 測試清單逐案比對 Gateway、Integration 通過紀錄，重跑不重計。
+- go vet 首次掃到暫用 Go overlay，將暫存檔改為底線開頭後重跑通過。
+- 額外略過四案未計入通過數。TestManagerHost、TestHostProcess 是子程序入口，TestRealHostThreeTasks、TestRealHostManagerCrossGroup 需選用外部 Claude Code。未執行實際部署與 Whippet T05、T14、T15，另見[升級說明](sp7-downstream.md)。

@@ -1,6 +1,6 @@
 # Corgi
 
-**實驗環境與下游改接**　[空庫部署及驗收](deploy/README.md) · [下游安裝 SDK 與 API 改接](docs/guides/subproject-consumer.md) · [可執行範例](examples/subproject/README.md) · [SP6 交接](docs/handoff/subproject.md)。本版更新既有 V12、V18，請勿以最高版本相同判定可沿用舊庫。
+**實驗環境與下游改接**　[空庫部署及驗收](deploy/README.md) · [下游安裝 SDK 與 API 改接](docs/guides/subproject-consumer.md) · [可執行範例](examples/subproject/README.md) · [SP7 交接](docs/handoff/subproject.md)。SP7 更新既有 V11，請勿以最高版本相同判定可沿用舊庫。
 
 Corgi 是可獨立部署或內嵌的 Agent Gateway。公司目錄支援遠端 A2A 服務與受管 Agent。管理者授權 Workspace、分配到 Project，再以穩定別名發布 Agent 或 Group。Web 後端與 AI Agent 依業務契約呼叫，Gateway 依授權處理派工、成果、費用與稽核。
 

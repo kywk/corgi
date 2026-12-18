@@ -103,3 +103,18 @@ func TestSP7AliasTaskAccess(t *testing.T) {
 ## 6. 下游驗證方式
 
 Corgi 每放行一項就回報 SHA。Whippet 會更新內附 SDK，重跑它自己的 SP6 fixture 與 Corgi 整合測試，並重做 Whippet 的 T05（串接）、T14（子案管理）、T15（派工）。Whippet 有一個護欄測試，在 Corgi 補上能力時會失敗，提醒下游開放對應功能。
+
+## 7. Whippet 升級說明
+
+**程式與契約基準** `8f5c2d8619e21c350531c4c31f440d69b64740cf`。選用包含此提交的同一版本建置 Gateway、Worker 與內附 SDK。沿用 HTTP v1、握手及 Manifest 1.0，不提供相容層。Flyway V11 已更新，最高仍是 V18。以[新庫部署清單](../../../deploy/README.md)從空庫 migrate、validate，不共寫舊庫。
+
+| 差異 | 已提供 | Whippet 修改與限制 |
+| --- | --- | --- |
+| G1 | 依需求名及 taskId 查詢、取消、讀回終態 | 保存子案參照及需求名，不自行推算別名。改用 GetTask、CancelTask，Java 與 Node.js 用小寫開頭。重複取消回目前狀態。403 project_inaccessible 或 task_action_denied 停止操作，404 task_not_found 核對身分與映射。409 task_binding_changed、task_project_transferred 改人工對帳 |
+| G3 | 初次送件宣告 consumerTools，自訂 Worker 回 toolCall，消費端 SubmitToolResult | 在 Whippet 端保留工具允許清單、權限、冪等紀錄與稽核。403 tool_not_allowed 或 409 tool_result_conflict 不重做。未提供子案工具核銷、租約、註冊或工作流。無支援此協定的 Worker 時維持零工具草稿流程 |
+| G4 | 可證實的受管成功執行回傳 executionReceipt，VerifyReceipt 向 Gateway 查核 | 比對實際結果摘要。403 receipt_invalid、410 receipt_expired 或缺證時不可採認。完成起 24 小時有效。未提供秘密交付，維持受管帳密模式 |
+| G2 | 管理端發布固定版本套件，GetTaskResources 核對節點載入及逐檔摘要 | 不提供 Manifest 附件。預裝 SKILL.md 與 references，核准當地政策，核對預期技能。409 resource_load_unverified 等待載入證據，resource_digest_mismatch 停止使用 |
+
+**S1–S6**　註冊用母案測試 Key 需 requestAgent、registerSkill，配合管理員覆核。測試執行 Key 需 discover、invoke、read、resume、cancel 與對應目標。子案只做 discover 握手。依[完整範例](../../../examples/subproject/README.md)發布、當地配給與逐項啟用。原生送件 409 task_budget_exhausted、403 task_price_unavailable 都保留 error.traceId。Invoke 回當下快照，詳見[狀態對照與錯誤](../../../contracts/http-v1.md#子案原生任務sp7)。
+
+**下游複驗**　更新內附 SDK 及護欄預期，依序驗 T05（握手、註冊與權限）、T14（建立、配給、移轉與撤權）、T15（別名差異、程序重啟、工具回填、回條與摘要）。以[三語共用測資](../../../integration/testdata/subproject/sp7.json)核對回應形狀，測資中的樣本回條不能送正式服務。Whippet 自身驗收須另記版本及結果。

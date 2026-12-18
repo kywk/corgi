@@ -49,3 +49,7 @@ SP31 在 V12 建立子案標記供既有任務派工判斷，V18 以唯一 grant
 V18 的 gateway_task_budgets 以 Workspace、範圍、主體、期間種類及幣別識別設定。送件依前三欄排序取得 PostgreSQL 交易級 advisory lock，涵蓋首次新增及異幣設定，再依五欄排序鎖定既有設定列。PUT 使用相同主體鎖，再比對版本。等待後重讀，在同一交易用 numeric 計算上限，拒絕時整筆回滾。
 
 gateway_task_budget_subjects 由任務快照決定各層歸屬。gateway_task_fee_exposure 每筆任務只算一次。已結算採收費紀錄，未結優先採遠端預留，否則取 Agent 費率快照。候補替換排除本件後重算。待對帳維持預留，失敗或取消終態釋放未收費額度。跨期晚結仍計入接受期，重送不另扣款。
+
+## SP7 任務與節點
+
+沿用任務來源、配給釘選及歸屬區間。consumerTools 與 consumerRequirement 隨 authorization_snapshot 固定。V11 在 gateway_attempts 加入 consumer_tool_call，以 task_id 與 toolCallId 的部分唯一索引避免任務重複使用呼叫 ID。回填沿用既有的訊息去重與續行交易。任務內容清除時移除工具參數。回條由接受的完成紀錄及結果摘要產生，不另外複製帳密或結果。

@@ -1,10 +1,10 @@
 # Subproject 開工入口
 
-[SP6 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。**下一批為 SP7 子案執行面補強**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
+[SP7 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。**SP7 子案執行面補強已通過本機隔離驗收**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉、重配與移回五個階段。
 
-**SP0–SP6 已通過本機隔離驗收。** 先讀[驗證與限制](verification.md)、[操作矩陣](../../../contracts/subproject-sp0.md)與[資料約束](data-model.md)。 本包承接 PA51。先讀 [Q1–Q41](spec.md)、[流程圖](architecture.md)、[現況差異](inventory.md)，再按[批次](plan.md)領取[任務](tasks.md)。設計依據為 [ADR-0013](../../adr/0013-subproject-agent-approval.md) 與 [ADR-0014](../../adr/0014-subproject-parent-key.md)。
+**SP0–SP7 已通過本機隔離驗收。** 先讀[驗證與限制](verification.md)、[操作矩陣](../../../contracts/subproject-sp0.md)與[資料約束](data-model.md)。 本包承接 PA51。先讀 [Q1–Q46](spec.md)、[流程圖](architecture.md)、[現況差異](inventory.md)，再按[批次](plan.md)領取[任務](tasks.md)。設計依據為 [ADR-0013](../../adr/0013-subproject-agent-approval.md) 與 [ADR-0014](../../adr/0014-subproject-parent-key.md)。
 
 | 工作 | 先讀 | 首項交付 |
 | --- | --- | --- |

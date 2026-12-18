@@ -66,3 +66,7 @@ Gateway 以 availability_offset 累積前期版本，計入當地與不同區的
 ## SP61 管理端
 
 Go 使用 GetTaskBudget／PutTaskBudget，Java 與 Node.js 使用 getTaskBudget／putTaskBudget。金額是最小貨幣單位字串。管理會話與消費端分離。預算拒絕不改變連線或自動重送。見[錯誤處理與各語範例](../../guides/consumer-integration.md#任務成功費達上限時sp6)。
+
+## SP7 重啟與讀回
+
+[三語方法與拒絕處理](../../guides/consumer-integration.md#子案任務查詢取消與執行證據sp7)及[共用測資](../../../integration/testdata/subproject/sp7.json)。以相同母案 Key 譜系重新開啟子案，保留原需求名與 taskId 即可操作。Go 使用 InvokeStream，Java 與 Node.js 使用 streamMessage。消費端執行工具預設不宣告。回條應原樣傳回，保留 RFC 3339 時間字串精度。

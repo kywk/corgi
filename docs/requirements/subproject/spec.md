@@ -2,7 +2,7 @@
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉與重配四個階段。
 
-**Q1–Q46 已確認。已開放至 SP6，含治理、批次配置與跨工作區移轉。原母案 Key 可在目標重配後恢復呼叫。SP6 已開放任務成功費共用預算與彙總報表。** **SP7 子案執行面補強的 [Q42–Q46](#sp7-正式決策q42q46) 已確認，實作中。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
+**Q1–Q46 已確認。已開放至 SP7，含治理、批次配置與跨工作區移轉。原母案 Key 可在目標重配後恢復呼叫。SP6 已開放任務成功費共用預算與彙總報表。** **SP7 子案執行面補強的 [Q42–Q46](#sp7-正式決策q42q46) 已確認，已通過本機隔離驗收。** 本包接手 [PA51／B5](../project-availability/tasks.md)，子專案以本頁為準。一般專案仍依[多專案可用性](../project-availability/spec.md)與[消費端註冊](../consumer-registration/spec.md)。現行行為見[差異盤點](inventory.md)。
 
 [開工](kickoff.md) · [流程圖](architecture.md) · [介面](interfaces.md) · [資料模型](data-model.md) · [SDK](sdk.md) · [後臺](admin.md) · [計畫](plan.md) · [任務](tasks.md) · [驗收](acceptance.md)
 

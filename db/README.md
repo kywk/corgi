@@ -23,7 +23,7 @@ scripts/flyway.sh validate
 | 版本 | 資料與約束 |
 | --- | --- |
 | [V10](migrations/V10__agent_gateway.sql) | 消費端、OAuth 綁定、Key 與主體。區分受管與遠端 Agent，記錄遠端版本與核准、授權、業務契約、發布別名與完整成員快照。 |
-| [V11](migrations/V11__agent_tasks.sql) | 對話與任務綁定主體，訊息記錄用於送件及續行去重。遠端嘗試固定調度快照，與受管 Worker 租約分開。 |
+| [V11](migrations/V11__agent_tasks.sql) | 對話與任務綁定主體，訊息記錄用於送件及續行去重。子案消費端工具呼叫固定於 attempt，同任務的呼叫 ID 唯一。遠端嘗試固定調度快照，與受管 Worker 租約分開。 |
 | [V12](migrations/V12__task_events.sql) | 任務事件、訂閱與投遞紀錄。事件只保存識別與狀態等中繼資料，不複製成果本文或網址。 |
 | [V13](migrations/V13__task_artifacts.sql) | 成果、分段與物件紀錄。上傳前先登記物件，物件生命週期與任務終態交易分開。 |
 | [V14](migrations/V14__push.sql) | 訂閱綁定營運端核准的推播目的地。端點或有效期間變更須另行核准。 |

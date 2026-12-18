@@ -73,3 +73,7 @@ W = `/v1/admin/workspaces/{workspace_id}`，A = `W/projects/{project_id}`。依�
 ## SP61 任務成功費
 
 GET、PUT `/v1/admin/workspaces/{workspace_id}/task-budgets` 共用[HTTP v1 欄位與範例](../../../contracts/http-v1.md#任務成功費預算與彙總)。管理端首次設定傳 expected_version 0，後續帶讀回版本與異動原因。送件超限回 409 task_budget_exhausted，不能計價回 403 task_price_unavailable。A2A HTTP 兩者皆回 403 並區分 reason。
+
+## SP7 子案任務
+
+[HTTP v1](../../../contracts/http-v1.md#子案原生任務sp7)定義五條路徑，均以正式子案 ID、需求名與 taskId 定址。查詢、驗回條、查技能需 read，取消需 cancel，回填需 resume。配給或歸屬已換一律回對應 409。既有歷史查詢仍受 SP4 原主體與當前權限規則約束。核准範圍見[正式決策](spec.md#sp7-正式決策q42q46)。

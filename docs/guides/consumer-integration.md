@@ -221,3 +221,50 @@ Go、Java、Node.js 都沿用原 Client、母案 Key、連線及外部 ID。HTTP
 管理程序以獨立會話讀取[任務成功費預算](../../contracts/http-v1.md#任務成功費預算與彙總)。Go 使用 GetTaskBudget／PutTaskBudget，Java 與 Node.js 使用 getTaskBudget／putTaskBudget。依 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) 的管理範例取回 version 後再設定上限。版本衝突要重讀最新設定並重新確認。實際金額皆為最小貨幣單位字串。
 
 母案池已含自身和所有子案，子案移轉後仍沿用原池。報表以接受時點計入 UTC 期間。完成前看 reserved_minor，完成後看 settled_minor。各層會呈現同一筆任務，不能跨層相加。歷史期間所示狀態按現行門檻推算。狀態 unpriced 時，請先核對費率與幣別。
+
+## 子案任務查詢、取消與執行證據（SP7）
+
+沿用 HTTP v1、握手 1.0 與母案 Key。請同批更新 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) SDK。以下操作限子案，完整欄位及狀態見 [HTTP v1](../../contracts/http-v1.md#子案原生任務sp7)。
+
+### 送件後保存什麼
+
+保存母案參照、外部 ID、需求名、messageId、taskId 和業務請求的對應關係。已有 taskId 時，重啟後重新開啟子案，用原需求名查詢。即使當地發布名是 alternate，呼叫仍傳 writer。沒有收到 taskId 而需要確認送件結果時，沿用原 messageId 和完全相同的請求。不要改發新 ID 或猜測發布別名。
+
+| 目的 | Go（第一個參數為 ctx） | Java、Node.js | 必要動作 |
+| --- | --- | --- | --- |
+| 查詢 | GetTask | getTask | read |
+| 取消 | CancelTask | cancelTask | cancel |
+| 回填 | SubmitToolResult | submitToolResult | resume |
+| 查核完成回條 | VerifyReceipt | verifyReceipt | read |
+| 查載入清單 | GetTaskResources | getTaskResources | read |
+
+上述方法依序傳需求名與 taskId，回填及查核另傳結果或完整回條。Node.js 使用 await。三語[獨立程序驗收](../../integration/sp71_tasks_test.go)示範在程序啟動前已完成的任務。
+
+非串流 Invoke 立即回當下狀態。新件常為 queued，完成後重放可能直接得到 completed。已終態再取消回原狀態，cancelling 仍需查詢確認。缺 read 不回傳輸出或回條。即使有讀權，原生 output 仍限可交付的單一文字或資料 part，且受保留政策限制。檔案與多段內容走既有 artifact 介面。
+
+### 由消費端執行工具
+
+預設不宣告工具。需要工具時，在受管任務的初次送件傳入 `consumerTools`，例如 `[{"name":"lookup","execution":"consumer"}]`。使用可提出請求的[自訂 Worker](../../runtime/README.md)。Gateway 將宣告與該筆已核准配給綁定，拒絕未宣告的呼叫。它不會將消費端的名稱當作節點工具或核發額外權限。
+
+1. 收到 input_required 且附 toolCall，先核對工具名稱、參數、業務權限與使用者同意範圍。缺少 toolCall 時依既有輸入流程處理。
+2. 以子案、taskId、toolCallId 去重，自行執行並保存稽核。提交 `{"toolCallId":"lookup-1","messageId":"reply-1","status":"completed","output":{"found":true}}`，失敗用 failed。回填僅代表消費端陳述。
+3. 逾時只可原樣重送同一份結果。收到 queued 後繼續查詢。下一個呼叫使用新 ID。禁止在參數、結果及稽核中夾帶帳密。
+
+### 查核結果與技能
+
+成功完成且能證實執行時，Task 才有 executionReceipt。請原樣提交，保留時間精度。Gateway 比對 nodeId、attemptId、leaseVersion、taskId、結果摘要與期限。回條有效期自完成起 24 小時，重新查詢不會展延。只有查核回 true，且 resultDigest 和所持 answer 原始位元組的 SHA-256 相符時才採認。重新序列化 JSON 可能改變摘要，缺原始證據時不要標成已核驗。沒有秘密交付通道，帳密留在消費端受管環境。
+
+Manifest 維持單一正文。請管理員先發布固定版本的 Skill 套件，核准子案當地配置並在節點安裝。用載入清單比對預期的技能名稱、版本、manifestSha256 及每個相對路徑與檔案摘要。缺少預期技能時不能採認，載入成功也不代表任務完成。參見[測試 Key、核准與節點範例](../../examples/subproject/README.md)。
+
+### 拒絕後的處理
+
+| HTTP | error.code | 處理 |
+| --- | --- | --- |
+| 403 | project_inaccessible、task_action_denied | 停止操作，核對當前專案與動作權限。此處為新任務路徑，既有歷史路徑仍可能回 404 |
+| 404 | task_not_found | 檢查原身分、子案、需求名與 taskId，不改用其他 Key 探查 |
+| 409 | task_binding_changed、task_project_transferred | 停止追蹤並人工對帳，禁止沿新配給重送舊任務 |
+| 403、409 | tool_not_allowed、tool_result_conflict | 核對宣告及等待中的呼叫，避免再次執行工具 |
+| 403、410 | receipt_invalid、receipt_expired | 不採認執行證據 |
+| 409 | resource_load_unverified、resource_digest_mismatch | 前者待 Worker 回報後再查，後者停止使用並核對部署版本 |
+
+錯誤保留 traceId，勿自動重試副作用。原生送件的預算錯誤另見[SP6](#任務成功費達上限時sp6)。

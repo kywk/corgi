@@ -1,6 +1,6 @@
 # 下游服務改接子專案
 
-供實驗環境的服務負責人使用。現行基準為 HTTP v1、握手 1.0 與 SP6。先取得[部署人員](../../deploy/README.md)交付的 **Git SHA、HTTPS 基底（含前綴）、來源 Workspace、母案正式 ID 或 Slug、Access Client、核准的需求名稱與輸入輸出範例**。由祕密管理工具注入新核發的母案 Key。切勿把管理憑證、節點權杖或 Provider 金鑰交給消費端。
+供實驗環境的服務負責人使用。現行基準為 HTTP v1、握手 1.0 與 SP7。先取得[部署人員](../../deploy/README.md)交付的 **Git SHA、HTTPS 基底（含前綴）、來源 Workspace、母案正式 ID 或 Slug、Access Client、核准的需求名稱與輸入輸出範例**。由祕密管理工具注入新核發的母案 Key。切勿把管理憑證、節點權杖或 Provider 金鑰交給消費端。
 
 ## 選定同版 SDK
 
@@ -71,6 +71,10 @@ printf '套件目錄 %s\n' "$out"
 2. `POST /v1/handshake`，使用[子案握手範例](../../contracts/http-v1.md#子專案握手心跳與執行sp2)。即使 HTTP 200 仍須逐項檢查 errors。透過 `GET /v1/projects/{childId}/availability` 重新確認可用性。
 3. `POST /v1/projects/{childId}/messages:send`，依[原生送件契約](../../contracts/http-v1.md#配給試跑與啟用)填入名稱和配給快照。收到 409 時先區分 agent_not_configured、版本衝突與 task_budget_exhausted。收到 403 時區分停用、暫停與 task_price_unavailable。
 4. [完整 OpenAPI](../../contracts/openapi-v1.json)包含管理端 task-budgets。[消費端註冊 OpenAPI](../../contracts/openapi-consumer-registration.json)供註冊、握手及呼叫使用。管理會話與 Workspace Key 分開。另見[管理權限與預算](../../contracts/http-v1.md#任務成功費預算與彙總)及[標準 A2A](../../contracts/a2a.md)。
+
+## 重啟後恢復任務
+
+依[子案執行指南](consumer-integration.md#子案任務查詢取消與執行證據sp7)用原需求名與 taskId 查詢和取消，處理工具回填、回條查核與載入版本。切換前核對[升級說明](../requirements/subproject/sp7-downstream.md#7-whippet-升級說明)的權限、錯誤與拒絕案例。
 
 ## 與下游共同驗證
 
