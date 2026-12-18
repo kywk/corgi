@@ -1,6 +1,6 @@
-# Corgi 子專案交接｜SP0–SP7
+# Corgi 子專案交接｜SP0–SP8
 
-截至 2026-12-18，[計畫](../requirements/subproject/plan.md)最後一項為 SP76，AC01–24 已通過本機隔離驗收。接手時依 [PM 指令](../requirements/subproject/pm-prompt.md)確認 Git 與最新放行紀錄。
+**SP8 已交付設計，實作從 SP81 開始。** 先讀[影響盤點](../requirements/subproject/sp7-consumer-impact.md)、[開工入口](../requirements/subproject/sp8/kickoff.md)與[後續 Agent 指令](../requirements/subproject/sp8/pm-prompt.md)。上一次放行為 SP7 `deda7a8`，AC01–24 已通過本機隔離驗收。SP8 的 AC25–34 尚未執行。
 
 ## SP7 接手摘要
 

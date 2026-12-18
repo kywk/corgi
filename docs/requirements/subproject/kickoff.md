@@ -1,6 +1,8 @@
 # Subproject 開工入口
 
-[SP7 交接摘要](../../handoff/subproject.md) · [下一位 PM Agent 指令](pm-prompt.md)。**SP7 子案執行面補強已通過本機隔離驗收**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
+**目前進度**　[SP8 開工](sp8/kickoff.md) · [規格](sp8/spec.md) · [計畫](sp8/plan.md) · [分工](sp8/tasks.md) · [下一位 PM 指令](sp8/pm-prompt.md)。設計已確認，尚待部署與驗收。
+
+[SP7 交接摘要](../../handoff/subproject.md) · [SP7 歷史指令](pm-prompt.md)。**SP7 子案執行面補強已通過本機隔離驗收**，來源是 [Whippet 改接差異](sp7-downstream.md)，Q42–Q46 已確認。接手時先核對交付提交、遠端與最新計畫。
 
 [互動架構圖（離線 HTML）](architecture.html) · 切換建立、啟用、移轉、重配與移回五個階段。
 
