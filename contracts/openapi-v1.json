@@ -23913,7 +23913,7 @@
     "/v1/projects/{project}/requirements/{name}/tasks/{taskId}": {
       "get": {
         "operationId": "getRequirementTask",
-        "description": "依接受時的需求與原主體查詢，可重啟後讀取終態。",
+        "description": "一般專案與子案皆以正式專案 ID、原主體及受理時的需求名查詢。需 read，依原發布的保存政策提供可用輸出。",
         "security": [{"WorkspaceBearer": []}],
         "parameters": [
           {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},
@@ -23973,7 +23973,7 @@
     "/v1/projects/{project}/requirements/{name}/tasks/{taskId}:cancel": {
       "post": {
         "operationId": "cancelRequirementTask",
-        "description": "冪等取消，終態維持原狀。無 read 時省略 output 與 executionReceipt。",
+        "description": "一般專案與子案皆以受理時的需求名取消原任務。需 cancel，重送維持終態，無 read 時省略 output 與 executionReceipt。",
         "security": [{"WorkspaceBearer": []}],
         "parameters": [
           {"name": "project", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/RegistrationProjectId"}},

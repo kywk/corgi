@@ -97,12 +97,21 @@ func TestCR32Native(t *testing.T) {
 	if result := send(200); result["status"] != "completed" || result["output"] != nil {
 		t.Fatal("output without read")
 	}
+	history := "/v1/projects/" + s.ProjectID + "/requirements/direct/tasks/" + ref.Task
+	releaseExec(t, g.db, "UPDATE gateway_consumers SET actions='{cancel}'")
+	pa21Request(t, g, key.Token, history, "", 403)
+	if result := pa21Request(t, g, key.Token, history+":cancel", "{}", 200); result["status"] != "completed" || result["output"] != nil {
+		t.Fatal("cancel without read must not deliver or consume output")
+	}
 	releaseExec(t, g.db, "UPDATE gateway_consumers SET actions='{invoke,read}'")
 	if result := send(200); reviewJSON(result["output"]) != `{"result":"ok"}` {
 		t.Fatal("missing authorized output")
 	}
 	if result := send(200); result["output"] != nil {
 		t.Fatal("metadata delivery was not acknowledged")
+	}
+	if result := pa21Request(t, g, key.Token, history, "", 200); result["status"] != "completed" || result["output"] != nil {
+		t.Fatal("metadata-only history must retain status without re-delivering output")
 	}
 	releaseExec(t, g.db, "UPDATE gateway_binding_revisions SET status='revoked'")
 	send(409)

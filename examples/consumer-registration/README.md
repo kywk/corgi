@@ -16,6 +16,10 @@ bash examples/consumer-registration/verify.sh
 - [合成匯出檔](../../integration/testdata/consumer-registration/export.json) 固定 `ac_erp` 的 `bind_review` 第 7 版，摘要為 `sha256:cc1eb3be1689377648487183de2485126c377c4c2db4f12aff91873255935e60`。
 - 只有 bindingId 而缺 bindingRevision 必須拒絕。
 
+## 查回與取消
+
+送件後保留原需求名與 taskId。即使管理員將 `invoice-reviewer` 配給別名不同的發布，也沿用 `invoice-reviewer` 的 Agent。查回須另授 read，取消須另授 cancel。請依[三語串接指南](../../docs/guides/consumer-integration.md)呼叫原生任務介面，取消中的任務等節點回收後再核對終態。
+
 ## 選一種語言執行
 
 以下從儲存庫根目錄開始。三個程式皆接受「操作、Manifest 路徑」，只有 status 可再帶同專案新版路徑。初次執行保留 validate。連線前將設定和正文一起複製到私人目錄，換成實際 Project，或使用管理者匯出的 consumer 檔案。由後端注入 `CORGI_ENDPOINT`（HTTPS 基底，不含 /v1）與 `CORGI_API_KEY`（原值）。不要把憑證放進 Manifest。

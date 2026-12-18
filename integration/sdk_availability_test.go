@@ -44,7 +44,7 @@ type sdkReviewItem struct {
 	sdkPin
 }
 
-func newSDKFixture(t *testing.T) sdkFixture {
+func newSDKFixture(t *testing.T, extraActions ...string) sdkFixture {
 	t.Helper()
 	cfg := governanceTestConfig(t)
 	cfg.HeartbeatInterval, cfg.LeaseTTL = time.Minute, 3*time.Minute
@@ -58,7 +58,7 @@ func newSDKFixture(t *testing.T) sdkFixture {
 	h.publish(t, p, sdkTarget)
 	worker := registerGatewayFixtureNode(t, h, p, sdkWorker)
 	body := h.admin.keyBody(t, "registration", p)
-	body["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": []string{"requestAgent", "invoke", "read"}, "targets": []string{sdkTarget}}}
+	body["grants"] = []object{{"projectId": p.id, "enabled": true, "actions": append([]string{"requestAgent", "invoke", "read"}, extraActions...), "targets": []string{sdkTarget}}}
 	key := readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST", workspaceKeys(workspace), body))
 	return sdkFixture{renewProvider, h, p, reviewSession(t, cfg, workspace, fixtureResourceHost(p, sdkWorker, "gateway")), h.serviceKey(key.Token), worker, key.Token}
 }
@@ -651,4 +651,83 @@ func TestSDKAvailabilityExport(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The requirement and its publication deliberately have different names.
+func TestSDKRequirementTask(t *testing.T) {
+	f := newSDKFixture(t, "cancel")
+	d := f.register(t, true, "writer")
+	pin := f.enable(t, d, "writer")["writer"]
+	root := spRoot(f.p)
+	msg := object{"name": "writer", "manifestHash": d.hash, "bindingId": pin.BindingID, "bindingRevision": pin.BindingRevision, "messageId": "stream", "input": object{"note_id": "welcome"}}
+	req := sp4HistoryRequest(t, f.caller, root+"/messages:stream", msg)
+	resp, err := f.caller.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	expect(t, "stream", resp.StatusCode, 200)
+	type snapshot struct {
+		TaskID, Status string
+		Output         struct{ Summary string }
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	next := func() snapshot {
+		t.Helper()
+		for scanner.Scan() {
+			if data, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data: ")); ok {
+				var event snapshot
+				if err := json.Unmarshal(data, &event); err != nil {
+					t.Fatal(err)
+				}
+				return event
+			}
+		}
+		t.Fatalf("missing stream event: %v", scanner.Err())
+		return snapshot{}
+	}
+	id := next().TaskID
+	work := claimFixtureTask(t, f.worker, sdkWorker, id)
+	check := func(id, method, status string) snapshot {
+		t.Helper()
+		path := root + "/requirements/writer/tasks/" + id
+		var body any
+		if method == "POST" {
+			path += ":cancel"
+			body = object{}
+		}
+		got := readJSON[snapshot](t, f.caller.want(t, 200, method, path, body))
+		expect(t, "same task", got.TaskID, id)
+		expect(t, "task status", got.Status, status)
+		return got
+	}
+	check(id, "GET", "working")
+	check(id, "POST", "cancelling")
+	check(id, "POST", "cancelling")
+	finishFixtureTask(t, f.worker, sdkWorker, work, "cancelled")
+	for {
+		event := next()
+		expect(t, "stream task", event.TaskID, id)
+		if event.Status == "canceled" {
+			break
+		}
+	}
+	check(id, "GET", "canceled")
+	check(id, "POST", "canceled")
+	check(id, "GET", "canceled")
+	db, err := sql.Open("postgres", f.h.cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	counts := func() spExecutionCounts { return executionCounts(t, db, f.p) }
+	expect(t, "cancelled execution", counts(), spExecutionCounts{Tasks: 1, Dispatches: 1})
+	msg["messageId"] = "completed"
+	done := readJSON[snapshot](t, f.caller.want(t, 200, "POST", root+"/messages:send", msg)).TaskID
+	f.finish(t, done)
+	before := counts()
+	expect(t, "charged once", before.Receipts, 1)
+	expect(t, "authorized output", check(done, "GET", "completed").Output.Summary, "fixture result")
+	check(done, "POST", "completed")
+	expect(t, "unchanged accounting", counts(), before)
 }

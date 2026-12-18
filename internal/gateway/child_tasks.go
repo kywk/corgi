@@ -32,6 +32,39 @@ func (g *Gateway) childTaskRoutes() {
 	g.mux.HandleFunc("POST "+childTaskPath, g.childTaskHandler("cancel", "task.cancel", nil))
 }
 
+// Ordinary projects resolve the accepted requirement, never a current default
+// or a publication that happens to share the requirement name.
+func (op *operation) projectRequirementTask(name, id, action string) (protocol.Task, error) {
+	var t protocol.Task
+	a := op.actor
+	// Existing tasks remain accessible through suspension, but only with
+	// the canonical project ID and a consumer key, as for native sends.
+	if a.keyID == "" {
+		return t, errUnauthenticated
+	}
+	if op.request.PathValue("project") != a.ProjectID || !consumerProjectID.MatchString(a.ProjectID) {
+		return t, errChildTaskProject
+	}
+	if !a.hasConsumerAction(action) {
+		return t, errChildTaskDenied
+	}
+	err := op.row(`SELECT `+protocolTaskColumns+protocolTaskFrom+`
+ AND t.id=$6 AND EXISTS (
+ SELECT 1 FROM gateway_task_binding_pins pin
+ JOIN gateway_agent_bindings b ON (b.workspace_id,b.project_id,b.access_client_id,b.id)=
+ (pin.workspace_id,pin.project_id,pin.access_client_id,pin.binding_id)
+ JOIN gateway_agent_requirements r ON (r.workspace_id,r.project_id,r.access_client_id,r.id)=
+ (b.workspace_id,b.project_id,b.access_client_id,b.requirement_id)
+ WHERE (pin.workspace_id,pin.project_id,pin.task_id,pin.consumer_id,pin.principal_id)=
+ (t.workspace_id,t.project_id,t.id,t.consumer_id,t.principal_id)
+ AND pin.access_client_id=$7 AND r.name=$8) FOR UPDATE OF t`,
+		append(protocolArgs(a, ""), id, a.executionClient(), name)...).Scan(taskFields(&t)...)
+	if err == sql.ErrNoRows || err == nil && !a.allows(action, t.Alias) {
+		return protocol.Task{}, errChildTaskMissing
+	}
+	return t, err
+}
+
 // Use the task's source lineage and original principal before checking for a
 // transfer. A caller from another project must not see a conflict for this ID.
 func (op *operation) childTask(name, id, action string) (protocol.Task, error) {
@@ -104,7 +137,11 @@ func (g *Gateway) childTaskHandler(action, audit string, operationFn func(*opera
 				return reply{}, invalid("Invalid task request")
 			}
 			var e error
-			task, e = op.childTask(name, id, action)
+			if op.actor.parentProjectID == "" && operationFn == nil {
+				task, e = op.projectRequirementTask(name, id, action)
+			} else {
+				task, e = op.childTask(name, id, action)
+			}
 			if e != nil {
 				return reply{}, e
 			}

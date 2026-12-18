@@ -31,6 +31,8 @@
 3. 原生送件使用 `messages:send`，串流使用 `messages:stream`。SDK 自動擷取這次送件的配給版本。待補件時保留原 Client，帶入原 taskId 與 contextId，補件使用新的 messageId。重連後不猜測舊任務版本。
 4. 固定 messageId 的一般送件遇暫時網路錯誤、429 或 502–504，初次後最多重試 3 次。保持原身分、專案、配給版本、Context 與完整訊息，遵守 Retry-After。串流、撤銷、版本衝突與管理寫入不自動重送。停用時既有任務的讀取、訂閱、取消及下載仍由 Gateway 驗權。
 
+一般專案請保存正式專案 ID、需求名及 taskId。沿用送件時的 Agent，Go 用 `GetTask(ctx, taskID)`、`CancelTask(ctx, taskID)`，Java 和 Node.js 用 `getTask(taskId)`、`cancelTask(taskId)`。三語專案模式均走[原生任務路徑](../../contracts/http-v1.md#一般專案原生任務)，回傳原生狀態。查詢需 read，取消需 cancel。收到 cancelling 時繼續查回，已完成則採伺服器終態。403 核對現權，404 task_not_found 核對原身分與需求，保留 traceId，不猜別名或重送新件。串流取得 output 時依業務政策處理，metadata_only 交付後再查只剩任務資訊。
+
 獨立外部 A2A 依對方服務契約運作。透過標準 A2A 或 MCP 呼叫 Corgi 時，管理者必須為該 Access Client、Project 與發布別名指定唯一有效預設配給。OAuth 仍受 scope、主體和原 Project 限制。
 
 ## 授權與身分
@@ -226,7 +228,7 @@ Go、Java、Node.js 都沿用原 Client、母案 Key、連線及外部 ID。HTTP
 
 ## 子案任務查詢、取消與執行證據（SP7）
 
-沿用 HTTP v1、握手 1.0 與母案 Key。請同批更新 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) SDK。以下操作限子案，完整欄位及狀態見 [HTTP v1](../../contracts/http-v1.md#子案原生任務sp7)。
+沿用 HTTP v1、握手 1.0 與母案 Key。請同批更新 [Go](../../sdks/go/README.md)、[Java](../../sdks/java/README.md) 或 [Node.js](../../sdks/node/README.md) SDK。以下示範子案操作，完整欄位及狀態見 [HTTP v1](../../contracts/http-v1.md#子案原生任務sp7)。
 
 ### 送件後保存什麼
 
