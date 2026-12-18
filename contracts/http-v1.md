@@ -169,6 +169,49 @@ P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Worksp
 
 新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。以配給 actions 的 `set_default` 明確指定預設版，改派前用 `clear_default` 清除原預設。啟用本身不改派。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
 
+### 子案原生任務（SP7）
+
+HTTP v1 與握手 1.0 沿用原版本。以下以正式子案 ID、接受時的需求名及任務 ID 組成 `T = /v1/projects/{project}/requirements/{name}/tasks/{taskId}`。程序重啟後可重新開啟子案直接查詢或取消，不需記憶體中的配給、發布目錄或接新件資格。
+
+| 操作 | 動作 | JSON 請求 | 200 回應 |
+| --- | --- | --- | --- |
+| GET T | read | 無 | 原生 Task |
+| POST T:cancel | cancel | `{}` | 原生 Task。取消中為 `cancelling`，終態維持原狀。重送不重派、不重扣、不重複釋放 |
+| POST T/tool-results | resume | 工具結果 | 原生 Task |
+| POST T/receipt:verify | read | 整份 executionReceipt 物件，直接作為本文 | `{"valid":true}` |
+| GET T/resources | read | 無 | 已驗證載入的技能清單 |
+
+五條路由依序檢查以下條件。錯誤沿用註冊 error 外框及 traceId，保留 HTTP 狀態和原因碼，不自動重送有副作用的請求。
+
+1. 逐次重驗母案 Key、來源、子案現權、目標與動作。查任務前，專案不存在或不可見一律回 403 `project_inaccessible`，可見但缺動作回 403 `task_action_denied`。握手、送件及既有歷史入口維持原隱匿規則。
+2. 核對原主體、子案、需求名稱與穩定 ID、taskId。錯名、跨案、他人任務、不存在均回 404 `task_not_found`。刪除後重建的同名需求不能承接舊權限。
+3. 依接受時快照比對歸屬期及配給版本。移轉回 409 `task_project_transferred`，換配給回 409 `task_binding_changed`。讀取及取消均不跟隨新目標。
+
+送件、串流事件與上述 Task 回應共用 `{taskId,contextId,status,output?,executionReceipt?,toolCall?}`。非串流送件回當下快照，可能仍為 queued，原訊息原樣重放可能已完成。僅有 read 且可取回單一文字或資料 part 時內嵌 output。無 read 時也省略回條。
+
+| 原生 status | A2A status.state |
+| --- | --- |
+| queued | TASK_STATE_SUBMITTED |
+| working、cancelling | TASK_STATE_WORKING |
+| input_required、auth_required | TASK_STATE_INPUT_REQUIRED、TASK_STATE_AUTH_REQUIRED |
+| completed、failed、canceled、rejected | TASK_STATE_COMPLETED、TASK_STATE_FAILED、TASK_STATE_CANCELED、TASK_STATE_REJECTED |
+
+#### 消費端工具
+
+messages:send 和 messages:stream 可加 `"consumerTools":[{"name":"lookup","execution":"consumer"}]`，限需求核准的工具。等待時 Task 帶 `"status":"input_required","toolCall":{"toolCallId":"call1","name":"lookup","arguments":{"id":42}}`。消費端負責授權、執行、去重與稽核，使用受管帳密，任務及工具欄位禁止夾帶秘密。子案仍禁止直接核銷、取得租約、註冊、工作流及借用母案授權。
+
+以原主體、有效配給回填 `{"toolCallId":"call1","messageId":"m2","status":"completed","output":{"found":true}}`。失敗用 `failed`，仍須提供 output。完全相同的重送回原結果，內容衝突或不在等待中回 409 `tool_result_conflict`，未核准或未宣告回 403 `tool_not_allowed`。回填僅代表消費端陳述。
+
+#### 最終執行回條
+
+Gateway 僅依已接受的最終執行紀錄產生 `executionReceipt`，限具 read 的原主體及子案可見節點。無法證實時省略，禁止以最新派工推斷。欄位為字串 receiptId、taskId、nodeId、attemptId，整數 leaseVersion，小寫十六進位 SHA-256 resultDigest，以及 RFC 3339 時間 issuedAt、expiresAt。回條自簽發起有效 24 小時。查核逐欄比對伺服器紀錄及結果摘要。偽造、錯誤 attempt 或撤銷回 403 `receipt_invalid`，過期回 410 `receipt_expired`。消費端須查核成功且結果摘要相符才採認。
+
+#### 技能載入證據
+
+消費端 Manifest 維持單正文。管理員發布[固定版本 Skill 套件](agent-resources-v1.md)，子案逐項配給與核准。Gateway 依該 attempt 已驗證的 [loaded 事件](agent-resource-runtime-v2.md)核對快照與套件清單，無須消費端持有回條。缺證回 409 `resource_load_unverified`，摘要不符回 409 `resource_digest_mismatch`。
+
+成功回 `{skills:[{name,version,manifestSha256,files:[{path,sha256}],loaded:true}]}`，只含原任務可見且核准的技能。消費端核對套件版號、清單摘要及每個相對路徑的檔案摘要。不得回傳正文、主機路徑或其他資源。載入證據本身無法證明任務完成。
+
 ### 探索與成果
 
 `GET /v1/projects/{project}/agents` 是 Workspace API Key 可用的分頁目錄。需配置公開基底，按 `discover` 和目標授權過濾有效發布。成功回 200，空頁的 `items` 為空陣列，不能據此判定停用。

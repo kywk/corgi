@@ -37,7 +37,13 @@ SP = "/v1/projects/{project}/subprojects"
 RATE = "/v1/admin/workspaces/{workspace_id}/access-clients/{id}/subproject-policy"
 BINDINGS = "/v1/admin/workspaces/{workspace_id}/subproject-bindings/"
 TRANSFERS = "/v1/admin/workspaces/{workspace_id}/transfers"
+TASK = P + "requirements/{name}/tasks/{taskId}"
 SUBPROJECT_OPS = {
+    (TASK, "get"): "read",
+    (TASK + ":cancel", "post"): "cancel",
+    (TASK + "/tool-results", "post"): "resume",
+    (TASK + "/receipt:verify", "post"): "read",
+    (TASK + "/resources", "get"): "read",
     (TRANSFERS, "get"): "project.write",
     (ADMIN + "transfers", "get"): "project.write",
     (ADMIN + "transfers", "post"): "project.write",
@@ -127,6 +133,74 @@ class RegistrationTest(unittest.TestCase):
                 self.assertTrue(required <= op["responses"].keys())
                 self.assertEqual("requestBody" in op, method in ("post", "patch"))
         self.assertEqual(expected, actual)
+
+    def test_requirement_task_routes(self):
+        for suffix, method, body, result in [
+            ("", "get", None, "Task"),
+            (":cancel", "post", {}, "Task"),
+            ("/tool-results", "post", "ToolResult", "Task"),
+            ("/receipt:verify", "post", "ExecutionReceipt", "ReceiptVerification"),
+            ("/resources", "get", None, "TaskResources"),
+        ]:
+            op = API["paths"][TASK + suffix][method]
+            self.assertEqual([p["name"] for p in op["parameters"]], ["projectId", "name", "taskId"])
+            if body is not None:
+                self.assertTrue(op["requestBody"]["required"])
+                schema = op["requestBody"]["content"]["application/json"]["schema"]
+                if body:
+                    self.assertEqual(schema, {"$ref": "#/components/schemas/" + body})
+                else:
+                    check = Draft202012Validator(schema)
+                    check.validate({})
+                    self.assertFalse(check.is_valid({"alias": "other"}))
+            responses = op["responses"]
+            self.assertEqual(responses["200"]["content"]["application/json"]["schema"],
+                             {"$ref": "#/components/schemas/" + result})
+            errors = {"403": ["project_inaccessible", "task_action_denied"], "404": ["task_not_found"],
+                      "409": ["task_project_transferred", "task_binding_changed"]}
+            if body == "ToolResult":
+                errors["403"].append("tool_not_allowed")
+                errors["409"].append("tool_result_conflict")
+            if body == "ExecutionReceipt":
+                errors["403"].append("receipt_invalid")
+                errors["410"] = ["receipt_expired"]
+            if result == "TaskResources":
+                errors["409"].extend(["resource_load_unverified", "resource_digest_mismatch"])
+            for status, codes in errors.items():
+                self.assertEqual(set(responses[status]["description"].split("、")), set(codes))
+                self.assertEqual(responses[status]["content"]["application/json"]["schema"],
+                                 {"$ref": "#/components/schemas/Failure"})
+
+    def test_consumer_tools(self):
+        tool = dict(name="lookup", execution="consumer")
+        message = dict(**PIN, name="review", messageId="m1", input="query", consumerTools=[tool])
+        validator("Message").validate(message)
+        self.reject("Message", message | {"consumerTools": [tool | {"execution": "gateway"}]})
+        call = dict(toolCallId="c1", name="lookup", arguments={"id": 42})
+        task = dict(taskId="t1", contextId="ctx", status="input_required", toolCall=call)
+        validator("Task").validate(task)
+        self.reject("Task", task | {"status": "completed"}, task | {"toolCall": {"name": "lookup"}})
+        result = dict(toolCallId="c1", messageId="m2", status="completed", output={"found": True})
+        validator("ToolResult").validate(result)
+        validator("ToolResult").validate(result | {"status": "failed", "output": "unavailable"})
+        self.reject("ToolResult", result | {"status": "working"}, result | {"attemptId": "a1"})
+
+    def test_task_evidence(self):
+        receipt = dict(receiptId="r1", taskId="t1", nodeId="n1", attemptId="a1", leaseVersion=2,
+                       resultDigest="a" * 64, issuedAt="2026-12-18T00:00:00Z", expiresAt="2026-12-18T01:00:00Z")
+        task = dict(taskId="t1", contextId="ctx", status="completed")
+        validator("Task").validate(task)
+        validator("Task").validate(task | {"executionReceipt": receipt})
+        self.reject("ExecutionReceipt", {"executionReceipt": receipt}, receipt | {"issuedAt": "today"},
+                    receipt | {"leaseVersion": "2"}, receipt | {"resultDigest": "A" * 64})
+        validator("ReceiptVerification").validate({"valid": True})
+        self.reject("ReceiptVerification", {"valid": False})
+        file = dict(path="references/readme.md", sha256="b" * 64)
+        skill = dict(name="review", version="v1", manifestSha256="c" * 64, files=[file], loaded=True)
+        validator("TaskResources").validate({"skills": [skill]})
+        for change in [{"loaded": False}, {"content": "text"}, {"manifestSha256": HASH},
+                       {"files": [file | {"path": "../private"}]}, {"files": [file | {"sha256": "abc"}]}]:
+            self.reject("TaskResources", {"skills": [skill | change]})
 
     def test_subproject_execution(self):
         wire = json.loads((ROOT.parent / "integration/testdata/subproject/sp2.json").read_text())["wire"]

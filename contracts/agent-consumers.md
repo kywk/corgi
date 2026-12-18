@@ -74,3 +74,5 @@ OAuth PUT 範例
 每次操作在同一交易內呼叫 `op.resolveConsumer(token)`，傳入去除 Bearer 前綴的憑證。在憑證限定的 Workspace 內解析路徑專案，重查授權與主體。OAuth 還須符合原綁定專案。服務主體的 issuer 固定為 `service`、subject 固定為消費端 ID。回傳的 `Actor.ID` 是消費端 ID，`UserID` 是穩定的內部 `principalID`。OAuth 不建立 Key，也不填 Key 歸因。
 
 以 `WorkspaceID`、`ProjectID` 限定發布查詢，再用 `principal.allows(action, alias)` 檢查實際別名。清單逐筆過濾，呼叫時重新解析。任務及對話另須核對 `consumerID` 與 `principalID`。專案狀態、發布可用性與流量限制由業務入口檢查。[目錄](http-v1.md#消費端)與 [A2A、MCP](a2a.md) 使用相同的消費端授權。
+
+子案依需求名查詢、取消、回填工具、查核回條及讀取技能載入證據時，依[子案原生任務](http-v1.md#子案原生任務sp7)逐次驗權。這五條路由在查任務前將專案不存在與不可見統一為 403 `project_inaccessible`。原主體與接受時需求快照仍須匹配。

@@ -72,3 +72,7 @@ P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`
 | 結果、重送及取消 | [nodes.go](../internal/gateway/nodes.go)、[finish.go](../cmd/worker-mcp/finish.go)、[runtime 結果 callback](../runtime/README.md) | `finishAttempt` 與消費讀取共用交付閘門。封鎖與上述授權、finish 及讀取序列化。取消確認須匹配原 attempt 與 lease。 |
 
 診斷的 `agent_resource_policy_deliveries` 可顯示 `attempt_id,node_id,lease_version,dispatched_at,loaded_event?,step_evidence`。任務診斷、錯誤、操作日誌與稽核只含經授權的版本、摘要、中繼資料及原因碼。取消信封沿用舊精簡形狀。緊急封鎖的回收及結果撤銷見[政策契約](agent-resource-policy.md#緊急封鎖)。
+
+## 子案消費端查核
+
+[子案原生任務](http-v1.md#技能載入證據)的 resources 入口使用同一次 attempt 的已驗證載入紀錄，僅投影核准 Skill 的名稱、版本、清單摘要、相對路徑、檔案摘要及載入狀態。節點載入紀錄與 Gateway 最終執行回條分別查核，消費端工具回填不能替代任一證據。
