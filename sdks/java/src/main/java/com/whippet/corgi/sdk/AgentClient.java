@@ -1,5 +1,6 @@
 package com.whippet.corgi.sdk;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpResponse;
@@ -141,9 +142,13 @@ public final class AgentClient {
         return card;
     }
 
-    private NativeMessage nativeMessage(SendMessageRequest req, RequestOptions opts) {
+    private static void checkProjectCredential(RequestOptions opts) {
         if (opts.getToken() != null || opts.getTokenProvider() != null)
             throw new IllegalArgumentException("Cannot override a project credential");
+    }
+
+    private NativeMessage nativeMessage(SendMessageRequest req, RequestOptions opts) {
+        checkProjectCredential(opts);
         return project.prepare(alias, req);
     }
 
@@ -244,12 +249,24 @@ public final class AgentClient {
         return new EventStream(response.body(), transport.objectMapper());
     }
 
+    private Task nativeTask(String taskId, RequestOptions opts, boolean cancel) {
+        checkProjectCredential(opts);
+        var client = project.client;
+        var target = URI.create(client.endpoint + project.path() + "/requirements/" + UrlGuard.encodePathSegment(alias)
+                + "/tasks/" + UrlGuard.encodePathSegment(NativeMessage.checked(taskId)) + (cancel ? ":cancel" : ""));
+        var response = sendBytes(cancel ? "POST" : "GET", target, client.headers, cancel ? EMPTY_JSON_OBJECT : null,
+                opts.getTimeout() == null ? client.timeout : opts.getTimeout(), !cancel);
+        if (response.statusCode() != 200) throw NativeMessage.invalidResponse();
+        return NativeMessage.decodeTask(client, transport.readJson(response.body(), JsonNode.class), taskId, null);
+    }
+
     public Task getTask(String taskId) {
         return getTask(taskId, RequestOptions.defaults());
     }
 
     public Task getTask(String taskId, RequestOptions opts) {
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        if (project != null) return nativeTask(taskId, effectiveOpts, false);
         URI base = resolveHttpBaseUri(effectiveOpts);
         URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId));
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, false);
@@ -344,6 +361,7 @@ public final class AgentClient {
 
     public Task cancelTask(String taskId, RequestOptions opts) {
         RequestOptions effectiveOpts = opts != null ? opts : RequestOptions.defaults();
+        if (project != null) return nativeTask(taskId, effectiveOpts, true);
         URI base = resolveHttpBaseUri(effectiveOpts);
         URI target = appendPath(base, "/tasks/" + UrlGuard.encodePathSegment(taskId) + ":cancel");
         Map<String, String> headers = a2aJsonHeaders(effectiveOpts, true);
@@ -513,8 +531,7 @@ public final class AgentClient {
     }
 
     private void applyBearerAuth(Map<String, String> headers, RequestOptions opts) {
-        if (project != null && (opts.getToken() != null || opts.getTokenProvider() != null))
-            throw new IllegalArgumentException("Cannot override a project credential");
+        if (project != null) checkProjectCredential(opts);
         String token = opts.resolveToken(tokenProvider);
         if (token != null && !token.isBlank()) {
             headers.put("Authorization", "Bearer " + token);

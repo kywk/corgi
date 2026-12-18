@@ -267,16 +267,19 @@ try (var client = Corgi.connect(options)) {
 
 - `send`、`sendMessage` 以 Workspace Key 呼叫 `POST /v1/projects/{正式 ID}/messages:send`。SDK 原子擷取同一份快照的 name、bindingId、bindingRevision，有 Manifest 時附 manifestHash。input 限單一文字或物件，不接受 A2A 組態、多段內容或單次權杖覆寫。省略 messageId 會產生 UUID。
 - `streamMessage` 使用 `messages:stream`，每筆 SSE data 是一個 Task。用 `getId()`、`getContextId()`、`getState()` 和 `getOutput()` 取得原生欄位。status 保留服務端字串。`sendAndWait` 讀到串流結束並回傳最後一筆 Task，空串流拋出 missing_task。關閉串流會停止讀取，關閉 Client 也會釋放原生串流。
+- 用原專案、原身分與送件時的需求名建立的 `agent` 查詢或取消串流任務。`agent.getTask(taskId)` 需 read，呼叫 `GET /v1/projects/{project}/requirements/{name}/tasks/{taskId}`。`agent.cancelTask(taskId)` 需 cancel，以 POST 向同一路徑加上 `:cancel` 送出 `{}`，不自動重試。兩者直接回傳 `Task`，取消中可能回 `cancelling`。關閉串流不會取消任務。失敗時可從 `CorgiApiException` 取得錯誤碼與 traceId。獨立 A2A 仍使用代理的 HTTP 介面。
 - 收到要求補件的任務時，在同一 Client 的同一專案與需求呼叫 `agent.resumeInput(task.getId(), task.getContextId(), data)`，data 為 Map。串流補件可在 request.getMessage() 設定原 taskId 和 contextId。兩者都需 resume 權限，使用原配給 ID 和版本。提供 contextId 但省略 taskId 會建立新工作，Gateway 重新驗證相容性。
 - 每個專案在記憶體各保留最近 10,000 筆任務和明確指定的訊息識別碼。重連或紀錄淘汰後，未知任務拒絕續行。相同 messageId 重送須維持主體、輸入、Context 和配給版，由 Gateway 最終驗證。SDK 不會改用發布別名。遇 version_mismatch 或 resource_revoked 時停止使用該版，確認管理決策後再送新工作。
 
-[可執行範例](examples/NativeMessages.java) 使用 DISCOVER，需 discover 和 invoke。從儲存庫根目錄執行，先從外部注入 CORGI_ENDPOINT 與 CORGI_API_KEY，將 demo、reader 換成已授權專案和需求。每次執行都會送出新工作。範例假設應用程式以 input_required 表示待補件，設定 CORGI_EXAMPLE_ANSWER 才會在 send 模式補送 answer。
+[可執行範例](examples/NativeMessages.java) 使用 DISCOVER，需 discover，送件另需 invoke。從儲存庫根目錄執行，先從外部注入 CORGI_ENDPOINT 與 CORGI_API_KEY，將 demo、reader 換成已授權專案和需求。send 和 stream 會送出新工作。get 和 cancel 使用串流印出的任務 ID。範例假設應用程式以 input_required 表示待補件，設定 CORGI_EXAMPLE_ANSWER 才會在 send 模式補送 answer。
 
 ```sh
 cd sdks/java
 mvn compile dependency:build-classpath -Dmdep.outputFile=target/classpath
 java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java send demo reader "摘要"
 java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java stream demo reader "摘要"
+java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java get demo reader TASK_ID
+java -cp "target/classes:$(cat target/classpath)" examples/NativeMessages.java cancel demo reader TASK_ID
 ```
 
 ### 重試、取消與錯誤

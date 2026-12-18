@@ -60,7 +60,8 @@ class NativeMessagesTest {
                 paths.add(path);
                 bodies.add(HttpTransport.createObjectMapper().readTree(ex.getRequestBody()));
             }
-            if (!(snapshot ? "GET" : "POST").equals(ex.getRequestMethod()) || !"Bearer example".equals(headers.getFirst("Authorization"))
+            boolean read = path.contains("/tasks/") && !path.endsWith(":cancel");
+            if (!(snapshot || read ? "GET" : "POST").equals(ex.getRequestMethod()) || !"Bearer example".equals(headers.getFirst("Authorization"))
                     || headers.containsKey("A2A-Version") || !type.equals(headers.getFirst("Accept"))
                     || !"application/json".equals(headers.getFirst("Content-Type"))) {
                 ex.sendResponseHeaders(400, -1);
@@ -165,6 +166,45 @@ class NativeMessagesTest {
             assertEquals("completed", agent.sendAndWait(resume).getState());
             assertEquals(7, bodies.get(1).path("bindingRevision").asInt());
             assertEquals(List.of(BASE + "stream", BASE + "stream"), paths);
+        }
+    }
+
+    @Test void readAndCancelUseStreamRequirementAndOriginalIdentity() throws Exception {
+        actions = "\"discover\",\"invoke\",\"read\",\"cancel\"";
+        try (var client = connect()) {
+            var agent = client.agent("reader");
+            response = "data: " + TASK + "\n\n";
+            String id;
+            try (var stream = agent.streamMessage(SendMessageRequest.ofText("draft"))) {
+                id = stream.iterator().next().getTask().getId();
+            }
+            response = TASK;
+            var task = agent.getTask(id);
+            assertEquals("c1", task.getContextId());
+            assertEquals(2, task.getOutput().path("count").asInt());
+            response = TASK.replace("working", "cancelling");
+            assertEquals("cancelling", agent.cancelTask(id).getState());
+            assertThrows(IllegalArgumentException.class, () -> agent.cancelTask(id, RequestOptions.withToken("other")));
+            var path = "/api/v1/projects/" + ID + "/requirements/reader/tasks/t1";
+            assertEquals(List.of(BASE + "stream", path, path + ":cancel"), paths);
+            assertTrue(bodies.get(1).isMissingNode());
+            assertEquals("{}", bodies.get(2).toString());
+        }
+    }
+
+    @Test void nativeTaskRejectsWrongIdentityAndPreservesGatewayError() throws Exception {
+        try (var client = connect()) {
+            var agent = client.agent("reader");
+            assertEquals("invalid_response", assertThrows(CorgiApiException.class,
+                    () -> agent.getTask("other")).getCode());
+            status = 404;
+            response = """
+                    {"error":{"code":"task_not_found","message":"missing","retryable":false,"traceId":"tr1"}}""";
+            var error = assertThrows(CorgiApiException.class, () -> agent.cancelTask("other"));
+            assertEquals(404, error.getStatusCode());
+            assertEquals("task_not_found", error.getCode());
+            assertEquals("tr1", error.getTraceId());
+            assertEquals(2, paths.size());
         }
     }
 
