@@ -75,8 +75,13 @@ func (op *operation) submitChildToolResult(taskID string) (crObject, error) {
 	}
 	m := invocationMessage{TaskID: taskID, Action: "input", Source: "discover", MessageID: regString(result, "messageId"), ToolCallID: regString(result, "toolCallId")}
 	status := regString(result, "status")
-	if len(result) != 4 || !validID(m.MessageID) || !validID(m.ToolCallID) || status != "completed" && status != "failed" || result["output"] == nil {
+	if len(result) != 4 || !validID(m.MessageID) || !validID(m.ToolCallID) || status != "completed" && status != "failed" {
 		return nil, invalid("Invalid tool result")
+	}
+	switch result["output"].(type) {
+	case string, crObject:
+	default:
+		return nil, invalid("Invalid tool output")
 	}
 	if op.actor.parentProjectID == "" {
 		return nil, errConsumerToolDenied

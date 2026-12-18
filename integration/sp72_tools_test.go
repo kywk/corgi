@@ -54,6 +54,9 @@ func TestSP72ConsumerTools(t *testing.T) {
 	expect(t, "call", snapshot.ToolCall.ToolCallID, "lookup-1")
 	expect(t, "tool", snapshot.ToolCall.Name, "lookup")
 	expect(t, "arguments", snapshot.ToolCall.Arguments.ID, "one")
+	getPath := spRoot(p) + "/requirements/writer/tasks/" + task.TaskID
+	observed := readJSON[object](t, f.caller.want(t, 200, "GET", getPath, nil))
+	spCheckFields(t, observed, object{"status": "input_required", "toolCall": call})
 	stream := f.caller.want(t, 200, "POST", spRoot(p)+"/messages:stream", msg)
 	if !bytes.Contains(stream.body, []byte(`"toolCallId":"lookup-1"`)) {
 		t.Fatal("stream omitted tool call")
@@ -65,6 +68,9 @@ func TestSP72ConsumerTools(t *testing.T) {
 	result := object{"toolCallId": "wrong", "messageId": "reply", "status": "completed", "output": object{"value": "safe"}}
 	wantError(t, f.caller, 409, "tool_result_conflict", "POST", path, result)
 	result["toolCallId"] = "lookup-1"
+	result["output"] = true
+	wantError(t, f.caller, 400, "invalid_request", "POST", path, result)
+	result["output"] = object{"value": "safe"}
 	submit := func() {
 		ack := readJSON[struct{ TaskID, ContextID, Status string }](t, f.caller.want(t, 200, "POST", path, result))
 		expect(t, "task", ack.TaskID, task.TaskID)
