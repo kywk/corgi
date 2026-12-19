@@ -41,7 +41,6 @@ Go、Python、TypeScript 每種語言各送五筆成功任務，均使用 `{"tex
 ```sh
 unset GOROOT
 export GOCACHE="$(mktemp -d /private/tmp/eg17b.XXXXXXXX)" GOPROXY=off
-CORGI_TEST_INTEROP=1 go test ./internal/gateway -run '^TestPostgresAgentGatewayInterop$' -count=1 -v
 ```
 
 測試建立隔離資料庫、暫存成果目錄與 HTTPS Gateway。Web 與 Agent 使用不同的 OAuth client，測試端以臨時 RSA 金鑰簽署兩個服務權杖及一個委派權杖。下游網址、權杖與程式固定，依序發布受管 Worker、Go 和 Python 遠端成員。每輪核對 15 筆實際派送、工具與別名，再驗證不相容輸出遭拒且發布版不變。各上游只接受各自的憑證。外部 IdP 核發與金鑰輪替需另驗。

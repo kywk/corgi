@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	schema "github.com/whippet/corgi/db"
 )
 
@@ -47,7 +47,7 @@ func New(t testing.TB) string {
 		// The template must not be the database this connection is using.
 		adminURL, template = withDatabase(base, "postgres"), existing
 	}
-	admin, err := sql.Open("postgres", adminURL)
+	admin, err := sql.Open("pgx", adminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func New(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		db, err := sql.Open("postgres", adminURL)
+		db, err := sql.Open("pgx", adminURL)
 		if err != nil {
 			t.Error(err)
 			return

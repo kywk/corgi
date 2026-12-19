@@ -8,3 +8,7 @@
 - `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍，移轉需核對來源和目的。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
 - `Nodes.Scheduler` 可用 `*scheduler.Engine`。必須提供節點憑證解析及模型服務，由模型服務核對 attempt 租約、預算並代理呼叫。
 - `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。
+
+## 執行入口
+
+[程序組裝](../../cmd/corgi-gateway/control.go)綁定 API Key 探索、子專案、管理 token 及 LDAP 登入、Agent 與群組建立、發布覆核決策、稽核查詢、事件訂閱、節點認證與排程。管理操作以角色及操作範圍檢查，未授權操作會被拒絕。OAuth 授權碼交換、完整管理操作集與節點直接連線模型的分階段結算尚未提供。模型代理只接受有效租約及已預留預算的 Gateway 呼叫。

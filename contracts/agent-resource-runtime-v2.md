@@ -64,12 +64,12 @@ P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`
 | 邊界 | 既有實作入口 | P0 檢查位置 |
 | --- | --- | --- |
 | A2A／MCP 送件與續行 | [共用任務服務](../internal/protocol/service.go) | 受理時保存發布及授權快照，續行沿原快照重驗撤銷。 |
-| 管理預覽與配置發布 | [agent_resources_preview.go](../internal/gateway/agent_resources_preview.go)、[workspace_agents.go](../internal/gateway/workspace_agents.go)、[release_preflight.go](../internal/gateway/release_preflight.go) | 解析前先限域，候選及儲存時驗證固定版、委派、大小與硬限制。 |
-| Workflow 開始、子派工、宿主回報 | [workflows.go](../internal/gateway/workflows.go)、[workflow_lifecycle.go](../internal/gateway/workflow_lifecycle.go) | `startWorkflowRun` 與 `insertWorkflowStep` 在保存前重算並套用父硬限制。摘要參照只從已通過交付閘門的結果傳入下一步。`reportWorkflowEffect` 僅對帳既有副作用。 |
-| 評估試跑 | [evaluation_plan.go](../internal/gateway/evaluation_plan.go)、[evaluation_worker.go](../internal/gateway/evaluation_worker.go)、[evaluation_results.go](../internal/gateway/evaluation_results.go) | quote／submit 時解析兩個配置，執行與顯示前重驗封鎖。內建 runner 須能施加同等載入、工具及交付閘門，否則回 `resource_policy_runtime_unavailable`。替身工具回覆無法提供必要步驟證據。 |
-| 領件、重送、報到、續租 | [nodes.go](../internal/gateway/nodes.go)、[bridge.go](../cmd/worker-mcp/bridge.go) | `claimTask`、`assign`、`registerNode`、`heartbeatNode` 及 MCP 對帳在每次下發／續租前檢查快照、宿主核准與封鎖。共用席位租約不授權任務。 |
-| 工具、模型與附件 | [tools.go](../internal/gateway/tools.go)、[agent_resource_attachments.go](../internal/gateway/agent_resource_attachments.go)、[agent-nodes-v1.md](agent-nodes-v1.md) | 工具簽發與消費各自檢查。模型代理、直連預留及開始檢查載入與當前租約，結算只做對帳。附件下載與 MCP 轉接器核對版號、資產與租約。 |
-| 結果、重送及取消 | [nodes.go](../internal/gateway/nodes.go)、[finish.go](../cmd/worker-mcp/finish.go)、[runtime 結果 callback](../runtime/README.md) | `finishAttempt` 與消費讀取共用交付閘門。封鎖與上述授權、finish 及讀取序列化。取消確認須匹配原 attempt 與 lease。 |
+| 管理預覽與配置發布 | agent_resources_preview.go（舊單體已移除）、workspace_agents.go（舊單體已移除）、release_preflight.go（舊單體已移除） | 解析前先限域，候選及儲存時驗證固定版、委派、大小與硬限制。 |
+| Workflow 開始、子派工、宿主回報 | workflows.go（舊單體已移除）、workflow_lifecycle.go（舊單體已移除） | `startWorkflowRun` 與 `insertWorkflowStep` 在保存前重算並套用父硬限制。摘要參照只從已通過交付閘門的結果傳入下一步。`reportWorkflowEffect` 僅對帳既有副作用。 |
+| 評估試跑 | evaluation_plan.go（舊單體已移除）、evaluation_worker.go（舊單體已移除）、evaluation_results.go（舊單體已移除） | quote／submit 時解析兩個配置，執行與顯示前重驗封鎖。內建 runner 須能施加同等載入、工具及交付閘門，否則回 `resource_policy_runtime_unavailable`。替身工具回覆無法提供必要步驟證據。 |
+| 領件、重送、報到、續租 | nodes.go（舊單體已移除）、[bridge.go](../cmd/worker-mcp/bridge.go) | `claimTask`、`assign`、`registerNode`、`heartbeatNode` 及 MCP 對帳在每次下發／續租前檢查快照、宿主核准與封鎖。共用席位租約不授權任務。 |
+| 工具、模型與附件 | tools.go（舊單體已移除）、agent_resource_attachments.go（舊單體已移除）、[agent-nodes-v1.md](agent-nodes-v1.md) | 工具簽發與消費各自檢查。模型代理、直連預留及開始檢查載入與當前租約，結算只做對帳。附件下載與 MCP 轉接器核對版號、資產與租約。 |
+| 結果、重送及取消 | nodes.go（舊單體已移除）、[finish.go](../cmd/worker-mcp/finish.go)、[runtime 結果 callback](../runtime/README.md) | `finishAttempt` 與消費讀取共用交付閘門。封鎖與上述授權、finish 及讀取序列化。取消確認須匹配原 attempt 與 lease。 |
 
 診斷的 `agent_resource_policy_deliveries` 可顯示 `attempt_id,node_id,lease_version,dispatched_at,loaded_event?,step_evidence`。任務診斷、錯誤、操作日誌與稽核只含經授權的版本、摘要、中繼資料及原因碼。取消信封沿用舊精簡形狀。緊急封鎖的回收及結果撤銷見[政策契約](agent-resource-policy.md#緊急封鎖)。
 

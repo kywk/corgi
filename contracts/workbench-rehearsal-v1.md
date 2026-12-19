@@ -30,4 +30,4 @@
 
 演練成果及隔離游標另存。`evaluation.rehearsal.run` 稽核事件保存具名操作者、Workspace、Project、目標、發布版本、情境、結果及對應的演練 ID。 [OpenAPI](openapi-v1.json)
 
-設定專用 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後，可執行 `go test -race -count=1 -v ./internal/gateway -run 'TestPostgresRehearsal'`。
+設定專用 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後，可執行 舊單體（已移除）。

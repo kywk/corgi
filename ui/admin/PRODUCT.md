@@ -27,7 +27,7 @@ Web 管理台。公司集中管理 LLM gateway、外部 AI Manager 與執行資�
 | business manager | 跨 Workspace 檢視統計、費用與設定細節，操作為唯讀，憑證內容維持遮蔽。 |
 | audit | 查閱授權範圍的稽核事件，可依具名指派額外授予該範圍的 audit.export。 |
 
-個人與目錄群組可各帶角色及範圍，有效權限可追溯到指派來源。正式操作由服務端驗證身分、動作與資源範圍；原型的角色切換與一鍵登入只供演示。[原型權限行為](../../docs/design/agent-platform/project-access.js) · [現行後端判定](../../internal/gateway/admin_authorization.go)
+個人與目錄群組可各帶角色及範圍，有效權限可追溯到指派來源。正式操作由服務端驗證身分、動作與資源範圍；原型的角色切換與一鍵登入只供演示。[原型權限行為](../../docs/design/agent-platform/project-access.js) · 現行後端判定（舊單體已移除）
 
 ## 核心旅程與交付判準
 

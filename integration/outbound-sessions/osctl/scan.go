@@ -83,7 +83,7 @@ func cmdScan(ctx context.Context, args []string) int {
 			fmt.Fprintln(os.Stderr, "dsn 或 schema 無效", err)
 			return 2
 		}
-		db, err := sql.Open("postgres", *dsn)
+		db, err := sql.Open("pgx", *dsn)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

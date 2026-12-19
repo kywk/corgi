@@ -152,20 +152,29 @@ func (a Admin) Login(w http.ResponseWriter, r *http.Request, login, password str
 			return Session{}, ErrDenied
 		}
 	}
+	session, token, err := a.Store.StartSession(ctx, user)
+	if err != nil {
+		return Session{}, err
+	}
+	http.SetCookie(w, a.cookie(r, token, session.ExpiresAt))
+	return session, nil
+}
+
+// StartSession exchanges an already authenticated user ID for an opaque cookie.
+func (s *Store) StartSession(ctx context.Context, user string) (Session, string, error) {
 	token := secret()
 	session := Session{user, secret(), time.Now().UTC().Add(8 * time.Hour)}
-	tag, err := a.Store.pool.Exec(ctx, `INSERT INTO identity_admin_sessions(session_hash,user_id,csrf_hash,expires_at)
+	tag, err := s.pool.Exec(ctx, `INSERT INTO identity_admin_sessions(session_hash,user_id,csrf_hash,expires_at)
  SELECT $1,user_id,$2,$3 FROM identity_admin_users u WHERE user_id=$4 AND enabled
  AND EXISTS(SELECT 1 FROM identity_workspace_members m JOIN identity_workspaces w USING(workspace_id)
  WHERE m.user_id=u.user_id AND w.enabled)`, digest(token), digest(session.CSRF), session.ExpiresAt, user)
 	if err != nil {
-		return Session{}, err
+		return Session{}, "", err
 	}
 	if tag.RowsAffected() != 1 {
-		return Session{}, ErrDenied
+		return Session{}, "", ErrDenied
 	}
-	http.SetCookie(w, a.cookie(r, token, session.ExpiresAt))
-	return session, nil
+	return session, token, nil
 }
 
 func validCSRF(r *http.Request, hash string) bool {

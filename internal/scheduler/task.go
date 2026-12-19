@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/platform/redis"
 )
@@ -105,7 +106,10 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 				return err
 			}
 		}
-		return message(ctx, tx, t.TaskKey, "user", parts)
+		if err := message(ctx, tx, t.TaskKey, "user", parts); err != nil {
+			return err
+		}
+		return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(t.Status))
 	})
 	if err != nil {
 		return Task{}, err
@@ -139,7 +143,7 @@ func advance(ctx context.Context, tx pgx.Tx, t *Task, expected int64, to Status)
 	}
 	t.Version++
 	t.Status = to
-	return nil
+	return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(to))
 }
 
 func (e *Engine) Cancel(ctx context.Context, t Task) (Task, error) {

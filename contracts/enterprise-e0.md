@@ -50,7 +50,7 @@
 
 ## 事件與匯出
 
-E3 事件採 `schema_version: 1`、穩定且在部署內唯一的 `event_id`、UTC `at`、`action`、`outcome`、`reason_code`、`actor` 與 `scope`。`actor` 包含 `kind`、內部 `id` 及適用時的 `role`。行為人種類為 `human`、`consumer`、`node`、`system`。無法辨識的行為人省略。`scope` 以 Project 及適用時的 Workspace 表示，空物件代表全域。稽核資料缺少 actor 或版本時省略該欄位。同一筆舊稽核 ID 在 E3 重送時沿用同一個 `event_id`。[現行 AuditEvent](../internal/gateway/audit.go)
+E3 事件採 `schema_version: 1`、穩定且在部署內唯一的 `event_id`、UTC `at`、`action`、`outcome`、`reason_code`、`actor` 與 `scope`。`actor` 包含 `kind`、內部 `id` 及適用時的 `role`。行為人種類為 `human`、`consumer`、`node`、`system`。無法辨識的行為人省略。`scope` 以 Project 及適用時的 Workspace 表示，空物件代表全域。稽核資料缺少 actor 或版本時省略該欄位。同一筆舊稽核 ID 在 E3 重送時沿用同一個 `event_id`。現行 AuditEvent（舊單體已移除）
 
 依事件帶入相關的 `agent_id`、`task_id`、`attempt_id`、`node_id`、`tool_id`、`request_id`、`draft_id` 和版本。模型收據依 `(attempt_id, request_id)` 關聯。同時有送件快照與即時判定時，以 `policy_version` 表示快照，以 `decision_policy_version` 表示判定當下版本。排隊尚未領件時省略 `attempt_id`，只有已確認造成等待的節點才帶入 `node_id`。`outcome` 使用 `ok`、`blocked`、`denied`、`failed` 或 `unknown`，`reason_code` 使用固定代碼。
 

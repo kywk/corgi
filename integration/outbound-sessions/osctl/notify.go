@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func percentile(v []float64, p float64) float64 {
@@ -72,7 +72,7 @@ func scrape(ctx context.Context, url, token string) map[string]float64 {
 
 // listenKiller 持續終止 LISTEN 連線，模擬關閉 LISTEN 後只剩輪詢的退化情境。
 func listenKiller(ctx context.Context, dsn string) (stop func(), err error) {
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}

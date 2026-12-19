@@ -10,4 +10,4 @@
 go test ./contracts -run '^TestRBAC' -count=1 -v
 ```
 
-Gateway 端重播（實作後）：`go test ./internal/gateway -run 'RBAC' -count=1`。企業 IdP 的目錄同步時效須在部署環境驗證。
+Gateway 端重播（實作後）：舊單體（已移除）。企業 IdP 的目錄同步時效須在部署環境驗證。

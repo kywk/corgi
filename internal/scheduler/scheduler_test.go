@@ -14,12 +14,20 @@ import (
 
 type fakeTx struct {
 	pgx.Tx
-	t       *testing.T
-	updated bool
-	locked  bool
+	t        *testing.T
+	updated  bool
+	notified bool
+	locked   bool
 }
 
 func (f *fakeTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO events_event_outbox") {
+		if !f.updated || f.notified || args[0] != "w" || args[1] != "p" || args[3] != "task.updated" || !strings.Contains(args[4].(string), `"taskId":"next"`) {
+			f.t.Fatal(sql, args)
+		}
+		f.notified = true
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
 	if !strings.Contains(sql, "version=$4") || args[3] != int64(1) || args[4] != "working" {
 		f.t.Fatal(sql, args)
 	}
@@ -100,7 +108,7 @@ func TestClaimSkipLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx.locked = false
-	if err := e.claim(t.Context(), tx, n, &a); err != nil || a.Version != 2 || a.Status != Working || a.AttemptID == "" || a.LeaseExpiresAt.IsZero() {
+	if err := e.claim(t.Context(), tx, n, &a); err != nil || !tx.notified || a.Version != 2 || a.Status != Working || a.AttemptID == "" || a.LeaseExpiresAt.IsZero() {
 		t.Fatal(a, err)
 	}
 }

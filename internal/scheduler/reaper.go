@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/events"
 )
 
 // ExpiryReaper runs in a background worker only. TaskTimeout covers the
@@ -48,7 +49,12 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 	if e == nil || e.TaskTimeout < time.Microsecond {
 		return 0, ErrInvalid
 	}
-	rows, err := e.DB.Query(ctx, reapSQL, e.TaskTimeout.Microseconds(), batchSize(r.BatchSize))
+	tx, err := e.DB.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, reapSQL, e.TaskTimeout.Microseconds(), batchSize(r.BatchSize))
 	if err != nil {
 		return 0, err
 	}
@@ -62,6 +68,14 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 		return c, err
 	})
 	if err != nil {
+		return 0, err
+	}
+	for _, c := range changes {
+		if err = events.TaskChanged(ctx, tx, c.WorkspaceID, c.ProjectID, c.TaskID, c.status); err != nil {
+			return 0, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	for _, c := range changes {
