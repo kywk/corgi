@@ -141,10 +141,13 @@ const claimSQL = `SELECT ` + taskFields + ` FROM scheduler_tasks t JOIN schedule
 
 // ClaimNextTask returns pgx.ErrNoRows when no work is available.
 // Lock only this node before taking a fresh READ COMMITTED snapshot for capacity.
-func (e *Engine) ClaimNextTask(ctx context.Context, n NodeKey) (Attempt, error) {
+func (e *Engine) ClaimNextTask(ctx context.Context, n NodeKey, lease time.Duration) (Attempt, error) {
+	if lease < time.Second || lease > 600*time.Second {
+		return Attempt{}, ErrInvalid
+	}
 	var a Attempt
 	err := e.transaction(ctx, func(tx pgx.Tx) error {
-		return e.claim(ctx, tx, n, &a)
+		return e.claim(ctx, tx, n, lease, &a)
 	})
 	if err != nil {
 		return Attempt{}, err
@@ -152,7 +155,7 @@ func (e *Engine) ClaimNextTask(ctx context.Context, n NodeKey) (Attempt, error) 
 	return a, nil
 }
 
-func (e *Engine) claim(ctx context.Context, tx pgx.Tx, n NodeKey, a *Attempt) error {
+func (e *Engine) claim(ctx context.Context, tx pgx.Tx, n NodeKey, lease time.Duration, a *Attempt) error {
 	var id string
 	if err := tx.QueryRow(ctx, `SELECT node_id FROM scheduler_nodes WHERE workspace_id=$1 AND node_id=$2
  AND enabled FOR NO KEY UPDATE SKIP LOCKED`, n.WorkspaceID, n.NodeID).Scan(&id); err != nil {
@@ -163,6 +166,14 @@ func (e *Engine) claim(ctx context.Context, tx pgx.Tx, n NodeKey, a *Attempt) er
 	if err != nil {
 		return err
 	}
+	if err = tx.QueryRow(ctx, `SELECT parts FROM scheduler_task_messages
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND role='user'
+ ORDER BY created_at DESC,message_id DESC LIMIT 1`, a.WorkspaceID, a.ProjectID, a.TaskID).Scan(&a.Input); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalid
+		}
+		return err
+	}
 	if err = advance(ctx, tx, &a.Task, a.Version, Working); err != nil {
 		return err
 	}
@@ -170,5 +181,5 @@ func (e *Engine) claim(ctx context.Context, tx pgx.Tx, n NodeKey, a *Attempt) er
 	return tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
  (workspace_id,project_id,task_id,attempt_id,node_id,publication_project_id,lease_expires_at)
  VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
-		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, id, e.LeaseTTL.Microseconds(), a.PublicationProjectID).Scan(&a.LeaseExpiresAt)
+		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, id, lease.Microseconds(), a.PublicationProjectID).Scan(&a.LeaseExpiresAt)
 }

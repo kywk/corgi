@@ -28,6 +28,28 @@ serve 保管節點憑證並啟動宿主。宿主需將 CORGI_WORKER_ATTACH 傳�
 
 確認租約能續期、結果能回報，並測試斷線重連。離線驗證可執行 `go test ./cmd/corgi-node ./runtime/workermcp`。
 
+## 領取任務
+
+以節點 Bearer 呼叫 `POST /v1/nodes/{nodeId}/claim`。省略本文或送出 `{}` 時，執行租約為 180 秒。可用 `Content-Type: application/json` 送出 `{"leaseSeconds":300}`，範圍為 1 到 600 的整數，超出範圍回傳 400。節點心跳的存活期限另行計算。
+
+沒有任務時回傳 204。領件成功時回傳 200，`assignment.input` 保留最新一筆使用者訊息的完整 `parts` JSON。以下範例的輸入來自 A2A 的 data 物件。
+
+```json
+{
+  "assignment": {
+    "workspaceId": "workspace-1",
+    "projectId": "project-1",
+    "nodeId": "worker-1",
+    "taskId": "task-1",
+    "attemptId": "attempt-1",
+    "targetAlias": "notes",
+    "version": 2,
+    "leaseExpiresAt": "2026-12-19T12:03:00Z",
+    "input": {"text": "請摘要本次會議"}
+  }
+}
+```
+
 ## 完成受管節點執行
 
 以節點 Bearer 和 `Content-Type: application/json` 呼叫 `POST /v1/nodes/{nodeId}/attempts/{attemptId}/finish`，沿用 claim 的 `assignment.attemptId` 和 `assignment.version`。例如領到版本 2 時送出以下本文。

@@ -67,6 +67,113 @@
     }
   ],
   "paths": {
+    "/v1/nodes/{nodeId}/claim": {
+      "post": {
+        "operationId": "claimTask",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "leaseSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600,
+                    "default": 180
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "領取任務",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "assignment"
+                  ],
+                  "properties": {
+                    "assignment": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "workspaceId",
+                        "projectId",
+                        "taskId",
+                        "attemptId",
+                        "nodeId",
+                        "targetAlias",
+                        "version",
+                        "leaseExpiresAt",
+                        "input"
+                      ],
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "taskId": {
+                          "type": "string"
+                        },
+                        "attemptId": {
+                          "type": "string"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "targetAlias": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer"
+                        },
+                        "leaseExpiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "input": {
+                          "description": "最新 user 訊息的原始 parts JSON。"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "沒有可領取的任務"
+          },
+          "400": {
+            "description": "領件參數無效"
+          }
+        }
+      }
+    },
     "/v1/nodes/{nodeId}/attempts/{attemptId}/finish": {
       "post": {
         "operationId": "finishAttempt",

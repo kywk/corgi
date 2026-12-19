@@ -17,11 +17,11 @@ import (
 )
 
 type Engine struct {
-	DB                    *pgxpool.Pool
-	Sessions              redis.Sessions
-	Key                   ed25519.PrivateKey
-	KeyID                 string
-	LeaseTTL, TaskTimeout time.Duration
+	DB          *pgxpool.Pool
+	Sessions    redis.Sessions
+	Key         ed25519.PrivateKey
+	KeyID       string
+	TaskTimeout time.Duration
 }
 
 var (
@@ -66,10 +66,11 @@ type Attempt struct {
 	Task
 	AttemptID, NodeID string
 	LeaseExpiresAt    time.Time
+	Input             json.RawMessage
 }
 
 func (e *Engine) transaction(ctx context.Context, fn func(pgx.Tx) error) error {
-	if e.TaskTimeout < time.Microsecond || e.LeaseTTL < time.Microsecond {
+	if e.TaskTimeout < time.Microsecond {
 		return ErrInvalid
 	}
 	return database.WithTx(ctx, e.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)

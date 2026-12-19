@@ -104,6 +104,7 @@ func (g gateway) control() (cp.Config, error) {
 	}
 	gov := governance.Store{Pool: g.pool}
 	ops := cp.CatalogOperations(g.catalog, discover)
+	ops["listWorkspaces"] = g.listWorkspaces
 	ops["listAuditEvents"] = cp.AuditEvents(gov)
 	review := cp.ReviewDecision(gov, g.review)
 	ops["approveReleaseReview"] = review
@@ -131,8 +132,8 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 	scope := identity.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
 	roles := []string{"workspace admin", "superadmin"}
 	switch c.Operation {
-	case "listEventSubscriptions":
-		return nil // scopes filters on the authenticated actor
+	case "listWorkspaces", "listEventSubscriptions":
+		return nil // Both queries filter by authenticated membership.
 	case "listAuditEvents":
 		scope = identity.Scope{WorkspaceID: c.Query.Get("workspaceId"), ProjectID: c.Query.Get("projectId")}
 		roles = append(roles, "audit")

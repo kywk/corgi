@@ -87,11 +87,16 @@ func (f *fakeTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 			*dst[2].(*string) = "next"
 			*dst[8].(*int64) = 1
 			*dst[9].(*Status) = Submitted
+		case strings.Contains(sql, "FROM scheduler_task_messages"):
+			if !strings.Contains(sql, "role='user'") || !strings.Contains(sql, "ORDER BY created_at DESC") || args[0] != "w" || args[1] != "p" || args[2] != "next" {
+				f.t.Fatal(sql, args)
+			}
+			*dst[0].(*json.RawMessage) = json.RawMessage(`{"text":"latest"}`)
 		case strings.Contains(sql, "INSERT INTO scheduler_task_attempts"):
-			if !f.updated || args[2] != "next" || args[3] == "" || args[4] != "node" || args[5] != time.Minute.Microseconds() {
+			if !f.updated || args[2] != "next" || args[3] == "" || args[4] != "node" || args[5] != (180*time.Second).Microseconds() {
 				f.t.Fatal(args...)
 			}
-			*dst[0].(*time.Time) = time.Now().Add(time.Minute)
+			*dst[0].(*time.Time) = time.Now().Add(180 * time.Second)
 		default:
 			f.t.Fatal(sql)
 		}
@@ -100,15 +105,15 @@ func (f *fakeTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 }
 
 func TestClaimSkipLocked(t *testing.T) {
-	e := Engine{LeaseTTL: time.Minute, TaskTimeout: time.Hour}
+	e := Engine{TaskTimeout: time.Hour}
 	n := NodeKey{"w", "node"}
 	var a Attempt
 	tx := &fakeTx{t: t, locked: true}
-	if err := e.claim(t.Context(), tx, n, &a); err != pgx.ErrNoRows || tx.updated {
+	if err := e.claim(t.Context(), tx, n, 180*time.Second, &a); err != pgx.ErrNoRows || tx.updated {
 		t.Fatal(err)
 	}
 	tx.locked = false
-	if err := e.claim(t.Context(), tx, n, &a); err != nil || !tx.notified || a.Version != 2 || a.Status != Working || a.AttemptID == "" || a.LeaseExpiresAt.IsZero() {
+	if err := e.claim(t.Context(), tx, n, 180*time.Second, &a); err != nil || string(a.Input) != `{"text":"latest"}` || !tx.notified || a.Version != 2 || a.Status != Working || a.AttemptID == "" || a.LeaseExpiresAt.IsZero() {
 		t.Fatal(a, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
@@ -290,5 +291,42 @@ func TestSelfReviewRejected(t *testing.T) {
 	_, err := decide(context.Background(), Command{Actor: "author", Operation: "approveReleaseReview", Input: Input{Path: map[string]string{"workspaceId": "w", "projectId": "p", "reviewId": "r"}}})
 	if err != governance.ErrReview {
 		t.Fatal(err)
+	}
+}
+
+type claimScheduler struct {
+	Scheduler
+	lease time.Duration
+}
+
+func (s *claimScheduler) ClaimNextTask(_ context.Context, key scheduler.NodeKey, lease time.Duration) (scheduler.Attempt, error) {
+	s.lease = lease
+	return scheduler.Attempt{Task: scheduler.Task{TaskKey: scheduler.TaskKey{WorkspaceID: key.WorkspaceID, ProjectID: "p", TaskID: "task"}, Alias: "demo", Version: 2}, NodeID: key.NodeID, AttemptID: "run", LeaseExpiresAt: time.Unix(0, 0).UTC().Add(lease), Input: json.RawMessage(`{"text":"hello","data":{"n":9007199254740993}}`)}, nil
+}
+
+func TestClaimTask(t *testing.T) {
+	s := new(claimScheduler)
+	h := New(Config{Nodes: Nodes{Scheduler: s, Authenticate: func(context.Context, string) (scheduler.NodeKey, error) {
+		return scheduler.NodeKey{WorkspaceID: "w", NodeID: "worker"}, nil
+	}}})
+	for body, seconds := range map[string]int{"": 180, "{}": 180, `{"leaseSeconds":600}`: 600, `{"leaseSeconds":601}`: 0, `{"leaseSeconds":0}`: 0, `{"leaseSeconds":null}`: 0} {
+		s.lease = 0
+		w := request(h, "POST", "/v1/nodes/worker/claim", body, "Authorization", "Bearer node")
+		if seconds == 0 {
+			if w.Code != 400 || s.lease != 0 {
+				t.Fatal(body, w)
+			}
+			continue
+		}
+		var out struct {
+			Assignment struct {
+				ProjectID, TargetAlias string
+				Input                  json.RawMessage
+				LeaseExpiresAt         time.Time
+			}
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || s.lease != time.Duration(seconds)*time.Second || out.Assignment.LeaseExpiresAt.Unix() != int64(seconds) || out.Assignment.ProjectID != "p" || out.Assignment.TargetAlias != "demo" || string(out.Assignment.Input) != `{"text":"hello","data":{"n":9007199254740993}}` {
+			t.Fatal(body, w)
+		}
 	}
 }

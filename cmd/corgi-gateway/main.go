@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	engine := &scheduler.Engine{DB: pool, Sessions: redis.Sessions{Client: client}, Key: ed25519.NewKeyFromSeed(seed), KeyID: env("GATEWAY_KEY_ID", "gateway"), LeaseTTL: 30 * time.Second, TaskTimeout: 30 * time.Minute}
+	engine := &scheduler.Engine{DB: pool, Sessions: redis.Sessions{Client: client}, Key: ed25519.NewKeyFromSeed(seed), KeyID: env("GATEWAY_KEY_ID", "gateway"), TaskTimeout: 30 * time.Minute}
 	g := gateway{pool: pool, ids: identity.New(pool), catalog: catalog.Store{Pool: pool}, events: events.Store{Pool: pool}, secrets: c.EncryptionKey, engine: engine, billing: bills, public: env("GATEWAY_PUBLIC_URL", "http://localhost:8080")}
 	if c.Mode == config.All || c.Mode == config.DataPlane {
 		sc := artifact.StorageConfig{Bucket: os.Getenv("GATEWAY_S3_BUCKET"), Endpoint: os.Getenv("GATEWAY_S3_ENDPOINT"), Region: os.Getenv("GATEWAY_S3_REGION"), LocalDir: os.Getenv("GATEWAY_ARTIFACT_DIR"), Development: os.Getenv("GATEWAY_DEVELOPMENT") == "true"}

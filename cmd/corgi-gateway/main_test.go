@@ -68,6 +68,29 @@ func TestModes(t *testing.T) {
 	}
 }
 
+func TestWorkspaceListAuthorization(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := gateway{engine: &scheduler.Engine{Key: key}, ids: identity.New(nil), public: "https://example.org"}
+	c, err := g.control()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := cp.Command{Actor: "admin", Operation: "listWorkspaces"}
+	if c.Admin.Operations[cmd.Operation] == nil {
+		t.Fatal("missing listWorkspaces")
+	}
+	if err := c.Admin.Authorize(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Operation = "createWorkspace"
+	if !errors.Is(c.Admin.Authorize(t.Context(), cmd), identity.ErrDenied) {
+		t.Fatal("unexpected write access")
+	}
+}
+
 func TestSecretsAreScoped(t *testing.T) {
 	k := make(eventSecrets, 32)
 	ref, secret, err := k.issue(t.Context(), catalog.Scope{WorkspaceID: "w", ProjectID: "p"}, "s")
@@ -156,7 +179,11 @@ func TestV1Isolation(t *testing.T) {
 	must(gov.Transition(ctx, target, "reviewer", governance.Enabled))
 	_, key, err := ed25519.GenerateKey(nil)
 	must(err)
-	engine := &scheduler.Engine{DB: db, Key: key, KeyID: "test", LeaseTTL: time.Minute, TaskTimeout: time.Hour}
+	engine := &scheduler.Engine{DB: db, Key: key, KeyID: "test", TaskTimeout: time.Hour}
+	must(ids.SetRole(ctx, "publisher", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}))
+	must(ids.PutWorkspace(ctx, identity.Workspace{ID: "hidden", Name: "Hidden", Enabled: true}))
+	t.Setenv("GATEWAY_ADMIN_USER", "publisher")
+	t.Setenv("GATEWAY_ADMIN_TOKEN", "test-bootstrap")
 	t.Setenv("GATEWAY_SUBPROJECT_CREATORS", "creator")
 	srv := httptest.NewUnstartedServer(nil)
 	g := gateway{pool: db, ids: ids, catalog: cat, engine: engine, public: "http://" + srv.Listener.Addr().String()}
@@ -166,6 +193,36 @@ func TestV1Isolation(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 	srv.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	t.Run("bootstrap workspaces", func(t *testing.T) {
+		login, err := http.NewRequestWithContext(ctx, "POST", srv.URL+"/v1/admin/session", strings.NewReader(`{"adminToken":"test-bootstrap"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		login.Header.Set("Origin", g.public)
+		login.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
+			t.Fatal(resp.Status)
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/admin/workspaces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(resp.Cookies()[0])
+		resp, err = srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct{ Workspaces []struct{ ID, Status string } }
+		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&out) != nil || len(out.Workspaces) != 1 || out.Workspaces[0].ID != "w" || out.Workspaces[0].Status != "active" {
+			t.Fatal(resp.Status, out)
+		}
+	})
 	for path, want := range map[string]int{"parent/agents": 200, "parent/agents/demo": 200, "parent/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
 		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/projects/"+path, nil)
 		must(err)
@@ -223,7 +280,7 @@ func TestV1Isolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := claim.Assignment
-			if a.TaskID != taskID || a.LeaseVersion == 0 || a.AttemptID == "" {
+			if a.ProjectID != project || a.TargetAlias != "demo" || len(a.Input) == 0 || a.ExpiresAt.IsZero() || a.TaskID != taskID || a.LeaseVersion == 0 || a.AttemptID == "" {
 				t.Fatal(a)
 			}
 			output := `{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`
