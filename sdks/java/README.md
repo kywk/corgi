@@ -23,12 +23,28 @@ HTTP 錯誤可捕捉 `Client.ProblemDetail`。
 
 ## 探索與 A2A 1.0
 
-Gateway URL 保留部署前綴，省略 /v1。每次請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。
+Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。
 
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
 - `getAgent(projectIdOrSlug, alias)` 取得 alias 與 cardUrl。呼叫端負責驗證 Agent Card 簽章與支援的 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
 - `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1，不自動輪詢。
 - 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `Receipt.URI` 為鍵從 Task 或 Artifact 的 metadata 取出回條，呼叫 `Receipt.verifyReceipt(receipt, jwks, taskId, output)`。output 是簽署時的原始輸出位元組，重新序列化可能改變摘要。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
+
+## A2A SSE 串流
+
+`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0 與 receipt/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
+
+多載建構子接受禁止重新導向的 `HttpClient` 與正值 `Duration requestTimeout`，套用至 `HttpRequest.timeout`。串流開始後，請勿將此值視為逐筆讀取的逾時。非 2xx 拋出 `Client.ProblemDetail`，迭代時的讀取或解析錯誤為 `UncheckedIOException`。用 try-with-resources 關閉單次走訪的 `EventStream`。
+
+```java
+var client = new Client(base, token, java.net.http.HttpClient.newHttpClient(),
+        java.time.Duration.ofMinutes(5));
+try (var stream = client.streamMessage(agent, body)) {
+    for (var event : stream) System.out.println(event);
+}
+```
+
+執行 `mvn -q package` 產生 `target/corgi-sdk-0.1.0-SNAPSHOT.jar`。
 
 ## 子專案與授權
 

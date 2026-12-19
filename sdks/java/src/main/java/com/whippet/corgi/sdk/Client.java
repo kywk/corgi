@@ -17,7 +17,20 @@ public final class Client {
     private final String base;
     private final String token;
 
+    private final HttpClient http;
+    private final Duration requestTimeout;
+
     public Client(String base, String token) {
+        this(base, token, HTTP, Duration.ofSeconds(30));
+    }
+
+    public Client(String base, String token, HttpClient http, Duration requestTimeout) {
+        if (http.followRedirects() != HttpClient.Redirect.NEVER)
+            throw new IllegalArgumentException("Redirects must be disabled");
+        if (requestTimeout.isZero() || requestTimeout.isNegative())
+            throw new IllegalArgumentException("Timeout must be positive");
+        this.http = http;
+        this.requestTimeout = requestTimeout;
         URI uri = URI.create(base);
         if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null ||
                 uri.getFragment() != null || !uri.getScheme().matches("https?"))
@@ -58,22 +71,24 @@ public final class Client {
     private static String children(String p) { return project(p) + "/subprojects"; }
 
     private HttpRequest.Builder request(String path) {
-        var req = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(30));
+        var req = HttpRequest.newBuilder(URI.create(base + path)).timeout(requestTimeout);
         if (token != null) req.header("Authorization", "Bearer " + token);
         return req;
     }
 
-    private static HttpResponse<byte[]> execute(HttpRequest.Builder req) throws IOException, InterruptedException {
-        var res = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofByteArray());
+    private HttpResponse<byte[]> execute(HttpRequest.Builder req) throws IOException, InterruptedException {
+        var res = http.send(req.build(), HttpResponse.BodyHandlers.ofByteArray());
         int status = res.statusCode();
         if (status == 304 && res.request().headers().firstValue("If-None-Match").isPresent()) return res;
-        if (status < 200 || status >= 300) {
-            JsonNode body;
-            try { body = JSON.readTree(res.body()); }
-            catch (IOException invalid) { body = JSON.createObjectNode(); }
-            throw new ProblemDetail(status, body);
-        }
+        if (status < 200 || status >= 300) throw problem(status, res.body());
         return res;
+    }
+
+    private static ProblemDetail problem(int status, byte[] bytes) {
+        JsonNode body;
+        try { body = JSON.readTree(bytes); }
+        catch (IOException invalid) { body = JSON.createObjectNode(); }
+        return new ProblemDetail(status, body);
     }
 
     private JsonNode call(HttpRequest.Builder req, String method, Object body) throws IOException, InterruptedException {
@@ -139,7 +154,7 @@ public final class Client {
         admin.call(req.header("Cookie", "gateway_admin_session=" + session), "POST", Map.of("reason", reason));
     }
 
-    private JsonNode a2a(JsonNode agent, String path, String method, Object body) throws IOException, InterruptedException {
+    private HttpRequest.Builder a2a(JsonNode agent, String path) {
         String prefix = base + "/projects/";
         String alias = "/agents/" + segment(agent.path("alias").asText(""));
         String suffix = alias + "/.well-known/agent-card.json";
@@ -148,19 +163,33 @@ public final class Client {
             throw new IllegalArgumentException("Untrusted card URL");
         String id = card.substring(prefix.length(), card.length() - suffix.length());
         if (!segment(id).equals(id)) throw new IllegalArgumentException("Invalid project ID");
-        return call(request(project(id) + alias + "/http/v1/" + path)
-                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI), method, body);
+        return request(project(id) + alias + "/http/v1/" + path)
+                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI);
+    }
+
+    public EventStream streamMessage(JsonNode agent, Object body) throws IOException, InterruptedException {
+        var req = a2a(agent, "message:stream")
+                .header("Accept", "text/event-stream")
+                .header("Content-Type", "application/a2a+json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(java.util.Objects.requireNonNull(body))));
+        var res = http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            try (var input = res.body()) {
+                throw problem(res.statusCode(), input.readAllBytes());
+            }
+        }
+        return new EventStream(res.body(), JSON);
     }
 
     public JsonNode sendMessage(JsonNode agent, Object body) throws IOException, InterruptedException {
-        return a2a(agent, "message:send", "POST", java.util.Objects.requireNonNull(body));
+        return call(a2a(agent, "message:send"), "POST", java.util.Objects.requireNonNull(body));
     }
 
     public JsonNode getTask(JsonNode agent, String id) throws IOException, InterruptedException {
-        return a2a(agent, "tasks/" + segment(id), "GET", null);
+        return call(a2a(agent, "tasks/" + segment(id)), "GET", null);
     }
 
     public JsonNode cancelTask(JsonNode agent, String id) throws IOException, InterruptedException {
-        return a2a(agent, "tasks/" + segment(id) + ":cancel", "POST", Map.of());
+        return call(a2a(agent, "tasks/" + segment(id) + ":cancel"), "POST", Map.of());
     }
 }

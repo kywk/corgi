@@ -28,15 +28,16 @@ function root(base) {
   return u.href.replace(/\/+$/, '') + '/v1'
 }
 
-async function request(url, headers, method, body) {
+async function request(url, headers, method, body, { fetch = globalThis.fetch, timeoutMs = 30000 } = {}) {
   const response = await fetch(url, {
-    method, redirect: 'manual', signal: AbortSignal.timeout(30000),
+    method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
     headers: { ...headers, ...(body && { 'Content-Type': headers['A2A-Version'] ? 'application/a2a+json' : 'application/json' }) },
     body: JSON.stringify(body)
   })
   const etag = response.headers.get('etag')
   if (response.status === 304 && 'If-None-Match' in headers) return { notModified: true, etag }
   if (!response.ok) throw new ProblemDetail(response.status, await response.json().catch(() => null))
+  if (headers.Accept === 'text/event-stream') return response.body
   return { data: response.status === 204 ? undefined : await response.json(), etag, notModified: false }
 }
 
@@ -53,21 +54,25 @@ function query(params) {
   return q.size ? '?' + q : ''
 }
 
+const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI }
+
 export class Client {
   #base
   #auth
-  constructor(base, token) {
+  #options
+  constructor(base, token, options = {}) {
+    this.#options = options
     this.#base = root(base)
     this.#auth = { Authorization: 'Bearer ' + token }
   }
 
   listAgents(projectIdOrSlug, etag, cursor) {
     const path = project(projectIdOrSlug) + '/agents' + query(cursor ? { cursor } : {})
-    return request(this.#base + path, { ...this.#auth, ...(etag && { 'If-None-Match': etag }) }, 'GET')
+    return request(this.#base + path, { ...this.#auth, ...(etag && { 'If-None-Match': etag }) }, 'GET', undefined, this.#options)
   }
 
   async #call(path, method = 'GET', body, headers) {
-    return (await request(this.#base + path, { ...this.#auth, ...headers }, method, body)).data
+    return (await request(this.#base + path, { ...this.#auth, ...headers }, method, body, this.#options)).data
   }
 
   getAgent(p, alias) { return this.#call(project(p) + '/agents/' + segment(alias)) }
@@ -85,14 +90,47 @@ export class Client {
     return this.#call(children(p) + '/' + segment(id) + '/archive', 'POST', { reason, revision })
   }
 
-  #a2a(agent, path, method, body) {
+  #a2aPath(agent, path) {
     const prefix = this.#base + '/projects/'
     const suffix = '/agents/' + segment(agent.alias) + '/.well-known/agent-card.json'
     const card = new URL(agent.cardUrl).href
     const id = decodeURIComponent(card.slice(prefix.length, -suffix.length))
     if (card !== prefix + segment(id) + suffix) throw new TypeError('Untrusted card URL')
-    return this.#call(project(id) + '/agents/' + segment(agent.alias) + '/http/v1/' + path, method, body,
-      { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI })
+    return project(id) + '/agents/' + segment(agent.alias) + '/http/v1/' + path
+  }
+
+  #a2a(agent, path, method, body) {
+    return this.#call(this.#a2aPath(agent, path), method, body, a2aHeaders)
+  }
+
+  async *streamMessage(agent, body) {
+    const url = this.#base + this.#a2aPath(agent, 'message:stream')
+    const stream = await request(url, { ...this.#auth, ...a2aHeaders, Accept: 'text/event-stream' },
+      'POST', body, this.#options)
+    if (!stream) return
+    let line = ''
+    let skipLF = false
+    const data = []
+    for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+      for (const char of chunk) {
+        if (skipLF) {
+          skipLF = false
+          if (char === '\n') continue
+        }
+        if (char !== '\r' && char !== '\n') {
+          line += char
+          continue
+        }
+        skipLF = char === '\r'
+        if (!line && data.length) {
+          yield JSON.parse(data.join('\n'))
+          data.length = 0
+        } else if (line === 'data' || line.startsWith('data:')) {
+          data.push(line.slice(line.startsWith('data: ') ? 6 : 5))
+        }
+        line = ''
+      }
+    }
   }
 
   sendMessage(agent, body) { return this.#a2a(agent, 'message:send', 'POST', body) }

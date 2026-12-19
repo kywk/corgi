@@ -12,6 +12,44 @@ import static org.junit.jupiter.api.Assertions.*;
 class ClientTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    @Test void streamMessage() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/gw";
+        server.createContext("/gw/v1/projects/id/agents/bot/http/v1/message:stream", exchange -> {
+            try (exchange) {
+                var headers = exchange.getRequestHeaders();
+                boolean ok = "POST".equals(exchange.getRequestMethod())
+                        && "Bearer token".equals(headers.getFirst("Authorization"))
+                        && "application/a2a+json".equals(headers.getFirst("Content-Type"))
+                        && "text/event-stream".equals(headers.getFirst("Accept"))
+                        && "1.0".equals(headers.getFirst("A2A-Version"))
+                        && Receipt.URI.equals(headers.getFirst("A2A-Extensions"))
+                        && JSON.readTree(exchange.getRequestBody()).has("message");
+                String body = ok ? ": ping\r\n\r\nevent: task\r\ndata: {\r\ndata:\"task\":{\"id\":\"a\"}}\r\n\r\n"
+                        + "data: {\"task\":{\"id\":\"b\"}}\n\n" : "{\"title\":\"Denied\"}";
+                exchange.getResponseHeaders().set("Content-Type", ok ? "text/event-stream" : "application/problem+json");
+                exchange.sendResponseHeaders(ok ? 200 : 403, 0);
+                exchange.getResponseBody().write(body.getBytes(UTF_8));
+            }
+        });
+        server.start();
+        try {
+            var client = new Client(base, "token", java.net.http.HttpClient.newHttpClient(), java.time.Duration.ofSeconds(5));
+            var agent = JSON.createObjectNode().put("alias", "bot")
+                    .put("cardUrl", base + "/v1/projects/id/agents/bot/.well-known/agent-card.json");
+            try (var stream = client.streamMessage(agent, Map.of("message", Map.of()))) {
+                var ids = new java.util.ArrayList<String>();
+                for (var event : stream) ids.add(event.at("/task/id").asText());
+                assertEquals(java.util.List.of("a", "b"), ids);
+            }
+            var error = assertThrows(Client.ProblemDetail.class, () -> client.streamMessage(agent, Map.of()));
+            assertEquals(403, error.status);
+            assertEquals("Denied", error.title);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test void discoveryAndSend() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/gw";

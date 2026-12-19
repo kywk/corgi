@@ -37,13 +37,15 @@ func (p *ProblemDetail) Error() string {
 	return fmt.Sprintf("HTTP %d %s %s", p.Status, p.Title, p.Detail)
 }
 
-type Client struct{ base, token string }
-
-func NewClient(base, token string) *Client {
-	return &Client{strings.TrimRight(base, "/") + "/v1", token}
+type Client struct {
+	base, token string
+	HTTPClient  *http.Client
+	Timeout     time.Duration
 }
 
-var transport = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func NewClient(base, token string) *Client {
+	return &Client{base: strings.TrimRight(base, "/") + "/v1", token: token, Timeout: 30 * time.Second}
+}
 
 func segment(s string) string {
 	if strings.TrimSpace(s) == "" || s == "." || s == ".." || strings.ContainsAny(s, "/\\") {
@@ -57,7 +59,7 @@ func project(p string) string { return "/projects/" + segment(p) }
 
 func children(p string) string { return project(p) + "/subprojects" }
 
-func (c *Client) request(ctx context.Context, method, path string, body any, headers map[string]string, out any) (*http.Response, error) {
+func (c *Client) open(ctx context.Context, method, path string, body any, headers map[string]string) (*http.Response, error) {
 	if strings.ContainsRune(path, 0) {
 		return nil, errors.New("invalid path segment")
 	}
@@ -88,15 +90,22 @@ func (c *Client) request(ctx context.Context, method, path string, body any, hea
 		}
 		req.Header.Set("Content-Type", media)
 	}
-	res, err := transport.Do(req)
+	var client http.Client
+	if c.HTTPClient != nil {
+		client = *c.HTTPClient
+	}
+	client.Timeout = c.Timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+
 	if res.StatusCode == 304 && headers["If-None-Match"] != "" {
 		return res, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		defer res.Body.Close()
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		p := &ProblemDetail{Type: "about:blank"}
 		_ = json.Unmarshal(raw, p)
@@ -104,7 +113,16 @@ func (c *Client) request(ctx context.Context, method, path string, body any, hea
 		p.Status = res.StatusCode
 		return nil, p
 	}
-	if out != nil {
+	return res, nil
+}
+
+func (c *Client) request(ctx context.Context, method, path string, body any, headers map[string]string, out any) (*http.Response, error) {
+	res, err := c.open(ctx, method, path, body, headers)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 304 && out != nil {
 		err = json.NewDecoder(res.Body).Decode(out)
 	}
 	return res, err
@@ -183,14 +201,26 @@ func RevokeAllClientKeys(ctx context.Context, base, session, workspace, client, 
 	return err
 }
 
-func (c *Client) a2a(ctx context.Context, a Agent, method, path string, body Object) (Object, error) {
+func (c *Client) a2aPath(a Agent, path string) (string, error) {
 	prefix := c.base + "/projects/"
 	suffix := "/agents/" + segment(a.Alias) + "/.well-known/agent-card.json"
 	id, err := url.PathUnescape(strings.TrimSuffix(strings.TrimPrefix(a.CardURL, prefix), suffix))
 	if err != nil || a.CardURL != prefix+segment(id)+suffix {
-		return nil, errors.New("untrusted card URL")
+		return "", errors.New("untrusted card URL")
 	}
-	return c.call(ctx, method, project(id)+"/agents/"+segment(a.Alias)+"/http/v1/"+path, body, map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI})
+	return project(id) + "/agents/" + segment(a.Alias) + "/http/v1/" + path, nil
+}
+
+func a2aHeaders() map[string]string {
+	return map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI}
+}
+
+func (c *Client) a2a(ctx context.Context, a Agent, method, path string, body Object) (Object, error) {
+	path, err := c.a2aPath(a, path)
+	if err != nil {
+		return nil, err
+	}
+	return c.call(ctx, method, path, body, a2aHeaders())
 }
 
 func (c *Client) SendMessage(ctx context.Context, a Agent, body Object) (Object, error) {
