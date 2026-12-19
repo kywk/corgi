@@ -49,3 +49,31 @@ test('receipt binds claims, task and exact output', () => {
   assert.ok(!verifyReceipt({ ...receipt, nodeId: 'other' }, jwks, 't', output))
   assert.ok(!verifyReceipt({ ...receipt, jws: receipt.jws.slice(0, -8) + 'AAAAAAAA' }, jwks, 't', output))
 })
+
+test('streamMessage decodes split UTF-8 and SSE lines, and reports HTTP errors', async () => {
+  const base = 'https://gateway.example.invalid/gw'
+  const agent = { alias: 'bot', cardUrl: base + '/v1/projects/id/agents/bot/.well-known/agent-card.json' }
+  const fetch = async (url, init) => {
+    assert.equal(url, base + '/v1/projects/id/agents/bot/http/v1/message:stream')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.Authorization, 'Bearer token')
+    assert.equal(init.headers['A2A-Extensions'], receiptURI)
+    assert.equal(init.headers['A2A-Version'], '1.0')
+    assert.equal(init.headers.Accept, 'text/event-stream')
+    assert.ok(init.signal instanceof AbortSignal)
+    if (!JSON.parse(init.body).message) return new Response('{"title":"Denied"}', { status: 403 })
+    return new Response(new ReadableStream({
+      start(controller) {
+        const text = ': ping\r\n\r\nevent: task\r\ndata: {\r\ndata:"task":{"id":"甲"}}\r\n\r\ndata: {"task":{"id":"b"}}\n\n'
+        for (const byte of Buffer.from(text)) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      }
+    }))
+  }
+  const client = new Client(base, 'token', { fetch, timeoutMs: 5000 })
+  const ids = []
+  for await (const event of client.streamMessage(agent, { message: {} })) ids.push(event.task.id)
+  assert.deepEqual(ids, ['甲', 'b'])
+  await assert.rejects(client.streamMessage(agent, {}).next(),
+    e => e instanceof ProblemDetail && e.status === 403 && e.title === 'Denied')
+})

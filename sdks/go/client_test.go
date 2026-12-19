@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiscoveryAndSend(t *testing.T) {
@@ -81,5 +83,49 @@ func TestReceipt(t *testing.T) {
 	data.Receipt["jws"] = token[:len(token)-8] + "AAAAAAAA"
 	if verify("t", "[]") {
 		t.Fatal("tampered signature")
+	}
+}
+
+func TestStreamMessage(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/gw/v1/projects/id/agents/bot/http/v1/message:stream" ||
+			r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("A2A-Extensions") != ReceiptURI ||
+			r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Accept") != "text/event-stream" || r.Header.Get("Content-Type") != "application/a2a+json" {
+			t.Error("invalid stream request")
+		}
+		var body Object
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["message"] == nil {
+			w.WriteHeader(403)
+			io.WriteString(w, `{"title":"Denied"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, ": ping\r\n\r\nevent: task\r\ndata: {\r\ndata:\"task\":{\"id\":\"a\"}}\r\n\r\ndata: {\"task\":{\"id\":\"b\"}}\n\n")
+	}))
+	defer s.Close()
+	c := NewClient(s.URL+"/gw", "token")
+	c.HTTPClient = s.Client()
+	c.Timeout = 5 * time.Second
+	agent := Agent{"bot", s.URL + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}
+	ctx := context.Background()
+	stream, err := c.StreamMessage(ctx, agent, Object{"message": Object{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	for _, id := range []string{"a", "b"} {
+		event, err := stream.Next()
+		task, _ := event["task"].(map[string]any)
+		if err != nil || task["id"] != id {
+			t.Fatalf("event %v: %v", event, err)
+		}
+	}
+	if _, err := stream.Next(); err != io.EOF {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+	_, err = c.StreamMessage(ctx, agent, Object{})
+	var problem *ProblemDetail
+	if !errors.As(err, &problem) || problem.Status != 403 || problem.Title != "Denied" {
+		t.Fatalf("unexpected error %v", err)
 	}
 }
