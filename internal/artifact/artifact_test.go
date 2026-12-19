@@ -110,7 +110,11 @@ func TestAT12RetentionAndLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse(s.link(owner, &record{ref: answer, expiry: sql.NullTime{Time: *end, Valid: true}}, 3))
+	link, err := s.link(owner, &record{ref: answer, expiry: sql.NullTime{Time: *end, Valid: true}}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,5 +301,40 @@ func checkDelivery(t *testing.T, backend string) {
       AND to_jsonb(e)::text NOT LIKE '%sig=%') FROM gateway_task_events e WHERE task_id='t' AND kind='artifact'`).Scan(&clean)
 	if err != nil || !clean {
 		t.Fatalf("expected metadata-only event: %v", err)
+	}
+}
+
+func TestDownloadParameters(t *testing.T) {
+	s, err := NewSigner("https://example.invalid/artifacts/download", bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(100, 0)
+	s.now = func() time.Time { return now }
+	link, err := s.Sign(owner, answer, 1, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref, n, _, err := s.Verify(owner, u.Query()); err != nil || ref != answer || n != 1 {
+		t.Fatal("valid URL rejected")
+	}
+	for field := range u.Query() {
+		q := u.Query()
+		q.Add(field, q.Get(field))
+		if _, _, _, err = s.Verify(owner, q); err != ErrDenied {
+			t.Fatalf("duplicate %s", field)
+		}
+		q.Set(field, q.Get(field)+"0")
+		if _, _, _, err = s.Verify(owner, q); err != ErrDenied {
+			t.Fatalf("tampered %s", field)
+		}
+	}
+	now = now.Add(time.Second)
+	if _, _, _, err = s.Verify(owner, u.Query()); err != ErrDenied {
+		t.Fatal("expired link accepted")
 	}
 }

@@ -4,7 +4,6 @@
 package artifact
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,14 +67,14 @@ type Store struct {
 }
 
 func New(db *sql.DB, c Config) (*Store, error) {
-	u, err := url.Parse(c.DownloadURL)
-	if db == nil || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery ||
-		c.Validate == nil || c.Authorize == nil || len(c.SigningKey) < 32 ||
+	signer, err := NewSigner(c.DownloadURL, c.SigningKey)
+	if db == nil || err != nil ||
+		c.Validate == nil || c.Authorize == nil ||
 		c.InlineBytes < 0 || c.MaxBytes <= 0 || c.InlineBytes > c.MaxBytes ||
 		c.LinkTTL <= 0 || c.TemporaryTTL <= 0 || c.MaxTTL <= 0 {
 		return nil, ErrInvalid
 	}
-	c.SigningKey = bytes.Clone(c.SigningKey)
+	c.SigningKey = signer.key
 	s := &Store{db, c, time.Now}
 	if s.backend(c.Backend) == nil {
 		return nil, ErrInvalid

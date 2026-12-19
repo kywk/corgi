@@ -2,15 +2,10 @@ package artifact
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
-	"strconv"
 	"time"
 )
 
@@ -106,21 +101,14 @@ func (s *Store) authorize(ctx context.Context, o Owner, a *record) error {
 	return nil
 }
 
-func (s *Store) signature(o Owner, r Ref, n int, end int64) string {
-	mac := hmac.New(sha256.New, s.cfg.SigningKey)
-	json.NewEncoder(mac).Encode([]any{o, r, n, end})
-	return hex.EncodeToString(mac.Sum(nil))
-}
+func (s *Store) signer() Signer { return Signer{s.cfg.SigningKey, s.cfg.DownloadURL, s.now} }
 
-func (s *Store) link(o Owner, a *record, n int) string {
+func (s *Store) link(o Owner, a *record, n int) (string, error) {
 	end := s.now().Add(s.cfg.LinkTTL)
 	if a.expiry.Valid && a.expiry.Time.Before(end) {
 		end = a.expiry.Time
 	}
-	exp := end.UnixMicro()
-	q := url.Values{"project": {o.Project}, "task": {a.ref.Task}, "artifact": {a.ref.Artifact}, "part": {strconv.Itoa(n)},
-		"expires": {strconv.FormatInt(exp, 10)}, "sig": {s.signature(o, a.ref, n, exp)}}
-	return s.cfg.DownloadURL + "?" + q.Encode()
+	return s.signer().Sign(o, a.ref, n, end)
 }
 
 // Deliver assembles a complete response before invoking send. Return nil from
@@ -156,7 +144,10 @@ func (s *Store) StageDelivery(ctx context.Context, o Owner, task string) ([]Resu
 		for i, p := range a.parts {
 			out := Output{Info: p.Info, Body: p.body}
 			if p.key != "" {
-				out.URL = s.link(o, a, i)
+				out.URL, err = s.link(o, a, i)
+				if err != nil {
+					return nil, nil, err
+				}
 			}
 			result.Parts = append(result.Parts, out)
 		}
@@ -178,14 +169,7 @@ func (s *Store) StageDelivery(ctx context.Context, o Owner, task string) ([]Resu
 }
 
 func (s *Store) parse(o Owner, q url.Values) (Ref, int, time.Time, error) {
-	r := Ref{q.Get("task"), q.Get("artifact")}
-	n, e1 := strconv.Atoi(q.Get("part"))
-	exp, e2 := strconv.ParseInt(q.Get("expires"), 10, 64)
-	end := time.UnixMicro(exp)
-	if len(q["project"]) != 1 || q.Get("project") != o.Project || r.Artifact == "" || r.Task == "" || e1 != nil || e2 != nil || n < 0 || !s.now().Before(end) || !hmac.Equal([]byte(q.Get("sig")), []byte(s.signature(o, r, n, exp))) {
-		return Ref{}, 0, time.Time{}, ErrDenied
-	}
-	return r, n, end, nil
+	return s.signer().Verify(o, q)
 }
 
 // Download handles a signed GET with an independently authenticated owner.
