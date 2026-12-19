@@ -25,21 +25,15 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 登入、部署、驗測、查核或復原本地環境時，依序載入 `local/AGENTS.md`、選定環境的入口、該入口為本次工作指定的說明或 Skill。缺少本地入口時，可先依通用文件準備，執行實機操作前再確認環境資料。
 
-| 開始的工作 | 先讀 |
+## v2 開發入口
+
+先讀[系統規格](SPEC.md)與[重構計畫](docs/requirements/v2-refactor/plan.md)。計畫描述目標，現行行為要核對 handler、儲存層與測試。若根目錄有 `.codegraph/`，查找程式先用 CodeGraph，否則用 rg。
+
+| 工作 | 先讀與驗證 |
 | --- | --- |
-| Access Client、消費端註冊、Agent 配給、SDK 握手與心跳、Manifest 或註冊審核中心 | [目標規格](docs/requirements/consumer-registration/spec.md)、[開工說明](docs/requirements/consumer-registration/kickoff.md)、[分工](docs/requirements/consumer-registration/tasks.md)。此範圍以 Q1–Q74 為最新設計，現行功能依實作與契約核對。 |
-| Subproject、子專案繼承、外部專案識別碼或跨 Workspace 移轉 | [目標規格](docs/requirements/subproject/spec.md)、[開工說明](docs/requirements/subproject/kickoff.md)、[分工](docs/requirements/subproject/tasks.md)。承接 PA51／B5，依 Q1–Q41 設計。現行行為仍須核對實作與契約。 |
-| 多專案 API Key、Project Slug、Project／Agent／Group 獨立啟停 | [目標規格](docs/requirements/project-availability/spec.md)、[開工說明](docs/requirements/project-availability/kickoff.md)、[分工](docs/requirements/project-availability/tasks.md)。本功能依此設計取代舊工作包的單專案 Key 與全域發布別名假設。 |
-| 企業級 Agent Gateway 重構、上游登錄、Web 後端與 AI Agent 串接 | [目標規格](docs/requirements/agent-gateway/spec.md)、[開工說明](docs/requirements/agent-gateway/kickoff.md)、[分批任務](docs/requirements/agent-gateway/tasks.md)。以該規格決定重構方向，現行介面依實作與契約判定。 |
-| 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
-| 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
-| 對接端點、憑證、角色或排程 | [HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)、[消費端串接指南](docs/guides/consumer-integration.md)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
-| 維護 Web 後端消費端三語 SDK（Go / Java / Node.js） | [ADR-0007](docs/adr/0007-web-consumer-sdks.md)、[Go SDK](sdks/go/README.md)、[Java SDK](sdks/java/README.md)、[Node.js SDK](sdks/node/README.md)。執行面與 `admin` 管理面嚴格分離，變更契約時同步驗證三語測試。 |
-| 單軌重建的決策、驗收結果與已知限制 | [單軌重建交接](docs/handoff/single-track.md)、[驗收紀錄](docs/requirements/single-track/acceptance.md) |
-| 修改節點連線、session、WebSocket／長輪詢、Manager／Worker 常駐服務或推論供應服務 | [對外常駐連線規格](docs/requirements/outbound-sessions/spec.md)、[介面設計](docs/requirements/outbound-sessions/interfaces.md)、[開工說明](docs/requirements/outbound-sessions/kickoff.md) |
-| 修改消費端 Key 的歸屬、核發審核、輪替、暫停、離職交接、複核、外洩通報、Key 層級成本或流量、事件出口 | [消費端治理規格](docs/requirements/consumer-governance/spec.md)、[介面設計](docs/requirements/consumer-governance/interfaces.md)、[開工說明](docs/requirements/consumer-governance/kickoff.md) |
-| 拆工、選擇可並行任務或回報進度 | [實作計畫](docs/requirements/project-workbench/plan.md)、[分工任務](docs/requirements/project-workbench/tasks.md)。先確認相依契約及檔案所有權，再依領域分工。 |
+| 控制面、身分、發布、子專案 | [唯一 OpenAPI 3.1](contracts/openapi-v1.json)、[控制面](internal/controlplane/README.md)、[新專案](docs/guides/new-project.md)。維持 camelCase、RFC 9457。改契約後執行 `go generate ./internal/controlplane`，測試授權及跨範圍拒絕。 |
+| REST 探索與標準 A2A v1.0／MCP | [協定邊界](docs/adr/0015-standard-data-plane-and-control-plane-split.md)、[三語 SDK](docs/adr/0007-web-consumer-sdks.md)、[消費端指南](docs/guides/consumer-integration.md)。執行 `go test ./internal/controlplane/... ./internal/dataplane/...`。 |
+| 節點、排程與部署 | [接入設定](examples/managed-node/README.md)、[HA 驗收](docs/architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |
+| 管理台 | [前端](ui/admin)、[設計系統](ui/packages/design-system)。由 Gateway 驗證身分、動作與範圍，附瀏覽器驗證結果。 |
 
-若根目錄已有 `.codegraph/`，查找程式優先使用 CodeGraph；其餘情況使用 `rg`。需要的專案知識依任務載入。
-
-原型的 sessionStorage、角色切換、模擬模型清單與費率只供互動驗證。正式讀寫由 Gateway 驗證身分、動作與範圍。交付時附相對應的契約、跨範圍拒絕、schema 或瀏覽器驗證結果，並區分已驗證項目與尚待環境驗證項目。
+直接修改 [Flyway V1](db/migrations/V1__baseline.sql)，維持單一基線。交付時區分已通過的編譯、模擬、契約與實機測試，列出略過或尚待環境驗證的項目。

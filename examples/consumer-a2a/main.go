@@ -1,0 +1,43 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"os"
+
+	"github.com/whippet/corgi/sdks/go"
+)
+
+func required(key string) string {
+	value := os.Getenv(key)
+	if value == "" {
+		log.Fatalf("missing %s", key)
+	}
+	return value
+}
+
+func main() {
+	ctx := context.Background()
+	client := corgi.NewClient(required("CORGI_URL"), required("CORGI_TOKEN"))
+	agent, err := client.GetAgent(ctx, required("CORGI_PROJECT"), required("CORGI_ALIAS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	var id [16]byte
+	if _, err = rand.Read(id[:]); err != nil {
+		log.Fatal(err)
+	}
+	result, err := client.SendMessage(ctx, agent, corgi.Object{
+		"message": corgi.Object{"messageId": hex.EncodeToString(id[:]), "role": "ROLE_USER",
+			"parts": []corgi.Object{{"text": "整理筆記"}}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		log.Fatal(err)
+	}
+}

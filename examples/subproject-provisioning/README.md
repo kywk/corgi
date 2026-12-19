@@ -1,0 +1,17 @@
+# 為兩個租戶建立子專案並驗證 A2A 隔離
+
+使用 Node.js 20+。依[新專案指南](../../docs/guides/new-project.md)授予 Access Client 建立權。設定[共用變數](../../docs/guides/consumer-integration.md)，CORGI_PROJECT 使用母專案正式 ID。以下命令在本目錄執行。
+
+```sh
+node main.mjs create tenant-a tenant-b
+```
+
+程式以兩個不同 externalProjectId 呼叫 POST subprojects，每個租戶使用固定 Idempotency-Key，印出正式子專案 ID。重送相同建立請求可沿用原鍵。兩個子專案會保留，請用測試專案執行。
+
+確認兩案都授權給測試 Client，並各自發布同名且接受文字、會回傳 Task 的 Agent。將 CORGI_ALIAS 設成該別名。
+
+```sh
+node main.mjs verify tenant-a tenant-b
+```
+
+程式查回兩案、核對 Card 路徑並各送一筆任務。先確認原案可讀，再用另一案查詢相同 taskId。雙向均須回 403 或 404，才會看到兩次 cross-project read denied。驗證失敗時以非零狀態結束。此案例測試同一憑證下的專案隔離，跨 Workspace 權限需另驗。

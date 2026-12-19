@@ -1,0 +1,31 @@
+{
+  "gateway_url": "https://gateway.example.invalid",
+  "node_id": "notes-external",
+  "kind": "worker",
+  "model_route": "external",
+  "capacity": 1,
+  "capabilities": [
+    "notes.summarize"
+  ],
+  "projects": [
+    {
+      "workspace_id": "demo",
+      "project_id": "prj_00000000-0000-4000-8000-000000000001",
+      "result_url": "https://notes.example.invalid/results",
+      "token_env": "NOTES_CALLBACK_TOKEN"
+    }
+  ],
+  "state_dir": "/absolute/path/to/state",
+  "worker_pools": [
+    {
+      "pool_id": "default",
+      "capacity": 1,
+      "host": {
+        "command": [
+          "/absolute/path/to/agent-host"
+        ],
+        "working_dir": "/absolute/path/to/work"
+      }
+    }
+  ]
+}

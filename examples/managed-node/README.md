@@ -1,0 +1,29 @@
+# 受管節點與外部 Worker
+
+先在 Gateway 配置節點身分、Project 授權、模型及能力。將範本複製至部署私有目錄，替換 gateway_url、node_id、workspace_id、project_id、result_url。每個程序分別注入自己的 GATEWAY_NODE_TOKEN 與回呼用 NOTES_CALLBACK_TOKEN。兩份範本是獨立節點，容量各為一。
+
+從儲存庫根目錄建置，將執行檔放進 PATH。設定 NODE_CONFIG 或 WORKER_CONFIG 指向私有設定檔。
+
+```sh
+go install ./cmd/corgi-node ./cmd/corgi-worker-mcp
+```
+
+## Gateway 代理模型呼叫
+
+使用 [node.json](node.json)。內建 Worker 主動連回 Gateway，模型走 gateway 路由。確認節點註冊、能力與專案相符，再送測試任務。
+
+```sh
+corgi-node -kind worker -config "$NODE_CONFIG"
+```
+
+## 由外部宿主執行
+
+使用 [worker-mcp.json](worker-mcp.json)。將 state_dir、working_dir 改成專用可寫的絕對路徑，command 改為實際 Agent 宿主的啟動參數。宿主須支援 MCP stdio，將其 MCP server 命令設定為 `corgi-worker-mcp attach`（必要時填執行檔絕對路徑）。
+
+```sh
+corgi-worker-mcp serve -config "$WORKER_CONFIG"
+```
+
+serve 保管節點憑證並啟動宿主。宿主需將 CORGI_WORKER_ATTACH 傳給 attach 子程序，透過該席位的 socket 處理任務。勿直接把節點憑證傳給宿主。這個 MCP 介面用於領件，消費端另走[專案 MCP](../consumer-mcp/README.md)。
+
+確認租約能續期、結果能回報，並測試斷線重連。離線驗證可執行 `go test ./cmd/corgi-node ./runtime/workermcp`。
