@@ -1,9 +1,8 @@
 import type { KeyEntry } from '../api';
-import type { GovernanceSettings } from '../governance-settings';
 
 export const millisecondsPerDay = 24 * 60 * 60 * 1000;
 export type KeyLifecycleFilter = '' | 'idle' | 'expiring';
-type IdleThresholds = Pick<GovernanceSettings, 'idle_prod_notify_days' | 'idle_non_prod_notify_days'>;
+type IdleThresholds = Record<'idle_prod_notify_days' | 'idle_non_prod_notify_days', number>;
 
 export function projectKeyStatus(key: KeyEntry, now: number): NonNullable<KeyEntry['status']> {
   if ((key.revokeAfter && Date.parse(key.revokeAfter) <= now) || key.revokedAt || key.status === 'revoked') return 'revoked';
