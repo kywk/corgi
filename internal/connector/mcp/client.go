@@ -92,6 +92,9 @@ func Discover(ctx context.Context, cfg Config) (*Session, map[string]Definition,
 	if cfg.HTTPClient != nil {
 		hc = *cfg.HTTPClient
 	}
+	if hc.Timeout == 0 {
+		hc.Timeout = 30 * time.Second
+	}
 	hc.Jar = nil
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if hc.Transport == nil {
