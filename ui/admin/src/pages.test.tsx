@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FormFields, parseForm } from './form';
 import { pages, context } from './pages';
+import { DataEndpoints, Overview } from './overview';
 import { availableActions } from './console';
 import { routes } from './generated/admin-routes';
 import { endpoint } from './api';
@@ -86,4 +87,23 @@ test('Skill publication carries the selected draft version and preflight', () =>
     preflightId: 'check',
     idempotencyKey: 'request',
   });
+});
+
+test('overview separates management links from project and agent endpoints', (t) => {
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { origin: 'https://gateway.example' },
+  });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
+  const html = renderToStaticMarkup(<Overview projectId="prj_main" />);
+  assert.match(html, /Control Plane/);
+  assert.match(html, /Data Plane/);
+  assert.ok(html.includes('https://gateway.example/v1/projects/prj_main/mcp'));
+  for (const [, hash] of html.matchAll(/href="#([^"]+)"/g)) {
+    assert.ok(pages.some((page) => page.title === decodeURIComponent(hash)));
+  }
+  const urls = renderToStaticMarkup(<DataEndpoints projectId="prj_main" alias="summary bot" />);
+  assert.ok(urls.includes('/v1/projects/prj_main/agents/summary%20bot/.well-known/agent-card.json'));
+  assert.ok(urls.includes('/v1/projects/prj_main/mcp'));
+  assert.ok(!renderToStaticMarkup(<Overview projectId="" />).includes('/mcp'));
 });

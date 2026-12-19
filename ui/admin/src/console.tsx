@@ -1,9 +1,14 @@
+import { DataEndpoints } from './overview';
 import { useEffect, useRef, useState } from 'react';
 import { message, type Client, type Fields, type KeyEntry } from './api';
 import { FormFields, label, parseForm } from './form';
 import { routes } from './generated/admin-routes';
 import { context, type Action, type Page } from './pages';
 import { matchesKeyLifecycle, type KeyLifecycleFilter } from './keys/key-lifecycle';
+
+const nodeStatus: Record<string, string> = {
+  online: '在線', busy: '忙碌', draining: '停止接單中', offline: '離線',
+};
 
 function display(value: unknown): string {
   if (value == null) return '—';
@@ -162,6 +167,7 @@ export function ResourcePage({
             </button>
           ))}
       </div>
+      {page.hint && <p>{page.hint}</p>}
       {page.target && <p>發布與啟停須送交另一位管理者覆核。</p>}
       {page.list === 'listProjectAgentResources' && (
         <p>先預檢草稿，再依預檢結果請另一位管理者覆核。發布時使用同一份草稿版本與預檢 ID。</p>
@@ -237,9 +243,16 @@ export function ResourcePage({
                       {visible.map((row, i) => (
                         <tr key={i}>
                           {page.columns.map((c) => (
-                            <td key={c}>{display(row[c])}</td>
+                            <td key={c}>
+                              {page.list === 'listNodes' && c === 'status'
+                                ? nodeStatus[String(row.status)] ?? display(row.status)
+                                : display(row[c])}
+                            </td>
                           ))}
                           <td>
+                            {page.target && page.target !== 'project' && typeof row.alias === 'string' && (
+                              <DataEndpoints projectId={String(projectId)} alias={row.alias} />
+                            )}
                             <details>
                               <summary>詳細資料</summary>
                               <pre>{JSON.stringify(row, null, 2)}</pre>

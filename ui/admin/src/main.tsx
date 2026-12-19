@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, createClient, message, type Client, type Session } from './api';
 import { CorgiMark, NavIcon } from './brand';
+import { Overview } from './overview';
 import { ResourcePage } from './console';
 import { pages } from './pages';
 import './styles.css';
@@ -101,7 +102,7 @@ function Workspace({ session, client, logout }: { session: Session; client: Clie
   const [workspaceId, setWorkspace] = useState('');
   const [projectId, setProject] = useState('');
   const [error, setError] = useState('');
-  const page = pages.find((p) => '#' + encodeURIComponent(p.title) === route) ?? pages[0];
+  const page = pages.find((p) => '#' + encodeURIComponent(p.title) === route);
 
   useEffect(() => {
     const update = () => setRoute(location.hash);
@@ -149,11 +150,12 @@ function Workspace({ session, client, logout }: { session: Session; client: Clie
           <CorgiMark /> Corgi
         </a>
         <nav>
-          {pages.map((item, i) => (
+          <a href="#" aria-current={!page ? 'page' : undefined} onClick={() => setMenu(false)}>
+            <NavIcon name="overview" />總覽
+          </a>
+          {pages.map((item) => (
             <div key={item.title}>
-              {[0, 5, 10, 14].includes(i) && (
-                <small>{{ 0: '專案管理', 5: 'AI 管理', 10: '資源與用量', 14: '監控' }[i]}</small>
-              )}
+              {item.section && <small>{item.section}</small>}
               <a
                 href={'#' + encodeURIComponent(item.title)}
                 aria-current={page === item ? 'page' : undefined}
@@ -213,14 +215,18 @@ function Workspace({ session, client, logout }: { session: Session; client: Clie
           </button>
         </header>
         {error && <p role="alert">{error}</p>}
-        <ResourcePage
-          key={JSON.stringify([page.title, workspaceId, projectId])}
-          page={page}
-          scope={{ workspaceId, projectId }}
-          actor={session.actor.id}
-          client={client}
-          refreshMenus={() => setVersion((v) => v + 1)}
-        />
+        {page ? (
+          <ResourcePage
+            key={JSON.stringify([page.title, workspaceId, projectId])}
+            page={page}
+            scope={{ workspaceId, projectId }}
+            actor={session.actor.id}
+            client={client}
+            refreshMenus={() => setVersion((v) => v + 1)}
+          />
+        ) : (
+          <Overview projectId={projectId} />
+        )}
       </div>
     </div>
   );

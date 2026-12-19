@@ -332,3 +332,43 @@ footer {
     padding: 16px;
   }
 }
+
+.planes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+.planes section {
+  margin: 0;
+  padding: 20px;
+}
+.planes p {
+  padding: 12px 0;
+  color: #50667a;
+}
+.planes a {
+  display: inline-block;
+  margin: 8px 16px 0 0;
+  color: var(--blue);
+  text-underline-offset: 4px;
+}
+.endpoints {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.endpoints dt {
+  font-weight: 650;
+  color: #12647c;
+}
+.endpoints dd {
+  margin: 4px 0 10px;
+  padding: 8px;
+  background: #f3f6fa;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  user-select: all;
+}
+td:has(.endpoints) {
+  min-width: 260px;
+}

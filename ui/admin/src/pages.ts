@@ -4,6 +4,8 @@ import type { NavIconName } from './brand';
 export type Action = [Operation, string];
 export interface Page {
   title: string;
+  section?: string;
+  hint?: string;
   icon: NavIconName;
   scope: 'global' | 'workspace' | 'project' | 'filter';
   list: Operation;
@@ -17,6 +19,7 @@ const review: Action = ['requestReleaseReview', '送交覆核'];
 export const pages: Page[] = [
   {
     title: '工作區',
+    section: 'Control Plane · 專案與授權',
     icon: 'overview',
     scope: 'global',
     list: 'listWorkspaces',
@@ -41,6 +44,7 @@ export const pages: Page[] = [
   },
   {
     title: '子專案',
+    hint: 'Subproject 持續繼承母專案的 Agent 需求與 Skill 清單。請在子專案確認配置與授權。',
     icon: 'workbench',
     scope: 'project',
     list: 'listAdminSubprojects',
@@ -96,6 +100,7 @@ export const pages: Page[] = [
   },
   {
     title: '託管 Agent',
+    section: '發布目標與覆核',
     icon: 'model',
     scope: 'project',
     list: 'listManagedAgents',
@@ -145,6 +150,7 @@ export const pages: Page[] = [
   },
   {
     title: '雙人覆核',
+    hint: '送審人不能核准或退回自己的申請。請核對目標、版本與操作原因。',
     icon: 'release-inbox',
     scope: 'project',
     list: 'listReleaseReviews',
@@ -157,11 +163,13 @@ export const pages: Page[] = [
   },
   {
     title: '節點 Node',
+    hint: 'Node 健康狀態涵蓋全平台。請搭配最近心跳與可用槽位判斷能否接收新任務。',
+    section: '節點與用量',
     icon: 'nodes',
     scope: 'global',
     list: 'listNodes',
     collection: 'nodes',
-    columns: ['name', 'nodeId', 'kind', 'enabled'],
+    columns: ['name', 'nodeId', 'status', 'availableSlots', 'capacity', 'lastHeartbeatAt', 'enabled'],
     actions: [['createNode', '新增節點']],
     row: [
       ['updateNode', '編輯'],
@@ -218,10 +226,12 @@ export const pages: Page[] = [
   },
   {
     title: '事件訂閱',
+    hint: 'Event Subscriptions 依授權範圍列出。可查詢投遞紀錄、重新投遞或輪替簽章金鑰。',
+    section: '事件與稽核',
     icon: 'event-subscriptions',
     scope: 'global',
     list: 'listEventSubscriptions',
-    columns: ['id', 'url', 'eventTypes', 'enabled'],
+    columns: ['id', 'workspaceId', 'projectId', 'url', 'eventTypes', 'enabled'],
     actions: [['putConsumerEventSubscription', '新增訂閱']],
     row: [
       ['putConsumerEventSubscription', '編輯'],

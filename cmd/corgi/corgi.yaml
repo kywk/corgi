@@ -1,6 +1,0 @@
-manifestVersion: "1.0"
-project: accounting
-agents:
-  - name: invoice-reader
-  - name: invoice-writer
-    required: false
