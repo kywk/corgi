@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"regexp"
 )
@@ -18,6 +19,23 @@ type Objects interface {
 	Delete(context.Context, string) error
 }
 
+type StorageConfig struct {
+	Bucket, Region, Endpoint string
+	Development              bool
+	LocalDir                 string
+}
+
+// OpenStorage never falls back after an S3 configuration or connection failure.
+func OpenStorage(ctx context.Context, c StorageConfig) (Objects, error) {
+	if c.Bucket != "" || c.Endpoint != "" {
+		return OpenS3(ctx, c.Bucket, c.Region, c.Endpoint)
+	}
+	if !c.Development || c.LocalDir == "" {
+		return nil, ErrInvalid
+	}
+	return OpenLocal(c.LocalDir)
+}
+
 type Local struct{ root *os.Root }
 
 // OpenLocal opens a dedicated, existing directory on a single host.
@@ -26,6 +44,7 @@ func OpenLocal(dir string) (*Local, error) {
 	if err != nil {
 		return nil, err
 	}
+	slog.Warn("development only: local artifact storage is not shared between replicas")
 	return &Local{r}, nil
 }
 
