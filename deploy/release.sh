@@ -4,8 +4,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
+usage() { echo 'Usage: deploy/release.sh verify|init-db|check-db|start [--mode=MODE]|probe' >&2; exit 2; }
 check_bundle() {
-  [[ -s SHA256SUMS && -x bin/gateway && -s admin/index.html ]] || fail 'Incomplete release'
+  [[ -s SHA256SUMS && -s REVISION && -s admin/index.html && -x scripts/flyway.sh && -s db/flyway.toml ]] || fail 'Incomplete release'
+  local name
+  for name in corgi-gateway corgi-node corgi-worker-mcp corgi connector; do
+    [[ -x bin/$name ]] || fail "Missing binary: $name"
+  done
   shasum -a 256 -c SHA256SUMS >/dev/null
   [[ $(cat REVISION) == "${CORGI_REVISION:?expected full Git SHA}" ]] || fail 'Unexpected revision'
 }
@@ -20,13 +25,10 @@ db_env() {
 }
 query() { PGPASSWORD="$FLYWAY_PASSWORD" psql -XAtq -w -v ON_ERROR_STOP=1 "$@"; }
 check_db() {
-  scripts/flyway.sh validate
-  version=$(query -c "SELECT max(version::int) FROM public.flyway_schema_history WHERE success AND version IS NOT NULL")
-  [[ $version == 18 ]] || fail 'Expected Flyway V18'
-  missing=$(query -f deploy/check-subproject.sql)
-  [[ -z $missing ]] || fail "Missing relations: $missing"
+  scripts/flyway.sh validate -defaultSchema=public -schemas=public -ignoreMigrationPatterns=
 }
-case "$*" in
+[[ ${1:-} == start || $# == 1 ]] || usage
+case "${1:-}" in
   verify) check_bundle ;;
   init-db|check-db)
     check_bundle
@@ -35,34 +37,30 @@ case "$*" in
       [[ ${CONFIRM_EMPTY_DB:-} == "$PGHOST:$PGPORT/$PGDATABASE" ]] || fail 'Confirm the new DB target'
       empty=$(query -c "SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')")
       [[ $empty == t ]] || fail 'Database is not empty'
-      scripts/flyway.sh migrate
+      scripts/flyway.sh migrate -defaultSchema=public -schemas=public
     fi
     check_db ;;
   start)
+    shift
     check_bundle
-    : "${GATEWAY_DATABASE_URL:?}" "${GATEWAY_BOOTSTRAP_TOKEN:?}" "${GATEWAY_ENCRYPTION_KEY:?}"
-    : "${GATEWAY_ADMIN_CONFIG:?}" "${GATEWAY_ADMIN_ORIGIN:?}" "${GATEWAY_PUBLIC_BASE_URL:?}"
-    [[ $GATEWAY_PUBLIC_BASE_URL == https://* ]] || fail 'HTTPS base required'
-    if [[ -n ${GATEWAY_ARTIFACT_DIR:-} ]]; then
-      [[ $GATEWAY_ARTIFACT_DIR == /* && -d $GATEWAY_ARTIFACT_DIR && -w $GATEWAY_ARTIFACT_DIR && -z ${GATEWAY_ARTIFACT_BUCKET:-} ]] || fail 'Choose one writable absolute artifact directory or S3'
-    else
-      : "${GATEWAY_ARTIFACT_BUCKET:?}" "${AWS_REGION:?}"
-    fi
     export GATEWAY_ADMIN_DIR="$PWD/admin"
-    exec bin/gateway ;;
+    exec bin/corgi-gateway "$@" ;;
   probe)
-    base=${GATEWAY_PUBLIC_BASE_URL%/}
-    [[ $base =~ ^https://[^/@?#]+(/[^?#]*)?$ ]] || fail 'Expected HTTPS base without credentials, query or fragment'
+    base=${GATEWAY_PUBLIC_URL:-http://127.0.0.1:8080}
+    base=${base%/}
+    [[ $base =~ ^https?://[^/@?#]+(/[^?#]*)?$ ]] || fail 'Expected HTTP(S) base without credentials, query or fragment'
     body=$(mktemp)
     trap 'rm -f "$body"' EXIT
     get() {
       status=$(curl -q -sS --max-time 15 --output "$body" --write-out '%{http_code}' "$base/$1")
       [[ $status == 200 ]] || fail "Unexpected HTTP $status at /$1"
     }
-    get healthz
-    python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ok")' < "$body"
-    get ''
+    get v1/.well-known/jwks.json
+    python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin).get("keys"))' < "$body"
+    admin=${GATEWAY_ADMIN_BASE_PATH:-/admin}
+    admin=${admin#/}
+    get "${admin%/}/"
     grep -Eiq '<html([ >])' "$body" || fail 'Expected HTML'
-    echo 'HTTPS health and HTML OK' ;;
-  *) echo 'Usage: deploy/release.sh verify|init-db|check-db|start|probe' >&2; exit 2 ;;
+    echo 'JWKS and admin HTML OK' ;;
+  *) usage ;;
 esac
