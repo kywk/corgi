@@ -1,0 +1,195 @@
+// Package scheduler operates on authenticated, project-scoped requests.
+package scheduler
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/events"
+	"github.com/whippet/corgi/internal/platform/database"
+	"github.com/whippet/corgi/internal/platform/redis"
+)
+
+type Engine struct {
+	DB                    *pgxpool.Pool
+	Sessions              redis.Sessions
+	Key                   ed25519.PrivateKey
+	KeyID                 string
+	LeaseTTL, TaskTimeout time.Duration
+}
+
+var (
+	ErrConflict   = errors.New("task version or lease conflict")
+	ErrTransition = errors.New("invalid task transition")
+	ErrInvalid    = errors.New("invalid scheduler parameters")
+)
+
+type Status string
+
+const (
+	Submitted     Status = "submitted"
+	Working       Status = "working"
+	InputRequired Status = "input-required"
+	Completed     Status = "completed"
+	Failed        Status = "failed"
+	Canceled      Status = "canceled"
+	Rejected      Status = "rejected"
+)
+
+func allowed(from, to Status) bool {
+	switch from {
+	case Submitted:
+		return to == Working || to == Canceled || to == Rejected || to == Failed
+	case Working:
+		return to == Submitted || to == InputRequired || to == Completed || to == Failed || to == Canceled || to == Rejected
+	case InputRequired:
+		return to == Submitted || to == Canceled || to == Failed
+	}
+	return false
+}
+
+type TaskKey struct{ WorkspaceID, ProjectID, TaskID string }
+type Task struct {
+	TaskKey
+	ClientID, Tenant, ContextID, Alias string
+	Revision, Version                  int64
+	Status                             Status
+}
+type Attempt struct {
+	Task
+	AttemptID, NodeID string
+	LeaseExpiresAt    time.Time
+}
+
+func (e *Engine) transaction(ctx context.Context, fn func(pgx.Tx) error) error {
+	if e.TaskTimeout < time.Microsecond || e.LeaseTTL < time.Microsecond {
+		return ErrInvalid
+	}
+	return database.WithTx(ctx, e.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
+}
+
+func message(ctx context.Context, tx pgx.Tx, k TaskKey, role string, parts json.RawMessage) error {
+	if !json.Valid(parts) {
+		return ErrInvalid
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO scheduler_task_messages
+ (workspace_id,project_id,task_id,message_id,role,parts) VALUES ($1,$2,$3,$4,$5,$6)`, k.WorkspaceID, k.ProjectID, k.TaskID, rand.Text(), role, parts)
+	return err
+}
+
+func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requirements map[string]string) (Task, error) {
+	if t.TaskID == "" {
+		t.TaskID = rand.Text()
+	}
+	t.Status, t.Version = Submitted, 1
+	err := e.transaction(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id)
+ VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.ClientID, t.Tenant, t.ContextID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,task_id,client_id,tenant,context_id,alias,revision)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, t.WorkspaceID, t.ProjectID, t.TaskID, t.ClientID, t.Tenant, t.ContextID, t.Alias, t.Revision)
+		if err != nil {
+			return err
+		}
+		for cap, value := range requirements {
+			_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_requirements(workspace_id,project_id,task_id,capability,value)
+ VALUES ($1,$2,$3,$4,$5)`, t.WorkspaceID, t.ProjectID, t.TaskID, cap, value)
+			if err != nil {
+				return err
+			}
+		}
+		if err := message(ctx, tx, t.TaskKey, "user", parts); err != nil {
+			return err
+		}
+		return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(t.Status))
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	e.notify(ctx, t.TaskKey)
+	return t, nil
+}
+
+const taskFields = `t.workspace_id,t.project_id,t.task_id,t.client_id,t.tenant,t.context_id,t.alias,t.revision,t.version,t.status`
+
+func readTask(row pgx.Row) (Task, error) {
+	var t Task
+	err := row.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.ClientID, &t.Tenant, &t.ContextID, &t.Alias, &t.Revision, &t.Version, &t.Status)
+	return t, err
+}
+
+func advance(ctx context.Context, tx pgx.Tx, t *Task, expected int64, to Status) error {
+	if t.Version != expected {
+		return ErrConflict
+	}
+	if !allowed(t.Status, to) {
+		return ErrTransition
+	}
+	tag, err := tx.Exec(ctx, `UPDATE scheduler_tasks SET status=$5,version=version+1,updated_at=clock_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND version=$4`, t.WorkspaceID, t.ProjectID, t.TaskID, expected, string(to))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	t.Version++
+	t.Status = to
+	return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(to))
+}
+
+func (e *Engine) Cancel(ctx context.Context, t Task) (Task, error) {
+	return e.change(ctx, t, Canceled, nil)
+}
+func (e *Engine) Supplement(ctx context.Context, t Task, parts json.RawMessage) (Task, error) {
+	return e.change(ctx, t, Submitted, parts)
+}
+func (e *Engine) Reject(ctx context.Context, t Task) (Task, error) {
+	return e.change(ctx, t, Rejected, nil)
+}
+
+func (e *Engine) change(ctx context.Context, ref Task, to Status, parts json.RawMessage) (Task, error) {
+	var t Task
+	err := e.transaction(ctx, func(tx pgx.Tx) error {
+		var err error
+		t, err = readTask(tx.QueryRow(ctx, `SELECT `+taskFields+` FROM scheduler_tasks t
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND client_id=$4 AND tenant=$5 FOR UPDATE`,
+			ref.WorkspaceID, ref.ProjectID, ref.TaskID, ref.ClientID, ref.Tenant))
+		if err != nil {
+			return err
+		}
+		if ref.Version != t.Version {
+			return ErrConflict
+		}
+		if to == Submitted && t.Status != InputRequired {
+			return ErrTransition
+		}
+		active := t.Status == Working
+		if err = advance(ctx, tx, &t, ref.Version, to); err != nil {
+			return err
+		}
+		if active {
+			_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL`, t.WorkspaceID, t.ProjectID, t.TaskID)
+		}
+		if to == Submitted {
+			return message(ctx, tx, t.TaskKey, "user", parts)
+		}
+		return err
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	if to == Submitted {
+		e.notify(ctx, t.TaskKey)
+	}
+	return t, nil
+}

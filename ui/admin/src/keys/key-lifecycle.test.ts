@@ -7,7 +7,7 @@ const now = Date.parse('2026-12-08T00:00:00Z');
 const at = (days: number) => new Date(now + days * millisecondsPerDay).toISOString();
 const settings = { idle_prod_notify_days: 10, idle_non_prod_notify_days: 4 };
 const key: KeyEntry = {
-  workspaceId: 'ws-notes', id: 'sample-key', revision: 1, lineageId: 'line', grants: [], name: '報表整合',
+  environment: 'prod', status: 'active', workspaceId: 'ws-notes', id: 'sample-key', revision: 1, lineageId: 'line', grants: [], name: '報表整合',
   createdAt: at(-4), expiresAt: at(90), revokedAt: null, lastUsedAt: null,
 };
 

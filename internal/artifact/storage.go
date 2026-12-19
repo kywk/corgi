@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"regexp"
 )
@@ -18,6 +19,23 @@ type Objects interface {
 	Delete(context.Context, string) error
 }
 
+type StorageConfig struct {
+	Bucket, Region, Endpoint string
+	Development              bool
+	LocalDir                 string
+}
+
+// OpenStorage never falls back after an S3 configuration or connection failure.
+func OpenStorage(ctx context.Context, c StorageConfig) (Objects, error) {
+	if c.Bucket != "" || c.Endpoint != "" {
+		return OpenS3(ctx, c.Bucket, c.Region, c.Endpoint)
+	}
+	if !c.Development || c.LocalDir == "" {
+		return nil, ErrInvalid
+	}
+	return OpenLocal(c.LocalDir)
+}
+
 type Local struct{ root *os.Root }
 
 // OpenLocal opens a dedicated, existing directory on a single host.
@@ -26,6 +44,7 @@ func OpenLocal(dir string) (*Local, error) {
 	if err != nil {
 		return nil, err
 	}
+	slog.Warn("development only: local artifact storage is not shared between replicas")
 	return &Local{r}, nil
 }
 
@@ -98,4 +117,22 @@ func verifyUpload(ctx context.Context, store Objects, key string, b []byte, info
 		return ErrStorage
 	}
 	return nil
+}
+
+// ReadObject verifies a scheduler result before exposing it to the caller.
+func ReadObject(ctx context.Context, objects Objects, key, hash, media string) (Output, error) {
+	if objects == nil || hash == "" {
+		return Output{}, ErrStorage
+	}
+	r, err := objects.Get(ctx, key)
+	if err != nil {
+		return Output{}, ErrStorage
+	}
+	defer r.Close()
+	const maxSize = 32 << 20
+	b, err := io.ReadAll(io.LimitReader(r, maxSize+1))
+	if err != nil || len(b) > maxSize || digest(b) != hash {
+		return Output{}, ErrStorage
+	}
+	return Output{Info: Info{Kind: "file", MediaType: media, Size: int64(len(b)), SHA256: hash}, Body: b}, nil
 }

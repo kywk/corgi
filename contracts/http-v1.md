@@ -1,6 +1,6 @@
 # Corgi HTTP v1
 
-子專案接入請依[下游改接順序](../docs/guides/subproject-consumer.md)核對[消費端註冊 OpenAPI](openapi-consumer-registration.json)。管理預算操作收錄於完整 OpenAPI。
+子專案接入請依[下游改接順序](../docs/guides/subproject-consumer.md)核對[控制面與探索 OpenAPI](openapi-v1.json)。管理預算操作收錄於完整 OpenAPI。
 
 機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載操作、身分驗證、請求與回應。標準協定綁定與簽章下載另見下文。執行 `go test ./contracts/...` 可驗證契約文件與 fixture。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。
 

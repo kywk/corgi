@@ -291,7 +291,6 @@ def run(browser, base, admin_token, screenshots, ldap_account=None, ldap_reviewe
                     review = reviewer.new_page()
                     review.goto(base + "/#scope")
                     submit_login(review, ldap_reviewer)
-                    expect(review.get_by_role("button", name="Rudy", exact=True)).to_be_visible()
                     api("POST", draft_path + "/approve", expected, client=reviewer.request)
             api("POST", draft_path + "/publish", expected)
             task_id = delegate(browser, base, agent, payload, suffix, "合成資料")

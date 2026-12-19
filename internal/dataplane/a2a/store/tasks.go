@@ -1,0 +1,190 @@
+// Package store binds publication, task, remote and callback records to an authenticated caller.
+package store
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/artifact"
+	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/dataplane/a2a"
+	"github.com/whippet/corgi/internal/platform/crypto"
+	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+type Tasks struct {
+	RemoteEndpoints []string
+	Issue           func(context.Context, catalog.Scope, string) (string, string, error)
+	Objects         artifact.Objects
+	Pool            *pgxpool.Pool
+	a2a.Caller
+	ReceiptKey ed25519.PublicKey
+	KeyID      string
+}
+
+const owner = `t.workspace_id=$1 AND t.project_id=$2 AND t.client_id=$3 AND t.tenant=$4`
+
+func (s Tasks) args(extra ...any) []any {
+	return append([]any{s.WorkspaceID, s.ProjectID, s.ClientID, s.Tenant}, extra...)
+}
+
+func (s Tasks) Admit(ctx context.Context, r billing.Reservation, gate string) error {
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM scheduler_task_requirements q USING scheduler_tasks t
+ WHERE `+owner+` AND t.task_id=$5 AND t.status='submitted'
+ AND (q.workspace_id,q.project_id,q.task_id)=(t.workspace_id,t.project_id,t.task_id)
+ AND q.capability=$6 AND q.value=$7 AND EXISTS (
+ SELECT 1 FROM billing_budget_reservations b
+ WHERE (b.workspace_id,b.project_id,b.task_id)=(t.workspace_id,t.project_id,t.task_id)
+ AND b.reservation_id=$8 AND b.settled_at IS NULL AND b.expires_at>clock_timestamp())`,
+		s.args(r.TaskID, a2a.BudgetGate, gate, r.ID)...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return protocol.ErrState
+	}
+	return nil
+}
+
+const fields = `t.task_id,t.context_id,t.alias,t.version,t.created_at,t.updated_at,
+ CASE t.status WHEN 'submitted' THEN 'queued' WHEN 'working' THEN 'running'
+ WHEN 'input-required' THEN 'waiting_input' WHEN 'auth-required' THEN 'waiting_auth'
+ WHEN 'completed' THEN 'succeeded' WHEN 'canceled' THEN 'cancelled' ELSE t.status END AS state`
+
+func scan(row pgx.Row) (protocol.Task, error) {
+	var t protocol.Task
+	err := row.Scan(&t.ID, &t.ContextID, &t.Alias, &t.Version, &t.CreatedAt, &t.UpdatedAt, &t.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = protocol.ErrMissing
+	}
+	return t, err
+}
+func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protocol.Task, error) {
+	args := s.args(alias, id)
+	t, err := scan(s.Pool.QueryRow(ctx, `SELECT `+fields+` FROM scheduler_tasks t WHERE `+owner+` AND t.alias=$5 AND t.task_id=$6`, args...))
+	if err != nil || !results || t.Status != "succeeded" {
+		return t, err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT a.artifact_id,a.parts,coalesce(a.object_key,''),coalesce(a.sha256,''),coalesce(a.media_type,'') FROM scheduler_tasks t JOIN scheduler_task_artifacts a USING(workspace_id,project_id,task_id)
+ WHERE `+owner+` AND t.alias=$5 AND t.task_id=$6 ORDER BY a.created_at,a.artifact_id`, args...)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a artifact.Result
+		var body json.RawMessage
+		var object, hash, media string
+		if err := rows.Scan(&a.Artifact, &body, &object, &hash, &media); err != nil {
+			return t, err
+		}
+		a.Task = id
+		if object != "" {
+			out, err := artifact.ReadObject(ctx, s.Objects, object, hash, media)
+			if err != nil {
+				return t, err
+			}
+			a.Parts = []artifact.Output{out}
+		} else {
+			if !json.Valid(body) {
+				return t, protocol.ErrState
+			}
+			a.Parts = []artifact.Output{{Info: artifact.Info{Kind: "data", MediaType: "application/json"}, Body: body}}
+		}
+		t.Artifacts = append(t.Artifacts, a)
+	}
+	return t, rows.Err()
+}
+func (s Tasks) List(ctx context.Context, q protocol.Query) (protocol.Page, error) {
+	var page protocol.Page
+	offset := 0
+	if q.Cursor != "" {
+		n, err := strconv.Atoi(q.Cursor)
+		if err != nil || n < 0 {
+			return page, protocol.ErrInvalid
+		}
+		offset = n
+	}
+	if q.Limit < 1 || q.Limit > 100 {
+		return page, protocol.ErrInvalid
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT *,count(*) OVER() FROM (SELECT `+fields+` FROM scheduler_tasks t WHERE `+owner+` AND t.alias=$5
+ AND ($6='' OR t.context_id=$6) AND t.updated_at>$7) scoped WHERE ($8='' OR state=$8)
+ ORDER BY updated_at DESC,task_id LIMIT $9 OFFSET $10`, s.args(q.Alias, q.ContextID, q.Since, q.Status, q.Limit, offset)...)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t protocol.Task
+		if err := rows.Scan(&t.ID, &t.ContextID, &t.Alias, &t.Version, &t.CreatedAt, &t.UpdatedAt, &t.Status, &page.Total); err != nil {
+			return page, err
+		}
+		page.Tasks = append(page.Tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	if offset > 0 && len(page.Tasks) == 0 {
+		return page, protocol.ErrInvalid
+	}
+	if offset+len(page.Tasks) < page.Total {
+		page.Next = strconv.Itoa(offset + len(page.Tasks))
+	}
+	return page, rows.Err()
+}
+
+func (s Tasks) Evidence(ctx context.Context, t protocol.Task) (*scheduler.Receipt, *a2a.Resources, error) {
+	var attempt string
+	err := s.Pool.QueryRow(ctx, `SELECT a.attempt_id FROM scheduler_tasks t JOIN scheduler_task_attempts a USING(workspace_id,project_id,task_id)
+ WHERE `+owner+` AND t.task_id=$5 AND t.version=$6 ORDER BY a.created_at DESC LIMIT 1`, s.args(t.ID, t.Version)...).Scan(&attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	args := []any{s.WorkspaceID, s.ProjectID, t.ID, attempt}
+	const scope = `workspace_id=$1 AND project_id=$2 AND task_id=$3 AND attempt_id=$4`
+	rows, err := s.Pool.Query(ctx, `SELECT kind,resource_id,version FROM scheduler_task_resources JOIN catalog_resources USING(workspace_id,project_id,resource_id) WHERE `+scope+` ORDER BY resource_id`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	snapshot := &a2a.Resources{Skills: []a2a.Revision{}, Harnesses: []a2a.Revision{}}
+	for rows.Next() {
+		var kind string
+		var rev a2a.Revision
+		if err := rows.Scan(&kind, &rev.ResourceID, &rev.Revision); err != nil {
+			return nil, nil, err
+		}
+		if kind == "skill" {
+			snapshot.Skills = append(snapshot.Skills, rev)
+		} else {
+			snapshot.Harnesses = append(snapshot.Harnesses, rev)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if t.Status != "succeeded" {
+		return nil, snapshot, nil
+	}
+	var receipt scheduler.Receipt
+	err = s.Pool.QueryRow(ctx, `SELECT jws FROM scheduler_execution_receipts WHERE `+scope, args...).Scan(&receipt.JWS)
+	if err != nil {
+		return nil, nil, err
+	}
+	payload, err := crypto.VerifyJWS(s.ReceiptKey, s.KeyID, receipt.JWS)
+	if err != nil || json.Unmarshal(payload, &receipt.ReceiptClaims) != nil || receipt.TaskID != t.ID || receipt.AttemptID != attempt {
+		return nil, nil, crypto.ErrInvalidJWS
+	}
+	return &receipt, snapshot, nil
+}

@@ -63,8 +63,8 @@ Agent／Group 在相同 Gateway 交易中呼叫 `op.requireProviderModel(scope, 
 
 ## 重跑驗收
 
-- `go test ./contracts ./runtime ./internal/gateway`
-- 專用 PostgreSQL 設定 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test -race -count=1 ./internal/gateway -run 'TestPostgresProvider'`。
+- 舊單體（已移除）
+- 專用 PostgreSQL 設定 `GATEWAY_TEST_DATABASE_URL` 後執行 舊單體（已移除）。
 - 使用 Atlas、Boreal、兩個 Workspace 和撤權案例。對照兩類來源的同名模型、人工停用、成功後同步失敗、跨 Workspace 隔離與新綁定／派工拒絕。 [調度 fixture](fixtures/single-track/dispatch.json) · [RBAC fixture](fixtures/project-workbench/rbac/workbench.json)
 
 ## 模型批次啟停（I2）

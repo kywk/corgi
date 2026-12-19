@@ -5,7 +5,6 @@
 在儲存庫根目錄執行下列指令。PostgreSQL 案例需先設定 `GATEWAY_TEST_DATABASE_URL`，由測試工具從 Flyway 範本建立隔離資料庫。
 
 ```sh
-go test ./internal/telemetry ./internal/gateway -run 'TestOTLPIsolationAndRecovery|TestMeasuredProtocolRoutes|TestPostgresMetricsCommittedLeasesAndBacklog|TestSessionMetricsExposition' -count=1 -v
 promtool test rules integration/monitoring/alerts.test.yml
 ```
 

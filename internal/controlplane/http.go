@@ -1,0 +1,281 @@
+// Package controlplane implements the v1 HTTP boundary. Authorization and
+// state changes belong to the injected domain services.
+package controlplane
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/governance"
+	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/httpkit"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+//go:generate python3 generate.py
+//go:embed contract.json
+var contract []byte
+
+type route struct {
+	Name, Media, Response string
+	Status                int
+	Required, Bootstrap   bool
+	Path, Header, Query   []string
+	schema, output        *jsonschema.Schema
+}
+
+var routes = sync.OnceValue(func() map[string]route {
+	var spec struct{ Routes map[string]route }
+	var doc map[string]any
+	must(json.Unmarshal(contract, &spec))
+	must(json.Unmarshal(contract, &doc))
+	c := jsonschema.NewCompiler()
+	const base = "urn:corgi:requests"
+	must(c.AddResource(base, map[string]any{"$defs": doc["$defs"]}))
+	for pattern, op := range spec.Routes {
+		if op.Response != "" {
+			var err error
+			op.output, err = c.Compile(base + "#/$defs/" + op.Response)
+			must(err)
+			spec.Routes[pattern] = op
+		}
+		if op.Media == "application/json" {
+			var err error
+			op.schema, err = c.Compile(base + "#/$defs/" + op.Name)
+			must(err)
+			spec.Routes[pattern] = op
+		}
+	}
+	return spec.Routes
+})
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+type Config struct {
+	PublicURL, AdminBasePath, AdminDir string
+	PublicKey                          ed25519.PublicKey
+	KeyID                              string
+	Directory                          Directory
+	Consumer                           func(context.Context, string, string, string) (Caller, error)
+	Subprojects                        Subprojects
+	Admin                              Admin
+	Nodes                              Nodes
+}
+
+func New(c Config) http.Handler {
+	mux := http.NewServeMux()
+	for pattern, op := range routes() {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			var err error
+			if strings.Contains(pattern, " /v1/admin/") {
+				err = c.Admin.handle(w, r, op)
+			} else {
+				err = c.consumer(w, r, op)
+			}
+			if err != nil {
+				problem(w, err)
+			}
+		})
+	}
+	c.Nodes.mount(mux)
+	static := staticHandler(c.AdminDir, c.AdminBasePath)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		p := r.URL.Path
+		if !cleanPath(p) || strings.ContainsAny(p, "\\\x00") || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+			problem(w, status(400))
+			return
+		}
+		if p != "/v1" && !strings.HasPrefix(p, "/v1/") {
+			static.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(&problemWriter{ResponseWriter: w}, r)
+	})
+}
+
+func cleanPath(p string) bool {
+	return p == path.Clean(p) || p != "/" && p == path.Clean(p)+"/" && !strings.HasSuffix(p, "//")
+}
+
+// Convert errors emitted by ServeMux and ServeContent before their plain
+// text bodies are committed. Explicit problem responses pass through.
+type problemWriter struct {
+	http.ResponseWriter
+	replaced bool
+}
+
+func (p *problemWriter) WriteHeader(n int) {
+	if n >= 400 && p.Header().Get("Content-Type") != "application/problem+json" {
+		p.replaced = true
+		problem(p.ResponseWriter, status(n))
+		return
+	}
+	p.ResponseWriter.WriteHeader(n)
+}
+func (p *problemWriter) Write(b []byte) (int, error) {
+	if p.replaced {
+		return len(b), nil
+	}
+	return p.ResponseWriter.Write(b)
+}
+func (p *problemWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
+
+type status int
+
+func (s status) Error() string { return http.StatusText(int(s)) }
+func problem(w http.ResponseWriter, err error) {
+	code := 500
+	var s status
+	var db interface{ SQLState() string }
+	switch {
+	case errors.As(err, &s):
+		code = int(s)
+	case errors.Is(err, identity.ErrInvalidToken):
+		code = 401
+	case errors.Is(err, identity.ErrDenied), errors.Is(err, governance.ErrReview):
+		code = 403
+	case errors.Is(err, pgx.ErrNoRows):
+		code = 404
+	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid):
+		code = 400
+	case errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation):
+		code = 409
+	case errors.Is(err, billing.ErrBudget):
+		code = 429
+	case errors.Is(err, context.DeadlineExceeded):
+		code = 504
+	case errors.As(err, &db):
+		switch db.SQLState() {
+		case "23505", "23503":
+			code = 409
+		case "23514", "23502":
+			code = 400
+		}
+	}
+	w.Header().Del("Set-Cookie")
+	w.Header().Del("X-CSRF-Token")
+	w.Header().Del("Content-Length")
+	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: code})
+}
+
+// Check projections before writing headers. A store struct is not a wire DTO.
+func (op route) respond(w http.ResponseWriter, v any) error {
+	if op.output == nil {
+		return respond(w, op.Status, v)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if dec.Decode(&value) != nil || op.output.Validate(value) != nil {
+		return status(500)
+	}
+	return respond(w, op.Status, json.RawMessage(b))
+}
+func respond(w http.ResponseWriter, n int, v any) error {
+	if n == 204 || n == 304 {
+		w.WriteHeader(n)
+		return nil
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(n)
+	_, _ = w.Write(data)
+	return nil
+}
+
+func bearer(r *http.Request) (string, error) {
+	scheme, value, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if len(r.Header.Values("Authorization")) != 1 || !strings.EqualFold(scheme, "Bearer") || value == "" || strings.ContainsAny(value, " ,\t\r\n") {
+		return "", status(401)
+	}
+	return value, nil
+}
+
+type Input struct {
+	Path           map[string]string
+	Query          url.Values
+	IdempotencyKey string
+	Body           json.RawMessage
+	Attachment     []byte
+}
+
+func (op route) input(r *http.Request) (Input, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return Input{}, status(400)
+	}
+	in := Input{Path: map[string]string{}, Query: q, IdempotencyKey: r.Header.Get("Idempotency-Key")}
+	for _, k := range op.Path {
+		in.Path[k] = r.PathValue(k)
+	}
+	for _, k := range op.Query {
+		if len(q[k]) != 1 || q.Get(k) == "" {
+			return in, status(400)
+		}
+	}
+	for _, k := range op.Header {
+		v := r.Header.Get(k)
+		if len(r.Header.Values(k)) != 1 || strings.TrimSpace(v) == "" || strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+			return in, status(400)
+		}
+	}
+	if op.Media == "" {
+		return in, nil
+	}
+	const maxBody = 16 << 20
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		return in, status(400)
+	}
+	if len(b) > maxBody {
+		return in, status(413)
+	}
+	if len(b) == 0 && !op.Required {
+		return in, nil
+	}
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if media != op.Media {
+		return in, status(415)
+	}
+	if media == "application/octet-stream" {
+		in.Attachment = b
+		return in, nil
+	}
+	var v any
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if !utf8.Valid(b) || !json.Valid(b) || decoder.Decode(&v) != nil || v == nil || op.schema != nil && op.schema.Validate(v) != nil {
+		return in, status(400)
+	}
+	in.Body = b
+	return in, nil
+}
