@@ -50,6 +50,8 @@ try (var stream = client.streamMessage(agent, body)) {
 
 使用 Workspace API Key。p 為母案 ID 或 Slug，id 為子案正式 ID。
 
+建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。
+
 - `listSubprojects(p, filters)` 使用 Map<String, String> 指定 externalProjectId、status、limit（預設 50，上限 100）與 cursor。
 - `createSubproject(p, externalProjectId, name, key)` 的 key 是必填 Idempotency-Key，重送同一請求時沿用。
 - `getSubproject(p, id)` 讀取現況。用 `updateSubproject(p, id, name, revision)` 更名，或用 `archiveSubproject(p, id, reason, revision)` 永久封存。若收到 409，先重讀狀態與版號。

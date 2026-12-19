@@ -24,9 +24,9 @@ type Directory interface {
 // canonical project. Never derive WorkspaceID from an untrusted header.
 type Caller struct {
 	identity.ClientRef
-	ProjectID string
-	Aliases   map[string]bool
-	CanCreate bool
+	ProjectID, KeyID string
+	Aliases          map[string]bool
+	CanCreate        bool
 }
 
 func (c Config) consumer(w http.ResponseWriter, r *http.Request, op route) error {

@@ -8,7 +8,7 @@ node main.mjs create tenant-a tenant-b
 
 程式以兩個不同 externalProjectId 呼叫 POST subprojects，每個租戶使用固定 Idempotency-Key，印出正式子專案 ID。重送相同建立請求可沿用原鍵。兩個子專案會保留，請用測試專案執行。
 
-確認兩案都授權給測試 Client，並各自發布同名且接受文字、會回傳 Task 的 Agent。將 CORGI_ALIAS 設成該別名。
+在母案核准並啟用接受 JSON 物件 `{"text":"tenant-a"}` 的 Agent，將 CORGI_ALIAS 設成該別名。沿用建立時的 API Key 即可驗證兩案，無須分別授權或發布。
 
 ```sh
 node main.mjs verify tenant-a tenant-b

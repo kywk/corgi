@@ -502,6 +502,7 @@ CREATE TABLE scheduler_contexts (
 CREATE INDEX ON scheduler_contexts (workspace_id, client_id, project_id);
 
 CREATE TABLE scheduler_tasks (
+    publication_project_id text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     task_id text NOT NULL,
@@ -516,13 +517,14 @@ CREATE TABLE scheduler_tasks (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, task_id),
     UNIQUE (task_id),
+    UNIQUE (workspace_id, project_id, task_id, publication_project_id),
     UNIQUE (workspace_id, project_id, task_id, client_id, tenant),
     CHECK (status IN ('submitted', 'working', 'input-required', 'auth-required', 'completed', 'canceled', 'failed', 'rejected')),
     FOREIGN KEY (workspace_id, project_id, client_id, tenant, context_id) REFERENCES scheduler_contexts (workspace_id, project_id, client_id, tenant, context_id),
-    FOREIGN KEY (workspace_id, project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision)
+    FOREIGN KEY (workspace_id, publication_project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision)
 );
 CREATE INDEX ON scheduler_tasks (workspace_id, project_id, client_id, tenant, context_id);
-CREATE INDEX ON scheduler_tasks (workspace_id, project_id, alias, revision);
+CREATE INDEX ON scheduler_tasks (workspace_id, publication_project_id, alias, revision);
 
 CREATE INDEX scheduler_tasks_active_idx ON scheduler_tasks (status, project_id, created_at)
     WHERE status IN ('submitted', 'working');
@@ -582,6 +584,7 @@ CREATE TABLE scheduler_task_artifacts (
 );
 
 CREATE TABLE scheduler_task_attempts (
+    publication_project_id text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     task_id text NOT NULL,
@@ -592,10 +595,10 @@ CREATE TABLE scheduler_task_attempts (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, task_id, attempt_id),
     UNIQUE (workspace_id, project_id, task_id, attempt_id, node_id),
-    FOREIGN KEY (workspace_id, project_id, task_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id),
-    FOREIGN KEY (workspace_id, project_id, node_id) REFERENCES scheduler_node_projects (workspace_id, project_id, node_id)
+    FOREIGN KEY (workspace_id, project_id, task_id, publication_project_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id, publication_project_id),
+    FOREIGN KEY (workspace_id, publication_project_id, node_id) REFERENCES scheduler_node_projects (workspace_id, project_id, node_id)
 );
-CREATE INDEX ON scheduler_task_attempts (workspace_id, project_id, node_id);
+CREATE INDEX ON scheduler_task_attempts (workspace_id, publication_project_id, node_id);
 
 CREATE UNIQUE INDEX scheduler_attempts_active_idx ON scheduler_task_attempts (workspace_id, project_id, task_id) WHERE finished_at IS NULL;
 

@@ -28,6 +28,7 @@ import (
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/testdb"
 	"github.com/whippet/corgi/runtime"
+	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 func TestModes(t *testing.T) {
@@ -127,7 +128,7 @@ func TestV1Isolation(t *testing.T) {
 	if err = cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}, Slug: "parent", Name: "Parent", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: "parent", CanCreate: true}
+	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: "parent", KeyID: "key", CanCreate: true}
 	if err = ids.PutClient(ctx, identity.AccessClient{WorkspaceID: c.WorkspaceID, ClientID: c.ClientID, Name: "client", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +140,8 @@ func TestV1Isolation(t *testing.T) {
 	}
 	must(ids.ReplaceGrants(ctx, c.ClientRef, []string{"parent"}))
 	token, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "key", Projects: []string{"parent"}})
+	must(err)
+	otherKey, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "other-key", Projects: []string{"parent"}})
 	must(err)
 	q := catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}
 	must(cat.CreateManagedAgent(ctx, catalog.ManagedAgent{Agent: catalog.Agent{Scope: q, AgentID: "agent", Name: "agent"}}))
@@ -154,10 +157,13 @@ func TestV1Isolation(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(nil)
 	must(err)
 	engine := &scheduler.Engine{DB: db, Key: key, KeyID: "test", LeaseTTL: time.Minute, TaskTimeout: time.Hour}
-	g := gateway{pool: db, ids: ids, catalog: cat, engine: engine, public: "https://example.org"}
+	t.Setenv("GATEWAY_SUBPROJECT_CREATORS", "creator")
+	srv := httptest.NewUnstartedServer(nil)
+	g := gateway{pool: db, ids: ids, catalog: cat, engine: engine, public: "http://" + srv.Listener.Addr().String()}
 	h, err := g.handler(config.All)
 	must(err)
-	srv := httptest.NewServer(h)
+	srv.Config.Handler = h
+	srv.Start()
 	defer srv.Close()
 	srv.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for path, want := range map[string]int{"parent/agents": 200, "parent/agents/demo": 200, "parent/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
@@ -178,7 +184,7 @@ func TestV1Isolation(t *testing.T) {
 	must(err)
 	_, err = repo.Get(ctx, "demo", local.TaskID, false)
 	must(err)
-	t.Run("finish and verify HTTP data", func(t *testing.T) {
+	{
 		node := scheduler.NodeKey{WorkspaceID: "w", NodeID: "worker"}
 		if err := engine.RegisterNode(ctx, scheduler.Node{NodeKey: node, Name: "worker", Capacity: 1, Projects: []string{"parent"}}); err != nil {
 			t.Fatal(err)
@@ -195,6 +201,9 @@ func TestV1Isolation(t *testing.T) {
 			}
 			r.Header.Set("Authorization", "Bearer "+auth)
 			r.Header.Set("Content-Type", "application/json")
+			if strings.HasSuffix(path, "/subprojects") {
+				r.Header.Set("Idempotency-Key", "once")
+			}
 			r.Header.Set("A2A-Extensions", a2a.ReceiptURI)
 			resp, err := srv.Client().Do(r)
 			if err != nil {
@@ -207,41 +216,69 @@ func TestV1Isolation(t *testing.T) {
 			}
 			return data
 		}
-		var claim struct{ Assignment runtime.Assignment }
-		if err := json.Unmarshal(send("POST", "/v1/nodes/worker/claim", "node-token", "{}", 200), &claim); err != nil {
-			t.Fatal(err)
-		}
-		a := claim.Assignment
-		if a.TaskID != local.TaskID || a.LeaseVersion == 0 || a.AttemptID == "" {
-			t.Fatal(a)
-		}
-		output := `{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`
-		outcome := runtime.Outcome{Status: runtime.Succeeded, Output: &output}
-		finish := func(version int64, want int) {
-			req, err := json.Marshal(outcome.FinishRequest(version, false))
-			if err != nil {
+		complete := func(taskID, project string) {
+			t.Helper()
+			var claim struct{ Assignment runtime.Assignment }
+			if err := json.Unmarshal(send("POST", "/v1/nodes/worker/claim", "node-token", "{}", 200), &claim); err != nil {
 				t.Fatal(err)
 			}
-			send("POST", "/v1/nodes/worker/attempts/"+a.AttemptID+"/finish", "node-token", string(req), want)
-		}
-		finish(a.LeaseVersion+1, 409)
-		finish(a.LeaseVersion, 200)
-		finish(a.LeaseVersion, 409)
-		body := send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+local.TaskID, token, "", 200)
-		var result struct {
-			Metadata  map[string]scheduler.Receipt
-			Artifacts []struct {
-				Parts []struct{ Data json.RawMessage }
+			a := claim.Assignment
+			if a.TaskID != taskID || a.LeaseVersion == 0 || a.AttemptID == "" {
+				t.Fatal(a)
+			}
+			output := `{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`
+			outcome := runtime.Outcome{Status: runtime.Succeeded, Output: &output}
+			finish := func(version int64, want int) {
+				req, err := json.Marshal(outcome.FinishRequest(version, false))
+				if err != nil {
+					t.Fatal(err)
+				}
+				send("POST", "/v1/nodes/worker/attempts/"+a.AttemptID+"/finish", "node-token", string(req), want)
+			}
+			finish(a.LeaseVersion+1, 409)
+			finish(a.LeaseVersion, 200)
+			finish(a.LeaseVersion, 409)
+			body := send("GET", "/v1/projects/"+project+"/agents/demo/http/v1/tasks/"+taskID, token, "", 200)
+			var result struct {
+				Metadata  map[string]corgi.Object
+				Artifacts []struct {
+					Parts []struct{ Data json.RawMessage }
+				}
+			}
+			if json.Unmarshal(body, &result) != nil || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 {
+				t.Fatal(string(body))
+			}
+			keys, err := corgi.NewClient(srv.URL, token).FetchJWKS(ctx)
+			must(err)
+			data := result.Artifacts[0].Parts[0].Data
+			if string(data) != `{"answer":{"first":true,"z":9007199254740993},"z":1000}` || !corgi.VerifyReceipt(result.Metadata[a2a.ReceiptURI], keys, taskID, data) {
+				t.Fatal(string(body))
 			}
 		}
-		if json.Unmarshal(body, &result) != nil || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 {
-			t.Fatal(string(body))
+		complete(local.TaskID, "parent")
+		client := corgi.NewClient(srv.URL, token)
+		const request = `{"externalProjectId":"ext","name":"Child"}`
+		var child struct{ ID, Status string }
+		must(json.Unmarshal(send("POST", "/v1/projects/parent/subprojects", token, request, 201), &child))
+		if child.Status != "AVAILABLE" || child.ID == "" {
+			t.Fatal(child)
 		}
-		data := result.Artifacts[0].Parts[0].Data
-		if string(data) != `{"answer":{"first":true,"z":9007199254740993},"z":1000}` || result.Metadata[a2a.ReceiptURI].Verify(key.Public().(ed25519.PublicKey), "test", data) != nil {
-			t.Fatal(string(body))
+		id := child.ID
+		agent, err := client.GetAgent(ctx, id, "demo")
+		must(err)
+		response, err := client.SendMessage(ctx, agent, corgi.Object{
+			"configuration": corgi.Object{"returnImmediately": true},
+			"message":       corgi.Object{"messageId": "child-message", "role": "ROLE_USER", "parts": []corgi.Object{{"data": corgi.Object{"text": "hello"}}}},
+		})
+		must(err)
+		taskID := response["task"].(map[string]any)["id"].(string)
+		complete(taskID, id)
+		send("POST", "/v1/projects/"+id+"/subprojects", token, request, 403)
+		if _, err := ids.AuthenticateKey(ctx, identity.Scope{WorkspaceID: "w", ProjectID: id}, otherKey); !errors.Is(err, identity.ErrDenied) {
+			t.Fatal("unrelated key", err)
 		}
-	})
+		send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+taskID, token, "", 404)
+	}
 	result, err := repo.RecordRemote(ctx, route, protocol.Message{Alias: "demo", Input: []byte(`{}`)}, &sdk.Task{ID: "upstream", ContextID: "external", Status: sdk.TaskStatus{State: sdk.TaskStateWorking}})
 	must(err)
 	if result.ID == "upstream" || result.Status != "running" {
@@ -253,7 +290,7 @@ func TestV1Isolation(t *testing.T) {
 	}
 	s := children{db}
 	ch, created, err := s.Create(ctx, c, "once", "ext", "Child")
-	if err != nil || !created {
+	if err != nil || created {
 		t.Fatal(err)
 	}
 	if ch.Status() != "AVAILABLE" || len(ch.Agents) != 1 || ch.Agents[0].Alias != "demo" {
@@ -265,9 +302,6 @@ func TestV1Isolation(t *testing.T) {
 		if len(items) != want {
 			t.Fatal(status, items)
 		}
-	}
-	if _, created, err = s.Create(ctx, c, "once", "ext", "Child"); err != nil || created {
-		t.Fatal("duplicate", err)
 	}
 	if _, err = s.Rename(ctx, c, ch.ProjectID, ch.Version+1, "renamed"); !errors.Is(err, scheduler.ErrConflict) {
 		t.Fatal("revision", err)

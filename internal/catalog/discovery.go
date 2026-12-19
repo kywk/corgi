@@ -85,11 +85,13 @@ const ChildAgentsSQL = `(SELECT coalesce(jsonb_agg(to_jsonb(active) ORDER BY ali
 // ListAvailableAgents resolves a slug within the caller's workspace. Grants
 // are checked against canonical IDs, never against mutable slugs.
 func (s Store) ListAvailableAgents(ctx context.Context, access Access, ref, base string) ([]AvailableAgent, string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT t.workspace_id,t.project_id,t.alias,coalesce(a.kind,'group'),
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (child.project_id,t.alias) child.workspace_id,child.project_id,t.alias,coalesce(a.kind,'group'),
  `+targetReady+`,
  v.agent_card->'businessContractSchema'
- `+targetTables+` WHERE p.workspace_id=$1 AND (p.project_id=$2 OR p.slug=$2)
- AND `+targetEnabled, access.WorkspaceID, ref)
+ `+targetTables+` JOIN catalog_projects child ON child.workspace_id=p.workspace_id AND p.project_id IN (child.project_id,child.parent_project_id)
+ WHERE child.workspace_id=$1 AND (child.project_id=$2 OR child.slug=$2)
+ AND child.enabled AND child.archived_at IS NULL AND `+targetEnabled+`
+ ORDER BY child.project_id,t.alias,(t.project_id=child.project_id) DESC`, access.WorkspaceID, ref)
 	if err != nil {
 		return nil, "", err
 	}

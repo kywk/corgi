@@ -6,6 +6,8 @@
 bash integration/run.sh
 ```
 
+設定 `GATEWAY_TEST_DATABASE_URL` 後，`go test -race ./cmd/corgi-gateway -run TestV1Isolation` 會用隔離 PostgreSQL 驗證子案建立、同一把 Key 探索與 A2A 送件、母案節點領取與完成、收據驗證及跨案拒絕。
+
 腳本遇到失敗會立即停止。可依最後一個階段單獨重跑。
 
 | 階段 | 根目錄指令 | 驗證範圍 |

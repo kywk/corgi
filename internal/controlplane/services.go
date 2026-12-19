@@ -38,7 +38,7 @@ func KeyConsumer(store *identity.Store, directory Directory,
 			return Caller{}, err
 		}
 		aliases, create, err := policy(ctx, key, operation)
-		return Caller{ClientRef: key.ClientRef, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, err
+		return Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, err
 	}
 }
 

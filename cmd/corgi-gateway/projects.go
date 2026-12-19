@@ -111,7 +111,20 @@ func (s children) Create(ctx context.Context, c cp.Caller, key, external, name s
 		}
 		created = tag.RowsAffected() == 1
 		if created {
-			if _, err = tx.Exec(ctx, "INSERT INTO identity_project_grants(workspace_id,client_id,project_id) VALUES($1,$2,$3)", c.WorkspaceID, c.ClientID, id); err != nil {
+			tag, err := tx.Exec(ctx, `WITH granted AS (
+ INSERT INTO identity_project_grants(workspace_id,client_id,project_id)
+ SELECT workspace_id,client_id,$4 FROM identity_project_grants
+ WHERE workspace_id=$1 AND client_id=$2 AND project_id=$3 FOR SHARE
+ RETURNING workspace_id,client_id,project_id
+)
+ INSERT INTO identity_api_key_projects(workspace_id,client_id,key_id,project_id)
+ SELECT g.workspace_id,g.client_id,k.key_id,g.project_id FROM granted g
+ JOIN identity_api_key_projects k USING(workspace_id,client_id)
+ WHERE k.project_id=$3 AND k.key_id=$5 FOR SHARE OF k`, c.WorkspaceID, c.ClientID, c.ProjectID, id, c.KeyID)
+			if err == nil && tag.RowsAffected() != 1 {
+				return identity.ErrDenied
+			}
+			if err != nil {
 				return err
 			}
 		}
