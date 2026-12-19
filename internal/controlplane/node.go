@@ -15,7 +15,7 @@ import (
 type Scheduler interface {
 	FinishAttempt(context.Context, scheduler.NodeKey, string, int64, scheduler.Status, json.RawMessage) (scheduler.Task, *scheduler.Receipt, error)
 	Heartbeat(context.Context, scheduler.NodeKey, string, time.Duration) error
-	ClaimNextTask(context.Context, scheduler.NodeKey) (scheduler.Attempt, error)
+	ClaimNextTask(context.Context, scheduler.NodeKey, time.Duration) (scheduler.Attempt, error)
 }
 type Nodes struct {
 	Authenticate func(context.Context, string) (scheduler.NodeKey, error)
@@ -26,7 +26,7 @@ type Nodes struct {
 }
 
 func (n Nodes) mount(mux *http.ServeMux) {
-	for _, action := range []string{"claim", "register", "heartbeat", "attempts/{attemptId}/model", "attempts/{attemptId}/model/reserve", "attempts/{attemptId}/model/start", "attempts/{attemptId}/model/settle"} {
+	for _, action := range []string{"register", "heartbeat", "attempts/{attemptId}/model", "attempts/{attemptId}/model/reserve", "attempts/{attemptId}/model/start", "attempts/{attemptId}/model/settle"} {
 		mux.HandleFunc("POST /v1/nodes/{nodeId}/"+action, func(w http.ResponseWriter, r *http.Request) {
 			if err := n.handle(w, r, route{Name: action, Media: "application/json", Required: r.PathValue("attemptId") != ""}); err != nil {
 				problem(w, err)
@@ -87,8 +87,14 @@ func (n Nodes) handle(w http.ResponseWriter, r *http.Request, op route) error {
 	if n.Scheduler == nil {
 		return status(503)
 	}
-	if action == "claim" {
-		a, err := n.Scheduler.ClaimNextTask(ctx, key)
+	if action == "claimTask" {
+		req := struct {
+			LeaseSeconds int `json:"leaseSeconds"`
+		}{LeaseSeconds: 180}
+		if len(in.Body) > 0 && json.Unmarshal(in.Body, &req) != nil {
+			return status(400)
+		}
+		a, err := n.Scheduler.ClaimNextTask(ctx, key, time.Duration(req.LeaseSeconds)*time.Second)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return respond(w, 204, nil)
 		}
@@ -98,8 +104,9 @@ func (n Nodes) handle(w http.ResponseWriter, r *http.Request, op route) error {
 		if a.WorkspaceID != key.WorkspaceID || a.NodeID != key.NodeID {
 			return identity.ErrDenied
 		}
-		return respond(w, 200, map[string]any{"assignment": map[string]any{
-			"workspaceId": a.WorkspaceID, "projectId": a.ProjectID, "taskId": a.TaskID, "attemptId": a.AttemptID, "nodeId": a.NodeID, "alias": a.Alias, "version": a.Version, "expiresAt": a.LeaseExpiresAt,
+		return op.respond(w, map[string]any{"assignment": map[string]any{
+			"workspaceId": a.WorkspaceID, "projectId": a.ProjectID, "taskId": a.TaskID, "attemptId": a.AttemptID, "nodeId": a.NodeID,
+			"targetAlias": a.Alias, "version": a.Version, "leaseExpiresAt": a.LeaseExpiresAt.UTC(), "input": a.Input,
 		}})
 	}
 	if err = n.Scheduler.Heartbeat(ctx, key, n.Instance, 30*time.Second); err != nil {

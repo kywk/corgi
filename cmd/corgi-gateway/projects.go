@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,6 +16,31 @@ import (
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/scheduler"
 )
+
+func (g gateway) listWorkspaces(ctx context.Context, c cp.Command) (any, error) {
+	rows, err := g.pool.Query(ctx, `SELECT w.workspace_id,w.name,w.created_at,m.role
+ FROM identity_workspace_members m JOIN identity_admin_users u USING(user_id)
+ JOIN identity_workspaces w USING(workspace_id)
+ WHERE m.user_id=$1 AND u.enabled AND w.enabled ORDER BY w.workspace_id`, c.Actor)
+	if err != nil {
+		return nil, err
+	}
+	menu := c.Query.Get("view") == "menu"
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
+		var id, name, role string
+		var created time.Time
+		if err := row.Scan(&id, &name, &created, &role); err != nil {
+			return nil, err
+		}
+		item := map[string]any{"id": id, "name": name}
+		if !menu && (role == "workspace admin" || role == "superadmin") {
+			item["status"] = "active"
+			item["createdAt"] = created.UTC()
+		}
+		return item, nil
+	})
+	return map[string]any{"workspaces": items}, err
+}
 
 func (g gateway) scopes(ctx context.Context, actor string) ([]catalog.Scope, error) {
 	rows, err := g.pool.Query(ctx, `SELECT p.workspace_id,p.project_id FROM identity_workspace_members m JOIN identity_admin_users u USING(user_id)

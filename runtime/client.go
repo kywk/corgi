@@ -63,7 +63,8 @@ type Assignment struct {
 	ConsumerTools  []ConsumerTool `json:"consumer_tools,omitempty"`
 	OutputRequired bool           `json:"output_required,omitempty"`
 	Lease
-	ExpiresAt          time.Time                      `json:"expiresAt"`
+	ExpiresAt          time.Time                      `json:"leaseExpiresAt"`
+	TargetAlias        string                         `json:"targetAlias"`
 	TaskID             string                         `json:"taskId"`
 	ProjectID          string                         `json:"projectId"`
 	WorkspaceID        string                         `json:"workspaceId"`

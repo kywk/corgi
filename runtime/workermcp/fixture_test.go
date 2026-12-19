@@ -245,7 +245,7 @@ func (f *fixture) beat() map[string]any {
 			assignments = append(assignments, a)
 		} else {
 			assignments = append(assignments, map[string]any{"attemptId": a.AttemptID, "taskId": a.TaskID,
-				"version": a.LeaseVersion, "expiresAt": a.ExpiresAt, "cancel_requested": true, "reason_code": f.cancelReason})
+				"version": a.LeaseVersion, "leaseExpiresAt": a.ExpiresAt, "cancel_requested": true, "reason_code": f.cancelReason})
 		}
 	}
 	agent := map[string]any{"node_id": "node-test", "kind": "worker", "mode": "self_managed", "model_route": route}

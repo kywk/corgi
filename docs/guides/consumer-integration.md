@@ -1,6 +1,8 @@
 # 從 REST 探索到標準呼叫
 
-先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。以下環境變數供四份範例共用，請換成測試環境的值。
+先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[受管節點領件](../../examples/managed-node/README.md#領取任務)時會收到最新一次送出的輸入。執行租約由節點指定，預設 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
+
+以下環境變數供四份範例共用，請換成測試環境的值。
 
 ```sh
 export CORGI_URL=https://gateway.example.invalid/gw
