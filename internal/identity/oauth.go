@@ -1,9 +1,10 @@
-// Package identity verifies OAuth credentials independently of consumer authorization.
+// Package identity authenticates administrators and consumers and checks scoped access.
 package identity
 
 import (
 	"bytes"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	platformcrypto "github.com/whippet/corgi/internal/platform/crypto"
 )
 
 var ErrInvalidToken = errors.New("invalid OAuth access token")
@@ -21,6 +24,8 @@ var ErrInvalidToken = errors.New("invalid OAuth access token")
 type Verifier struct {
 	issuer, audience string
 	keys             map[string]*rsa.PublicKey
+	kid              string
+	edKey            ed25519.PublicKey
 }
 
 // Principal identifies a service when UserSubject is empty. Resolve the active
@@ -44,7 +49,7 @@ func NewVerifier(issuer, audience string, jwks []byte) (*Verifier, error) {
 	if !validID(issuer) || !validID(audience) || json.Unmarshal(jwks, &set) != nil {
 		return nil, invalid
 	}
-	v := &Verifier{issuer, audience, make(map[string]*rsa.PublicKey)}
+	v := &Verifier{issuer: issuer, audience: audience, keys: make(map[string]*rsa.PublicKey)}
 	for _, k := range set.Keys {
 		if k.Kty != "RSA" || (k.Alg != "" && k.Alg != "RS256") ||
 			(k.Use != "" && k.Use != "sig") || (k.Ops != nil && !slices.Contains(k.Ops, "verify")) {
@@ -67,6 +72,14 @@ func NewVerifier(issuer, audience string, jwks []byte) (*Verifier, error) {
 		return nil, invalid
 	}
 	return v, nil
+}
+
+// NewEd25519Verifier pins a single EdDSA issuer independently of RS256 JWKS.
+func NewEd25519Verifier(issuer, audience, kid string, key ed25519.PublicKey) (*Verifier, error) {
+	if !validID(issuer) || !validID(audience) || !validID(kid) || len(key) != ed25519.PublicKeySize {
+		return nil, ErrInvalidToken
+	}
+	return &Verifier{issuer: issuer, audience: audience, kid: kid, edKey: slices.Clone(key)}, nil
 }
 
 func decode(s string) ([]byte, error) {
@@ -113,7 +126,7 @@ func (o object) str(name string) string {
 	return s
 }
 
-// Verify accepts a compact RFC 9068 RS256 access token with integer dates.
+// Verify accepts a compact RFC 9068 access token with integer dates.
 // The issuer must attest grant_type: client_credentials (sub = client_id)
 // or authorization_code (sub = a distinct user). Unknown grants fail closed.
 func (v *Verifier) Verify(token string, now time.Time) (Principal, error) {
@@ -124,9 +137,21 @@ func (v *Verifier) Verify(token string, now time.Time) (Principal, error) {
 	}
 	header := parse(protected)
 	typ := header.str("typ")
-	key := v.keys[header.str("kid")]
-	if key == nil || header.str("alg") != "RS256" || header["crit"] != nil || header["b64"] != nil ||
+	if header["crit"] != nil || header["b64"] != nil ||
 		(!strings.EqualFold(typ, "at+jwt") && !strings.EqualFold(typ, "application/at+jwt")) {
+		return Principal{}, ErrInvalidToken
+	}
+	if v.edKey != nil {
+		if header.str("alg") != "EdDSA" || header.str("kid") != v.kid {
+			return Principal{}, ErrInvalidToken
+		}
+		if _, err := platformcrypto.VerifyJWS(v.edKey, v.kid, token); err != nil {
+			return Principal{}, ErrInvalidToken
+		}
+		return v.validate(parse(body), now.Unix())
+	}
+	key := v.keys[header.str("kid")]
+	if key == nil || header.str("alg") != "RS256" {
 		return Principal{}, ErrInvalidToken
 	}
 	sig, err := decode(signature)
