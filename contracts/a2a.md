@@ -27,6 +27,8 @@ Content-Type: application/a2a+json
 {"message":{"messageId":"notes-first","role":"ROLE_USER","parts":[{"data":{"text":"合成筆記"}}]},"configuration":{"returnImmediately":true}}
 ```
 
+現行 [Gateway](../internal/dataplane/a2a/task.go) 要求 ROLE_USER、非空 messageId 及單一 data 區塊。串流沿用相同本文，改送 `message:stream` 並帶 `Accept: text/event-stream`。參見[三語 SDK 串流與逾時](../docs/guides/consumer-integration.md#三語-sdk-串流)。
+
 取得 `task.id` 後，沿用原身分、專案與別名查詢 `status.state`。串流中斷時先查詢，尚未終止才重新訂閱。收到 `TASK_STATE_INPUT_REQUIRED` 時，沿用 `taskId`、`contextId`，以新的 `messageId` 補件。完成後從 `artifacts[].parts[]` 讀取成果。
 
 ## 選用的 A2A Extensions
@@ -44,7 +46,7 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
 }
 ```
 
-回傳資料以完整 URI 作為 Task 或 Artifact 的 `metadata` 鍵。以下為欄位示意，簽章與摘要使用佔位值。
+回傳資料以完整 URI 作為 Task 的 `metadata` 鍵。以下為欄位示意，簽章與摘要使用佔位值。
 
 ```json
 {
@@ -68,6 +70,12 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
 
 - **執行回條**。消費端從受信任的 Gateway 取得 `GET /v1/.well-known/jwks.json`，以 `kid` 選擇公鑰，離線驗證 JWS。核對簽署內容、任務識別碼與實際輸出摘要。缺少回條或驗證失敗時，不得標記為已驗證。
 - **生效資源版本快照**。記錄該次執行實際載入的 Skill 與 Harness 固定版本。日後查核沿用這份快照，即使資源已發布新版也不替換。
+
+## 離線驗證執行回條
+
+1. 查詢完成的任務時帶 `A2A-Extensions: https://corgi.internal/ext/receipt/v1`，保存 Task metadata 中該 URI 的值、預期 taskId、可信的 JWKS 和成果原始位元組。
+2. [排程器](../internal/scheduler/receipt.go)以 PostgreSQL jsonb 正規化後的值產生 canonical JSON，遞迴排序物件鍵、保留陣列順序並移除多餘空白。數字如 `1e3` 可能變成 `1000`。驗證時從 HTTP 回應擷取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，排除外層欄位與換行。保留原始跳脫和大整數精度，勿使用 finish 本文或將 SDK 解析結果重新序列化。
+3. 離線傳入 `(receipt, jwks, taskId, output)`，分別呼叫 [Go](../sdks/go/README.md) 的 `corgi.VerifyReceipt`、[Java](../sdks/java/README.md) 的 `Receipt.verifyReceipt` 或 [Node.js](../sdks/node/README.md) 的 `verifyReceipt`。只有回傳 true 才代表 Ed25519 簽章、簽署欄位、任務 ID 和 outputSha256 全部符合。
 
 ## 成果下載與 MCP
 

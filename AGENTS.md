@@ -36,4 +36,6 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 | 節點、排程與部署 | [接入設定](examples/managed-node/README.md)、[HA 驗收](docs/architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |
 | 管理台 | [前端](ui/admin)、[設計系統](ui/packages/design-system)。由 Gateway 驗證身分、動作與範圍，附瀏覽器驗證結果。 |
 
+核對資料面時，涵蓋[三語 SSE 與逾時](docs/guides/consumer-integration.md#三語-sdk-串流)、[子案授權與節點資格](docs/guides/subproject-consumer.md)、[領件與完成](contracts/agent-nodes-v1.md)及 [canonical JSON 回條驗簽](contracts/a2a.md#離線驗證執行回條)。契約檢查執行 `go test -race ./contracts/...`。
+
 直接修改 [Flyway V1](db/migrations/V1__baseline.sql)，維持單一基線。交付時區分已通過的編譯、模擬、契約與實機測試，列出略過或尚待環境驗證的項目。

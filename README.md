@@ -10,6 +10,8 @@ Corgi 是可在地端部署的 Agent Gateway。服務先用 Workspace API Key �
 | 為不同租戶建立隔離的執行範圍 | [Subproject 佈建與驗證](examples/subproject-provisioning/README.md) |
 | 接入地端執行資源 | [受管 Node 與 worker-mcp](examples/managed-node/README.md) |
 
+三語 SDK 支援 [A2A SSE 串流與自訂 HTTP 逾時](docs/guides/consumer-integration.md#三語-sdk-串流)。完成後可用 [receipt/v1 離線驗簽](contracts/a2a.md#離線驗證執行回條)。建立子案的 API Key 可立即探索母案已啟用且核准的目標，詳見[授權與節點資格](docs/guides/subproject-consumer.md)。
+
 ## 從空庫啟動
 
 準備 Go（版本見 [go.mod](go.mod)）、Flyway CLI 或 Docker、PostgreSQL、Redis 及 S3 相容儲存。v2 採單一 [Flyway V1](db/migrations/V1__baseline.sql)，僅支援從空庫建立，不提供舊資料升級或回填。
@@ -35,6 +37,6 @@ go run ./cmd/corgi-gateway --mode=all
 | `--mode=data-plane` | Agent Card、A2A HTTP+JSON／JSON-RPC、專案 MCP |
 | `--mode=worker` | 回收過期任務與投遞 Webhook，不開 HTTP 監聽 |
 
-地端 HA 使用負載平衡器與多個 Gateway，共享 PostgreSQL HA、Redis HA、MinIO 叢集及一致的簽章與加密設定。分角色部署時三種職責都要有執行個體。詳見[路由與故障驗收](docs/architecture/execution.md)。
+地端 HA 使用負載平衡器與多個 Gateway，共享 PostgreSQL HA、Redis HA、MinIO 叢集及一致的簽章與加密設定。分角色部署時三種職責都要有執行個體。詳見[通用部署](deploy/README.md)與[路由及故障驗收](docs/architecture/execution.md)。
 
 [系統規格](SPEC.md) · [開發導覽](AGENTS.md) · [需求與計畫](docs/requirements/README.md)
