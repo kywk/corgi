@@ -74,7 +74,12 @@ func (a Admin) handle(w http.ResponseWriter, r *http.Request, op route) error {
 	} else {
 		origin := a.Sessions.Origin
 		u, e := url.Parse(origin)
-		if e != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" || origin != u.Scheme+"://"+u.Host || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != origin {
+		if e != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" || origin != u.Scheme+"://"+u.Host {
+			return identity.ErrDenied
+		}
+		origins := r.Header.Values("Origin")
+		safeMethod := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if len(origins) > 1 || (len(origins) == 1 && origins[0] != origin) || (len(origins) == 0 && !safeMethod) {
 			return identity.ErrDenied
 		}
 		switch op.Name {
