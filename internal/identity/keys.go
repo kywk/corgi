@@ -220,3 +220,14 @@ func (s *Store) AuthenticateBearer(r *http.Request, v *Verifier, g ProjectGrant,
 	}
 	return p, nil
 }
+
+// KeyWorkspace resolves only the routing scope. AuthenticateKey must still
+// validate the selected project, client and workspace.
+func (s *Store) KeyWorkspace(ctx context.Context, token string) (string, error) {
+	if token == "" {
+		return "", ErrDenied
+	}
+	var w string
+	err := s.pool.QueryRow(ctx, "SELECT workspace_id FROM identity_api_keys WHERE key_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())", digest(token)).Scan(&w)
+	return w, checked(err)
+}

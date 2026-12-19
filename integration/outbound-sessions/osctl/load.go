@@ -134,7 +134,7 @@ func runLoad(ctx context.Context, admin api, run string, c loadConfig, out func(
 
 	var db *sql.DB
 	if c.dsn != "" {
-		db, _ = sql.Open("postgres", c.dsn)
+		db, _ = sql.Open("pgx", c.dsn)
 		defer db.Close()
 	}
 	var samples []loadSample

@@ -171,7 +171,9 @@ func SubscriptionOperations(store events.Store, scopes func(context.Context, str
 					return nil, err
 				}
 				for _, s := range list {
-					out = append(out, subscription(s))
+					if !strings.HasPrefix(s.ID, "a2a:") {
+						out = append(out, subscription(s))
+					}
 				}
 			}
 			return out, nil
@@ -186,6 +188,9 @@ func SubscriptionOperations(store events.Store, scopes func(context.Context, str
 				return nil, status(400)
 			}
 			id := c.Path["id"]
+			if strings.HasPrefix(id, "a2a:") {
+				return nil, identity.ErrDenied
+			}
 			s, err := store.Get(ctx, req.WorkspaceID, req.ProjectID, id)
 			create := errors.Is(err, pgx.ErrNoRows)
 			if err != nil && !create {

@@ -30,4 +30,4 @@ Project 的試跑，可從試跑明細開啟 Rudy。接手者依自己的資源�
 3. 在預檢核對目的地、工單標題、Project 及費用，再確認建立工單並開始試跑。API 使用 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start` 與 `{"confirm_external_write":true}`。保留試跑網址或 `run_id`，重新整理或重送可回原工作。
 4. 結果待確認時用「查詢原工單」對帳。核對 `work_id`、站點回報的 `ticket_id` 及 `external_result` 斷言。站點允許清理時勾選該工單的確認，再送出「清理測試工單」。清理失敗時在同筆紀錄重試，確認工單編號仍可查詢。 [整合驗收](../../integration/README.md#rudy-外部測試站與工單)
 
-在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudySandbox(Routing|Timeout|TestSite)?$'`。
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 舊單體（已移除）。

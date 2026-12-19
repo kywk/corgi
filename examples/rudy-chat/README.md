@@ -33,4 +33,4 @@ Idempotency-Key: example-support-question
 
 呼叫問答 API 時可帶 `"scope": {}` 與 `"context": {"page": "rudy", "gateway_draft_id": "rudy-first-gateway", "draft_version": 1}`。Harness 或 Skill 草稿改帶 `"context": {"page": "agent-resources", "resource_id": "example-resource", "draft_version": 1}`。Project 自有資源的 `scope` 填其已確認的 Workspace 與 Project。ID 與版本取自已儲存的草稿，Token 硬上限取自客服 `plan.hard_limit_tokens`。 [草稿引用契約](../../contracts/rudy-chat-v1.md#草稿頁面引用)
 
-在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudyChat(DraftContexts|HistoryIntegration)?$'`。
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 舊單體（已移除）。

@@ -1,5 +1,4 @@
-// Package store supplies the project-scoped scheduler read model. Publication
-// policy, remote mappings and callback registration belong to the deployment.
+// Package store binds publication, task, remote and callback records to an authenticated caller.
 package store
 
 import (
@@ -13,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/protocol"
@@ -20,7 +20,10 @@ import (
 )
 
 type Tasks struct {
-	Pool *pgxpool.Pool
+	RemoteEndpoints []string
+	Issue           func(context.Context, catalog.Scope, string) (string, string, error)
+	Objects         artifact.Objects
+	Pool            *pgxpool.Pool
 	a2a.Caller
 	ReceiptKey ed25519.PublicKey
 	KeyID      string
@@ -69,7 +72,7 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 	if err != nil || !results || t.Status != "succeeded" {
 		return t, err
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT a.artifact_id,a.parts FROM scheduler_tasks t JOIN scheduler_task_artifacts a USING(workspace_id,project_id,task_id)
+	rows, err := s.Pool.Query(ctx, `SELECT a.artifact_id,a.parts,coalesce(a.object_key,''),coalesce(a.sha256,''),coalesce(a.media_type,'') FROM scheduler_tasks t JOIN scheduler_task_artifacts a USING(workspace_id,project_id,task_id)
  WHERE `+owner+` AND t.alias=$5 AND t.task_id=$6 ORDER BY a.created_at,a.artifact_id`, args...)
 	if err != nil {
 		return t, err
@@ -78,14 +81,23 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 	for rows.Next() {
 		var a artifact.Result
 		var body json.RawMessage
-		if err := rows.Scan(&a.Artifact, &body); err != nil {
+		var object, hash, media string
+		if err := rows.Scan(&a.Artifact, &body, &object, &hash, &media); err != nil {
 			return t, err
 		}
-		if !json.Valid(body) {
-			return t, protocol.ErrState
-		}
 		a.Task = id
-		a.Parts = []artifact.Output{{Info: artifact.Info{Kind: "data", MediaType: "application/json"}, Body: body}}
+		if object != "" {
+			out, err := artifact.ReadObject(ctx, s.Objects, object, hash, media)
+			if err != nil {
+				return t, err
+			}
+			a.Parts = []artifact.Output{out}
+		} else {
+			if !json.Valid(body) {
+				return t, protocol.ErrState
+			}
+			a.Parts = []artifact.Output{{Info: artifact.Info{Kind: "data", MediaType: "application/json"}, Body: body}}
+		}
 		t.Artifacts = append(t.Artifacts, a)
 	}
 	return t, rows.Err()

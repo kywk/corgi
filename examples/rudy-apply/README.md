@@ -45,7 +45,7 @@ Content-Type: application/json
 
 請求如需比較目前發布版，加上該版的 `baseline_revision`。需要真實工單時，可將 [核准測試站案例](../rudy-sandbox/ticket-case.json) 的 `test_site_id` 和工單案例加入必要方案。只勾替身案例時依舊可獨立試跑。確認真實工單試跑後，若結果待確認，先開啟原紀錄並以「查詢原工單」取得站點編號。 [HTTP 契約](../../contracts/rudy-apply-v1.md) · [整合驗收](../../integration/README.md#rudy-工單與發布證據交會)
 
-在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudyApply(Workspace|ModelVersions|ResourceEvidence|TicketEvidence)$'`。
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 舊單體（已移除）。
 
 ## 客服平台驗收案例
 

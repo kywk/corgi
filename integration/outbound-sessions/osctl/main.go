@@ -98,7 +98,7 @@ func cmdDatabase(ctx context.Context, args []string) int {
 	if command == "" {
 		return 2
 	}
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "無法開啟隔離 PostgreSQL")
 		return 1

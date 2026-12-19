@@ -30,4 +30,4 @@ curl -fsS -b "$RECIPIENT_COOKIE_JAR" "$root/handoffs/$handoff?project_id=$projec
 curl -fsS -b "$OWNER_COOKIE_JAR" -X DELETE "$root/conversations/$conversation?project_id=$project"
 ```
 
-在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudyHistory(Handoff|GatewayAudit|Sandbox)$'`。 [API 契約](../../contracts/rudy-history-v1.md) · [RUDY-06 驗收](../../integration/README.md#rudy-06-私人歷程與交接)
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 舊單體（已移除）。 [API 契約](../../contracts/rudy-history-v1.md) · [RUDY-06 驗收](../../integration/README.md#rudy-06-私人歷程與交接)

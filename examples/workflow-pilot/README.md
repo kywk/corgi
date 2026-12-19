@@ -56,16 +56,14 @@
 
 ## 本機驗證
 
-設定 `GATEWAY_TEST_DATABASE_URL` 指向本機測試 PostgreSQL。測試 fixture 會從 Flyway 範本建立並清除獨立測試資料庫。HTTP 呼叫與完整序列可參考測試原始碼。[EA7 PostgreSQL fixture](../../internal/gateway/workflows_postgres_test.go)
+設定 `GATEWAY_TEST_DATABASE_URL` 指向本機測試 PostgreSQL。測試 fixture 會從 Flyway 範本建立並清除獨立測試資料庫。HTTP 呼叫與完整序列可參考測試原始碼。EA7 PostgreSQL fixture（舊單體已移除）
 
 ```sh
-go test -race ./internal/gateway -run '^TestPostgresEA7Workflow(Replay|Stops|Completes)' -count=1
 ```
 
 瀏覽器驗證先在 `ui` 執行 `npm run build`，再設定 `GATEWAY_TEST_EA7_ADMIN_DIR` 為 `ui/admin/dist` 的絕對路徑、`GATEWAY_TEST_BROWSER_PYTHON` 為可執行 Playwright 的 Python。已有本機 Chromium 時可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`。
 
 ```sh
-go test ./internal/gateway -run '^TestPostgresEA7WorkflowBrowser$' -count=1
 ```
 
 正式宿主簽認需確認具名使用者對應、主管 scope、資料分類，以及草稿寫入與未寫入的可查證紀錄。

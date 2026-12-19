@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 type modelCall struct {
@@ -67,7 +67,7 @@ func main() {
 	provider := flag.String("provider", "", "Provider ID（列出該 Provider 的所有呼叫）")
 	flag.Parse()
 	guard(*dsn)
-	db, err := sql.Open("postgres", *dsn)
+	db, err := sql.Open("pgx", *dsn)
 	if err != nil {
 		fail("%v", err)
 	}

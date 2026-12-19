@@ -49,13 +49,15 @@ const publishSQL = `WITH batch AS (
 ), published AS (
  UPDATE events_event_outbox o SET published_at=now() FROM batch b
  WHERE (o.workspace_id,o.project_id,o.event_id)=(b.workspace_id,b.project_id,b.event_id)
- RETURNING o.workspace_id,o.project_id,o.event_id,o.event_type
+ RETURNING o.workspace_id,o.project_id,o.event_id,o.event_type,o.payload
 )
 INSERT INTO events_event_deliveries(workspace_id,project_id,event_id,subscription_id)
 SELECT workspace_id,project_id,event_id,subscription_id FROM published
- JOIN events_subscription_types USING(workspace_id,project_id,event_type)
+ JOIN events_subscription_types t USING(workspace_id,project_id)
  JOIN events_event_subscriptions USING(workspace_id,project_id,subscription_id)
- WHERE enabled ON CONFLICT DO NOTHING`
+ WHERE enabled AND (t.event_type=published.event_type OR
+ (published.event_type='task.updated' AND t.event_type=published.payload->'subject'->>'topic'))
+ ON CONFLICT DO NOTHING`
 
 // next_attempt_at doubles as a crash-recovery lease. Increment attempts
 // under the lock so a late completion cannot overwrite a newer claim.

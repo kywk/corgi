@@ -99,6 +99,6 @@ Project 發布版本獨立保存。發布清冊、公司版本與分配版本各
 
 `AdminConfig.EvaluationScopes` 使用 `{workspace_id,project_id}`，並各自配置隔離模型帳號。Project 與公司版試跑使用同範圍及 Agent 的案例集，Project 執行紀錄以 `target` 識別，歷史由對應入口讀取。報價綁操作者、版本與執行定義。更新候選草稿須重新報價。試跑記錄 `execution_kind: "evaluation"`，費用寫入隔離試跑紀錄。
 
-在設定專用 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後，使用 `go test -race -count=1 ./internal/gateway -run 'TestPostgresPublication'` 重跑發布競爭、封鎖解除、跨範圍拒絕與實際隔離試跑。
+在設定專用 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後，使用 舊單體（已移除） 重跑發布競爭、封鎖解除、跨範圍拒絕與實際隔離試跑。
 
 群組可在 `settings.groups[id].allow_failover` 明確允許改派，預設為 false。發布時固化於版本政策。遠端派送須有未送達或執行前拒絕的證據，重新檢查授權與額度。結果未知時只進行對帳。受管成果預設要求符合 output_schema 的 JSON，文字與檔案須另於 `contract.semantics.artifact_media_types` 指定允許的 MIME 類型。

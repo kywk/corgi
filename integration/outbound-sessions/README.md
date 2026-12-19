@@ -67,7 +67,6 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 
 ```sh
 go test ./internal/connector/session -run '^TestConnectorProtocols$'
-go test -v ./internal/gateway -run '^TestPostgresConnectorAT19$' -count=1
 ```
 
 第二項需設定隔離的 GATEWAY_TEST_DATABASE_URL。驗證兩個 Gateway 共用 Flyway 資料庫，僅 Connector 的測試傳輸能到達上游。替換、逾期、撤權後，舊連線不得領取或完成工作。測試略過不算通過。

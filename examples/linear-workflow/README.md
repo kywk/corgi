@@ -10,4 +10,4 @@
 3. 遇到 waiting_approval 時，指定人員以管理 session 向 /v1/admin/workspaces/{workspace}/projects/{project_id}/linear-runs/{run_id}/approval 送出回應內的 node_id、task_id、approval_version。宿主執行 `python3 host.py resume "$RUN_ID"`。如失去啟動回應，使用相同請求及原鍵重送。已知 run_id 時一律 resume 查回。
 4. 停止用 `python3 host.py cancel "$RUN_ID"`。若需對帳，先依 task_id、attempt_id 核對宿主實際寫入紀錄，以 `python3 host.py report "$RUN_ID"` 從 stdin 讀取契約中的對帳 JSON。證據不足用 unknown，確認已寫入用 applied，確認未寫入且已阻止後續寫入才用 not_applied。對帳不會重新派工或替代模型帳本結算。
 
-在本目錄執行 `python3 -B -m unittest -v test_host` 驗證路徑與拒絕無效專案。離線驗證可從儲存庫根目錄執行 `python3 -B integration/linear_workflow_host.py`。具 Flyway 測試環境時再執行 `go test ./internal/gateway -run '^TestPostgresLinearWorkflow$' -count=1`。
+在本目錄執行 `python3 -B -m unittest -v test_host` 驗證路徑與拒絕無效專案。離線驗證可從儲存庫根目錄執行 `python3 -B integration/linear_workflow_host.py`。具 Flyway 測試環境時再執行 舊單體（已移除）。

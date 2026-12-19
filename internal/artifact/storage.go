@@ -118,3 +118,21 @@ func verifyUpload(ctx context.Context, store Objects, key string, b []byte, info
 	}
 	return nil
 }
+
+// ReadObject verifies a scheduler result before exposing it to the caller.
+func ReadObject(ctx context.Context, objects Objects, key, hash, media string) (Output, error) {
+	if objects == nil || hash == "" {
+		return Output{}, ErrStorage
+	}
+	r, err := objects.Get(ctx, key)
+	if err != nil {
+		return Output{}, ErrStorage
+	}
+	defer r.Close()
+	const maxSize = 32 << 20
+	b, err := io.ReadAll(io.LimitReader(r, maxSize+1))
+	if err != nil || len(b) > maxSize || digest(b) != hash {
+		return Output{}, ErrStorage
+	}
+	return Output{Info: Info{Kind: "file", MediaType: media, Size: int64(len(b)), SHA256: hash}, Body: b}, nil
+}

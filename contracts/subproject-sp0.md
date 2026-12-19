@@ -6,9 +6,9 @@
 
 | 來源 | 現行約束 | 接入時須改動 |
 | --- | --- | --- |
-| [HTTP v1](http-v1.md) 與 [Gateway 握手](../internal/gateway/consumer_registration.go) | discover 使用 ref，母案欄為 null，建立權為 false。[身分解析](../internal/gateway/consumer_identity.go) 依 Key 所屬工作區查案 | 增加結構化選案、核准母案建立權與穩定子案映射 |
-| [v1](openapi-v1.json) 與 當時的註冊規格 | 均無子案路由。RegistrationProjectRequest／ProjectRequest 必填 ref 且封閉。HandshakeProject／ProjectResult 限 null、false。v1 ConsumerProjectSummary 亦限 null | 同批更新兩份握手 schema、摘要、路由與錯誤。WorkspaceGrant 的 boolean default false 只描述預設，[Gateway](../internal/gateway/key_grants.go) 拒絕啟用列填 true，停用列清為 false |
-| [普通建立](../internal/gateway/scopes.go) | POST /v1/admin/workspaces/{workspace_id}/projects 的 CreateProjectRequest 僅收 name、slug、background、limits、policy。[decode](../internal/gateway/http.go) 拒絕未知欄位 | 保持封閉，普通建立不可指定母案、配給或啟用。limits、policy 仍為合法一般欄位 |
+| [HTTP v1](http-v1.md) 與 Gateway 握手（舊單體已移除） | discover 使用 ref，母案欄為 null，建立權為 false。身分解析（舊單體已移除） 依 Key 所屬工作區查案 | 增加結構化選案、核准母案建立權與穩定子案映射 |
+| [v1](openapi-v1.json) 與 當時的註冊規格 | 均無子案路由。RegistrationProjectRequest／ProjectRequest 必填 ref 且封閉。HandshakeProject／ProjectResult 限 null、false。v1 ConsumerProjectSummary 亦限 null | 同批更新兩份握手 schema、摘要、路由與錯誤。WorkspaceGrant 的 boolean default false 只描述預設，Gateway（舊單體已移除） 拒絕啟用列填 true，停用列清為 false |
+| 普通建立（舊單體已移除） | POST /v1/admin/workspaces/{workspace_id}/projects 的 CreateProjectRequest 僅收 name、slug、background、limits、policy。decode（舊單體已移除） 拒絕未知欄位 | 保持封閉，普通建立不可指定母案、配給或啟用。limits、policy 仍為合法一般欄位 |
 | [Go](../sdks/go/registration.go) | 握手驗證拒絕非 nil ParentProjectID 或 true CreateSubproject | 分開檢查母案、子案及選案對應 |
 | [Java](../sdks/java/src/main/java/com/whippet/corgi/sdk/RegistrationProtocol.java) | 比對 ref 與 ID／Slug，拒絕 true，轉存 parentProjectId，該檢查未限制其必為 null | 驗證完整母子關係，保留來源身分 |
 | [Node.js](../sdks/node/src/registration.ts) | ProjectSummary 可為 string 或 null，ProjectResult 縮為 null、false，握手用 Ajv 驗證 | 同步型別、schema 與執行期比對 |
