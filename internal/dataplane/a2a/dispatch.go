@@ -1,0 +1,351 @@
+package a2a
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
+	remote "github.com/whippet/corgi/internal/connector/a2a"
+	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/httpkit"
+	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/registry"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+type Identity interface {
+	AuthenticateKey(context.Context, identity.Scope, string) (identity.APIKey, error)
+}
+type Catalog interface {
+	ListAvailableAgents(context.Context, catalog.Access, string, string) ([]catalog.AvailableAgent, string, error)
+}
+type Scheduler interface {
+	WakeOne(context.Context, scheduler.TaskKey) error
+	Submit(context.Context, scheduler.Task, json.RawMessage, map[string]string) (scheduler.Task, error)
+	Supplement(context.Context, scheduler.Task, json.RawMessage) (scheduler.Task, error)
+	Cancel(context.Context, scheduler.Task) (scheduler.Task, error)
+	Reject(context.Context, scheduler.Task) (scheduler.Task, error)
+}
+type Billing interface {
+	Release(context.Context, billing.Reservation) error
+	Reserve(context.Context, billing.Task, string, string, string, time.Time) (billing.Reservation, error)
+}
+
+// Route is a server-owned, authorized publication revision. For existing
+// tasks the repository resolves the original revision and upstream IDs.
+type Route struct {
+	protocol.Publication
+	Revision                  int64
+	Requirements              map[string]string
+	Remote                    *registry.Interface
+	RemoteTask, RemoteContext string
+	Amount, Currency          string
+}
+
+// Repository is scoped by Open to the canonical project, client and tenant.
+// Lookup checks action grants and task ownership, including for MCP's empty
+// alias. List and Push enforce the same constraints in storage.
+type Repository interface {
+	Admit(context.Context, billing.Reservation, string) error
+	Lookup(context.Context, protocol.Target) (Route, error)
+	Get(context.Context, string, string, bool) (protocol.Task, error)
+	List(context.Context, protocol.Query) (protocol.Page, error)
+	Push(context.Context, string, string, string, protocol.PushConfig) ([]protocol.PushConfig, error)
+	Evidence(context.Context, protocol.Task) (*scheduler.Receipt, *Resources, error)
+	RecordRemote(context.Context, Route, protocol.Message, sdk.SendMessageResult) (protocol.Task, error)
+}
+
+type Caller struct {
+	identity.ProjectGrant
+	KeyID, Tenant string
+}
+type Dispatcher struct {
+	Identity  Identity
+	Catalog   Catalog
+	Scheduler Scheduler
+	Billing   Billing
+	Open      func(context.Context, Caller) (Repository, error)
+}
+
+func (d Dispatcher) APIKey(workspace string) Bind {
+	return func(r *http.Request, project string) (Session, error) {
+		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || len(r.Header.Values("Authorization")) != 1 {
+			return Session{}, protocol.ErrAuth
+		}
+		k, err := d.Identity.AuthenticateKey(r.Context(), identity.Scope{WorkspaceID: workspace, ProjectID: project}, token)
+		if err != nil {
+			return Session{}, protocol.ErrAuth
+		}
+		if k.WorkspaceID != workspace || !slices.Contains(k.Projects, project) {
+			return Session{}, protocol.ErrDenied
+		}
+		return d.Session(r.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
+	}
+}
+
+// Session also accepts a caller authenticated by an OAuth project-grant middleware.
+func (d Dispatcher) Session(ctx context.Context, c Caller) (Session, error) {
+	if c.WorkspaceID == "" || c.ProjectID == "" || c.ClientID == "" {
+		return Session{}, protocol.ErrDenied
+	}
+	repo, err := d.Open(ctx, c)
+	if err != nil {
+		return Session{}, err
+	}
+	s := &dispatch{Dispatcher: d, Caller: c, repo: repo}
+	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence}, nil
+}
+
+type dispatch struct {
+	Dispatcher
+	Caller
+	repo Repository
+}
+
+func (s *dispatch) available(ctx context.Context) (map[string]bool, error) {
+	access := catalog.Access{WorkspaceID: s.WorkspaceID, Projects: map[string]bool{s.ProjectID: true}}
+	agents, _, err := s.Catalog.ListAvailableAgents(ctx, access, s.ProjectID, "")
+	aliases := map[string]bool{}
+	for _, a := range agents {
+		if a.Status == "available" {
+			aliases[a.Alias] = true
+		}
+	}
+	return aliases, err
+}
+func (s *dispatch) Discover(ctx context.Context, alias string) ([]protocol.Publication, error) {
+	aliases, err := s.available(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pubs []protocol.Publication
+	for name := range aliases {
+		if alias != "" && name != alias {
+			continue
+		}
+		p, err := s.Resolve(ctx, protocol.Target{Alias: name, Action: "discover"})
+		if errors.Is(err, protocol.ErrDenied) || errors.Is(err, protocol.ErrMissing) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		pubs = append(pubs, p)
+	}
+	slices.SortFunc(pubs, func(a, b protocol.Publication) int { return strings.Compare(a.Alias, b.Alias) })
+	return pubs, nil
+}
+func (s *dispatch) route(ctx context.Context, q protocol.Target) (Route, error) {
+	p, err := s.repo.Lookup(ctx, q)
+	if err != nil {
+		return Route{}, err
+	}
+	if p.Alias == "" || q.Alias != "" && q.Alias != p.Alias || q.Tool != "" && q.Tool != p.ToolName {
+		return Route{}, protocol.ErrMissing
+	}
+	if q.Action == "invoke" || q.Action == "resume" {
+		aliases, err := s.available(ctx)
+		if err != nil {
+			return Route{}, err
+		}
+		if !aliases[p.Alias] {
+			return Route{}, protocol.ErrDenied
+		}
+	}
+	return p, nil
+}
+func (s *dispatch) Resolve(ctx context.Context, q protocol.Target) (protocol.Publication, error) {
+	p, err := s.route(ctx, q)
+	return p.Publication, err
+}
+
+var upstream = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: httpkit.SafeDialContext, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: time.Minute}}
+
+func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op string) (protocol.Task, error) {
+	req := remote.Request{Operation: op, MessageID: m.MessageID, TaskID: p.RemoteTask, ContextID: p.RemoteContext, Input: m.Input}
+	result, err := remote.Exchange(ctx, *p.Remote, upstream, req)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	return s.repo.RecordRemote(ctx, p, m, result)
+}
+
+func (s *dispatch) ref(alias, id string) scheduler.Task {
+	return scheduler.Task{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}, ClientID: s.ClientID, Tenant: s.Tenant, Alias: alias}
+}
+func scheduled(t scheduler.Task, err error) (protocol.Task, error) {
+	if errors.Is(err, scheduler.ErrConflict) || errors.Is(err, scheduler.ErrTransition) {
+		return protocol.Task{}, protocol.ErrState
+	}
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	status := map[scheduler.Status]string{scheduler.Submitted: "queued", scheduler.Canceled: "cancelled", scheduler.Rejected: "rejected"}[t.Status]
+	if status == "" {
+		return protocol.Task{}, protocol.ErrState
+	}
+	return protocol.Task{ID: t.TaskID, ContextID: t.ContextID, Alias: t.Alias, Version: t.Version, Status: status}, nil
+}
+func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task, error) {
+	action, op := "invoke", "send"
+	if m.TaskID != "" {
+		action, op = "resume", "input"
+	}
+	p, err := s.route(ctx, protocol.Target{Action: action, Alias: m.Alias, TaskID: m.TaskID, MessageID: m.MessageID})
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if m.Resolution != "" && m.Resolution != p.Resolution {
+		return protocol.Task{}, protocol.ErrState
+	}
+	ref := s.ref(p.Alias, m.TaskID)
+	ref.ContextID, ref.Revision = m.ContextID, p.Revision
+	if m.TaskID != "" {
+		prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)
+		if err != nil {
+			return protocol.Task{}, err
+		}
+		if prior.ContextID != m.ContextID || prior.Alias != p.Alias || prior.ID != m.TaskID {
+			return protocol.Task{}, protocol.ErrDenied
+		}
+		ref.Version = prior.Version
+		if prior.Status == "waiting_auth" {
+			op = "auth"
+		}
+	}
+	if p.Remote != nil {
+		return s.exchange(ctx, p, m, op)
+	}
+	if m.TaskID != "" {
+		return scheduled(s.Scheduler.Supplement(ctx, ref, m.Input))
+	}
+	if ref.ContextID == "" {
+		ref.ContextID = rand.Text()
+	}
+	if p.Amount != "" && (s.Billing == nil || p.Timeout <= 0 || p.Currency == "") {
+		return protocol.Task{}, protocol.ErrInvalid
+	}
+	requirements := p.Requirements
+	gate := ""
+	if p.Amount != "" {
+		gate = rand.Text()
+		requirements = map[string]string{}
+		maps.Copy(requirements, p.Requirements)
+		requirements[BudgetGate] = gate
+	}
+	t, err := s.Scheduler.Submit(ctx, ref, m.Input, requirements)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	// Reservations have a foreign key to scheduler_tasks. Fail closed on
+	// reservation failure and allow cleanup even after client disconnect.
+	if p.Amount != "" {
+		reservation, err := s.Billing.Reserve(ctx, billing.Task{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: t.TaskID}, s.KeyID, p.Amount, p.Currency, time.Now().Add(p.Timeout))
+		reserved := err == nil
+		if reserved {
+			err = s.repo.Admit(ctx, reservation, gate)
+		}
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_, rejectErr := s.Scheduler.Reject(cleanup, t)
+			if reserved && rejectErr == nil {
+				err = errors.Join(err, s.Billing.Release(cleanup, reservation))
+			}
+			return protocol.Task{}, errors.Join(err, rejectErr)
+		}
+		_ = s.Scheduler.WakeOne(ctx, t.TaskKey)
+	}
+	return scheduled(t, nil)
+}
+func (s *dispatch) Cancel(ctx context.Context, alias, id string) (protocol.Task, error) {
+	p, err := s.route(ctx, protocol.Target{Action: "cancel", Alias: alias, TaskID: id})
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if !p.Cancel {
+		return protocol.Task{}, protocol.ErrState
+	}
+	if p.Remote != nil {
+		return s.exchange(ctx, p, protocol.Message{Alias: p.Alias, TaskID: id}, "cancel")
+	}
+	prior, err := s.repo.Get(ctx, p.Alias, id, false)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if prior.ID != id || prior.Alias != p.Alias {
+		return protocol.Task{}, protocol.ErrDenied
+	}
+	ref := s.ref(p.Alias, id)
+	ref.Version = prior.Version
+	return scheduled(s.Scheduler.Cancel(ctx, ref))
+}
+func (s *dispatch) Get(ctx context.Context, alias, id string, results bool) (protocol.Task, error) {
+	p, err := s.route(ctx, protocol.Target{Action: "read", Alias: alias, TaskID: id})
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	t, err := s.repo.Get(ctx, p.Alias, id, results)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if t.Alias != p.Alias || t.ID != id {
+		return protocol.Task{}, protocol.ErrDenied
+	}
+	if p.Remote != nil && !t.Terminal() && !t.Interrupted() {
+		return s.exchange(ctx, p, protocol.Message{Alias: p.Alias, TaskID: id}, "reconcile")
+	}
+	return t, nil
+}
+func (s *dispatch) Watch(ctx context.Context, alias, id string, emit func(protocol.Task) error) error {
+	var last protocol.Task
+	for {
+		t, err := s.Get(ctx, alias, id, true)
+		if err != nil {
+			return err
+		}
+		if t.Version != last.Version || t.Status != last.Status {
+			if err := emit(t); err != nil {
+				return err
+			}
+			last = t
+		}
+		if t.Terminal() || t.Interrupted() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+func (s *dispatch) List(ctx context.Context, q protocol.Query) (protocol.Page, error) {
+	if _, err := s.Resolve(ctx, protocol.Target{Alias: q.Alias, Action: "read"}); err != nil {
+		return protocol.Page{}, err
+	}
+	return s.repo.List(ctx, q)
+}
+func (s *dispatch) Push(ctx context.Context, alias, id, action string, c protocol.PushConfig) ([]protocol.PushConfig, error) {
+	p, err := s.Resolve(ctx, protocol.Target{Action: "read", Alias: alias, TaskID: id})
+	if err != nil {
+		return nil, err
+	}
+	if !p.Push {
+		return nil, protocol.ErrDenied
+	}
+	return s.repo.Push(ctx, p.Alias, id, action, c)
+}
+
+// BudgetGate blocks claims until the matching reservation is durable.
+const BudgetGate = "corgi.internal/pending-budget"

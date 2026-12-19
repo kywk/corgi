@@ -1,0 +1,185 @@
+package a2a
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2acrypto"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/whippet/corgi/internal/platform/httpkit"
+	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+const ReceiptURI = scheduler.ReceiptURI
+const ResourcesURI = "https://corgi.internal/ext/resources/v1"
+
+type Revision struct {
+	ResourceID string `json:"resourceId"`
+	Revision   int64  `json:"revision"`
+}
+type Resources struct {
+	Skills    []Revision `json:"skills"`
+	Harnesses []Revision `json:"harnesses"`
+}
+
+// Evidence loads the immutable execution snapshot and scheduler-signed receipt
+// for this caller's task, never the current catalog revision.
+type Evidence func(context.Context, protocol.Task) (*scheduler.Receipt, *Resources, error)
+
+func (h handler) attach(ctx context.Context, t protocol.Task, out *a2a.Task) error {
+	if len(h.extensions) == 0 {
+		return nil
+	}
+	if h.evidence == nil {
+		return protocol.ErrMissing
+	}
+	receipt, resources, err := h.evidence(ctx, t)
+	if err != nil {
+		return err
+	}
+	out.Metadata = map[string]any{}
+	if h.extensions[ReceiptURI] && receipt != nil {
+		if receipt.TaskID != t.ID || receipt.JWS == "" {
+			return protocol.ErrInvalid
+		}
+		out.Metadata[ReceiptURI] = receipt
+	}
+	if h.extensions[ResourcesURI] && resources != nil {
+		out.Metadata[ResourcesURI] = resources
+	}
+	return nil
+}
+
+// Session must be bound afresh to one authenticated caller and canonical project.
+type Session struct {
+	ProjectID string
+	Service   protocol.TargetService
+	Evidence  Evidence
+}
+type Bind func(*http.Request, string) (Session, error)
+
+func (bind Bind) Authorize(w http.ResponseWriter, r *http.Request) (Session, bool) {
+	project := r.PathValue("projectId")
+	if project == "" || strings.ContainsAny(project, "/\\") {
+		http.NotFound(w, r)
+		return Session{}, false
+	}
+	s, err := bind(r, project)
+	if err != nil || s.ProjectID != project || s.Service == nil {
+		code := http.StatusForbidden
+		if errors.Is(err, protocol.ErrAuth) {
+			code = 401
+			w.Header().Set("WWW-Authenticate", "Bearer")
+		}
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: code})
+		return Session{}, false
+	}
+	return s, true
+}
+
+// Handler uses only the configured public origin and deployment prefix for signed URLs.
+func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.Handler, error) {
+	u, err := url.Parse(publicBase)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(key) != ed25519.PrivateKeySize || keyID == "" || bind == nil {
+		return nil, protocol.ErrInvalid
+	}
+	signer, err := a2acrypto.NewSigner(a2acrypto.SignerConfig{PrivateKey: key, KeyID: keyID})
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/projects/{projectId}/agents/{alias}/{operation...}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		alias := r.PathValue("alias")
+		if strings.ContainsAny(alias, "/\\") || alias == "." || alias == ".." {
+			http.NotFound(w, r)
+			return
+		}
+		session, ok := bind.Authorize(w, r)
+		if !ok {
+			return
+		}
+		base := strings.TrimRight(publicBase, "/") + "/v1/projects/" + url.PathEscape(session.ProjectID) + "/agents/" + url.PathEscape(alias)
+		h := handler{service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, extensions: map[string]bool{}}
+		for _, header := range r.Header.Values("A2A-Extensions") {
+			for _, uri := range strings.Split(header, ",") {
+				uri = strings.TrimSpace(uri)
+				if (uri == ReceiptURI || uri == ResourcesURI) && !h.extensions[uri] {
+					h.extensions[uri] = true
+					w.Header().Add("A2A-Extensions", uri)
+				}
+			}
+		}
+		op := r.PathValue("operation")
+		switch {
+		case op == ".well-known/agent-card.json":
+			if r.Method != "GET" {
+				w.Header().Set("Allow", "GET")
+				w.WriteHeader(405)
+				return
+			}
+			c, err := h.GetExtendedAgentCard(r.Context(), nil)
+			if err != nil {
+				status := 500
+				switch err {
+				case a2a.ErrUnauthorized:
+					status = 403
+				case a2a.ErrUnauthenticated:
+					status = 401
+				case a2a.ErrTaskNotFound:
+					status = 404
+				}
+				httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: status})
+				return
+			}
+			a2asrv.NewStaticAgentCardHandler(c, a2asrv.WithAgentCardCacheControl("private, no-store")).ServeHTTP(w, r)
+		case op == "a2a":
+			if r.Method != "POST" {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(405)
+				return
+			}
+			a2asrv.NewJSONRPCHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, r)
+		case strings.HasPrefix(op, "http/v1/"):
+			path := strings.TrimPrefix(op, "http/v1")
+			if path == "/card" {
+				path = "/extendedAgentCard"
+			}
+			req := r.Clone(r.Context())
+			req.URL.Path = path
+			req.URL.RawPath = ""
+			a2asrv.NewRESTHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, req)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	return mux, nil
+}
+
+// Clear httpkit's short write deadline only when the SDK commits an SSE
+// response. JSON-RPC streams share a URL with ordinary requests.
+type streamWriter struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *streamWriter) start() {
+	if w.started {
+		return
+	}
+	w.started = true
+	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	}
+}
+func (w *streamWriter) WriteHeader(code int)        { w.start(); w.ResponseWriter.WriteHeader(code) }
+func (w *streamWriter) Write(b []byte) (int, error) { w.start(); return w.ResponseWriter.Write(b) }
+func (w *streamWriter) Flush()                      { w.start(); _ = http.NewResponseController(w.ResponseWriter).Flush() }
