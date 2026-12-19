@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: corgi
+          POSTGRES_USER: corgi
+          POSTGRES_PASSWORD: ci-database-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U corgi -d corgi"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      GOWORK: "off"
+      FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/corgi?sslmode=disable
+      FLYWAY_USER: corgi
+      FLYWAY_PASSWORD: ci-database-password
+      GATEWAY_TEST_DATABASE_URL: postgres://corgi:ci-database-password@127.0.0.1:5432/corgi?sslmode=disable
+      GATEWAY_TEST_TEMPLATE_DATABASE: corgi
+      GATEWAY_REDIS_ADDRS: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Flyway baseline
+        run: scripts/flyway.sh migrate validate -ignoreMigrationPatterns=
+      - name: Build commands
+        run: go build -mod=readonly ./cmd/...
+      - name: Go race tests
+        run: go test -mod=readonly -race -count=1 ./...
+
+  go-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sdks/go/go.mod
+          cache: false
+      - name: Go SDK race tests
+        working-directory: sdks/go
+        run: go test -race -count=1 ./...
+
+  java-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: sdks/java/pom.xml
+      - name: Java SDK tests
+        working-directory: sdks/java
+        run: mvn -B test
+
+  node-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdks/node/package-lock.json
+      - name: Node.js SDK tests
+        working-directory: sdks/node
+        run: npm ci --no-audit --no-fund && npm test
+
+  ui-and-openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: UI build
+        working-directory: ui
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: UI tests
+        working-directory: ui
+        run: npm test
+      - name: OpenAPI lint
+        run: npx --yes @redocly/cli@1.34.25 lint --extends=spec contracts/openapi-v1.json

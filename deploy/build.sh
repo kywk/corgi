@@ -24,15 +24,13 @@ git archive "$rev" ui contracts/fixtures | tar -x -C "$tmp"
   test -s admin/dist/index.html
   cp -R admin/dist "$out/admin"
 )
-for cmd in gateway node worker-mcp corgi; do
-  name=$cmd
-  if [[ $cmd == node ]]; then name=corgi-node; fi
-  go build -trimpath -buildvcs=true -o "$out/bin/$name" "./cmd/$cmd"
+for name in corgi-gateway corgi-node corgi-worker-mcp corgi connector; do
+  go build -mod=readonly -trimpath -buildvcs=true -o "$out/bin/$name" "./cmd/$name"
   go version -m "$out/bin/$name" > "$tmp/version"
   grep -Fq "vcs.revision=$rev" "$tmp/version"
   grep -Fq 'vcs.modified=false' "$tmp/version"
 done
-git archive "$rev" db/migrations db/flyway.toml scripts/flyway.sh deploy/check-subproject.sql | tar -x -C "$out"
+git archive "$rev" db/migrations db/flyway.toml scripts/flyway.sh | tar -x -C "$out"
 install -m 700 deploy/release.sh "$out/deploy/release.sh"
 cd "$out"
 printf '%s\n' "$rev" > REVISION
