@@ -39,28 +39,51 @@ func (g gateway) review(ctx context.Context, q catalog.Scope, id string) (govern
 
 type children struct{ pool *pgxpool.Pool }
 
-const childFields = `p.workspace_id,p.project_id,p.parent_project_id,p.external_project_id,p.slug,p.name,p.enabled,p.version,p.archived_at`
-const visible = ` FROM catalog_projects p JOIN identity_project_grants g USING(workspace_id,project_id)
- WHERE p.workspace_id=$1 AND p.parent_project_id=$2 AND g.client_id=$3`
+const childFields = `child.workspace_id,child.project_id,child.parent_project_id,child.external_project_id,child.slug,child.name,child.enabled,child.version,child.archived_at,` + catalog.ChildAgentsSQL
+const visible = ` FROM catalog_projects child JOIN identity_project_grants g USING(workspace_id,project_id)
+ WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND g.client_id=$3`
 
-func child(row pgx.Row) (cp.Child, error) {
+func child(row pgx.Row, c cp.Caller) (cp.Child, error) {
 	var x cp.Child
-	err := row.Scan(&x.WorkspaceID, &x.ProjectID, &x.ParentProjectID, &x.ExternalProjectID, &x.Slug, &x.Name, &x.Enabled, &x.Version, &x.ArchivedAt)
+	err := row.Scan(&x.WorkspaceID, &x.ProjectID, &x.ParentProjectID, &x.ExternalProjectID, &x.Slug, &x.Name, &x.Enabled, &x.Version, &x.ArchivedAt, &x.Agents)
+	if c.Aliases != nil {
+		visible := x.Agents[:0]
+		for _, a := range x.Agents {
+			if c.Aliases[a.Alias] {
+				visible = append(visible, a)
+			}
+		}
+		x.Agents = visible
+	}
 	x.Rename = x.ArchivedAt == nil
 	x.Archive = x.Rename
 	return x, err
 }
 func (s children) Get(ctx context.Context, c cp.Caller, id string) (cp.Child, error) {
-	return child(s.pool.QueryRow(ctx, "SELECT "+childFields+visible+" AND p.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id))
+	return child(s.pool.QueryRow(ctx, "SELECT "+childFields+visible+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
 }
 func (s children) List(ctx context.Context, c cp.Caller, f cp.Filter) ([]cp.Child, string, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+childFields+visible+` AND p.project_id>$4 AND ($5='' OR p.external_project_id=$5)
- AND ($6='' OR $6=CASE WHEN p.archived_at IS NOT NULL THEN 'ARCHIVED' WHEN NOT p.enabled THEN 'SUSPENDED' ELSE 'PENDING_CONFIGURATION' END)
- ORDER BY p.project_id LIMIT $7`, c.WorkspaceID, c.ProjectID, c.ClientID, f.Cursor, f.ExternalProjectID, f.Status, f.Limit+1)
+	rows, err := s.pool.Query(ctx, "SELECT "+childFields+visible+` AND child.project_id>$4 AND ($5='' OR child.external_project_id=$5)
+ ORDER BY child.project_id LIMIT CASE WHEN $6='' THEN $7::int END`, c.WorkspaceID, c.ProjectID, c.ClientID, f.Cursor, f.ExternalProjectID, f.Status, f.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (cp.Child, error) { return child(row) })
+	defer rows.Close()
+	var list []cp.Child
+	for rows.Next() {
+		x, err := child(rows, c)
+		if err != nil {
+			return nil, "", err
+		}
+		if f.Status != "" && x.Status() != f.Status {
+			continue
+		}
+		list = append(list, x)
+		if len(list) > f.Limit {
+			break
+		}
+	}
+	err = rows.Err()
 	if len(list) > f.Limit {
 		return list[:f.Limit], list[f.Limit-1].ProjectID, err
 	}
@@ -92,7 +115,7 @@ func (s children) Create(ctx context.Context, c cp.Caller, key, external, name s
 				return err
 			}
 		}
-		result, err = child(tx.QueryRow(ctx, "SELECT "+childFields+visible+" AND p.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id))
+		result, err = child(tx.QueryRow(ctx, "SELECT "+childFields+visible+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
 		if err == pgx.ErrNoRows || err == nil && (result.Name != name || result.ExternalProjectID != external) {
 			return scheduler.ErrConflict
 		}
@@ -107,10 +130,10 @@ func (s children) Archive(ctx context.Context, c cp.Caller, id string, v int64, 
 	return s.update(ctx, c, id, v, "", true)
 }
 func (s children) update(ctx context.Context, c cp.Caller, id string, v int64, name string, archive bool) (cp.Child, error) {
-	x, err := child(s.pool.QueryRow(ctx, `UPDATE catalog_projects p SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
+	x, err := child(s.pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
  enabled=enabled AND NOT $6, archived_at=CASE WHEN $6 THEN now() END
- WHERE p.workspace_id=$1 AND p.parent_project_id=$2 AND p.project_id=$4 AND p.version=$5 AND p.archived_at IS NULL
- AND EXISTS(SELECT FROM identity_project_grants g WHERE g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4) RETURNING `+childFields, c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name))
+ WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND child.project_id=$4 AND child.version=$5 AND child.archived_at IS NULL
+ AND EXISTS(SELECT FROM identity_project_grants g WHERE g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4) RETURNING `+childFields, c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name), c)
 	if err == pgx.ErrNoRows {
 		return x, scheduler.ErrConflict
 	}

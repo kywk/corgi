@@ -8,6 +8,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/scheduler"
 )
 
 func message(alias string, m *a2a.Message) (protocol.Message, error) {
@@ -51,10 +52,11 @@ func (h handler) task(ctx context.Context, t protocol.Task) (*a2a.Task, error) {
 			var p *a2a.Part
 			switch part.Kind {
 			case "data":
-				if !json.Valid(part.Body) {
+				body, err := scheduler.CanonicalOutput(part.Body)
+				if err != nil {
 					return nil, a2a.ErrInternalError
 				}
-				p = a2a.NewDataPart(json.RawMessage(part.Body))
+				p = a2a.NewDataPart(body)
 			case "text":
 				p = a2a.NewTextPart(string(part.Body))
 			case "file":

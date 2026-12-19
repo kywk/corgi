@@ -146,8 +146,9 @@ func TestManagedWorkerReportsWorkbenchNonDelivery(t *testing.T) {
 			go func() { done <- m.Run(ctx) }()
 			select {
 			case fields := <-reports:
-				if string(fields["status"]) != `"failed"` || string(fields["reclaimed"]) != "true" ||
-					string(fields["dispatch_outcome"]) != tc.evidence {
+				var output map[string]json.RawMessage
+				if json.Unmarshal(fields["output"], &output) != nil || string(fields["status"]) != `"failed"` || len(fields["version"]) == 0 ||
+					string(output["dispatchOutcome"]) != tc.evidence {
 					t.Errorf("unexpected finish fields: %+v", fields)
 				}
 			case <-ctx.Done():

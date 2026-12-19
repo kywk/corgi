@@ -149,8 +149,11 @@ func (child Child) belongs(who Caller, id string) bool {
 	return child.WorkspaceID == who.WorkspaceID && child.PolicyScope() == (catalog.Scope{WorkspaceID: who.WorkspaceID, ProjectID: who.ProjectID}) && child.ParentProjectID != "" && child.ProjectID == id && id != ""
 }
 
-func (child Child) view(detail bool) map[string]any {
-	configured, available := 0, 0
+func (child Child) Status() string {
+	state, _, _ := child.availability()
+	return state
+}
+func (child Child) availability() (state string, configured, available int) {
 	for _, a := range child.Agents {
 		if a.Enabled {
 			configured++
@@ -159,7 +162,7 @@ func (child Child) view(detail bool) map[string]any {
 			}
 		}
 	}
-	state := "AVAILABLE"
+	state = "AVAILABLE"
 	switch {
 	case child.ArchivedAt != nil:
 		state = "ARCHIVED"
@@ -172,6 +175,10 @@ func (child Child) view(detail bool) map[string]any {
 	case available < configured:
 		state = "PARTIALLY_AVAILABLE"
 	}
+	return state, configured, available
+}
+func (child Child) view(detail bool) map[string]any {
+	state, configured, available := child.availability()
 	out := map[string]any{"id": child.ProjectID, "parentProjectId": child.ParentProjectID, "externalProjectId": child.ExternalProjectID, "name": child.Name, "revision": child.Version, "status": state, "configured": configured, "available": available, "total": len(child.Agents), "permissions": map[string]bool{"access": true, "createSubproject": false, "rename": child.Rename, "archive": child.Archive}}
 	if detail {
 		if child.Agents == nil {

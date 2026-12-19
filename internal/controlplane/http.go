@@ -87,7 +87,9 @@ func New(c Config) http.Handler {
 	for pattern, op := range routes() {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			var err error
-			if strings.Contains(pattern, " /v1/admin/") {
+			if strings.HasPrefix(pattern, "POST /v1/nodes/") {
+				err = c.Nodes.handle(w, r, op)
+			} else if strings.Contains(pattern, " /v1/admin/") {
 				err = c.Admin.handle(w, r, op)
 			} else {
 				err = c.consumer(w, r, op)

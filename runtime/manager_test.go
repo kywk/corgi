@@ -57,7 +57,7 @@ func TestExpiredLeaseOmitsWorkbenchNonDelivery(t *testing.T) {
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		return respond(200, nil)
+		return respond(409, map[string]any{"status": 409})
 	})
 	session := nodeSession{manager: &Manager{client: node}, attempts: map[Lease]*localAttempt{
 		{AttemptID: "attempt-1", LeaseVersion: 1}: {outcome: Outcome{Status: Failed}, expires: time.Now().Add(-time.Second), dispatchNotSent: true},
@@ -65,7 +65,8 @@ func TestExpiredLeaseOmitsWorkbenchNonDelivery(t *testing.T) {
 	if err := session.finish(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if string(body["status"]) != `"failed"` || body["dispatch_outcome"] != nil {
+	var output map[string]json.RawMessage
+	if len(session.attempts) != 0 || json.Unmarshal(body["output"], &output) != nil || string(body["status"]) != `"failed"` || output["dispatchOutcome"] != nil {
 		t.Fatalf("expired lease finish = %v", body)
 	}
 }

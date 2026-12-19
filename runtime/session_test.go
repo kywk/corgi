@@ -108,7 +108,7 @@ func (g *fakeGateway) state(ack any, leases []Lease, transport, wake string) map
 	assignments := []map[string]any{}
 	for _, l := range leases {
 		assignments = append(assignments, map[string]any{
-			"attempt_id": l.AttemptID, "lease_version": l.LeaseVersion,
+			"attemptId": l.AttemptID, "version": l.LeaseVersion,
 			"expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339), "cancel_requested": false,
 		})
 	}

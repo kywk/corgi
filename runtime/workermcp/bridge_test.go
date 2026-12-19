@@ -64,7 +64,7 @@ func TestStdioOneAttemptAndLostResponses(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.claims) != 2 || f.claims[0] != f.claims[1] || !identifier.MatchString(f.claims[0]) ||
-		f.grants != 1 || f.domainCalls != 1 || f.resultCalls != 2 || f.resultWrites != 1 || f.finishCalls != 2 || f.final != "succeeded" {
+		f.grants != 1 || f.domainCalls != 1 || f.resultCalls != 2 || f.resultWrites != 1 || f.finishCalls != 2 || f.final != "completed" {
 		t.Fatalf("unexpected requests, claims %v, grants %d, tool calls %d, result calls/writes %d/%d, finishes %d, final %s",
 			f.claims, f.grants, f.domainCalls, f.resultCalls, f.resultWrites, f.finishCalls, f.final)
 	}
@@ -84,8 +84,8 @@ func TestPublicationOutputReplay(t *testing.T) {
 	c.call(finishName, success).wantValue(t, "status", "succeeded")
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var fields map[string]any
-	if json.Unmarshal([]byte(f.finishBody), &fields) != nil || fields["output"] != `{"count":2}` || fields["result_ref"] != nil || f.resultCalls != 0 || f.finishCalls != 2 {
+	var fields struct{ Output json.RawMessage }
+	if json.Unmarshal([]byte(f.finishBody), &fields) != nil || string(fields.Output) != `{"count":2}` || f.resultCalls != 0 || f.finishCalls != 2 {
 		t.Fatalf("unexpected delivery %s, callback calls %d", f.finishBody, f.resultCalls)
 	}
 }
@@ -187,7 +187,7 @@ func TestRestartReplaysOnlyUndeliveredClaimOrRecordedFinish(t *testing.T) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if len(f.claims) != 3 || f.claims[0] != f.claims[1] || f.claims[1] == f.claims[2] ||
-			f.finishCalls != 1 || f.final != "cancelled" || f.activeClaimsWhileDraining != 0 {
+			f.finishCalls != 1 || f.final != "canceled" || f.activeClaimsWhileDraining != 0 {
 			t.Fatal("undelivered claim was rerun or failed to reconcile while draining")
 		}
 	})
@@ -204,7 +204,7 @@ func TestRestartReplaysOnlyUndeliveredClaimOrRecordedFinish(t *testing.T) {
 
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.finishCalls != 2 || f.resultCalls != 1 || f.resultWrites != 1 || f.final != "succeeded" {
+		if f.finishCalls != 2 || f.resultCalls != 1 || f.resultWrites != 1 || f.final != "completed" {
 			t.Fatal("recovery did not replay only the original finish")
 		}
 	})

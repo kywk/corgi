@@ -58,23 +58,38 @@ func directory(base string, access Access, items []candidate) ([]AvailableAgent,
 	return out, fmt.Sprintf(`"%x"`, sha256.Sum256(data)), nil
 }
 
-// ListAvailableAgents resolves a slug within the caller's workspace. Grants
-// are checked against canonical IDs, never against mutable slugs.
-func (s Store) ListAvailableAgents(ctx context.Context, access Access, ref, base string) ([]AvailableAgent, string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT t.workspace_id,t.project_id,t.alias,coalesce(a.kind,'group'),
- coalesce(g.enabled,true) AND EXISTS (
+const targetReady = `coalesce(g.enabled,true) AND EXISTS (
  SELECT FROM catalog_publication_members m JOIN catalog_agents member USING(workspace_id,project_id,agent_id)
  WHERE m.workspace_id=t.workspace_id AND m.project_id=t.project_id AND m.alias=t.alias AND m.revision=v.revision
- AND member.enabled AND member.version=m.agent_version),
- v.agent_card->'businessContractSchema'
- FROM catalog_projects p JOIN identity_workspaces w USING(workspace_id)
+ AND member.enabled AND member.version=m.agent_version)`
+const targetTables = `FROM catalog_projects p JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_published_targets t USING(workspace_id,project_id)
  JOIN catalog_publication_versions v USING(workspace_id,project_id,alias)
  LEFT JOIN catalog_agents a ON a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND a.agent_id=t.agent_id
  LEFT JOIN catalog_agent_groups g ON g.workspace_id=t.workspace_id AND g.project_id=t.project_id AND g.group_id=t.group_id
- WHERE p.workspace_id=$1 AND (p.project_id=$2 OR p.slug=$2)
- AND w.enabled AND p.enabled AND p.archived_at IS NULL AND t.enabled AND v.revision=t.version
- AND EXISTS (SELECT FROM governance_publish_reviews r WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.alias=t.alias AND r.revision=v.revision AND r.status='approved')`, access.WorkspaceID, ref)
+`
+const targetEnabled = `w.enabled AND p.enabled AND p.archived_at IS NULL AND t.enabled AND v.revision=t.version
+ AND EXISTS (SELECT FROM governance_publish_reviews r WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.alias=t.alias AND r.revision=v.revision AND r.status='approved')`
+
+// ChildAgentsSQL projects approved targets for an outer child row named child.
+// A local publication takes precedence over an inherited alias.
+const ChildAgentsSQL = `(SELECT coalesce(jsonb_agg(to_jsonb(active) ORDER BY alias),'[]'::jsonb)
+ FROM (
+ SELECT DISTINCT ON (t.alias) t.alias,true AS enabled,` + targetReady + ` AS available
+ ` + targetTables + `
+ WHERE p.workspace_id=child.workspace_id AND p.project_id IN (child.project_id,child.parent_project_id)
+ AND ` + targetEnabled + `
+ ORDER BY t.alias,(t.project_id=child.project_id) DESC
+ ) active)`
+
+// ListAvailableAgents resolves a slug within the caller's workspace. Grants
+// are checked against canonical IDs, never against mutable slugs.
+func (s Store) ListAvailableAgents(ctx context.Context, access Access, ref, base string) ([]AvailableAgent, string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT t.workspace_id,t.project_id,t.alias,coalesce(a.kind,'group'),
+ `+targetReady+`,
+ v.agent_card->'businessContractSchema'
+ `+targetTables+` WHERE p.workspace_id=$1 AND (p.project_id=$2 OR p.slug=$2)
+ AND `+targetEnabled, access.WorkspaceID, ref)
 	if err != nil {
 		return nil, "", err
 	}

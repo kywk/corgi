@@ -192,7 +192,7 @@ func (g gateway) handler(mode config.Mode) (http.Handler, error) {
 		if err != nil {
 			return nil, err
 		}
-		mux.Handle("/v1/projects/{projectId}/agents/{alias}/{operation...}", httpkit.WriteDeadline(75*time.Second, h))
+		a2a.Mount(mux, httpkit.WriteDeadline(75*time.Second, h))
 		mux.Handle("/v1/projects/{projectId}/mcp", mcp.Handler(bind))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

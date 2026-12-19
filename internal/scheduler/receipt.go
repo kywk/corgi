@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -55,10 +56,37 @@ func (r Receipt) Verify(key ed25519.PublicKey, kid string, parts []byte) error {
 	return nil
 }
 
+// CanonicalOutput sorts object keys recursively without rounding large integers.
+func CanonicalOutput(parts json.RawMessage) (json.RawMessage, error) {
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(parts))
+	dec.UseNumber()
+	if !json.Valid(parts) || dec.Decode(&value) != nil {
+		return nil, ErrInvalid
+	}
+	return json.Marshal(value)
+}
+
+// FinishAttempt resolves ownership from the authenticated node, never the body.
+// Finish rechecks the lease and task version inside the write transaction.
+func (e *Engine) FinishAttempt(ctx context.Context, n NodeKey, id string, version int64, to Status, output json.RawMessage) (Task, *Receipt, error) {
+	var a Attempt
+	a.WorkspaceID, a.NodeID, a.AttemptID, a.Version = n.WorkspaceID, n.NodeID, id, version
+	err := e.DB.QueryRow(ctx, `SELECT project_id,task_id FROM scheduler_task_attempts
+ WHERE workspace_id=$1 AND node_id=$2 AND attempt_id=$3 AND finished_at IS NULL`, n.WorkspaceID, n.NodeID, id).Scan(&a.ProjectID, &a.TaskID)
+	if err == pgx.ErrNoRows {
+		return Task{}, nil, ErrConflict
+	}
+	if err != nil {
+		return Task{}, nil, err
+	}
+	return e.Finish(ctx, a, to, output)
+}
+
 // Finish accepts completed output or an agent message for input-required,
-// failed or rejected. The digest covers the exact submitted JSON bytes.
+// failed, canceled or rejected. The digest covers the canonical artifact JSON.
 func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage) (Task, *Receipt, error) {
-	if to != Completed && to != InputRequired && to != Failed && to != Rejected {
+	if to != Completed && to != InputRequired && to != Failed && to != Canceled && to != Rejected {
 		return Task{}, nil, ErrTransition
 	}
 	if !json.Valid(parts) {
@@ -83,8 +111,8 @@ func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		err = tx.QueryRow(ctx, `UPDATE scheduler_task_attempts a SET finished_at=clock_timestamp()
  FROM scheduler_tasks t WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.task_id=$3
  AND a.attempt_id=$4 AND a.node_id=$5 AND a.finished_at IS NULL AND a.lease_expires_at>clock_timestamp()
- AND t.task_id=a.task_id AND t.created_at>clock_timestamp()-$6::bigint * interval '1 microsecond'
- RETURNING a.finished_at`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.NodeID, e.TaskTimeout.Microseconds()).Scan(&finished)
+ AND (t.workspace_id,t.project_id,t.task_id)=(a.workspace_id,a.project_id,a.task_id) AND t.created_at>clock_timestamp()-$6::bigint * interval '1 microsecond'
+ RETURNING a.finished_at, $7::jsonb`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.NodeID, e.TaskTimeout.Microseconds(), parts).Scan(&finished, &parts)
 		if err == pgx.ErrNoRows {
 			return ErrConflict
 		}
@@ -93,6 +121,11 @@ func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		}
 		if to != Completed {
 			return message(ctx, tx, t.TaskKey, "agent", parts)
+		}
+		// PostgreSQL also normalizes numeric literals (e.g. exponent notation).
+		parts, err = CanonicalOutput(parts)
+		if err != nil {
+			return err
 		}
 		r, err := e.sign(a, parts, finished)
 		if err != nil {

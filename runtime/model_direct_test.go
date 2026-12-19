@@ -193,7 +193,8 @@ func TestDirectWorkerReportsWorkbenchNonDelivery(t *testing.T) {
 				if tc.wantNotSent {
 					want = `"not_sent"`
 				}
-				if string(body["status"]) != `"failed"` || string(body["reclaimed"]) != "true" || string(body["dispatch_outcome"]) != want {
+				var output map[string]json.RawMessage
+				if json.Unmarshal(body["output"], &output) != nil || string(body["status"]) != `"failed"` || len(body["version"]) == 0 || string(output["dispatchOutcome"]) != want {
 					t.Errorf("unexpected finish: %+v", body)
 				}
 			case <-ctx.Done():
@@ -473,7 +474,7 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 			}
 			return respond(200, map[string]string{"request_id": "model-0", "status": modelUnknown})
 		case "/corgi/v1/nodes/node-1/attempts/attempt-1/finish":
-			if settles != 2 || !bytes.Contains(body, []byte(`"status":"cancelled"`)) {
+			if settles != 2 || !bytes.Contains(body, []byte(`"status":"canceled"`)) {
 				t.Error("finished before reconciling the direct reservation and settlement")
 			}
 			finished = true

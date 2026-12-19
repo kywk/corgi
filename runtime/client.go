@@ -43,8 +43,8 @@ const (
 )
 
 type Lease struct {
-	AttemptID    string `json:"attempt_id"`
-	LeaseVersion int64  `json:"lease_version"`
+	AttemptID    string `json:"attemptId"`
+	LeaseVersion int64  `json:"version"`
 }
 
 // ConsumerTool is a request channel only. It never grants local execution.
@@ -63,10 +63,10 @@ type Assignment struct {
 	ConsumerTools  []ConsumerTool `json:"consumer_tools,omitempty"`
 	OutputRequired bool           `json:"output_required,omitempty"`
 	Lease
-	ExpiresAt          time.Time                      `json:"expires_at"`
-	TaskID             string                         `json:"task_id"`
-	ProjectID          string                         `json:"project_id"`
-	WorkspaceID        string                         `json:"workspace_id"`
+	ExpiresAt          time.Time                      `json:"expiresAt"`
+	TaskID             string                         `json:"taskId"`
+	ProjectID          string                         `json:"projectId"`
+	WorkspaceID        string                         `json:"workspaceId"`
 	UserID             string                         `json:"user_id"`
 	AgentID            string                         `json:"agent_id,omitempty"`
 	Capability         string                         `json:"capability"`
@@ -215,20 +215,35 @@ func (c *NodeClient) claim(ctx context.Context, requestID string) (*Assignment, 
 	return response.Assignment, err
 }
 
-func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome, notSent bool) error {
-	var dispatchOutcome string
-	if notSent {
-		dispatchOutcome = "not_sent"
+// FinishRequest is shared by managed workers and the MCP bridge.
+type FinishRequest struct {
+	Version int64  `json:"version"`
+	Status  string `json:"status"`
+	Output  any    `json:"output"`
+}
+
+// FinishRequest preserves structured output as JSON, including large integers.
+func (result Outcome) FinishRequest(version int64, notSent bool) FinishRequest {
+	status := map[Status]string{Succeeded: "completed", WaitingInput: "input-required", Failed: "failed", Cancelled: "canceled"}[result.Status]
+	req := FinishRequest{Version: version, Status: status, Output: struct{}{}}
+	switch {
+	case result.Output != nil:
+		req.Output = *result.Output
+		if json.Valid([]byte(*result.Output)) {
+			req.Output = json.RawMessage(*result.Output)
+		}
+	case result.ToolCall != nil:
+		req.Output = map[string]any{"toolCall": result.ToolCall}
+	case result.ResultRef != "":
+		req.Output = map[string]string{"resultRef": result.ResultRef}
+	case notSent:
+		req.Output = map[string]string{"dispatchOutcome": "not_sent"}
 	}
-	return c.attempt(ctx, lease, "/finish", struct {
-		LeaseVersion    int64             `json:"lease_version"`
-		Status          string            `json:"status"`
-		Reclaimed       bool              `json:"reclaimed"`
-		ResultRef       string            `json:"result_ref,omitempty"`
-		Output          *string           `json:"output,omitempty"`
-		DispatchOutcome string            `json:"dispatch_outcome,omitempty"`
-		ToolCall        *ConsumerToolCall `json:"tool_call,omitempty"`
-	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output, dispatchOutcome, result.ToolCall}, nil)
+	return req
+}
+
+func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome, notSent bool) error {
+	return c.attempt(ctx, lease, "/finish", result.FinishRequest(lease.LeaseVersion, notSent), nil)
 }
 
 // Model sends a non-streaming Chat Completions request through the Gateway.
