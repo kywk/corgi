@@ -1,5 +1,5 @@
 # 節點主動連線
 
-依[接入範例](../../examples/managed-node/README.md)選擇內建節點或外部宿主。確認節點信任 Gateway 的 TLS 憑證，代理允許連至控制面的 WebSocket 與長輪詢。各 Gateway 使用相同 Redis HA 服務，確保不同實例能找到持有連線的節點。
+節點信任 Gateway 的 TLS 憑證後，透過 HTTPS 主動呼叫控制面。代理須保留 Authorization、JSON 本文與路徑。按[節點契約](../../contracts/agent-nodes-v1.md)報到後每 10 秒送心跳，存活期限為 30 秒。控制面沒有掛載節點 WebSocket 或長輪詢 session 端點。
 
-註冊後測試一筆領件、續租、取消與結果回報。若發生重連，依序檢查節點 ID 是否重複、憑證、代理閒置逾時與 Redis 可達性。最後按[故障驗收](../architecture/execution.md)驗證多副本切換。
+用[領件範例](../../examples/managed-node/README.md#領取任務)確認空佇列回 204，再送一筆任務，比對專案、別名與輸入。依工作耗時選擇租約，預設 180 秒。切換控制面副本後持續送心跳並在原租約內回報結果，依[故障驗收](../architecture/execution.md)確認過期提交會遭拒。

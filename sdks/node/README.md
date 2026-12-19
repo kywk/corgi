@@ -9,7 +9,7 @@ const client = new Client('https://gateway.example.invalid/gw', token)
 const page = await client.listAgents('demo')
 const agent = await client.getAgent('demo', 'summary')
 const { task } = await client.sendMessage(agent, {
-  message: { messageId: 'm1', role: 'ROLE_USER', parts: [{ text: '整理筆記' }] }
+  message: { messageId: 'm1', role: 'ROLE_USER', parts: [{ data: { text: '整理筆記' } }] }
 })
 ```
 
@@ -22,7 +22,7 @@ Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
 - `getAgent(projectIdOrSlug, alias)` 取得 alias 與 cardUrl。呼叫端負責驗證 Agent Card 簽章與支援的 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
 - `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1，不自動輪詢。
-- 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 或 Artifact 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
+- 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
 
 ## A2A SSE 串流
 
@@ -41,7 +41,7 @@ for await (const event of client.streamMessage(agent, body)) {
 
 使用 Workspace API Key。p 為母案 ID 或 Slug，id 為子案正式 ID。
 
-建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。
+建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。受管任務沿用發布來源的節點資格，任務與回條仍歸子案。其他 Key 不會自動取得子案權限。子案不能再建立子案。
 
 - `listSubprojects(p, filters)` 使用 一般物件 指定 externalProjectId、status、limit（預設 50，上限 100）與 cursor。
 - `createSubproject(p, externalProjectId, name, key)` 的 key 是必填 Idempotency-Key，重送同一請求時沿用。

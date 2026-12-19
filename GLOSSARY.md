@@ -10,7 +10,6 @@ _Avoid_: 私有任務 API、原生訊息介面
 
 **Control Plane**（控制面／管理面）:
 負責組織、**Project**、**Subproject**、**Published Target**、權限、預算、審核與消費端唯讀探索目錄的獨立 REST API 層。
-_Avoid_: 握手介面、執行期註冊介面
 
 **A2A Extension**:
 遵循 A2A v1.0 規格、以 URI 命名空間附掛於 Task 或 Artifact `metadata` 的企業擴充資料（目前僅限 **Execution Receipt** 與資源版本快照）。
@@ -31,7 +30,7 @@ _Avoid_: 私有端點擴充
 決定 **Subproject** 所沿用的 **Published Target**、Skill 政策與共用的預算上限的 **Project**。
 
 **Subproject**（子專案）:
-沿用 **Parent Project** 的目標與政策、獨立管理帳務與配額的 **Project**，透過 **External Project ID** 與外部業務租戶對應。**Subproject** 不能再成為 **Parent Project**。
+沿用 **Parent Project** 的目標與政策、獨立管理帳務與配額的 **Project**，透過 **External Project ID** 與外部業務租戶對應。建立用 API Key 自動納入子案範圍，執行沿用發布來源的節點資格。**Subproject** 不能再成為 **Parent Project**。
 
 **External Project ID**（外部專案識別碼）:
 由 **Consumer** 指定、在同一 **Parent Project** 下唯一的永久業務識別碼，與系統產生的專案 ID 及可變的 **Project Slug** 分開。
@@ -73,7 +72,7 @@ _Avoid_: 消費端帳號、服務客戶端
 受管執行環境所使用的上游 LLM 服務與憑證設定，支援預算預留、對帳與核准備援。
 
 **Node**（執行節點）:
-部署於地端或 DMZ、透過對外常駐連線向 Corgi 領取 **Managed Agent** 任務的運算實例。
+部署於地端或 DMZ、透過主動發出的 HTTP 請求向 Corgi 領取 **Managed Agent** 任務的運算實例。
 
 **Worker**:
 運行於 **Node** 上實際執行單次 **Attempt**、載入核准 Skill／Harness 並呼叫 **MCP** 工具的執行單元。
@@ -90,7 +89,7 @@ _Avoid_: 消費端帳號、服務客戶端
 **Task** 產出的文字、結構化資料或存放於共享物件儲存的大檔，透過授權下載連結交付給 **Consumer**。
 
 **Attempt**（執行嘗試）:
-Corgi 排程器將 **Task** 指派給特定 **Node** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
+Corgi 排程器將 **Task** 指派給特定 **Node** 處理的單次執行紀錄與租約（Lease）。執行租約預設 180 秒，與節點心跳分開計算。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
 
 **Execution Receipt**（執行回條）:
-透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Node**、**Attempt** 與結果摘要，供 **Consumer** 離線驗簽稽核。
+透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Node**、**Attempt** 與 canonical JSON 成果的 SHA-256 摘要，供 **Consumer** [離線驗簽](contracts/a2a.md#離線驗證執行回條)。

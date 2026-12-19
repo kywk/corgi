@@ -1,8 +1,8 @@
 # 部署 Corgi 與接入消費端
 
-[新專案設定](../docs/guides/new-project.md) · [資料庫](../db/README.md) · [節點與連線](../docs/guides/outbound-sessions-deploy.md) · [驗收矩陣](../docs/requirements/subproject/sp8/acceptance.md)
+[新專案設定](../docs/guides/new-project.md) · [資料庫](../db/README.md) · [節點與連線](../docs/guides/outbound-sessions-deploy.md) · [故障驗收](../docs/architecture/execution.md)
 
-**先決定資料範圍。** 新環境使用獨立空庫、成果儲存、加密金鑰、簽章種子、入口與節點身分。既有站台若只更新程式，先以此次發布的 Flyway 遷移檔驗證既有庫。若版本或校驗碼不符，須另建空庫。
+**先決定資料範圍。** 新環境使用獨立空庫、成果儲存、加密金鑰、簽章種子、入口與節點身分。既有站台若更新同一 V1 結構的程式，先以此次發布的 Flyway 遷移檔驗證既有庫。若版本或校驗碼不符，須另建空庫。
 
 容器化部署與雙實例故障轉移驗收請見[本機 HA 部署](ha/README.md)。
 
@@ -54,15 +54,13 @@ CONFIRM_EMPTY_DB=db.example.invalid:5432/corgi_isolated deploy/release.sh init-d
 
 以 `deploy/release.sh start --mode=all` 作為前景服務命令，亦可指定 `control-plane`、`data-plane` 或 `worker`。腳本驗證版本、設定管理 UI 目錄並 exec Gateway。服務管理器負責重啟策略。其他變數見[Gateway 設定](../cmd/corgi-gateway/README.md)。
 
-反向代理保留完整來源、查詢參數、Authorization、串流及 WebSocket Upgrade，覆寫 `X-Forwarded-Proto` 並停用串流緩衝。若入口帶有路徑前綴，確認送往 Gateway 的 API 路徑以 `/v1` 開頭，管理台依 `GATEWAY_ADMIN_BASE_PATH` 掛載。各 JVM、容器、工作站與瀏覽器均須信任正確 TLS 憑證。
+反向代理保留完整來源、查詢參數、Authorization、A2A-Version、A2A-Extensions 及 SSE，覆寫 `X-Forwarded-Proto` 並停用串流緩衝。若入口帶有路徑前綴，確認送往 Gateway 的 API 路徑以 `/v1` 開頭，管理台依 `GATEWAY_ADMIN_BASE_PATH` 掛載。各 JVM、容器、工作站與瀏覽器均須信任正確 TLS 憑證。
 
 設定 `GATEWAY_PUBLIC_URL` 後執行 `deploy/release.sh probe`（curl、Python 3，私人信任錨可用 CURL_CA_BUNDLE）。腳本檢查 JWKS 的 JSON 及管理 UI 入口 HTML。再以新瀏覽器驗證實際資產、具名登入、重載、登出後 401 及來源限制。
 
-## 4. 配置並切換
+## 4. 驗收
 
-1. 依[新專案設定](../docs/guides/new-project.md)核發身分、啟用節點與配給。在隔離入口先驗兩端正反權限、真實送件、重啟查回、取消與費用。管理試跑和測試替身不能取代實際消費端。整合測試使用[另一套測試庫](../integration/README.md)。
-2. 暫停舊入口新件、背景排程與重試，等待在途工作完成。逐案核對未結任務、待回寫、租約、保留款及未對帳費用，未知結果先查原件。停止舊寫入程序，保留無關服務。備份資料庫、成果、消費端資料與快取期限、設定、映像、路由及節點狀態，核對摘要並在隔離位置還原。
-3. 先開 Gateway，驗管理會話、兩輪心跳、Provider、授權與舊帳。再逐端換後端與 Web，確認實際映像、前綴、WebSocket 重連、舊入口停收及無雙寫。重建容器後若代理仍指向舊位址，先驗設定再平順重載。
-4. 兩端各以新工作階段讀回，再各送一筆合成業務，核對原身分、輸出、模型、attempt、費用及跨案拒絕。確認舊帳未變、無待件或重扣，再恢復預定流量。保存版本、時間、結果及未驗項，移除一次性測試授權。
-
-**復原**　發現錯庫、異常授權、重扣或無法對帳，立即封鎖新收件。保存新系統狀態，排空並停止新寫入者。按備份清單恢復舊庫連線、成果、原身分與相符的 Gateway、節點及消費端，內部驗證健康、權限及帳目後才回切路由。保留新庫查核，禁止兩端同時消費或跨環境重送。個別切換與復原動作由部署環境的操作手冊管理。
+1. 依[新專案設定](../docs/guides/new-project.md)配置身分、節點與發布目標。整合測試使用[獨立測試庫](../integration/README.md)。
+2. 將探索、JWKS、子案與節點請求送控制面，Card、A2A 與 MCP 送資料面。以[三語 SDK](../docs/guides/consumer-integration.md#三語-sdk-串流)測試 SSE，調整用戶端與代理逾時，確認事件逐筆抵達。
+3. 依[節點契約](../contracts/agent-nodes-v1.md)核對心跳與領件，在租約內提交結果。跨副本查回任務並[離線驗簽](../contracts/a2a.md#離線驗證執行回條)。
+4. 需要子案時設定 `GATEWAY_SUBPROJECT_CREATORS`（以空白分隔 Access Client ID），以建立用 Key [驗證跨案拒絕](../examples/subproject-provisioning/README.md)。驗收後移除臨時授權，紀錄存於版本控制外。

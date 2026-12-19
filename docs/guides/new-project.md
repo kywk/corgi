@@ -7,7 +7,7 @@
 以[單一 OpenAPI 3.1](../../contracts/openapi-v1.json)核對欄位與權限。以下管理路徑相對於 `/v1/admin/workspaces/{workspaceId}`。使用有權限的管理工作階段，寫入帶相同 Origin 與登入取得的 X-CSRF-Token。先核對[部署已接線的操作](../../internal/controlplane/README.md)，若操作尚未提供，使用已備妥的測試 Workspace、Project 和授權資料。
 
 1. 在 Workspace 的 `/projects` 建立 Project，保存正式 ID 與 slug。確定目標專案已啟用。
-2. 在 `/projects/{projectId}` 下設定受管 Agent、遠端 Agent 或 Group。為三語範例選擇接受文字的目標。受管目標要先確認[節點](../../examples/managed-node/README.md)、模型、容量及能力相符。遠端端點須符合部署的出口允許清單。
+2. 在 `/projects/{projectId}` 下設定受管 Agent、遠端 Agent 或 Group。選擇接受 `{"text":"整理筆記"}` 的目標，以單一 A2A data 區塊送件。受管目標要先確認[節點](../../examples/managed-node/README.md)、模型、容量及能力相符。遠端端點須符合部署的出口允許清單。
 3. [設定專案內的發布](agent-publication.md) alias、輸入輸出契約、資源版本與預算。由另一位具權限的人員在 `/projects/{projectId}/reviews` 核對發布版本並核准。確認目標已啟用。
 4. 在 `/access-clients` [建立服務身分](consumer-registration.md)，於 `/api-keys` 核發僅授權必要專案的金鑰。將秘密交給後端，保留金鑰識別與輪替責任人。管理員、節點與消費端憑證分開保管。
 
@@ -15,4 +15,4 @@
 
 依[串接指南](consumer-integration.md)用服務金鑰查詢目錄。確認預期 alias 可用、Card 與 MCP 網址保留部署前綴。送出一筆測試任務並核對成果，再以未授權的專案確認請求被拒絕。[輪替](consumer-key-governance.md)後以新金鑰重做探索，撤銷舊金鑰後確認無法存取。
 
-多租戶服務另外設定 `GATEWAY_SUBPROJECT_CREATORS`（空白分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。
+多租戶服務另外設定 `GATEWAY_SUBPROJECT_CREATORS`（空白分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。受管任務沿用發布來源的節點資格。詳見[子案授權與隔離](subproject-consumer.md)。

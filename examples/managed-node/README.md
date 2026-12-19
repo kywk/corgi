@@ -26,13 +26,13 @@ corgi-worker-mcp serve -config "$WORKER_CONFIG"
 
 serve 保管節點憑證並啟動宿主。宿主需將 CORGI_WORKER_ATTACH 傳給 attach 子程序，透過該席位的 socket 處理任務。勿直接把節點憑證傳給宿主。這個 MCP 介面用於領件，消費端另走[專案 MCP](../consumer-mcp/README.md)。
 
-確認租約能續期、結果能回報，並測試斷線重連。離線驗證可執行 `go test ./cmd/corgi-node ./runtime/workermcp`。
+以上命令展示程序設定。[內建用戶端](../../runtime/client.go)領件時未指定 `leaseSeconds`，使用預設 180 秒。驗證 Gateway 請直接使用下列 HTTP 流程。離線驗證可執行 `go test ./cmd/corgi-node ./runtime/workermcp`。
 
 ## 領取任務
 
 以節點 Bearer 呼叫 `POST /v1/nodes/{nodeId}/claim`。省略本文或送出 `{}` 時，執行租約為 180 秒。可用 `Content-Type: application/json` 送出 `{"leaseSeconds":300}`，範圍為 1 到 600 的整數，超出範圍回傳 400。節點心跳的存活期限另行計算。
 
-沒有任務時回傳 204。領件成功時回傳 200，`assignment.input` 保留最新一筆使用者訊息的完整 `parts` JSON。以下範例的輸入來自 A2A 的 data 物件。
+沒有任務時回傳 204。領件成功時回傳 200，`assignment.input` 是最新一筆使用者訊息的輸入值。以下範例的輸入來自 A2A 的 data 物件。
 
 ```json
 {
@@ -58,4 +58,4 @@ serve 保管節點憑證並啟動宿主。宿主需將 CORGI_WORKER_ATTACH 傳�
 {"version":2,"status":"completed","output":{"summary":"ok","count":2}}
 ```
 
-成功時回 200 與執行回條。409 表示版本或租約已失效，停止以該租約送件。詳見[節點契約](../../contracts/agent-nodes-v1.md#完成執行)。
+完成時回 200，只有 `completed` 回傳簽章回條。409 表示版本或租約已失效，停止以該租約送件。詳見[節點契約](../../contracts/agent-nodes-v1.md#完成執行)。

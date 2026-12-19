@@ -29,12 +29,12 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ### A2A v1.0
 
-使用 [Go](../../sdks/go/README.md)、[Node.js](../../sdks/node/README.md) 或 [Java](../../sdks/java/README.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑，應用程式負責核實 Agent Card 簽章與支援介面。[三語範例](../../examples/consumer-a2a/README.md)使用可接收文字的目標。
+使用 [Go](../../sdks/go/README.md)、[Node.js](../../sdks/node/README.md) 或 [Java](../../sdks/java/README.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑，應用程式負責核實 Agent Card 簽章與支援介面。[三語範例](../../examples/consumer-a2a/README.md)展示 SDK 呼叫方式。現行 Gateway 僅接受單一 `data` 區塊，請使用下方本文。
 
 自行使用 HTTP 時，確認探索網址屬於信任的 Gateway 後，向 `{a2aHttpUrl}/v1/message:send` 送出 POST。帶 Bearer、`A2A-Version: 1.0` 和 `Content-Type: application/a2a+json`。每個新訊息使用唯一 messageId。
 
 ```json
-{"message":{"messageId":"example-001","role":"ROLE_USER","parts":[{"text":"整理筆記"}]}}
+{"message":{"messageId":"example-001","role":"ROLE_USER","parts":[{"data":{"text":"整理筆記"}}]}}
 ```
 
 回應若為 Task，保存 `task.id` 與 contextId。以 GET 查詢 `{a2aHttpUrl}/v1/tasks/{taskId}`，需要取消時 POST 至該網址加上 `:cancel`。串流改用 `/v1/message:stream`（SSE），JSON-RPC 用探索提供的 `a2aJsonRpcUrl`。收到任務識別碼只代表能追蹤該任務，須檢查終態及成果。
@@ -43,6 +43,18 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 - `https://corgi.internal/ext/receipt/v1` 為 SDK 預設請求的執行回條。從可信 Gateway 的 `GET /v1/.well-known/jwks.json` 取得公鑰，離線驗證 JWS、任務 ID 與原始輸出位元組的 SHA-256。JSON 成果取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，保留原始跳脫與數字格式。Gateway 會遞迴排序物件鍵並移除多餘空白，驗簽時不要重新序列化。
 - `https://corgi.internal/ext/resources/v1` 記錄本次載入的 Skill 和 Harness 版本。
+
+### 三語 SDK 串流
+
+將上面的完整請求作為 `body`，以探索取得的 `agent` 呼叫。三語 SDK 對 `{a2aHttpUrl}/v1/message:stream` 送出 POST，帶 Bearer、A2A 1.0 和 receipt/v1，接收 `text/event-stream`。每筆 SSE 的多行 data 以換行合併後解析為 JSON，略過心跳。
+
+| SDK | 自訂 HTTP 與逾時（預設 30 秒） | 讀取與釋放 |
+| --- | --- | --- |
+| [Go](../../sdks/go/README.md) | 首次請求前設定 `client.HTTPClient` 和 `client.Timeout`。複製用戶端後覆寫逾時，涵蓋整段串流，設為 0 可交由 context 控制 | `client.StreamMessage(ctx, agent, body)` 成功後 `defer stream.Close()`，呼叫 `Next()` 至 `io.EOF` |
+| [Java](../../sdks/java/README.md) | `new Client(base, token, httpClient, Duration.ofMinutes(5))`。HttpClient 須禁止重新導向，正值 Duration 套用到 HttpRequest，串流開始後沒有逐筆讀取逾時保證 | 用 try-with-resources 走訪 `client.streamMessage(agent, body)` 回傳的 EventStream |
+| [Node.js](../../sdks/node/README.md) | `new Client(base, token, { fetch: globalThis.fetch, timeoutMs: 300000 })`。逾時涵蓋整段串流，自訂 fetch 須遵守 signal 與手動重新導向 | `for await (const event of client.streamMessage(agent, body))` 開始迭代才送件，break 會取消讀取 |
+
+非 2xx 以各語言的 ProblemDetail 回報。中斷時若已取得任務 ID，先查詢狀態。串流結束並不保證任務成功，完成後再依[回條驗證步驟](../../contracts/a2a.md#離線驗證執行回條)核對 canonical JSON。
 
 ### MCP Streamable HTTP
 
