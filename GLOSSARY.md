@@ -1,197 +1,96 @@
 # Corgi 企業級 Agent Gateway
 
-Corgi 管理團隊可使用的上游能力、各專案對外提供的服務，以及任務的執行與交付。
+Corgi 是純地端高可用的企業級 Agent Gateway。以精簡的 **Control Plane** 管理多租戶授權、發布與受管節點，以標準 **A2A** 與 **MCP** 作為 **Data Plane** 供微服務與外部 Agent 調度工作。
 
-## 授權與發布
+## 架構分層
 
-**Workspace**（工作區）
+**Data Plane**（資料面／執行面）:
+負責消費端任務調度與工具執行的標準介面層，全面採 **A2A v1.0**（含少數 **A2A Extension**）與 **MCP**，不承載管理狀態。
+_Avoid_: 私有任務 API、原生訊息介面
 
-團隊取得上游資源授權、管理所屬 **Project** 的範圍。
+**Control Plane**（控制面／管理面）:
+負責組織、**Project**、**Subproject**、**Published Target**、權限、預算、審核與消費端唯讀探索目錄的獨立 REST API 層。
+_Avoid_: 握手介面、執行期註冊介面
 
-**Project**（專案）
+**A2A Extension**:
+遵循 A2A v1.0 規格、以 URI 命名空間附掛於 Task 或 Artifact `metadata` 的企業擴充資料（目前僅限 **Execution Receipt** 與資源版本快照）。
+_Avoid_: 私有端點擴充
 
-隸屬單一 **Workspace**，是**消費端**取得授權及使用**發布目標**的邊界。
+## 組織與授權
 
-**Project Slug**（專案別名）
+**Workspace**（工作區）:
+團隊取得上游資源授權並管理所屬 **Project** 的頂層範圍。
 
-**Project** 在所屬 **Workspace** 內唯一的選填識別名稱。**消費端**可用專案 ID 或專案別名指定同一個專案。
+**Project**（專案）:
+隸屬單一 **Workspace**，是 **Consumer** 取得授權與存取 **Published Target** 的隔離邊界。
 
-**External Project ID**（外部專案識別碼）
+**Project Slug**（專案別名）:
+**Project** 在所屬 **Workspace** 內唯一的選填可變識別名稱，供 **Consumer** 探索時指定專案。
 
-**消費端**為**子專案**指定、在同一**母專案**下唯一的永久業務識別碼，與 Corgi 產生的專案 ID 及可變更的 **Project Slug** 分開。
+**Parent Project**（母專案）:
+決定 **Subproject** 所沿用的 **Published Target**、Skill 政策與共用的預算上限的 **Project**。
 
-**Parent Project**（母專案）
+**Subproject**（子專案）:
+沿用 **Parent Project** 的目標與政策、獨立管理帳務與配額的 **Project**，透過 **External Project ID** 與外部業務租戶對應。**Subproject** 不能再成為 **Parent Project**。
 
-決定**子專案**的 Skill 清單、**Agent 需求**數量與各需求所需 Skill 的 **Project**，也是分組與帳務彙總的依據。
+**External Project ID**（外部專案識別碼）:
+由 **Consumer** 指定、在同一 **Parent Project** 下唯一的永久業務識別碼，與系統產生的專案 ID 及可變的 **Project Slug** 分開。
 
-**Subproject**（子專案）
+**Consumer**（消費端）:
+獲 **Project** 授權、透過 **Control Plane** 探索目錄並以 **A2A** 或 **MCP** 委派任務的下游微服務或 AI Agent。
 
-持續沿用**母專案**的 **Agent 需求**與 Skill 組合，獨立管理實際 Agent **配給**與帳務的 **Project**。子專案不能再成為母專案。
+**Access Client**（消費端身分）:
+**Consumer** 在單一 **Workspace** 內的持久身分，可跨多個 **Project** 取得授權，供同一服務的多個實例共用。
+_Avoid_: 消費端帳號、服務客戶端
 
-**母專案預算**
+**Consumer API Key**:
+代表 **Access Client** 存取 Corgi 的憑證。同一 **Access Client** 可同時持有多把金鑰以支援無縫輪替。
 
-**母專案**自身及其所有**子專案**共用的支出上限。個別子專案可另設更低的上限。
+**Project Access Grant**（專案存取授權）:
+**Access Client** 在指定 **Project** 內的權限範圍，包含存取開關、允許動作、可用 **Published Target**，以及是否允許建立 **Subproject**。
 
-**消費端**
+**Dual Review**（雙人覆核）:
+由兩位不同具名管理者分別提交與核准的發布管控流程，用於核可 **Published Target** 上架與關鍵政策變更。
 
-獲 **Project** 授權，代表自身或使用者委派任務的下游服務。
+## 發布與執行目標
 
-**Access Client**（消費端身分）
+**Published Target**（發布目標）:
+**Project** 對外發布、可透過 **A2A** 或 **MCP** 接受任務的 **Managed Agent**、**Remote Agent** 或 **Agent Group**。
 
-**消費端**在一個 **Workspace** 內的持久身分，可跨多個 **Project** 取得授權。同一服務的多個執行個體可共用這個身分。
+**Published Alias**（發布別名）:
+**Published Target** 在所屬 **Project** 內穩定且唯一的邏輯名稱。切換底層實作或群組成員時，**Consumer** 端無須變更呼叫位址。
 
-**消費端 API Key**
+**Managed Agent**（受管 Agent）:
+由 Corgi 透過地端 **Node** 與 **Worker** 池排程執行，並經 **Provider** 出口呼叫模型的 Agent。
 
-代表 **Access Client** 存取 Corgi 的憑證。同一 **Access Client** 可持有多把 Key，輪替時保留原身分。
+**Remote Agent**（遠端 Agent）:
+由外部服務自行運行、透過標準 **A2A** 介面接受 Corgi 代理轉發的 Agent。
 
-**專案存取授權**
+**Agent Group**（代理群組）:
+由同一 **Project** 內具備相同業務契約的多個 Agent 組成，依路由策略選派執行者，對外呈現為單一 **Published Target**。
 
-**Access Client** 在指定 **Project** 的存取範圍，涵蓋存取開關、允許的操作及**發布目標**。管理員可另授予該身分在指定**母專案**建立**子專案**的權限。
+**Provider**（模型供應商）:
+受管執行環境所使用的上游 LLM 服務與憑證設定，支援預算預留、對帳與核准備援。
 
-**專案可用性**
+**Node**（執行節點）:
+部署於地端或 DMZ、透過對外常駐連線向 Corgi 領取 **Managed Agent** 任務的運算實例。
 
-**消費端**使用特定**消費端 API Key** 時，目前能否向某個 **Project** 送出業務請求的判斷。取得**專案存取授權**是必要條件，但不保證專案此刻可用。
+**Worker**:
+運行於 **Node** 上實際執行單次 **Attempt**、載入核准 Skill／Harness 並呼叫 **MCP** 工具的執行單元。
 
-**啟用設定**
+## 任務與稽核
 
-管理者對 **Project**、Agent 或 **Group** 設定的開關。上層暫停不會覆寫下層的設定。
+**Context**（對話）:
+同一授權範圍內串聯多筆 **Task** 的互動脈絡，對應 A2A `contextId`。
 
-**Agent 可用性**
+**Task**（任務）:
+一次具獨立 A2A 生命週期的委派工作。`input-required` 補件沿用原 **Task**，終態後的追問另建新 **Task**。
 
-**消費端**目前能否經指定**配給**提交任務的判斷。須滿足**專案可用性**、授權、啟用與派工政策，允許排隊時可接受尚無法立即執行的任務。
+**Artifact**（交付成果）:
+**Task** 產出的文字、結構化資料或存放於共享物件儲存的大檔，透過授權下載連結交付給 **Consumer**。
 
-**Agent 在線狀態**
+**Attempt**（執行嘗試）:
+Corgi 排程器將 **Task** 指派給特定 **Node** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
 
-依最近有效的健康證據，判斷符合**配給**的執行環境在線、離線或狀態未知。忙碌的執行環境仍可在線。
-
-**Agent 就緒狀態**
-
-**消費端**目前可提交任務且有符合條件的執行環境可立即執行。就緒狀態不保留執行名額。
-
-**發布目標**
-
-**Project** 對外提供、可獨立接受任務的 Agent 或 **Group**。
-
-**發布別名**
-
-**發布目標**在所屬 **Project** 內穩定且唯一的名稱。更換執行者或調整群組成員時，發布別名可維持原名。SDK 使用**Agent 需求**的邏輯名稱。
-
-**受管 Agent**
-
-由 Corgi 管理執行環境與執行政策的 Agent。
-
-**遠端 Agent**
-
-由外部服務自行管理執行環境、接受 Corgi 委派的 Agent。
-
-**遠端 Agent 登錄庫**
-
-公司集中管理**遠端 Agent** 來源、能力版本與核准狀態的目錄。完成登錄不代表任何 **Project** 已取得使用權。
-
-**業務契約**
-
-**發布目標**對**消費端**承諾的輸入、輸出及其業務語意。同一 **Group** 的成員必須能履行相同的業務契約。
-
-**Group**（代理群組）
-
-由同一 **Project** 的多個 Agent 組成，依策略選擇成員。作為**發布目標**時，對**消費端**呈現為單一 Agent。
-
-## 消費端需求與配給
-
-**Project Manifest**（專案需求清單）
-
-**消費端**針對單一 **Project** 宣告的 **Agent 需求**、資源定義與參照。清單表達期望使用的內容，實際權限由 Corgi 核定。
-
-**Consumer Manifest**（消費端需求清單）
-
-管理者為指定 **Access Client** 匯出的 **Project Manifest**，包含呼叫契約、配給與資源參照。
-
-**Development Manifest**（開發用需求清單）
-
-供開發團隊維護資源的 **Project Manifest**，可額外包含獲准匯出的資源正文。
-
-**SDK 心跳**
-
-**消費端**持續向 Corgi 確認各項 **Agent 需求**的可用性與上線狀態的機制。
-
-**Agent 需求**
-
-**Access Client** 在指定 **Project** 內需要的具名服務，可指定必要的 Skill。需求名稱由消費端使用，重新配給時可以維持原名。
-
-**配給建議**
-
-供管理者審查的**Agent 需求**與候選執行者的對應關係。候選執行者必須同時具備所有必要的 Skill。
-
-**衍生配置**
-
-以既有 Agent 為基礎，為單一 **Project** 補足資源的專屬配置。其他 **Project** 的共用設定維持原狀。
-
-**配給**
-
-管理者在指定 **Project** 中為特定 **Access Client** 核准的**Agent 需求**版本與**發布目標**之間的對應關係。配給生效後，實際呼叫仍受**專案存取授權**與 **Agent 可用性**限制。
-
-**Namespace**（資源命名空間）
-
-**Project** 內界定 Skill 與 Harness 名稱、管理權和提交權的範圍。同一命名空間內，每種資源各自有唯一的名稱。
-
-**資源註冊申請**
-
-**Access Client** 以 **Namespace** 和名稱指明 Skill 或 Harness，提交特定內容版本供管理者審查的請求。
-
-**註冊申請單**（Registration Request）
-
-同一 **Access Client** 在一個 **Project** 中一併提出的**Agent 需求**與**資源註冊申請**，包含各項相依關係。每個項目都有獨立的審核結果。
-
-**受管衍生版本**（Managed Variant）
-
-管理者以**資源註冊申請**為基礎另行維護的資源版本。**消費端**須明確接受引用，原始申請內容保持不變。
-
-**核准**
-
-管理者對特定版本的審查決定。已核准的版本仍須啟用才能供業務使用。
-
-**停用**
-
-暫時停止使用特定版本的管理決定。重驗條件後，管理者可恢復啟用。
-
-**退役**
-
-永久停止以特定版本或**配給**接受新任務的管理決定。既有任務仍可依政策完成。
-
-**撤銷**
-
-永久禁止特定版本再次啟用的管理決定，涵蓋所有依賴該版本的**配給**。
-
-## 對話與執行
-
-**對話**（Context）
-
-同一授權範圍內持續互動的脈絡，可串聯多筆**任務**。對話關聯本身不保證保存歷史內容。
-
-**任務**（Task）
-
-一次具有獨立生命週期的委派。補件沿用原任務，終止後的後續工作另建任務。
-
-**訊息**（Message）
-
-**消費端**與 Agent 的一次溝通。同一則送件訊息的重送不代表新的委派。
-
-**交付成果**（Artifact）
-
-**任務**產生、可供獲授權的**消費端**使用的文字、結構化資料或檔案。
-
-**執行嘗試**（Attempt）
-
-一次指派執行者處理**任務**的紀錄。改派會產生新的執行嘗試，仍屬於原任務。
-
-**執行回條**（Execution Receipt）
-
-可向 Corgi 查核的證明，將成功的**任務**、實際執行節點、**執行嘗試**與結果摘要連結起來。回條不授予存取權。
-
-**消費端工具**（Consumer Tool）
-
-由**消費端**宣告、自行授權並執行的操作。執行節點可在**任務**中提出請求，由消費端回報結果。
-
-**排程資格**（scheduling eligibility）
-
-在給定的排程狀態下，某個節點是否符合領取某個指定任務的條件。任務領取與佇列診斷對同一組任務、節點及狀態採用相同判定。
+**Execution Receipt**（執行回條）:
+透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Node**、**Attempt** 與結果摘要，供 **Consumer** 離線驗簽稽核。
