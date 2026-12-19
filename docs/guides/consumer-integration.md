@@ -17,6 +17,8 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
   "$CORGI_URL/v1/projects/$CORGI_PROJECT/agents/$CORGI_ALIAS"
 ```
 
+單一別名的探索網址不加尾斜線，成功時直接回 200 JSON。子案的可用狀態會計入已核准、啟用且可見的母案發布目標，同名時優先採用子案發布。全部可用時為 `AVAILABLE`，沒有設定時為 `PENDING_CONFIGURATION`。
+
 清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標，依 `businessContractSchema` 準備輸入。探索成功後，每次執行仍須通過授權。
 
 ## AI Agent 用 A2A 或 MCP
@@ -35,7 +37,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 選用 Extension 時核對 Card 宣告，在 `A2A-Extensions` 指定 URI，從 Task metadata 讀取資料。
 
-- `https://corgi.internal/ext/receipt/v1` 為 SDK 預設請求的執行回條。從可信 Gateway 的 `GET /v1/.well-known/jwks.json` 取得公鑰，離線驗證 JWS、任務 ID 與原始輸出位元組的 SHA-256。
+- `https://corgi.internal/ext/receipt/v1` 為 SDK 預設請求的執行回條。從可信 Gateway 的 `GET /v1/.well-known/jwks.json` 取得公鑰，離線驗證 JWS、任務 ID 與原始輸出位元組的 SHA-256。JSON 成果取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，保留原始跳脫與數字格式。Gateway 會遞迴排序物件鍵並移除多餘空白，驗簽時不要重新序列化。
 - `https://corgi.internal/ext/resources/v1` 記錄本次載入的 Skill 和 Harness 版本。
 
 ### MCP Streamable HTTP

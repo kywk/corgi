@@ -106,7 +106,7 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 				managerHeartbeats++
 			}
 			if role.active {
-				pulse = strings.TrimSuffix(pulse, "}") + fmt.Sprintf(`,"assignments":[{"attempt_id":%q,"lease_version":1,"expires_at":%q}]}`,
+				pulse = strings.TrimSuffix(pulse, "}") + fmt.Sprintf(`,"assignments":[{"attemptId":%q,"version":1,"expires_at":%q}]}`,
 					"attempt-"+role.id, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
 			}
 			if path != "heartbeat" {
@@ -148,11 +148,11 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 				return fixtureJSON(200, `{"request_id":"model-0","status":"succeeded"}`)
 			}
 		case "attempts/attempt-" + role.id + "/finish":
-			if !role.active && strings.Contains(string(body), `"status":"cancelled"`) {
+			if !role.active && strings.Contains(string(body), `"status":"canceled"`) {
 				// A session snapshot sent before the first finish reconciles as an orphan.
 				return fixtureJSON(200, `{}`)
 			}
-			if !role.stored || !strings.Contains(string(body), `"status":"succeeded"`) || !strings.Contains(string(body), `"result_ref":"notes/attempt-`+role.id+`"`) {
+			if !role.stored || !strings.Contains(string(body), `"status":"completed"`) || !strings.Contains(string(body), `"resultRef":"notes/attempt-`+role.id+`"`) {
 				t.Errorf("role %s did not finish with its stored result: stored=%v body=%s", role.id, role.stored, body)
 			}
 			role.active = false

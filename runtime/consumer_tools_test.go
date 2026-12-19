@@ -11,13 +11,15 @@ func TestConsumerToolWorker(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/nodes/worker/claim":
-			w.Write([]byte(`{"assignment":{"attempt_id":"attempt","lease_version":1,"consumer_tools":[{"name":"lookup","execution":"consumer"}]}}`))
+			w.Write([]byte(`{"assignment":{"attemptId":"attempt","version":1,"consumer_tools":[{"name":"lookup","execution":"consumer"}]}}`))
 		case "/v1/nodes/worker/attempts/attempt/finish":
 			var body struct {
-				Status Status
-				Call   ConsumerToolCall `json:"tool_call"`
+				Status string
+				Output struct {
+					Call ConsumerToolCall `json:"toolCall"`
+				}
 			}
-			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Status != WaitingInput || body.Call.Name != "lookup" || body.Call.ToolCallID != "call" || body.Call.Arguments["id"] != "item" {
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Status != "input-required" || body.Output.Call.Name != "lookup" || body.Output.Call.ToolCallID != "call" || body.Output.Call.Arguments["id"] != "item" {
 				t.Error("missing tool call")
 			}
 			w.Write([]byte("{}"))

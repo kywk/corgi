@@ -27,3 +27,13 @@ corgi-worker-mcp serve -config "$WORKER_CONFIG"
 serve 保管節點憑證並啟動宿主。宿主需將 CORGI_WORKER_ATTACH 傳給 attach 子程序，透過該席位的 socket 處理任務。勿直接把節點憑證傳給宿主。這個 MCP 介面用於領件，消費端另走[專案 MCP](../consumer-mcp/README.md)。
 
 確認租約能續期、結果能回報，並測試斷線重連。離線驗證可執行 `go test ./cmd/corgi-node ./runtime/workermcp`。
+
+## 完成受管節點執行
+
+以節點 Bearer 和 `Content-Type: application/json` 呼叫 `POST /v1/nodes/{nodeId}/attempts/{attemptId}/finish`，沿用 claim 的 `assignment.attemptId` 和 `assignment.version`。例如領到版本 2 時送出以下本文。
+
+```json
+{"version":2,"status":"completed","output":{"summary":"ok","count":2}}
+```
+
+成功時回 200 與執行回條。409 表示版本或租約已失效，停止以該租約送件。詳見[節點契約](../../contracts/agent-nodes-v1.md#完成執行)。

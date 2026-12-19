@@ -1,4 +1,5 @@
 {"routes": {
+"POST /v1/nodes/{nodeId}/attempts/{attemptId}/finish": {"name": "finishAttempt", "status": 200, "response": "response_finishAttempt", "required": true, "media": "application/json", "path": ["nodeId", "attemptId"]},
 "GET /v1/projects/{projectIdOrSlug}/agents": {"name": "listPublishedAgents", "status": 200, "response": "response_listPublishedAgents", "path": ["projectIdOrSlug"]},
 "GET /v1/projects/{projectIdOrSlug}/agents/{alias}": {"name": "getPublishedAgent", "status": 200, "response": "response_getPublishedAgent", "path": ["projectIdOrSlug", "alias"]},
 "GET /v1/.well-known/jwks.json": {"name": "getSigningKeys", "status": 200, "response": "response_getSigningKeys"},
@@ -159,6 +160,8 @@
 "POST /v1/admin/workspaces/{workspaceId}/projects/{projectId}/reviews/{reviewId}/approve": {"name": "approveReleaseReview", "status": 200, "response": "response_approveReleaseReview", "required": true, "media": "application/json", "path": ["workspaceId", "projectId", "reviewId"]},
 "POST /v1/admin/workspaces/{workspaceId}/projects/{projectId}/reviews/{reviewId}/reject": {"name": "rejectReleaseReview", "status": 200, "response": "response_rejectReleaseReview", "required": true, "media": "application/json", "path": ["workspaceId", "projectId", "reviewId"]}
 }, "$defs": {
+"response_finishAttempt": {"type": "object", "additionalProperties": false, "required": ["taskId", "version", "status", "receipt"], "properties": {"taskId": {"type": "string"}, "version": {"type": "integer", "minimum": 1}, "status": {"type": "string", "enum": ["completed", "canceled", "failed", "input-required", "rejected"]}, "receipt": {"type": ["object", "null"], "additionalProperties": false, "required": ["receiptId", "taskId", "attemptId", "nodeId", "outputSha256", "issuedAt", "jws"], "properties": {"receiptId": {"type": "string"}, "taskId": {"type": "string"}, "attemptId": {"type": "string"}, "nodeId": {"type": "string"}, "outputSha256": {"type": "string"}, "issuedAt": {"type": "string"}, "jws": {"type": "string"}}}}},
+"finishAttempt": {"type": "object", "additionalProperties": false, "required": ["version", "status", "output"], "properties": {"version": {"type": "integer", "minimum": 1}, "status": {"type": "string", "enum": ["completed", "canceled", "failed", "input-required", "rejected"]}, "output": {}}},
 "PublishedAgentPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/PublishedAgent"}}, "nextCursor": {"type": "string"}}, "required": ["items"]},
 "PublishedAgent": {"type": "object", "properties": {"alias": {"type": "string"}, "cardUrl": {"type": "string", "format": "uri"}}, "required": ["alias", "cardUrl"]},
 "response_listPublishedAgents": {"$ref": "#/$defs/PublishedAgentPage"},

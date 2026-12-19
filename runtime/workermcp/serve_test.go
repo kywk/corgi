@@ -151,7 +151,7 @@ func TestServeHostCompletesAndSeatIsReused(t *testing.T) {
 	f := &fixture{t: t, queued: true}
 	cfg, envFile := serveConfig(t, f, "complete", 60, 5)
 	stop := startServe(t, cfg)
-	waitFinal(t, f, "succeeded")
+	waitFinal(t, f, "completed")
 	deadline := time.Now().Add(5 * time.Second)
 	for len(archived(t, cfg)) == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -202,7 +202,7 @@ func TestServeCancellationKillsStubbornGroup(t *testing.T) {
 	}
 	record, _ := readChild(filepath.Join(cfg.StateDir, "slots", "p-0"))
 	f.change(func() { f.cancelReason = "cancelled" })
-	waitFinal(t, f, "cancelled")
+	waitFinal(t, f, "canceled")
 	if groupAlive(record.PGID) {
 		t.Fatal("host group survived the cancellation")
 	}

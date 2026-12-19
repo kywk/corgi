@@ -234,21 +234,19 @@ func (g gatewayClient) consume(ctx context.Context, key string, grant runtime.To
 
 func (g gatewayClient) finish(ctx context.Context, lease workLease, f finishRecord) fault {
 	var task struct {
-		ID     string `json:"task_id"`
+		ID     string `json:"taskId"`
 		Status string `json:"status"`
 	}
-	var output *string
-	if f.Status == "succeeded" && f.SendOutput {
-		output = &f.Output
+	result := runtime.Outcome{Status: runtime.Status(f.Status), ResultRef: f.ResultRef}
+	if result.Status == runtime.Succeeded && f.SendOutput {
+		result.Output = &f.Output
 	}
-	code := g.post(ctx, attemptPath(lease.Lease, "/finish"), struct {
-		Version   int64   `json:"lease_version"`
-		Status    string  `json:"status"`
-		Reclaimed bool    `json:"reclaimed"`
-		ResultRef string  `json:"result_ref,omitempty"`
-		Output    *string `json:"output,omitempty"`
-	}{lease.LeaseVersion, f.Status, true, f.ResultRef, output}, &task)
-	if code == "" && (task.ID != lease.TaskID || task.Status != f.Status) {
+	req := result.FinishRequest(lease.LeaseVersion, false)
+	status, _, code := g.request(ctx, attemptPath(lease.Lease, "/finish"), req, &task)
+	if status == http.StatusConflict {
+		return staleLease
+	}
+	if code == "" && (task.ID != lease.TaskID || task.Status != req.Status) {
 		return gatewayUnavailable
 	}
 	return code

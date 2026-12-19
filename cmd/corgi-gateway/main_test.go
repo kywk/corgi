@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +27,7 @@ import (
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/testdb"
+	"github.com/whippet/corgi/runtime"
 )
 
 func TestModes(t *testing.T) {
@@ -154,7 +159,8 @@ func TestV1Isolation(t *testing.T) {
 	must(err)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	for path, want := range map[string]int{"parent/agents": 200, "parent/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
+	srv.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for path, want := range map[string]int{"parent/agents": 200, "parent/agents/demo": 200, "parent/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
 		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/projects/"+path, nil)
 		must(err)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -172,6 +178,70 @@ func TestV1Isolation(t *testing.T) {
 	must(err)
 	_, err = repo.Get(ctx, "demo", local.TaskID, false)
 	must(err)
+	t.Run("finish and verify HTTP data", func(t *testing.T) {
+		node := scheduler.NodeKey{WorkspaceID: "w", NodeID: "worker"}
+		if err := engine.RegisterNode(ctx, scheduler.Node{NodeKey: node, Name: "worker", Capacity: 1, Projects: []string{"parent"}}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := db.Exec(ctx, `INSERT INTO scheduler_node_credentials(workspace_id,node_id,credential_id,token_hash,expires_at) VALUES('w','worker','cred',$1,now()+interval '1 hour')`, fmt.Sprintf("%x", sha256.Sum256([]byte("node-token"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := func(method, path, auth, body string, want int) []byte {
+			t.Helper()
+			r, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Authorization", "Bearer "+auth)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("A2A-Extensions", a2a.ReceiptURI)
+			resp, err := srv.Client().Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != want {
+				t.Fatalf("%s got %d want %d %s %v", path, resp.StatusCode, want, data, err)
+			}
+			return data
+		}
+		var claim struct{ Assignment runtime.Assignment }
+		if err := json.Unmarshal(send("POST", "/v1/nodes/worker/claim", "node-token", "{}", 200), &claim); err != nil {
+			t.Fatal(err)
+		}
+		a := claim.Assignment
+		if a.TaskID != local.TaskID || a.LeaseVersion == 0 || a.AttemptID == "" {
+			t.Fatal(a)
+		}
+		output := `{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`
+		outcome := runtime.Outcome{Status: runtime.Succeeded, Output: &output}
+		finish := func(version int64, want int) {
+			req, err := json.Marshal(outcome.FinishRequest(version, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			send("POST", "/v1/nodes/worker/attempts/"+a.AttemptID+"/finish", "node-token", string(req), want)
+		}
+		finish(a.LeaseVersion+1, 409)
+		finish(a.LeaseVersion, 200)
+		finish(a.LeaseVersion, 409)
+		body := send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+local.TaskID, token, "", 200)
+		var result struct {
+			Metadata  map[string]scheduler.Receipt
+			Artifacts []struct {
+				Parts []struct{ Data json.RawMessage }
+			}
+		}
+		if json.Unmarshal(body, &result) != nil || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 {
+			t.Fatal(string(body))
+		}
+		data := result.Artifacts[0].Parts[0].Data
+		if string(data) != `{"answer":{"first":true,"z":9007199254740993},"z":1000}` || result.Metadata[a2a.ReceiptURI].Verify(key.Public().(ed25519.PublicKey), "test", data) != nil {
+			t.Fatal(string(body))
+		}
+	})
 	result, err := repo.RecordRemote(ctx, route, protocol.Message{Alias: "demo", Input: []byte(`{}`)}, &sdk.Task{ID: "upstream", ContextID: "external", Status: sdk.TaskStatus{State: sdk.TaskStateWorking}})
 	must(err)
 	if result.ID == "upstream" || result.Status != "running" {
@@ -185,6 +255,16 @@ func TestV1Isolation(t *testing.T) {
 	ch, created, err := s.Create(ctx, c, "once", "ext", "Child")
 	if err != nil || !created {
 		t.Fatal(err)
+	}
+	if ch.Status() != "AVAILABLE" || len(ch.Agents) != 1 || ch.Agents[0].Alias != "demo" {
+		t.Fatal(ch)
+	}
+	for status, want := range map[string]int{"AVAILABLE": 1, "PENDING_CONFIGURATION": 0} {
+		items, _, err := s.List(ctx, c, cp.Filter{Status: status, Limit: 1})
+		must(err)
+		if len(items) != want {
+			t.Fatal(status, items)
+		}
 	}
 	if _, created, err = s.Create(ctx, c, "once", "ext", "Child"); err != nil || created {
 		t.Fatal("duplicate", err)

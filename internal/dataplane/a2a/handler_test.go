@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,7 +40,7 @@ func (s *service) Discover(_ context.Context, alias string) ([]protocol.Publicat
 func snapshot(status string) protocol.Task {
 	t := protocol.Task{ID: "job", ContextID: "chat", Status: status}
 	if status == "succeeded" {
-		t.Artifacts = []artifact.Result{{Ref: artifact.Ref{Artifact: "answer"}, Parts: []artifact.Output{{Info: artifact.Info{Kind: "data"}, Body: []byte(`{"summary":"ok"}`)}}}}
+		t.Artifacts = []artifact.Result{{Ref: artifact.Ref{Artifact: "answer"}, Parts: []artifact.Output{{Info: artifact.Info{Kind: "data"}, Body: []byte(`{"z": 1, "summary": "ok"}`)}}}}
 	}
 	return t
 }
@@ -301,7 +302,8 @@ func TestSSEDeadline(t *testing.T) {
 
 func TestNegotiatedEvidence(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(nil)
-	receipt := scheduler.Receipt{ReceiptClaims: scheduler.ReceiptClaims{TaskID: "job", AttemptID: "run"}}
+	digest := sha256.Sum256([]byte(`{"summary":"ok","z":1}`))
+	receipt := scheduler.Receipt{ReceiptClaims: scheduler.ReceiptClaims{OutputSHA256: fmt.Sprintf("%x", digest), TaskID: "job", AttemptID: "run"}}
 	raw, _ := json.Marshal(receipt.ReceiptClaims)
 	receipt.JWS, _ = signing.SignJWS(key, "key", raw)
 	evidence := func(context.Context, protocol.Task) (*scheduler.Receipt, *Resources, error) {
@@ -318,7 +320,12 @@ func TestNegotiatedEvidence(t *testing.T) {
 		r := httptest.NewRequest("GET", "/v1/projects/p/agents/notes/http/v1/tasks/job", nil)
 		r.Header.Set("A2A-Extensions", header)
 		h.ServeHTTP(w, r)
-		var result struct{ Metadata map[string]json.RawMessage }
+		var result struct {
+			Metadata  map[string]json.RawMessage
+			Artifacts []struct {
+				Parts []struct{ Data json.RawMessage }
+			}
+		}
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatal(w.Body.String())
 		}
@@ -326,6 +333,9 @@ func TestNegotiatedEvidence(t *testing.T) {
 			var got scheduler.Receipt
 			if json.Unmarshal(result.Metadata[ReceiptURI], &got) != nil {
 				t.Fatal(w.Body.String())
+			}
+			if err := got.Verify(pub, "key", result.Artifacts[0].Parts[0].Data); err != nil {
+				t.Fatal(err, w.Body.String())
 			}
 			payload, err := signing.VerifyJWS(pub, "key", got.JWS)
 			if err != nil || string(payload) != string(raw) {

@@ -84,6 +84,20 @@ func (bind Bind) Authorize(w http.ResponseWriter, r *http.Request) (Session, boo
 	return s, true
 }
 
+const (
+	agentPath = "/v1/projects/{projectId}/agents/{alias}"
+	cardPath  = agentPath + "/.well-known/agent-card.json"
+	rpcPath   = agentPath + "/a2a"
+	restPath  = agentPath + "/http/{operation...}"
+)
+
+// Mount leaves the alias itself to control-plane discovery.
+func Mount(mux *http.ServeMux, h http.Handler) {
+	for _, pattern := range []string{cardPath, rpcPath, restPath} {
+		mux.Handle(pattern, h)
+	}
+}
+
 // Handler uses only the configured public origin and deployment prefix for signed URLs.
 func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.Handler, error) {
 	u, err := url.Parse(publicBase)
@@ -95,7 +109,7 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/projects/{projectId}/agents/{alias}/{operation...}", func(w http.ResponseWriter, r *http.Request) {
+	Mount(mux, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		alias := r.PathValue("alias")
 		if strings.ContainsAny(alias, "/\\") || alias == "." || alias == ".." {
@@ -118,8 +132,8 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			}
 		}
 		op := r.PathValue("operation")
-		switch {
-		case op == ".well-known/agent-card.json":
+		switch r.Pattern {
+		case cardPath:
 			if r.Method != "GET" {
 				w.Header().Set("Allow", "GET")
 				w.WriteHeader(405)
@@ -140,15 +154,19 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 				return
 			}
 			a2asrv.NewStaticAgentCardHandler(c, a2asrv.WithAgentCardCacheControl("private, no-store")).ServeHTTP(w, r)
-		case op == "a2a":
+		case rpcPath:
 			if r.Method != "POST" {
 				w.Header().Set("Allow", "POST")
 				w.WriteHeader(405)
 				return
 			}
 			a2asrv.NewJSONRPCHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, r)
-		case strings.HasPrefix(op, "http/v1/"):
-			path := strings.TrimPrefix(op, "http/v1")
+		case restPath:
+			if !strings.HasPrefix(op, "v1/") {
+				http.NotFound(w, r)
+				return
+			}
+			path := strings.TrimPrefix(op, "v1")
 			if path == "/card" {
 				path = "/extendedAgentCard"
 			}
@@ -156,10 +174,8 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			req.URL.Path = path
 			req.URL.RawPath = ""
 			a2asrv.NewRESTHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, req)
-		default:
-			http.NotFound(w, r)
 		}
-	})
+	}))
 	return mux, nil
 }
 

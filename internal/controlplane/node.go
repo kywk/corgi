@@ -13,6 +13,7 @@ import (
 )
 
 type Scheduler interface {
+	FinishAttempt(context.Context, scheduler.NodeKey, string, int64, scheduler.Status, json.RawMessage) (scheduler.Task, *scheduler.Receipt, error)
 	Heartbeat(context.Context, scheduler.NodeKey, string, time.Duration) error
 	ClaimNextTask(context.Context, scheduler.NodeKey) (scheduler.Attempt, error)
 }
@@ -27,13 +28,14 @@ type Nodes struct {
 func (n Nodes) mount(mux *http.ServeMux) {
 	for _, action := range []string{"claim", "register", "heartbeat", "attempts/{attemptId}/model", "attempts/{attemptId}/model/reserve", "attempts/{attemptId}/model/start", "attempts/{attemptId}/model/settle"} {
 		mux.HandleFunc("POST /v1/nodes/{nodeId}/"+action, func(w http.ResponseWriter, r *http.Request) {
-			if err := n.handle(w, r, action); err != nil {
+			if err := n.handle(w, r, route{Name: action, Media: "application/json", Required: r.PathValue("attemptId") != ""}); err != nil {
 				problem(w, err)
 			}
 		})
 	}
 }
-func (n Nodes) handle(w http.ResponseWriter, r *http.Request, action string) error {
+func (n Nodes) handle(w http.ResponseWriter, r *http.Request, op route) error {
+	action := op.Name
 	ctx := r.Context()
 	token, err := bearer(r)
 	if err != nil {
@@ -50,9 +52,27 @@ func (n Nodes) handle(w http.ResponseWriter, r *http.Request, action string) err
 		return identity.ErrDenied
 	}
 	attempt := r.PathValue("attemptId")
-	in, err := (route{Media: "application/json", Required: attempt != ""}).input(r)
+	in, err := op.input(r)
 	if err != nil {
 		return err
+	}
+	if action == "finishAttempt" {
+		if n.Scheduler == nil {
+			return status(503)
+		}
+		var req struct {
+			Version int64
+			Status  scheduler.Status
+			Output  json.RawMessage
+		}
+		if json.Unmarshal(in.Body, &req) != nil {
+			return status(400)
+		}
+		task, receipt, err := n.Scheduler.FinishAttempt(ctx, key, attempt, req.Version, req.Status, req.Output)
+		if err != nil {
+			return err
+		}
+		return op.respond(w, map[string]any{"taskId": task.TaskID, "version": task.Version, "status": task.Status, "receipt": receipt})
 	}
 	if attempt != "" {
 		if n.Model == nil {

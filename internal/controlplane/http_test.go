@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
 	"github.com/whippet/corgi/internal/platform/httpkit"
@@ -105,7 +106,9 @@ func (f *fixture) handler() http.Handler {
 	}})
 }
 func TestDiscovery(t *testing.T) {
-	h := new(fixture).handler()
+	h := http.NewServeMux()
+	h.Handle("/", new(fixture).handler())
+	a2a.Mount(h, http.NotFoundHandler())
 	const url = "/v1/projects/demo/agents"
 	w := request(h, "GET", url, "", "Authorization", "Bearer w")
 	tag := w.Header().Get("ETag")
@@ -268,6 +271,9 @@ func TestNodeBoundary(t *testing.T) {
 			return map[string]string{"modelId": "model"}, nil
 		},
 	}})
+	const finish = "/v1/nodes/node/attempts/attempt/finish"
+	checkProblem(t, request(h, "POST", finish, "{}", "Authorization", "Bearer other"), 403)
+	checkProblem(t, request(h, "POST", finish, `{"status":"completed","version":1}`, "Authorization", "Bearer node"), 400)
 	checkProblem(t, request(h, "POST", url, "{}", "Authorization", "Bearer other"), 403)
 	if invoked {
 		t.Fatal("cross-node dispatch")

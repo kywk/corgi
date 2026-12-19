@@ -244,8 +244,8 @@ func (f *fixture) beat() map[string]any {
 		if f.cancelReason == "" {
 			assignments = append(assignments, a)
 		} else {
-			assignments = append(assignments, map[string]any{"attempt_id": a.AttemptID, "task_id": a.TaskID,
-				"lease_version": a.LeaseVersion, "expires_at": a.ExpiresAt, "cancel_requested": true, "reason_code": f.cancelReason})
+			assignments = append(assignments, map[string]any{"attemptId": a.AttemptID, "taskId": a.TaskID,
+				"version": a.LeaseVersion, "expiresAt": a.ExpiresAt, "cancel_requested": true, "reason_code": f.cancelReason})
 		}
 	}
 	agent := map[string]any{"node_id": "node-test", "kind": "worker", "mode": "self_managed", "model_route": route}
@@ -310,16 +310,17 @@ func (f *fixture) finish(r *http.Request) (*http.Response, error) {
 	f.finishCalls++
 	data, _ := io.ReadAll(r.Body)
 	var body struct {
-		Version   int    `json:"lease_version"`
-		Status    string `json:"status"`
-		Reclaimed bool   `json:"reclaimed"`
-		Ref       string `json:"result_ref"`
+		Version int    `json:"version"`
+		Status  string `json:"status"`
+		Output  struct {
+			Ref string `json:"resultRef"`
+		}
 	}
-	if json.Unmarshal(data, &body) != nil || !body.Reclaimed || body.Version != 41 ||
-		body.Status == "succeeded" && !f.outputRequired && body.Ref != "results/attempt-test" || body.Status == "cancelled" && body.Ref != "" {
+	if json.Unmarshal(data, &body) != nil || body.Version != 41 ||
+		body.Status == "completed" && !f.outputRequired && body.Output.Ref != "results/attempt-test" || body.Status == "canceled" && body.Output.Ref != "" {
 		f.t.Errorf("changed finish identity or result reference: %s", data)
 	}
-	if f.final != "" && f.finishBody != string(data) || f.cancelReason != "" && body.Status != "cancelled" {
+	if f.final != "" && f.finishBody != string(data) || f.cancelReason != "" && body.Status != "canceled" {
 		return backendError(409, staleLease), nil
 	}
 	f.assigned, f.final, f.finishBody = false, body.Status, string(data)
@@ -327,7 +328,7 @@ func (f *fixture) finish(r *http.Request) (*http.Response, error) {
 		f.loseFinish = false
 		return nil, io.ErrUnexpectedEOF
 	}
-	return response(200, map[string]string{"task_id": "task-test", "status": body.Status}), nil
+	return response(200, map[string]string{"taskId": "task-test", "status": body.Status}), nil
 }
 
 func (f *fixture) mcp(r *http.Request) (*http.Response, error) {

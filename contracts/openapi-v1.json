@@ -67,6 +67,157 @@
     }
   ],
   "paths": {
+    "/v1/nodes/{nodeId}/attempts/{attemptId}/finish": {
+      "post": {
+        "operationId": "finishAttempt",
+        "summary": "受管節點以 claim 取得的版本完成執行，只有 completed 會簽發回條。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attemptId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "status",
+                  "output"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "completed",
+                      "canceled",
+                      "failed",
+                      "input-required",
+                      "rejected"
+                    ]
+                  },
+                  "output": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "任務狀態與執行回條",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "taskId",
+                    "version",
+                    "status",
+                    "receipt"
+                  ],
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "completed",
+                        "canceled",
+                        "failed",
+                        "input-required",
+                        "rejected"
+                      ]
+                    },
+                    "receipt": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": false,
+                      "required": [
+                        "receiptId",
+                        "taskId",
+                        "attemptId",
+                        "nodeId",
+                        "outputSha256",
+                        "issuedAt",
+                        "jws"
+                      ],
+                      "properties": {
+                        "receiptId": {
+                          "type": "string"
+                        },
+                        "taskId": {
+                          "type": "string"
+                        },
+                        "attemptId": {
+                          "type": "string"
+                        },
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "outputSha256": {
+                          "type": "string"
+                        },
+                        "issuedAt": {
+                          "type": "string"
+                        },
+                        "jws": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "請求格式錯誤"
+          },
+          "401": {
+            "description": "缺少節點憑證"
+          },
+          "403": {
+            "description": "節點身分不符"
+          },
+          "409": {
+            "description": "版本或租約已失效"
+          }
+        }
+      }
+    },
     "/v1/projects/{projectIdOrSlug}/agents": {
       "get": {
         "operationId": "listPublishedAgents",
@@ -11907,6 +12058,11 @@
   },
   "components": {
     "securitySchemes": {
+      "NodeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "受管節點憑證"
+      },
       "BootstrapBearer": {
         "type": "http",
         "scheme": "bearer",

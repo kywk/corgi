@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"sync"
@@ -489,6 +490,13 @@ func (s *nodeSession) finish(ctx context.Context) error {
 		release()
 		if err == nil {
 			delete(s.attempts, lease)
+			continue
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict {
+			// Finish rejected the version or lease. Retrying cannot complete it.
+			delete(s.attempts, lease)
+			s.manager.report(err)
 			continue
 		}
 		if hasCode(err, "stale_lease") || hasCode(err, "invalid_state") || hasCode(err, "policy_denied") ||
