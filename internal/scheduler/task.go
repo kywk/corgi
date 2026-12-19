@@ -56,6 +56,7 @@ func allowed(from, to Status) bool {
 
 type TaskKey struct{ WorkspaceID, ProjectID, TaskID string }
 type Task struct {
+	PublicationProjectID string
 	TaskKey
 	ClientID, Tenant, ContextID, Alias string
 	Revision, Version                  int64
@@ -87,6 +88,9 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 	if t.TaskID == "" {
 		t.TaskID = rand.Text()
 	}
+	if t.PublicationProjectID == "" {
+		t.PublicationProjectID = t.ProjectID
+	}
 	t.Status, t.Version = Submitted, 1
 	err := e.transaction(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id)
@@ -94,10 +98,13 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,task_id,client_id,tenant,context_id,alias,revision)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, t.WorkspaceID, t.ProjectID, t.TaskID, t.ClientID, t.Tenant, t.ContextID, t.Alias, t.Revision)
+		tag, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,task_id,client_id,tenant,context_id,alias,revision,publication_project_id)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND $9 IN (project_id,parent_project_id)`, t.WorkspaceID, t.ProjectID, t.TaskID, t.ClientID, t.Tenant, t.ContextID, t.Alias, t.Revision, t.PublicationProjectID)
 		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrInvalid
 		}
 		for cap, value := range requirements {
 			_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_requirements(workspace_id,project_id,task_id,capability,value)
@@ -118,11 +125,11 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 	return t, nil
 }
 
-const taskFields = `t.workspace_id,t.project_id,t.task_id,t.client_id,t.tenant,t.context_id,t.alias,t.revision,t.version,t.status`
+const taskFields = `t.workspace_id,t.project_id,t.task_id,t.client_id,t.tenant,t.context_id,t.alias,t.revision,t.version,t.status,t.publication_project_id`
 
 func readTask(row pgx.Row) (Task, error) {
 	var t Task
-	err := row.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.ClientID, &t.Tenant, &t.ContextID, &t.Alias, &t.Revision, &t.Version, &t.Status)
+	err := row.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.ClientID, &t.Tenant, &t.ContextID, &t.Alias, &t.Revision, &t.Version, &t.Status, &t.PublicationProjectID)
 	return t, err
 }
 

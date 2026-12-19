@@ -43,6 +43,7 @@ type Billing interface {
 // Route is a server-owned, authorized publication revision. For existing
 // tasks the repository resolves the original revision and upstream IDs.
 type Route struct {
+	PublicationProjectID string
 	protocol.Publication
 	Revision                  int64
 	Requirements              map[string]string
@@ -209,6 +210,7 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		return protocol.Task{}, protocol.ErrState
 	}
 	ref := s.ref(p.Alias, m.TaskID)
+	ref.PublicationProjectID = p.PublicationProjectID
 	ref.ContextID, ref.Revision = m.ContextID, p.Revision
 	if m.TaskID != "" {
 		prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)

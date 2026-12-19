@@ -25,7 +25,7 @@ func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
  FROM catalog_publication_members m JOIN catalog_agents a USING(workspace_id,project_id,agent_id)
  LEFT JOIN catalog_remote_agents r USING(workspace_id,project_id,agent_id)
  LEFT JOIN catalog_remote_agent_versions v ON (v.workspace_id,v.project_id,v.agent_id,v.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
- WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4`, s.WorkspaceID, s.ProjectID, p.Alias, p.Revision).Scan(&count, &endpoint, &body)
+ WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4`, s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision).Scan(&count, &endpoint, &body)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func (s Tasks) RecordRemote(ctx context.Context, p a2a.Route, m protocol.Message
 			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, s.args(m.ContextID)...); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,client_id,tenant,task_id,context_id,alias,revision,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, s.args(id, m.ContextID, p.Alias, p.Revision, state)...); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,client_id,tenant,task_id,context_id,alias,revision,status,publication_project_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, s.args(id, m.ContextID, p.Alias, p.Revision, state, p.PublicationProjectID)...); err != nil {
 				return err
 			}
 			info := result.TaskInfo()

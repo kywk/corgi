@@ -17,6 +17,8 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
   "$CORGI_URL/v1/projects/$CORGI_PROJECT/agents/$CORGI_ALIAS"
 ```
 
+建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。受管任務沿用發布來源的節點資格，任務與收據歸屬子案。
+
 單一別名的探索網址不加尾斜線，成功時直接回 200 JSON。子案的可用狀態會計入已核准、啟用且可見的母案發布目標，同名時優先採用子案發布。全部可用時為 `AVAILABLE`，沒有設定時為 `PENDING_CONFIGURATION`。
 
 清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標，依 `businessContractSchema` 準備輸入。探索成功後，每次執行仍須通過授權。

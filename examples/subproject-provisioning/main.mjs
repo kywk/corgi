@@ -28,7 +28,8 @@ if (mode === 'verify') {
     assert.equal(agent.cardUrl, CORGI_URL.replace(/\/+$/, '') + '/v1/projects/' +
       encodeURIComponent(ids[i]) + '/agents/' + encodeURIComponent(CORGI_ALIAS) + '/.well-known/agent-card.json')
     const { task } = await client.sendMessage(agent, {
-      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text: tenants[i] }] }
+      configuration: { returnImmediately: true },
+      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ data: { text: tenants[i] } }] }
     })
     assert(task?.id)
     assert.equal((await client.getTask(agent, task.id)).id, task.id)

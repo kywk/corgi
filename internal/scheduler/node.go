@@ -86,7 +86,7 @@ func (e *Engine) Listen(ctx context.Context, instance string, wake func(NodeKey)
 // Both dispatch and wakeup require every normalized key/value pair.
 const eligible = `n.enabled AND n.workspace_id=t.workspace_id
  AND EXISTS (SELECT 1 FROM scheduler_node_projects p
- WHERE p.workspace_id=t.workspace_id AND p.project_id=t.project_id AND p.node_id=n.node_id)
+ WHERE p.workspace_id=t.workspace_id AND p.project_id=t.publication_project_id AND p.node_id=n.node_id)
  AND NOT EXISTS (
  SELECT 1 FROM scheduler_task_requirements q
  WHERE q.workspace_id=t.workspace_id AND q.project_id=t.project_id AND q.task_id=t.task_id
@@ -168,7 +168,7 @@ func (e *Engine) claim(ctx context.Context, tx pgx.Tx, n NodeKey, a *Attempt) er
 	}
 	a.AttemptID, a.NodeID = rand.Text(), id
 	return tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
- (workspace_id,project_id,task_id,attempt_id,node_id,lease_expires_at)
- VALUES ($1,$2,$3,$4,$5,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
-		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, id, e.LeaseTTL.Microseconds()).Scan(&a.LeaseExpiresAt)
+ (workspace_id,project_id,task_id,attempt_id,node_id,publication_project_id,lease_expires_at)
+ VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
+		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, id, e.LeaseTTL.Microseconds(), a.PublicationProjectID).Scan(&a.LeaseExpiresAt)
 }
