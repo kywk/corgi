@@ -1,0 +1,10 @@
+# Control Plane HTTP
+
+以 `controlplane.New(controlplane.Config{...})` 建立 `http.Handler`。路由、JSON 請求與管理端回應 schema 來自 `contracts/openapi-v1.json`。契約更新後在專案根目錄執行 `go generate ./internal/controlplane` 和 `go test -race ./internal/controlplane/...`。
+
+- `Directory` 可直接使用 `catalog.Store`。`PublicURL` 使用對外網址。`Consumer` 需以憑證解析 Workspace 及正式專案 ID，核對操作權限。API Key 可用 `KeyConsumer` 組合身分、Workspace 解析與權限服務。佈建限 Workspace API Key。
+- `Subprojects` 必須由領域服務提供建立者權限、冪等與修訂檢查。單獨的 `catalog.Store` 缺少這些保證，亦無清單與改名介面。
+- `Admin.Sessions` 使用 `identity.Admin`。反向代理須覆寫外部傳入的 `X-Forwarded-Proto`。登入由 `Login` 交換已建立的 session 和不透明 cookie 值。後續寫入需帶相同 Origin 及登入回應的 `X-CSRF-Token`。LDAP 走 `identity.Admin.Login`。
+- `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍，移轉需核對來源和目的。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
+- `Nodes.Scheduler` 可用 `*scheduler.Engine`。必須提供節點憑證解析及模型服務，由模型服務核對 attempt 租約、預算並代理呼叫。
+- `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。
