@@ -1,6 +1,6 @@
 # 純地端高可用（HA）架構與 Modular Monolith 模組拆分
 
-為滿足純地端多實例高可用（HA）與水平擴展需求，Corgi 全面移除全域單一 PostgreSQL Advisory Lock（`pg_advisory_xact_lock`）、請求路徑內聯全庫掃描（`op.expire()`）、記憶體 Rate Limiter 與本地磁碟 Artifact 假設；地端底座標準化為 **PostgreSQL HA（Patroni + PgBouncer，`jackc/pgx/v5`）+ Redis HA（Sentinel／Cluster）+ S3 相容物件儲存（MinIO）**，並將原本 6 萬行的 `internal/gateway` 拆分為具嚴格 Bounded Context 的 **Modular Monolith**（支援以 `--mode=all | control-plane | data-plane | worker` 分角色部署）。
+為滿足純地端多實例高可用（HA）與水平擴展需求，Corgi 全面移除全域單一 PostgreSQL Advisory Lock（`pg_advisory_xact_lock`）、請求路徑內聯全庫掃描（`op.expire()`）、記憶體 Rate Limiter 與本地磁碟 Artifact 假設；地端底座標準化為 **PostgreSQL HA（Patroni + PgBouncer，`jackc/pgx/v5`）+ Redis HA（Sentinel／Cluster）+ S3 相容物件儲存（MinIO）**，並採用具嚴格 Bounded Context 的 **Modular Monolith**（支援以 `--mode=all | control-plane | data-plane | worker` 分角色部署）。
 
 ## Considered Options
 
@@ -11,4 +11,4 @@
 
 - 任務領件改採 PostgreSQL row-level `SELECT ... FOR UPDATE SKIP LOCKED`，過期回收與事件 Webhook 派發移至獨立背景 Worker（不再於 DB Transaction 內等待外部 HTTP）。
 - Flyway 遷移重新整併為單一乾淨的 `V1__baseline.sql`，不提供舊資料遷移或回填腳本。
-- 多實例部署強制要求共享 S3／MinIO 與 Redis HA，徹底消除單點故障。
+- 多實例部署強制要求共享 S3／MinIO 與 Redis HA，需以故障切換測試驗證可用性。

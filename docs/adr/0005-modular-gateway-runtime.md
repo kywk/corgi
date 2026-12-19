@@ -1,3 +1,3 @@
-# 保留可內嵌的 Go 單體與 PostgreSQL 交易邊界
+# 模組化 Gateway 與 PostgreSQL 交易邊界
 
-兩種部署方式需要一致的授權、計價與排程，採用分模組的單一 Gateway，協議接入優先採官方 Go SDK，事件以 PostgreSQL 交易與投遞紀錄協調。小型結構成果可放在資料庫，檔案依部署選本機或 S3 相容儲存，OTLP 可停用。隔離網段由受管 Connector 主動連入，保留既有網路限制，不要求額外的訊息中介服務。
+單一 Gateway 執行檔以啟動模式分配 HTTP 與背景工作。領域模組透過明確介面協作，任務更新與事件寫入使用 PostgreSQL 交易，對外投遞在交易之外執行。跨實例狀態與成果儲存依[地端 HA 決策](0016-on-prem-ha-modular-monolith.md)配置。

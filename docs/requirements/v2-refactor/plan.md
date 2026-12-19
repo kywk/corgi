@@ -19,7 +19,7 @@
 2. **步驟 2 — 直接以標準 A2A v1.0 或 MCP 調度 Agent**：
    - 微服務直接使用社群標準 A2A SDK（Go / Java / Node / Python）向 `agentCardUrl` 或 `a2aHttpUrl` 執行 `message:send`、`message:stream`、`tasks/{id}`、`tasks/{id}:cancel`。
    - AI Agent 直接以標準 MCP Client 連向 `mcpUrl` 執行 `tools/list`、`tools/call`。
-   - **完全廢除**私有 `POST /v1/handshake`、每 10 秒背景心跳 `/availability`、與執行期 `Manifest / Registration` 申請流程。
+   - **完全廢除私有握手**、每 10 秒背景心跳 `/availability`、與執行期 `Manifest / Registration` 申請流程。
 
 ---
 
@@ -27,9 +27,9 @@
 
 | 類別 | 刪除項目 | 原因 |
 | :--- | :--- | :--- |
-| **業務污染** | `Rudy` 助理與 Sandbox（`cmd/rudy-sandbox-worker`、`internal/rudysandbox`、`internal/gateway/rudy*`、15 張 `gateway_rudy_*` 表、6 個 `examples/rudy-*`、`integration/rudy.sh`） | 特定產品功能污染通用 Gateway 核心 |
+| **業務污染** | `Rudy` 助理與 Sandbox（`cmd/rudy-sandbox-worker`、`internal/rudysandbox`、產品專屬處理器、15 張 `gateway_rudy_*` 表、6 個 `examples/rudy-*`、`integration/rudy.sh`） | 特定產品功能污染通用 Gateway 核心 |
 | **私有工作流** | `linear-runs`、`workflow-runs`（含 6 張資料表、`examples/linear-workflow`、`examples/workflow-pilot`） | Data Plane 收斂至 A2A，不在 Gateway 內建編排引擎 |
-| **私有消費端協定** | `POST /v1/handshake`、`/registrations`、`/bindings`、`/availability`、`/retirements`、`/messages:send`（複數）、`/requirements/{name}/tasks/*`、`/tool-results`、`/receipt:verify`、`contracts/openapi-consumer-registration.json` | 改由唯讀探索 API + 標準 A2A v1.0 / MCP + 2 個 A2A Extension 取代 |
+| **私有消費端協定** | 私有握手、`/registrations`、`/bindings`、`/availability`、`/retirements`、`/messages:send`（複數）、`/requirements/{name}/tasks/*`、`/tool-results`、`/receipt:verify`、`contracts/openapi-consumer-registration.json` | 改由唯讀探索 API + 標準 A2A v1.0 / MCP + 2 個 A2A Extension 取代 |
 | **Go 內嵌模式** | 根目錄 `gateway.go` 的 50+ 內部型別匯出與 `examples/embedded` | 解除內部模組重構耦合，專注獨立 HA 服務 |
 | **重量級三語私有 SDK** | `sdks/go`、`sdks/java`、`sdks/node` 現有 2.1 萬行私有實作（含 JNA、Manifest 檔案解析器、背景心跳器） | 改為 OpenAPI 自動生成 Control Plane Client + 標準 A2A/MCP SDK |
 | **過時原型與歷史規格** | `docs/design/agent-platform/` 靜態 HTML 原型；歷史需求目錄（`admin-workbench`、`single-track`、`consumer-registration`、`project-availability`、`enterprise-agent-gateway`、`rudy-assistant` 等）；過時 ADR（`0008`、`0011`、`0012`） | 消除文件矛盾與雙重維護成本 |
@@ -112,7 +112,7 @@ internal/
 └── controlplane/           # 精簡 Control Plane HTTP 路由層
 ```
 
-> 強制規則：重構完成後完全刪除 `internal/gateway/`；跨領域嚴禁循環依賴或直接存取他模組資料表；HTTP 適配層不直接撰寫 SQL。
+> 強制規則：重構完成後完全刪除舊 Gateway 單體目錄；跨領域嚴禁循環依賴或直接存取他模組資料表；HTTP 適配層不直接撰寫 SQL。
 
 ---
 
@@ -143,7 +143,7 @@ internal/
 
 ### Wave 3：Data Plane 與 Control Plane 接線（`[可並行]`）
 - **T3.1** `internal/dataplane/a2a`（A2A v1.0 + `receipt/v1`、`resources/v1` Extensions）與 `internal/dataplane/mcp`。
-- **T3.2** `internal/controlplane` 與 `cmd/corgi-gateway`（`--mode` 角色啟動）；徹底刪除 `internal/gateway/`、`gateway.go`、Rudy、linear/workflow。
+- **T3.2** `internal/controlplane` 與 `cmd/corgi-gateway`（`--mode` 角色啟動）；徹底刪除舊 Gateway 單體目錄、`gateway.go`、Rudy、linear/workflow。
 
 ### Wave 4：三語薄層 SDK 與 `ui/admin` 翻新（`[可並行]`）
 - **T4.1** 重寫 `sdks/go`、`sdks/java`、`sdks/node`（OpenAPI 生成探索／控制面 Client + 標準 A2A/MCP SDK 薄層整合 + 離線 JWS 驗簽，移除 JNA 與 monorepo 相對路徑耦合）。
