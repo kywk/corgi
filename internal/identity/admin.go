@@ -160,10 +160,14 @@ func (a Admin) Login(w http.ResponseWriter, r *http.Request, login, password str
 	return session, nil
 }
 
+// Derive a separate CSRF token so a session refresh can restore it without
+// storing plaintext or rotating the token in other tabs.
+func sessionCSRF(token string) string { return digest("admin-csrf:" + token) }
+
 // StartSession exchanges an already authenticated user ID for an opaque cookie.
 func (s *Store) StartSession(ctx context.Context, user string) (Session, string, error) {
 	token := secret()
-	session := Session{user, secret(), time.Now().UTC().Add(8 * time.Hour)}
+	session := Session{user, sessionCSRF(token), time.Now().UTC().Add(8 * time.Hour)}
 	tag, err := s.pool.Exec(ctx, `INSERT INTO identity_admin_sessions(session_hash,user_id,csrf_hash,expires_at)
  SELECT $1,user_id,$2,$3 FROM identity_admin_users u WHERE user_id=$4 AND enabled
  AND EXISTS(SELECT 1 FROM identity_workspace_members m JOIN identity_workspaces w USING(workspace_id)
@@ -182,9 +186,21 @@ func validCSRF(r *http.Request, hash string) bool {
 	return token != "" && len(r.Header.Values("X-CSRF-Token")) == 1 && subtle.ConstantTimeCompare([]byte(hash), []byte(digest(token))) == 1
 }
 
+// Browsers can omit Origin on same-origin reads. Reject conflicting origins.
+func (a Admin) sessionOriginOK(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		return len(r.Header.Values("Origin")) == 0 || a.validOrigin(r)
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return a.validOrigin(r)
+	default:
+		return false
+	}
+}
+
 func (a Admin) Authenticate(r *http.Request) (Session, error) {
 	cookies := r.CookiesNamed(SessionCookie)
-	if !a.validOrigin(r) || len(cookies) != 1 || cookies[0].Value == "" {
+	if !a.sessionOriginOK(r) || len(cookies) != 1 || cookies[0].Value == "" {
 		return Session{}, ErrDenied
 	}
 	var session Session
@@ -197,6 +213,7 @@ func (a Admin) Authenticate(r *http.Request) (Session, error) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !validCSRF(r, hash) {
 		return Session{}, ErrDenied
 	}
+	session.CSRF = sessionCSRF(cookies[0].Value)
 	return session, nil
 }
 

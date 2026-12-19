@@ -3,177 +3,144 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
+	"net/url"
 	"os"
-	"os/signal"
-	"slices"
+	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	corgi "github.com/whippet/corgi/sdks/go"
 )
 
+const usage = `用法（環境變數 CORGI_ENDPOINT、CORGI_API_KEY）
+  corgi discover list PROJECT [CURSOR]
+  corgi discover get PROJECT ALIAS
+  corgi subproject list PROJECT [CURSOR]
+  corgi subproject create PROJECT EXTERNAL_ID NAME IDEMPOTENCY_KEY
+  corgi subproject archive PROJECT CHILD_ID REVISION REASON
+  corgi a2a send PROJECT ALIAS REQUEST.json
+  corgi a2a get PROJECT ALIAS TASK_ID
+  corgi a2a cancel PROJECT ALIAS TASK_ID
+  corgi verify-receipt TASK_ID RECEIPT.json OUTPUT_FILE`
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	exit := run(ctx, os.Args[1:], os.Stdout, os.Stderr, nil)
-	stop()
-	os.Exit(exit)
-}
-
-type options struct {
-	command, file, name string
-	ready, verify       bool
-	timeout             time.Duration
-}
-
-// Never pass user input to flag diagnostics, including on parse errors.
-func parse(args []string) (options, bool) {
-	o := options{file: "corgi.yaml", timeout: 60 * time.Second}
-	var words []string
-	seen := map[string]bool{}
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		if !strings.HasPrefix(arg, "-") {
-			words = append(words, arg)
-			continue
-		}
-		flag, value, has := strings.Cut(arg, "=")
-		if seen[flag] {
-			return o, false
-		}
-		seen[flag] = true
-		switch flag {
-		case "--json", "--ready", "--verify-only":
-			if has {
-				return o, false
-			}
-		case "--file", "--timeout":
-			if !has {
-				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-					return o, false
-				}
-				value, args = args[0], args[1:]
-			}
-			if value == "" {
-				return o, false
-			}
-			if flag == "--file" {
-				o.file = value
-			} else {
-				d, err := time.ParseDuration(value)
-				if err != nil || d <= 0 {
-					return o, false
-				}
-				o.timeout = d
-			}
-		default:
-			return o, false
-		}
+	args := os.Args[1:]
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Println(usage)
+		return
 	}
-	if len(words) < 2 {
-		return o, false
+	result, err := run(context.Background(), args)
+	if err == nil {
+		err = json.NewEncoder(os.Stdout).Encode(result)
 	}
-	o.ready, o.verify = seen["--ready"], seen["--verify-only"]
-	cmd := strings.Join(words[:2], " ")
-	switch cmd {
-	case "manifest validate", "manifest plan", "manifest register", "manifest status", "agent list":
-		o.command = cmd
-		return o, len(words) == 2 && !o.ready && !seen["--timeout"] && !(cmd == "manifest register" && o.verify)
-	case "agent status", "agent wait":
-		o.command = cmd
-		if len(words) != 3 {
-			return o, false
-		}
-		o.name = words[2]
-		return o, cmd == "agent wait" || !o.ready && !seen["--timeout"]
-	}
-	return o, false
-}
-
-func run(ctx context.Context, args []string, out, diag io.Writer, client *http.Client) int {
-	o, valid := parse(args)
-	r := report{Command: o.command, Items: []item{}}
-	if !valid {
-		r.fail(2, "usage", nil)
-		fmt.Fprintln(diag, "corgi manifest validate|plan|register|status 或 agent list|status NAME|wait NAME [--ready] [--timeout 60s] [--file FILE] [--json] [--verify-only]")
-	} else {
-		o.execute(ctx, client, &r)
-	}
-	if ctx.Err() == context.Canceled {
-		r.fail(130, "interrupted", nil)
-	}
-	r.OK = r.exit == 0
-	r.redact(os.Getenv("CORGI_API_KEY"))
-	if slices.Contains(args, "--json") {
-		if json.NewEncoder(out).Encode(r) != nil {
-			return 6
-		}
-	} else {
-		for _, v := range r.Items {
-			fmt.Fprint(out, v.Name, " ", v.Status)
-			if v.Dimensions != nil {
-				fmt.Fprintf(out, " enabled=%t online=%s available=%t ready=%t", v.Enabled, v.Online, v.Available, v.Ready)
-			}
-			for _, reason := range v.Reasons {
-				fmt.Fprint(out, " ", reason)
-			}
-			fmt.Fprintln(out)
-		}
-		if r.RegistrationID != "" {
-			fmt.Fprintln(out, "registrationId", r.RegistrationID)
-		}
-	}
-	if !r.OK {
-		fmt.Fprintln(diag, "corgi", r.Code)
-	}
-	return r.exit
-}
-
-func (o options) execute(ctx context.Context, client *http.Client, r *report) {
-	input := corgi.ManifestInput{Path: o.file}
-	m, err := corgi.Validate(input)
 	if err != nil {
-		r.problem(err)
-		return
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	if o.command == "manifest validate" {
-		r.Code = "valid"
-		for _, v := range m.Resources {
-			r.Items = append(r.Items, item{Name: v.Name, Status: "valid", Kind: v.Kind})
-		}
-		for _, v := range m.Agents {
-			r.Items = append(r.Items, item{Name: v.Name, Status: "valid", Kind: "agent"})
-		}
-		return
+}
+
+func object(path string) (corgi.Object, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
-	opts := corgi.Options{Endpoint: os.Getenv("CORGI_ENDPOINT"), APIKey: os.Getenv("CORGI_API_KEY"), Manifest: &input, Registration: "verify-only", HTTPClient: client}
-	switch o.command {
-	case "agent list":
-		r.list(ctx, opts, m)
-	case "agent status", "agent wait":
-		if !slices.ContainsFunc(m.Agents, func(a corgi.RequirementIndex) bool { return a.Name == o.name }) {
-			r.fail(2, "unknown_agent", nil)
-			return
+	var obj corgi.Object
+	if err = json.Unmarshal(b, &obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("%s 必須是 JSON 物件", path)
+	}
+	return obj, nil
+}
+
+func run(ctx context.Context, args []string) (any, error) {
+	invalid := errors.New(usage)
+	if len(args) < 3 {
+		return nil, invalid
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			return nil, invalid
 		}
-		o.agent(ctx, opts, r)
-	default:
-		var result corgi.PlanResult
-		if o.command == "manifest register" {
-			opts.Registration = "auto"
-			reg, e := corgi.Register(ctx, opts)
-			result, err = reg.PlanResult, e
-		} else {
-			result, err = corgi.Plan(ctx, opts)
-		}
-		if len(result.Projects) == 1 {
-			r.manifest(m, result.Projects[0])
-		}
+	}
+	base, key := os.Getenv("CORGI_ENDPOINT"), os.Getenv("CORGI_API_KEY")
+	if base == "" || key == "" {
+		return nil, errors.New("請設定 CORGI_ENDPOINT 與 CORGI_API_KEY")
+	}
+	c := corgi.NewClient(base, key)
+	if args[0] == "verify-receipt" && len(args) == 4 {
+		receipt, err := object(args[2])
 		if err != nil {
-			r.problem(err)
+			return nil, err
+		}
+		output, err := os.ReadFile(args[3])
+		if err != nil {
+			return nil, err
+		}
+		keys, err := c.FetchJWKS(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !corgi.VerifyReceipt(receipt, keys, args[1], output) {
+			return nil, errors.New("回條驗證失敗")
+		}
+		return corgi.Object{"verified": true, "taskId": args[1]}, nil
+	}
+	project, rest := args[2], args[3:]
+	switch args[0] + " " + args[1] {
+	case "discover list":
+		if len(rest) > 1 {
+			return nil, invalid
+		}
+		page, err := c.ListAgents(ctx, project, "", rest...)
+		return page.Data, err
+	case "discover get":
+		if len(rest) != 1 {
+			return nil, invalid
+		}
+		return c.GetAgent(ctx, project, rest[0])
+	case "subproject list":
+		if len(rest) > 1 {
+			return nil, invalid
+		}
+		filters := url.Values{}
+		if len(rest) == 1 {
+			filters.Set("cursor", rest[0])
+		}
+		return c.ListSubprojects(ctx, project, filters)
+	case "subproject create":
+		if len(rest) != 3 {
+			return nil, invalid
+		}
+		return c.CreateSubproject(ctx, project, rest[0], rest[1], rest[2])
+	case "subproject archive":
+		if len(rest) != 3 {
+			return nil, invalid
+		}
+		revision, err := strconv.ParseInt(rest[1], 10, 64)
+		if err != nil || revision < 1 {
+			return nil, errors.New("REVISION 必須為正整數")
+		}
+		return c.ArchiveSubproject(ctx, project, rest[0], rest[2], revision)
+	case "a2a send", "a2a get", "a2a cancel":
+		if len(rest) != 2 {
+			return nil, invalid
+		}
+		agent, err := c.GetAgent(ctx, project, rest[0])
+		if err != nil {
+			return nil, err
+		}
+		switch args[1] {
+		case "send":
+			body, err := object(rest[1])
+			if err != nil {
+				return nil, err
+			}
+			return c.SendMessage(ctx, agent, body)
+		case "get":
+			return c.GetTask(ctx, agent, rest[1])
+		case "cancel":
+			return c.CancelTask(ctx, agent, rest[1])
 		}
 	}
+	return nil, invalid
 }

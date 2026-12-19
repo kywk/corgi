@@ -90,3 +90,41 @@ func TestRotateAndWithdraw(t *testing.T) {
 		t.Fatal("rotated expired key")
 	}
 }
+
+func TestSessionOrigin(t *testing.T) {
+	a := Admin{Origin: "https://admin.example"}
+	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"} {
+		r := httptest.NewRequest(method, a.Origin, nil)
+		if a.sessionOriginOK(r) != (method == "GET" || method == "HEAD") {
+			t.Errorf("%s missing Origin", method)
+		}
+		r.Header.Set("Origin", "https://other.example")
+		if a.sessionOriginOK(r) {
+			t.Errorf("%s foreign Origin", method)
+		}
+		r.Header.Set("Origin", a.Origin)
+		if !a.sessionOriginOK(r) {
+			t.Errorf("%s same origin", method)
+		}
+		r.Header.Add("Origin", a.Origin)
+		if a.sessionOriginOK(r) {
+			t.Errorf("%s duplicate Origin", method)
+		}
+	}
+}
+
+func TestSessionCSRFRefresh(t *testing.T) {
+	cookie := secret()
+	stored := digest(sessionCSRF(cookie))
+	r := httptest.NewRequest(http.MethodPatch, "https://admin.example", nil)
+	for _, token := range []string{cookie, sessionCSRF(secret()), ""} {
+		r.Header.Set("X-CSRF-Token", token)
+		if validCSRF(r, stored) {
+			t.Fatal("accepted cookie, unrelated session, or missing CSRF")
+		}
+	}
+	r.Header.Set("X-CSRF-Token", sessionCSRF(cookie))
+	if !validCSRF(r, stored) {
+		t.Fatal("refreshed CSRF rejected")
+	}
+}
