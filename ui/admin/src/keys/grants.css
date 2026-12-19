@@ -1,6 +1,0 @@
-.key-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 20rem),1fr)); gap: 12px; }
-.key-fields :is(input, select), .admin-key-filters :is(select, input) { height: 44px; box-sizing: border-box; width: 100%; min-width: 0; }
-.grant-row { min-width: 0; border: 1px solid #bccbd3; border-radius: 6px; padding: 8px 12px; }
-.grant-row legend, .key-summary, .availability-list, .admin-key-dialog { overflow-wrap: anywhere; }
-.grant-row summary, .key-summary summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
-.key-summary ul { padding-inline-start: 18px; }
