@@ -8,6 +8,20 @@ permissions:
   contents: read
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline worker quality and isolation
+        run: |
+          export TMPDIR="$HOME/workspace/tests/corgi/quality"
+          mkdir -p "$TMPDIR"
+          python3 -B -m unittest discover -s examples/upstream-structured
+          python3 -B -m unittest discover -s integration/performance
+
   go:
     runs-on: ubuntu-latest
     services:

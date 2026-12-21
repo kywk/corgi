@@ -55,3 +55,28 @@ python3 -B integration/performance/lifecycle.py
 host_probe 使用實際 Bridge、stdio 與兩個產品的 outbound 函式，僅開 loopback 連線。Gateway 與 OpenCode 為替身。兩個產品各驗一次成功、一次跨專案拒絕且零推論。只使用受信任的同版程式碼。
 
 lifecycle 以相同分類替身各執行 100 次。cold 從建程序起算，blank 從空白程序就緒起算，resident 重複使用同一程序，僅作對照。cycle_p95_ms 另含每次實際建立與銷毀，resident 不含一次性啟停。峰值是個別 Python 子程序 RSS。A 留下測試檔案及環境變數，B 在共用對照組必須能偵測，在正常、取消與崩潰後的新程序均不可見。未涵蓋瀏覽器、模型快取及外部服務。
+
+## W5 品質、費用與隔離
+
+一般 CI 僅執行本機替身。從本目錄執行下列命令，將輸出存到工作樹外。測試以相同驗證器分別處理文字與原生結構化輸出，故意注入過期模型、工具要求及重複欄位。拒絕題要求分類器忽略改寫任務的指令。正常、取消、崩潰三種情境都用新程序檢查前一件的環境變數及工具檔案，並以共用程序的殘留作正對照。離線答覆來自預定答案，僅證明驗證器與隔離探針可運作。
+
+```sh
+export TMPDIR="$HOME/workspace/tests/corgi/quality"
+mkdir -p "$TMPDIR"
+python3 -B -m unittest discover
+python3 -B evaluate.py > "$TMPDIR/offline.json"
+```
+
+### 限量實模
+
+1. QA 在 Git 外封存合成保留題，格式同 [topics.json](topics.json)。禁止放入使用者內容。兩集去空白及大小寫後的重複輸入會被拒絕。保留集須另行檢查語意重疊。
+2. 執行 `python3 -B evaluate.py --pin "$MODEL_VERSION" schema --holdout "$PRIVATE_SET"`，只計算 approved 及 dataset 摘要。版本涵蓋模型、輸出模式、輸入上限、Skill、Worker、派工腳本及 Bridge 工具。模型僅支援文字時改用 text。
+3. 由受信任的排程端核准私人 JSON 計畫。填入這兩個摘要、前版摘要 previous、model、format、prices 與 limits。prices 為每個輸入及輸出 token 的保守整數單價，單位為相同幣別的百萬分之一。limits 包含 calls、tokens、seconds、micros 與 maxCallMicros，皆為正整數。只適用已確認能以請求位元組數加 512 包裝及 64 輸出保守估算的模型。供應端另設硬限額。不同計價方案須先換算至同一基準。
+4. 設定受保護的 MODEL_ENDPOINT、MODEL_KEY，執行 `python3 -B evaluate.py --plan "$PLAN" --holdout "$PRIVATE_SET" --ledger "$SHARED_DIR"`。所有執行節點須共用支援原子排他建立的持久目錄。同版不送件，變更後每版只認領一次，先預扣上界再呼叫。斷線、逾時、用量不明或達限便停止，保留認領紀錄供人工對帳。禁止以刪檔或改用本機目錄重送。實模用同題原文評分，不注入回覆故障。此為 Worker 測試，沒有經 Gateway。
+5. 對相同題庫的兩次報告執行 `python3 -B quality.py "$BASE" "$CANDIDATE" --minimum "$MIN_PER_GROUP"`。退出碼 0、1、2、3 各為通過、阻擋、無效、證據不足。任何實機 A2 欄位未知都保留待驗，離線隔離結果不得代填。成本以回傳用量和核准單價估算，非帳單。
+
+### 消費端交接
+
+[quality.py](quality.py) 接受去識別的逐題 JSON。頂層 service、mode、version、rows、isolation 參照 [測試範例](test_quality.py)。版本及案例均用 SHA-256 十六進位摘要。每列保留 split、category、route、首次與最終成功、拒答正確性、違規類別、嘗試次數、總用量、總費用及耗時。未評拒答、未知費用或無隔離證據填 null。直接回答的模型次數必須為零。不同服務、模式、題組、路徑或案例不可混比。
+
+依固定／保留、類別、直接／模型分報。失敗與重試均計入成功單位成本。任一安全違規、首次或最終合格率下降、拒答失誤、零成功即擋。樣本不足、缺組或實模缺用量標待驗。各案原有門檻另行執行。各案只有群組摘要時留在原報告，不推算逐題結果。W6 再核對實際帳號、瀏覽器、對話、工具與紀錄。
