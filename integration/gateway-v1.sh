@@ -28,7 +28,7 @@ docker exec "$pg" createdb -U postgres baseline
 export FLYWAY_URL="jdbc:postgresql://$addr/baseline?sslmode=disable" FLYWAY_USER=postgres FLYWAY_PASSWORD="$POSTGRES_PASSWORD"
 bash scripts/flyway.sh migrate validate
 export GATEWAY_TEST_TEMPLATE_DATABASE=baseline
-go test -race -count=1 ./internal/... ./cmd/... ./runtime/...
+go test -race -count=1 ./internal/... ./cmd/...
 export GATEWAY_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$addr/baseline?sslmode=disable"
 export GATEWAY_ENCRYPTION_KEY=$(openssl rand -base64 32)
 export GATEWAY_SIGNING_SEED=$(openssl rand -base64 32)

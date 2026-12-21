@@ -1,0 +1,39 @@
+{
+  "name": "pi-worker",
+  "description": "Pi lightweight worker agent connected via corgi-bridge MCP",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "worker",
+          "modelProfile": "gpt-5-mini",
+          "skills": ["docs-writing", "qa-check"],
+          "maxSlots": 2,
+          "availableSlots": 2
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "docs-writing",
+      "name": "Technical Documentation",
+      "description": "Draft and review technical documentation and release notes",
+      "tags": ["docs", "markdown"]
+    },
+    {
+      "id": "qa-check",
+      "name": "Specification QA",
+      "description": "Verify deliverables against acceptance criteria",
+      "tags": ["qa", "checklist"]
+    }
+  ]
+}

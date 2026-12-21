@@ -1,0 +1,73 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "../../skills/corgi-agent/SKILL.md"
+  ],
+  "provider": {
+    "enterprise_llm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "{env:LLM_GATEWAY_BASE_URL}",
+        "apiKey": "{env:LLM_GATEWAY_API_KEY}"
+      },
+      "models": {
+        "claude-sonnet-4": {
+          "name": "Claude Sonnet 4 (Enterprise LLM Gateway)"
+        },
+        "gpt-5-mini": {
+          "name": "GPT-5 Mini (Enterprise LLM Gateway)"
+        }
+      }
+    }
+  },
+  "mcp": {
+    "corgi-worker": {
+      "type": "local",
+      "enabled": true,
+      "command": [
+        "corgi-bridge",
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-env",
+        "CORGI_AGENT_TOKEN",
+        "--agent-card",
+        "./agent-card.worker.json",
+        "--role",
+        "worker",
+        "--skills",
+        "code-review,refactor,go",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "2",
+        "--name",
+        "opencode-worker"
+      ]
+    },
+    "corgi-manager": {
+      "type": "local",
+      "enabled": false,
+      "command": [
+        "corgi-bridge",
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-file",
+        "/etc/corgi/manager-token",
+        "--agent-card",
+        "./agent-card.manager.json",
+        "--role",
+        "manager",
+        "--skills",
+        "orchestration,planning,review",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "4",
+        "--name",
+        "opencode-manager"
+      ]
+    }
+  }
+}

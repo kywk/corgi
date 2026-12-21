@@ -1,0 +1,45 @@
+{
+  "name": "hermes-manager",
+  "description": "Hermes AI Manager orchestrating both project workers and local crew members",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "manager",
+          "modelProfile": "claude-sonnet-4",
+          "skills": ["research-lead", "dispatch", "synthesis"],
+          "maxSlots": 4,
+          "availableSlots": 4,
+          "crew": [
+            {
+              "name": "hermes-local-drafter",
+              "skills": ["drafting", "formatting"],
+              "modelProfile": "gpt-5-mini",
+              "maxSlots": 2,
+              "availableSlots": 2
+            }
+          ]
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/manager-dispatch/v1"
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "research-lead",
+      "name": "Research Orchestration",
+      "description": "Decompose complex reports across Corgi project workers and synthesize results",
+      "tags": ["manager", "research", "dispatch"]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "freehand-manager",
+  "description": "Freehand AI Manager delegating sub-tasks via manager-dispatch/v1",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "manager",
+          "modelProfile": "claude-sonnet-4",
+          "skills": ["orchestration", "automation", "review"],
+          "maxSlots": 4,
+          "availableSlots": 4
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/manager-dispatch/v1"
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "orchestration",
+      "name": "Multi-Agent Orchestration",
+      "description": "Coordinate specialized workers and escalate input-required confirmations",
+      "tags": ["manager", "dispatch"]
+    }
+  ]
+}

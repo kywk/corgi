@@ -55,4 +55,4 @@ docker build -t corgi:local .
 docker run --rm corgi:local --help
 ```
 
-映像檔內含 `corgi-gateway`、`corgi-node`、`corgi-worker-mcp`、`corgi`、`connector` 及管理 UI。依 [Gateway 設定](../../cmd/corgi-gateway/README.md)注入連線與金鑰後，以 `--mode=all`、`--mode=control-plane`、`--mode=data-plane` 或 `--mode=worker` 啟動同一映像檔的 Gateway。使用 `--entrypoint corgi-node` 等方式啟動其餘執行檔。
+映像檔內含 `corgi-gateway`、`corgi` 及管理 UI。依 [Gateway 設定](../../cmd/corgi-gateway/README.md)注入連線與金鑰後，以 `--mode=all`、`--mode=control-plane`、`--mode=data-plane` 或 `--mode=worker` 啟動同一映像檔的 Gateway。使用 `--entrypoint corgi` 啟動 CLI。

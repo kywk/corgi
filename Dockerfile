@@ -7,11 +7,10 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY sdks/go/ ./sdks/go/
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-COPY runtime/ ./runtime/
 COPY db/ ./db/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go build -mod=readonly -trimpath -buildvcs=false -o /out/ \
-      ./cmd/corgi-gateway ./cmd/corgi-node ./cmd/corgi-worker-mcp ./cmd/corgi ./cmd/connector
+      ./cmd/corgi-gateway ./cmd/corgi ./cmd/corgi-bridge
 
 FROM node:22-alpine AS ui-build
 WORKDIR /src/ui

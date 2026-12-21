@@ -108,7 +108,7 @@ echo 'PASS: private MinIO bucket and local HTTPS ingress'
 
 # shellcheck disable=SC2016
 "${compose[@]}" exec -T gateway-1 sh -ec '
-  for name in corgi-gateway corgi-node corgi-worker-mcp corgi connector; do
+  for name in corgi-gateway corgi corgi-bridge; do
     command -v "$name" >/dev/null
   done
   test -s "$GATEWAY_ADMIN_DIR/index.html"

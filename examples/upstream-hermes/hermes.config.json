@@ -1,0 +1,62 @@
+{
+  "agent": {
+    "name": "hermes-corgi-agent",
+    "skills": [
+      "../../skills/corgi-agent/SKILL.md"
+    ]
+  },
+  "llm": {
+    "provider": "openai-compatible",
+    "baseUrlEnv": "LLM_GATEWAY_BASE_URL",
+    "apiKeyEnv": "LLM_GATEWAY_API_KEY",
+    "model": "claude-sonnet-4"
+  },
+  "mcpServers": {
+    "corgi-worker": {
+      "transport": "stdio",
+      "command": "corgi-bridge",
+      "args": [
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-env",
+        "CORGI_AGENT_TOKEN",
+        "--agent-card",
+        "./agent-card.worker.json",
+        "--role",
+        "worker",
+        "--skills",
+        "research,summarization,sql",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "3",
+        "--name",
+        "hermes-worker"
+      ]
+    },
+    "corgi-manager": {
+      "transport": "stdio",
+      "command": "corgi-bridge",
+      "args": [
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-file",
+        "/etc/corgi/hermes-manager-token",
+        "--agent-card",
+        "./agent-card.manager.json",
+        "--role",
+        "manager",
+        "--skills",
+        "research-lead,dispatch,synthesis",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "4",
+        "--name",
+        "hermes-manager"
+      ]
+    }
+  }
+}

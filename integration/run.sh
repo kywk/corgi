@@ -9,8 +9,8 @@ fi
 
 echo '== OpenAPI 3.1 / A2A 1.0 / MCP =='
 go test -race ./contracts/...
-echo '== Gateway / runtime =='
-go test -race ./internal/... ./cmd/... ./runtime/...
+echo '== Gateway =='
+go test -race ./internal/... ./cmd/...
 echo '== Go SDK =='
 (cd sdks/go && go test -race ./...)
 echo '== Java SDK =='

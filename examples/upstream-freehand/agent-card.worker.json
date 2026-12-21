@@ -1,0 +1,33 @@
+{
+  "name": "freehand-worker",
+  "description": "Freehand automation worker connected via corgi-bridge MCP or a2a-proxy",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "worker",
+          "modelProfile": "claude-sonnet-4",
+          "skills": ["workflow", "automation", "data-prep"],
+          "maxSlots": 2,
+          "availableSlots": 2
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "workflow",
+      "name": "Workflow Automation",
+      "description": "Execute multi-step tool pipelines and structured data preparation",
+      "tags": ["automation", "data-prep"]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "pi-manager",
+  "description": "Pi AI Manager dispatching sub-tasks to Corgi project workers",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "manager",
+          "modelProfile": "claude-sonnet-4",
+          "skills": ["triage", "delegation", "synthesis"],
+          "maxSlots": 3,
+          "availableSlots": 3
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/manager-dispatch/v1"
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "triage",
+      "name": "Task Triage & Delegation",
+      "description": "Analyze incoming requests, inspect worker roster, and delegate sub-tasks",
+      "tags": ["manager", "triage"]
+    }
+  ]
+}

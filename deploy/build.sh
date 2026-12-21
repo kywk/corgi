@@ -24,7 +24,7 @@ git archive "$rev" ui contracts/fixtures | tar -x -C "$tmp"
   test -s admin/dist/index.html
   cp -R admin/dist "$out/admin"
 )
-for name in corgi-gateway corgi-node corgi-worker-mcp corgi connector; do
+for name in corgi-gateway corgi corgi-bridge; do
   go build -mod=readonly -trimpath -buildvcs=true -o "$out/bin/$name" "./cmd/$name"
   go version -m "$out/bin/$name" > "$tmp/version"
   grep -Fq "vcs.revision=$rev" "$tmp/version"

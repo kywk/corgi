@@ -19,7 +19,7 @@ deploy/build.sh "$release"
 "$release/deploy/release.sh" verify
 ```
 
-帶走整個版本目錄，保留執行權限。目錄含 `corgi-gateway`、`corgi-node`、`corgi-worker-mcp`、`corgi`、`connector`、管理 UI、Flyway 設定及 SQL。首次下載相依套件需要連線。目錄已存在或建置失敗時，保留失敗輸出另建新目錄。切勿啟動不完整版本。由可信發布管道另交付預期 SHA 和 SHA256SUMS 的摘要，先驗來源再在目標端執行 verify。套件內校驗碼只能檢查完整性。
+帶走整個版本目錄，保留執行權限。目錄含 `corgi-gateway`、`corgi`、管理 UI、Flyway 設定及 SQL。首次下載相依套件需要連線。目錄已存在或建置失敗時，保留失敗輸出另建新目錄。切勿啟動不完整版本。由可信發布管道另交付預期 SHA 和 SHA256SUMS 的摘要，先驗來源再在目標端執行 verify。套件內校驗碼只能檢查完整性。
 
 **分別記錄 Gateway、UI、節點、SDK 與兩端服務的版本和實際產物摘要。** 預設同版。若只修 Gateway，先確認三語 SDK、契約、節點依賴及 SQL 無差異，通過相應整合測試才保留原消費端及節點。SDK 有變時須重建受影響的服務，核對 Java 包內唯一 SDK 或 Go 內附來源，勿以 SNAPSHOT 名稱判定。
 
@@ -62,5 +62,5 @@ CONFIRM_EMPTY_DB=db.example.invalid:5432/corgi_isolated deploy/release.sh init-d
 
 1. 依[新專案設定](../docs/guides/new-project.md)配置身分、節點與發布目標。整合測試使用[獨立測試庫](../integration/README.md)。
 2. 將探索、JWKS、子案與節點請求送控制面，Card、A2A 與 MCP 送資料面。以[三語 SDK](../docs/guides/consumer-integration.md#三語-sdk-串流)測試 SSE，調整用戶端與代理逾時，確認事件逐筆抵達。
-3. 依[節點契約](../contracts/agent-nodes-v1.md)核對心跳與領件，在租約內提交結果。跨副本查回任務並[離線驗簽](../contracts/a2a.md#離線驗證執行回條)。
+3. 依 [OpenAPI 3.1](../contracts/openapi-v1.json) 核對 Outbound 連線與任務執行，跨副本查回任務並[離線驗簽](../contracts/a2a.md#離線驗證執行回條)。
 4. 需要子案時設定 `GATEWAY_SUBPROJECT_CREATORS`（以空白分隔 Access Client ID），以建立用 Key [驗證跨案拒絕](../examples/subproject-provisioning/README.md)。驗收後移除臨時授權，紀錄存於版本控制外。

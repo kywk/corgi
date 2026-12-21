@@ -8,7 +8,7 @@ usage() { echo 'Usage: deploy/release.sh verify|init-db|check-db|start [--mode=M
 check_bundle() {
   [[ -s SHA256SUMS && -s REVISION && -s admin/index.html && -x scripts/flyway.sh && -s db/flyway.toml ]] || fail 'Incomplete release'
   local name
-  for name in corgi-gateway corgi-node corgi-worker-mcp corgi connector; do
+  for name in corgi-gateway corgi corgi-bridge; do
     [[ -x bin/$name ]] || fail "Missing binary: $name"
   done
   shasum -a 256 -c SHA256SUMS >/dev/null

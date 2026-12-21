@@ -1,0 +1,48 @@
+{
+  "mcpServers": {
+    "corgi-worker": {
+      "command": "corgi-bridge",
+      "args": [
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-env",
+        "CORGI_AGENT_TOKEN",
+        "--agent-card",
+        "./agent-card.worker.json",
+        "--role",
+        "worker",
+        "--skills",
+        "docs-writing,qa-check",
+        "--model-profile",
+        "gpt-5-mini",
+        "--max-slots",
+        "2",
+        "--name",
+        "pi-worker"
+      ]
+    },
+    "corgi-manager": {
+      "command": "corgi-bridge",
+      "args": [
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-file",
+        "/etc/corgi/pi-manager-token",
+        "--agent-card",
+        "./agent-card.manager.json",
+        "--role",
+        "manager",
+        "--skills",
+        "triage,delegation,synthesis",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "3",
+        "--name",
+        "pi-manager"
+      ]
+    }
+  }
+}

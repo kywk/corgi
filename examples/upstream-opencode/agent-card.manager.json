@@ -1,0 +1,36 @@
+{
+  "name": "opencode-manager",
+  "description": "OpenCode AI Manager (foreman) coordinating project workers via manager-dispatch/v1",
+  "version": "1.0.0",
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://corgi.internal/ext/agent-runtime/v1",
+        "params": {
+          "role": "manager",
+          "modelProfile": "claude-sonnet-4",
+          "skills": ["orchestration", "planning", "review"],
+          "maxSlots": 4,
+          "availableSlots": 4
+        }
+      },
+      {
+        "uri": "https://corgi.internal/ext/manager-dispatch/v1"
+      },
+      {
+        "uri": "https://corgi.internal/ext/usage/v1"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "orchestration",
+      "name": "Engineering Task Orchestration",
+      "description": "Decompose engineering tasks and delegate sub-tasks to specialist workers",
+      "tags": ["manager", "dispatch", "planning"]
+    }
+  ]
+}
