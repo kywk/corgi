@@ -1,36 +1,58 @@
 # Corgi v2 系統規格
 
-v2 是架構版本。REST 路徑使用 /v1，A2A 使用 1.0，資料庫從 Flyway V1 建立。三者各自定義版本。
+v2 是架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。
 
-## 授權邊界
+Corgi 是**純粹的企業級 Agent Gateway**（方案 B）：負責多租戶授權、雙人覆核、標準 A2A v1.0／MCP 路由、排程與槽位治理、任務級配額／限流、執行回條簽章（`receipt/v1`）與選填用量對帳（`usage/v1`）。Gateway **不代理 LLM 請求、不保存 LLM API Key、也不維護模型目錄或費率表**；所有上游外部 Agent 皆自行直連企業既有 LLM Gateway 執行推理。
 
-Workspace 管理 Access Client、API Key 與 Project 授權。Gateway 解析 Bearer API Key 後核對目標 Project、操作、發布別名與啟用狀態。別名在專案內解析，受管 Agent、遠端 Agent 和 Group 都能成為發布目標。知道 URL 或 Task ID 不授予存取權。
+## 授權與範圍邊界
 
-Subproject 是具正式 Project ID 的單層子專案。外部識別碼供業務系統查找，執行時使用子專案 ID。建立權、執行權與管理權分開檢查。新建子案時，Gateway 同步授權建立者的 Access Client，並將子案加入本次使用的 API Key 範圍。其他 Key 不會自動取得權限，子案也不能再建子案。子案可直接使用母案已核准、啟用且可見的發布目標，同名時優先採用子案發布。受管任務依發布來源核對節點資格，任務與回條仍歸子案。即使同一個 Client 有兩案授權，也必須拒絕在乙案讀取或取消甲案任務。
+唯一範圍模型為 **Workspace ⊃ Project**。Workspace 管理 Access Client、API Key 與 Project 授權。Gateway 解析 Bearer API Key 後核對目標 Project、操作、發布別名與啟用狀態。別名在專案內解析，Upstream Agent（`direct`／`outbound`）與 Agent Group 都能成為發布目標。知道 URL 或 Task ID 不授予存取權。
 
-## 控制面
+Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`externalProjectId`）供業務系統查找，執行時使用子專案正式 ID。建立權、執行權與管理權分開檢查。新建子案時，Gateway 同步授權建立者的 Access Client，並將子案加入本次使用的 API Key 範圍；其他 Key 不會自動取得權限，子案也不能再建子案。子案可直接使用母案已核准、啟用且可見的發布目標，同名時優先採用子案發布。子案任務依發布來源核對執行 Agent 資格（含工頭委派範圍同時解析子案與母案授權之已核准 Worker），任務與回條仍歸屬子案。即使同一個 Client 擁有兩案授權，也必須拒絕在乙案讀取或取消甲案任務。
 
-[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 camelCase，錯誤採 RFC 9457 Problem Details。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 CSRF。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，未接線的管理操作可能回 503。
+## 控制面與上游管理
 
-- 唯讀探索以 `GET /v1/projects/{projectIdOrSlug}/agents` 取得授權目錄，支援 ETag。追加 `/{alias}` 查單筆。簽章公鑰由 `GET /v1/.well-known/jwks.json` 提供。
-- 佈建以 `/v1/projects/{projectId}/subprojects` 列出或建立子專案。建立帶 Idempotency-Key，改名與封存核對 revision。
-- 節點以獨立憑證 [claim 與 finish](contracts/agent-nodes-v1.md)。領件取得 input、projectId、targetAlias 與版本。租約預設 180 秒，leaseSeconds 可指定 1–600 秒。完成時送 version、status、output。
+[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，未接線的管理操作回 503。
 
-## 資料面
+- **消費端唯讀探索**：`GET /v1/projects/{projectIdOrSlug}/agents` 取得授權目錄（支援 ETag／`If-None-Match`），追加 `/{alias}` 查單筆。`kind` 欄位維持下游零破壞映射：`outbound` 對應 `"managed"`、`direct` 對應 `"remote"`、群組維持 `"group"`。簽章公鑰由 `GET /v1/.well-known/jwks.json` 提供。
+- **子專案佈建**：以 `/v1/projects/{projectId}/subprojects` 列出或建立子專案。建立須帶 `Idempotency-Key`，更名與封存核對 `revision`。
+- **統一上游 Agent 管理（`/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents*`）**：
+  - 統一管理 `direct` 與 `outbound` 兩種連線模式及 `manager`（工頭）／`worker`（工班）角色，支援 `POST .../upstream-agents/probe` 即時探測 Direct Agent 的 `AgentCard`、介面與擴充宣告。
+  - 發布採**雙人覆核（Dual Review）**，核准 `publish`／`enable`／`disable` 後原子更新 `catalog_published_targets.enabled` 並立即反映於消費端探索目錄。
+  - **Direct Agent 安全強化**：支援 `none`、`bearer`、`api_key_header` 與 `oauth2_client_credentials` 上游認證；靜態憑證採 `v<N>:<base64>` AES-256-GCM 綁定 AAD 加密，並透過 `GATEWAY_ENCRYPTION_KEYS` 支援無停機金鑰輪替。出站連線預設封鎖私網／Loopback／Link-Local／CGNAT 並防範 DNS Rebinding，僅放行命中 `GATEWAY_UPSTREAM_ALLOWLIST`（CIDR 或精確 Hostname）的受信任內網目標。
+  - **Outbound 憑證管理**：提供 `credentials` 清單、一次性明文 Token（`corgi_agt_*`，資料庫僅存 SHA-256 雜湊）核發、輪替與撤銷。
+- **Outbound 反向連線通道（`/v1/upstream/outbound/{connect,poll,send}`）**：採 `Authorization: Bearer <agent_token>` 認證，支援單連線多工 WebSocket（`connect`）與代理受限環境自動降級之 HTTP Long-Poll（`poll`／`send`），僅承載極薄信封（`frameType`、`correlationId`、`payload`）與標準 A2A／Extension 負載。
 
-依[協定決策](docs/adr/0015-standard-data-plane-and-control-plane-split.md)，消費端從探索結果選用以下入口。
+## 資料面與標準 A2A Extensions
+
+依[協定決策](docs/adr/0015-standard-data-plane-and-control-plane-split.md)，消費端從探索結果選用以下入口：
 
 | 入口 | 行為 |
 | --- | --- |
-| `cardUrl` | 取得簽章 Agent Card，確認介面及 Extension |
+| `cardUrl` | 取得已簽章 Agent Card，確認介面及 Extension |
 | `a2aHttpUrl` | 加上 `/v1/message:send` 或 `/v1/message:stream`，以 `/v1/tasks/{taskId}` 追蹤 |
 | `a2aJsonRpcUrl` | A2A v1.0 JSON-RPC 2.0 |
-| `mcpUrl` | 專案層級 MCP Streamable HTTP，依 tools/list 的 schema 執行 tools/call |
+| `mcpUrl` | 專案層級 MCP Streamable HTTP，依 `tools/list` 的 schema 執行 `tools/call` |
 
-A2A 只擴充執行回條與資源快照。標準任務狀態決定是否完成、需要補件或已失敗。消費端須保留成果的 canonical JSON 原始位元組供[離線驗簽](contracts/a2a.md#離線驗證執行回條)。詳見[呼叫與錯誤處理](docs/guides/consumer-integration.md)。
+資料面同時支援 Direct Agent 即時 SSE 轉發（`SendStreamingMessage`／`SubscribeToTask`）與標準多模態 Parts（`Text`、`File` URL/Raw、`Data`），並支援任務級 `rateLimitRps`、`maxConcurrency` 與四層預算配額（Workspace、母案、子案、Access Client + API Key）。
 
-## 執行與持久化
+### A2A Extensions
 
-[Gateway](cmd/corgi-gateway/main.go) 以同一執行檔支援 `all`、`control-plane`、`data-plane`、`worker`。PostgreSQL HA 保存授權、任務、租約、帳務與事件。Redis HA 協調跨實例工作階段與限流，MinIO 儲存共享成果。只有 Flyway 可執行 [V1 DDL](db/migrations/V1__baseline.sql)。不保留舊協定、舊 schema 或資料遷移路徑。
+- **下游**：
+  - `https://corgi.internal/ext/receipt/v1`：Direct 與 Outbound 任務完成後皆簽發 JWS 執行回條（為維持 Go／Java／Node.js 三語 SDK 零破壞相容，payload 中 `"nodeId"` 欄位填入執行 `agentId`）。消費端須保留 `data` 成果的 canonical JSON 原始位元組供[離線驗簽](contracts/a2a.md#離線驗證執行回條)。
+  - `https://corgi.internal/ext/resources/v1`：記錄本次執行載入的 Skill 與 Harness 版本快照。
+- **上游**（詳見 [ADR-0018](docs/adr/0018-upstream-a2a-extensions-and-mcp-bridge.md) 與[上游規格](docs/requirements/upstream-a2a-standardization/spec.md)）：
+  - `https://corgi.internal/ext/agent-runtime/v1`：隨 Outbound `register`／`heartbeat` 同步至 Redis HA，宣告 `role`、`modelProfile`、`skills`、`maxSlots`、`availableSlots` 與本地 `crew[]`。
+  - `https://corgi.internal/ext/manager-dispatch/v1`：讓 `AI Manager` 查詢同專案（含母案授權範圍）可用 Worker 花名冊（`dispatch.roster`），並帶入 `parentTaskId`、`targetAgentId`／`requiredSkills`／`preferredModel` 委派子任務（強制執行深層上限 `8` 與防循環檢查），維持 `parent_task_id` 譜系、`input-required` 釋放槽位等待補件，以及父任務取消時的級聯取消。
+  - `https://corgi.internal/ext/usage/v1`：選填附掛於終態 Task／Artifact `metadata`，由 Gateway 冪等記錄至 `billing_cost_ledger` 供任務級成本對帳。
 
-驗收須包含[跨租戶拒絕](examples/subproject-provisioning/README.md)、[節點接入](examples/managed-node/README.md)與[多實例故障情境](docs/architecture/execution.md)。
+## 工具鏈、開源框架整合與執行架構
+
+- **執行檔**：
+  - [corgi-gateway](cmd/corgi-gateway/main.go)：支援 `all`、`control-plane`、`data-plane`、`worker` 四種模式；`control-plane` 模式同時初始化物件儲存、排程與帳務寫入以支援 Outbound 終態成果持久化與回條簽發。
+  - [corgi-bridge](cmd/corgi-bridge/main.go)：單一輕量橋接工具，提供 `mcp`（stdio MCP Server，Token 嚴格隔離於 Bridge 行程內不暴露給 LLM）與 `a2a-proxy`（轉發至內網原生 A2A v1.0 端點）雙模式。
+  - [corgi](cmd/corgi/README.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
+- **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.md)、[Pi](examples/upstream-pi/README.md)、[Hermes](examples/upstream-hermes/README.md)、[Freehand](examples/upstream-freehand/README.md) 可執行範例。
+- **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 [V1 DDL](db/migrations/V1__baseline.sql)，不保留舊協定或資料遷移路徑。
+
+驗收須涵蓋[跨租戶拒絕](examples/subproject-provisioning/README.md)、[上游整合流程](docs/guides/upstream-agent-integration.md)、[多實例故障情境](docs/architecture/execution.md)與三語 SDK 契約測試。

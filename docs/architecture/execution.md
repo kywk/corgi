@@ -1,19 +1,34 @@
 # 地端 HA 執行與驗收
 
-[四種啟動模式](../../README.md)共用同一份 Flyway V1 與密鑰設定。先在空庫 migrate、validate，再啟動服務。多副本使用一致的外部 URL、金鑰 ID、簽章種子及加密金鑰。
+[四種啟動模式](../../README.md)共用同一份 [Flyway V1](../../db/migrations/V1__baseline.sql) 與密鑰設定。先在空庫 `migrate`、`validate`，再啟動服務。多副本必須使用一致的 `GATEWAY_PUBLIC_URL`、`GATEWAY_KEY_ID`、`GATEWAY_SIGNING_SEED`、版本化靜態加密金鑰（`GATEWAY_ENCRYPTION_KEYS` 或 `GATEWAY_ENCRYPTION_KEY`）與 `GATEWAY_UPSTREAM_ALLOWLIST`。
 
-## 路由與狀態
+## 路由與跨副本狀態
 
-- 負載平衡器後放至少兩個 all 副本，或分別為控制面、資料面和背景工作提供備援。代理覆寫 X-Forwarded-Proto，保留對外前綴資訊，轉送至 Gateway 時移除部署前綴。
-- 分流時，專案 agents 清單與單一 alias 的 GET 送控制面。alias 下的 Card、http、a2a 以及專案 mcp 送資料面。管理、JWKS、佈建與節點請求送控制面。允許 A2A SSE，關閉串流緩衝，調整代理閒置逾時。
-- PostgreSQL HA（Patroni、PgBouncer）保存任務與租約。排程採短交易和 FOR UPDATE SKIP LOCKED。背景 worker 回收過期租約，從交易式 outbox 投遞事件。
-- Redis HA 供跨實例路由及限流。Sentinel 部署另設 `GATEWAY_REDIS_MASTER`，視需要注入 `GATEWAY_REDIS_PASSWORD`、`GATEWAY_REDIS_SENTINEL_PASSWORD`。所有資料面副本使用同一 MinIO 叢集與 bucket。
+- **負載平衡與分流**：
+  - 負載平衡器後放至少兩個 `all` 副本，或分別為 `control-plane`、`data-plane` 和 `worker` 提供備援。代理須覆寫 `X-Forwarded-Proto`，保留對外前綴資訊，轉送至 Gateway 時移除部署前綴。
+  - 分角色部署時：
+    - `GET /v1/projects/{projectIdOrSlug}/agents`（含 `/{alias}`）、管理台 `/v1/admin/*`、`/v1/.well-known/jwks.json`、子專案佈建，以及 Outbound 反向連線 `/v1/upstream/outbound/{connect,poll,send}` 送往 **Control Plane**（`/v1/upstream/outbound/connect` 須支援 WebSocket `Upgrade` 並取消寫入逾時限制；`/poll` 長輪詢建議代理逾時高於 30 秒）。
+    - `/{alias}/.well-known/agent-card.json`、`/http/*`、`/a2a` 與 `/v1/projects/{projectId}/mcp` 送往 **Data Plane**（允許 A2A SSE、關閉串流緩衝、調整代理閒置逾時）。
+  - Control Plane 模式同時掛載物件儲存、排程與帳務元件，以在 Outbound `a2a.event` 終態時寫入 MinIO 成果、簽發 `receipt/v1` JWS 與記錄 `usage/v1` 對帳。
+- **PostgreSQL HA（Patroni、PgBouncer）**：保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系（`parent_task_id`）、Attempt 租約與 `billing_cost_ledger`。排程採短交易並由背景 `worker`（`ExpiryReaper`）回收過期租約、釋放 Outbound 槽位與未結算預留，並從交易式 outbox 投遞 Webhook 事件。
+- **Redis HA**：供跨副本限流（任務級 `rateLimitRps`）、即時事件推播與 Outbound Hub 狀態協調。Sentinel 部署另設 `GATEWAY_REDIS_MASTER`，視需要注入 `GATEWAY_REDIS_PASSWORD`、`GATEWAY_REDIS_SENTINEL_PASSWORD`。所有 `control-plane`、`data-plane` 與 `all` 副本使用同一 MinIO 叢集與 bucket。
+  - **Session 與槽位鍵**：`session:agent:<ws>:<proj>:<agent>`（記錄 `<instanceID>:<sessionID>`，TTL 30 秒）與 `runtime:agent:<ws>:<proj>:<agent>`（`agent-runtime/v1` 快照與 `availableSlots`/`maxSlots`，TTL 30 秒）。
+  - **跨實例通道**：`outbound:cmd:<instanceID>`（下發 `a2a.request`／取消）、`outbound:ack:<attemptID>`（2 秒未確認投遞即釋放槽位並重置任務）、`task:events:<taskID>`（跨副本即時推播 SSE 更新給 Data Plane）。
+  - **原子 Lua 腳本**：`HUB_CLAIM_SLOT` 原子檢查連線與扣減 `availableSlots`；`HUB_RELEASE_SLOT` 於完成、進入 `input-required` 或租約回收時安全歸還槽位；`HUB_UNREGISTER_SESSION` 採 Compare-and-Delete，避免舊連線關閉時誤刪剛重連的新 Session。
 
 ## 測試環境驗收清單
 
-1. 讓兩個節點競爭同一筆任務，確認只有一份有效租約。切換[節點心跳](../guides/outbound-sessions-deploy.md)所用的 Gateway，確認心跳不延長執行租約，逾期 finish 回 409。
-2. 輪流由不同副本查詢同一任務與成果，驗證輸出與回條。以同一把 Key 分散請求，檢查總限流與稽核紀錄。
-3. 將[SDK 逾時](../guides/consumer-integration.md#三語-sdk-串流)及執行租約設為足夠長，維持超過 90 秒的 SSE 和模型呼叫，確認代理不提早斷線。模擬 Webhook 失敗，確認重送期間仍可領件。
-4. 執行[子專案隔離](../../examples/subproject-provisioning/README.md)，並以未授權的 Workspace 憑證測試拒絕。分別記錄可用性、復原時間與拒絕結果。
+1. **Outbound 反向連線、重連與租約回收**：
+   - 使用 `corgi-bridge`（`mcp` 或 `a2a-proxy`）以 Bearer `<agent_token>` 連入 `/v1/upstream/outbound/connect`（並測試禁用 WebSocket 時自動降級 `/poll` + `/send`）。
+   - 驗證斷線重連不誤刪新 Session、逾時 Attempt 由 `worker` `ExpiryReaper` 回收並釋放槽位與未結算預算預留。
+2. **工頭派工（`manager-dispatch/v1`）與 `input-required`／取消級聯**：
+   - 讓 `AI Manager` 查詢同專案（含母案授權範圍）可用 Worker 花名冊並依 `requiredSkills`／`preferredModel` 委派子任務，驗證 `parent_task_id` 譜系與深度上限（`8`）。
+   - 驗證 `input-required` 暫停時即時釋放 Worker 槽位並接受補件續行，以及取消父任務時級聯取消所有進行中子任務。
+3. **Direct Agent 安全邊界與即時 SSE**：
+   - 驗證 Bearer／API Key Header／OAuth2 認證與 `GATEWAY_ENCRYPTION_KEYS` 多版本金鑰輪替解密（`v<N>:<ciphertext>`）。
+   - 驗證預設封鎖私網／DNS Rebinding 與僅對 `GATEWAY_UPSTREAM_ALLOWLIST` 命中目標放行；對接標準 A2A Server 驗證超過 90 秒之即時 SSE 串流轉發與多模態 Parts。
+4. **跨副本一致、回條驗簽、對帳與跨租戶隔離**：
+   - 輪流由不同副本發起串流與查詢同一任務，驗證成果、`receipt/v1` [離線驗簽](../../contracts/a2a.md#離線驗證執行回條)（含 `nodeId` 相容欄位）與 `usage/v1` 對帳寫入 `billing_cost_ledger`。
+   - 測試任務級 `rateLimitRps`／`maxConcurrency` 限流與 Webhook 重送，並執行[子專案隔離](../../examples/subproject-provisioning/README.md)及未授權憑證拒絕測試，紀錄可用性、復原時間與拒絕結果。
 
-以上是[架構目標](../adr/0016-on-prem-ha-modular-monolith.md)的驗收條件。各環境的實測紀錄存放在版本控制外。
+以上是[架構目標](../adr/0016-on-prem-ha-modular-monolith.md)與[純粹 Agent Gateway 決策](../adr/0017-pure-agent-gateway-no-llm-proxy.md)的驗收條件。各環境的實測紀錄存放在版本控制外。

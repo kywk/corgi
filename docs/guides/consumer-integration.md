@@ -1,6 +1,6 @@
 # 從 REST 探索到標準呼叫
 
-先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[受管節點領件](../../examples/managed-node/README.md#領取任務)時會收到最新一次送出的輸入。執行租約由節點指定，預設 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
+先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[上游 Agent](upstream-agent-integration.md)（Outbound 或 Direct）執行任務時會收到最新一次送出的輸入；Outbound Attempt 預設租約 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
 
 以下環境變數供四份範例共用，請換成測試環境的值。
 
@@ -19,7 +19,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
   "$CORGI_URL/v1/projects/$CORGI_PROJECT/agents/$CORGI_ALIAS"
 ```
 
-建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。受管任務沿用發布來源的節點資格，任務與收據歸屬子案。
+建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。任務執行依發布來源核對 Upstream Agent 資格，任務與收據歸屬子案。探索回傳的 `kind` 維持下游相容映射（`outbound` -> `managed`、`direct` -> `remote`、群組 -> `group`）。
 
 單一別名的探索網址不加尾斜線，成功時直接回 200 JSON。子案的可用狀態會計入已核准、啟用且可見的母案發布目標，同名時優先採用子案發布。全部可用時為 `AVAILABLE`，沒有設定時為 `PENDING_CONFIGURATION`。
 
@@ -29,7 +29,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ### A2A v1.0
 
-使用 [Go](../../sdks/go/README.md)、[Node.js](../../sdks/node/README.md) 或 [Java](../../sdks/java/README.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑，應用程式負責核實 Agent Card 簽章與支援介面。[三語範例](../../examples/consumer-a2a/README.md)展示 SDK 呼叫方式。現行 Gateway 僅接受單一 `data` 區塊，請使用下方本文。
+使用 [Go](../../sdks/go/README.md)、[Node.js](../../sdks/node/README.md) 或 [Java](../../sdks/java/README.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑，應用程式負責核實 Agent Card 簽章與支援介面。[三語範例](../../examples/consumer-a2a/README.md)展示 SDK 呼叫方式。現行 Gateway 支援標準 A2A `text`、`file` 與 `data` Parts（結構化資料可使用下方 `data` 本文）。
 
 自行使用 HTTP 時，確認探索網址屬於信任的 Gateway 後，向 `{a2aHttpUrl}/v1/message:send` 送出 POST。帶 Bearer、`A2A-Version: 1.0` 和 `Content-Type: application/a2a+json`。每個新訊息使用唯一 messageId。
 

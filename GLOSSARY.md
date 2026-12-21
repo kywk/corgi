@@ -12,7 +12,7 @@ _Avoid_: 私有任務 API、原生訊息介面
 負責組織、**Project**、**Subproject**、**Published Target**、權限、預算、審核與消費端唯讀探索目錄的獨立 REST API 層。
 
 **A2A Extension**:
-遵循 A2A v1.0 規格、以 URI 命名空間附掛於 Task 或 Artifact `metadata` 的企業擴充資料（目前僅限 **Execution Receipt** 與資源版本快照）。
+遵循 A2A v1.0 規格、以 URI 命名空間附掛於 AgentCard、Task 或 Artifact `metadata` 的企業擴充資料；下游涵蓋 **Execution Receipt** 與資源快照，上游涵蓋執行期能力（`agent-runtime/v1`）、工頭調度（`manager-dispatch/v1`）與選填用量回報（`usage/v1`）。
 _Avoid_: 私有端點擴充
 
 ## 組織與授權
@@ -54,28 +54,34 @@ _Avoid_: 消費端帳號、服務客戶端
 ## 發布與執行目標
 
 **Published Target**（發布目標）:
-**Project** 對外發布、可透過 **A2A** 或 **MCP** 接受任務的 **Managed Agent**、**Remote Agent** 或 **Agent Group**。
+**Project** 對外發布、可透過 **A2A** 或 **MCP** 接受任務的 **Upstream Agent** 或 **Agent Group**。
 
 **Published Alias**（發布別名）:
 **Published Target** 在所屬 **Project** 內穩定且唯一的邏輯名稱。切換底層實作或群組成員時，**Consumer** 端無須變更呼叫位址。
 
-**Managed Agent**（受管 Agent）:
-由 Corgi 透過地端 **Node** 與 **Worker** 池排程執行，並經 **Provider** 出口呼叫模型的 Agent。
+**Upstream Agent**（上游 Agent）:
+在 Corgi 外部運行、透過標準 **A2A v1.0** 接受 Corgi 調度並自行連線至外部 LLM Gateway 的執行個體，依連線方向分為 **Direct Agent** 與 **Outbound Agent**。
+_Avoid_: Provider、模型供應商、託管節點
 
-**Remote Agent**（遠端 Agent）:
-由外部服務自行運行、透過標準 **A2A** 介面接受 Corgi 代理轉發的 Agent。
+**Direct Agent**（直連型 Agent）:
+暴露可由 Corgi 主動連入之標準 **A2A v1.0** 端點的 **Upstream Agent**。
+_Avoid_: Remote Agent
+
+**Outbound Agent**（外連型 Agent）:
+位於內網或本機環境、持 Corgi 核發之憑證主動建立反向連線並透過標準 **A2A v1.0**（或 **Corgi Bridge** 的 MCP／Skill）接受調度的 **Upstream Agent**，可擔任 **AI Manager** 或 **Worker Agent**。
+_Avoid_: Managed Agent、Node、mcp_manager
+
+**AI Manager**（工頭 Agent）:
+負責接收高階任務、透過 `manager-dispatch/v1` **A2A Extension** 查詢同 **Project** 下即時可用的 **Worker Agent**（含 Skill、模型與槽位）並依條件委派子任務的 **Upstream Agent**。
+
+**Worker Agent**（工班 Agent）:
+專注執行特定領域任務、透過 `agent-runtime/v1` **A2A Extension** 宣告自身 Skill、外部 LLM 模型配置與並發槽位的 **Upstream Agent**。
+
+**Corgi Bridge**（外連橋接器）:
+供開源 Agent 框架（如 OpenCode、Pi、Hermes、Freehand）或防火牆後原生 A2A 服務使用的輕量橋接工具，負責維護 Token 反向連線並將標準 **A2A v1.0** 轉換為標準 MCP Tools／Skill。
 
 **Agent Group**（代理群組）:
-由同一 **Project** 內具備相同業務契約的多個 Agent 組成，依路由策略選派執行者，對外呈現為單一 **Published Target**。
-
-**Provider**（模型供應商）:
-受管執行環境所使用的上游 LLM 服務與憑證設定，支援預算預留、對帳與核准備援。
-
-**Node**（執行節點）:
-部署於地端或 DMZ、透過主動發出的 HTTP 請求向 Corgi 領取 **Managed Agent** 任務的運算實例。
-
-**Worker**:
-運行於 **Node** 上實際執行單次 **Attempt**、載入核准 Skill／Harness 並呼叫 **MCP** 工具的執行單元。
+由同一 **Project** 內具備相同業務契約的多個 **Upstream Agent** 組成，依路由策略選派執行者，對外呈現為單一 **Published Target**（並預留未來擴充為 Agent Team／Workflow）。
 
 ## 任務與稽核
 
@@ -89,7 +95,7 @@ _Avoid_: 消費端帳號、服務客戶端
 **Task** 產出的文字、結構化資料或存放於共享物件儲存的大檔，透過授權下載連結交付給 **Consumer**。
 
 **Attempt**（執行嘗試）:
-Corgi 排程器將 **Task** 指派給特定 **Node** 處理的單次執行紀錄與租約（Lease）。執行租約預設 180 秒，與節點心跳分開計算。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
+Corgi 排程器將 **Task** 指派給特定 **Upstream Agent** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
 
 **Execution Receipt**（執行回條）:
-透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Node**、**Attempt** 與 canonical JSON 成果的 SHA-256 摘要，供 **Consumer** [離線驗簽](contracts/a2a.md#離線驗證執行回條)。
+透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Upstream Agent**、**Attempt** 與 canonical JSON 成果的 SHA-256 摘要，供 **Consumer** [離線驗簽](contracts/a2a.md#離線驗證執行回條)。
