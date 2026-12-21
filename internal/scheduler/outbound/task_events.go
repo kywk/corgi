@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -14,7 +15,7 @@ import (
 	"github.com/whippet/corgi/internal/scheduler"
 )
 
-func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
 	var ev A2AEventPayload
 	if len(frame.Payload) == 0 || json.Unmarshal(frame.Payload, &ev) != nil {
 		return errorFrame(frame.CorrelationID, "invalid_event", "malformed a2a.event payload")
@@ -27,11 +28,17 @@ func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, fram
 	if err != nil {
 		return errorFrame(frame.CorrelationID, "attempt_not_found", err.Error())
 	}
+	if meta.Session != sessionVal || (ev.TaskID != "" && ev.TaskID != meta.TaskID) {
+		return errorFrame(frame.CorrelationID, "forbidden", "attempt mismatch")
+	}
 	if ev.TaskID == "" {
 		ev.TaskID = meta.TaskID
 	}
 	if ev.Status == nil {
 		if ev.Artifact != nil {
+			if !h.renewProgress(ctx, agent, meta, ev) {
+				return errorFrame(frame.CorrelationID, "renew_failed", "attempt renewal rejected")
+			}
 			h.bufferArtifact(ctx, attemptID, ev.Artifact)
 			_ = h.publishTaskEvent(ctx, TaskEvent{
 				TaskID: ev.TaskID, ContextID: ev.ContextID, AttemptID: attemptID,
@@ -46,7 +53,47 @@ func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, fram
 	if !ok {
 		return errorFrame(frame.CorrelationID, "invalid_state", "unknown task state")
 	}
+	if status == scheduler.Working && !h.renewProgress(ctx, agent, meta, ev) {
+		return errorFrame(frame.CorrelationID, "renew_failed", "attempt renewal rejected")
+	}
 	return h.applyTaskState(ctx, agent, frame.CorrelationID, meta, ev, status)
+}
+
+type attemptRenewer interface {
+	RenewAttempt(context.Context, scheduler.AttemptRenewal) (time.Time, error)
+}
+
+func (h *Hub) renewProgress(ctx context.Context, agent scheduler.AgentKey, meta attemptMeta, ev A2AEventPayload) bool {
+	// LP clients do not echo the server-side registration generation.
+	if ev.AttemptID == "" || ev.Version <= 0 || ev.Final || strings.HasPrefix(meta.Session, "lp:") {
+		return true
+	}
+	engine, ok := h.engine.(attemptRenewer)
+	if !ok {
+		return true
+	}
+	// The metadata TTL tracks the lease plus one minute of reaper grace.
+	// Recheck the binding on every frame, but renew only in the latter half.
+	remaining, err := h.redis.PTTL(ctx, attemptMetaKey(meta.AttemptID)).Result()
+	if err != nil || remaining <= time.Minute {
+		return false
+	}
+	if remaining > time.Minute+h.attemptLease/2 {
+		return true
+	}
+	current, err := h.redis.Get(ctx, sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+	if err != nil || current != meta.Session {
+		return false
+	}
+	_, err = engine.RenewAttempt(ctx, scheduler.AttemptRenewal{Agent: agent, AttemptID: meta.AttemptID, Version: meta.Version, Lease: h.attemptLease})
+	if err != nil {
+		return false
+	}
+	ttl := h.attemptLease + time.Minute
+	if ok, err := h.redis.Expire(ctx, attemptMetaKey(meta.AttemptID), ttl).Result(); err != nil || !ok {
+		return false
+	}
+	return h.redis.Expire(ctx, attemptArtifactsKey(meta.AttemptID), ttl).Err() == nil
 }
 
 func (h *Hub) applyTaskState(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload, status scheduler.Status) Frame {
@@ -71,8 +118,7 @@ func (h *Hub) applyTaskState(ctx context.Context, agent scheduler.AgentKey, corr
 	if _, _, err := h.engine.FinishAttempt(ctx, agent, meta.AttemptID, meta.Version, status, parts); err != nil {
 		return errorFrame(corrID, "finish_failed", err.Error())
 	}
-	h.clearAttemptMeta(ctx, meta.AttemptID)
-	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	_, _ = h.releaseSlot(ctx, agent, meta)
 	_ = h.publishTaskEvent(ctx, TaskEvent{
 		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
 		Status: string(status), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
@@ -85,8 +131,7 @@ func (h *Hub) pauseAttempt(ctx context.Context, agent scheduler.AgentKey, corrID
 	if _, err := h.engine.PauseForInput(ctx, agent, meta.AttemptID, meta.Version, parts); err != nil {
 		return errorFrame(corrID, "pause_failed", err.Error())
 	}
-	h.clearAttemptMeta(ctx, meta.AttemptID)
-	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	_, _ = h.releaseSlot(ctx, agent, meta)
 	_ = h.publishTaskEvent(ctx, TaskEvent{
 		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
 		Status: string(scheduler.InputRequired), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
@@ -105,8 +150,7 @@ func (h *Hub) completeAttempt(ctx context.Context, agent scheduler.AgentKey, cor
 		return errorFrame(corrID, "finish_failed", err.Error())
 	}
 	h.recordUsage(ctx, meta, agent.AgentID, ev, artifacts)
-	h.clearAttemptMeta(ctx, meta.AttemptID)
-	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	_, _ = h.releaseSlot(ctx, agent, meta)
 
 	eventMeta := map[string]any{}
 	maps.Copy(eventMeta, ev.Metadata)
@@ -200,14 +244,19 @@ func (h *Hub) recordUsage(ctx context.Context, meta attemptMeta, agentID string,
 	}, agentID, meta.AttemptID, *report)
 }
 
-func (h *Hub) storeAttemptMeta(ctx context.Context, att scheduler.Attempt, pubProj string) {
-	b, err := json.Marshal(attemptMeta{
-		WorkspaceID: att.WorkspaceID, ProjectID: att.ProjectID, PublicationProjectID: pubProj,
+func newAttemptMeta(att scheduler.Attempt, pubProj, session string) attemptMeta {
+	return attemptMeta{
+		Session: session, WorkspaceID: att.WorkspaceID, ProjectID: att.ProjectID, PublicationProjectID: pubProj,
 		TaskID: att.TaskID, AttemptID: att.AttemptID, AgentID: att.AgentID, Version: att.Version,
-	})
-	if err == nil {
-		_ = h.redis.Set(ctx, attemptMetaKey(att.AttemptID), string(b), h.attemptLease+time.Minute).Err()
 	}
+}
+
+func (h *Hub) storeAttemptMeta(ctx context.Context, att scheduler.Attempt, pubProj, session string) error {
+	b, err := json.Marshal(newAttemptMeta(att, pubProj, session))
+	if err != nil {
+		return err
+	}
+	return h.redis.Set(ctx, attemptMetaKey(att.AttemptID), string(b), h.attemptLease+time.Minute).Err()
 }
 
 func (h *Hub) resolveAttemptMeta(ctx context.Context, agent scheduler.AgentKey, attemptID string, ev A2AEventPayload) (attemptMeta, error) {
@@ -215,29 +264,14 @@ func (h *Hub) resolveAttemptMeta(ctx context.Context, agent scheduler.AgentKey, 
 		return attemptMeta{}, ErrInvalidPayload
 	}
 	raw, err := h.redis.Get(ctx, attemptMetaKey(attemptID)).Bytes()
-	if err == nil {
-		var meta attemptMeta
-		if json.Unmarshal(raw, &meta) == nil {
-			if meta.WorkspaceID != agent.WorkspaceID || meta.PublicationProjectID != agent.ProjectID || meta.AgentID != agent.AgentID {
-				return attemptMeta{}, ErrUnauthorized
-			}
-			if ev.Version > 0 {
-				meta.Version = ev.Version
-			}
-			return meta, nil
-		}
-	}
-	if ev.TaskID == "" || ev.Version <= 0 {
+	var meta attemptMeta
+	if err != nil || json.Unmarshal(raw, &meta) != nil || meta.Session == "" || meta.AttemptID != attemptID {
 		return attemptMeta{}, ErrInvalidPayload
 	}
-	return attemptMeta{
-		WorkspaceID: agent.WorkspaceID, ProjectID: agent.ProjectID, PublicationProjectID: agent.ProjectID,
-		TaskID: ev.TaskID, AttemptID: attemptID, AgentID: agent.AgentID, Version: ev.Version,
-	}, nil
-}
-
-func (h *Hub) clearAttemptMeta(ctx context.Context, attemptID string) {
-	_ = h.redis.Del(ctx, attemptMetaKey(attemptID), attemptArtifactsKey(attemptID)).Err()
+	if meta.WorkspaceID != agent.WorkspaceID || meta.PublicationProjectID != agent.ProjectID || meta.AgentID != agent.AgentID || (ev.Version > 0 && ev.Version != meta.Version) {
+		return attemptMeta{}, ErrUnauthorized
+	}
+	return meta, nil
 }
 
 func (h *Hub) bufferArtifact(ctx context.Context, attemptID string, art *a2a.Artifact) {

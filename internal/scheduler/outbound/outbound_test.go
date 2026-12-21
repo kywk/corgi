@@ -147,7 +147,7 @@ func TestAtomicClaimAndReleaseSlotConcurrency(t *testing.T) {
 	}
 	// Release 5 times; must cap at maxSlots = 3.
 	for range 5 {
-		if err := hub.ReleaseSlot(t.Context(), "ws", "proj", "agt-1"); err != nil {
+		if _, err := hub.releaseSlot(t.Context(), agent, attemptMeta{Session: "gw-1:s1"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,7 +189,7 @@ func TestStaleDisconnectCompareAndDeleteSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessVal, err := hub.ClaimSlot(t.Context(), "ws", "proj", "agt-1")
-	if err != nil || sessVal != "lp:"+agent.AgentID {
+	if err != nil || !strings.HasPrefix(sessVal, "lp:"+agent.AgentID+":") {
 		t.Fatalf("expected lp session intact after stale ws unregister, sess=%q err=%v", sessVal, err)
 	}
 	ttl, err := hub.redis.PTTL(t.Context(), runtimeKey("ws", "proj", "agt-1")).Result()

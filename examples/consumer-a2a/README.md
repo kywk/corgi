@@ -2,17 +2,17 @@
 
 依[串接指南](../../docs/guides/consumer-integration.md)設定 CORGI_URL、CORGI_TOKEN、CORGI_PROJECT 與 CORGI_ALIAS。選擇已核准、啟用且接受 JSON 物件的測試目標。每次執行都會以 REST 探索該 alias，然後送出一筆新的 message:send，印出 JSON 結果。範例信任指定的 Gateway，未另外下載及驗證 Card 或回條簽章。
 
-**執行前請注意**　本目錄三支程式目前送出純文字 Part，現行 Gateway 會拒絕。要實際送件，請在測試副本將 parts 改為以下結構，或直接使用[串接指南](../../docs/guides/consumer-integration.md)的完整 JSON。
+三個範例每次執行都建立新操作，使用新的 messageId 和單一 data Part。服務整合時請先持久保存操作鍵，並遵循[重送限制](../../docs/guides/consumer-integration.md#首次送件與重送)。
 
 ```json
 {"parts":[{"data":{"text":"整理筆記"}}]}
 ```
 
-從本目錄選一種執行。Go 模組使用工作樹內的 SDK，Node.js 直接匯入同一份原始碼庫中的 ESM。
+從本目錄選一種執行。請先將 TMPDIR 指向已建立的測試目錄。Go 模組使用工作樹內的 SDK，Node.js 直接匯入同一份原始碼庫中的 ESM。
 
 ```sh
 # Go 1.23+
-go build -o /tmp/consumer-a2a .
+go build -o "$TMPDIR/consumer-a2a" .
 go run .
 
 # Node.js 20+

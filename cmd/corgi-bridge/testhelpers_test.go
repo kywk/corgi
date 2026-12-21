@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -364,6 +365,17 @@ func (m *memRedisSrv) dispatchRESP(conn net.Conn, args []string, subCh *chan str
 		m.execSub(conn, args[1:], subCh, subNames)
 	case "PUBLISH":
 		m.execPub(conn, args[1], args[2])
+	case "PTTL":
+		m.mu.Lock()
+		ttl := int64(-2)
+		if e, ok := m.getAlive(args[1]); ok {
+			ttl = -1
+			if !e.exp.IsZero() {
+				ttl = max(0, time.Until(e.exp).Milliseconds())
+			}
+		}
+		m.mu.Unlock()
+		_, _ = fmt.Fprintf(conn, ":%d\r\n", ttl)
 	case "GET":
 		m.execGet(conn, args[1])
 	case "SET":

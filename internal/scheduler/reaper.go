@@ -34,7 +34,9 @@ func batchSize(n int) int {
 
 // Lock tasks first, in the same order as Finish and Cancel. task_id is
 // globally unique in V1. A deadline takes precedence over an expired lease.
-const reapSQL = `WITH due AS (
+// A renewal can commit between the snapshot and the task lock without
+// changing task version. Lock and recheck the latest attempt before requeue.
+const reapSQL = `WITH due AS MATERIALIZED (
  SELECT t.task_id,t.version,t.created_at<=now()-$1::bigint * interval '1 microsecond' AS timed_out
  FROM scheduler_tasks t
  WHERE t.status IN ('submitted','working','input-required')
@@ -46,6 +48,10 @@ const reapSQL = `WITH due AS (
 ), changed AS (
  UPDATE scheduler_tasks t SET status=CASE WHEN d.timed_out THEN 'failed' ELSE 'submitted' END,
  version=t.version+1,updated_at=now() FROM due d WHERE t.task_id=d.task_id AND t.version=d.version
+ AND (d.timed_out OR EXISTS (
+ SELECT 1 FROM scheduler_task_attempts a WHERE a.task_id=d.task_id
+ AND a.workspace_id=t.workspace_id AND a.project_id=t.project_id
+ AND a.finished_at IS NULL AND a.lease_expires_at<=now() FOR UPDATE OF a))
  RETURNING t.workspace_id,t.project_id,t.task_id,t.publication_project_id,t.status
 ), closed AS (
  UPDATE scheduler_task_attempts a SET finished_at=now() FROM changed c

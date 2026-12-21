@@ -49,14 +49,18 @@ func (h *Hub) HandlePoll(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Frame, bool, error) {
-	h.refreshLongPollTTL(ctx, agent)
+	session := h.refreshLongPollTTL(ctx, agent)
+	if session == "" {
+		return Frame{}, false, nil
+	}
+	queue := queueKey(agent.WorkspaceID, agent.ProjectID, session)
 	sub, err := redis.Subscribe(ctx, h.redis, wakeChannel(agent.WorkspaceID, agent.ProjectID, agent.AgentID))
 	if err != nil {
 		return Frame{}, false, err
 	}
 	defer sub.Close()
 
-	if f, ok, err := h.popQueuedFrame(ctx, agent); err != nil || ok {
+	if f, ok, err := h.popQueuedFrame(ctx, queue); err != nil || ok {
 		return f, ok, err
 	}
 
@@ -78,6 +82,9 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 		}
 	}()
 
+	// A lost Pub/Sub wake must not leave a queued request past its ACK deadline.
+	recheck := time.NewTicker(max(time.Millisecond, h.ackTimeout/2))
+	defer recheck.Stop()
 	for {
 		select {
 		case <-waitCtx.Done():
@@ -86,25 +93,28 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 			}
 			return Frame{}, false, nil
 		case <-wakeCh:
-			if f, ok, err := h.popQueuedFrame(ctx, agent); err != nil || ok {
-				return f, ok, err
-			}
+		case <-recheck.C:
+		}
+		if f, ok, err := h.popQueuedFrame(waitCtx, queue); err != nil || ok {
+			return f, ok, err
 		}
 	}
 }
 
-func (h *Hub) refreshLongPollTTL(ctx context.Context, agent scheduler.AgentKey) {
+func (h *Hub) refreshLongPollTTL(ctx context.Context, agent scheduler.AgentKey) string {
 	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	val, err := h.redis.Get(ctx, sk).Result()
-	if err == nil && val == "lp:"+agent.AgentID {
+	if err == nil && matchesSession(agent, "lp:"+agent.AgentID, val) {
 		_ = h.redis.Expire(ctx, sk, h.sessionTTL).Err()
 		_ = h.redis.Expire(ctx, rk, h.sessionTTL).Err()
+		return val
 	}
+	return ""
 }
 
-func (h *Hub) popQueuedFrame(ctx context.Context, agent scheduler.AgentKey) (Frame, bool, error) {
-	raw, err := h.redis.LPop(ctx, queueKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+func (h *Hub) popQueuedFrame(ctx context.Context, queue string) (Frame, bool, error) {
+	raw, err := h.redis.LPop(ctx, queue).Result()
 	if errors.Is(err, r.Nil) || raw == "" {
 		return Frame{}, false, nil
 	}

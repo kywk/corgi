@@ -228,8 +228,9 @@ func newExpiryReaper(g gateway, dStore dispatch.Store) scheduler.ExpiryReaper {
 	return scheduler.ExpiryReaper{
 		Engine: g.engine, Interval: time.Second,
 		OnReap: func(rCtx context.Context, rt scheduler.ReapedTask) {
-			if rt.AgentID != "" {
-				_ = g.hub.ReleaseSlot(rCtx, rt.WorkspaceID, rt.PublicationProjectID, rt.AgentID)
+			if rt.AgentID != "" && rt.AttemptID != "" {
+				agent := scheduler.AgentKey{WorkspaceID: rt.WorkspaceID, ProjectID: rt.PublicationProjectID, AgentID: rt.AgentID}
+				_ = g.hub.ReleaseAttempt(rCtx, rt.TaskKey, agent, rt.AttemptID)
 			}
 			if rt.Status == scheduler.Failed {
 				if openRes, err := dStore.ListOpenReservations(rCtx, rt.TaskKey); err == nil {

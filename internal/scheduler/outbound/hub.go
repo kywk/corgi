@@ -103,6 +103,7 @@ type cmdEnvelope struct {
 }
 
 type attemptMeta struct {
+	Session              string `json:"session"`
 	WorkspaceID          string `json:"workspaceId"`
 	ProjectID            string `json:"projectId"`
 	PublicationProjectID string `json:"publicationProjectId"`
@@ -132,6 +133,11 @@ end
 return sess`)
 
 	releaseSlotScript = redis.NewScript(`
+if KEYS[3] then
+  if redis.call('GET', KEYS[3]) ~= ARGV[2] then return 0 end
+  redis.call('DEL', KEYS[3], KEYS[4])
+end
+if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local rt = cjson.decode(raw)
@@ -206,7 +212,7 @@ func runtimeKey(ws, proj, agent string) string {
 	return "runtime:agent:" + ws + ":" + proj + ":" + agent
 }
 func cmdChannel(instanceID string) string { return "outbound:cmd:" + instanceID }
-func ackChannel(attemptID string) string   { return "outbound:ack:" + attemptID }
+func ackChannel(attemptID string) string  { return "outbound:ack:" + attemptID }
 func wakeChannel(ws, proj, agent string) string {
 	return "outbound:wake:" + ws + ":" + proj + ":" + agent
 }
@@ -317,15 +323,25 @@ func (h *Hub) ClaimSlot(ctx context.Context, ws, proj, agentID string) (string, 
 	return sess, nil
 }
 
-// ReleaseSlot atomically increments availableSlots up to maxSlots.
-func (h *Hub) ReleaseSlot(ctx context.Context, ws, proj, agentID string) error {
-	if ws == "" || proj == "" || agentID == "" {
-		return nil
+// Consume the exact attempt record once, even if its session has disconnected.
+// Only a failed claim before metadata was stored can omit the attempt.
+func (h *Hub) releaseSlot(ctx context.Context, agent scheduler.AgentKey, meta attemptMeta) (bool, error) {
+	ws, proj, id := agent.WorkspaceID, agent.ProjectID, agent.AgentID
+	if meta.Session == "" || ws == "" || proj == "" || id == "" {
+		return false, ErrInvalidPayload
 	}
-	if err := redis.EvalScript(ctx, h.redis, releaseSlotScript, []string{runtimeKey(ws, proj, agentID)}).Err(); err != nil && !errors.Is(err, r.Nil) {
-		return err
+	keys := []string{runtimeKey(ws, proj, id), sessionKey(ws, proj, id)}
+	args := []any{meta.Session}
+	if meta.AttemptID != "" {
+		raw, err := json.Marshal(meta)
+		if err != nil {
+			return false, err
+		}
+		keys = append(keys, attemptMetaKey(meta.AttemptID), attemptArtifactsKey(meta.AttemptID))
+		args = append(args, string(raw))
 	}
-	return nil
+	n, err := redis.EvalScript(ctx, h.redis, releaseSlotScript, keys, args...).Int()
+	return n > 0, err
 }
 
 // UnregisterSession atomically deletes session and runtime keys only if value matches sessionVal.

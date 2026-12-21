@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,15 +15,23 @@ import (
 )
 
 func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
-	switch frame.FrameType {
-	case FrameRegister:
+	if frame.FrameType == FrameRegister {
 		return h.handleRegister(ctx, agent, sessionVal, frame)
+	}
+	if frame.FrameType != FrameHeartbeat || sessionVal == "lp:"+agent.AgentID {
+		current, err := h.redis.Get(ctx, sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+		if err != nil || !matchesSession(agent, sessionVal, current) {
+			return errorFrame(frame.CorrelationID, "forbidden", "inactive session")
+		}
+		sessionVal = current
+	}
+	switch frame.FrameType {
 	case FrameHeartbeat:
 		return h.handleHeartbeat(ctx, agent, sessionVal, frame)
 	case FrameA2AEvent:
-		return h.handleA2AEvent(ctx, agent, frame)
+		return h.handleA2AEvent(ctx, agent, sessionVal, frame)
 	case FrameA2AResponse:
-		return h.handleA2AResponse(ctx, agent, frame)
+		return h.handleA2AResponse(ctx, agent, sessionVal, frame)
 	case FrameDispatchRoster:
 		return h.handleDispatchRoster(ctx, agent, frame)
 	case FrameA2ARequest:
@@ -35,6 +44,13 @@ func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessio
 	default:
 		return errorFrame(frame.CorrelationID, "invalid_frame", "unsupported frameType")
 	}
+}
+
+func matchesSession(agent scheduler.AgentKey, presented, current string) bool {
+	if presented == "lp:"+agent.AgentID {
+		return strings.HasPrefix(current, presented+":")
+	}
+	return current != "" && current == presented
 }
 
 func (h *Hub) handleRegister(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
@@ -52,7 +68,13 @@ func (h *Hub) handleRegister(ctx context.Context, agent scheduler.AgentKey, sess
 		Role:           reg.RuntimeMeta.Role,
 		UpdatedAt:      now,
 	}
-	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state); err != nil {
+	// LP clients do not echo a generation. Fence server-side releases and queues
+	// without changing the registration ACK or treating LP as proof for renewal.
+	owner := sessionVal
+	if sessionVal == "lp:"+agent.AgentID {
+		owner += ":" + rand.Text()
+	}
+	if err := h.saveSessionAndRuntime(ctx, agent, owner, state, true); err != nil {
 		return errorFrame(frame.CorrelationID, "redis_error", err.Error())
 	}
 	if h.catalog != nil {
@@ -83,7 +105,10 @@ func (h *Hub) handleHeartbeat(ctx context.Context, agent scheduler.AgentKey, ses
 	if err != nil {
 		return errorFrame(frame.CorrelationID, "invalid_heartbeat", err.Error())
 	}
-	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state); err != nil {
+	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state, false); err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return errorFrame(frame.CorrelationID, "forbidden", "inactive session")
+		}
 		return errorFrame(frame.CorrelationID, "redis_error", err.Error())
 	}
 	if h.catalog != nil {
@@ -132,20 +157,30 @@ func (h *Hub) mergeRuntimeState(ctx context.Context, agent scheduler.AgentKey, h
 	return state, nil
 }
 
-func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKey, sessionVal string, state RuntimeState) error {
+var saveSessionScript = redis.NewScript(`
+if ARGV[4] == '0' and redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+return 1`)
+
+func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKey, sessionVal string, state RuntimeState, register bool) error {
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
 	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
-	if err := h.redis.Set(ctx, sk, sessionVal, h.sessionTTL).Err(); err != nil {
+	saved, err := redis.EvalScript(ctx, h.redis, saveSessionScript, []string{sk, rk}, sessionVal, string(raw), h.sessionTTL.Milliseconds(), register).Int()
+	if err != nil {
 		return err
 	}
-	return h.redis.Set(ctx, rk, string(raw), h.sessionTTL).Err()
+	if saved != 1 {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
-func (h *Hub) handleA2AResponse(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+func (h *Hub) handleA2AResponse(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
 	h.mu.RLock()
 	ch := h.respWaiters[frame.CorrelationID]
 	h.mu.RUnlock()
@@ -158,7 +193,7 @@ func (h *Hub) handleA2AResponse(ctx context.Context, agent scheduler.AgentKey, f
 	}
 	var ev A2AEventPayload
 	if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &ev) == nil && ev.Status != nil {
-		return h.handleA2AEvent(ctx, agent, frame)
+		return h.handleA2AEvent(ctx, agent, sessionVal, frame)
 	}
 	return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
 }

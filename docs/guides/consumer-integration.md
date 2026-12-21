@@ -67,3 +67,9 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 ## 錯誤與重試
 
 [控制面](../../contracts/openapi-v1.json)以 application/problem+json 回報 RFC 9457 錯誤。記錄 status、type、instance，避免記錄憑證及敏感輸入。401 檢查憑證，403／404 核對授權與發布範圍，409 重新讀取版本或核對冪等鍵。429 依 Retry-After 退避。三語 SDK 預設每次請求 30 秒，不跟隨重新導向、不自動重試。逾時後若已有 taskId，先查任務，避免重複送件。
+
+## 首次送件與重送
+
+每個新操作使用獨立的 messageId，先持久保存，再送出單一 data Part。範例中的固定值只供示意。對已確認採用本地排程的首次送件，Gateway 在 Workspace、Project、Client、Tenant 內以 messageId 去重。每次仍須通過授權、路由及速率檢查。任務保留期間，別名、傳入的 contextId 與輸入相同時沿用原任務，不重複保留費用或喚醒。改變內容會回 A2A 無效參數，錯誤詳情的 reason 是 idempotency_conflict，請停止重試並檢查操作鍵。
+
+已知任務 ID 時以查件為先。此保證未涵蓋遠端轉送、補件、已刪除任務或不明路由。受理結果不明且無法證明上述條件時保留待確認狀態，不可另發新鍵補送。三語 SDK 不會自動重試，亦未新增依鍵查件介面。

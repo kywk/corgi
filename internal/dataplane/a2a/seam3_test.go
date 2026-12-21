@@ -150,11 +150,12 @@ type seam3Scheduler struct {
 	submitted int
 }
 
-func (s *seam3Scheduler) Submit(_ context.Context, t scheduler.Task, _ json.RawMessage, _ map[string]string) (scheduler.Task, error) {
+func (s *seam3Scheduler) SubmitInitial(_ context.Context, r scheduler.InitialSubmission) (scheduler.Task, bool, error) {
+	t := r.Task
 	s.submitted++
 	t.TaskID = "out-1"
 	t.Status = scheduler.Submitted
-	return t, nil
+	return t, true, nil
 }
 func (s *seam3Scheduler) WakeOne(context.Context, scheduler.TaskKey) error { return nil }
 
@@ -392,4 +393,3 @@ func TestSeam3AgentGroupRoutingAndStreaming(t *testing.T) {
 		}
 	})
 }
-

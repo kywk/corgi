@@ -16,6 +16,18 @@
   - **跨實例通道**：`outbound:cmd:<instanceID>`（下發 `a2a.request`／取消）、`outbound:ack:<attemptID>`（2 秒未確認投遞即釋放槽位並重置任務）、`task:events:<taskID>`（跨副本即時推播 SSE 更新給 Data Plane）。
   - **原子 Lua 腳本**：`HUB_CLAIM_SLOT` 原子檢查連線與扣減 `availableSlots`；`HUB_RELEASE_SLOT` 於完成、進入 `input-required` 或租約回收時安全歸還槽位；`HUB_UNREGISTER_SESSION` 採 Compare-and-Delete，避免舊連線關閉時誤刪剛重連的新 Session。
 
+## 首次送件、執行租約與事件恢復
+
+本地首次派工以作用域與 messageId 保留任務，與任務建立共用同一筆交易。競爭者等候唯一鍵判定，再以新的 READ COMMITTED 查詢讀回原任務。任務刪除時一併刪除鍵。請勿將這項保證延伸到遠端轉送或補件。呼叫方式見[首次送件與重送](../guides/consumer-integration.md#首次送件與重送)。
+
+執行端以 attemptId 與工作中的任務版本區分代次。續租依 PostgreSQL 時鐘檢查代理、發布專案、版本與到期時間。到期不得復活，延長不得越過任務期限。回收器鎖定任務後重查租期以免重派已續租的工作。WebSocket 進度還須符合領件 Session。一般心跳、缺少代次的訊息與長輪詢不授予續租權。
+
+Gateway 訂閱中斷後退避重連並以持久狀態補查。事件只負責通知，未收到通知不能推定工作失敗。驗收必須區分以下三種時間。
+
+- **已受理但回覆遺失**時，由另一副本沿用同鍵取得原任務。測試使用兩個連線池並關閉其一，尚未模擬資料庫主節點切換。
+- **消費端持有者失效**時，10 秒目標是接下追查責任。未知結果不能以另一次推論補償。
+- **執行中的 Agent 失聯**時，依 Attempt 租期及任務期限回收。消費端接手不會縮短有效執行租約。
+
 ## 測試環境驗收清單
 
 1. **Outbound 反向連線、重連與租約回收**：

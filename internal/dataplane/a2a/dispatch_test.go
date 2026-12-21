@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,8 @@ type fixture struct {
 	Repository
 	Scheduler
 	Billing
+	mu                              sync.Mutex
+	reserves, wakes                 int
 	gate                            string
 	deny, admitted, rejected, awake bool
 }
@@ -40,16 +43,32 @@ func (f *fixture) ListAvailableAgents(_ context.Context, a catalog.Access, proje
 	}
 	return []catalog.AvailableAgent{{Alias: "notes", Status: "available"}}, "", nil
 }
-func (f *fixture) Submit(_ context.Context, t scheduler.Task, _ json.RawMessage, req map[string]string) (scheduler.Task, error) {
+func (f *fixture) SubmitInitial(_ context.Context, r scheduler.InitialSubmission) (scheduler.Task, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, req := r.Task, r.Requirements
+	if r.MessageID != "m" {
+		return t, false, protocol.ErrInvalid
+	}
+	if string(r.Input) != "{}" {
+		return t, false, scheduler.ErrConflict
+	}
+	if f.gate != "" {
+		return scheduler.Task{TaskKey: scheduler.TaskKey{TaskID: "job"}}, false, nil
+	}
 	f.gate = req[BudgetGate]
 	if f.gate == "" || t.ProjectID != "p" || t.ClientID != "client" || t.Revision != 2 {
-		return t, protocol.ErrInvalid
+		return t, false, protocol.ErrInvalid
 	}
 	t.TaskID = "job"
 	t.Status = scheduler.Submitted
-	return t, nil
+	return t, true, nil
+}
+func (f *fixture) Get(_ context.Context, alias, id string, _ bool) (protocol.Task, error) {
+	return protocol.Task{ID: id, Alias: alias, Status: "running"}, nil
 }
 func (f *fixture) Reserve(_ context.Context, t billing.Task, key, amount, currency string, expires time.Time) (billing.Reservation, error) {
+	f.reserves++
 	if f.deny || t.TaskID != "job" || key != "key" {
 		return billing.Reservation{}, protocol.ErrDenied
 	}
@@ -59,7 +78,11 @@ func (f *fixture) Admit(_ context.Context, r billing.Reservation, gate string) e
 	f.admitted = gate == f.gate && r.ID == "reservation"
 	return nil
 }
-func (f *fixture) WakeOne(context.Context, scheduler.TaskKey) error { f.awake = f.admitted; return nil }
+func (f *fixture) WakeOne(context.Context, scheduler.TaskKey) error {
+	f.wakes++
+	f.awake = f.admitted
+	return nil
+}
 func (f *fixture) Reject(context.Context, scheduler.Task) (scheduler.Task, error) {
 	f.rejected = true
 	return scheduler.Task{}, nil
@@ -154,5 +177,34 @@ func TestWatchTaskEventSubscriberImmediateWake(t *testing.T) {
 	}
 	if seen.Load() != 2 || time.Since(start) > 400*time.Millisecond {
 		t.Fatalf("expected immediate wakeup, seen=%d dur=%v", seen.Load(), time.Since(start))
+	}
+}
+
+func TestInitialReplayDoesNotReserveOrWakeAgain(t *testing.T) {
+	f := &fixture{}
+	d := Dispatcher{Scheduler: f, Billing: f, Catalog: f, Open: func(context.Context, Caller) (Repository, error) { return f, nil }}
+	sess, err := d.Session(t.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "p", ClientID: "client"}, KeyID: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := protocol.Message{Alias: "notes", MessageID: "m", Input: json.RawMessage(`{}`)}
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			task, err := sess.Service.Send(t.Context(), m)
+			if err != nil || task.ID != "job" {
+				t.Error(task, err)
+			}
+		})
+	}
+	wg.Wait()
+	m.Input = json.RawMessage(`{"changed":true}`)
+	_, err = sess.Service.Send(t.Context(), m)
+	var conflict *a2a.Error
+	if !errors.As(apiError(err), &conflict) || !errors.Is(conflict, a2a.ErrInvalidParams) || conflict.Details["reason"] != "idempotency_conflict" {
+		t.Fatal(err)
+	}
+	if f.reserves != 1 || f.wakes != 1 {
+		t.Fatalf("reserves=%d wakes=%d", f.reserves, f.wakes)
 	}
 }

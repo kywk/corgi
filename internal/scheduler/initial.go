@@ -1,0 +1,97 @@
+package scheduler
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type InitialSubmission struct {
+	Task         Task
+	MessageID    string
+	Input        json.RawMessage
+	Requirements map[string]string
+}
+
+// Compare caller input before generating a context or applying routing and budget defaults.
+func (r InitialSubmission) hash() (string, error) {
+	if !json.Valid(r.Input) {
+		return "", ErrInvalid
+	}
+	var input any
+	dec := json.NewDecoder(bytes.NewReader(r.Input))
+	dec.UseNumber()
+	if err := dec.Decode(&input); err != nil {
+		return "", ErrInvalid
+	}
+	content, err := json.Marshal([]any{"invoke", r.Task.Alias, r.Task.ContextID, input})
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(content)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// SubmitInitial returns created=true only to the owner of admission and dispatch.
+func (e *Engine) SubmitInitial(ctx context.Context, r InitialSubmission) (Task, bool, error) {
+	t := r.Task
+	if r.MessageID == "" || t.TaskID != "" || t.ParentTaskID != "" {
+		return Task{}, false, ErrInvalid
+	}
+	digest, err := r.hash()
+	if err != nil {
+		return Task{}, false, err
+	}
+	t.TaskID = rand.Text()
+	if t.ContextID == "" {
+		t.ContextID = rand.Text()
+	}
+	if t.PublicationProjectID == "" {
+		t.PublicationProjectID = t.ProjectID
+	}
+	t.Status, t.Version = Submitted, 1
+	var created bool
+	err = e.transaction(ctx, func(tx pgx.Tx) error {
+		// The deferred owner FK lets us reserve before writing any task or outbox rows.
+		tag, err := tx.Exec(ctx, `INSERT INTO scheduler_task_idempotency
+ (workspace_id,project_id,client_id,tenant,idempotency_key,task_id,request_hash,expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,'infinity') ON CONFLICT DO NOTHING`,
+			t.WorkspaceID, t.ProjectID, t.ClientID, t.Tenant, r.MessageID, t.TaskID, digest)
+		if err != nil {
+			return err
+		}
+		created = tag.RowsAffected() == 1
+		if created {
+			return insertSubmittedTask(ctx, tx, t, r.Input, r.Requirements)
+		}
+		t, err = r.replay(ctx, tx, digest)
+		return err
+	})
+	if err != nil {
+		return Task{}, false, err
+	}
+	if created {
+		e.notify(ctx, t.TaskKey)
+	}
+	return t, created, nil
+}
+
+// A separate READ COMMITTED statement sees the winner after ON CONFLICT waits.
+func (r InitialSubmission) replay(ctx context.Context, tx pgx.Tx, digest string) (Task, error) {
+	t := r.Task
+	task, err := readTask(tx.QueryRow(ctx, `SELECT `+taskFields+`
+ FROM scheduler_task_idempotency i JOIN scheduler_tasks t
+ USING(workspace_id,project_id,client_id,tenant,task_id)
+ WHERE i.workspace_id=$1 AND i.project_id=$2 AND i.client_id=$3 AND i.tenant=$4
+ AND i.idempotency_key=$5 AND i.request_hash=$6`,
+		t.WorkspaceID, t.ProjectID, t.ClientID, t.Tenant, r.MessageID, digest))
+	if err == pgx.ErrNoRows {
+		return Task{}, ErrConflict
+	}
+	return task, err
+}

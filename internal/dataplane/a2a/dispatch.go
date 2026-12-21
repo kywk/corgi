@@ -30,7 +30,7 @@ type Catalog interface {
 }
 type Scheduler interface {
 	WakeOne(context.Context, scheduler.TaskKey) error
-	Submit(context.Context, scheduler.Task, json.RawMessage, map[string]string) (scheduler.Task, error)
+	SubmitInitial(context.Context, scheduler.InitialSubmission) (scheduler.Task, bool, error)
 	Supplement(context.Context, scheduler.Task, json.RawMessage) (scheduler.Task, error)
 	Cancel(context.Context, scheduler.Task) (scheduler.Task, error)
 	Reject(context.Context, scheduler.Task) (scheduler.Task, error)
@@ -265,9 +265,6 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 }
 
 func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Task, m protocol.Message) (protocol.Task, error) {
-	if ref.ContextID == "" {
-		ref.ContextID = rand.Text()
-	}
 	if p.Amount != "" && (s.Billing == nil || p.Timeout <= 0 || p.Currency == "") {
 		return protocol.Task{}, protocol.ErrInvalid
 	}
@@ -279,9 +276,20 @@ func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Ta
 		maps.Copy(requirements, p.Requirements)
 		requirements[BudgetGate] = gate
 	}
-	t, err := s.Scheduler.Submit(ctx, ref, m.Input, requirements)
+	t, created, err := s.Scheduler.SubmitInitial(ctx, scheduler.InitialSubmission{
+		Task: ref, MessageID: m.MessageID, Input: m.Input, Requirements: requirements,
+	})
+	if errors.Is(err, scheduler.ErrConflict) {
+		return protocol.Task{}, &protocol.TargetError{Reason: "idempotency_conflict", Err: protocol.ErrState}
+	}
+	if errors.Is(err, scheduler.ErrInvalid) {
+		return protocol.Task{}, protocol.ErrInvalid
+	}
 	if err != nil {
 		return protocol.Task{}, err
+	}
+	if !created {
+		return s.repo.Get(ctx, p.Alias, t.TaskID, false)
 	}
 	// Reservations have a foreign key to scheduler_tasks. Fail closed on
 	// reservation failure and allow cleanup even after client disconnect.

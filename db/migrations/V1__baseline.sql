@@ -529,6 +529,7 @@ CREATE TABLE scheduler_task_idempotency (
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (workspace_id, project_id, client_id, tenant, idempotency_key),
     FOREIGN KEY (workspace_id, project_id, task_id, client_id, tenant) REFERENCES scheduler_tasks (workspace_id, project_id, task_id, client_id, tenant)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX ON scheduler_task_idempotency (expires_at);
 CREATE INDEX ON scheduler_task_idempotency (workspace_id, project_id, task_id, client_id, tenant);

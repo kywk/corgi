@@ -43,8 +43,7 @@ type SchedulerEngine interface {
 type OutboundHub interface {
 	RuntimeState(ctx context.Context, ws, proj, agentID string) (outbound.RuntimeState, bool, error)
 	DispatchTask(ctx context.Context, key scheduler.TaskKey, pubProjectID, agentID string) error
-	CancelTask(ctx context.Context, key scheduler.TaskKey, pubProjectID, agentID, attemptID string) error
-	ReleaseSlot(ctx context.Context, ws, proj, agentID string) error
+	CancelTask(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, attemptID string) error
 	SubscribeTaskEvents(ctx context.Context, taskID string) (<-chan outbound.TaskEvent, func(), error)
 }
 

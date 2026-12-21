@@ -49,56 +49,46 @@ func (s *Service) CancelChildren(ctx context.Context, workspaceID, projectID, pa
 }
 
 func (s *Service) cancelSingleChild(ctx context.Context, child scheduler.Task) error {
-	att, hasAtt, err := s.store.GetActiveAttempt(ctx, child.TaskKey)
-	if err != nil {
-		return err
-	}
-	canceled, err := s.cancelTaskWithRetry(ctx, child)
-	if err != nil {
-		return err
-	}
-	if !canceled {
-		return nil
-	}
-	s.publishCanceledEvent(ctx, child.TaskID)
-	if hasAtt {
-		s.notifyWorkerCancel(ctx, child.TaskKey, att)
-	}
-	s.releaseChildReservations(ctx, child.TaskKey)
-	return nil
-}
-
-func (s *Service) cancelTaskWithRetry(ctx context.Context, child scheduler.Task) (bool, error) {
 	cur := child
 	for range 2 {
-		_, err := s.engine.Cancel(ctx, cur)
+		// A version conflict may have replaced the active attempt.
+		att, hasAtt, err := s.store.GetActiveAttempt(ctx, cur.TaskKey)
+		if err != nil {
+			return err
+		}
+		_, err = s.engine.Cancel(ctx, cur)
 		if err == nil {
-			return true, nil
+			s.publishCanceledEvent(ctx, cur.TaskID)
+			if hasAtt {
+				s.notifyWorkerCancel(ctx, cur.TaskKey, att)
+			}
+			s.releaseChildReservations(ctx, cur.TaskKey)
+			return nil
 		}
 		if errors.Is(err, scheduler.ErrTransition) {
-			return false, nil
+			return nil
 		}
 		if !errors.Is(err, scheduler.ErrConflict) {
-			return false, err
+			return err
 		}
 		snap, gErr := s.store.GetTaskSnapshot(ctx, cur.TaskKey)
 		if gErr != nil {
-			return false, gErr
+			return gErr
 		}
 		if isTerminalStatus(snap.Task.Status) {
-			return false, nil
+			return nil
 		}
 		cur = snap.Task
 	}
-	return false, scheduler.ErrConflict
+	return scheduler.ErrConflict
 }
 
 func (s *Service) notifyWorkerCancel(ctx context.Context, key scheduler.TaskKey, att ActiveAttemptInfo) {
 	switch att.ConnectionMode {
 	case "outbound":
 		if s.outbound != nil {
-			_ = s.outbound.CancelTask(ctx, key, att.PublicationProjectID, att.AgentID, att.AttemptID)
-			_ = s.outbound.ReleaseSlot(ctx, key.WorkspaceID, att.PublicationProjectID, att.AgentID)
+			agent := scheduler.AgentKey{WorkspaceID: key.WorkspaceID, ProjectID: att.PublicationProjectID, AgentID: att.AgentID}
+			_ = s.outbound.CancelTask(ctx, key, agent, att.AttemptID)
 		}
 	case "direct":
 		if s.direct != nil {

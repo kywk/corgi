@@ -183,13 +183,14 @@ func TestCredentialHelpers(t *testing.T) {
 	}
 }
 
-func TestCredentialsParentLineageAndReaper(t *testing.T) {
+func newTestEngine(t *testing.T) *Engine {
+	t.Helper()
 	ctx := t.Context()
 	db, err := database.Open(ctx, testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 
 	ids := identity.New(db)
 	if err := ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "W", Enabled: true}); err != nil {
@@ -219,7 +220,13 @@ func TestCredentialsParentLineageAndReaper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := &Engine{DB: db, Key: key, KeyID: "k1", TaskTimeout: time.Hour}
+	return &Engine{DB: db, Key: key, KeyID: "k1", TaskTimeout: time.Hour}
+}
+
+func TestCredentialsParentLineageAndReaper(t *testing.T) {
+	ctx := t.Context()
+	engine := newTestEngine(t)
+	db := engine.DB
 	ak := AgentKey{WorkspaceID: "w", ProjectID: "p", AgentID: "agt"}
 
 	// Issue -> Authenticate -> List -> Rotate -> Revoke

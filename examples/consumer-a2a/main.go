@@ -32,7 +32,7 @@ func main() {
 	}
 	result, err := client.SendMessage(ctx, agent, corgi.Object{
 		"message": corgi.Object{"messageId": hex.EncodeToString(id[:]), "role": "ROLE_USER",
-			"parts": []corgi.Object{{"text": "整理筆記"}}},
+			"parts": []corgi.Object{{"data": corgi.Object{"text": "整理筆記"}}}},
 	})
 	if err != nil {
 		log.Fatal(err)

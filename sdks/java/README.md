@@ -3,6 +3,8 @@
 Java 17+，Maven 座標為 `com.whippet.corgi:corgi-sdk:0.1.0-SNAPSHOT`。
 使用 JDK HttpClient 與 Jackson。執行 `mvn test`，本機安裝用 `mvn install`。
 
+範例的 messageId 由呼叫端為每個新操作產生並先保存。已知 task.id 時直接查件。只有已確認支援冪等的本地首次派工，才可在任務保留期間沿用原鍵與相同內容重送。異內容衝突應停止重試。詳見[首次送件與重送](../../docs/guides/consumer-integration.md#首次送件與重送)。
+
 ```java
 import com.whippet.corgi.sdk.Client;
 import com.whippet.corgi.sdk.Receipt;
@@ -14,7 +16,7 @@ var client = new Client("https://gateway.example.invalid/gw", token);
 var page = client.listAgents("demo", null);
 var agent = client.getAgent("demo", "summary");
 var result = client.sendMessage(agent, Map.of("message", Map.of(
-    "messageId", "m1", "role", "ROLE_USER", "parts", List.of(Map.of("data", Map.of("text", "整理筆記"))))));
+    "messageId", messageId, "role", "ROLE_USER", "parts", List.of(Map.of("data", Map.of("text", "整理筆記"))))));
 var task = result.path("task");
 ```
 

@@ -195,9 +195,35 @@ func (m *memRedisSrv) execEval(conn net.Conn, cmd string, args []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
+	case strings.Contains(src, "ARGV[4]"):
+		old, ok := m.getAlive(keys[0])
+		if argv[3] == "0" && (!ok || old.val != argv[0]) {
+			_, _ = conn.Write([]byte(":0\r\n"))
+			return
+		}
+		ms, _ := strconv.Atoi(argv[2])
+		expiry := time.Now().Add(time.Duration(ms) * time.Millisecond)
+		for i, key := range keys {
+			m.kv[key] = memEntry{val: argv[i], exp: expiry}
+		}
+		_, _ = conn.Write([]byte(":1\r\n"))
 	case strings.Contains(src, "availableSlots") && strings.Contains(src, "- 1"):
 		m.evalClaimSlot(conn, keys)
 	case strings.Contains(src, "availableSlots") && strings.Contains(src, "+ 1"):
+		if len(keys) == 4 {
+			stored, ok := m.getAlive(keys[2])
+			if !ok || stored.val != argv[1] {
+				_, _ = conn.Write([]byte(":0\r\n"))
+				return
+			}
+			delete(m.kv, keys[2])
+			delete(m.lists, keys[3])
+		}
+		if current, ok := m.getAlive(keys[1]); !ok || current.val != argv[0] {
+			_, _ = conn.Write([]byte(":0\r\n"))
+			return
+		}
+
 		m.evalReleaseSlot(conn, keys[0])
 	case strings.Contains(src, "redis.call('DEL'"):
 		sess, ok := m.getAlive(keys[0])

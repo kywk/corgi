@@ -35,3 +35,13 @@ v2 仍使用 [openapi-v1.json](../contracts/openapi-v1.json)。測試比對 [控
 2. 登入後開始錄影。從產品前臺提交一筆可辨識的合成需求，核對 Gateway 任務的專案、別名、執行節點及終態。串流中斷時依任務 ID 查詢原任務，避免重複送件。
 3. 檢查產品是否採用回傳結果。腳本須實際執行並檢查斷言，客服回答須與核准的知識來源一致，小工具須可預覽、修訂、儲存且重載後仍可用。若有啟用執行回條，依[驗簽流程](../contracts/a2a.md#離線驗證執行回條)確認。
 4. 分列直接呼叫、前臺操作及替代登入的驗收範圍。若任務已完成但前臺失敗，優先比對回傳欄位、應用程式驗證結果和請求逾時。保留必要的時間與錯誤碼，排除憑證、對話原文和個資。
+
+## W1 本地首次派工
+
+依[執行架構](../docs/architecture/execution.md)建立隔離的空庫與 Flyway 範本，再設定測試用 GATEWAY_TEST_DATABASE_URL。執行下列案例時核對沒有 SKIP。只驗合成負載，不接真實模型。
+
+```sh
+go test -race -count=1 -v ./internal/scheduler ./internal/dataplane/a2a -run '^(TestInitialConcurrent|TestAttemptLeaseFence|TestInitialReplayDoesNotReserveOrWakeAgain)$'
+```
+
+雙連線池的競爭、失去一個連線池後的同鍵重試、內容衝突及跨租戶隔離使用真實 PostgreSQL。續租與回收驗證舊代次和錯誤發布專案被拒、失敗的終態交易不留下成果或回條。計費與喚醒次數另以測試替身斷言。現有 interop 每次採新鍵，只用於正常互通。

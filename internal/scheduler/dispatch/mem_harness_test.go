@@ -442,3 +442,8 @@ func (m *memDispatchHarness) Evidence(context.Context, protocol.Task) (*schedule
 func (m *memDispatchHarness) RecordRemote(context.Context, dpA2A.Route, protocol.Message, a2a.SendMessageResult) (protocol.Task, error) {
 	return protocol.Task{}, nil
 }
+
+func (m *memDispatchHarness) SubmitInitial(ctx context.Context, r scheduler.InitialSubmission) (scheduler.Task, bool, error) {
+	t, err := m.Submit(ctx, r.Task, r.Input, r.Requirements)
+	return t, err == nil, err
+}

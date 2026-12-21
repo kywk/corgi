@@ -22,24 +22,29 @@ func (h *Hub) DispatchTask(ctx context.Context, key scheduler.TaskKey, pubProjec
 	if err != nil {
 		return err
 	}
+	agent := scheduler.AgentKey{WorkspaceID: key.WorkspaceID, ProjectID: pubProjectID, AgentID: agentID}
 	att, err := h.engine.StartAttempt(ctx, key, pubProjectID, agentID, h.attemptLease)
 	if err != nil {
-		_ = h.ReleaseSlot(context.WithoutCancel(ctx), key.WorkspaceID, pubProjectID, agentID)
+		_, _ = h.releaseSlot(context.WithoutCancel(ctx), agent, attemptMeta{Session: sessionVal})
 		return err
 	}
-	h.storeAttemptMeta(ctx, att, pubProjectID)
+	if err := h.storeAttemptMeta(ctx, att, pubProjectID, sessionVal); err != nil {
+		h.recoverFailedDispatch(ctx, att, agent, attemptMeta{Session: sessionVal})
+		return err
+	}
+	meta := newAttemptMeta(att, pubProjectID, sessionVal)
 	op, err := h.resolveRequestOperation(ctx, key, att.AttemptID)
 	if err != nil {
-		h.recoverFailedDispatch(ctx, att, pubProjectID)
+		h.recoverFailedDispatch(ctx, att, agent, meta)
 		return err
 	}
 	frame, err := buildRequestFrame(att, op)
 	if err != nil {
-		h.recoverFailedDispatch(ctx, att, pubProjectID)
+		h.recoverFailedDispatch(ctx, att, agent, meta)
 		return err
 	}
 	if err := h.sendAndAwaitAck(ctx, key.WorkspaceID, pubProjectID, agentID, sessionVal, att.AttemptID, frame); err != nil {
-		h.recoverFailedDispatch(ctx, att, pubProjectID)
+		h.recoverFailedDispatch(ctx, att, agent, meta)
 		return err
 	}
 	return nil
@@ -125,7 +130,7 @@ func (h *Hub) dispatchFrameToSession(ctx context.Context, ws, proj, agentID, ses
 		if err != nil {
 			return err
 		}
-		qk := queueKey(ws, proj, agentID)
+		qk := queueKey(ws, proj, sessionVal)
 		if err := h.redis.RPush(ctx, qk, string(raw)).Err(); err != nil {
 			return err
 		}
@@ -139,25 +144,42 @@ func (h *Hub) dispatchFrameToSession(ctx context.Context, ws, proj, agentID, ses
 	return redis.Publish(ctx, h.redis, cmdChannel(instID), string(raw))
 }
 
-func (h *Hub) recoverFailedDispatch(ctx context.Context, att scheduler.Attempt, pubProjectID string) {
+func (h *Hub) recoverFailedDispatch(ctx context.Context, att scheduler.Attempt, agent scheduler.AgentKey, meta attemptMeta) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = h.ReleaseSlot(cleanup, att.WorkspaceID, pubProjectID, att.AgentID)
-	_ = h.redis.Del(cleanup, attemptMetaKey(att.AttemptID), attemptArtifactsKey(att.AttemptID)).Err()
+	_, _ = h.releaseSlot(cleanup, agent, meta)
 	if h.tasks != nil {
 		_ = h.tasks.ResetAttemptToSubmitted(cleanup, att)
 	}
 }
 
-// CancelTask forwards an A2A cancel frame to the currently connected Outbound session.
-func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, pubProjectID, agentID, attemptID string) error {
-	if pubProjectID == "" {
-		pubProjectID = key.ProjectID
+// ReleaseAttempt returns a slot only for the original task, agent and session.
+func (h *Hub) ReleaseAttempt(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, id string) error {
+	_, err := h.takeAttempt(ctx, key, agent, id)
+	return err
+}
+
+func (h *Hub) takeAttempt(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, id string) (string, error) {
+	meta, err := h.resolveAttemptMeta(ctx, agent, id, A2AEventPayload{})
+	if err != nil {
+		return "", err
 	}
-	sessVal, err := h.redis.Get(ctx, sessionKey(key.WorkspaceID, pubProjectID, agentID)).Result()
-	if errors.Is(err, r.Nil) || sessVal == "" {
-		return ErrUnavailable
+	if key.WorkspaceID != meta.WorkspaceID || key.ProjectID != meta.ProjectID || key.TaskID != meta.TaskID {
+		return "", ErrUnauthorized
 	}
+	ok, err := h.releaseSlot(ctx, agent, meta)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ErrUnavailable
+	}
+	return meta.Session, nil
+}
+
+// CancelTask consumes the slot and routes cancellation only to its original owner.
+func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, attemptID string) error {
+	session, err := h.takeAttempt(ctx, key, agent, attemptID)
 	if err != nil {
 		return err
 	}
@@ -165,12 +187,8 @@ func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, pubProjectI
 	if err != nil {
 		return err
 	}
-	corr := attemptID
-	if corr == "" {
-		corr = key.TaskID
-	}
-	return h.dispatchFrameToSession(ctx, key.WorkspaceID, pubProjectID, agentID, sessVal, "", Frame{
-		FrameType: FrameA2ARequest, CorrelationID: corr, Payload: payload,
+	return h.dispatchFrameToSession(ctx, key.WorkspaceID, agent.ProjectID, agent.AgentID, session, "", Frame{
+		FrameType: FrameA2ARequest, CorrelationID: attemptID, Payload: payload,
 	})
 }
 
@@ -201,29 +219,73 @@ func (h *Hub) SubscribeTaskEvents(ctx context.Context, taskID string) (<-chan Ta
 	}
 	ch := make(chan TaskEvent, 64)
 	subCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(subCtx, func() { _ = sub.Close() })
-	go func() {
-		defer close(ch)
-		defer func() {
-			if stop() {
-				_ = sub.Close()
-			}
-		}()
-		for subCtx.Err() == nil {
-			msg, err := sub.ReceiveMessage(subCtx)
-			if err != nil {
+	go h.forwardTaskEvents(subCtx, taskID, sub, ch)
+	return ch, cancel, nil
+}
+
+// A task-only event asks consumers to reload the authorized snapshot. Signal
+// both edges of a gap so a change during resubscription cannot be missed.
+func (h *Hub) forwardTaskEvents(ctx context.Context, taskID string, sub *r.PubSub, ch chan<- TaskEvent) {
+	defer close(ch)
+	delay := 250 * time.Millisecond
+	for {
+		if receiveTaskEvents(ctx, sub, ch, taskID) {
+			delay = 250 * time.Millisecond
+		}
+		if ctx.Err() != nil || !sendTaskEvent(ctx, ch, TaskEvent{TaskID: taskID}) {
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
 				return
+			case <-time.After(delay):
 			}
-			var ev TaskEvent
-			if json.Unmarshal([]byte(msg.Payload), &ev) != nil {
+			delay = min(2*delay, 4*time.Second)
+			next, err := redis.Subscribe(ctx, h.redis, taskEventsChannel(taskID))
+			if err != nil {
 				continue
 			}
-			select {
-			case ch <- ev:
-			case <-subCtx.Done():
-				return
-			}
+			sub = next
+			break
+		}
+		if !sendTaskEvent(ctx, ch, TaskEvent{TaskID: taskID}) {
+			_ = sub.Close()
+			return
+		}
+	}
+}
+
+func receiveTaskEvents(ctx context.Context, sub *r.PubSub, ch chan<- TaskEvent, taskID string) bool {
+	stop := context.AfterFunc(ctx, func() { _ = sub.Close() })
+	defer func() {
+		if stop() {
+			_ = sub.Close()
 		}
 	}()
-	return ch, cancel, nil
+	received := false
+	for ctx.Err() == nil {
+		msg, err := sub.ReceiveMessage(ctx)
+		if err != nil {
+			break
+		}
+		var ev TaskEvent
+		if json.Unmarshal([]byte(msg.Payload), &ev) != nil || ev.TaskID != taskID {
+			continue
+		}
+		if !sendTaskEvent(ctx, ch, ev) {
+			break
+		}
+		received = true
+	}
+	return received
+}
+
+func sendTaskEvent(ctx context.Context, ch chan<- TaskEvent, ev TaskEvent) bool {
+	select {
+	case ch <- ev:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
