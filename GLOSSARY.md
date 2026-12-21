@@ -97,5 +97,11 @@ _Avoid_: Managed Agent、Node、mcp_manager
 **Attempt**（執行嘗試）:
 Corgi 排程器將 **Task** 指派給特定 **Upstream Agent** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
 
+**Project Policy Wait**（專案政策等待時間）:
+**Task** 因 **Project** 明訂的執行限制而無法開始或繼續的時間。限制解除後至實際派工的間隔歸入系統開銷。
+
+**Model Context**（模型輸入脈絡）:
+單次推論所需的指示、業務知識、對話片段與當前成果。多次推論可屬於同一個 **Context**，每次所需的內容可能不同。
+
 **Execution Receipt**（執行回條）:
 透過 **A2A Extension** 附掛於已完成 **Task** 的 JWS 簽章證明，連結 **Task**、執行 **Upstream Agent**、**Attempt** 與 canonical JSON 成果的 SHA-256 摘要，供 **Consumer** [離線驗簽](contracts/a2a.md#離線驗證執行回條)。
