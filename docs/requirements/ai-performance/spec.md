@@ -1,6 +1,6 @@
 # AI 任務效能與高可用性規格
 
-**狀態：設計已確認，W0 待開工。** 本規格描述目標。現行系統見 [SPEC](../../../SPEC.md)，前兩輪原則見[共同決策](../consumer-performance.md)。開工依序參閱[架構](architecture.md)、[交付計畫](plan.md)、[任務表](tasks.md)及[驗收手冊](acceptance.md)。
+**狀態：設計已確認，W0 已開始建立[基準](baseline.md)。** 本規格描述目標。現行系統見 [SPEC](../../../SPEC.md)，前兩輪原則見[共同決策](../consumer-performance.md)。開工依序參閱[架構](architecture.md)、[交付計畫](plan.md)、[任務表](tasks.md)及[驗收手冊](acceptance.md)。
 
 ## 要交付的結果
 
