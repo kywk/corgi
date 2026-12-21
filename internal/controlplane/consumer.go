@@ -177,6 +177,8 @@ func (child Child) availability() (state string, configured, available int) {
 	}
 	return state, configured, available
 }
+func (child Child) Summary() map[string]any { return child.view(false) }
+
 func (child Child) view(detail bool) map[string]any {
 	state, configured, available := child.availability()
 	out := map[string]any{"id": child.ProjectID, "parentProjectId": child.ParentProjectID, "externalProjectId": child.ExternalProjectID, "name": child.Name, "revision": child.Version, "status": state, "configured": configured, "available": available, "total": len(child.Agents), "permissions": map[string]bool{"access": true, "createSubproject": false, "rename": child.Rename, "archive": child.Archive}}

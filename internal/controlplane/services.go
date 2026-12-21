@@ -41,8 +41,39 @@ func KeyConsumer(store *identity.Store, directory Directory,
 			return Caller{}, err
 		}
 		aliases, create, err := policy(ctx, key, operation)
-		return Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, err
+		if err != nil {
+			return Caller{}, err
+		}
+		if operation == "createSubproject" {
+			create, err = store.CanCreateChild(ctx, identity.ProjectGrant{WorkspaceID: w, ClientID: key.ClientID, ProjectID: p.ProjectID}, create)
+			if err != nil {
+				return Caller{}, err
+			}
+		}
+		if (operation == "listPublishedAgents" || operation == "getPublishedAgent") && !key.Allows("discover", "") {
+			return Caller{}, identity.ErrDenied
+		}
+		for _, grant := range key.Policies {
+			if grant != nil {
+				create = create && grant.CreateSubproject
+				aliases = restrictTargets(aliases, grant.Targets)
+			}
+		}
+		return Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, nil
 	}
+}
+
+func restrictTargets(aliases map[string]bool, targets []string) map[string]bool {
+	if len(targets) == 0 {
+		return aliases
+	}
+	allowed := map[string]bool{}
+	for _, name := range targets {
+		if aliases == nil || aliases[name] {
+			allowed[name] = true
+		}
+	}
+	return allowed
 }
 
 // CatalogOperations translates project drafts into catalog definitions.

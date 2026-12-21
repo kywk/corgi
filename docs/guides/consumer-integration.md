@@ -2,6 +2,10 @@
 
 先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[上游 Agent](upstream-agent-integration.md)（Outbound 或 Direct）執行任務時會收到最新一次送出的輸入；Outbound Attempt 預設租約 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
 
+管理台核發的金鑰須同時符合 Access Client 與金鑰的專案授權。探索需要 `discover`，呼叫需要 `invoke`，指定目標時只能存取雙方均允許的發布別名。若憑證遭拒，請先確認金鑰是否暫停、過期或撤銷，再核對專案、動作與目標。三語 SDK 的 Bearer 呼叫方式不變。
+
+子專案的建立權由母專案政策決定，未設定時沿用 `GATEWAY_SUBPROJECT_CREATORS`。每個母專案預設最多 100 個未封存子案。收到 403 時請核對建立權、子案授權及 API Key 範圍，收到 409 時請核對數量上限、識別碼和版本。詳見[子案授權](subproject-consumer.md)。
+
 以下環境變數供四份範例共用，請換成測試環境的值。
 
 ```sh

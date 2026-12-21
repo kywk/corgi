@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/platform/database"
 )
@@ -205,10 +206,16 @@ func record(ctx context.Context, tx pgx.Tx, t Target, actor, action, id string) 
 }
 
 func (s Store) AppendAudit(ctx context.Context, a AuditLog) error {
+	return appendAudit(ctx, s.Pool, a)
+}
+func AppendAuditTx(ctx context.Context, tx pgx.Tx, a AuditLog) error { return appendAudit(ctx, tx, a) }
+func appendAudit(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, a AuditLog) error {
 	if !named(a.Actor) || !named(a.Action) || !named(a.AuditID) || strings.HasPrefix(a.Action, "publication.") || strings.HasPrefix(a.Action, "review.") {
 		return ErrTransition
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO governance_audit_logs(audit_id,workspace_id,project_id,actor,action,subject,details) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7)`, a.AuditID, a.WorkspaceID, a.ProjectID, a.Actor, a.Action, a.Subject, a.Details)
+	_, err := db.Exec(ctx, `INSERT INTO governance_audit_logs(audit_id,workspace_id,project_id,actor,action,subject,details) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7)`, a.AuditID, a.WorkspaceID, a.ProjectID, a.Actor, a.Action, a.Subject, a.Details)
 	return err
 }
 

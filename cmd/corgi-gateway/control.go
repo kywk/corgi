@@ -145,6 +145,9 @@ func (g gateway) buildAdminOps() map[string]cp.Operation {
 	maps.Copy(ops, cp.GroupOperations(groupRepo{cat: g.catalog}))
 	maps.Copy(ops, cp.ReviewOperations(gov, reviewRepo{cat: g.catalog, gov: gov}))
 	maps.Copy(ops, cp.CostBudgetOperations(costBudgetRepo{g: g}))
+	maps.Copy(ops, g.accessAdminOperations())
+	maps.Copy(ops, g.subprojectAdminOperations())
+	maps.Copy(ops, g.resourceAdminOperations())
 	return ops
 }
 
@@ -179,14 +182,23 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		if json.Unmarshal(c.Body, &scope) != nil || scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
-	case "getTaskBudget", "putTaskBudget":
-		// Workspace-scoped budget check.
+	case "getTaskBudget", "putTaskBudget",
+		"listAccessClients", "putAccessClient", "revokeAllClientKeys",
+		"listWorkspaceKeys", "issueWorkspaceKey", "getWorkspaceKey",
+		"updateGovernedWorkspaceKey", "rotateWorkspaceKey", "suspendWorkspaceKey",
+		"resumeWorkspaceKey", "claimWorkspaceKeyOwnership", "revokeWorkspaceKey":
+		// Workspace-scoped admin check: workspace admin, superadmin.
 	case "approveReleaseReview", "rejectReleaseReview", "requestReleaseReview", "listReleaseReviews",
 		"listAgentGroups", "getAgentGroup", "createAgentGroup", "updateAgentGroup",
 		"listUpstreamAgents", "createUpstreamAgent", "getUpstreamAgent", "updateUpstreamAgent",
 		"deleteUpstreamAgent", "probeUpstreamAgentCard",
 		"listUpstreamAgentCredentials", "issueUpstreamAgentCredential",
-		"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget":
+		"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget",
+		"listAdminSubprojects", "adminRenameSubproject", "adminArchiveSubproject",
+		"listSubprojectAccess", "createSubprojectAccess", "updateSubprojectAccess", "updateSubprojectPolicy",
+		"listProjectAgentResources", "createProjectAgentResource", "getProjectAgentResourceDraft",
+		"putProjectAgentResourceDraft", "publishProjectAgentResource",
+		"listProjectAgentResourceVersions", "archiveProjectAgentResource":
 		if scope.ProjectID == "" {
 			return identity.ErrDenied
 		}

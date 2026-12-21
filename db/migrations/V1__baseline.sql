@@ -3,6 +3,8 @@
 -- section: identity
 
 CREATE TABLE identity_workspaces (
+    client_revision bigint NOT NULL DEFAULT 0,
+    key_revision bigint NOT NULL DEFAULT 0,
     workspace_id text NOT NULL,
     name text NOT NULL,
     enabled boolean NOT NULL DEFAULT true,
@@ -65,6 +67,17 @@ CREATE TABLE identity_access_clients (
 );
 
 CREATE TABLE identity_api_keys (
+    lineage_id text,
+    supersedes_key_id text,
+    revoke_after timestamptz,
+    suspended_reason text,
+    last_used_at timestamptz,
+    key_name text,
+    environment text NOT NULL DEFAULT 'prod',
+    owner_id text,
+    owning_team text,
+    description text,
+    masked_key text,
     workspace_id text NOT NULL,
     client_id text NOT NULL,
     key_id text NOT NULL,
@@ -97,6 +110,8 @@ CREATE TABLE catalog_projects (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     parent_project_id text,
+    subproject_limit integer NOT NULL DEFAULT 100 CHECK (subproject_limit > 0),
+    creator_client_id text,
     external_project_id text,
     slug text NOT NULL,
     name text NOT NULL,
@@ -119,6 +134,16 @@ CREATE TABLE catalog_projects (
 -- section: identity
 
 CREATE TABLE identity_project_grants (
+    policy jsonb,
+    grant_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    revision bigint NOT NULL DEFAULT 1,
+    create_subproject boolean,
+    derived boolean NOT NULL DEFAULT false,
+    independent boolean NOT NULL DEFAULT true,
+    denied boolean NOT NULL DEFAULT false,
+    can_rename boolean NOT NULL DEFAULT true,
+    can_archive boolean NOT NULL DEFAULT true,
+    change_reason text,
     workspace_id text NOT NULL,
     client_id text NOT NULL,
     project_id text NOT NULL,
@@ -129,7 +154,17 @@ CREATE TABLE identity_project_grants (
 );
 CREATE INDEX ON identity_project_grants (workspace_id, project_id);
 
+CREATE VIEW identity_effective_grants AS
+SELECT g.* FROM identity_project_grants g
+JOIN catalog_projects child USING (workspace_id, project_id)
+WHERE NOT g.denied AND (g.independent OR (g.derived AND EXISTS (
+    SELECT FROM identity_project_grants parent
+    WHERE parent.workspace_id = g.workspace_id AND parent.client_id = g.client_id
+      AND parent.project_id = child.parent_project_id AND NOT parent.denied AND parent.independent
+)));
+
 CREATE TABLE identity_api_key_projects (
+    policy jsonb,
     workspace_id text NOT NULL,
     client_id text NOT NULL,
     key_id text NOT NULL,
@@ -251,6 +286,16 @@ CREATE TABLE catalog_agent_group_members (
 CREATE INDEX ON catalog_agent_group_members (workspace_id, project_id, agent_id);
 
 CREATE TABLE catalog_resources (
+    slug text,
+    description text NOT NULL DEFAULT '',
+    draft jsonb,
+    archive jsonb,
+    create_key text,
+    create_digest text,
+    create_result jsonb,
+    archive_key text,
+    draft_version bigint NOT NULL DEFAULT 1 CHECK (draft_version > 0),
+    UNIQUE (workspace_id, project_id, create_key),
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     resource_id text NOT NULL,
@@ -263,6 +308,9 @@ CREATE TABLE catalog_resources (
 );
 
 CREATE TABLE catalog_resource_versions (
+    publication jsonb,
+    publish_key text,
+    UNIQUE (workspace_id, project_id, resource_id, publish_key),
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     resource_id text NOT NULL,

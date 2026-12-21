@@ -17,4 +17,4 @@
 
 依[串接指南](consumer-integration.md)用服務金鑰查詢目錄。確認預期 alias 可用、Card 與 MCP 網址保留部署前綴。送出一筆測試任務並核對成果，再以未授權的專案確認請求被拒絕。[輪替](consumer-key-governance.md)後以新金鑰重做探索，撤銷舊金鑰後確認無法存取。
 
-多租戶服務另外設定 `GATEWAY_SUBPROJECT_CREATORS`（空白分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。子案任務沿用發布來源的 Upstream Agent 資格。詳見[子案授權與隔離](subproject-consumer.md)。
+多租戶服務可在母專案的子專案頁面逐一設定 Access Client 建立權。未設定時沿用 `GATEWAY_SUBPROJECT_CREATORS`（空白分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。子案任務沿用發布來源的 Upstream Agent 資格。詳見[子案授權與隔離](subproject-consumer.md)。

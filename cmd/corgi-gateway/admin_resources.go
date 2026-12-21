@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/whippet/corgi/internal/catalog"
+	cp "github.com/whippet/corgi/internal/controlplane"
+)
+
+func adminProjectScope(c cp.Command) catalog.Scope {
+	return catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
+}
+
+func resourceOperation[T any](run func(context.Context, catalog.ResourceCommand) (T, error)) cp.Operation {
+	return func(ctx context.Context, c cp.Command) (any, error) {
+		var in catalog.ResourceCommand
+		if len(c.Body) > 0 && json.Unmarshal(c.Body, &in) != nil {
+			return nil, catalog.ErrInvalid
+		}
+		in.Scope = adminProjectScope(c)
+		in.Actor = c.Actor
+		in.ResourceID = c.Path["resourceId"]
+		return run(ctx, in)
+	}
+}
+
+func (g gateway) resourceAdminOperations() map[string]cp.Operation {
+	return map[string]cp.Operation{
+		"listProjectAgentResources":        g.listAdminResources,
+		"createProjectAgentResource":       resourceOperation(g.catalog.CreateAdminResource),
+		"getProjectAgentResourceDraft":     resourceOperation(g.catalog.ResourceDraft),
+		"putProjectAgentResourceDraft":     resourceOperation(g.catalog.PutResourceDraft),
+		"publishProjectAgentResource":      resourceOperation(g.catalog.PublishResource),
+		"listProjectAgentResourceVersions": g.listResourceVersions,
+		"archiveProjectAgentResource":      resourceOperation(g.catalog.ArchiveResource),
+	}
+}
+
+func (g gateway) listAdminResources(ctx context.Context, c cp.Command) (any, error) {
+	f, err := resourceFilter(c.Query)
+	if err != nil {
+		return nil, err
+	}
+	items, err := g.catalog.AdminResources(ctx, adminProjectScope(c), f)
+	page := map[string]any{}
+	if len(items) > f.Limit {
+		items = items[:f.Limit]
+		page["nextCursor"] = base64.RawURLEncoding.EncodeToString([]byte(items[f.Limit-1].ID))
+	}
+	page["resources"] = items
+	return page, err
+}
+
+func (g gateway) listResourceVersions(ctx context.Context, c cp.Command) (any, error) {
+	f, err := resourceFilter(c.Query)
+	if err != nil {
+		return nil, err
+	}
+	items, err := g.catalog.ResourceVersions(ctx, catalog.ResourceCommand{Scope: adminProjectScope(c), ResourceID: c.Path["resourceId"]}, f)
+	page := map[string]any{}
+	if len(items) > f.Limit {
+		items = items[:f.Limit]
+		page["nextBeforeRevision"] = items[f.Limit-1].Revision
+	}
+	page["versions"] = items
+	return page, err
+}
+
+func resourceFilter(q url.Values) (catalog.ResourceFilter, error) {
+	f := catalog.ResourceFilter{Kind: q.Get("kind"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q")), Limit: 50}
+	if q.Has("kind") && f.Kind != "skill" && f.Kind != "harness" {
+		return f, catalog.ErrInvalid
+	}
+	if q.Has("status") && f.Status != "active" && f.Status != "archived" {
+		return f, catalog.ErrInvalid
+	}
+	if q.Has("q") && (len(f.Query) == 0 || len(f.Query) > 128) {
+		return f, catalog.ErrInvalid
+	}
+	var err error
+	if q.Has("limit") {
+		f.Limit, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || f.Limit < 1 || f.Limit > 200 {
+			return f, catalog.ErrInvalid
+		}
+	}
+	if q.Has("beforeRevision") {
+		f.Before, err = strconv.ParseInt(q.Get("beforeRevision"), 10, 64)
+		if err != nil || f.Before < 1 {
+			return f, catalog.ErrInvalid
+		}
+	}
+	if q.Has("cursor") {
+		id, err := base64.RawURLEncoding.DecodeString(q.Get("cursor"))
+		if err != nil || len(id) == 0 || len(id) > 128 || !utf8.Valid(id) || bytes.IndexByte(id, 0) >= 0 {
+			return f, catalog.ErrInvalid
+		}
+		f.Cursor = string(id)
+	}
+	return f, nil
+}

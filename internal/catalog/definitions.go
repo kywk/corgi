@@ -105,6 +105,7 @@ func (s Store) Policy(ctx context.Context, q Scope, id string) (ResourcePolicy, 
 func (s Store) BindResource(ctx context.Context, b AgentResource) error {
 	tag, err := s.Pool.Exec(ctx, `INSERT INTO catalog_agent_resources(workspace_id,project_id,resource_id,agent_id,version)
  SELECT $1,$2,$3,$4,$5 FROM (`+policySQL+`) policy WHERE policy.enabled
+ AND EXISTS (SELECT FROM catalog_resources WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND archive IS NULL FOR SHARE)
  ON CONFLICT(workspace_id,project_id,agent_id,resource_id) DO UPDATE SET version=excluded.version`, b.WorkspaceID, b.ProjectID, b.ResourceID, b.AgentID, b.Version)
 	return changed(tag.RowsAffected(), err)
 }

@@ -1,6 +1,6 @@
 # 為兩個租戶建立子專案並驗證 A2A 隔離
 
-使用 Node.js 20+。依[新專案指南](../../docs/guides/new-project.md)授予 Access Client 建立權。設定[共用變數](../../docs/guides/consumer-integration.md)，CORGI_PROJECT 使用母專案正式 ID。以下命令在本目錄執行。
+使用 Node.js 20+。依[新專案指南](../../docs/guides/new-project.md)授予 Access Client 建立權。設定[共用變數](../../docs/guides/consumer-integration.md)，CORGI_PROJECT 使用母專案正式 ID。請確認母專案至少還能建立兩個子案（預設上限為 100 個未封存子案）。以下命令在本目錄執行。
 
 ```sh
 node main.mjs create tenant-a tenant-b

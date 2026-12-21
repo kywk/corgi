@@ -14,6 +14,7 @@ import (
 type ClientRef struct{ WorkspaceID, ClientID string }
 
 type APIKey struct {
+	Policies []*AdminGrant
 	ClientRef
 	KeyID                string
 	Projects             []string
@@ -112,8 +113,8 @@ func (s *Store) ReplaceKeyProjects(ctx context.Context, c ClientRef, id string, 
 }
 
 func (k APIKey) insert(ctx context.Context, tx pgx.Tx, token string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO identity_api_keys(workspace_id,client_id,key_id,key_hash,expires_at)
- VALUES($1,$2,$3,$4,$5)`, k.WorkspaceID, k.ClientID, k.KeyID, digest(token), k.ExpiresAt)
+	_, err := tx.Exec(ctx, `INSERT INTO identity_api_keys(workspace_id,client_id,key_id,key_hash,expires_at,masked_key)
+ VALUES($1,$2,$3,$4,$5,$6)`, k.WorkspaceID, k.ClientID, k.KeyID, digest(token), k.ExpiresAt, "corgi_live_…"+token[len(token)-6:])
 	if err != nil {
 		return err
 	}
@@ -177,13 +178,19 @@ func (s *Store) AuthenticateKey(ctx context.Context, target Scope, token string)
 	if token == "" {
 		return k, ErrDenied
 	}
-	err := s.pool.QueryRow(ctx, `SELECT k.workspace_id,k.client_id,k.key_id,k.expires_at
+	err := s.pool.QueryRow(ctx, `WITH authenticated AS (SELECT k.workspace_id,k.client_id,k.key_id,k.expires_at,jsonb_build_array(g.policy,a.policy) AS policies
  FROM identity_api_keys k JOIN identity_api_key_projects a USING(workspace_id,client_id,key_id)
+ JOIN identity_effective_grants g USING(workspace_id,client_id,project_id)
  JOIN identity_access_clients c USING(workspace_id,client_id)
  JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_projects p USING(workspace_id,project_id)
  WHERE k.workspace_id=$1 AND a.project_id=$2 AND k.key_hash=$3 AND k.revoked_at IS NULL
- AND (k.expires_at IS NULL OR k.expires_at>now()) AND c.enabled AND w.enabled AND p.enabled AND p.archived_at IS NULL`, target.WorkspaceID, target.ProjectID, digest(token)).Scan(&k.WorkspaceID, &k.ClientID, &k.KeyID, &k.ExpiresAt)
+ AND k.suspended_reason IS NULL AND (k.revoke_after IS NULL OR k.revoke_after>now())
+ AND coalesce((a.policy->>'enabled')::boolean,true) AND coalesce((g.policy->>'enabled')::boolean,true)
+ AND (k.expires_at IS NULL OR k.expires_at>now()) AND c.enabled AND w.enabled AND p.enabled AND p.archived_at IS NULL),
+ touched AS (UPDATE identity_api_keys k SET last_used_at=now() FROM authenticated a
+ WHERE k.key_id=a.key_id AND k.workspace_id=a.workspace_id AND (k.last_used_at IS NULL OR k.last_used_at<now()-interval '1 minute'))
+ SELECT workspace_id,client_id,key_id,expires_at,policies FROM authenticated`, target.WorkspaceID, target.ProjectID, digest(token)).Scan(&k.WorkspaceID, &k.ClientID, &k.KeyID, &k.ExpiresAt, &k.Policies)
 	if err != nil {
 		return APIKey{}, checked(err)
 	}
@@ -228,6 +235,6 @@ func (s *Store) KeyWorkspace(ctx context.Context, token string) (string, error) 
 		return "", ErrDenied
 	}
 	var w string
-	err := s.pool.QueryRow(ctx, "SELECT workspace_id FROM identity_api_keys WHERE key_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())", digest(token)).Scan(&w)
+	err := s.pool.QueryRow(ctx, "SELECT workspace_id FROM identity_api_keys WHERE key_hash=$1 AND suspended_reason IS NULL AND (revoke_after IS NULL OR revoke_after>now()) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())", digest(token)).Scan(&w)
 	return w, checked(err)
 }

@@ -86,6 +86,7 @@ type Repository interface {
 }
 
 type Caller struct {
+	Key identity.APIKey
 	identity.ProjectGrant
 	KeyID, Tenant string
 }
@@ -117,7 +118,7 @@ func (d Dispatcher) APIKey(workspace string) Bind {
 		if k.WorkspaceID != workspace || !slices.Contains(k.Projects, project) {
 			return Session{}, protocol.ErrDenied
 		}
-		return d.Session(r.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
+		return d.Session(r.Context(), Caller{Key: k, ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
 	}
 }
 
@@ -180,6 +181,9 @@ func (s *dispatch) route(ctx context.Context, q protocol.Target) (Route, error) 
 	}
 	if p.Alias == "" || q.Alias != "" && q.Alias != p.Alias || q.Tool != "" && q.Tool != p.ToolName {
 		return Route{}, protocol.ErrMissing
+	}
+	if !s.Key.Allows(q.Action, p.Alias) {
+		return Route{}, protocol.ErrDenied
 	}
 	if q.Action == "invoke" || q.Action == "resume" {
 		aliases, err := s.available(ctx)

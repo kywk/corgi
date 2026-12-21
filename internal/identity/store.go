@@ -117,12 +117,12 @@ func (s *Store) RequireRole(ctx context.Context, user string, target Scope, role
 	return ErrDenied
 }
 
-const activeGrant = ` FROM identity_project_grants g
+const activeGrant = ` FROM identity_effective_grants g
  JOIN identity_access_clients c USING(workspace_id,client_id)
  JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_projects p USING(workspace_id,project_id)
  WHERE g.workspace_id=$1 AND g.client_id=$2 AND g.project_id=$3
- AND w.enabled AND c.enabled AND p.enabled AND p.archived_at IS NULL`
+ AND coalesce((g.policy->>'enabled')::boolean,true) AND w.enabled AND c.enabled AND p.enabled AND p.archived_at IS NULL`
 
 func (s *Store) RequireGrant(ctx context.Context, g ProjectGrant) error {
 	var ok bool

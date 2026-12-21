@@ -101,12 +101,20 @@ type SubprojectStore struct{ Pool *pgxpool.Pool }
 func (s Store) Subprojects() SubprojectStore { return SubprojectStore{Pool: s.Pool} }
 
 const childFields = `child.workspace_id,child.project_id,coalesce(child.parent_project_id,''),coalesce(child.external_project_id,''),child.slug,child.name,child.enabled,child.version,child.archived_at,` + ChildAgentsSQL
-const visibleChild = ` FROM catalog_projects child JOIN identity_project_grants g USING(workspace_id,project_id)
+const visibleChild = ` FROM catalog_projects child JOIN identity_effective_grants g USING(workspace_id,project_id)
  WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND g.client_id=$3`
 
-func scanSubproject(row pgx.Row, c SubprojectCaller) (Subproject, error) {
+func scanVisibleChild(row pgx.Row, c SubprojectCaller) (Subproject, error) {
+	var rename, archive bool
+	x, err := scanSubproject(row, c, &rename, &archive)
+	x.Rename = x.Rename && rename
+	x.Archive = x.Archive && archive
+	return x, err
+}
+func scanSubproject(row pgx.Row, c SubprojectCaller, extra ...any) (Subproject, error) {
 	var x Subproject
-	err := row.Scan(&x.WorkspaceID, &x.ProjectID, &x.ParentProjectID, &x.ExternalProjectID, &x.Slug, &x.Name, &x.Enabled, &x.Version, &x.ArchivedAt, &x.Agents)
+	fields := []any{&x.WorkspaceID, &x.ProjectID, &x.ParentProjectID, &x.ExternalProjectID, &x.Slug, &x.Name, &x.Enabled, &x.Version, &x.ArchivedAt, &x.Agents}
+	err := row.Scan(append(fields, extra...)...)
 	if c.Aliases != nil {
 		visible := x.Agents[:0]
 		for _, a := range x.Agents {
@@ -122,14 +130,14 @@ func scanSubproject(row pgx.Row, c SubprojectCaller) (Subproject, error) {
 }
 
 func (s SubprojectStore) Get(ctx context.Context, c SubprojectCaller, id string) (Subproject, error) {
-	return scanSubproject(s.Pool.QueryRow(ctx, "SELECT "+childFields+visibleChild+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
+	return scanVisibleChild(s.Pool.QueryRow(ctx, "SELECT "+childFields+",g.can_rename,g.can_archive"+visibleChild+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
 }
 
 func (s SubprojectStore) List(ctx context.Context, c SubprojectCaller, f SubprojectFilter) ([]Subproject, string, error) {
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
-	rows, err := s.Pool.Query(ctx, "SELECT "+childFields+visibleChild+` AND child.project_id>$4 AND ($5='' OR child.external_project_id=$5)
+	rows, err := s.Pool.Query(ctx, "SELECT "+childFields+",g.can_rename,g.can_archive"+visibleChild+` AND child.project_id>$4 AND ($5='' OR child.external_project_id=$5)
  ORDER BY child.project_id LIMIT CASE WHEN $6='' THEN $7::int END`, c.WorkspaceID, c.ProjectID, c.ClientID, f.Cursor, f.ExternalProjectID, f.Status, f.Limit+1)
 	if err != nil {
 		return nil, "", err
@@ -137,7 +145,7 @@ func (s SubprojectStore) List(ctx context.Context, c SubprojectCaller, f Subproj
 	defer rows.Close()
 	var list []Subproject
 	for rows.Next() {
-		x, err := scanSubproject(rows, c)
+		x, err := scanVisibleChild(rows, c)
 		if err != nil {
 			return nil, "", err
 		}
@@ -166,8 +174,8 @@ func deterministicSubprojectIDs(c SubprojectCaller, key string) (id, slug string
 
 func grantSubprojectAccess(ctx context.Context, tx pgx.Tx, c SubprojectCaller, id string) error {
 	tag, err := tx.Exec(ctx, `WITH granted AS (
- INSERT INTO identity_project_grants(workspace_id,client_id,project_id)
- SELECT workspace_id,client_id,$4 FROM identity_project_grants
+ INSERT INTO identity_project_grants(workspace_id,client_id,project_id,derived,independent)
+ SELECT workspace_id,client_id,$4,true,false FROM identity_project_grants
  WHERE workspace_id=$1 AND client_id=$2 AND project_id=$3 FOR SHARE
  RETURNING workspace_id,client_id,project_id
 )
@@ -193,8 +201,11 @@ func (s SubprojectStore) Create(ctx context.Context, c SubprojectCaller, key, ex
 	}
 	created := false
 	err := database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name)
- SELECT workspace_id,$3,project_id,$4,$5,$6 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND enabled AND archived_at IS NULL AND parent_project_id IS NULL ON CONFLICT DO NOTHING`, c.WorkspaceID, c.ProjectID, id, external, slug, name)
+		if err := lockChildCreation(ctx, tx, c); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name,creator_client_id)
+ SELECT workspace_id,$3,project_id,$4,$5,$6,$7 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND enabled AND archived_at IS NULL AND parent_project_id IS NULL AND subproject_limit>(SELECT count(*) FROM catalog_projects WHERE workspace_id=$1 AND parent_project_id=$2 AND archived_at IS NULL) ON CONFLICT DO NOTHING`, c.WorkspaceID, c.ProjectID, id, external, slug, name, c.ClientID)
 		if err != nil {
 			return err
 		}
@@ -204,7 +215,7 @@ func (s SubprojectStore) Create(ctx context.Context, c SubprojectCaller, key, ex
 				return err
 			}
 		}
-		result, err = scanSubproject(tx.QueryRow(ctx, "SELECT "+childFields+visibleChild+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
+		result, err = scanVisibleChild(tx.QueryRow(ctx, "SELECT "+childFields+",g.can_rename,g.can_archive"+visibleChild+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
 		if err == pgx.ErrNoRows || err == nil && (result.Name != name || result.ExternalProjectID != external) {
 			return ErrConflict
 		}
@@ -225,10 +236,12 @@ func (s SubprojectStore) Archive(ctx context.Context, c SubprojectCaller, id str
 }
 
 func (s SubprojectStore) update(ctx context.Context, c SubprojectCaller, id string, v int64, name string, archive bool) (Subproject, error) {
-	x, err := scanSubproject(s.Pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
+	x, err := scanVisibleChild(s.Pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
  enabled=enabled AND NOT $6, archived_at=CASE WHEN $6 THEN now() END
+ FROM identity_effective_grants g
  WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND child.project_id=$4 AND child.version=$5 AND child.archived_at IS NULL
- AND EXISTS(SELECT FROM identity_project_grants g WHERE g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4) RETURNING `+childFields, c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name), c)
+ AND g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4 AND CASE WHEN $6 THEN g.can_archive ELSE g.can_rename END
+ RETURNING `+childFields+",g.can_rename,g.can_archive", c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name), c)
 	if err == pgx.ErrNoRows {
 		return x, ErrConflict
 	}
