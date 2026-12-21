@@ -61,3 +61,9 @@ go test -race -count=1 -v ./cmd/corgi-gateway ./internal/scheduler -run '^(TestG
 ```
 
 Gateway 測試用受管 Agent 完成補件，核對首次與補件的兩個鍵指向同一任務、未知鍵回空、回條有效且帳務筆數不變。設定上述 classpath 後，輸出必須包括 recover-go、recover-node 與 recover-java 三個通過項目。未設定時僅跑內建 Go 查件。測試採程式內 HTTP 服務及合成 Agent，不涵蓋站點網路或真實模型。
+
+### 跨程序查件與撤權
+
+上述 Gateway 測試完成受管任務並關閉原 HTTP 服務後，以另一個資料面程序和新的連線池讀取同一個 PostgreSQL。沿用控制面探索出的名片路徑，僅替換隔離測試的隨機監聽位址。核對首送與補件皆可查回同一任務、未知鍵無結果，撤銷原金鑰後再次查件應拒絕。測試憑證只透過子程序的標準輸入傳遞。
+
+此案例涵蓋已完成任務的換程序讀取。仍需另驗執行中斷電、異機接手、共用物件儲存及 Redis 故障。

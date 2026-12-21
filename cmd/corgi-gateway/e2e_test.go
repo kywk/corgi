@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,12 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	db, err := database.Open(ctx, testdb.New(t))
+	if os.Getenv("CORGI_TEST_RECOVERY_CHILD") == "1" {
+		recoverAfterRestart(t)
+		return
+	}
+	dsn := testdb.New(t)
+	db, err := database.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,11 +388,13 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		t.Fatalf("Seam 2 manager receipt verification failed: %+v", finalTask)
 	}
 
-	checkRecovery(t, client, mgrTarget, mTaskID)
 	checkRecoveryExamples(t, srv.URL, apiKey, mTaskID)
 
 	costs := adminCall(pubCookie, pubCSRF, "GET", "/v1/admin/costs?workspaceId=w&projectId=proj-1", "", 200)
 	if len(costs["entries"].([]any)) != 3 {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)
 	}
+	srv.Close()
+	mgrTarget.CardURL = strings.TrimPrefix(mgrTarget.CardURL, srv.URL)
+	restartFixture{Agent: mgrTarget, DSN: dsn, APIKey: apiKey, TaskID: mTaskID, Key: signKey}.run(t)
 }
