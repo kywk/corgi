@@ -14,6 +14,8 @@ import (
 )
 
 type handler struct {
+	checkRead   func(context.Context, string) error
+	recovery    *recoveryRequest
 	service     protocol.TargetService
 	alias, base string
 	signer      *a2acrypto.Signer
@@ -58,6 +60,9 @@ func (h handler) GetExtendedAgentCard(ctx context.Context, _ *a2a.GetExtendedAge
 		return nil, err
 	}
 	c := card(p, h.base)
+	if p.Recovery {
+		c.Capabilities.Extensions = append(c.Capabilities.Extensions, a2a.AgentExtension{URI: RecoveryURI, Params: map[string]any{"lookupByMessageId": true, "retention": "taskLifetime"}})
+	}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return nil, a2a.ErrInternalError

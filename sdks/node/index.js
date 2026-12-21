@@ -28,9 +28,9 @@ function root(base) {
   return u.href.replace(/\/+$/, '') + '/v1'
 }
 
-async function request(url, headers, method, body, { fetch = globalThis.fetch, timeoutMs = 30000 } = {}) {
+async function request(url, headers, method, body, { fetch = globalThis.fetch, timeoutMs = 30000, signal } = {}) {
   const response = await fetch(url, {
-    method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
+    method, redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     headers: { ...headers, ...(body && { 'Content-Type': headers['A2A-Version'] ? 'application/a2a+json' : 'application/json' }) },
     body: JSON.stringify(body)
   })
@@ -38,7 +38,7 @@ async function request(url, headers, method, body, { fetch = globalThis.fetch, t
   if (response.status === 304 && 'If-None-Match' in headers) return { notModified: true, etag }
   if (!response.ok) throw new ProblemDetail(response.status, await response.json().catch(() => null))
   if (headers.Accept === 'text/event-stream') return response.body
-  return { data: response.status === 204 ? undefined : await response.json(), etag, notModified: false }
+  return { ...(headers['Corgi-Message-Id'] && { headers: response.headers }), data: response.status === 204 ? undefined : await response.json(), etag, notModified: false }
 }
 
 export async function revokeAllClientKeys(base, session, workspace, client, reason) {
@@ -54,6 +54,7 @@ function query(params) {
   return q.size ? '?' + q : ''
 }
 
+const recoveryURI = 'https://corgi.internal/ext/recovery/v1'
 const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI }
 
 export class Client {
@@ -90,21 +91,69 @@ export class Client {
     return this.#call(children(p) + '/' + segment(id) + '/archive', 'POST', { reason, revision })
   }
 
-  #a2aPath(agent, path) {
+  #agentPath(agent) {
     const prefix = this.#base + '/projects/'
     const suffix = '/agents/' + segment(agent.alias) + '/.well-known/agent-card.json'
-    const card = new URL(agent.cardUrl).href
+    const card = agent.cardUrl
+    if (typeof card !== 'string' || !card.startsWith(prefix) || !card.endsWith(suffix))
+      throw new TypeError('Untrusted card URL')
     const id = decodeURIComponent(card.slice(prefix.length, -suffix.length))
     if (card !== prefix + segment(id) + suffix) throw new TypeError('Untrusted card URL')
-    return project(id) + '/agents/' + segment(agent.alias) + '/http/v1/' + path
+    return project(id) + '/agents/' + segment(agent.alias)
+  }
+
+  #a2aPath(agent, path) {
+    return this.#agentPath(agent) + '/http/v1/' + path
   }
 
   #a2a(agent, path, method, body) {
     return this.#call(this.#a2aPath(agent, path), method, body, a2aHeaders)
   }
 
+  async supportsRecovery(agent) {
+    const cardPath = this.#agentPath(agent) + '/.well-known/agent-card.json'
+    const card = await this.#call(cardPath)
+    const extensions = card?.capabilities?.extensions
+    return Array.isArray(extensions) && extensions.some(ext => ext?.uri === recoveryURI &&
+      ext.params?.lookupByMessageId === true && ext.params.retention === 'taskLifetime')
+  }
+
+  async #recoveryURL(agent, path) {
+    const target = { alias: agent.alias, cardUrl: agent.cardUrl }
+    const url = this.#base + this.#a2aPath(target, path)
+    if (!await this.supportsRecovery(target)) throw new Error('Recovery v1 unsupported')
+    return url
+  }
+
+  async getTaskByMessageId(agent, messageId) {
+    if (typeof messageId !== 'string' || !messageId || !messageId.isWellFormed())
+      throw new TypeError('Invalid message ID')
+    const url = await this.#recoveryURL(agent, 'tasks?pageSize=1')
+    const { data, headers } = await request(url, {
+      ...this.#auth, ...a2aHeaders, 'A2A-Extensions': recoveryURI,
+      'Corgi-Message-Id': Buffer.from(messageId).toString('base64url')
+    }, 'GET', undefined, this.#options)
+    const lookup = headers.get('Corgi-Lookup')
+    if (!headers.get('A2A-Extensions')?.split(',').some(uri => uri.trim() === recoveryURI) ||
+        !Array.isArray(data?.tasks)) throw new Error('Incomplete recovery response')
+    if (lookup === 'unknown' && data.tasks.length === 0) return null
+    if (lookup === 'found' && data.tasks.length === 1) {
+      segment(data.tasks[0]?.id)
+      return data.tasks[0]
+    }
+    throw new Error('Inconsistent recovery response')
+  }
+
+  async *subscribeToTask(agent, id) {
+    const url = this.#base + this.#a2aPath(agent, 'tasks/' + segment(id) + ':subscribe')
+    yield* this.#stream(url, {})
+  }
+
   async *streamMessage(agent, body) {
-    const url = this.#base + this.#a2aPath(agent, 'message:stream')
+    yield* this.#stream(this.#base + this.#a2aPath(agent, 'message:stream'), body)
+  }
+
+  async *#stream(url, body) {
     const stream = await request(url, { ...this.#auth, ...a2aHeaders, Accept: 'text/event-stream' },
       'POST', body, this.#options)
     if (!stream) return

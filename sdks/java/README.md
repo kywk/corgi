@@ -59,3 +59,9 @@ try (var stream = client.streamMessage(agent, body)) {
 - `getSubproject(p, id)` 讀取現況。用 `updateSubproject(p, id, name, revision)` 更名，或用 `archiveSubproject(p, id, reason, revision)` 永久封存。若收到 409，先重讀狀態與版號。
 
 管理端另用 `Client.revokeAllClientKeys(base, session, workspace, client, reason)`。session 是具名管理員的 gateway_admin_session 值，client 是 Access Client ID。這會撤銷該工作區內此 Client 所有譜系的 API Key，成功回 204，沒有回應內容。子案封存不會呼叫這項操作。
+
+## A2A recovery v1
+
+- `client.supportsRecovery(agent)` 讀取 Gateway 同來源的 Agent Card，檢查 `capabilities.extensions[]` 是否宣告 `https://corgi.internal/ext/recovery/v1`，且 params 的 `lookupByMessageId` 為 true、`retention` 為 `taskLifetime`。只有可證實為本地 outbound 的 Agent 才應宣告。SDK 檢查宣告，名片驗簽仍由呼叫端負責。
+- `client.getTaskByMessageId(agent, messageId)` 每次先查名片，未支援即報錯。傳入原始 messageId，SDK 以 UTF-8 無填充 base64url 寫入 `Corgi-Message-Id`，帶上擴充 URI 呼叫 `GET /v1/tasks?pageSize=1`。回應須在 `A2A-Extensions` 回顯 URI，且 `Corgi-Lookup` 為 found 搭配一筆 Task，或 unknown 搭配空陣列。前者回傳 Task，後者回傳 `null`。缺欄或不一致會報錯。查無、已刪除或結果未知都無法證明未受理，請勿自動重送。
+- 已知 Task ID 時，直接用 `client.subscribeToTask(agent, id)` 送出 `POST /v1/tasks/{id}:subscribe` 與空物件 `{}`，不查名片能力。串流格式與傳送訊息的 SSE 相同。沿用 requestTimeout 與執行緒中斷處理，以 try-with-resources 關閉 EventStream。

@@ -154,7 +154,7 @@ public final class Client {
         admin.call(req.header("Cookie", "gateway_admin_session=" + session), "POST", Map.of("reason", reason));
     }
 
-    private HttpRequest.Builder a2a(JsonNode agent, String path) {
+    private String agentPath(JsonNode agent) {
         String prefix = base + "/projects/";
         String alias = "/agents/" + segment(agent.path("alias").asText(""));
         String suffix = alias + "/.well-known/agent-card.json";
@@ -163,12 +163,63 @@ public final class Client {
             throw new IllegalArgumentException("Untrusted card URL");
         String id = card.substring(prefix.length(), card.length() - suffix.length());
         if (!segment(id).equals(id)) throw new IllegalArgumentException("Invalid project ID");
-        return request(project(id) + alias + "/http/v1/" + path)
+        return project(id) + alias;
+    }
+
+    private HttpRequest.Builder a2a(JsonNode agent, String path) {
+        return request(agentPath(agent) + "/http/v1/" + path)
                 .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI);
     }
 
+    private static final String RECOVERY = "https://corgi.internal/ext/recovery/v1";
+
+    public boolean supportsRecovery(JsonNode agent) throws IOException, InterruptedException {
+        var card = call(request(agentPath(agent) + "/.well-known/agent-card.json"), "GET", null);
+        if (card == null) return false;
+        var extensions = card.at("/capabilities/extensions");
+        if (!extensions.isArray()) return false;
+        for (var extension : extensions) {
+            var lookup = extension.at("/params/lookupByMessageId");
+            if (RECOVERY.equals(extension.path("uri").textValue()) && lookup.isBoolean() && lookup.booleanValue()
+                    && "taskLifetime".equals(extension.at("/params/retention").textValue())) return true;
+        }
+        return false;
+    }
+
+    /** Returns null when acceptance is unknown. */
+    public JsonNode getTaskByMessageId(JsonNode agent, String messageId) throws IOException, InterruptedException {
+        if (messageId == null || messageId.isEmpty() || !StandardCharsets.UTF_8.newEncoder().canEncode(messageId))
+            throw new IllegalArgumentException("Invalid message ID");
+        JsonNode target = agent.deepCopy();
+        if (!supportsRecovery(target)) throw new IOException("Recovery v1 unsupported");
+        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(messageId.getBytes(StandardCharsets.UTF_8));
+        var response = execute(a2a(target, "tasks?pageSize=1").setHeader("A2A-Extensions", RECOVERY)
+                .header("Corgi-Message-Id", encoded));
+        var headers = response.headers();
+        boolean echoed = headers.allValues("A2A-Extensions").stream()
+                .flatMap(value -> java.util.Arrays.stream(value.split(","))).map(String::trim).anyMatch(RECOVERY::equals);
+        var lookup = String.join(",", headers.allValues("Corgi-Lookup"));
+        var tasks = JSON.readTree(response.body()).path("tasks");
+        if (!echoed || !tasks.isArray()) throw new IOException("Incomplete recovery response");
+        if ("unknown".equals(lookup) && tasks.isEmpty()) return null;
+        if ("found".equals(lookup) && tasks.size() == 1 && tasks.get(0).path("id").isTextual()) {
+            segment(tasks.get(0).path("id").textValue());
+            return tasks.get(0);
+        }
+        throw new IOException("Inconsistent recovery response");
+    }
+
     public EventStream streamMessage(JsonNode agent, Object body) throws IOException, InterruptedException {
-        var req = a2a(agent, "message:stream")
+        return stream(a2a(agent, "message:stream"), body);
+    }
+
+    public EventStream subscribeToTask(JsonNode agent, String id) throws IOException, InterruptedException {
+        return stream(a2a(agent, "tasks/" + segment(id) + ":subscribe"), Map.of());
+    }
+
+    private EventStream stream(HttpRequest.Builder builder, Object body) throws IOException, InterruptedException {
+        var req = builder
                 .header("Accept", "text/event-stream")
                 .header("Content-Type", "application/a2a+json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(java.util.Objects.requireNonNull(body))));

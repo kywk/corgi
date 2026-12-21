@@ -26,6 +26,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if mid, lookup := os.LookupEnv("CORGI_RECOVER_MESSAGE_ID"); lookup {
+		task, err := client.GetTaskByMessageID(ctx, agent, mid)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(task); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var id [16]byte
 	if _, err = rand.Read(id[:]); err != nil {
 		log.Fatal(err)

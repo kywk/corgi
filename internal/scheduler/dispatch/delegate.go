@@ -59,10 +59,11 @@ func (s *Service) HandleManagerRequest(ctx context.Context, agent scheduler.Agen
 	if err != nil {
 		return nil, err
 	}
-	if err := s.executeChild(ctx, worker, child, res, req); err != nil {
+	snap, err := s.executeChild(ctx, childRun{worker, child, res}, req)
+	if err != nil {
 		return nil, err
 	}
-	return s.buildDispatchResponse(ctx, parent.TaskID, worker.AgentID, child.TaskKey)
+	return buildDispatchResponse(parent.TaskID, worker.AgentID, snap)
 }
 
 func parseDispatchExtension(req outbound.A2ARequestPayload) (DispatchExtension, error) {
@@ -237,47 +238,53 @@ func (s *Service) resolvePinnedWorker(ctx context.Context, parent ParentTask, ta
 	return WorkerRecord{}, ErrNoWorkerAvailable
 }
 
-func (s *Service) executeChild(ctx context.Context, worker WorkerRecord, child scheduler.Task, res *billing.Reservation, req outbound.A2ARequestPayload) error {
-	if worker.ConnectionMode == "direct" {
-		return s.executeDirectChild(ctx, worker, child, res, req)
-	}
-	if s.outbound == nil {
-		s.abortUnstartedChild(ctx, child, res)
-		return ErrNoWorkerAvailable
-	}
-	evCh, closeSub, err := s.outbound.SubscribeTaskEvents(ctx, child.TaskID)
-	if err == nil {
-		defer closeSub()
-	}
-	if err := s.outbound.DispatchTask(ctx, child.TaskKey, worker.ProjectID, worker.AgentID); err != nil {
-		s.abortUnstartedChild(ctx, child, res)
-		return err
-	}
-	snap, err := s.waitForChild(ctx, child.TaskKey, evCh)
-	if err != nil {
-		return err
-	}
-	s.finalizeReservation(ctx, snap, worker, res)
-	return nil
+type childRun struct {
+	worker WorkerRecord
+	child  scheduler.Task
+	res    *billing.Reservation
 }
 
-func (s *Service) executeDirectChild(ctx context.Context, worker WorkerRecord, child scheduler.Task, res *billing.Reservation, req outbound.A2ARequestPayload) error {
-	if s.direct == nil {
+func (run childRun) workerKey() scheduler.AgentKey {
+	worker, child := run.worker, run.child
+	return scheduler.AgentKey{WorkspaceID: child.WorkspaceID, ProjectID: worker.ProjectID, AgentID: worker.AgentID, Role: worker.Role}
+}
+
+func (s *Service) executeChild(ctx context.Context, run childRun, req outbound.A2ARequestPayload) (ChildTaskSnapshot, error) {
+	worker, child, res := run.worker, run.child, run.res
+	direct := worker.ConnectionMode == "direct"
+	if (direct && s.direct == nil) || (!direct && s.outbound == nil) {
 		s.abortUnstartedChild(ctx, child, res)
-		return ErrNoWorkerAvailable
+		return ChildTaskSnapshot{}, ErrNoWorkerAvailable
 	}
-	var evCh <-chan outbound.TaskEvent
-	if s.outbound != nil {
-		ch, closeSub, err := s.outbound.SubscribeTaskEvents(ctx, child.TaskID)
-		if err == nil {
-			defer closeSub()
-			evCh = ch
+	sub := &childSubscription{hub: s.outbound, id: child.TaskID}
+	sub.subscribe(ctx)
+	defer sub.close()
+	if direct {
+		pending, err := s.executeDirectChild(ctx, run, req)
+		if err != nil {
+			return ChildTaskSnapshot{}, err
 		}
+		if !pending {
+			return s.store.GetTaskSnapshot(ctx, child.TaskKey)
+		}
+	} else if err := s.outbound.DispatchTask(ctx, child.TaskKey, worker.ProjectID, worker.AgentID); err != nil {
+		s.abortUnstartedChild(ctx, child, res)
+		return ChildTaskSnapshot{}, err
 	}
+	snap, err := s.waitForChild(ctx, child.TaskKey, sub)
+	if err == nil {
+		s.finalizeReservation(ctx, snap, worker, res)
+	}
+	return snap, err
+}
+
+// The bool reports whether the direct worker will complete asynchronously.
+func (s *Service) executeDirectChild(ctx context.Context, run childRun, req outbound.A2ARequestPayload) (bool, error) {
+	worker, child, res := run.worker, run.child, run.res
 	att, err := s.engine.StartAttempt(ctx, child.TaskKey, worker.ProjectID, worker.AgentID, s.attemptLease)
 	if err != nil {
 		s.abortUnstartedChild(ctx, child, res)
-		return err
+		return false, err
 	}
 	op := "send"
 	if req.TaskID != "" {
@@ -297,74 +304,44 @@ func (s *Service) executeDirectChild(ctx context.Context, worker WorkerRecord, c
 		Input:                att.Input,
 		Metadata:             req.Metadata,
 	})
-	workerKey := scheduler.AgentKey{WorkspaceID: child.WorkspaceID, ProjectID: worker.ProjectID, AgentID: worker.AgentID, Role: worker.Role}
+	workerKey := run.workerKey()
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_, _, _ = s.engine.FinishAttempt(cleanup, workerKey, att.AttemptID, att.Version, scheduler.Failed, json.RawMessage(`{}`))
 		s.releaseReservation(cleanup, res)
-		return err
+		return false, err
 	}
-	return s.completeDirectAttempt(ctx, workerKey, worker, child, att, resOut, res, evCh)
+	return run.completeDirectAttempt(ctx, s, att, resOut)
 }
 
-func (s *Service) completeDirectAttempt(ctx context.Context, workerKey scheduler.AgentKey, worker WorkerRecord, child scheduler.Task, att scheduler.Attempt, resOut DirectDispatchResult, res *billing.Reservation, evCh <-chan outbound.TaskEvent) error {
+func (run childRun) completeDirectAttempt(ctx context.Context, s *Service, att scheduler.Attempt, resOut DirectDispatchResult) (bool, error) {
+	worker, child, res := run.worker, run.child, run.res
+	workerKey := run.workerKey()
 	targetStatus := resOut.Status
 	if targetStatus == "" {
 		targetStatus = scheduler.Completed
 	}
 	if targetStatus == scheduler.Working || targetStatus == scheduler.Submitted {
-		snap, err := s.waitForChild(ctx, child.TaskKey, evCh)
-		if err != nil {
-			return err
-		}
-		s.finalizeReservation(ctx, snap, worker, res)
-		return nil
+		return true, nil
 	}
 	outJSON := extractDirectOutput(resOut)
 	if targetStatus == scheduler.InputRequired {
 		_, err := s.engine.PauseForInput(ctx, workerKey, att.AttemptID, att.Version, outJSON)
-		return err
+		return false, err
 	}
 	if _, _, err := s.engine.FinishAttempt(ctx, workerKey, att.AttemptID, att.Version, targetStatus, outJSON); err != nil {
-		return err
+		return false, err
 	}
 	if targetStatus == scheduler.Completed {
 		s.reconcileDirectUsage(ctx, child, worker, att.AttemptID, resOut.Metadata, res)
 	} else {
 		s.releaseReservation(ctx, res)
 	}
-	return nil
+	return false, nil
 }
 
-func (s *Service) waitForChild(ctx context.Context, key scheduler.TaskKey, evCh <-chan outbound.TaskEvent) (ChildTaskSnapshot, error) {
-	for {
-		snap, err := s.store.GetTaskSnapshot(ctx, key)
-		if err != nil {
-			return ChildTaskSnapshot{}, err
-		}
-		if isChildReady(snap.Task.Status) {
-			return snap, nil
-		}
-		select {
-		case <-ctx.Done():
-			return ChildTaskSnapshot{}, ctx.Err()
-		case ev, ok := <-evCh:
-			if !ok {
-				evCh = nil
-			} else if isChildReady(scheduler.Status(ev.Status)) || ev.Final {
-				continue
-			}
-		case <-time.After(s.pollInterval):
-		}
-	}
-}
-
-func (s *Service) buildDispatchResponse(ctx context.Context, parentTaskID, workerID string, key scheduler.TaskKey) (json.RawMessage, error) {
-	snap, err := s.store.GetTaskSnapshot(ctx, key)
-	if err != nil {
-		return nil, err
-	}
+func buildDispatchResponse(parentTaskID, workerID string, snap ChildTaskSnapshot) (json.RawMessage, error) {
 	md := map[string]any{
 		"parentTaskId":  parentTaskID,
 		"targetAgentId": workerID,

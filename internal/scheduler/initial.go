@@ -29,7 +29,11 @@ func (r InitialSubmission) hash() (string, error) {
 	if err := dec.Decode(&input); err != nil {
 		return "", ErrInvalid
 	}
-	content, err := json.Marshal([]any{"invoke", r.Task.Alias, r.Task.ContextID, input})
+	fields := []any{"invoke", r.Task.Alias, r.Task.ContextID, input}
+	if r.Task.TaskID != "" {
+		fields = []any{"resume", r.Task.Alias, r.Task.ContextID, input, r.Task.TaskID}
+	}
+	content, err := json.Marshal(fields)
 	if err != nil {
 		return "", err
 	}
@@ -43,10 +47,6 @@ func (e *Engine) SubmitInitial(ctx context.Context, r InitialSubmission) (Task, 
 	if r.MessageID == "" || t.TaskID != "" || t.ParentTaskID != "" {
 		return Task{}, false, ErrInvalid
 	}
-	digest, err := r.hash()
-	if err != nil {
-		return Task{}, false, err
-	}
 	t.TaskID = rand.Text()
 	if t.ContextID == "" {
 		t.ContextID = rand.Text()
@@ -55,6 +55,22 @@ func (e *Engine) SubmitInitial(ctx context.Context, r InitialSubmission) (Task, 
 		t.PublicationProjectID = t.ProjectID
 	}
 	t.Status, t.Version = Submitted, 1
+	return e.submitOnce(ctx, r, t)
+}
+
+// SubmitSupplement returns applied=true only for the request that resumed the task.
+func (e *Engine) SubmitSupplement(ctx context.Context, ref Task, messageID string, input json.RawMessage) (Task, bool, error) {
+	if ref.TaskID == "" || messageID == "" || ref.ContextID == "" {
+		return Task{}, false, ErrInvalid
+	}
+	return e.submitOnce(ctx, InitialSubmission{Task: ref, MessageID: messageID, Input: input}, ref)
+}
+
+func (e *Engine) submitOnce(ctx context.Context, r InitialSubmission, t Task) (Task, bool, error) {
+	digest, err := r.hash()
+	if err != nil {
+		return Task{}, false, err
+	}
 	var created bool
 	err = e.transaction(ctx, func(tx pgx.Tx) error {
 		// The deferred owner FK lets us reserve before writing any task or outbox rows.
@@ -66,11 +82,22 @@ func (e *Engine) SubmitInitial(ctx context.Context, r InitialSubmission) (Task, 
 			return err
 		}
 		created = tag.RowsAffected() == 1
-		if created {
+		if !created {
+			t, err = r.replay(ctx, tx, digest)
+			return err
+		}
+		if r.Task.TaskID == "" {
 			return insertSubmittedTask(ctx, tx, t, r.Input, r.Requirements)
 		}
-		t, err = r.replay(ctx, tx, digest)
-		return err
+		t, err = changeTask(ctx, tx, r.Task, Submitted)
+		if err == ErrConflict {
+			// A stale version is a state error, distinct from a reused key.
+			return ErrTransition
+		}
+		if err != nil {
+			return err
+		}
+		return message(ctx, tx, t.TaskKey, "user", r.Input)
 	})
 	if err != nil {
 		return Task{}, false, err

@@ -61,6 +61,8 @@ func (h handler) attach(ctx context.Context, t protocol.Task, out *a2a.Task) err
 
 // Session must be bound afresh to one authenticated caller and canonical project.
 type Session struct {
+	checkRead func(context.Context, string) error
+	lookup    initialLookup
 	ProjectID string
 	Service   protocol.TargetService
 	Evidence  Evidence
@@ -123,15 +125,23 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			return
 		}
 		base := strings.TrimRight(publicBase, "/") + "/v1/projects/" + url.PathEscape(session.ProjectID) + "/agents/" + url.PathEscape(alias)
-		h := handler{service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, extensions: map[string]bool{}}
+		h := handler{checkRead: session.checkRead, service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, extensions: map[string]bool{}}
+		recoveryCount := 0
 		for _, header := range r.Header.Values("A2A-Extensions") {
 			for _, uri := range strings.Split(header, ",") {
 				uri = strings.TrimSpace(uri)
+				if uri == RecoveryURI {
+					recoveryCount++
+				}
 				if (uri == ReceiptURI || uri == ResourcesURI) && !h.extensions[uri] {
 					h.extensions[uri] = true
 					w.Header().Add("A2A-Extensions", uri)
 				}
 			}
+		}
+		if !h.configureRecovery(w, r, session.lookup, recoveryCount) {
+			httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: 400})
+			return
 		}
 		op := r.PathValue("operation")
 		switch r.Pattern {

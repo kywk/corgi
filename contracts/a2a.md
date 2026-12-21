@@ -31,6 +31,34 @@ Content-Type: application/a2a+json
 
 取得 `task.id` 後，沿用原身分、專案與別名查詢 `status.state`。串流中斷時先查詢，尚未終止才重新訂閱。收到 `TASK_STATE_INPUT_REQUIRED` 時，沿用 `taskId`、`contextId`，以新的 `messageId` 補件。完成後從 `artifacts[].parts[]` 讀取成果。
 
+## 按訊息鍵查件
+
+`https://corgi.internal/ext/recovery/v1` 是既有 HTTP+JSON ListTasks 的選用擴充。僅當目前呼叫者可讀、發布目標確定全部採本地 Outbound 且支援依鍵查件，才在已簽章的 Agent Card 宣告此能力。
+
+```json
+{"uri":"https://corgi.internal/ext/recovery/v1","params":{"lookupByMessageId":true,"retention":"taskLifetime"}}
+```
+
+送件回覆遺失且尚未取得 taskId 時，傳入原 messageId 的 UTF-8 位元組，以無填充 base64url 編碼。以下 `bW0tMQ` 對應 `mm-1`。本操作限定單一查件，不得附加篩選、排序或分頁參數。沿用原身分、租戶、Project 和 Alias。
+
+```http
+GET /v1/projects/project1/agents/summary/http/v1/tasks?pageSize=1 HTTP/1.1
+A2A-Version: 1.0
+A2A-Extensions: https://corgi.internal/ext/recovery/v1
+Corgi-Message-Id: bW0tMQ
+```
+
+成功回應必須在 A2A-Extensions 回顯 URI。檢查 Corgi-Lookup 和 JSON 的 tasks，兩者須同時成立。
+
+| Corgi-Lookup | tasks | 處理 |
+|---|---|---|
+| found | 一筆有 ID 的任務摘要 | 用該 ID 查件、驗證成果或續訂 |
+| unknown | 空陣列 | 保留待確認，按上限退避對帳。刪除、尚未提交或未曾受理均可能查無 |
+
+名片未宣告、缺少回顯、結果矛盾或權限變動時不可採用回應。無論何種失敗，均不得把一般任務列表的第一筆當作原任務。已知 ID 時直接使用標準 GetTask 與 SubscribeToTask，不依賴本擴充。
+
+同一 Workspace、Project、Client、Tenant 內的首次送件與補件共用鍵空間。兩次操作應各有自己的鍵。同鍵須維持動作、別名、傳入的 contextId、目標 taskId 和資料內容相同，重複補件不重啟任務，內容衝突以 idempotency_conflict 識別。鍵隨任務刪除。遠端轉送不在此保證範圍內。
+
 ## 選用的 A2A Extensions
 
 Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-Extensions` 請求標頭列出需要的 URI，可單選或同時啟用。以下為名片片段。

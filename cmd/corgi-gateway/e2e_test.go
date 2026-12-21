@@ -382,6 +382,9 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		t.Fatalf("Seam 2 manager receipt verification failed: %+v", finalTask)
 	}
 
+	checkRecovery(t, client, mgrTarget, mTaskID)
+	checkRecoveryExamples(t, srv.URL, apiKey, mTaskID)
+
 	costs := adminCall(pubCookie, pubCSRF, "GET", "/v1/admin/costs?workspaceId=w&projectId=proj-1", "", 200)
 	if len(costs["entries"].([]any)) != 3 {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)

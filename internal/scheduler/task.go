@@ -230,25 +230,9 @@ func (e *Engine) change(ctx context.Context, ref Task, to Status, parts json.Raw
 	var t Task
 	err := e.transaction(ctx, func(tx pgx.Tx) error {
 		var err error
-		t, err = readTask(tx.QueryRow(ctx, `SELECT `+taskFields+` FROM scheduler_tasks t
- WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND client_id=$4 AND tenant=$5 FOR UPDATE`,
-			ref.WorkspaceID, ref.ProjectID, ref.TaskID, ref.ClientID, ref.Tenant))
+		t, err = changeTask(ctx, tx, ref, to)
 		if err != nil {
 			return err
-		}
-		if ref.Version != t.Version {
-			return ErrConflict
-		}
-		if to == Submitted && t.Status != InputRequired {
-			return ErrTransition
-		}
-		active := t.Status == Working
-		if err = advance(ctx, tx, &t, ref.Version, to); err != nil {
-			return err
-		}
-		if active {
-			_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
- WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL`, t.WorkspaceID, t.ProjectID, t.TaskID)
 		}
 		if to == Submitted {
 			return message(ctx, tx, t.TaskKey, "user", parts)
@@ -262,4 +246,28 @@ func (e *Engine) change(ctx context.Context, ref Task, to Status, parts json.Raw
 		e.notify(ctx, t.TaskKey)
 	}
 	return t, nil
+}
+
+func changeTask(ctx context.Context, tx pgx.Tx, ref Task, to Status) (Task, error) {
+	t, err := readTask(tx.QueryRow(ctx, `SELECT `+taskFields+` FROM scheduler_tasks t
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND client_id=$4 AND tenant=$5 FOR UPDATE`,
+		ref.WorkspaceID, ref.ProjectID, ref.TaskID, ref.ClientID, ref.Tenant))
+	if err != nil {
+		return Task{}, err
+	}
+	if ref.Version != t.Version {
+		return Task{}, ErrConflict
+	}
+	if to == Submitted && t.Status != InputRequired {
+		return Task{}, ErrTransition
+	}
+	active := t.Status == Working
+	if err = advance(ctx, tx, &t, ref.Version, to); err != nil {
+		return Task{}, err
+	}
+	if active {
+		_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL`, t.WorkspaceID, t.ProjectID, t.TaskID)
+	}
+	return t, err
 }

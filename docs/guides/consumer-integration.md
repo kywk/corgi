@@ -72,4 +72,16 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 每個新操作使用獨立的 messageId，先持久保存，再送出單一 data Part。範例中的固定值只供示意。對已確認採用本地排程的首次送件，Gateway 在 Workspace、Project、Client、Tenant 內以 messageId 去重。每次仍須通過授權、路由及速率檢查。任務保留期間，別名、傳入的 contextId 與輸入相同時沿用原任務，不重複保留費用或喚醒。改變內容會回 A2A 無效參數，錯誤詳情的 reason 是 idempotency_conflict，請停止重試並檢查操作鍵。
 
-已知任務 ID 時以查件為先。此保證未涵蓋遠端轉送、補件、已刪除任務或不明路由。受理結果不明且無法證明上述條件時保留待確認狀態，不可另發新鍵補送。三語 SDK 不會自動重試，亦未新增依鍵查件介面。
+已知任務 ID 時以查件為先。本地補件沿用 taskId 和 contextId，使用新操作鍵。相同補件可憑原鍵辨識，不會再派工。此保證未涵蓋遠端轉送、已刪除任務或不明路由。受理結果不明且無法證明上述條件時保留待確認狀態，不可另發新鍵補送。三語 SDK 不會自動重試。
+
+## 遺失回應與重新訂閱
+
+| 目的 | Go | Java、Node.js |
+|---|---|---|
+| 預檢查件能力 | SupportsRecovery | supportsRecovery |
+| 只有訊息鍵 | GetTaskByMessageID | getTaskByMessageId |
+| 已知任務編號 | GetTask、SubscribeToTask | getTask、subscribeToTask |
+
+呼叫參數及錯誤處理見 [Go](../../sdks/go/README.md#a2a-recovery-v1)、[Java](../../sdks/java/README.md#a2a-recovery-v1)、[Node.js](../../sdks/node/README.md#a2a-recovery-v1) 與[可執行範例](../../examples/consumer-a2a/README.md)。查件時 SDK 自行讀取名片檢查宣告，毋須每次先呼叫 SupportsRecovery。呼叫端仍負責依信任設定驗證名片簽章。
+
+查件結果為 nil 或 null 時保留待確認。[按訊息鍵查件](../../contracts/a2a.md#按訊息鍵查件)只傳回摘要，不能取代最終成果驗簽。斷線後先查原任務，尚未終止才開新訂閱。每個訂閱都應有取消與逾時，終止後關閉串流。成果下載遇儲存錯誤時重查原任務，不重送 Agent 請求。

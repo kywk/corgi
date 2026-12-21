@@ -78,6 +78,7 @@ type Store interface {
 	InspectAncestorChain(ctx context.Context, workspaceID, projectID, parentTaskID string, maxDepth int) ([]string, int, error)
 	AttemptExistsInChain(ctx context.Context, workspaceID, projectID string, chain []string, agentID string) (bool, error)
 	AdmitBudgetGate(ctx context.Context, r billing.Reservation, gate string) error
+	GetTaskState(ctx context.Context, key scheduler.TaskKey) (ChildState, error)
 	GetTaskSnapshot(ctx context.Context, key scheduler.TaskKey) (ChildTaskSnapshot, error)
 	ListDirectChildren(ctx context.Context, workspaceID, projectID, parentTaskID string) ([]scheduler.Task, error)
 	GetActiveAttempt(ctx context.Context, key scheduler.TaskKey) (ActiveAttemptInfo, bool, error)

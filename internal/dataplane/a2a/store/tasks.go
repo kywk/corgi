@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,32 +81,51 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 	if err != nil {
 		return t, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var a artifact.Result
-		var kind string
-		var body json.RawMessage
-		var object, hash, media string
-		if err := rows.Scan(&a.Artifact, &kind, &body, &object, &hash, &media); err != nil {
-			return t, err
-		}
-		a.Task = id
-		if object != "" {
-			out, err := artifact.ReadObject(ctx, s.Objects, object, hash, media)
-			if err != nil {
-				return t, err
-			}
-			a.Parts = []artifact.Output{out}
-		} else {
-			out, err := decodeInlinePart(kind, body, hash, media)
-			if err != nil {
-				return t, err
-			}
-			a.Parts = []artifact.Output{out}
-		}
-		t.Artifacts = append(t.Artifacts, a)
+	t.Artifacts, err = s.taskArtifacts(ctx, id, rows)
+	return t, err
+}
+
+type artifactRow struct {
+	id, kind, object, hash, media string
+	body                          json.RawMessage
+}
+
+func scanArtifact(row pgx.CollectableRow) (artifactRow, error) {
+	var a artifactRow
+	err := row.Scan(&a.id, &a.kind, &a.body, &a.object, &a.hash, &a.media)
+	return a, err
+}
+
+func (s Tasks) taskArtifacts(ctx context.Context, id string, rows pgx.Rows) ([]artifact.Result, error) {
+	// CollectRows closes rows and releases the pool connection before object I/O.
+	records, err := pgx.CollectRows(rows, scanArtifact)
+	if err != nil || len(records) == 0 {
+		return nil, err
 	}
-	return t, rows.Err()
+	// Share one deadline across sequential downloads, including retries.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	results := make([]artifact.Result, len(records))
+	for i, a := range records {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var part artifact.Output
+		if a.object != "" {
+			part, err = artifact.ReadObject(ctx, s.Objects, a.object, a.hash, a.media)
+		} else {
+			part, err = decodeInlinePart(a.kind, a.body, a.hash, a.media)
+		}
+		if err != nil {
+			return nil, err
+		}
+		records[i].body = nil
+		results[i] = artifact.Result{Ref: artifact.Ref{Task: id, Artifact: a.id}, Parts: []artifact.Output{part}}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 func decodeInlinePart(kind string, body json.RawMessage, hash, media string) (artifact.Output, error) {

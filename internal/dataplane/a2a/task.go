@@ -140,6 +140,9 @@ func (h handler) CancelTask(ctx context.Context, r *a2a.CancelTaskRequest) (*a2a
 }
 
 func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
+	if h.recovery != nil {
+		return h.recoverTasks(ctx)
+	}
 	if r.PageSize < 0 || r.PageSize > 100 || r.HistoryLength != nil && *r.HistoryLength < 0 {
 		return nil, a2a.ErrInvalidParams
 	}
@@ -230,6 +233,7 @@ func (h handler) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequ
 			yield(nil, a2a.ErrUnsupportedOperation)
 			return
 		}
+		yield = h.authorizedEvents(ctx, yield)
 		if ss, ok := h.service.(streamingService); ok {
 			if ss.SubscribeStream(ctx, h.alias, string(r.ID), h.attach, yield) {
 				return

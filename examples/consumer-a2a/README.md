@@ -1,8 +1,10 @@
 # 以三語薄層 SDK 呼叫 A2A v1.0
 
-依[串接指南](../../docs/guides/consumer-integration.md)設定 CORGI_URL、CORGI_TOKEN、CORGI_PROJECT 與 CORGI_ALIAS。選擇已核准、啟用且接受 JSON 物件的測試目標。每次執行都會以 REST 探索該 alias，然後送出一筆新的 message:send，印出 JSON 結果。範例信任指定的 Gateway，未另外下載及驗證 Card 或回條簽章。
+依[串接指南](../../docs/guides/consumer-integration.md)設定 CORGI_URL、CORGI_TOKEN、CORGI_PROJECT 與 CORGI_ALIAS。選擇已核准、啟用且接受 JSON 物件的測試目標。先以 REST 探索該 alias。預設送出一筆新的 message:send，印出結果。範例信任指定的 Gateway，未另外下載及驗證 Card 或回條簽章。
 
-三個範例每次執行都建立新操作，使用新的 messageId 和單一 data Part。服務整合時請先持久保存操作鍵，並遵循[重送限制](../../docs/guides/consumer-integration.md#首次送件與重送)。
+設定 CORGI_RECOVER_MESSAGE_ID 為先前送件保存的 messageId 時，三個範例都切換到[唯讀查件](../../contracts/a2a.md#按訊息鍵查件)。找到時印出任務摘要，null 表示結果未明。能力不足、空鍵或傳輸錯誤會結束程式，絕不改送新任務。移除此變數才會建立新操作。
+
+新操作使用新的 messageId 和單一 data Part。服務整合時請先持久保存操作鍵，並遵循[重送限制](../../docs/guides/consumer-integration.md#首次送件與重送)。
 
 ```json
 {"parts":[{"data":{"text":"整理筆記"}}]}

@@ -21,6 +21,7 @@ var (
 )
 
 type Publication struct {
+	Recovery                                          bool   `json:"-"`
 	Resolution                                        string `json:"-"`
 	Alias, ToolName, Capability, Version              string
 	Input, Output                                     json.RawMessage

@@ -166,6 +166,16 @@ func (m *memDispatchHarness) AdmitBudgetGate(_ context.Context, r billing.Reserv
 	return nil
 }
 
+func (m *memDispatchHarness) GetTaskState(_ context.Context, key scheduler.TaskKey) (dispatch.ChildState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[key.TaskID]
+	if !ok || t.TaskKey != key {
+		return dispatch.ChildState{}, protocol.ErrMissing
+	}
+	return dispatch.ChildState{Status: t.Status, Version: t.Version}, nil
+}
+
 func (m *memDispatchHarness) GetTaskSnapshot(_ context.Context, key scheduler.TaskKey) (dispatch.ChildTaskSnapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -445,5 +455,10 @@ func (m *memDispatchHarness) RecordRemote(context.Context, dpA2A.Route, protocol
 
 func (m *memDispatchHarness) SubmitInitial(ctx context.Context, r scheduler.InitialSubmission) (scheduler.Task, bool, error) {
 	t, err := m.Submit(ctx, r.Task, r.Input, r.Requirements)
+	return t, err == nil, err
+}
+
+func (m *memDispatchHarness) SubmitSupplement(ctx context.Context, ref scheduler.Task, _ string, input json.RawMessage) (scheduler.Task, bool, error) {
+	t, err := m.Supplement(ctx, ref, input)
 	return t, err == nil, err
 }

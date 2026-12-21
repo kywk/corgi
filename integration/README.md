@@ -45,3 +45,19 @@ go test -race -count=1 -v ./internal/scheduler ./internal/dataplane/a2a -run '^(
 ```
 
 雙連線池的競爭、失去一個連線池後的同鍵重試、內容衝突及跨租戶隔離使用真實 PostgreSQL。續租與回收驗證舊代次和錯誤發布專案被拒、失敗的終態交易不留下成果或回條。計費與喚醒次數另以測試替身斷言。現有 interop 每次採新鍵，只用於正常互通。
+
+## W2 按鍵接手與三語互通
+
+使用 W1 的隔離 PostgreSQL 範本，從庫根目錄執行。請先將 TMPDIR 設為專用工作區，將 JAVA_HOME 設為 JDK 17 以上，並備妥 Go、Node.js 和本機 Maven 快取內的 Jackson 相依套件。
+
+```bash
+set -eu
+: "${GATEWAY_TEST_DATABASE_URL:?isolated test database required}"
+classes=$(mktemp -d "$TMPDIR/recovery.XXXXXXXX")
+jars=$(echo "$HOME"/.m2/repository/com/fasterxml/jackson/core/*/2.18.3/*.jar | tr " " ":")
+export CORGI_TEST_JAVA_CLASSPATH="$classes:$jars"
+javac --release 17 -cp "$jars" -d "$classes" sdks/java/src/main/java/com/whippet/corgi/sdk/*.java examples/consumer-a2a/Main.java
+go test -race -count=1 -v ./cmd/corgi-gateway ./internal/scheduler -run '^(TestGatewaySeam2And3E2E|TestSupplementTransaction)$'
+```
+
+Gateway 測試用受管 Agent 完成補件，核對首次與補件的兩個鍵指向同一任務、未知鍵回空、回條有效且帳務筆數不變。設定上述 classpath 後，輸出必須包括 recover-go、recover-node 與 recover-java 三個通過項目。未設定時僅跑內建 Go 查件。測試採程式內 HTTP 服務及合成 Agent，不涵蓋站點網路或真實模型。

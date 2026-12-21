@@ -31,7 +31,7 @@ type Catalog interface {
 type Scheduler interface {
 	WakeOne(context.Context, scheduler.TaskKey) error
 	SubmitInitial(context.Context, scheduler.InitialSubmission) (scheduler.Task, bool, error)
-	Supplement(context.Context, scheduler.Task, json.RawMessage) (scheduler.Task, error)
+	SubmitSupplement(context.Context, scheduler.Task, string, json.RawMessage) (scheduler.Task, bool, error)
 	Cancel(context.Context, scheduler.Task) (scheduler.Task, error)
 	Reject(context.Context, scheduler.Task) (scheduler.Task, error)
 }
@@ -118,7 +118,18 @@ func (d Dispatcher) APIKey(workspace string) Bind {
 		if k.WorkspaceID != workspace || !slices.Contains(k.Projects, project) {
 			return Session{}, protocol.ErrDenied
 		}
-		return d.Session(r.Context(), Caller{Key: k, ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
+		session, err := d.Session(r.Context(), Caller{Key: k, ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
+		session.checkRead = func(ctx context.Context, alias string) error {
+			current, err := d.Identity.AuthenticateKey(ctx, identity.Scope{WorkspaceID: workspace, ProjectID: project}, token)
+			if err != nil {
+				return protocol.ErrAuth
+			}
+			if current.WorkspaceID != workspace || current.ClientID != k.ClientID || current.KeyID != k.KeyID || !slices.Contains(current.Projects, project) || !current.Allows("read", alias) {
+				return protocol.ErrDenied
+			}
+			return nil
+		}
+		return session, err
 	}
 }
 
@@ -132,7 +143,7 @@ func (d Dispatcher) Session(ctx context.Context, c Caller) (Session, error) {
 		return Session{}, err
 	}
 	s := &dispatch{Dispatcher: d, Caller: c, repo: repo}
-	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence}, nil
+	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence, lookup: s.lookupInitial}, nil
 }
 
 type dispatch struct {
@@ -198,6 +209,8 @@ func (s *dispatch) route(ctx context.Context, q protocol.Target) (Route, error) 
 }
 func (s *dispatch) Resolve(ctx context.Context, q protocol.Target) (protocol.Publication, error) {
 	p, err := s.route(ctx, q)
+	_, readable := s.repo.(initialReader)
+	p.Recovery = err == nil && readable && localOutbound(p) && s.Key.Allows("read", p.Alias)
 	return p.Publication, err
 }
 
@@ -255,11 +268,15 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		return s.exchange(ctx, p, m, op)
 	}
 	if m.TaskID != "" {
-		t, err := s.Scheduler.Supplement(ctx, ref, m.Input)
-		if err == nil {
-			s.wakeOutbound(ctx, t)
+		t, applied, err := s.Scheduler.SubmitSupplement(ctx, ref, m.MessageID, m.Input)
+		if err != nil {
+			return protocol.Task{}, submissionError(err)
 		}
-		return scheduled(t, err)
+		if !applied {
+			return s.repo.Get(ctx, p.Alias, t.TaskID, false)
+		}
+		s.wakeOutbound(ctx, t)
+		return scheduled(t, nil)
 	}
 	return s.submitOutbound(ctx, p, ref, m)
 }
@@ -279,14 +296,8 @@ func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Ta
 	t, created, err := s.Scheduler.SubmitInitial(ctx, scheduler.InitialSubmission{
 		Task: ref, MessageID: m.MessageID, Input: m.Input, Requirements: requirements,
 	})
-	if errors.Is(err, scheduler.ErrConflict) {
-		return protocol.Task{}, &protocol.TargetError{Reason: "idempotency_conflict", Err: protocol.ErrState}
-	}
-	if errors.Is(err, scheduler.ErrInvalid) {
-		return protocol.Task{}, protocol.ErrInvalid
-	}
 	if err != nil {
-		return protocol.Task{}, err
+		return protocol.Task{}, submissionError(err)
 	}
 	if !created {
 		return s.repo.Get(ctx, p.Alias, t.TaskID, false)
@@ -371,3 +382,16 @@ func (s *dispatch) Push(ctx context.Context, alias, id, action string, c protoco
 
 // BudgetGate blocks claims until the matching reservation is durable.
 const BudgetGate = "corgi.internal/pending-budget"
+
+func submissionError(err error) error {
+	switch {
+	case errors.Is(err, scheduler.ErrConflict):
+		return &protocol.TargetError{Reason: "idempotency_conflict", Err: protocol.ErrState}
+	case errors.Is(err, scheduler.ErrInvalid):
+		return protocol.ErrInvalid
+	case errors.Is(err, scheduler.ErrTransition):
+		return protocol.ErrState
+	default:
+		return err
+	}
+}
