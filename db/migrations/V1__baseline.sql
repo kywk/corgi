@@ -69,6 +69,8 @@ CREATE TABLE identity_api_keys (
     client_id text NOT NULL,
     key_id text NOT NULL,
     key_hash text NOT NULL,
+    rate_limit_rps integer CHECK (rate_limit_rps IS NULL OR rate_limit_rps > 0),
+    max_concurrency integer CHECK (max_concurrency IS NULL OR max_concurrency > 0),
     expires_at timestamptz,
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -98,6 +100,8 @@ CREATE TABLE catalog_projects (
     external_project_id text,
     slug text NOT NULL,
     name text NOT NULL,
+    rate_limit_rps integer CHECK (rate_limit_rps IS NULL OR rate_limit_rps > 0),
+    max_concurrency integer CHECK (max_concurrency IS NULL OR max_concurrency > 0),
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     enabled boolean NOT NULL DEFAULT true,
     archived_at timestamptz,
@@ -167,54 +171,49 @@ CREATE INDEX ON catalog_project_transfers (workspace_id, project_id);
 CREATE INDEX ON catalog_project_transfers (destination_workspace_id);
 CREATE INDEX ON catalog_project_transfers (requested_by);
 
-CREATE TABLE catalog_agents (
+CREATE TABLE catalog_upstream_agents (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     agent_id text NOT NULL,
+    alias text NOT NULL,
     name text NOT NULL,
-    kind text NOT NULL,
+    connection_mode text NOT NULL CHECK (connection_mode IN ('direct', 'outbound')),
+    role text NOT NULL DEFAULT 'worker' CHECK (role IN ('manager', 'worker')),
+    endpoint text NOT NULL DEFAULT '',
+    auth_type text NOT NULL DEFAULT 'none'
+        CHECK (auth_type IN ('none', 'bearer', 'api_key_header', 'oauth2_client_credentials')),
+    auth_config jsonb NOT NULL DEFAULT '{}'::jsonb,
+    credential_ref text,
+    capacity integer NOT NULL DEFAULT 1 CHECK (capacity > 0),
+    agent_card jsonb NOT NULL DEFAULT '{}'::jsonb,
+    runtime_meta jsonb NOT NULL DEFAULT '{}'::jsonb,
     enabled boolean NOT NULL DEFAULT true,
+    last_seen_at timestamptz,
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, agent_id),
-    CHECK (kind IN ('managed', 'remote')),
-    UNIQUE (workspace_id, project_id, agent_id, kind),
+    UNIQUE (workspace_id, project_id, alias),
+    CHECK (btrim(alias) <> '' AND alias NOT IN ('.', '..')),
+    CHECK (connection_mode = 'outbound' OR btrim(endpoint) <> ''),
     FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id)
 );
+CREATE INDEX ON catalog_upstream_agents (workspace_id, project_id, connection_mode, role, enabled);
 
-CREATE TABLE catalog_remote_agents (
+CREATE TABLE catalog_upstream_agent_versions (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     agent_id text NOT NULL,
-    kind text GENERATED ALWAYS AS ('remote'::text) STORED,
-    endpoint text NOT NULL,
-    credential_ref text,
-    PRIMARY KEY (workspace_id, project_id, agent_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id, kind) REFERENCES catalog_agents (workspace_id, project_id, agent_id, kind)
-);
-CREATE INDEX ON catalog_remote_agents (workspace_id, project_id, agent_id, kind);
-
-CREATE TABLE catalog_managed_agents (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    agent_id text NOT NULL,
-    kind text GENERATED ALWAYS AS ('managed'::text) STORED,
-    instructions text NOT NULL DEFAULT '',
-    PRIMARY KEY (workspace_id, project_id, agent_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id, kind) REFERENCES catalog_agents (workspace_id, project_id, agent_id, kind)
-);
-CREATE INDEX ON catalog_managed_agents (workspace_id, project_id, agent_id, kind);
-
-CREATE TABLE catalog_remote_agent_versions (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    agent_id text NOT NULL,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    agent_card jsonb NOT NULL,
+    version bigint NOT NULL CHECK (version > 0),
+    connection_mode text NOT NULL CHECK (connection_mode IN ('direct', 'outbound')),
+    role text NOT NULL CHECK (role IN ('manager', 'worker')),
+    endpoint text NOT NULL DEFAULT '',
+    agent_card jsonb NOT NULL DEFAULT '{}'::jsonb,
+    runtime_meta jsonb NOT NULL DEFAULT '{}'::jsonb,
     approved_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, agent_id, version),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_remote_agents (workspace_id, project_id, agent_id)
+    FOREIGN KEY (workspace_id, project_id, agent_id)
+        REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
 
 CREATE TABLE catalog_agent_capabilities (
@@ -224,7 +223,7 @@ CREATE TABLE catalog_agent_capabilities (
     capability text NOT NULL,
     value text NOT NULL DEFAULT '',
     PRIMARY KEY (workspace_id, project_id, agent_id, capability),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_agents (workspace_id, project_id, agent_id)
+    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
 
 CREATE TABLE catalog_agent_groups (
@@ -247,7 +246,7 @@ CREATE TABLE catalog_agent_group_members (
     priority integer NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, project_id, group_id, agent_id),
     FOREIGN KEY (workspace_id, project_id, group_id) REFERENCES catalog_agent_groups (workspace_id, project_id, group_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_agents (workspace_id, project_id, agent_id)
+    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
 CREATE INDEX ON catalog_agent_group_members (workspace_id, project_id, agent_id);
 
@@ -282,7 +281,7 @@ CREATE TABLE catalog_agent_resources (
     resource_id text NOT NULL,
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     PRIMARY KEY (workspace_id, project_id, agent_id, resource_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_agents (workspace_id, project_id, agent_id),
+    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id),
     FOREIGN KEY (workspace_id, project_id, resource_id, version) REFERENCES catalog_resource_versions (workspace_id, project_id, resource_id, version)
 );
 CREATE INDEX ON catalog_agent_resources (workspace_id, project_id, resource_id, version);
@@ -311,7 +310,7 @@ CREATE TABLE catalog_published_targets (
     CHECK (num_nonnulls(agent_id, group_id) = 1),
     CHECK (btrim(alias) <> ''),
     FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_agents (workspace_id, project_id, agent_id),
+    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id),
     FOREIGN KEY (workspace_id, project_id, group_id) REFERENCES catalog_agent_groups (workspace_id, project_id, group_id)
 );
 CREATE INDEX ON catalog_published_targets (workspace_id, project_id, agent_id);
@@ -337,7 +336,7 @@ CREATE TABLE catalog_publication_members (
     agent_version bigint NOT NULL,
     PRIMARY KEY (workspace_id, project_id, alias, revision, agent_id),
     FOREIGN KEY (workspace_id, project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_agents (workspace_id, project_id, agent_id)
+    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
 CREATE INDEX ON catalog_publication_members (workspace_id, project_id, agent_id);
 
@@ -349,6 +348,7 @@ CREATE TABLE governance_publish_reviews (
     project_id text NOT NULL,
     alias text NOT NULL,
     revision bigint NOT NULL,
+    action text NOT NULL DEFAULT 'publish' CHECK (action IN ('publish', 'enable', 'disable')),
     requested_by text NOT NULL,
     reviewed_by text,
     status text NOT NULL DEFAULT 'pending',
@@ -382,54 +382,19 @@ CREATE INDEX ON governance_audit_logs (workspace_id, project_id, created_at);
 
 -- section: billing
 
-CREATE TABLE billing_model_providers (
-    workspace_id text NOT NULL,
-    provider_id text NOT NULL,
-    name text NOT NULL,
-    endpoint text NOT NULL,
-    credential_ref text NOT NULL,
-    enabled boolean NOT NULL DEFAULT true,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, provider_id),
-    FOREIGN KEY (workspace_id) REFERENCES identity_workspaces (workspace_id)
-);
-
-CREATE TABLE billing_provider_models (
-    workspace_id text NOT NULL,
-    provider_id text NOT NULL,
-    model_id text NOT NULL,
-    input_rate numeric NOT NULL CHECK (input_rate >= 0),
-    output_rate numeric NOT NULL CHECK (output_rate >= 0),
-    currency text NOT NULL,
-    PRIMARY KEY (workspace_id, provider_id, model_id),
-    FOREIGN KEY (workspace_id, provider_id) REFERENCES billing_model_providers (workspace_id, provider_id)
-);
-
-CREATE TABLE billing_model_routes (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    route_id text NOT NULL,
-    provider_id text NOT NULL,
-    model_id text NOT NULL,
-    alias text NOT NULL,
-    enabled boolean NOT NULL DEFAULT true,
-    PRIMARY KEY (workspace_id, project_id, route_id),
-    UNIQUE (workspace_id, project_id, alias),
-    FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
-    FOREIGN KEY (workspace_id, provider_id, model_id) REFERENCES billing_provider_models (workspace_id, provider_id, model_id)
-);
-CREATE INDEX ON billing_model_routes (workspace_id, provider_id, model_id);
-
 CREATE TABLE billing_budget_policies (
     workspace_id text NOT NULL,
     policy_id text NOT NULL,
     project_id text,
     client_id text,
     key_id text,
+    mode text NOT NULL DEFAULT 'hard' CHECK (mode IN ('none', 'hard', 'soft', 'shadow')),
+    warning_amount numeric NOT NULL DEFAULT 0 CHECK (warning_amount >= 0),
     amount numeric NOT NULL CHECK (amount >= 0),
     currency text NOT NULL,
     period_start timestamptz NOT NULL,
     period_end timestamptz NOT NULL,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     PRIMARY KEY (workspace_id, policy_id),
     CHECK (period_start < period_end),
     CHECK (key_id IS NULL OR client_id IS NOT NULL),
@@ -444,49 +409,19 @@ CREATE INDEX ON billing_budget_policies (workspace_id, client_id, key_id);
 
 -- section: scheduler
 
-CREATE TABLE scheduler_nodes (
-    workspace_id text NOT NULL,
-    node_id text NOT NULL,
-    name text NOT NULL,
-    enabled boolean NOT NULL DEFAULT true,
-    capacity integer NOT NULL DEFAULT 1 CHECK (capacity > 0),
-    last_seen_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, node_id),
-    FOREIGN KEY (workspace_id) REFERENCES identity_workspaces (workspace_id)
-);
-
-CREATE TABLE scheduler_node_capabilities (
-    workspace_id text NOT NULL,
-    node_id text NOT NULL,
-    capability text NOT NULL,
-    value text NOT NULL DEFAULT '',
-    PRIMARY KEY (workspace_id, node_id, capability),
-    FOREIGN KEY (workspace_id, node_id) REFERENCES scheduler_nodes (workspace_id, node_id)
-);
-CREATE INDEX ON scheduler_node_capabilities (workspace_id, capability, value, node_id);
-
-CREATE TABLE scheduler_node_projects (
+CREATE TABLE scheduler_agent_credentials (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
-    node_id text NOT NULL,
-    PRIMARY KEY (workspace_id, project_id, node_id),
-    FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
-    FOREIGN KEY (workspace_id, node_id) REFERENCES scheduler_nodes (workspace_id, node_id)
-);
-CREATE INDEX ON scheduler_node_projects (workspace_id, node_id);
-
-CREATE TABLE scheduler_node_credentials (
-    workspace_id text NOT NULL,
-    node_id text NOT NULL,
+    agent_id text NOT NULL,
     credential_id text NOT NULL,
     token_hash text NOT NULL,
     expires_at timestamptz NOT NULL,
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, node_id, credential_id),
+    PRIMARY KEY (workspace_id, project_id, agent_id, credential_id),
     UNIQUE (token_hash),
-    FOREIGN KEY (workspace_id, node_id) REFERENCES scheduler_nodes (workspace_id, node_id)
+    FOREIGN KEY (workspace_id, project_id, agent_id)
+        REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
 
 CREATE TABLE scheduler_contexts (
@@ -506,6 +441,7 @@ CREATE TABLE scheduler_tasks (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     task_id text NOT NULL,
+    parent_task_id text,
     client_id text NOT NULL,
     tenant text NOT NULL,
     context_id text NOT NULL,
@@ -520,14 +456,19 @@ CREATE TABLE scheduler_tasks (
     UNIQUE (workspace_id, project_id, task_id, publication_project_id),
     UNIQUE (workspace_id, project_id, task_id, client_id, tenant),
     CHECK (status IN ('submitted', 'working', 'input-required', 'auth-required', 'completed', 'canceled', 'failed', 'rejected')),
+    CHECK (parent_task_id <> task_id),
     FOREIGN KEY (workspace_id, project_id, client_id, tenant, context_id) REFERENCES scheduler_contexts (workspace_id, project_id, client_id, tenant, context_id),
-    FOREIGN KEY (workspace_id, publication_project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision)
+    FOREIGN KEY (workspace_id, publication_project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision),
+    FOREIGN KEY (workspace_id, project_id, parent_task_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id)
 );
 CREATE INDEX ON scheduler_tasks (workspace_id, project_id, client_id, tenant, context_id);
 CREATE INDEX ON scheduler_tasks (workspace_id, publication_project_id, alias, revision);
 
 CREATE INDEX scheduler_tasks_active_idx ON scheduler_tasks (status, project_id, created_at)
     WHERE status IN ('submitted', 'working');
+
+CREATE INDEX scheduler_tasks_parent_idx ON scheduler_tasks (workspace_id, project_id, parent_task_id)
+    WHERE parent_task_id IS NOT NULL;
 
 CREATE TABLE scheduler_task_idempotency (
     workspace_id text NOT NULL,
@@ -573,6 +514,7 @@ CREATE TABLE scheduler_task_artifacts (
     project_id text NOT NULL,
     task_id text NOT NULL,
     artifact_id text NOT NULL,
+    part_kind text NOT NULL DEFAULT 'data' CHECK (part_kind IN ('data', 'text', 'file')),
     object_key text,
     parts jsonb,
     sha256 text,
@@ -589,16 +531,16 @@ CREATE TABLE scheduler_task_attempts (
     project_id text NOT NULL,
     task_id text NOT NULL,
     attempt_id text NOT NULL,
-    node_id text NOT NULL,
+    agent_id text NOT NULL,
     lease_expires_at timestamptz NOT NULL,
     finished_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, task_id, attempt_id),
-    UNIQUE (workspace_id, project_id, task_id, attempt_id, node_id),
+    UNIQUE (workspace_id, project_id, task_id, attempt_id, agent_id),
     FOREIGN KEY (workspace_id, project_id, task_id, publication_project_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id, publication_project_id),
-    FOREIGN KEY (workspace_id, publication_project_id, node_id) REFERENCES scheduler_node_projects (workspace_id, project_id, node_id)
+    FOREIGN KEY (workspace_id, publication_project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
 );
-CREATE INDEX ON scheduler_task_attempts (workspace_id, publication_project_id, node_id);
+CREATE INDEX ON scheduler_task_attempts (workspace_id, publication_project_id, agent_id);
 
 CREATE UNIQUE INDEX scheduler_attempts_active_idx ON scheduler_task_attempts (workspace_id, project_id, task_id) WHERE finished_at IS NULL;
 
@@ -610,15 +552,15 @@ CREATE TABLE scheduler_execution_receipts (
     project_id text NOT NULL,
     task_id text NOT NULL,
     attempt_id text NOT NULL,
-    node_id text NOT NULL,
+    agent_id text NOT NULL,
     output_sha256 text NOT NULL,
     issued_at timestamptz NOT NULL,
     jws text NOT NULL,
     PRIMARY KEY (receipt_id),
     UNIQUE (workspace_id, project_id, task_id, attempt_id),
-    FOREIGN KEY (workspace_id, project_id, task_id, attempt_id, node_id) REFERENCES scheduler_task_attempts (workspace_id, project_id, task_id, attempt_id, node_id)
+    FOREIGN KEY (workspace_id, project_id, task_id, attempt_id, agent_id) REFERENCES scheduler_task_attempts (workspace_id, project_id, task_id, attempt_id, agent_id)
 );
-CREATE INDEX ON scheduler_execution_receipts (workspace_id, project_id, task_id, attempt_id, node_id);
+CREATE INDEX ON scheduler_execution_receipts (workspace_id, project_id, task_id, attempt_id, agent_id);
 
 CREATE TABLE scheduler_task_resources (
     workspace_id text NOT NULL,
@@ -665,23 +607,6 @@ CREATE INDEX ON billing_budget_reservations (workspace_id, project_id, task_id);
 
 CREATE INDEX ON billing_budget_reservations (expires_at) WHERE settled_at IS NULL;
 
-CREATE TABLE billing_model_usage_receipts (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    receipt_id text NOT NULL,
-    task_id text NOT NULL,
-    route_id text NOT NULL,
-    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
-    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, project_id, receipt_id),
-    UNIQUE (workspace_id, project_id, receipt_id, task_id),
-    FOREIGN KEY (workspace_id, project_id, task_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id),
-    FOREIGN KEY (workspace_id, project_id, route_id) REFERENCES billing_model_routes (workspace_id, project_id, route_id)
-);
-CREATE INDEX ON billing_model_usage_receipts (workspace_id, project_id, task_id);
-CREATE INDEX ON billing_model_usage_receipts (workspace_id, project_id, route_id);
-
 CREATE TABLE billing_budget_settlements (
     workspace_id text NOT NULL,
     policy_id text NOT NULL,
@@ -697,17 +622,22 @@ CREATE TABLE billing_cost_ledger (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     task_id text NOT NULL,
-    receipt_id text,
-    amount numeric NOT NULL,
+    attempt_id text NOT NULL DEFAULT '',
+    agent_id text,
+    model_profile text,
+    input_tokens bigint CHECK (input_tokens IS NULL OR input_tokens >= 0),
+    output_tokens bigint CHECK (output_tokens IS NULL OR output_tokens >= 0),
+    amount numeric NOT NULL CHECK (amount >= 0),
     currency text NOT NULL,
+    source text NOT NULL DEFAULT 'usage_ext' CHECK (source IN ('usage_ext', 'manual')),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (entry_id),
-    FOREIGN KEY (workspace_id, project_id, task_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id),
-    FOREIGN KEY (workspace_id, project_id, receipt_id, task_id) REFERENCES billing_model_usage_receipts (workspace_id, project_id, receipt_id, task_id)
+    UNIQUE (workspace_id, project_id, task_id, attempt_id, source),
+    FOREIGN KEY (workspace_id, project_id, task_id)
+        REFERENCES scheduler_tasks (workspace_id, project_id, task_id)
 );
 CREATE INDEX ON billing_cost_ledger (workspace_id, project_id, created_at);
 CREATE INDEX ON billing_cost_ledger (workspace_id, project_id, task_id);
-CREATE INDEX ON billing_cost_ledger (workspace_id, project_id, receipt_id, task_id);
 
 -- section: events
 

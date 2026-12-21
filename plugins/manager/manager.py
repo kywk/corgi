@@ -1,1 +1,0 @@
-skills/corgi-manager/scripts/manager.py

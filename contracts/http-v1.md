@@ -8,9 +8,8 @@
 
 | 主題 | 契約 |
 | --- | --- |
-| 節點 | [執行節點 v1 擴充契約](agent-nodes-v1.md)、[節點 session v1](node-sessions-v1.md)、[Worker MCP](worker-mcp-v1.md) |
-| Provider 與模型 | [Provider 契約](workbench-providers-v1.md)、[Rudy 模型排錯](rudy-model-diagnosis-v1.md) |
-| 發布與調度 | [Project 發布契約](project-workbench-publication.md)、[調度演練](workbench-rehearsal-v1.md)、[消費端調度](workbench-dispatch-v1.md) |
+| 上游 Agent 與連線 | 見 [OpenAPI 3.1 規格](openapi-v1.json) `/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents*` 與 `/v1/upstream/outbound/*`；Direct 規格見 [Direct Agent 契約](remote-agents.md) |
+| 發布與調度 | [Project 發布契約](project-workbench-publication.md) |
 | Rudy | [Rudy Gateway](rudy-gateway-v1.md)、[私人歷程與診斷交接](rudy-history-v1.md)、[線上客服](rudy-chat-v1.md)、[草稿套用](rudy-apply-v1.md)、[隔離試跑](rudy-sandbox-v1.md) |
 | Agent 資源 | [Agent 資源庫](agent-resources-v1.md)、[Agent 資源政策](agent-resource-policy.md)、[runtime manifest v2](agent-resource-runtime-v2.md) |
 | 消費端治理 | [消費端事件 v1](consumer-events-v1.md)，Key、申請單、複核與成本見本文[消費端治理管理路由](#消費端治理管理路由) |
@@ -29,8 +28,8 @@ Workspace ⊃ Project。Workspace API Key 屬於單一 Workspace，經 `grants` 
 | --- | --- |
 | 消費端後端 | 以 Bearer 憑證識別服務或委派主體，依[消費端授權](agent-consumers.md)決定範圍。Workspace API Key 代表服務，無管理權限。 |
 | 管理者 | 具名 actor 的 LDAP 管理 session，或 bootstrap 憑證。bootstrap 憑證僅供建立第一位 `superadmin` 與自動化。授權為「角色 × 動作 × 範圍」，見[角色與動作](#角色與動作)。 |
-| 執行節點 | `Authorization: Bearer <node_token>` 綁定唯一 node_id。其他節點或其他身分不能使用此憑證租用席位。 |
-| 宿主內嵌 | `Config.Identity` 為 `gateway.IdentityProvider`，型別為 `func(*http.Request) (gateway.Identity, error)`。由宿主驗證後填入 `WorkspaceID string`、`ProjectID string`、`UserID string`。空身分表示本次未識別，錯誤回 401。節點使用獨立憑證。 |
+| 上游 Outbound Agent | `Authorization: Bearer <agent_token>` 綁定唯一 `agent_id`，用於 `/v1/upstream/outbound/{connect,poll,send}`。其他 Agent 或身分不能冒用此憑證（舊私有 `node_token` 與 `/v1/nodes/*` 已移除）。 |
+| 宿主內嵌 | `Config.Identity` 為 `gateway.IdentityProvider`，型別為 `func(*http.Request) (gateway.Identity, error)`。由宿主驗證後填入 `WorkspaceID string`、`ProjectID string`、`UserID string`。空身分表示本次未識別，錯誤回 401。上游 Outbound Agent 使用獨立憑證。 |
 
 失效、撤銷或缺少憑證回 401 `unauthenticated`。有效身分使用其角色不允許的入口回 403 `forbidden`。已驗證身分查詢其他使用者、Workspace、Project 或節點的資源回 404 `not_found`，與查無資料相同，不洩漏其他範圍的存在。啟用政策不允許的能力、工具或模型回 403 `policy_denied`。無效欄位回 400 `invalid_request`。冪等內容不符回 409 `idempotency_conflict`。狀態不符回 409 `invalid_state`。過期或版本錯誤回 409 `stale_lease`。
 
@@ -72,7 +71,7 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 {"protocolVersion":"1.0","supported":["agent_bindings","incremental_sync"],"negotiated":["agent_bindings","incremental_sync"],"projects":[{"index":0,"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_erp","available":true,"revision":1,"agents":[],"missing":[],"slug":"accounting","name":"Accounting","parentProjectId":null,"permissions":{"access":true,"createSubproject":false,"actions":["discover","invoke"]}}],"errors":[],"workspace":{"id":"demo","name":"Demo"},"apiKey":{"name":"reports","expiresAt":"2027-12-31T23:59:59Z"}}
 ```
 
-單純握手不建立申請。以 `manifest` 查宣告，或 `hybrid` 合併探索。申請端憑證可以在空 Project 提交需求。完整欄位、版本條件、錯誤與[補送範例](../docs/requirements/consumer-registration/interfaces.md#缺件補送範例)依註冊契約。握手和補送封包各上限 4 MiB，Manifest 展開後仍限 2 MiB。
+單純握手不建立申請。以 `manifest` 查宣告，或 `hybrid` 合併探索。申請端憑證可以在空 Project 提交需求。完整欄位、版本條件與錯誤依 [OpenAPI 3.1 規格](openapi-v1.json)。握手和補送封包各上限 4 MiB，Manifest 展開後仍限 2 MiB。
 
 - `POST /v1/projects/{project}/registrations` 輸入完整索引與缺件正文。新建 201、同份重送 200。申請不授權執行。
 - `GET /v1/projects/{project}/registrations/{registrationId}` 由同一 Access Client 按申請動作讀取。不可見與不存在均回 404。
@@ -88,7 +87,7 @@ Key 核發、正式環境申請與 OAuth 綁定可指定 `accessClient`，省略
 {"id":"prj_019b4a2e-7c12-7000-8000-123456789abc","accessClient":"ac_reports","available":true,"revision":42,"agents":[{"name":"summary","bindingId":"bind_summary","bindingRevision":1,"enabled":true,"online":"online","available":true,"ready":false,"allowQueue":false,"reason":"capacity_busy","observedAt":"2026-12-16T02:00:00Z","onlineValidUntil":"2026-12-16T02:00:30Z","statusValidUntil":"2026-12-16T02:01:30Z"}]}
 ```
 
-enabled 表示配給啟用，online 區分 online、offline、unknown。available 決定是否可送件，ready 表示目前有同一條健康且可立即執行的路徑，無法保留名額。詳見[心跳期限與觀測標頭](../docs/requirements/consumer-registration/heartbeat.md)。
+enabled 表示配給啟用，online 區分 online、offline、unknown。available 決定是否可送件，ready 表示目前有同一條健康且可立即執行的路徑，無法保留名額。
 
 ### 子專案建立與查詢（SP1）
 
@@ -161,7 +160,7 @@ P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Worksp
 
 管理員核准 Agent 時可在決策項目填入 `dispatchPolicy`。預設 `require-online`，只有明確核准 `allow-queue` 時才允許離線排隊。審核歷程記錄選定政策，消費端無法放寬。
 
-管理操作使用具名管理者 Session，路徑以 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}` 起首。依[管理路由矩陣](../docs/requirements/consumer-registration/interfaces.md#管理路由矩陣)讀取申請、比對候選、隔離試跑、審核、管理版本與匯出。讀取申請不授予正文匯出權。每次異動提供 operationId 和契約要求的版本，遇到 409 重新讀取及確認，勿直接改版重送。自動建議、試跑通過和核准都不能代替啟用。
+管理操作使用具名管理者 Session，路徑以 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}` 起首。依 [OpenAPI 3.1 規格](openapi-v1.json) 讀取申請、審核、管理版本與上游設定。讀取申請不授予正文匯出權。每次異動提供 operationId 和契約要求的版本，遇到 409 重新讀取及確認，勿直接改版重送。自動建議、試跑通過和核准都不能代替啟用。
 
 `POST /v1/projects/{project}/messages:send` 和 `POST /v1/projects/{project}/messages:stream` 共用以下輸入。以握手取得的名稱及固定版本呼叫。前者回傳 Task，後者回傳 text/event-stream，每個 data 為 Task。
 
@@ -169,7 +168,7 @@ P 為 `/v1/projects/{project}/subprojects`，C 為 `P/{childId}`。沿用 Worksp
 {"name":"invoice-reader","bindingId":"bind_reader","bindingRevision":7,"messageId":"invoice-42","input":{"invoice":"42"}}
 ```
 
-新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。以配給 actions 的 `set_default` 明確指定預設版，改派前用 `clear_default` 清除原預設。啟用本身不改派。工作流、派工、工具與續租均受[執行入口矩陣](../docs/requirements/consumer-registration/interfaces.md#既有入口變更清冊)限制。
+新件需 invoke，補件需 resume 及原 taskId、contextId、名稱和配給版本。相同 messageId 不得改變輸入、Context 或版本。傳輸失敗時不要改選新版。原生請求缺版回 400，版本衝突回 409。A2A 及 MCP 的新件依授權主體、Project 和發布別名解析唯一指定的啟用版本，無配給拒絕，多義時不得自行選擇。以配給 actions 的 `set_default` 明確指定預設版，改派前用 `clear_default` 清除原預設。啟用本身不改派。工作流、派工、工具與續租均受現行專案授權與契約限制。
 
 ### 一般專案原生任務
 
@@ -261,52 +260,11 @@ Gateway 僅依已接受的最終執行紀錄產生 `executionReceipt`，限具 r
 
 宿主流程回報使用原主體憑證。`event_id` 為宿主的 run 內冪等識別碼，可在取消、逾期或重啟後重送。草稿租約核發後即顯示 `pending_host`。宿主無法確認時回報 `unknown`，持久確認已寫入後回報 `applied`，確認未寫入且後續無法再寫入時回報 `not_applied`。兩種確認結果為終態。相同回報可重送，異內容重用 `event_id` 回 409 `idempotency_conflict`。回報更新對帳狀態，執行狀態與核准維持各自的生命週期。宿主記錄證據並負責對帳；HTTP 回報僅接受表列中繼資料。
 
-[可重跑的合成範例](../examples/workflow-pilot/README.md)
-
 B7b 使用獨立的 [I5 單線流程契約](linear-workflow-v1.md)，由專案下的 workflow-definitions 管理版本，宿主透過 `POST /v1/projects/{project}/linear-runs` 依版執行。以同一基底 GET `/{run_id}`，POST `/{run_id}/dispatch`、`/{run_id}/reports` 或 `/{run_id}/cancel`。
 
-## 節點與租約
+## 上游 Agent 與 Outbound 反向連線
 
-管理者先於 `POST /admin/nodes` 建立節點並交付專用 token。所有方法皆為 POST，路徑以 `/nodes/{node_id}` 開頭。
-
-| 後綴 | JSON body | 成功回應 |
-| --- | --- | --- |
-| `/register` | 選用 `capabilities`、`ready_model_ids`（string[]，省略時清空）與 `draining`（bool，預設 `false`）。外部節點可帶 `worker_pools`。 | 200 NodeHeartbeat |
-| `/claim` | `request_id` (穩定的冪等識別碼), optional `task_id` | 200 `{"assignment":Assignment}` 或 204 |
-| `/attempts/{attempt_id}/tool-grants` | `lease_version`, `call_id`, `tool_id`, `arguments` (JSON) | 200 ToolGrant |
-| `/attempts/{attempt_id}/model` | `lease_version`, `request_id`, `request` (OpenAI-compatible Chat Completions JSON；Gateway 決定 model 且只支援非串流) | 200 供應商的 JSON 回應 |
-| `/attempts/{attempt_id}/finish` | `lease_version`, `status` (`succeeded`, `failed`, `waiting_input`, `cancelled`), `reclaimed` (須為 true), optional `result_ref` | 200 Task |
-
-`register` 與 session 心跳的回應 NodeHeartbeat 為 `{"agent":NodeStatus,"assignments":[Assignment],"heartbeat_interval_seconds":10,"lease_ttl_seconds":30}`，間隔以伺服器實際回傳為準。執行中的 Assignment 包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `project_id`, `workspace_id`, `user_id`, `capability`, `input`, `background`, `tools`, `policy_version` 與 `cancel_requested:false`，以及適用時的 `resume_input`, `prior_result_ref`, `model_id`, `model_requests`, `model_route`。公司 Agent 的工作另帶 `agent_id`，以及快照中的非空 `harness`、`domain_instructions` 和 `skills`。
-
-外部節點在報到或 session 心跳宣告 `worker_pools` 時，指定模型的群組須同時提供 `provider_id`、`model`。Provider 必須是已啟用且授權給節點 Workspace 的 MCP AI Manager Provider。只填一欄或 Provider 未獲授權時，HTTP 回 400 `invalid_request`。Gateway 依任務快照的 Provider／Model 配對派工。NodeStatus 的群組帶 `provider_id` 與 `model`，Assignment 帶實際領件群組的 `worker_provider_id` 與 `worker_model`。群組未綁定時省略這些欄位。 [群組宣告與領件](node-sessions-v1.md#群組宣告)
-
-節點以 attempt ID 保存本地執行與回收狀態並對帳。`register` 與 session 心跳會回傳未回收的 assignment。需續租時送回目前正在管理的 leases。取消、授權撤銷或逾時後，該筆 assignment 只包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `cancel_requested:true` 與 `reason_code`。節點應停止工作及釋放程序後，以原 attempt/version 回 `cancelled`、`reclaimed:true`。
-
-NodeStatus 包含 `node_id`, `name`, `kind`（`manager` 或 `worker`）, `mode`（`managed` 或 `self_managed`）, `pool_id`, `capabilities`, `ready_model_ids`, `status`（`online`, `busy`, `draining`, `offline`）, `available_slots`, `last_heartbeat_at`（未報到時為 null），以及適用時的 `model_route`。管理端另可查詢節點的設定與狀態。[執行節點擴充契約](agent-nodes-v1.md#gateway-配置與報到)
-
-省略 `task_id` 時，Gateway 依入列順序挑選符合 Workspace、政策、能力、模型路由與就緒、模型請求額度及實體／Project 席位的任務。資源池須同時符合提交快照與現行政策。指定 `task_id` 時，候選限該任務，套用相同的授權、就緒與席位檢查。宿主後端驗證其呼叫者與 Workspace，依該身分可領的隊列選擇候選，再以自己的節點憑證接單。指定任務不可派、超出節點範圍或無法查到時都回 204。節點憑證由宿主後端保管，MCP token 由宿主驗證。
-
-```json
-{"request_id":"host-claim-1","task_id":"task-example"}
-```
-
-同一節點的 `request_id` 綁定首次有效請求所指定的 `task_id` 或省略模式。收到 204 後可用相同參數再次輪詢。換成其他 `task_id`、新增或移除 `task_id` 都回 409 `idempotency_conflict`。已成功接單的相同請求在租約有效期間回原 assignment，租約結束後回 409 `stale_lease`。
-
-
-重連及心跳維持原 lease_version。過期結果拒絕，該席位只能以原已指派節點及租約確認回收。相同 finish 重送可拿原回應。節點只在停止工作及回收資源後回報終態，取消中的租約只接受取消確認。
-
-ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`, `attempt_id`, `tool_id`, `expires_at`。同一 attempt 及 call_id 配相同工具與參數時回原 grant，內容不同回 409。已撤權、已取消、租約過期或尚未授權的工具不簽發。節點依其部署設定選擇受信任的工具執行端，工作輸入不提供工具回呼網址。領域後端使用符合授權範圍的 Bearer 憑證，送相同 arguments 至 consume，並核對回傳的工具及領域權限後執行。Grant 單次消費，重用回 409 `invalid_state`。Gateway 只保存參數摘要，領域後端負責其寫入冪等。
-
-```json
-{"lease_version":1,"call_id":"read-1","tool_id":"records.read","arguments":{"record_id":"synthetic-1"}}
-```
-
-上述請求在該 attempt 快照及現行政策皆允許 `records.read` 時回 200。改為未授權的 `records.write` 回 403，使用新 attempt 的版本替舊 attempt 提交結果回 409。Gateway 使用核准的供應商憑證送出模型請求。同一 `request_id` 占用一個模型請求額度，重送控制請求只讀收據。達上限回 409 `model_budget_exhausted`。只有宣告模型就緒的 managed 節點可接需要 Gateway 計量的任務。
-
-模型額度單位是一次供應商請求。每個 attempt 預留 `model_requests`，已放行的請求包含供應商失敗，皆在回收時結算一次並釋放未使用的預留。供應商失敗回 502 `model_provider_failed`，進行中相同請求回 409 `model_request_pending`。模型設定更新以新版本提供給後續 attempt，現有該模型 attempt 走取消與回收。模型請求支援單一非串流 completion 與 function tool 宣告，工具實際執行走授權流程。
-
-受管呼叫的每次路由嘗試先預留本次最壞成本，取得送出許可才聯絡供應商。取消或租約過期會釋放尚未核發許可的預留。已可能送出且結果或用量未知時，維持該筆原預留週期待對帳。新版節點直連的 `/model/reserve`、`/model/start`、`/model/settle` 使用 `/v1/nodes/{node_id}/attempts/{attempt_id}` 路徑前綴。[節點直連與 E6 介面](agent-nodes-v1.md#受管模型帳務與路由嘗試) · [管理端成本與預算](#模型成本預算與對帳)
+舊私有節點註冊、領件與 `/v1/nodes/{nodeId}/attempts/{attemptId}/model` 模型代理端點已移除。上游外部 Agent 統一透過標準 A2A v1.0（Direct 模式）或 `/v1/upstream/outbound/{connect,poll,send}` 反向通道（Outbound 模式）接入，完整契約見 [OpenAPI 3.1 規格](openapi-v1.json)。
 
 ## 外部資源租約
 
@@ -374,8 +332,8 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 | 角色 | 範圍 | 說明 |
 | --- | --- | --- |
-| `superadmin` | 全域 | 建立 Workspace，管理 Provider、角色指派、治理設定、事件出口與所有 Workspace 內的操作。 |
-| `ai manager` | 全域 | Provider 檢視與 Workspace 授權。 |
+| `superadmin` | 全域 | 建立 Workspace，管理角色指派、治理設定、事件出口與所有 Workspace 內的操作。 |
+| `ai manager` | 全域 | Workspace 授權與營運檢視（方案 B 已移除全域 LLM Provider 管理）。 |
 | `workspace admin` | Workspace | 管理 Workspace 內所有 Project，含消費端 Key、治理、預算與政策。 |
 | `workspace manager` | Workspace | Agent、Group、資源、發布與演練；Key 寫入拒絕。 |
 | `business manager` | 全域唯讀 | 統計、成本與設定讀取，密鑰遮蔽。 |
@@ -474,7 +432,7 @@ POST 直接回 Transfer，包含 `{transferId,projectId,sourceWorkspaceId,target
 1. 預覽送 `{items}`，不寫入。成功列 `result.revision` 為目前子案修訂。伺服器產生 `batchId`（`batch_` 加 43 個 base64url 字元），逐案以 `previewHash` 綁定操作者、批次 ID、子案、啟用選擇、配給與修訂。
 2. 套用送 `{batchId,items}`，沿用預覽的批次 ID，各列附原 `previewHash`。`activate=false` 將選取配給存為停用，true 才依逐項 `enabled` 啟用。未選配給與手動暫停維持原狀。
 3. 兩者均回 200 `{batchId,results}`。每列依序帶零起算 `index`、`projectId`，以及 `result` 或 `error` 兩者之一。成功的 `result` 為對應單案回應加布林 `activated`（目前儲存的啟用旗標）。套用成功修訂加一，含逐案 `auditId`。失敗只帶 `error:{code,message}`，失權同形 `project_inaccessible`。
-4. 套用逐案獨立交易，依來源、母案、子案、授權、資源順序鎖定，同類依完整鍵排序，再驗權、修訂與資源。逐案全成或全敗，稽核 `reason` 含 `batchId`。重送已成功列遭 `revision_conflict` 拒絕。只對失敗列重新預覽、確認並提交。見[共用正反例](../integration/testdata/subproject/sp3.json)。
+4. 套用逐案獨立交易，依來源、母案、子案、授權、資源順序鎖定，同類依完整鍵排序，再驗權、修訂與資源。逐案全成或全敗，稽核 `reason` 含 `batchId`。重送已成功列遭 `revision_conflict` 拒絕。只對失敗列重新預覽、確認並提交。見[共用向量](../integration/testdata/subproject/cases.json)。
 
 ### 範圍資源
 
@@ -495,20 +453,15 @@ POST 直接回 Transfer，包含 `{transferId,projectId,sourceWorkspaceId,target
 | GET／PUT `P/publications/{alias}/availability` | PUT 同上 | 200 Agent 或 Group 開關 |
 | PUT `P/policy` | `expected_version`, `policy`, optional `limits`（僅 `superadmin`） | 200 Project |
 | PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
-| POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 | GET／PUT `P/release-governance` | PUT 送 `{"enabled":true}` 或 `{"enabled":false}` | 200 ReleaseGovernance |
 | GET `W/access-clients` | 具名管理者、Workspace key.issue，僅回可管理全部 Project 的身分 | 200 `{items,revision}` |
 | PUT `W/access-clients/{accessClient}` | 同上。傳 name、enabled、grants 與 Workspace revision。完整取代上限，省略的 Project 停權。失去部分管理範圍回 404，版本過期回 409 | 200 `{accessClient,name,enabled,grants,revision}` |
 | GET／POST `W/api-keys` | 見[消費端治理管理路由](#消費端治理管理路由) | 200 `{items,revision}`／201 `{key,token}` |
-| POST `/providers/{provider_id}/model-changes/preview`、`…/apply` | 具名 provider.read，套用另需 provider.settings.write | [模型批次啟停](workbench-providers-v1.md#模型批次啟停i2) |
-| GET／PUT `/providers/…`、`/workspaces/{workspace_id}/provider-grants/…` | 見[Provider 契約](workbench-providers-v1.md) | |
-| GET `/nodes` | | 200 `{"nodes":[Node]}` |
-| POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `projects`（`[{workspace_id,project_id}]`，預設空陣列）、`enabled`（預設 `true`）、`expires_at` | 201 `{"node":Node,"token":"…","credential":NodeCredential}` |
-| PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`，選用 `projects`（省略時沿用）、`enabled`（省略時維持原設定）與 `id`（非空時須與 `node_id` 相同） | 200 Node |
-| GET／POST `/nodes/{node_id}/credentials` | POST 選用 `expires_at` | 200 `{"credentials":[NodeCredential]}`／201 `{"credential":NodeCredential,"token":"…"}` |
-| POST `/nodes/{node_id}/credentials/{credential_id}/rotate` | 選用 `expires_at` | 201 `{"credential":NodeCredential,"token":"…"}` |
-| DELETE `/nodes/{node_id}/credentials/{credential_id}` | | 204 |
-| GET `/bootstrap-credentials`、DELETE `/bootstrap-credentials/{credential_id}` | | 200 `{"credentials":[BootstrapCredential]}`／204 |
+| GET／POST `P/upstream-agents` | 上游 Agent 清單／建立（`direct`／`outbound`、`manager`／`worker`）；詳見 [OpenAPI 3.1](openapi-v1.json) | 200／201 |
+| GET／PUT／DELETE `P/upstream-agents/{agentId}` | 查詢／更新／移除上游 Agent | 200／204 |
+| POST `P/upstream-agents/probe` | 探測 Direct Agent 的 AgentCard 與支援介面 | 200 |
+| GET／POST `P/upstream-agents/{agentId}/credentials`、POST `.../rotate`、DELETE `.../{credentialId}` | 核發、輪替與撤銷 Outbound Agent 憑證 | 200／201／204 |
+| GET `/bootstrap-credentials`、DELETE `/bootstrap-credentials/{credentialId}` | | 200 `{"credentials":[BootstrapCredential]}`／204 |
 | GET／PUT `/resource-pools/{pool_id}` | PUT `{"capacity":1}` | 200 ResourcePool |
 | GET `/tasks` | 選用 `workspace_id`、`project_id`、`agent_id`、`from`、`before`、`view`、`status`、`reason_code`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
 | GET `/tasks/{id}` | 選用 `workspace_id`、`project_id` | 200 AdminTask |
@@ -549,7 +502,7 @@ Project 的 `id` 由系統產生，格式為 `prj_` 加 UUID，永久不變。�
 
 ### 機器憑證期限與輪替
 
-Workspace API Key 以 `id` 識別當前憑證，以 `lineageId` 管理譜系。另含 `workspaceId`、`name`、`createdAt`、`expiresAt`、`revokedAt`、`lastUsedAt`、`maskedKey`、`grants`、`revision`。NodeCredential 使用 `id`、`node_id`、固定用途 `node`、`issued_at`、`expires_at`、`revoked_at` 與 `last_used_at`。節點憑證預設期限為 365 天。
+Workspace API Key 以 `id` 識別當前憑證，以 `lineageId` 管理譜系。另含 `workspaceId`、`name`、`createdAt`、`expiresAt`、`revokedAt`、`lastUsedAt`、`maskedKey`、`grants`、`revision`。上游 Outbound Agent 憑證（`UpstreamAgentCredential`）使用 `credentialId`、`expiresAt`、`revokedAt` 與 `createdAt`，透過 `/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials` 核發、輪替與撤銷。
 
 輪替核發同一範圍的新憑證，回應只提供一次 token。各自到期或撤銷前可並行使用。到期或撤銷後，下一次使用該憑證回 401。
 
@@ -627,7 +580,7 @@ KeyRequest 除申請欄位外含 `id`、`workspaceId`、`status`、`requestedBy`
 
 #### 外洩通報
 
-通報命中時，撤銷該 Key 整個譜系，稽核原因為 `leaked`，發出 `key.leaked`。其他格式、未命中及節點憑證均回 `{matched:false}`。稽核只保存憑證雜湊前 8 碼、來源與結果。憑證只供當次比對，日誌、稽核或事件均省略原值。新格式見[檢查碼附錄](#workspace-api-key-檢查碼)。
+通報命中時，撤銷該 Key 整個譜系，稽核原因為 `leaked`，發出 `key.leaked`。其他格式、未命中及上游 Agent 憑證均回 `{matched:false}`。稽核只保存憑證雜湊前 8 碼、來源與結果。憑證只供當次比對，日誌、稽核或事件均省略原值。新格式見[檢查碼附錄](#workspace-api-key-檢查碼)。
 
 #### 治理設定
 
@@ -643,7 +596,9 @@ PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <
 | `idle_prod_notify_days`、`idle_prod_suspend_days` | 90、120 |
 | `idle_non_prod_notify_days`、`idle_non_prod_suspend_days` | 30、45 |
 
-### 公司 Agent 目錄與 Project Agent
+> **方案 B 收斂說明**：以下章節為早期「公司 Agent／節點」歷史設計紀錄；現行系統已將所有上游執行資源收斂為 `/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents*`（詳見 [OpenAPI 3.1](openapi-v1.json)），並移除 `/v1/admin/providers*`、`/v1/nodes/*`、`/company-agents` 與 LLM 模型代理欄位。
+
+### 歷史公司 Agent 目錄參考（已由 `upstream-agents` 取代）
 
 以下路徑皆以 `/v1/admin` 開頭。`superadmin` 維護 `/company-agents` 目錄。Project 範圍的 Agent 配置位於 `/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}`，由 `workspace admin` 與 `workspace manager` 依動作管理。CompanyAgent 與 Project Agent 各自帶有遞增的 `revision`。
 
@@ -662,7 +617,7 @@ PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <
 
 `P` 為 `/workspaces/{workspace_id}/projects/{project_id}`。
 
-下例為 `POST /v1/admin/company-agents` 的主體。先建立 Workspace `ws-notes` 與 Project `prj_019b4a2e-7c12-7000-8000-123456789abc`，在 Project 政策允許能力 `notes.summarize`、工具 `notes.read`、模型 `assistant` 及預定資源池。在 Provider 登錄啟用的模型並授權給 Workspace，再讓支援同一路由的節點報到。[模型與節點設定](agent-nodes-v1.md#gateway-配置與報到)
+下例為 `POST /v1/admin/company-agents` 的主體。先建立 Workspace `ws-notes` 與 Project `prj_019b4a2e-7c12-7000-8000-123456789abc`，在 Project 政策允許能力 `notes.summarize`、工具 `notes.read` 及預定資源池。新架構中上游 Agent 改由 `upstream-agents` 管理（詳見 [OpenAPI 3.1](openapi-v1.json)）。
 
 ```json
 {
@@ -689,7 +644,7 @@ PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <
 
 省略欄位沿用原值。領域指示獲委派時，可送 `{"domain_instructions":"採用專案詞彙。","skills":["notes.format"]}`，也可送空字串清除文字。`skills:null` 繼承平台清單，`skills:[]` 選擇零個 Skill，非空陣列須為平台核准的子集。關閉領域指示分項會清除目前分配的領域指示。關閉總開關會清除全部自訂並撤回所有分項委派。能力、模型、路由、工具、平台 Harness 與費率只由平台管理。 [分項委派設定](agent-resources-v1.md#配置擴充)
 
-免費計價使用 `{"kind":"free","amount_minor":0,"currency":""}`。固定計價使用 `kind: "fixed"`、正整數最小貨幣單位 `amount_minor`、三個大寫英文字母的 `currency`。任務成功時依送件快照在同一交易結算一次。改價適用於後續新任務，失敗、取消及重送原任務或原完成請求均不會增加費用。受管模型請求額度按節點模型契約獨立計量。[模型呼叫與額度](agent-nodes-v1.md#受管模型呼叫)
+免費計價使用 `{"kind":"free","amount_minor":0,"currency":""}`。固定計價使用 `kind: "fixed"`、正整數最小貨幣單位 `amount_minor`、三個大寫英文字母的 `currency`。任務成功時依送件快照在同一交易結算一次。改價適用於後續新任務，失敗、取消及重送原任務或原完成請求均不會增加費用。
 
 #### 配置治理與版本
 
@@ -829,26 +784,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 匯出檔案時，`POST /audit/exports` 的 body 帶 `snapshot: true`。Gateway 固定建立當下最後的事件寫入序號，並沿用 checkpoint 的 scope、query、`cursor` 與 `delivery_cursor`。接收整頁後 ACK 該筆 `delivery_cursor`，收到沒有 `delivery_cursor` 的空頁即為快照結束。省略 `snapshot` 為持續匯出。
 
-清理需 `superadmin`。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。進行中的工作流會保留摘要步驟內容。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
-
-### 受管模型備援
-
-`superadmin` 在 `PUT /v1/admin/providers/{provider_id}/models/{model_id}` 的 body 送出 `fallback`。該次設定綁定模型版本，以及該模型已啟用的 `gateway` 或 `node_direct` 出口。每個出口最多配置兩個備援目標，按陣列順序選擇。每個邏輯請求最多三次路由嘗試，包含 `primary`。切換沿用租約、模型、工具授權和 Project，並在每次預留與送出放行時重查目前政策。
-
-| 欄位 | 規則 |
-| --- | --- |
-| `data_region`、`profile` | 宣告 primary 綁定的資料區域和能力。每個目標須填相同值，管理者須核對實際供應商與資料落點。 `chat` 適用單一非串流文字 completion。 `chat_tools` 另允許目前契約的 function tool 宣告及訊息。備援只接受上述格式與選用的 token 上限。 |
-| `total_timeout_ms`、`cooldown_ms` | 總時限為 100–60,000 毫秒，自第一次預留起算。冷卻為 1,000–300,000 毫秒。 |
-| `targets` | 每筆含唯一的 `route_key`、`model_route`、`data_region` 與 `profile`。 `primary` 保留給主端點。 Gateway 目標另提供 `endpoint`、`model`、`credential`。主端點及備援端點需使用 HTTPS，loopback HTTP 可供測試。 |
-| `node_direct_primary_binding_sha256` | 配置直連備援時必填。各直連目標提供自己的 `binding_sha256`。摘要為本機端點字串、換行及供應商模型名稱串接後的 SHA-256。端點、名稱與憑證由部署者配置於節點。 |
-
-省略 `fallback` 會沿用適用於當前模型版本的設定。變更主端點、主模型、Gateway 憑證或受管出口時，須同時送出完整的重新核准設定，或用 `fallback: null` 清除。模型回應的 `fallback` 僅列政策和各目標的識別碼、出口、資料區域及能力。成本和稽核使用同一組請求識別碼。回應以主綁定為主，備援端點及憑證屬寫入欄位。
-
-只有 DNS／TCP 建立失敗且傳輸可證明尚未取得可寫入的連線，或在送出放行前被冷卻閘門擋下時，才自動選後續目標。連線後發生錯誤、部分寫入、回應逾時或斷線一律停止切換，可能已送出的請求保留待對帳。HTTP 回應、TLS 錯誤及投遞狀態不明的請求均不觸發切換。受管模型 HTTP 呼叫拒絕重新導向。
-
-冷卻依 Project、模型版本、模型出口與目標識別碼持久化，直連另依 node ID 隔離。冷卻到期後，一筆新請求取得探測權。探測確認收到 HTTP 回應即恢復正常放行，連線建立失敗重新冷卻。探測失聯時，下次探測須等該次總時限及冷卻期屆滿。帳本以 `provider_connect_failed` 或 `model_route_cooldown` 說明已釋放的 `not_sent`，以 `outcome_unknown` 辨識仍待對帳的嘗試。對帳可於總時限屆滿後完成。
-
-`external` 由宿主持有模型與供應商行為。[直連協定](agent-nodes-v1.md#受管模型帳務與路由嘗試)
+清理需 `superadmin`。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收且已過重送窗口的內容，保留任務、收據、冪等及結算中繼資料。進行中的工作流會保留摘要步驟內容。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限依部署核准後換算成每類截止時間。
 
 ### 任務成功費預算與彙總
 
@@ -877,16 +813,16 @@ GET、PUT 成功均回 200。未設定時 mode 為 none、version 為 0、limit_
 
 送件時逐項檢查所有適用 hard 設定，已結算加未結預留再加本次費用不得超限。固定費與任一 hard 幣別不符或缺價會拒絕，明確免費為零。shadow 僅在報表與工作台警示。原生送件超額回 409 `task_budget_exhausted`，無法計價回 403 `task_price_unavailable`。A2A HTTP 兩者均為 403，保留對應 reason。拒絕不改變啟用狀態。已受理的重送沿用原收據。候補換價會重新驗算，超限的候選不派工。
 
-### 模型成本、預算與對帳
+### 任務預算與 `usage/v1` 對帳
 
-以下路徑以 `/v1/admin` 開頭。成本讀取開放具 `cost.read` 的管理角色，清單、分頁與彙總套用同一組有效 Workspace／Project 授權。價目、預算設定與人工對帳需要對應 Project 的 `budget.write` 或 `cost.reconcile`。
+> **方案 B 收斂說明**：Corgi 已全面移除 LLM Provider、Model Catalog、Model Route、費率表與 `/v1/admin/providers*`；`GET /v1/admin/costs` 改為讀取任務級配額與由上游 A2A Extension（`https://corgi.internal/ext/usage/v1`）寫入 `billing_cost_ledger` 的選填用量對帳明細，完整 Schema 見 [OpenAPI 3.1](openapi-v1.json)。
+
+以下路徑以 `/v1/admin` 開頭。成本讀取開放具 `cost.read` 的管理角色，清單、分頁與彙總套用同一組有效 Workspace／Project 授權。預算設定需要對應 Project 的 `budget.write`。
 
 | 方法與後綴 | 參數或用途 | 200 回應 |
 | --- | --- | --- |
 | GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`agent_id`、`currency`、`source`、`at_basis`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
-| PUT `/providers/{provider_id}/models/{model_id}/prices` | 需要 `model.price.write`。登錄不可變的價目版本，相同版本與內容可重送。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
 | PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
-| POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 
 價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。價目依模型版本、出口及 `route_key` 指向核准綁定，省略 `route_key` 時為 `primary`。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。每次路由嘗試在預留時選當下最新生效的該路由價目，保存該版本、幣別、費率、上界及原計費週期。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
 
@@ -972,8 +908,7 @@ Project 的 `limits.rate_limit_rps` 是 Key 每秒請求數的設定上限。`su
 | `/tasks/{id}/diagnostics` | `dispatch` 含候選順序、策略與略過原因，直呼送件為 `null`。`attempts` 按租約版本遞減。各筆提供 `effective_agent_id`、`provider_id`、`model_id`、`outcome`、`reason_code`、`pending_reconciliation` 與當次 `snapshot`。已知 Provider 時 `model_id` 是該 Provider 的 Model ID，舊資料沿用已保存的模型 ID。`snapshot.agent_resources.entries` 帶 `source` 與版本參照。診斷的 `next_cursor` 用於事件時間線。 |
 | `/tasks/{id}/agent-configuration` | `snapshot` 與 `publication_revision` 來自送件時資料。`current` 是同一範圍內該送件 Agent 的現行設定。用診斷內各 attempt 的 `snapshot` 比對備援執行版本。 |
 | `/workflow-runs`、`/workflow-runs/{run_id}` | 工作的 `workflow_run_id` 可開工作流，`workflow_step` 為第 1 或 2 步，父任務為 `null`。工作流的 `parent_task_id` 與各步的 `task_id` 可反查。清單支援 `task_id` 與 `cursor`，依建立時間及 run ID 遞減。 |
-| `/nodes/availability` | 傳 `workspace_id` 與選用 `project_id`。回該範圍節點的狀態、心跳、容量及可用席位。在該 Project 有節點模型回報時提供 `ready_model_ids`。設備配置及憑證走節點管理路由。 |
-| `/statistics`、`/costs` | 可帶 `agent_id`（送件 Agent）、`target_type`、`target_id`、`effective_agent_id`、`provider_id` 和 `execution_kind`。任務數依最近一次實際執行篩選，`by_agent` 依送件 Agent 分組。成本以帳務紀錄所屬的 attempt 作歸屬，因此一次工作可在兩個 Agent 的費用查詢出現。 |
+| `/statistics`、`/costs` | 可帶 `agent_id`（送件 Agent）、`target_type`、`target_id`、`effective_agent_id` 與 `execution_kind`。任務數依最近一次實際執行篩選，`by_agent` 依送件 Agent 分組。成本以帳務紀錄所屬的 attempt 作歸屬，因此一次工作可在兩個 Agent 的費用查詢出現。 |
 
 任務有 Agent ID 時視為直呼目標，已有領件紀錄時可辨識實際 Agent。每筆模型收據可用診斷的 `attempt_id` 和 `model_receipts[].request_id` 查 `/costs`。受管模型另可帶 `route_attempt`、`route_key` 和 `price_version`。從診斷的 `task_fee` 或以 `source=task_fee&task_id=…` 查成功費，已知時連到成功的 attempt。無可確認 attempt 的費用仍可依 task 查到收費。收據及費用只投影識別、帳務與配置中繼資料。
 

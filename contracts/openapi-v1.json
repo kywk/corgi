@@ -36,12 +36,6 @@
       "name": "Event Subscriptions"
     },
     {
-      "name": "Nodes"
-    },
-    {
-      "name": "Providers"
-    },
-    {
       "name": "Dual Review"
     },
     {
@@ -57,274 +51,16 @@
       "name": "API Keys"
     },
     {
-      "name": "Remote Agents"
-    },
-    {
-      "name": "Managed Agents"
-    },
-    {
       "name": "Agent Groups"
+    },
+    {
+      "name": "Upstream Agents"
+    },
+    {
+      "name": "Outbound Runtime"
     }
   ],
   "paths": {
-    "/v1/nodes/{nodeId}/claim": {
-      "post": {
-        "operationId": "claimTask",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "nodeId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "leaseSeconds": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 600,
-                    "default": 180
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "領取任務",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "assignment"
-                  ],
-                  "properties": {
-                    "assignment": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "workspaceId",
-                        "projectId",
-                        "taskId",
-                        "attemptId",
-                        "nodeId",
-                        "targetAlias",
-                        "version",
-                        "leaseExpiresAt",
-                        "input"
-                      ],
-                      "properties": {
-                        "workspaceId": {
-                          "type": "string"
-                        },
-                        "projectId": {
-                          "type": "string"
-                        },
-                        "taskId": {
-                          "type": "string"
-                        },
-                        "attemptId": {
-                          "type": "string"
-                        },
-                        "nodeId": {
-                          "type": "string"
-                        },
-                        "targetAlias": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "integer"
-                        },
-                        "leaseExpiresAt": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "input": {
-                          "description": "最新 user 訊息的原始 parts JSON。"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "沒有可領取的任務"
-          },
-          "400": {
-            "description": "領件參數無效"
-          }
-        }
-      }
-    },
-    "/v1/nodes/{nodeId}/attempts/{attemptId}/finish": {
-      "post": {
-        "operationId": "finishAttempt",
-        "summary": "受管節點以 claim 取得的版本完成執行，只有 completed 會簽發回條。",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "nodeId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "attemptId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "version",
-                  "status",
-                  "output"
-                ],
-                "properties": {
-                  "version": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "completed",
-                      "canceled",
-                      "failed",
-                      "input-required",
-                      "rejected"
-                    ]
-                  },
-                  "output": {}
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "任務狀態與執行回條",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "taskId",
-                    "version",
-                    "status",
-                    "receipt"
-                  ],
-                  "properties": {
-                    "taskId": {
-                      "type": "string"
-                    },
-                    "version": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "completed",
-                        "canceled",
-                        "failed",
-                        "input-required",
-                        "rejected"
-                      ]
-                    },
-                    "receipt": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "additionalProperties": false,
-                      "required": [
-                        "receiptId",
-                        "taskId",
-                        "attemptId",
-                        "nodeId",
-                        "outputSha256",
-                        "issuedAt",
-                        "jws"
-                      ],
-                      "properties": {
-                        "receiptId": {
-                          "type": "string"
-                        },
-                        "taskId": {
-                          "type": "string"
-                        },
-                        "attemptId": {
-                          "type": "string"
-                        },
-                        "nodeId": {
-                          "type": "string"
-                        },
-                        "outputSha256": {
-                          "type": "string"
-                        },
-                        "issuedAt": {
-                          "type": "string"
-                        },
-                        "jws": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "請求格式錯誤"
-          },
-          "401": {
-            "description": "缺少節點憑證"
-          },
-          "403": {
-            "description": "節點身分不符"
-          },
-          "409": {
-            "description": "版本或租約已失效"
-          }
-        }
-      }
-    },
     "/v1/projects/{projectIdOrSlug}/agents": {
       "get": {
         "operationId": "listPublishedAgents",
@@ -4832,9 +4568,6 @@
             "$ref": "#/components/parameters/OperationsExecutionKind"
           },
           {
-            "$ref": "#/components/parameters/OperationsProviderID"
-          },
-          {
             "in": "query",
             "name": "attemptId",
             "schema": {
@@ -5328,1358 +5061,6 @@
           },
           {
             "$ref": "#/components/parameters/ConsumerEventID"
-          }
-        ]
-      }
-    },
-    "/v1/admin/nodes": {
-      "get": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "列出平台的執行節點",
-        "operationId": "listNodes",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "節點清單與席位狀態。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Nodes"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "建立執行節點並核發憑證",
-        "operationId": "createNode",
-        "description": "指定的 Project 須已存在。nodeDirect 須搭配 managed。external 須為 selfManaged worker、容量為 1、隸屬單一 Project，並指定該 Project 的 Workspace。節點 ID 重複時回 invalidState。",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateNodeRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "新節點與其 Bearer 憑證。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreatedNode"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          }
-        ]
-      }
-    },
-    "/v1/admin/nodes/{nodeId}": {
-      "put": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "更新執行節點設定",
-        "operationId": "updateNode",
-        "description": "nodeDirect 與 external 保留原 kind、mode 與 modelRoute。這兩條路由須使用新節點 ID 及憑證啟用。縮小外部節點的 Workspace 範圍會取消超出範圍的執行中任務。",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateNodeRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "更新後的節點。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Node"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/NodeId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/nodes/{nodeId}/credentials": {
-      "get": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "列出節點憑證中繼資料",
-        "operationId": "listNodeCredentials",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "節點憑證清單。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeCredentials"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/NodeId"
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "核發節點憑證",
-        "operationId": "issueNodeCredential",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CredentialLifetime"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "新憑證與只回傳一次的 token。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IssuedNodeCredential"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/NodeId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/nodes/{nodeId}/credentials/{credentialId}": {
-      "delete": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "撤銷節點憑證",
-        "operationId": "revokeNodeCredential",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "已撤銷該節點的指定憑證。"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/NodeId"
-          },
-          {
-            "$ref": "#/components/parameters/CredentialId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/nodes/{nodeId}/credentials/{credentialId}/rotate": {
-      "post": {
-        "tags": [
-          "Nodes"
-        ],
-        "summary": "輪替節點憑證",
-        "operationId": "rotateNodeCredential",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CredentialLifetime"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "同一節點的新憑證與只回傳一次的 token。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IssuedNodeCredential"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/NodeId"
-          },
-          {
-            "$ref": "#/components/parameters/CredentialId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers": {
-      "get": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "列出全域 Provider〔含同步狀態〕",
-        "operationId": "listWorkbenchProviders",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchProviders"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}": {
-      "put": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "建立或更新全域 Provider",
-        "operationId": "putWorkbenchProvider",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutWorkbenchProviderRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchProvider"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/credentials": {
-      "post": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "核發 outbound Provider 憑證",
-        "operationId": "issueWorkbenchProviderCredential",
-        "description": "token 只出現一次。",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProviderCredentialIssueRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "新憑證。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProviderCredential"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/credentials/{credentialId}": {
-      "delete": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "撤銷 outbound Provider 憑證",
-        "operationId": "revokeWorkbenchProviderCredential",
-        "description": "使用中的 session 收到 4001 或 401。",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "已撤銷。"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          },
-          {
-            "name": "credentialId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/credentials/{credentialId}/rotate": {
-      "post": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "輪替 outbound Provider 憑證",
-        "operationId": "rotateWorkbenchProviderCredential",
-        "description": "舊 token 保留到重疊期限。",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProviderCredentialRotateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "新憑證。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProviderCredential"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          },
-          {
-            "name": "credentialId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/model-changes/preview": {
-      "post": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "預檢模型啟停與可見依賴",
-        "operationId": "previewProviderModelChanges",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "description": "限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "items"
-                ],
-                "properties": {
-                  "items": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ProviderModelChange"
-                    },
-                    "minItems": 1,
-                    "maxItems": 100
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "previewId",
-                    "expiresAt",
-                    "items"
-                  ],
-                  "properties": {
-                    "previewId": {
-                      "$ref": "#/components/schemas/Identifier"
-                    },
-                    "expiresAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/ProviderModelImpact"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/model-changes/apply": {
-      "post": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "逐項套用模型啟停與查回收據",
-        "operationId": "applyProviderModelChanges",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "description": "限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "previewId",
-                  "items"
-                ],
-                "properties": {
-                  "previewId": {
-                    "$ref": "#/components/schemas/Identifier"
-                  },
-                  "items": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ProviderModelApplyItem"
-                    },
-                    "minItems": 1,
-                    "maxItems": 100
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "items"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/ProviderModelChangeResult"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/models": {
-      "get": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "列出 Provider 模型與現行狀態",
-        "operationId": "listWorkbenchProviderModels",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchProviderModels"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/models/{modelId}": {
-      "put": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "設定個別模型全域啟停",
-        "operationId": "putWorkbenchProviderModel",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkbenchProviderEnabledRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchProviderModel"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          },
-          {
-            "name": "modelId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/ProviderModelID"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/models/{modelId}/prices": {
-      "put": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "登錄不可變的模型價目",
-        "description": "生效時間與模型版本、出口及 routeKey 綁定核准的供應商模型。省略 routeKey 採用 primary。相同版本與內容可重送。",
-        "operationId": "createModelPrice",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedModelPrice"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "登錄不可變的模型價目。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedModelPrice"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/ProviderId"
-          },
-          {
-            "$ref": "#/components/parameters/ModelId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/providers/{providerId}/sync": {
-      "post": {
-        "tags": [
-          "Providers"
-        ],
-        "summary": "更新 Provider 模型清冊",
-        "operationId": "syncWorkbenchProvider",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "description": "同步結果透過 syncStatus 與 syncErrorCode 表示。過期的同步結果回 409。",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "操作結果。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkbenchProvider"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "name": "providerId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
           }
         ]
       }
@@ -9606,162 +7987,6 @@
         ]
       }
     },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/cost-reconciliations": {
-      "post": {
-        "tags": [
-          "Costs"
-        ],
-        "summary": "以原路由嘗試識別對帳",
-        "description": "只使用可核實的證據。未知曾送出及未回報用量保留原預留。",
-        "operationId": "reconcileProjectModel",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectModelReconciliationRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "以原路由嘗試識別對帳。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectModelReconciliation"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/WorkspaceId"
-          },
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/ProjectId"
-          }
-        ]
-      }
-    },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-cost-reconciliations": {
-      "post": {
-        "operationId": "reconcileRemoteUsage",
-        "summary": "補登待對帳遠端用量",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "attemptId": {
-                    "type": "string"
-                  },
-                  "dispatchId": {
-                    "type": "string"
-                  },
-                  "usageCount": {
-                    "type": "string",
-                    "pattern": "^[0-9]+$"
-                  }
-                },
-                "required": [
-                  "attemptId",
-                  "dispatchId",
-                  "usageCount"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "已確認遠端用量",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "reconciliationState": {
-                      "const": "resolved"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/WorkspaceId"
-          },
-          {
-            "$ref": "#/components/parameters/AdminOrigin"
-          },
-          {
-            "$ref": "#/components/parameters/ProjectId"
-          }
-        ],
-        "tags": [
-          "Costs"
-        ]
-      }
-    },
     "/v1/admin/workspaces/{workspaceId}/access-clients": {
       "get": {
         "tags": [
@@ -11159,496 +9384,6 @@
         ]
       }
     },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents": {
-      "get": {
-        "operationId": "listRemoteAgents",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/RemoteAgent"
-                  }
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Remote Agents"
-        ]
-      },
-      "post": {
-        "operationId": "createRemoteAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RemoteAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RemoteAgentDraft"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Remote Agents"
-        ],
-        "description": "Create a disabled draft. Publication requires independent review."
-      }
-    },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents/{agentId}": {
-      "get": {
-        "operationId": "getRemoteAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RemoteAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Remote Agents"
-        ]
-      },
-      "put": {
-        "operationId": "updateRemoteAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RemoteAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedRevision": {
-                    "type": "integer"
-                  },
-                  "draft": {
-                    "$ref": "#/components/schemas/RemoteAgentDraft"
-                  }
-                },
-                "required": [
-                  "expectedRevision",
-                  "draft"
-                ]
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Remote Agents"
-        ],
-        "description": "Save a new draft without changing the published revision."
-      }
-    },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents": {
-      "get": {
-        "operationId": "listManagedAgents",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ManagedAgent"
-                  }
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Managed Agents"
-        ]
-      },
-      "post": {
-        "operationId": "createManagedAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagedAgentDraft"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Managed Agents"
-        ],
-        "description": "Create a disabled draft. Publication requires independent review."
-      }
-    },
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents/{agentId}": {
-      "get": {
-        "operationId": "getManagedAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Managed Agents"
-        ]
-      },
-      "put": {
-        "operationId": "updateManagedAgent",
-        "security": [
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManagedAgent"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedRevision": {
-                    "type": "integer"
-                  },
-                  "draft": {
-                    "$ref": "#/components/schemas/ManagedAgentDraft"
-                  }
-                },
-                "required": [
-                  "expectedRevision",
-                  "draft"
-                ]
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "tags": [
-          "Managed Agents"
-        ],
-        "description": "Save a new draft without changing the published revision."
-      }
-    },
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/groups": {
       "get": {
         "operationId": "listAgentGroups",
@@ -12161,15 +9896,858 @@
         ],
         "description": "Only a second authorized administrator may decide. Approval applies the requested change atomically. Return 409 for stale revisions or closed reviews."
       }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents": {
+      "get": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "listUpstreamAgents",
+        "summary": "列出專案的上游 Agent",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "上游 Agent 清單",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamAgentList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "createUpstreamAgent",
+        "summary": "建立上游 Agent（Direct 或 Outbound）草稿",
+        "description": "建立停用的上游 Agent 與未發布版本；正式發布須經雙人覆核。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUpstreamAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已建立的上游 Agent 詳細資料",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamAgentDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/probe": {
+      "post": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "probeUpstreamAgentCard",
+        "summary": "即時探測遠端 Direct Agent 的 AgentCard",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeUpstreamAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AgentCard 探測結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeUpstreamAgentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}": {
+      "get": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "getUpstreamAgent",
+        "summary": "取得上游 Agent 詳細資料",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "上游 Agent 詳細資料",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamAgentDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "updateUpstreamAgent",
+        "summary": "更新上游 Agent 設定",
+        "description": "更新設定；傳入 credential 為空字串或 null 時顯式清除既有憑證。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUpstreamAgentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後的上游 Agent 詳細資料",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamAgentDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "deleteUpstreamAgent",
+        "summary": "刪除未被引用的上游 Agent",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已刪除"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials": {
+      "get": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "listUpstreamAgentCredentials",
+        "summary": "列出上游 Outbound Agent 憑證中繼資料",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "憑證清單（不含明文 Token）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamAgentCredentials"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "issueUpstreamAgentCredential",
+        "summary": "核發上游 Outbound Agent 憑證",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialLifetime"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新核發憑證與一次性明文 Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedUpstreamAgentCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}/rotate": {
+      "post": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "rotateUpstreamAgentCredential",
+        "summary": "輪替上游 Outbound Agent 憑證",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialLifetime"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "新憑證與一次性明文 Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedUpstreamAgentCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}": {
+      "delete": {
+        "tags": [
+          "Upstream Agents"
+        ],
+        "operationId": "revokeUpstreamAgentCredential",
+        "summary": "立即撤銷上游 Outbound Agent 憑證",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤銷"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/upstream/outbound/connect": {
+      "get": {
+        "tags": [
+          "Outbound Runtime"
+        ],
+        "operationId": "connectOutboundAgent",
+        "summary": "Outbound Agent 建立 WebSocket 反向連線",
+        "security": [
+          {
+            "UpstreamAgentBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WebSocket 升級或通道就緒"
+          },
+          "101": {
+            "description": "Switching Protocols (WebSocket)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/upstream/outbound/poll": {
+      "post": {
+        "tags": [
+          "Outbound Runtime"
+        ],
+        "operationId": "pollOutboundAgent",
+        "summary": "Outbound Agent HTTP Long-Poll 領取下一個通道 Frame",
+        "security": [
+          {
+            "UpstreamAgentBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取得一個 OutboundFrame",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboundFrame"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "長輪詢逾時，無待處理 Frame"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/upstream/outbound/send": {
+      "post": {
+        "tags": [
+          "Outbound Runtime"
+        ],
+        "operationId": "sendOutboundFrame",
+        "summary": "Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster）",
+        "security": [
+          {
+            "UpstreamAgentBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutboundFrame"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理之 OutboundFrame",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboundFrame"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
     }
   },
   "components": {
     "securitySchemes": {
-      "NodeBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "受管節點憑證"
-      },
       "BootstrapBearer": {
         "type": "http",
         "scheme": "bearer",
@@ -12190,6 +10768,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Workspace API Key。Workspace 由 Key 決定。"
+      },
+      "UpstreamAgentBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "上游 Outbound Agent 憑證（由 upstream-agents credentials 核發）。"
       }
     },
     "schemas": {
@@ -15616,7 +14199,7 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "type": "string"
           },
           "policyVersion": {
             "$ref": "#/components/schemas/PositiveInteger"
@@ -15662,15 +14245,6 @@
             "$ref": "#/components/schemas/Identifier"
           }
         }
-      },
-      "NodeModelRoute": {
-        "type": "string",
-        "enum": [
-          "gateway",
-          "node_direct",
-          "none",
-          "external"
-        ]
       },
       "AgentLifecycleChange": {
         "type": "object",
@@ -15823,7 +14397,7 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "type": "string"
           },
           "draftId": {
             "$ref": "#/components/schemas/Identifier"
@@ -16099,42 +14673,6 @@
               "evaluation"
             ]
           },
-          "providerId": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "providerModelId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "inputMicrosPerToken": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CostUnsigned"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "outputMicrosPerToken": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CostUnsigned"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "source": {
             "$ref": "#/components/schemas/CostSource"
           },
@@ -16168,26 +14706,11 @@
           "routeKey": {
             "$ref": "#/components/schemas/Identifier"
           },
-          "modelRoute": {
-            "type": "string"
-          },
-          "modelId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "modelVersion": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
           "agentRevision": {
             "$ref": "#/components/schemas/PositiveInteger"
           },
           "assignmentRevision": {
             "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "priceVersion": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "priceEffectiveAt": {
-            "$ref": "#/components/schemas/Timestamp"
           },
           "periodStart": {
             "$ref": "#/components/schemas/Timestamp"
@@ -16375,7 +14898,6 @@
           "outputTokens",
           "estimatedCostMicros",
           "heldMicros",
-          "unresolvedModelAttempts",
           "incompleteUsageAttempts",
           "externalAttempts"
         ],
@@ -16439,10 +14961,6 @@
                 "type": "null"
               }
             ]
-          },
-          "unresolvedModelAttempts": {
-            "type": "integer",
-            "minimum": 0
           },
           "incompleteUsageAttempts": {
             "type": "integer",
@@ -16574,7 +15092,7 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "type": "string"
           },
           "routeKey": {
             "$ref": "#/components/schemas/Identifier"
@@ -16937,509 +15455,10 @@
           }
         }
       },
-      "Nodes": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "nodes"
-        ],
-        "properties": {
-          "nodes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Node"
-            }
-          }
-        }
-      },
-      "Node": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "nodeId",
-          "name",
-          "kind",
-          "mode",
-          "modelRoute",
-          "poolId",
-          "capabilities",
-          "readyModelIds",
-          "status",
-          "availableSlots",
-          "lastHeartbeatAt",
-          "capacity",
-          "enabled",
-          "projects"
-        ],
-        "properties": {
-          "workerPools": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkerPoolStatus"
-            },
-            "description": "external 節點的群組；未宣告時為 Gateway 推定的單一 default 群組。"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/NodeKind"
-          },
-          "mode": {
-            "$ref": "#/components/schemas/NodeMode"
-          },
-          "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute"
-          },
-          "poolId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/IdentifierList"
-          },
-          "readyModelIds": {
-            "$ref": "#/components/schemas/IdentifierList"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "online",
-              "busy",
-              "draining",
-              "offline"
-            ]
-          },
-          "availableSlots": {
-            "$ref": "#/components/schemas/NonNegativeInteger"
-          },
-          "lastHeartbeatAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "capacity": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 1,
-            "maximum": 2147483647
-          },
-          "readyModels": {
-            "$ref": "#/components/schemas/ProjectReadyModels"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "agentResourceCapabilities": {
-            "$ref": "#/components/schemas/AgentResourceNodeCapabilities"
-          },
-          "projects": {
-            "$ref": "#/components/schemas/NodeProjects",
-            "description": "允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。"
-          }
-        },
-        "allOf": [
-          {
-            "if": {
-              "properties": {
-                "modelRoute": {
-                  "const": "node_direct"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "readyModels"
-              ]
-            },
-            "else": {
-              "not": {
-                "required": [
-                  "readyModels"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "WorkerPoolStatus": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "hostType": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "description": "僅管理端節點投影。"
-          },
-          "poolId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "providerId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "model": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "capacity": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 64
-          },
-          "busy": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "dependentRequired": {
-          "providerId": [
-            "model"
-          ],
-          "model": [
-            "providerId"
-          ]
-        },
-        "required": [
-          "poolId",
-          "capacity",
-          "busy"
-        ]
-      },
-      "NodeKind": {
-        "type": "string",
-        "enum": [
-          "manager",
-          "worker"
-        ]
-      },
-      "NodeMode": {
-        "type": "string",
-        "enum": [
-          "managed",
-          "self_managed"
-        ]
-      },
       "IdentifierList": {
         "type": "array",
         "items": {
           "$ref": "#/components/schemas/Identifier"
-        }
-      },
-      "ProjectReadyModels": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "workspaceId",
-            "projectId",
-            "modelIds"
-          ],
-          "properties": {
-            "workspaceId": {
-              "$ref": "#/components/schemas/Identifier"
-            },
-            "projectId": {
-              "$ref": "#/components/schemas/Identifier"
-            },
-            "modelIds": {
-              "$ref": "#/components/schemas/IdentifierList"
-            }
-          }
-        },
-        "description": "依節點核發的 Project 回報各 Project 的就緒模型。"
-      },
-      "AgentResourceNodeCapabilities": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "manifestVersions",
-          "contentFormats",
-          "maxResolvedTextBytes",
-          "runtimeCapabilities"
-        ],
-        "properties": {
-          "manifestVersions": {
-            "const": [
-              2
-            ]
-          },
-          "contentFormats": {
-            "const": [
-              "text/plain"
-            ]
-          },
-          "maxResolvedTextBytes": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "maximum": 131072
-          },
-          "packageHosts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Identifier"
-            },
-            "maxItems": 32,
-            "uniqueItems": true
-          },
-          "readyPackages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentResourceReadyPackage"
-            },
-            "maxItems": 256,
-            "uniqueItems": true
-          },
-          "runtimeCapabilities": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentResourcePolicyHostCapability"
-            },
-            "maxItems": 4,
-            "uniqueItems": true
-          }
-        }
-      },
-      "AgentResourceReadyPackage": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "workspaceId",
-          "projectId",
-          "ref",
-          "hostType",
-          "packageSha256"
-        ],
-        "properties": {
-          "workspaceId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "projectId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "ref": {
-            "$ref": "#/components/schemas/AgentResourceReference"
-          },
-          "hostType": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "packageSha256": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          }
-        }
-      },
-      "NodeProjects": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/NodeProjectScope"
-        },
-        "uniqueItems": true
-      },
-      "NodeProjectScope": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "workspaceId",
-          "projectId"
-        ],
-        "properties": {
-          "workspaceId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "projectId": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      },
-      "CreateNodeRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "name",
-          "kind",
-          "mode",
-          "poolId",
-          "capacity"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "expiresAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/NodeKind"
-          },
-          "mode": {
-            "$ref": "#/components/schemas/NodeMode"
-          },
-          "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute",
-            "description": "省略時 managed 使用 gateway，selfManaged 使用 none。nodeDirect 與 external 須明確指定。"
-          },
-          "poolId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "capacity": {
-            "description": "external worker 固定為 1；external manager（selfManaged、external）為 1–64。",
-            "type": "integer",
-            "format": "int32",
-            "minimum": 1,
-            "maximum": 2147483647
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "default": true
-          },
-          "projects": {
-            "$ref": "#/components/schemas/NodeProjects",
-            "description": "允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。"
-          }
-        }
-      },
-      "CreatedNode": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "node",
-          "token",
-          "credential"
-        ],
-        "properties": {
-          "node": {
-            "$ref": "#/components/schemas/Node"
-          },
-          "credential": {
-            "$ref": "#/components/schemas/NodeCredential"
-          },
-          "token": {
-            "type": "string",
-            "minLength": 1,
-            "description": "建立節點時核發的 Bearer 憑證。"
-          }
-        }
-      },
-      "NodeCredential": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "issuedAt",
-          "expiresAt",
-          "revokedAt",
-          "lastUsedAt",
-          "nodeId",
-          "purpose"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "issuedAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "expiresAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "revokedAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "lastUsedAt": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "purpose": {
-            "type": "string",
-            "const": "node"
-          }
-        }
-      },
-      "UpdateNodeRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "kind",
-          "mode",
-          "poolId",
-          "capacity"
-        ],
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "enum": [
-                  "",
-                  null
-                ]
-              }
-            ],
-            "description": "可省略。提供非空 ID 時須與路徑的 nodeId 相同。"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/NodeKind"
-          },
-          "mode": {
-            "$ref": "#/components/schemas/NodeMode"
-          },
-          "modelRoute": {
-            "$ref": "#/components/schemas/NodeModelRoute",
-            "description": "nodeDirect 與 external 省略時沿用原路由，提供時須一致。gateway 與 none 依 mode 決定。"
-          },
-          "poolId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "capacity": {
-            "description": "external worker 固定為 1；external manager（selfManaged、external）為 1–64。",
-            "type": "integer",
-            "format": "int32",
-            "minimum": 1,
-            "maximum": 2147483647
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "省略或為 null 時沿用既有狀態。"
-          },
-          "projects": {
-            "$ref": "#/components/schemas/NodeProjects",
-            "description": "允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。"
-          }
-        }
-      },
-      "NodeCredentials": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "credentials"
-        ],
-        "properties": {
-          "credentials": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NodeCredential"
-            }
-          }
         }
       },
       "CredentialLifetime": {
@@ -17450,876 +15469,6 @@
           "expiresAt": {
             "$ref": "#/components/schemas/NullableTimestamp",
             "description": "指定未來時間。省略或 null 時由核發起算 365 天。"
-          }
-        }
-      },
-      "IssuedNodeCredential": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "credential",
-          "token"
-        ],
-        "properties": {
-          "credential": {
-            "$ref": "#/components/schemas/NodeCredential"
-          },
-          "token": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      "WorkbenchProviders": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "providers"
-        ],
-        "properties": {
-          "providers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkbenchProvider"
-            }
-          }
-        }
-      },
-      "WorkbenchProvider": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "kind",
-          "name",
-          "endpoint",
-          "enabled",
-          "credentialConfigured",
-          "available",
-          "version",
-          "syncStatus",
-          "lastSyncAttemptAt",
-          "lastSyncSuccessAt",
-          "connectionMode",
-          "connectionState",
-          "transport",
-          "lastSeenAt",
-          "sessionEpoch"
-        ],
-        "properties": {
-          "connectionMode": {
-            "type": "string",
-            "enum": [
-              "inbound",
-              "outbound"
-            ]
-          },
-          "connectionState": {
-            "type": "string",
-            "enum": [
-              "connected",
-              "disconnected"
-            ]
-          },
-          "transport": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "websocket",
-              "long_poll",
-              null
-            ]
-          },
-          "lastSeenAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "sessionEpoch": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 1
-          },
-          "id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/WorkbenchProviderKind"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "endpoint": {
-            "$ref": "#/components/schemas/WorkbenchProviderEndpoint"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "credentialConfigured": {
-            "type": "boolean"
-          },
-          "available": {
-            "type": "boolean"
-          },
-          "version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "syncStatus": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "succeeded",
-              "failed"
-            ]
-          },
-          "syncErrorCode": {
-            "type": "string",
-            "enum": [
-              "provider_credential_missing",
-              "provider_credential_invalid",
-              "provider_authentication_failed",
-              "provider_unreachable",
-              "provider_catalog_invalid",
-              "provider_catalog_failed",
-              "provider_discovery_timeout",
-              "manager_discovery_failed",
-              "manager_revision_conflict"
-            ]
-          },
-          "lastSyncAttemptAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "lastSyncSuccessAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "maxWorkers": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "busyWorkers": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "managerRevision": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "availableUntil": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "WorkbenchProviderKind": {
-        "type": "string",
-        "enum": [
-          "openai_compatible",
-          "mcp_manager"
-        ]
-      },
-      "WorkbenchProviderEndpoint": {
-        "type": "string",
-        "maxLength": 2048,
-        "description": "OpenAI 相容 API 基底 URL 或 Manager MCP 完整 URL。使用 HTTPS，本機測試可用 loopback HTTP。禁止內嵌使用者資訊、查詢參數或 fragment。"
-      },
-      "PutWorkbenchProviderRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind",
-          "name",
-          "enabled",
-          "expectedVersion"
-        ],
-        "properties": {
-          "connectionMode": {
-            "type": "string",
-            "enum": [
-              "inbound",
-              "outbound"
-            ],
-            "default": "inbound",
-            "description": "僅 mcpManager 可用 outbound；outbound 須省略 endpoint 與 credential，inbound 須提供 endpoint。建立後不可變更。"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/WorkbenchProviderKind"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Label"
-          },
-          "endpoint": {
-            "$ref": "#/components/schemas/WorkbenchProviderEndpoint"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "expectedVersion": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "建立傳 0，更新傳上次讀取的版號。"
-          },
-          "credential": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 8192,
-            "pattern": "^[^ \\t\\r\\n\\u0000]*$",
-            "writeOnly": true,
-            "description": "寫入專用 Bearer 憑證。空字串清除。同一端點省略或傳 null 會保留。端點變更時須重新提交。"
-          }
-        }
-      },
-      "ProviderCredentialIssueRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "credentialType": {
-            "type": "string",
-            "enum": [
-              "bearer"
-            ],
-            "description": "mtls 為保留值，回 400。"
-          }
-        }
-      },
-      "ProviderCredential": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "credentialId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "credentialType": {
-            "type": "string",
-            "enum": [
-              "bearer"
-            ]
-          },
-          "token": {
-            "type": "string",
-            "description": "只在核發與輪替回應出現一次。"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "expiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "previousExpiresAt": {
-            "type": "string",
-            "format": "date-time",
-            "description": "僅輪替回應。"
-          }
-        },
-        "required": [
-          "credentialId",
-          "credentialType",
-          "token",
-          "createdAt",
-          "expiresAt"
-        ]
-      },
-      "ProviderCredentialRotateRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "overlapSeconds": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 604800,
-            "default": 3600
-          }
-        }
-      },
-      "ProviderModelChange": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "modelId",
-          "enabled"
-        ],
-        "properties": {
-          "modelId": {
-            "$ref": "#/components/schemas/ProviderModelID"
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ProviderModelID": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256,
-        "description": "上游回報的模型識別碼，最多 256 個 UTF-8 位元組。不可含空白或控制字元。放在路徑時須進行 URL 編碼。"
-      },
-      "ProviderModelImpact": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "modelId",
-          "enabled",
-          "currentEnabled",
-          "present",
-          "observedVersion",
-          "impactComplete",
-          "canApply",
-          "dependencies"
-        ],
-        "properties": {
-          "modelId": {
-            "$ref": "#/components/schemas/ProviderModelID"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "currentEnabled": {
-            "type": "boolean"
-          },
-          "present": {
-            "type": "boolean"
-          },
-          "observedVersion": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1
-          },
-          "impactComplete": {
-            "type": "boolean"
-          },
-          "canApply": {
-            "type": "boolean"
-          },
-          "dependencies": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ],
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "agent",
-                    "assignment",
-                    "grant",
-                    "user"
-                  ]
-                },
-                "workspaceId": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "projectId": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "agentId": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "userId": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "ProviderModelApplyItem": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "modelId",
-          "enabled",
-          "observedVersion",
-          "idempotencyKey"
-        ],
-        "properties": {
-          "modelId": {
-            "$ref": "#/components/schemas/ProviderModelID"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "observedVersion": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1
-          },
-          "idempotencyKey": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      },
-      "ProviderModelChangeResult": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "modelId",
-          "status",
-          "replayed"
-        ],
-        "properties": {
-          "modelId": {
-            "$ref": "#/components/schemas/ProviderModelID"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "succeeded",
-              "failed",
-              "conflict",
-              "not_executed"
-            ]
-          },
-          "replayed": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1
-          },
-          "reasonCode": {
-            "type": "string",
-            "enum": [
-              "preview_expired",
-              "version_conflict",
-              "impact_changed",
-              "idempotency_conflict",
-              "model_unavailable",
-              "not_found",
-              "forbidden"
-            ]
-          }
-        }
-      },
-      "WorkbenchProviderModels": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "models"
-        ],
-        "properties": {
-          "models": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkbenchProviderModel"
-            }
-          }
-        }
-      },
-      "WorkbenchProviderModel": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "providerId",
-          "modelId",
-          "enabled",
-          "present"
-        ],
-        "properties": {
-          "providerId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "modelId": {
-            "$ref": "#/components/schemas/ProviderModelID"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "present": {
-            "type": "boolean"
-          },
-          "fallback": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ModelFallback"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "ModelFallback": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "dataRegion",
-          "profile",
-          "totalTimeoutMs",
-          "cooldownMs",
-          "targets"
-        ],
-        "properties": {
-          "dataRegion": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/ModelFallbackProfile"
-          },
-          "totalTimeoutMs": {
-            "$ref": "#/components/schemas/ModelFallbackTimeout"
-          },
-          "cooldownMs": {
-            "$ref": "#/components/schemas/ModelFallbackCooldown"
-          },
-          "targets": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 4,
-            "items": {
-              "$ref": "#/components/schemas/ModelFallbackTarget"
-            }
-          }
-        }
-      },
-      "ModelFallbackProfile": {
-        "type": "string",
-        "enum": [
-          "chat",
-          "chat_tools"
-        ],
-        "description": "單一非串流文字 completion。chatTools 另支援 function tool 宣告及訊息。"
-      },
-      "ModelFallbackTimeout": {
-        "type": "integer",
-        "minimum": 100,
-        "maximum": 60000
-      },
-      "ModelFallbackCooldown": {
-        "type": "integer",
-        "minimum": 1000,
-        "maximum": 300000
-      },
-      "ModelFallbackTarget": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "routeKey",
-          "modelRoute",
-          "dataRegion",
-          "profile"
-        ],
-        "properties": {
-          "routeKey": {
-            "$ref": "#/components/schemas/Identifier",
-            "not": {
-              "const": "primary"
-            }
-          },
-          "modelRoute": {
-            "type": "string",
-            "enum": [
-              "gateway",
-              "node_direct"
-            ]
-          },
-          "dataRegion": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/ModelFallbackProfile"
-          }
-        }
-      },
-      "WorkbenchProviderEnabledRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "fallback": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PutModelFallback"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "受管模型備援。省略沿用目前設定，null 清除。變更主綁定時須重新核准備援或明確清除。"
-          }
-        }
-      },
-      "PutModelFallback": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "dataRegion",
-          "profile",
-          "totalTimeoutMs",
-          "cooldownMs",
-          "targets"
-        ],
-        "properties": {
-          "dataRegion": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/ModelFallbackProfile"
-          },
-          "totalTimeoutMs": {
-            "$ref": "#/components/schemas/ModelFallbackTimeout"
-          },
-          "cooldownMs": {
-            "$ref": "#/components/schemas/ModelFallbackCooldown"
-          },
-          "nodeDirectPrimaryBindingSha256": {
-            "type": "string",
-            "pattern": "^([0-9a-f]{64})?$",
-            "writeOnly": true
-          },
-          "targets": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 4,
-            "items": {
-              "$ref": "#/components/schemas/PutModelFallbackTarget"
-            },
-            "description": "按優先順序排列。每個出口最多兩個目標，路由鍵唯一，地區與能力須與主綁定一致。"
-          }
-        },
-        "if": {
-          "properties": {
-            "targets": {
-              "contains": {
-                "properties": {
-                  "modelRoute": {
-                    "const": "node_direct"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "then": {
-          "required": [
-            "nodeDirectPrimaryBindingSha256"
-          ],
-          "properties": {
-            "nodeDirectPrimaryBindingSha256": {
-              "minLength": 64
-            }
-          }
-        },
-        "else": {
-          "properties": {
-            "nodeDirectPrimaryBindingSha256": {
-              "const": ""
-            }
-          }
-        }
-      },
-      "PutModelFallbackTarget": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "routeKey",
-          "modelRoute",
-          "dataRegion",
-          "profile"
-        ],
-        "properties": {
-          "routeKey": {
-            "$ref": "#/components/schemas/Identifier",
-            "not": {
-              "const": "primary"
-            }
-          },
-          "modelRoute": {
-            "type": "string",
-            "enum": [
-              "gateway",
-              "node_direct"
-            ]
-          },
-          "dataRegion": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "profile": {
-            "$ref": "#/components/schemas/ModelFallbackProfile"
-          },
-          "endpoint": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ModelEndpoint"
-              },
-              {
-                "const": ""
-              }
-            ],
-            "description": "Gateway 備援使用 HTTPS 或 loopback HTTP。",
-            "writeOnly": true
-          },
-          "model": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Label"
-              },
-              {
-                "const": ""
-              }
-            ],
-            "writeOnly": true
-          },
-          "credential": {
-            "type": "string",
-            "maxLength": 8192,
-            "pattern": "^[^ \\t\\r\\n\\u0000]*$",
-            "writeOnly": true
-          },
-          "bindingSha256": {
-            "type": "string",
-            "pattern": "^([0-9a-f]{64})?$",
-            "writeOnly": true
-          }
-        },
-        "if": {
-          "properties": {
-            "modelRoute": {
-              "const": "gateway"
-            }
-          }
-        },
-        "then": {
-          "required": [
-            "endpoint",
-            "model",
-            "credential"
-          ],
-          "properties": {
-            "endpoint": {
-              "$ref": "#/components/schemas/ModelEndpoint"
-            },
-            "model": {
-              "$ref": "#/components/schemas/Label"
-            },
-            "credential": {
-              "minLength": 1
-            },
-            "bindingSha256": {
-              "const": ""
-            }
-          }
-        },
-        "else": {
-          "required": [
-            "bindingSha256"
-          ],
-          "properties": {
-            "bindingSha256": {
-              "minLength": 64
-            },
-            "endpoint": {
-              "const": ""
-            },
-            "model": {
-              "const": ""
-            },
-            "credential": {
-              "const": ""
-            }
-          }
-        }
-      },
-      "ModelEndpoint": {
-        "type": "string",
-        "format": "uri",
-        "maxLength": 2048,
-        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:][^/?#@]*(?:/[^?#]*)?#?$",
-        "description": "供應商的完整 Chat Completions HTTP(S) 端點，最多 2,048 個 UTF-8 位元組。須有主機名稱，不可含帳密、查詢參數或非空的片段。"
-      },
-      "ManagedModelPrice": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "modelVersion",
-          "modelRoute",
-          "version",
-          "effectiveAt",
-          "currency",
-          "inputMicrosPerToken",
-          "outputMicrosPerToken",
-          "inputTokenLimit",
-          "outputTokenLimit",
-          "outputLimitField"
-        ],
-        "properties": {
-          "modelVersion": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "modelRoute": {
-            "type": "string",
-            "enum": [
-              "gateway",
-              "node_direct"
-            ]
-          },
-          "routeKey": {
-            "$ref": "#/components/schemas/Identifier",
-            "default": "primary"
-          },
-          "version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "effectiveAt": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "currency": {
-            "$ref": "#/components/schemas/CostCurrency"
-          },
-          "inputMicrosPerToken": {
-            "$ref": "#/components/schemas/CostUnsigned"
-          },
-          "outputMicrosPerToken": {
-            "$ref": "#/components/schemas/CostUnsigned"
-          },
-          "inputTokenLimit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10000000
-          },
-          "outputTokenLimit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10000000
-          },
-          "outputLimitField": {
-            "type": "string",
-            "enum": [
-              "max_tokens",
-              "max_completion_tokens"
-            ]
-          },
-          "bindingSha256": {
-            "type": "string",
-            "pattern": "^([0-9a-f]{64})?$"
           }
         }
       },
@@ -19431,103 +16580,6 @@
           }
         }
       },
-      "ProjectModelReconciliationRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "attemptId",
-          "requestId",
-          "routeAttempt",
-          "routeKey",
-          "status"
-        ],
-        "properties": {
-          "attemptId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "requestId": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "routeAttempt": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "routeKey": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "status": {
-            "$ref": "#/components/schemas/SettledModelStatus"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/ManagedModelUsage"
-          }
-        }
-      },
-      "SettledModelStatus": {
-        "type": "string",
-        "enum": [
-          "succeeded",
-          "failed",
-          "unknown",
-          "not_sent"
-        ]
-      },
-      "ManagedModelUsage": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [],
-        "properties": {
-          "inputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 0
-          },
-          "outputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 0
-          },
-          "invalid": {
-            "type": "boolean",
-            "description": "供應商回報的資料有無法驗證或表示的 token。"
-          }
-        }
-      },
-      "ProjectModelReconciliation": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "status",
-          "ledgerState",
-          "reasonCode"
-        ],
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/SettledModelStatus"
-          },
-          "ledgerState": {
-            "$ref": "#/components/schemas/ManagedModelLedgerState"
-          },
-          "reasonCode": {
-            "type": "string"
-          }
-        }
-      },
-      "ManagedModelLedgerState": {
-        "type": "string",
-        "enum": [
-          "reserved",
-          "started",
-          "pending",
-          "settled",
-          "released"
-        ]
-      },
       "AccessClientList": {
         "type": "object",
         "additionalProperties": false,
@@ -20231,116 +17283,6 @@
           }
         }
       },
-      "RemoteAgent": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "alias": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "cardUrl": {
-            "type": "string",
-            "format": "uri"
-          }
-        },
-        "required": [
-          "id",
-          "revision",
-          "enabled",
-          "alias",
-          "name",
-          "cardUrl"
-        ]
-      },
-      "RemoteAgentDraft": {
-        "type": "object",
-        "properties": {
-          "alias": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "cardUrl": {
-            "type": "string",
-            "format": "uri"
-          }
-        },
-        "required": [
-          "alias",
-          "name",
-          "cardUrl"
-        ]
-      },
-      "ManagedAgent": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "alias": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "nodeId": {
-            "type": "string"
-          },
-          "modelId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "revision",
-          "enabled",
-          "alias",
-          "name",
-          "nodeId",
-          "modelId"
-        ]
-      },
-      "ManagedAgentDraft": {
-        "type": "object",
-        "properties": {
-          "alias": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "nodeId": {
-            "type": "string"
-          },
-          "modelId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "alias",
-          "name",
-          "nodeId",
-          "modelId"
-        ]
-      },
       "AgentGroup": {
         "type": "object",
         "properties": {
@@ -20435,8 +17377,7 @@
           "targetType": {
             "type": "string",
             "enum": [
-              "remoteAgent",
-              "managedAgent",
+              "upstreamAgent",
               "group",
               "project"
             ]
@@ -20466,6 +17407,533 @@
           "action",
           "reason"
         ]
+      },
+      "UpstreamConnectionMode": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "outbound"
+        ]
+      },
+      "UpstreamAgentRole": {
+        "type": "string",
+        "enum": [
+          "manager",
+          "worker"
+        ]
+      },
+      "UpstreamAuthType": {
+        "type": "string",
+        "enum": [
+          "none",
+          "bearer",
+          "api_key_header",
+          "oauth2_client_credentials"
+        ]
+      },
+      "UpstreamAuthConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "headerName": {
+            "type": "string"
+          },
+          "tokenUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UpstreamCrewMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "skills",
+          "maxSlots",
+          "availableSlots"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modelProfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxSlots": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "availableSlots": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "UpstreamRuntimeMeta": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/UpstreamAgentRole"
+          },
+          "modelProfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxSlots": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "availableSlots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "crew": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpstreamCrewMember"
+            }
+          }
+        }
+      },
+      "UpstreamAgentSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "alias",
+          "name",
+          "connectionMode",
+          "role",
+          "status",
+          "capacity",
+          "availableSlots",
+          "enabled",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "alias": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "connectionMode": {
+            "$ref": "#/components/schemas/UpstreamConnectionMode"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UpstreamAgentRole"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "busy",
+              "offline"
+            ]
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "availableSlots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelProfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSeenAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          }
+        }
+      },
+      "UpstreamAgentList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpstreamAgentSummary"
+            }
+          }
+        }
+      },
+      "UpstreamAgentDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "alias",
+          "name",
+          "connectionMode",
+          "role",
+          "status",
+          "capacity",
+          "availableSlots",
+          "enabled",
+          "revision",
+          "endpoint",
+          "authType",
+          "authConfig",
+          "credentialConfigured",
+          "agentCard",
+          "runtimeMeta"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "alias": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "connectionMode": {
+            "$ref": "#/components/schemas/UpstreamConnectionMode"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UpstreamAgentRole"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "busy",
+              "offline"
+            ]
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "availableSlots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelProfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSeenAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "authType": {
+            "$ref": "#/components/schemas/UpstreamAuthType"
+          },
+          "authConfig": {
+            "$ref": "#/components/schemas/UpstreamAuthConfig"
+          },
+          "credentialConfigured": {
+            "type": "boolean"
+          },
+          "agentCard": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "runtimeMeta": {
+            "$ref": "#/components/schemas/UpstreamRuntimeMeta"
+          }
+        }
+      },
+      "CreateUpstreamAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "alias",
+          "name",
+          "connectionMode",
+          "role"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "connectionMode": {
+            "$ref": "#/components/schemas/UpstreamConnectionMode"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UpstreamAgentRole"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "cardUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "authType": {
+            "$ref": "#/components/schemas/UpstreamAuthType"
+          },
+          "authConfig": {
+            "$ref": "#/components/schemas/UpstreamAuthConfig"
+          },
+          "credential": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "UpdateUpstreamAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "authType": {
+            "$ref": "#/components/schemas/UpstreamAuthType"
+          },
+          "authConfig": {
+            "$ref": "#/components/schemas/UpstreamAuthConfig"
+          },
+          "credential": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          }
+        }
+      },
+      "ProbeUpstreamAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cardUrl"
+        ],
+        "properties": {
+          "cardUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "authType": {
+            "$ref": "#/components/schemas/UpstreamAuthType"
+          },
+          "authConfig": {
+            "$ref": "#/components/schemas/UpstreamAuthConfig"
+          },
+          "credential": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
+      },
+      "ProbeUpstreamAgentResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "valid",
+          "endpoint",
+          "agentCard",
+          "interfaces",
+          "extensions"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "agentCard": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpstreamAgentCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "credentialId",
+          "expiresAt",
+          "revokedAt",
+          "createdAt"
+        ],
+        "properties": {
+          "credentialId": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "revokedAt": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "UpstreamAgentCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpstreamAgentCredential"
+            }
+          }
+        }
+      },
+      "IssuedUpstreamAgentCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "credential",
+          "token"
+        ],
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/UpstreamAgentCredential"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "OutboundFrame": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "frameType"
+        ],
+        "properties": {
+          "frameType": {
+            "type": "string",
+            "enum": [
+              "register",
+              "heartbeat",
+              "a2a.request",
+              "a2a.event",
+              "a2a.response",
+              "dispatch.roster",
+              "ack",
+              "error"
+            ]
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "payload": {}
+        }
       }
     },
     "responses": {
@@ -20725,13 +18193,6 @@
           ]
         }
       },
-      "OperationsProviderID": {
-        "name": "providerId",
-        "in": "query",
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      },
       "AdminAgentFilter": {
         "name": "agentId",
         "in": "query",
@@ -20774,36 +18235,10 @@
           "$ref": "#/components/schemas/Identifier"
         }
       },
-      "NodeId": {
-        "name": "nodeId",
-        "in": "path",
-        "required": true,
-        "description": "節點 ID。",
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      },
       "CredentialId": {
         "name": "credentialId",
         "in": "path",
         "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      },
-      "ProviderId": {
-        "name": "providerId",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      },
-      "ModelId": {
-        "name": "modelId",
-        "in": "path",
-        "required": true,
-        "description": "Project 內的模型 ID。",
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
