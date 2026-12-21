@@ -13,8 +13,8 @@
           "role": "worker",
           "modelProfile": "claude-sonnet-4",
           "skills": ["code-review", "refactor", "go"],
-          "maxSlots": 2,
-          "availableSlots": 2
+          "maxSlots": 1,
+          "availableSlots": 1
         }
       },
       {

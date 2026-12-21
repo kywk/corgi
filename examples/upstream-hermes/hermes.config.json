@@ -30,32 +30,9 @@
         "--model-profile",
         "claude-sonnet-4",
         "--max-slots",
-        "3",
+        "1",
         "--name",
         "hermes-worker"
-      ]
-    },
-    "corgi-manager": {
-      "transport": "stdio",
-      "command": "corgi-bridge",
-      "args": [
-        "mcp",
-        "--gateway-url",
-        "https://gateway.example.com",
-        "--token-file",
-        "/etc/corgi/hermes-manager-token",
-        "--agent-card",
-        "./agent-card.manager.json",
-        "--role",
-        "manager",
-        "--skills",
-        "research-lead,dispatch,synthesis",
-        "--model-profile",
-        "claude-sonnet-4",
-        "--max-slots",
-        "4",
-        "--name",
-        "hermes-manager"
       ]
     }
   }

@@ -85,3 +85,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 呼叫參數及錯誤處理見 [Go](../../sdks/go/README.md#a2a-recovery-v1)、[Java](../../sdks/java/README.md#a2a-recovery-v1)、[Node.js](../../sdks/node/README.md#a2a-recovery-v1) 與[可執行範例](../../examples/consumer-a2a/README.md)。查件時 SDK 自行讀取名片檢查宣告，毋須每次先呼叫 SupportsRecovery。呼叫端仍負責依信任設定驗證名片簽章。
 
 查件結果為 nil 或 null 時保留待確認。[按訊息鍵查件](../../contracts/a2a.md#按訊息鍵查件)只傳回摘要，不能取代最終成果驗簽。斷線後先查原任務，尚未終止才開新訂閱。每個訂閱都應有取消與逾時，終止後關閉串流。成果下載遇儲存錯誤時重查原任務，不重送 Agent 請求。
+
+## 單件上游的派工識別
+
+[上游 MCP 工具](upstream-agent-integration.md)改用當次 attemptId 核對所有回報。下游仍以 messageId 送件、taskId 查件。消費端不得在業務輸入中指定派工身分。Go、Java、Node.js 消費端 SDK 的探索、送件與查件介面不變。

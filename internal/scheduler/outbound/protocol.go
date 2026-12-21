@@ -90,6 +90,9 @@ type HeartbeatPayload struct {
 }
 
 type A2ARequestPayload struct {
+	WorkspaceID    string                 `json:"workspaceId,omitempty"`
+	ProjectID      string                 `json:"projectId,omitempty"`
+	AgentID        string                 `json:"agentId,omitempty"`
 	Operation      string                 `json:"operation,omitempty"`
 	TaskID         string                 `json:"taskId,omitempty"`
 	ContextID      string                 `json:"contextId,omitempty"`

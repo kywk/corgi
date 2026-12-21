@@ -21,8 +21,9 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role worker \
     --skills "code-review,refactor,go" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 2 \
+    --max-slots 1 \
     --name "opencode-worker"
 fi
 
-exec opencode run "請依照 corgi-agent skill 持續執行 Worker 迴圈：呼叫 corgi_wait_task 接取任務並回報進度與結果。"
+export OPENCODE_CONFIG_CONTENT='{"mcp": {"corgi-worker": {"enabled": true}, "corgi-manager": {"enabled": false}}}'
+exec opencode run "依照 corgi-agent Skill 擔任 worker，只領取一次任務，完成、要求補件或取消後立即結束。"

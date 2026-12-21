@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,11 +23,24 @@ import (
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
 
-func listTools(t *testing.T, cs *mcp.ClientSession, want int) *mcp.ListToolsResult {
+func listTools(t *testing.T, cs *mcp.ClientSession, role string) *mcp.ListToolsResult {
 	t.Helper()
 	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != want {
-		t.Fatalf("expected %d tools, got %d err=%v", want, len(tools.Tools), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"corgi_complete_task", "corgi_report_progress", "corgi_request_input", "corgi_wait_task"}
+	if role == "manager" {
+		want = append(want, "corgi_delegate_task", "corgi_list_workers")
+	}
+	var got []string
+	for _, tool := range tools.Tools {
+		got = append(got, tool.Name)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s tools = %v, want %v", role, got, want)
 	}
 	return tools
 }
@@ -90,22 +104,26 @@ func TestMCPWorkerLifecycleAndUsage(t *testing.T) {
 	env := setupBridgeTestEnv(t, false)
 	env.eng.tokens["tok-wrk"] = scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "proj", AgentID: "wrk-1", Role: "worker"}
 	_, cs := startTestMCPBridge(t, env.srv.URL, "tok-wrk", "worker", 2, nil)
-	listTools(t, cs, 4)
+	listTools(t, cs, "worker")
 
 	env.eng.addTask("ws", "proj", "task-1", "worker-1", json.RawMessage(`{"q":"step1"}`))
 	evCh := subTask(t, env, "task-1")
 	dispatchTask(t, env, "task-1", "wrk-1")
 	w1 := callToolJSON[WaitTaskOutput](t, cs, "corgi_wait_task", map[string]any{})
+	assertDispatchDenied(t, cs, "task-1", w1.AttemptID)
+	if w1.WorkspaceID != "ws" || w1.ProjectID != "proj" || w1.AgentID != "wrk-1" || w1.Alias != "worker-1" {
+		t.Fatalf("unexpected scope: %+v", w1)
+	}
 	if w1.TaskID != "task-1" || w1.AttemptID == "" {
 		t.Fatalf("unexpected wait output: %+v", w1)
 	}
 	if ack := callToolJSON[ToolAckOutput](t, cs, "corgi_report_progress", map[string]any{
-		"taskId": "task-1", "statusText": "analyzing", "artifact": map[string]any{"pct": 50},
+		"taskId": "task-1", "attemptId": w1.AttemptID, "statusText": "analyzing", "artifact": map[string]any{"pct": 50},
 	}); !ack.OK || ack.Status != "working" {
 		t.Fatalf("progress failed: %+v", ack)
 	}
 	if ir := callToolJSON[ToolAckOutput](t, cs, "corgi_request_input", map[string]any{
-		"taskId": "task-1", "prompt": "provide city", "schema": map[string]any{"type": "object"},
+		"taskId": "task-1", "attemptId": w1.AttemptID, "prompt": "provide city", "schema": map[string]any{"type": "object"},
 	}); !ir.OK || ir.Status != "input-required" {
 		t.Fatalf("request_input failed: %+v", ir)
 	}
@@ -114,11 +132,13 @@ func TestMCPWorkerLifecycleAndUsage(t *testing.T) {
 	}
 	env.eng.resumeTask("task-1", json.RawMessage(`{"city":"Taipei"}`))
 	dispatchTask(t, env, "task-1", "wrk-1")
-	if w2 := callToolJSON[WaitTaskOutput](t, cs, "corgi_wait_task", map[string]any{}); w2.TaskID != "task-1" || w2.AttemptID == w1.AttemptID {
+	w2 := callToolJSON[WaitTaskOutput](t, cs, "corgi_wait_task", map[string]any{})
+	if w2.TaskID != "task-1" || w2.AttemptID == w1.AttemptID {
 		t.Fatalf("expected new attempt on resume, got %+v", w2)
 	}
+	assertStaleCallsDenied(t, cs, w1)
 	if done := callToolJSON[ToolAckOutput](t, cs, "corgi_complete_task", map[string]any{
-		"taskId": "task-1", "status": "completed", "output": map[string]any{"city": "Taipei"},
+		"taskId": "task-1", "attemptId": w2.AttemptID, "status": "completed", "output": map[string]any{"city": "Taipei"},
 		"usage": map[string]any{"modelProfile": "fast", "inputTokens": 12, "outputTokens": 8, "estimatedCost": "0.05", "currency": "USD"},
 	}); !done.OK || done.Status != "completed" {
 		t.Fatalf("complete failed: %+v", done)
@@ -143,6 +163,23 @@ func assertTaskCompletedAndUsage(t *testing.T, env *bridgeTestEnv, evCh <-chan o
 	}
 }
 
+func assertDispatchDenied(t *testing.T, cs *mcp.ClientSession, parent, attempt string) {
+	t.Helper()
+	for _, name := range []string{"corgi_list_workers", "corgi_delegate_task"} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"parentTaskId": parent, "attemptId": attempt}})
+		if err == nil && !res.IsError {
+			t.Fatalf("%s allowed for %q", name, parent)
+		}
+	}
+}
+
+func receiveParent(t *testing.T, env *bridgeTestEnv, cs *mcp.ClientSession) string {
+	t.Helper()
+	env.eng.addTask("ws", "proj", "p-1", "mgr-1", json.RawMessage(`{}`))
+	dispatchTask(t, env, "p-1", "mgr-1")
+	return callToolJSON[WaitTaskOutput](t, cs, "corgi_wait_task", map[string]any{}).AttemptID
+}
+
 func TestMCPManagerRosterAndDelegate(t *testing.T) {
 	env := setupBridgeTestEnv(t, false)
 	env.eng.tokens["tok-mgr"] = scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "proj", AgentID: "mgr-1", Role: "manager"}
@@ -158,17 +195,22 @@ func TestMCPManagerRosterAndDelegate(t *testing.T) {
 	}
 
 	_, cs := startTestMCPBridge(t, env.srv.URL, "tok-mgr", "manager", 1, nil)
-	listTools(t, cs, 6)
+	listTools(t, cs, "manager")
 
+	attempt := receiveParent(t, env, cs)
+	assertDispatchDenied(t, cs, "other", attempt)
+	assertDispatchDenied(t, cs, "", attempt)
+	assertDispatchDenied(t, cs, "p-1", "stale")
+	assertDispatchDenied(t, cs, "p-1", "")
 	roster := callToolJSON[outbound.RosterResponsePayload](t, cs, "corgi_list_workers", map[string]any{
-		"parentTaskId": "p-1", "requiredSkills": []string{"sql"}, "preferredModel": "fast",
+		"parentTaskId": "p-1", "attemptId": attempt, "requiredSkills": []string{"sql"}, "preferredModel": "fast",
 	})
 	if len(roster.Workers) != 1 || roster.Workers[0].AgentID != "wrk-1" {
 		t.Fatalf("unexpected roster: %+v", roster)
 	}
 
 	del := callToolJSON[DelegateTaskOutput](t, cs, "corgi_delegate_task", map[string]any{
-		"parentTaskId": "p-1", "targetAgentId": "wrk-1", "requiredSkills": []string{"sql"}, "preferredModel": "fast",
+		"parentTaskId": "p-1", "attemptId": attempt, "targetAgentId": "wrk-1", "requiredSkills": []string{"sql"}, "preferredModel": "fast",
 		"input": map[string]any{"query": "select 1"},
 	})
 	if del.ChildTaskID != "child-1" || del.Status != "completed" || gotMD["parentTaskId"] != "p-1" || gotMD["targetAgentId"] != "wrk-1" {
@@ -186,12 +228,13 @@ func TestTokenIsolation(t *testing.T) {
 	}
 
 	tr, cs := startTestMCPBridge(t, env.srv.URL, secret, "manager", 1, &logBuf)
-	rawTools, _ := json.Marshal(listTools(t, cs, 6))
+	rawTools, _ := json.Marshal(listTools(t, cs, "manager"))
 	if strings.Contains(string(rawTools), secret) {
 		t.Fatal("secret leaked in tools/list")
 	}
 
-	res, callErr := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "corgi_list_workers", Arguments: map[string]any{}})
+	attempt := receiveParent(t, env, cs)
+	res, callErr := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "corgi_list_workers", Arguments: map[string]any{"parentTaskId": "p-1", "attemptId": attempt}})
 	rawRes, _ := json.Marshal(res)
 	if strings.Contains(string(rawRes), secret) || (callErr != nil && strings.Contains(callErr.Error(), secret)) {
 		t.Fatalf("secret leaked in tool error output: res=%s err=%v", rawRes, callErr)
@@ -226,7 +269,7 @@ func TestWSFallbackToLongPollAndLiveSlots(t *testing.T) {
 	}
 
 	if done := callToolJSON[ToolAckOutput](t, cs, "corgi_complete_task", map[string]any{
-		"taskId": "task-lp", "status": "completed", "output": map[string]any{"ok": true},
+		"taskId": "task-lp", "attemptId": w.AttemptID, "status": "completed", "output": map[string]any{"ok": true},
 	}); !done.OK || tr.AvailableSlots() != 2 {
 		t.Fatalf("expected slot restored to 2, done=%+v avail=%d", done, tr.AvailableSlots())
 	}

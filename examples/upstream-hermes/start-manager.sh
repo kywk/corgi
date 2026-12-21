@@ -20,12 +20,13 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role manager \
     --skills "research-lead,dispatch,synthesis" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 4 \
+    --max-slots 1 \
     --name "hermes-manager"
 fi
 
+unset CORGI_AGENT_TOKEN
 exec hermes run \
-  --config "$SCRIPT_DIR/hermes.config.json" \
+  --config "$SCRIPT_DIR/hermes.config.manager.json" \
   --mcp corgi-manager \
   --skill "$SCRIPT_DIR/../../skills/corgi-agent/SKILL.md" \
-  --prompt "依照 corgi-agent skill 擔任 AI Manager：使用 corgi_wait_task 接單，以 corgi_list_workers 與 corgi_delegate_task 分派子任務。"
+  --prompt "依照 corgi-agent Skill 擔任 manager，只領取一次任務，完成、要求補件或取消後立即結束。"

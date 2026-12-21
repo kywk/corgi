@@ -13,8 +13,8 @@
           "role": "manager",
           "modelProfile": "claude-sonnet-4",
           "skills": ["triage", "delegation", "synthesis"],
-          "maxSlots": 3,
-          "availableSlots": 3
+          "maxSlots": 1,
+          "availableSlots": 1
         }
       },
       {

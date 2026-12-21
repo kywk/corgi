@@ -20,11 +20,11 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role worker \
     --skills "docs-writing,qa-check" \
     --model-profile "gpt-5-mini" \
-    --max-slots 2 \
+    --max-slots 1 \
     --name "pi-worker"
 fi
 
 exec pi --config "$SCRIPT_DIR/pi-agent.toml" \
   --mcp-server corgi-worker \
   --skill "$SCRIPT_DIR/../../skills/corgi-agent/SKILL.md" \
-  "依照 corgi-agent skill 執行 Worker 迴圈：透過 corgi_wait_task 接單並完成任務。"
+  "依照 corgi-agent Skill 擔任 worker，只領取一次任務，完成、要求補件或取消後立即結束。"

@@ -352,12 +352,21 @@ func (s resumeTestStore) HasPriorInputRequired(_ context.Context, key scheduler.
 }
 
 func TestInputRequiredFollowUpOperation(t *testing.T) {
-	att := scheduler.Attempt{Task: scheduler.Task{TaskKey: scheduler.TaskKey{TaskID: "t1"}}, AttemptID: "a1", Input: json.RawMessage(`{"q":1}`)}
+	att := scheduler.Attempt{
+		Task: scheduler.Task{
+			TaskKey:              scheduler.TaskKey{WorkspaceID: "ws", ProjectID: "consumer", TaskID: "t1"},
+			PublicationProjectID: "publisher", Alias: "worker",
+		},
+		AgentID: "agt", AttemptID: "a1", Input: json.RawMessage(`{"projectId":"spoof"}`),
+	}
 	for _, tc := range []struct{ in, want string }{{"", "send"}, {"send", "send"}, {"input", "input"}} {
 		f, err := buildRequestFrame(att, tc.in)
 		var p A2ARequestPayload
 		if err != nil || json.Unmarshal(f.Payload, &p) != nil || p.Operation != tc.want {
 			t.Fatalf("buildRequestFrame(%q) op=%q want %q err=%v", tc.in, p.Operation, tc.want, err)
+		}
+		if p.WorkspaceID != "ws" || p.ProjectID != "consumer" || p.AgentID != "agt" || p.Alias != "worker" {
+			t.Fatalf("wrong dispatch scope: %s", f.Payload)
 		}
 	}
 	hub, eng, _, _ := setupTestHub(t, 2*time.Second, time.Second)

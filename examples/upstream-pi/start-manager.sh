@@ -20,11 +20,12 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role manager \
     --skills "triage,delegation,synthesis" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 3 \
+    --max-slots 1 \
     --name "pi-manager"
 fi
 
-exec pi --config "$SCRIPT_DIR/pi-agent.toml" \
+unset CORGI_AGENT_TOKEN
+exec pi --config "$SCRIPT_DIR/pi-agent.manager.toml" \
   --mcp-server corgi-manager \
   --skill "$SCRIPT_DIR/../../skills/corgi-agent/SKILL.md" \
-  "依照 corgi-agent skill 擔任 AI Manager：呼叫 corgi_wait_task 接收高階目標，並以 corgi_list_workers 與 corgi_delegate_task 指派工班。"
+  "依照 corgi-agent Skill 擔任 manager，只領取一次任務，完成、要求補件或取消後立即結束。"

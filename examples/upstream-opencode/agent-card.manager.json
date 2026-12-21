@@ -13,8 +13,8 @@
           "role": "manager",
           "modelProfile": "claude-sonnet-4",
           "skills": ["orchestration", "planning", "review"],
-          "maxSlots": 4,
-          "availableSlots": 4
+          "maxSlots": 1,
+          "availableSlots": 1
         }
       },
       {

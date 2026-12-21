@@ -40,7 +40,7 @@
         "--model-profile",
         "claude-sonnet-4",
         "--max-slots",
-        "2",
+        "1",
         "--name",
         "opencode-worker"
       ]
@@ -64,7 +64,7 @@
         "--model-profile",
         "claude-sonnet-4",
         "--max-slots",
-        "4",
+        "1",
         "--name",
         "opencode-manager"
       ]

@@ -72,7 +72,7 @@ func runCLI(ctx context.Context, args []string, errOut io.Writer) error {
 		return err
 	}
 	if sub == "mcp" {
-		return RunMCP(ctx, tr, cfg.RuntimeMeta.Role)
+		return RunMCP(ctx, tr)
 	}
 	proxy, err := NewA2AProxy(opts.TargetURL, tr)
 	if err != nil {

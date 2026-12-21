@@ -48,8 +48,9 @@ type Transport struct {
 	logger      *slog.Logger
 	hbNanos     atomic.Int64
 
-	reqMu     sync.RWMutex
-	onRequest func(context.Context, outbound.A2ARequestPayload)
+	reqMu         sync.RWMutex
+	inlineRequest bool
+	onRequest     func(context.Context, outbound.A2ARequestPayload)
 
 	slotMu      sync.Mutex
 	activeTasks map[string]struct{}
@@ -136,7 +137,12 @@ func buildEndpoints(rawBase string) (wsURL, pollURL, sendURL string, err error) 
 }
 
 func (t *Transport) SetRequestHandler(fn func(context.Context, outbound.A2ARequestPayload)) {
+	t.setRequestHandler(fn, false)
+}
+
+func (t *Transport) setRequestHandler(fn func(context.Context, outbound.A2ARequestPayload), inline bool) {
 	t.reqMu.Lock()
+	t.inlineRequest = inline
 	t.onRequest = fn
 	t.reqMu.Unlock()
 }
@@ -239,12 +245,17 @@ func (t *Transport) handleIncomingFrame(ctx context.Context, frame outbound.Fram
 		if !t.longPollMode.Load() && ackID != "" {
 			_ = t.sendNonBlocking(ctx, outbound.Frame{FrameType: outbound.FrameAck, CorrelationID: ackID})
 		}
+		t.reqMu.RLock()
+		fn, inline := t.onRequest, t.inlineRequest
+		t.reqMu.RUnlock()
+		// MCP updates attempt and slot ownership in wire order.
+		if inline && fn != nil {
+			fn(ctx, req)
+			return
+		}
 		if req.Operation != "cancel" {
 			t.AcquireSlot(req.TaskID)
 		}
-		t.reqMu.RLock()
-		fn := t.onRequest
-		t.reqMu.RUnlock()
 		if fn != nil {
 			go fn(ctx, req)
 		}

@@ -20,7 +20,7 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role worker \
     --skills "research,summarization,sql" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 3 \
+    --max-slots 1 \
     --name "hermes-worker"
 fi
 
@@ -28,4 +28,4 @@ exec hermes run \
   --config "$SCRIPT_DIR/hermes.config.json" \
   --mcp corgi-worker \
   --skill "$SCRIPT_DIR/../../skills/corgi-agent/SKILL.md" \
-  --prompt "依照 corgi-agent skill 啟動 Worker 迴圈，呼叫 corgi_wait_task 接取任務並回報進度與成果。"
+  --prompt "依照 corgi-agent Skill 擔任 worker，只領取一次任務，完成、要求補件或取消後立即結束。"

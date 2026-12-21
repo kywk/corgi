@@ -35,6 +35,10 @@ type TaskPart struct {
 type WaitTaskInput struct{}
 
 type WaitTaskOutput struct {
+	WorkspaceID  string     `json:"workspaceId"`
+	ProjectID    string     `json:"projectId"`
+	AgentID      string     `json:"agentId"`
+	Alias        string     `json:"alias"`
 	TaskID       string     `json:"taskId"`
 	ContextID    string     `json:"contextId,omitempty"`
 	ParentTaskID string     `json:"parentTaskId,omitempty"`
@@ -44,22 +48,25 @@ type WaitTaskOutput struct {
 }
 
 type ReportProgressInput struct {
+	AttemptID  string `json:"attemptId"`
 	TaskID     string `json:"taskId"`
 	StatusText string `json:"statusText"`
 	Artifact   any    `json:"artifact,omitempty"`
 }
 
 type RequestInputParams struct {
-	TaskID string         `json:"taskId"`
-	Prompt string         `json:"prompt"`
-	Schema map[string]any `json:"schema,omitempty"`
+	AttemptID string         `json:"attemptId"`
+	TaskID    string         `json:"taskId"`
+	Prompt    string         `json:"prompt"`
+	Schema    map[string]any `json:"schema,omitempty"`
 }
 
 type CompleteTaskInput struct {
-	TaskID string               `json:"taskId"`
-	Status string               `json:"status"`
-	Output any                  `json:"output,omitempty"`
-	Usage  *billing.UsageReport `json:"usage,omitempty"`
+	AttemptID string               `json:"attemptId"`
+	TaskID    string               `json:"taskId"`
+	Status    string               `json:"status"`
+	Output    any                  `json:"output,omitempty"`
+	Usage     *billing.UsageReport `json:"usage,omitempty"`
 }
 
 type ToolAckOutput struct {
@@ -69,13 +76,15 @@ type ToolAckOutput struct {
 }
 
 type ListWorkersInput struct {
-	ParentTaskID   string   `json:"parentTaskId,omitempty"`
+	AttemptID      string   `json:"attemptId"`
+	ParentTaskID   string   `json:"parentTaskId"`
 	RequiredSkills []string `json:"requiredSkills,omitempty"`
 	PreferredModel string   `json:"preferredModel,omitempty"`
 	IncludeOffline bool     `json:"includeOffline,omitempty"`
 }
 
 type DelegateTaskInput struct {
+	AttemptID      string   `json:"attemptId"`
 	ParentTaskID   string   `json:"parentTaskId"`
 	TargetAgentID  string   `json:"targetAgentId,omitempty"`
 	RequiredSkills []string `json:"requiredSkills,omitempty"`
@@ -94,15 +103,14 @@ type DelegateTaskOutput struct {
 
 type MCPBridge struct {
 	tr       *Transport
-	role     string
 	incoming chan WaitTaskOutput
 
 	mu     sync.Mutex
 	active map[string]activeTask
 }
 
-func RunMCP(ctx context.Context, tr *Transport, role string) error {
-	srv, _ := NewMCPServer(tr, role)
+func RunMCP(ctx context.Context, tr *Transport) error {
+	srv, _ := NewMCPServer(tr)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -118,16 +126,18 @@ func RunMCP(ctx context.Context, tr *Transport, role string) error {
 	return nil
 }
 
-func NewMCPServer(tr *Transport, role string) (*mcp.Server, *MCPBridge) {
+func NewMCPServer(tr *Transport) (*mcp.Server, *MCPBridge) {
 	b := &MCPBridge{
 		tr:       tr,
-		role:     role,
 		incoming: make(chan WaitTaskOutput, 64),
 		active:   map[string]activeTask{},
 	}
-	tr.SetRequestHandler(b.handleRequest)
+	tr.setRequestHandler(b.handleRequest, true)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "corgi-bridge", Version: "1.0.0"}, nil)
+	if tr.runtimeMeta.Role != "worker" && !b.isManager() {
+		return srv, b
+	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "corgi_wait_task",
 		Description: "Block until the next assigned task or input-required follow-up arrives from Gateway",
@@ -145,7 +155,7 @@ func NewMCPServer(tr *Transport, role string) (*mcp.Server, *MCPBridge) {
 		Description: "Finish an active task with completed or failed status, output, and optional usage/v1 metrics",
 	}, b.completeTask)
 
-	if role == "manager" {
+	if b.isManager() {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "corgi_list_workers",
 			Description: "Query available worker agents and live slot capacity in the authorized scope",
@@ -160,13 +170,11 @@ func NewMCPServer(tr *Transport, role string) (*mcp.Server, *MCPBridge) {
 
 func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPayload) {
 	if req.Operation == "cancel" {
-		b.mu.Lock()
-		delete(b.active, req.TaskID)
-		b.mu.Unlock()
-		b.tr.ReleaseSlot(req.TaskID)
+		b.finishLocalTask(req.TaskID, req.AttemptID)
 		return
 	}
 	b.mu.Lock()
+	b.tr.AcquireSlot(req.TaskID)
 	b.active[req.TaskID] = activeTask{
 		TaskID:       req.TaskID,
 		ContextID:    req.ContextID,
@@ -177,6 +185,10 @@ func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPa
 	b.mu.Unlock()
 
 	delivery := WaitTaskOutput{
+		WorkspaceID:  req.WorkspaceID,
+		ProjectID:    req.ProjectID,
+		AgentID:      req.AgentID,
+		Alias:        req.Alias,
 		TaskID:       req.TaskID,
 		ContextID:    req.ContextID,
 		ParentTaskID: req.ParentTaskID,
@@ -186,21 +198,32 @@ func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPa
 	}
 	select {
 	case b.incoming <- delivery:
-	case <-ctx.Done():
+	default:
+		// A full queue must not block cancellation on the transport reader.
+		go func() {
+			select {
+			case b.incoming <- delivery:
+			case <-ctx.Done():
+			}
+		}()
 	}
 }
 
 func (b *MCPBridge) waitTask(ctx context.Context, _ *mcp.CallToolRequest, _ WaitTaskInput) (*mcp.CallToolResult, WaitTaskOutput, error) {
-	select {
-	case task := <-b.incoming:
-		return nil, task, nil
-	case <-ctx.Done():
-		return nil, WaitTaskOutput{}, b.tr.SafeErr(ctx.Err())
+	for {
+		select {
+		case task := <-b.incoming:
+			if _, err := b.getActiveTask(task.TaskID, task.AttemptID); err == nil {
+				return nil, task, nil
+			}
+		case <-ctx.Done():
+			return nil, WaitTaskOutput{}, b.tr.SafeErr(ctx.Err())
+		}
 	}
 }
 
 func (b *MCPBridge) reportProgress(ctx context.Context, _ *mcp.CallToolRequest, in ReportProgressInput) (*mcp.CallToolResult, ToolAckOutput, error) {
-	att, err := b.getActiveTask(in.TaskID)
+	att, err := b.getActiveTask(in.TaskID, in.AttemptID)
 	if err != nil {
 		return nil, ToolAckOutput{}, err
 	}
@@ -222,7 +245,7 @@ func (b *MCPBridge) reportProgress(ctx context.Context, _ *mcp.CallToolRequest, 
 }
 
 func (b *MCPBridge) requestInput(ctx context.Context, _ *mcp.CallToolRequest, in RequestInputParams) (*mcp.CallToolResult, ToolAckOutput, error) {
-	att, err := b.getActiveTask(in.TaskID)
+	att, err := b.getActiveTask(in.TaskID, in.AttemptID)
 	if err != nil {
 		return nil, ToolAckOutput{}, err
 	}
@@ -249,7 +272,7 @@ func (b *MCPBridge) requestInput(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err := b.tr.SendEvent(ctx, att.AttemptID, ev); err != nil {
 		return nil, ToolAckOutput{}, b.tr.SafeErr(err)
 	}
-	b.finishLocalTask(att.TaskID)
+	b.finishLocalTask(att.TaskID, att.AttemptID)
 	return nil, ToolAckOutput{OK: true, TaskID: att.TaskID, Status: "input-required"}, nil
 }
 
@@ -257,7 +280,7 @@ func (b *MCPBridge) completeTask(ctx context.Context, _ *mcp.CallToolRequest, in
 	if in.Status != "completed" && in.Status != "failed" {
 		return nil, ToolAckOutput{}, fmt.Errorf("invalid status %q (must be completed or failed)", in.Status)
 	}
-	att, err := b.getActiveTask(in.TaskID)
+	att, err := b.getActiveTask(in.TaskID, in.AttemptID)
 	if err != nil {
 		return nil, ToolAckOutput{}, err
 	}
@@ -285,13 +308,28 @@ func (b *MCPBridge) completeTask(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err := b.tr.SendEvent(ctx, att.AttemptID, ev); err != nil {
 		return nil, ToolAckOutput{}, b.tr.SafeErr(err)
 	}
-	b.finishLocalTask(att.TaskID)
+	b.finishLocalTask(att.TaskID, att.AttemptID)
 	return nil, ToolAckOutput{OK: true, TaskID: att.TaskID, Status: in.Status}, nil
 }
 
+func (b *MCPBridge) isManager() bool {
+	return b.tr.runtimeMeta.Role == "manager"
+}
+
+func (b *MCPBridge) authorizeDispatch(parent, attemptID string) error {
+	if !b.isManager() {
+		return errors.New("manager role required")
+	}
+	if parent == "" {
+		return errors.New("parentTaskId is required")
+	}
+	_, err := b.getActiveTask(parent, attemptID)
+	return err
+}
+
 func (b *MCPBridge) listWorkers(ctx context.Context, _ *mcp.CallToolRequest, in ListWorkersInput) (*mcp.CallToolResult, outbound.RosterResponsePayload, error) {
-	if b.role != "manager" {
-		return nil, outbound.RosterResponsePayload{}, errors.New("manager role required")
+	if err := b.authorizeDispatch(in.ParentTaskID, in.AttemptID); err != nil {
+		return nil, outbound.RosterResponsePayload{}, err
 	}
 	resp, err := b.tr.RequestRoster(ctx, outbound.RosterQueryPayload{
 		ParentTaskID:   in.ParentTaskID,
@@ -306,11 +344,8 @@ func (b *MCPBridge) listWorkers(ctx context.Context, _ *mcp.CallToolRequest, in 
 }
 
 func (b *MCPBridge) delegateTask(ctx context.Context, _ *mcp.CallToolRequest, in DelegateTaskInput) (*mcp.CallToolResult, DelegateTaskOutput, error) {
-	if b.role != "manager" {
-		return nil, DelegateTaskOutput{}, errors.New("manager role required")
-	}
-	if in.ParentTaskID == "" {
-		return nil, DelegateTaskOutput{}, errors.New("parentTaskId is required")
+	if err := b.authorizeDispatch(in.ParentTaskID, in.AttemptID); err != nil {
+		return nil, DelegateTaskOutput{}, err
 	}
 	inputRaw, err := marshalOutput(in.Input)
 	if err != nil {
@@ -346,9 +381,12 @@ func (b *MCPBridge) delegateTask(ctx context.Context, _ *mcp.CallToolRequest, in
 	return nil, out, nil
 }
 
-func (b *MCPBridge) getActiveTask(taskID string) (activeTask, error) {
+func (b *MCPBridge) getActiveTask(taskID, attemptID string) (activeTask, error) {
 	if taskID == "" {
 		return activeTask{}, errors.New("taskId is required")
+	}
+	if attemptID == "" {
+		return activeTask{}, errors.New("attemptId is required")
 	}
 	b.mu.Lock()
 	att, ok := b.active[taskID]
@@ -356,12 +394,18 @@ func (b *MCPBridge) getActiveTask(taskID string) (activeTask, error) {
 	if !ok {
 		return activeTask{}, fmt.Errorf("unknown or inactive task %q", taskID)
 	}
+	if att.AttemptID != attemptID {
+		return activeTask{}, errors.New("attemptId does not match the active task")
+	}
 	return att, nil
 }
 
-func (b *MCPBridge) finishLocalTask(taskID string) {
+func (b *MCPBridge) finishLocalTask(taskID, attemptID string) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if attemptID == "" || b.active[taskID].AttemptID != attemptID {
+		return
+	}
 	delete(b.active, taskID)
-	b.mu.Unlock()
 	b.tr.ReleaseSlot(taskID)
 }

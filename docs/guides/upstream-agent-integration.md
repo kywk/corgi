@@ -104,7 +104,7 @@ corgi-bridge mcp \
   --role worker \
   --skills "code-review,refactor" \
   --model-profile claude-sonnet-4 \
-  --max-slots 2 \
+  --max-slots 1 \
   --name my-worker
 
 # 模式 2：A2A 反向代理（轉發至內網本機原生 A2A v1.0 HTTP Server）
@@ -122,6 +122,10 @@ corgi-bridge a2a-proxy \
 ### 4.2 標準 MCP Tools 與 `skills/corgi-agent/SKILL.md`
 
 請讓開源框架直接載入 [../../skills/corgi-agent/SKILL.md](../../skills/corgi-agent/SKILL.md)。`corgi-bridge mcp` 依角色暴露以下工具：
+
+`corgi_wait_task` 回傳排程器核定的 `workspaceId`、`projectId`、`agentId`、`alias` 與本次 `taskId`、`attemptId`。宿主須逐一對照部署核准範圍。子案使用任務所屬 Project。拒絕缺值、混用父案或從 input 取身分。其餘五個工具必填本次 `attemptId`。進度、補件、完成另帶 `taskId`，花名冊與委派另帶進行中的 `parentTaskId`。補件續接以新領件的代次為準。代次不符會拒絕呼叫，立即停止舊執行者。
+
+部署時同步更新 Gateway、Bridge 與上游宿主。參考[單件宿主與模型輸出](../../examples/upstream-structured/README.md)。逐次新建程序，結束或中斷即銷毀。框架本身的本機工具權限由部署者另行限制。
 
 | MCP Tool | 適用角色 | 用途 |
 | --- | --- | --- |

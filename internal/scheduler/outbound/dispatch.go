@@ -77,6 +77,9 @@ func buildRequestFrame(att scheduler.Attempt, operation string) (Frame, error) {
 		Parts:     a2a.ContentParts{a2a.NewDataPart(att.Input)},
 	}
 	req := A2ARequestPayload{
+		WorkspaceID:    att.WorkspaceID,
+		ProjectID:      att.ProjectID,
+		AgentID:        att.AgentID,
 		Operation:      operation,
 		TaskID:         att.TaskID,
 		ContextID:      att.ContextID,

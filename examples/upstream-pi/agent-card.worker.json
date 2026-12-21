@@ -13,8 +13,8 @@
           "role": "worker",
           "modelProfile": "gpt-5-mini",
           "skills": ["docs-writing", "qa-check"],
-          "maxSlots": 2,
-          "availableSlots": 2
+          "maxSlots": 1,
+          "availableSlots": 1
         }
       },
       {

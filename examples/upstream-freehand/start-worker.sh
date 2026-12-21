@@ -20,11 +20,11 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role worker \
     --skills "workflow,automation,data-prep" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 2 \
+    --max-slots 1 \
     --name "freehand-worker"
 fi
 
 exec freehand --mcp-config "$SCRIPT_DIR/freehand.mcp.json" \
   --mcp-server corgi-worker \
   --skill "$SCRIPT_DIR/../../skills/corgi-agent/SKILL.md" \
-  --task "依照 corgi-agent skill 執行 Worker 迴圈，以 corgi_wait_task 等待任務並回報進度與結果。"
+  --task "依照 corgi-agent Skill 擔任 worker，只領取一次任務，完成、要求補件或取消後立即結束。"

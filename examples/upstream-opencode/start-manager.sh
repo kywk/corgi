@@ -20,9 +20,10 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
     --role manager \
     --skills "orchestration,planning,review" \
     --model-profile "claude-sonnet-4" \
-    --max-slots 4 \
+    --max-slots 1 \
     --name "opencode-manager"
 fi
 
-echo "請確認 opencode.json 已啟用 corgi-manager 並停用 corgi-worker。" >&2
-exec opencode run "請依照 corgi-agent skill 擔任 AI Manager：呼叫 corgi_wait_task 接單，並用 corgi_list_workers 與 corgi_delegate_task 協調專案工班。"
+unset CORGI_AGENT_TOKEN
+export OPENCODE_CONFIG_CONTENT='{"mcp": {"corgi-worker": {"enabled": false}, "corgi-manager": {"enabled": true}}}'
+exec opencode run "依照 corgi-agent Skill 擔任 manager，只領取一次任務，完成、要求補件或取消後立即結束。"

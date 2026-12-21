@@ -38,7 +38,7 @@ export CORGI_AGENT_TOKEN="corgi_agt_example_placeholder"
 # 先驗證 bridge 連線與 AgentCard 註冊（Ctrl+C 結束）
 DRY_RUN=1 ./start-worker.sh
 
-# 正式啟動 OpenCode Worker 迴圈
+# 正式啟動 OpenCode Worker 單次任務
 ./start-worker.sh
 ```
 
@@ -47,5 +47,11 @@ DRY_RUN=1 ./start-worker.sh
 ### 3. 切換為 AI Manager（工頭）模式
 
 1. 在 Corgi 管理台建立 `role=manager` 的 Outbound Agent 並核發 Token，存成唯讀檔 `/etc/corgi/manager-token`（`chmod 600`）。
-2. 在 `opencode.json` 將 `mcp.corgi-worker.enabled` 改為 `false`，並將 `mcp.corgi-manager.enabled` 改為 `true`。
+2. 啟動腳本以 `OPENCODE_CONFIG_CONTENT` 切換角色，只啟用對應的 MCP 伺服器。
 3. 執行 `./start-manager.sh`：除了基礎四個工具外，OpenCode 還會取得 `corgi_list_workers` 與 `corgi_delegate_task`，可依 `requiredSkills` 與 `preferredModel` 委派子任務給同專案已核准在線的 Worker。
+
+## MCP 單次執行
+
+每次啟動只開一個角色、一個槽位。除接單外，每次工具呼叫都要帶領件時的 `attemptId`。Worker 可接單、回報進度、要求補件及完成任務。Manager 另可查詢與委派，兩者都必須帶執行中父任務的 `parentTaskId`。Worker 直接呼叫管理工具會被拒絕。
+
+宿主須在完成、要求補件、取消或崩潰後回收程序與對話。補件另起程序，只恢復已核對身分、範圍及任務的狀態。單槽位無法隔離對話，未驗證隔離前禁止重用程序。

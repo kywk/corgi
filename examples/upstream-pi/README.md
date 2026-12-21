@@ -13,8 +13,8 @@
 
 | 檔案 | 用途 |
 | --- | --- |
-| `pi-agent.toml` | Pi Agent 設定：掛載 `../../skills/corgi-agent/SKILL.md` 與外部 LLM Gateway |
-| `mcp-config.json` | 定義 `corgi-worker` 與 `corgi-manager` 兩組 `corgi-bridge mcp` 伺服器 |
+| `pi-agent.toml`、`pi-agent.manager.toml` | Pi Agent 設定：掛載 `../../skills/corgi-agent/SKILL.md` 與外部 LLM Gateway |
+| `mcp-config.json`、`mcp-config.manager.json` | 分別定義 `corgi-worker` 與 `corgi-manager` 兩組 `corgi-bridge mcp` 伺服器 |
 | `agent-card.worker.json` | Worker 角色標準 A2A `AgentCard` |
 | `agent-card.manager.json` | AI Manager 角色標準 A2A `AgentCard`（含 `manager-dispatch/v1`） |
 | `start-worker.sh` | Worker 模式啟動腳本（`DRY_RUN=1` 可獨立測試 `corgi-bridge`） |
@@ -39,3 +39,9 @@ DRY_RUN=1 ./start-worker.sh
 # 3. 啟動 Pi AI Manager（六個 MCP 工具：額外啟用 corgi_list_workers / corgi_delegate_task）
 CORGI_TOKEN_FILE=/etc/corgi/pi-manager-token ./start-manager.sh
 ```
+
+## MCP 單次執行
+
+每次啟動只開一個角色、一個槽位。除接單外，每次工具呼叫都要帶領件時的 `attemptId`。Worker 可接單、回報進度、要求補件及完成任務。Manager 另可查詢與委派，兩者都必須帶執行中父任務的 `parentTaskId`。Worker 直接呼叫管理工具會被拒絕。
+
+宿主須在完成、要求補件、取消或崩潰後回收程序與對話。補件另起程序，只恢復已核對身分、範圍及任務的狀態。單槽位無法隔離對話，未驗證隔離前禁止重用程序。

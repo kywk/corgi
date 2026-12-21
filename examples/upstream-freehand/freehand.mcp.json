@@ -23,31 +23,9 @@
         "--model-profile",
         "claude-sonnet-4",
         "--max-slots",
-        "2",
+        "1",
         "--name",
         "freehand-worker"
-      ]
-    },
-    "corgi-manager": {
-      "command": "corgi-bridge",
-      "args": [
-        "mcp",
-        "--gateway-url",
-        "https://gateway.example.com",
-        "--token-file",
-        "/etc/corgi/freehand-manager-token",
-        "--agent-card",
-        "./agent-card.manager.json",
-        "--role",
-        "manager",
-        "--skills",
-        "orchestration,automation,review",
-        "--model-profile",
-        "claude-sonnet-4",
-        "--max-slots",
-        "4",
-        "--name",
-        "freehand-manager"
       ]
     }
   }

@@ -117,7 +117,7 @@ func startTestMCPBridge(t *testing.T, gwURL, token, role string, maxSlots int, l
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, _ := NewMCPServer(tr, role)
+	srv, _ := NewMCPServer(tr)
 	sT, cT := mcp.NewInMemoryTransports()
 
 	ctx, cancel := context.WithCancel(t.Context())

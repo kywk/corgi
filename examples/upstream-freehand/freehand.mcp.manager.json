@@ -1,0 +1,32 @@
+{
+  "skillPath": "../../skills/corgi-agent/SKILL.md",
+  "llmGateway": {
+    "baseUrlEnv": "LLM_GATEWAY_BASE_URL",
+    "apiKeyEnv": "LLM_GATEWAY_API_KEY",
+    "modelProfile": "claude-sonnet-4"
+  },
+  "mcpServers": {
+    "corgi-manager": {
+      "command": "corgi-bridge",
+      "args": [
+        "mcp",
+        "--gateway-url",
+        "https://gateway.example.com",
+        "--token-file",
+        "/etc/corgi/freehand-manager-token",
+        "--agent-card",
+        "./agent-card.manager.json",
+        "--role",
+        "manager",
+        "--skills",
+        "orchestration,automation,review",
+        "--model-profile",
+        "claude-sonnet-4",
+        "--max-slots",
+        "1",
+        "--name",
+        "freehand-manager"
+      ]
+    }
+  }
+}

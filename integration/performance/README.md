@@ -39,3 +39,19 @@ export CORGI_REPLAY_VERSION="$(git rev-parse --short HEAD)"
 go test -tags replay -run '^TestReplayAdmission$' -count=1 -v ./internal/dataplane/a2a
 python3 -B integration/performance/replay.py --concurrency 1 "$CORGI_REPLAY_DIR"/admission-*.jsonl
 ```
+
+## 單件宿主與隔離
+
+先設定專用測試目錄 TMPDIR、Go 快取與 Python 虛擬環境。從根目錄執行，CP_ROOT 與 LADDI_ROOT 指向同批工作樹。需要 Python 3.11 以上及測試依賴 websockets 17、Laddi 的 agent/host/requirements.txt。
+
+```sh
+go test -race ./cmd/corgi-bridge ./internal/scheduler/outbound -run 'TestMCP|TestWSMultiplexed|TestWSFallback'
+go build -o "$TMPDIR/corgi-bridge" ./cmd/corgi-bridge
+python3 -B -m unittest discover -s examples/upstream-structured
+python3 -B integration/performance/host_probe.py --bridge "$TMPDIR/corgi-bridge" --cp "$CP_ROOT" --laddi "$LADDI_ROOT"
+python3 -B integration/performance/lifecycle.py
+```
+
+host_probe 使用實際 Bridge、stdio 與兩個產品的 outbound 函式，僅開 loopback 連線。Gateway 與 OpenCode 為替身。兩個產品各驗一次成功、一次跨專案拒絕且零推論。只使用受信任的同版程式碼。
+
+lifecycle 以相同分類替身各執行 100 次。cold 從建程序起算，blank 從空白程序就緒起算，resident 重複使用同一程序，僅作對照。cycle_p95_ms 另含每次實際建立與銷毀，resident 不含一次性啟停。峰值是個別 Python 子程序 RSS。A 留下測試檔案及環境變數，B 在共用對照組必須能偵測，在正常、取消與崩潰後的新程序均不可見。未涵蓋瀏覽器、模型快取及外部服務。

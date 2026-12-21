@@ -1,0 +1,14 @@
+[agent]
+name = "pi-corgi-agent"
+skill_files = ["../../skills/corgi-agent/SKILL.md"]
+mcp_config = "./mcp-config.manager.json"
+
+[llm_gateway]
+provider = "openai-compatible"
+base_url_env = "LLM_GATEWAY_BASE_URL"
+api_key_env = "LLM_GATEWAY_API_KEY"
+default_model = "gpt-5-mini"
+
+[security]
+# 嚴禁在系統提示詞或工具輸出洩漏 CORGI_AGENT_TOKEN 或 token 檔案內容
+redact_env_keys = ["CORGI_AGENT_TOKEN", "LLM_GATEWAY_API_KEY"]
