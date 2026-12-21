@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
+	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2acrypto"
@@ -30,8 +30,9 @@ func card(p protocol.Publication, url string) *a2a.AgentCard {
 			a2a.NewAgentInterface(url+"/http/v1", a2a.TransportProtocolHTTPJSON),
 			a2a.NewAgentInterface(url+"/a2a", a2a.TransportProtocolJSONRPC),
 		},
-		Capabilities:      a2a.AgentCapabilities{ExtendedAgentCard: true, Extensions: []a2a.AgentExtension{{URI: ReceiptURI}, {URI: ResourcesURI}}, Streaming: p.Streaming, PushNotifications: p.Push},
-		DefaultInputModes: []string{"application/json"}, DefaultOutputModes: []string{"application/json"},
+		Capabilities:         a2a.AgentCapabilities{ExtendedAgentCard: true, Extensions: []a2a.AgentExtension{{URI: ReceiptURI}, {URI: ResourcesURI}}, Streaming: p.Streaming, PushNotifications: p.Push},
+		DefaultInputModes:    []string{"application/json", "text/plain", "application/octet-stream"},
+		DefaultOutputModes:   []string{"application/json", "text/plain", "application/octet-stream"},
 		Skills:               []a2a.AgentSkill{{ID: p.Alias, Name: p.Alias, Description: p.Capability, Tags: []string{p.Capability}}},
 		SecuritySchemes:      a2a.NamedSecuritySchemes{"bearer": a2a.HTTPAuthSecurityScheme{Scheme: "bearer"}},
 		SecurityRequirements: a2a.SecurityRequirementsOptions{{"bearer": {}}},
@@ -79,6 +80,8 @@ func apiError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrRateLimited):
+		return a2a.NewError(a2a.ErrServerError, err.Error()).WithDetails(map[string]any{"reason": "rate_limited"})
 	case errors.Is(err, protocol.ErrInvalid), errors.Is(err, protocol.ErrState):
 		return a2a.ErrInvalidParams
 	case errors.Is(err, protocol.ErrMissing):
@@ -92,10 +95,24 @@ func apiError(err error) error {
 	}
 }
 
-func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Task, protocol.Publication, error) {
-	var empty protocol.Task
+func acceptsSupportedOutputMode(modes []string) bool {
+	if len(modes) == 0 {
+		return true
+	}
+	for _, raw := range modes {
+		mode := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+		switch mode {
+		case "*/*", "application/json", "text/plain", "application/octet-stream", "text/*", "application/*":
+			return true
+		}
+	}
+	return false
+}
+
+func (h handler) prepareSend(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Message, protocol.Publication, error) {
+	var emptyMsg protocol.Message
 	if r.Message == nil {
-		return empty, protocol.Publication{}, a2a.ErrInvalidParams
+		return emptyMsg, protocol.Publication{}, a2a.ErrInvalidParams
 	}
 	action := "invoke"
 	if r.Message.TaskID != "" {
@@ -103,44 +120,56 @@ func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream boo
 	}
 	p, err := h.service.Resolve(ctx, protocol.Target{Alias: h.alias, Action: action, TaskID: string(r.Message.TaskID), MessageID: r.Message.ID})
 	if err != nil {
-		return empty, p, apiError(err)
+		return emptyMsg, p, apiError(err)
 	}
 	if stream && !p.Streaming {
-		return empty, p, a2a.ErrUnsupportedOperation
+		return emptyMsg, p, a2a.ErrUnsupportedOperation
 	}
 	if c := r.Config; c != nil {
 		if c.PushConfig != nil {
 			if !p.Push {
-				return empty, p, a2a.ErrPushNotificationNotSupported
+				return emptyMsg, p, a2a.ErrPushNotificationNotSupported
 			}
 			if c.PushConfig.URL == "" || c.PushConfig.TaskID != "" && c.PushConfig.TaskID != r.Message.TaskID {
-				return empty, p, a2a.ErrInvalidParams
+				return emptyMsg, p, a2a.ErrInvalidParams
 			}
 			if c.PushConfig.Auth != nil || c.PushConfig.Token != "" {
-				return empty, p, a2a.ErrUnsupportedOperation
+				return emptyMsg, p, a2a.ErrUnsupportedOperation
 			}
 		}
-		if len(c.AcceptedOutputModes) > 0 && !slices.Contains(c.AcceptedOutputModes, "application/json") && !slices.Contains(c.AcceptedOutputModes, "*/*") {
-			return empty, p, a2a.ErrUnsupportedContentType
+		if !acceptsSupportedOutputMode(c.AcceptedOutputModes) {
+			return emptyMsg, p, a2a.ErrUnsupportedContentType
 		}
 		if c.HistoryLength != nil && *c.HistoryLength < 0 {
-			return empty, p, a2a.ErrInvalidParams
+			return emptyMsg, p, a2a.ErrInvalidParams
 		}
 	}
 	msg, err := message(h.alias, r.Message)
 	if err != nil {
-		return empty, p, err
+		return emptyMsg, p, err
 	}
 	msg.Resolution = p.Resolution
-	t, err := h.service.Send(ctx, msg)
-	if err == nil && r.Config != nil && r.Config.PushConfig != nil {
+	return msg, p, nil
+}
+
+func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Task, protocol.Publication, error) {
+	msg, p, err := h.prepareSend(ctx, r, stream)
+	if err != nil {
+		return protocol.Task{}, p, err
+	}
+	t, err := h.service.Send(withParts(ctx, r.Message.Parts), msg)
+	if err != nil {
+		captureRateLimit(ctx, err)
+		return t, p, apiError(err)
+	}
+	if r.Config != nil && r.Config.PushConfig != nil {
 		cfg := *r.Config.PushConfig
 		cfg.TaskID = a2a.TaskID(t.ID)
 		if _, err := h.CreateTaskPushConfig(ctx, &cfg); err != nil {
 			return t, p, err
 		}
 	}
-	return t, p, apiError(err)
+	return t, p, nil
 }
 
 func (h handler) SendMessage(ctx context.Context, r *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {

@@ -1,11 +1,16 @@
 package identity
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/database"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func TestScopedRoles(t *testing.T) {
@@ -126,5 +131,58 @@ func TestSessionCSRFRefresh(t *testing.T) {
 	r.Header.Set("X-CSRF-Token", sessionCSRF(cookie))
 	if !validCSRF(r, stored) {
 		t.Fatal("refreshed CSRF rejected")
+	}
+}
+
+func TestAdminQueriesDB(t *testing.T) {
+	ctx := t.Context()
+	db, err := database.Open(ctx, testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := New(db)
+	if err := store.PutWorkspace(ctx, Workspace{ID: "w1", Name: "WS One", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutWorkspace(ctx, Workspace{ID: "w2", Name: "WS Off", Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAdmin(ctx, AdminUser{ID: "u1", Login: "alice", Enabled: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRole(ctx, "u1", Assignment{Scope: Scope{WorkspaceID: "w1"}, Role: "workspace admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRole(ctx, "u1", Assignment{Scope: Scope{WorkspaceID: "w2"}, Role: "workspace admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,slug,name) VALUES('w1','p1','p1','P1'),('w2','p2','p2','P2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutClient(ctx, AccessClient{WorkspaceID: "w1", ClientID: "c1", Name: "Cli", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceGrants(ctx, ClientRef{WorkspaceID: "w1", ClientID: "c1"}, []string{"p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.IssueKey(ctx, APIKey{ClientRef: ClientRef{WorkspaceID: "w1", ClientID: "c1"}, KeyID: "k1", Projects: []string{"p1"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.ListAdminWorkspaces(ctx, "u1")
+	if err != nil || len(ws) != 1 || ws[0].ID != "w1" || ws[0].Role != "workspace admin" {
+		t.Fatalf("ListAdminWorkspaces = %+v, err=%v", ws, err)
+	}
+	scopes, err := store.ListAdminScopes(ctx, "u1")
+	if err != nil || len(scopes) != 1 || scopes[0] != (Scope{WorkspaceID: "w1", ProjectID: "p1"}) {
+		t.Fatalf("ListAdminScopes = %+v, err=%v", scopes, err)
+	}
+	cid, err := store.LookupAPIKeyClient(ctx, "w1", "k1")
+	if err != nil || cid != "c1" {
+		t.Fatalf("LookupAPIKeyClient = %q, err=%v", cid, err)
+	}
+	if _, err := store.LookupAPIKeyClient(ctx, "w1", "missing"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("LookupAPIKeyClient missing err = %v, want pgx.ErrNoRows", err)
 	}
 }

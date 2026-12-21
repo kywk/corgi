@@ -14,8 +14,8 @@ import (
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
-	remote "github.com/whippet/corgi/internal/connector/a2a"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/registry"
@@ -40,6 +40,23 @@ type Billing interface {
 	Reserve(context.Context, billing.Task, string, string, string, time.Time) (billing.Reservation, error)
 }
 
+// TargetMember describes an enabled Direct or Outbound upstream agent in a route.
+type TargetMember struct {
+	ProjectID      string
+	AgentID        string
+	ConnectionMode string
+	Role           string
+	Endpoint       string
+	AuthType       string
+	AuthConfig     json.RawMessage
+	CredentialRef  string
+	Capacity       int
+	AgentCard      json.RawMessage
+	Version        int64
+	Streaming      bool
+	Interface      *registry.Interface
+}
+
 // Route is a server-owned, authorized publication revision. For existing
 // tasks the repository resolves the original revision and upstream IDs.
 type Route struct {
@@ -47,7 +64,10 @@ type Route struct {
 	protocol.Publication
 	Revision                  int64
 	Requirements              map[string]string
+	GroupID                   string
+	Members                   []TargetMember
 	Remote                    *registry.Interface
+	RemoteMember              *TargetMember
 	RemoteTask, RemoteContext string
 	Amount, Currency          string
 }
@@ -70,11 +90,18 @@ type Caller struct {
 	KeyID, Tenant string
 }
 type Dispatcher struct {
-	Identity  Identity
-	Catalog   Catalog
-	Scheduler Scheduler
-	Billing   Billing
-	Open      func(context.Context, Caller) (Repository, error)
+	Identity       Identity
+	Catalog        Catalog
+	Scheduler      Scheduler
+	Billing        Billing
+	Usage          UsageReconciler
+	KeyRing        *crypto.KeyRing
+	Allowlist      httpkit.UpstreamAllowlist
+	RateLimiter    RateLimiter
+	Outbound       OutboundDispatcher
+	Events         TaskEventSubscriber
+	UpstreamClient *http.Client
+	Open           func(context.Context, Caller) (Repository, error)
 }
 
 func (d Dispatcher) APIKey(workspace string) Bind {
@@ -170,17 +197,6 @@ func (s *dispatch) Resolve(ctx context.Context, q protocol.Target) (protocol.Pub
 	return p.Publication, err
 }
 
-var upstream = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: httpkit.SafeDialContext, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: time.Minute}}
-
-func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op string) (protocol.Task, error) {
-	req := remote.Request{Operation: op, MessageID: m.MessageID, TaskID: p.RemoteTask, ContextID: p.RemoteContext, Input: m.Input}
-	result, err := remote.Exchange(ctx, *p.Remote, upstream, req)
-	if err != nil {
-		return protocol.Task{}, err
-	}
-	return s.repo.RecordRemote(ctx, p, m, result)
-}
-
 func (s *dispatch) ref(alias, id string) scheduler.Task {
 	return scheduler.Task{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}, ClientID: s.ClientID, Tenant: s.Tenant, Alias: alias}
 }
@@ -197,6 +213,7 @@ func scheduled(t scheduler.Task, err error) (protocol.Task, error) {
 	}
 	return protocol.Task{ID: t.TaskID, ContextID: t.ContextID, Alias: t.Alias, Version: t.Version, Status: status}, nil
 }
+
 func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task, error) {
 	action, op := "invoke", "send"
 	if m.TaskID != "" {
@@ -208,6 +225,9 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 	}
 	if m.Resolution != "" && m.Resolution != p.Resolution {
 		return protocol.Task{}, protocol.ErrState
+	}
+	if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
+		return protocol.Task{}, err
 	}
 	ref := s.ref(p.Alias, m.TaskID)
 	ref.PublicationProjectID = p.PublicationProjectID
@@ -224,13 +244,23 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		if prior.Status == "waiting_auth" {
 			op = "auth"
 		}
+	} else if err := s.selectMemberForNewTask(ctx, &p); err != nil {
+		return protocol.Task{}, err
 	}
 	if p.Remote != nil {
 		return s.exchange(ctx, p, m, op)
 	}
 	if m.TaskID != "" {
-		return scheduled(s.Scheduler.Supplement(ctx, ref, m.Input))
+		t, err := s.Scheduler.Supplement(ctx, ref, m.Input)
+		if err == nil {
+			s.wakeOutbound(ctx, t)
+		}
+		return scheduled(t, err)
 	}
+	return s.submitOutbound(ctx, p, ref, m)
+}
+
+func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Task, m protocol.Message) (protocol.Task, error) {
 	if ref.ContextID == "" {
 		ref.ContextID = rand.Text()
 	}
@@ -266,10 +296,11 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 			}
 			return protocol.Task{}, errors.Join(err, rejectErr)
 		}
-		_ = s.Scheduler.WakeOne(ctx, t.TaskKey)
 	}
+	s.wakeOutbound(ctx, t)
 	return scheduled(t, nil)
 }
+
 func (s *dispatch) Cancel(ctx context.Context, alias, id string) (protocol.Task, error) {
 	p, err := s.route(ctx, protocol.Target{Action: "cancel", Alias: alias, TaskID: id})
 	if err != nil {
@@ -308,29 +339,6 @@ func (s *dispatch) Get(ctx context.Context, alias, id string, results bool) (pro
 		return s.exchange(ctx, p, protocol.Message{Alias: p.Alias, TaskID: id}, "reconcile")
 	}
 	return t, nil
-}
-func (s *dispatch) Watch(ctx context.Context, alias, id string, emit func(protocol.Task) error) error {
-	var last protocol.Task
-	for {
-		t, err := s.Get(ctx, alias, id, true)
-		if err != nil {
-			return err
-		}
-		if t.Version != last.Version || t.Status != last.Status {
-			if err := emit(t); err != nil {
-				return err
-			}
-			last = t
-		}
-		if t.Terminal() || t.Interrupted() {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
 }
 func (s *dispatch) List(ctx context.Context, q protocol.Query) (protocol.Page, error) {
 	if _, err := s.Resolve(ctx, protocol.Target{Alias: q.Alias, Action: "read"}); err != nil {

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -160,7 +162,9 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 				w.WriteHeader(405)
 				return
 			}
-			a2asrv.NewJSONRPCHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, r)
+			var rateTrap atomic.Pointer[RateLimitError]
+			req := r.WithContext(withRateLimitTrap(r.Context(), &rateTrap))
+			a2asrv.NewJSONRPCHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w, rateTrap: &rateTrap}, req)
 		case restPath:
 			if !strings.HasPrefix(op, "v1/") {
 				http.NotFound(w, r)
@@ -170,10 +174,11 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			if path == "/card" {
 				path = "/extendedAgentCard"
 			}
-			req := r.Clone(r.Context())
+			var rateTrap atomic.Pointer[RateLimitError]
+			req := r.Clone(withRateLimitTrap(r.Context(), &rateTrap))
 			req.URL.Path = path
 			req.URL.RawPath = ""
-			a2asrv.NewRESTHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w}, req)
+			a2asrv.NewRESTHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w, rateTrap: &rateTrap}, req)
 		}
 	}))
 	return mux, nil
@@ -183,7 +188,9 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 // response. JSON-RPC streams share a URL with ordinary requests.
 type streamWriter struct {
 	http.ResponseWriter
-	started bool
+	rateTrap    *atomic.Pointer[RateLimitError]
+	started     bool
+	intercepted bool
 }
 
 func (w *streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -192,10 +199,42 @@ func (w *streamWriter) start() {
 		return
 	}
 	w.started = true
+	if w.rateTrap != nil {
+		if rl := w.rateTrap.Load(); rl != nil {
+			w.intercepted = true
+			w.ResponseWriter.Header().Del("Content-Type")
+			w.ResponseWriter.Header().Set("Retry-After", strconv.Itoa(max(rl.RetryAfter, 1)))
+			httpkit.WriteProblem(w.ResponseWriter, httpkit.ProblemDetail{
+				Status: http.StatusTooManyRequests,
+				Type:   "https://corgi.internal/errors/rate-limited",
+				Title:  "Too Many Requests",
+				Detail: rl.Error(),
+			})
+			return
+		}
+	}
 	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	}
 }
-func (w *streamWriter) WriteHeader(code int)        { w.start(); w.ResponseWriter.WriteHeader(code) }
-func (w *streamWriter) Write(b []byte) (int, error) { w.start(); return w.ResponseWriter.Write(b) }
-func (w *streamWriter) Flush()                      { w.start(); _ = http.NewResponseController(w.ResponseWriter).Flush() }
+func (w *streamWriter) WriteHeader(code int) {
+	w.start()
+	if w.intercepted {
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+func (w *streamWriter) Write(b []byte) (int, error) {
+	w.start()
+	if w.intercepted {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
+func (w *streamWriter) Flush() {
+	w.start()
+	if w.intercepted {
+		return
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}

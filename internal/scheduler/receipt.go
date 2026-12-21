@@ -31,7 +31,7 @@ type Receipt struct {
 
 func (e *Engine) sign(a Attempt, parts []byte, now time.Time) (Receipt, error) {
 	digest := sha256.Sum256(parts)
-	claims := ReceiptClaims{rand.Text(), a.TaskID, a.AttemptID, a.NodeID, hex.EncodeToString(digest[:]), now.UTC().Truncate(time.Microsecond)}
+	claims := ReceiptClaims{rand.Text(), a.TaskID, a.AttemptID, a.AgentID, hex.EncodeToString(digest[:]), now.UTC().Truncate(time.Microsecond)}
 	b, err := json.Marshal(claims)
 	if err != nil {
 		return Receipt{}, err
@@ -67,13 +67,20 @@ func CanonicalOutput(parts json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(value)
 }
 
-// FinishAttempt resolves ownership from the authenticated node, never the body.
+// PauseForInput closes the active attempt and transitions the task to input-required.
+func (e *Engine) PauseForInput(ctx context.Context, agent AgentKey, attemptID string, version int64, parts json.RawMessage) (Task, error) {
+	t, _, err := e.FinishAttempt(ctx, agent, attemptID, version, InputRequired, parts)
+	return t, err
+}
+
+// FinishAttempt resolves ownership from the authenticated agent, never the body.
 // Finish rechecks the lease and task version inside the write transaction.
-func (e *Engine) FinishAttempt(ctx context.Context, n NodeKey, id string, version int64, to Status, output json.RawMessage) (Task, *Receipt, error) {
+func (e *Engine) FinishAttempt(ctx context.Context, agent AgentKey, id string, version int64, to Status, output json.RawMessage) (Task, *Receipt, error) {
 	var a Attempt
-	a.WorkspaceID, a.NodeID, a.AttemptID, a.Version = n.WorkspaceID, n.NodeID, id, version
+	a.WorkspaceID, a.AgentID, a.AttemptID, a.Version = agent.WorkspaceID, agent.AgentID, id, version
 	err := e.DB.QueryRow(ctx, `SELECT project_id,task_id FROM scheduler_task_attempts
- WHERE workspace_id=$1 AND node_id=$2 AND attempt_id=$3 AND finished_at IS NULL`, n.WorkspaceID, n.NodeID, id).Scan(&a.ProjectID, &a.TaskID)
+ WHERE workspace_id=$1 AND publication_project_id=$2 AND agent_id=$3 AND attempt_id=$4 AND finished_at IS NULL`,
+		agent.WorkspaceID, agent.ProjectID, agent.AgentID, id).Scan(&a.ProjectID, &a.TaskID)
 	if err == pgx.ErrNoRows {
 		return Task{}, nil, ErrConflict
 	}
@@ -110,9 +117,9 @@ func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		var finished time.Time
 		err = tx.QueryRow(ctx, `UPDATE scheduler_task_attempts a SET finished_at=clock_timestamp()
  FROM scheduler_tasks t WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.task_id=$3
- AND a.attempt_id=$4 AND a.node_id=$5 AND a.finished_at IS NULL AND a.lease_expires_at>clock_timestamp()
+ AND a.attempt_id=$4 AND a.agent_id=$5 AND a.finished_at IS NULL AND a.lease_expires_at>clock_timestamp()
  AND (t.workspace_id,t.project_id,t.task_id)=(a.workspace_id,a.project_id,a.task_id) AND t.created_at>clock_timestamp()-$6::bigint * interval '1 microsecond'
- RETURNING a.finished_at, $7::jsonb`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.NodeID, e.TaskTimeout.Microseconds(), parts).Scan(&finished, &parts)
+ RETURNING a.finished_at, $7::jsonb`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.AgentID, e.TaskTimeout.Microseconds(), parts).Scan(&finished, &parts)
 		if err == pgx.ErrNoRows {
 			return ErrConflict
 		}
@@ -122,28 +129,35 @@ func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		if to != Completed {
 			return message(ctx, tx, t.TaskKey, "agent", parts)
 		}
-		// PostgreSQL also normalizes numeric literals (e.g. exponent notation).
-		parts, err = CanonicalOutput(parts)
+		r, err := e.recordCompletion(ctx, tx, t, a, parts, finished)
 		if err != nil {
 			return err
 		}
-		r, err := e.sign(a, parts, finished)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_artifacts(workspace_id,project_id,task_id,artifact_id,parts,sha256)
- VALUES ($1,$2,$3,$4,$5,$6)`, t.WorkspaceID, t.ProjectID, t.TaskID, rand.Text(), parts, r.OutputSHA256)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO scheduler_execution_receipts
- (receipt_id,workspace_id,project_id,task_id,attempt_id,node_id,output_sha256,issued_at,jws)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, r.ReceiptID, t.WorkspaceID, t.ProjectID, r.TaskID, r.AttemptID, r.NodeID, r.OutputSHA256, r.IssuedAt, r.JWS)
 		receipt = &r
-		return err
+		return nil
 	})
 	if err != nil {
 		return Task{}, nil, err
 	}
 	return t, receipt, nil
+}
+
+func (e *Engine) recordCompletion(ctx context.Context, tx pgx.Tx, t Task, a Attempt, parts json.RawMessage, finished time.Time) (Receipt, error) {
+	// PostgreSQL also normalizes numeric literals (e.g. exponent notation).
+	canon, err := CanonicalOutput(parts)
+	if err != nil {
+		return Receipt{}, err
+	}
+	r, err := e.sign(a, canon, finished)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO scheduler_task_artifacts(workspace_id,project_id,task_id,artifact_id,parts,sha256)
+ VALUES ($1,$2,$3,$4,$5,$6)`, t.WorkspaceID, t.ProjectID, t.TaskID, rand.Text(), canon, r.OutputSHA256); err != nil {
+		return Receipt{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO scheduler_execution_receipts
+ (receipt_id,workspace_id,project_id,task_id,attempt_id,agent_id,output_sha256,issued_at,jws)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, r.ReceiptID, t.WorkspaceID, t.ProjectID, r.TaskID, r.AttemptID, r.NodeID, r.OutputSHA256, r.IssuedAt, r.JWS)
+	return r, err
 }

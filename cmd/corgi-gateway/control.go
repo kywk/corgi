@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/catalog"
+	connector "github.com/whippet/corgi/internal/connector/a2a"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
@@ -22,11 +24,14 @@ import (
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/registry"
+	"github.com/whippet/corgi/internal/scheduler"
+	"github.com/whippet/corgi/internal/scheduler/dispatch"
 )
 
 type eventSecrets []byte
 
 func aad(w, p string) []byte { return []byte("event\x00" + w + "\x00" + p) }
+
 func (k eventSecrets) issue(_ context.Context, q catalog.Scope, _ string) (string, string, error) {
 	secret := rand.Text() + rand.Text()
 	b, err := crypto.Encrypt(k, []byte(secret), aad(q.WorkspaceID, q.ProjectID))
@@ -35,6 +40,7 @@ func (k eventSecrets) issue(_ context.Context, q catalog.Scope, _ string) (strin
 	}
 	return base64.RawURLEncoding.EncodeToString(b), secret, nil
 }
+
 func (k eventSecrets) resolve(_ context.Context, w, p, ref string) ([]byte, error) {
 	b, err := base64.RawURLEncoding.DecodeString(ref)
 	if err != nil {
@@ -42,6 +48,7 @@ func (k eventSecrets) resolve(_ context.Context, w, p, ref string) ([]byte, erro
 	}
 	return crypto.Decrypt(k, b, aad(w, p))
 }
+
 func bearerToken(r *http.Request) string {
 	scheme, t, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 {
@@ -49,6 +56,7 @@ func bearerToken(r *http.Request) string {
 	}
 	return t
 }
+
 func (g gateway) control() (cp.Config, error) {
 	var c cp.Config
 	u, err := url.Parse(g.public)
@@ -70,19 +78,31 @@ func (g gateway) control() (cp.Config, error) {
 		}
 		return nil, false, nil
 	})
-	c.Subprojects = children{g.pool}
-	c.Nodes = cp.Nodes{Instance: rand.Text(), Scheduler: g.engine, Authenticate: g.engine.AuthenticateNode, Model: g.model}
+	c.Subprojects = children{store: g.catalog.Subprojects()}
+	c.Outbound = g.outboundHandler()
+	if err := g.configureAdminAuth(&c, u); err != nil {
+		return c, err
+	}
+	c.Admin.Operations = g.buildAdminOps()
+	c.Admin.Authorize = g.authorize
+	return c, nil
+}
+
+func (g gateway) configureAdminAuth(c *cp.Config, u *url.URL) error {
 	c.Admin.Sessions = identity.Admin{Store: g.ids, Origin: u.Scheme + "://" + u.Host}
 	if endpoint := os.Getenv("GATEWAY_LDAP_URL"); endpoint != "" {
 		pw, err := config.Secret("GATEWAY_LDAP_PASSWORD")
 		if err != nil {
-			return c, err
+			return err
 		}
-		c.Admin.Sessions.Directory = &identity.Directory{URL: endpoint, BaseDN: os.Getenv("GATEWAY_LDAP_BASE_DN"), BindDN: os.Getenv("GATEWAY_LDAP_BIND_DN"), BindPassword: pw}
+		c.Admin.Sessions.Directory = &identity.Directory{
+			URL: endpoint, BaseDN: os.Getenv("GATEWAY_LDAP_BASE_DN"),
+			BindDN: os.Getenv("GATEWAY_LDAP_BIND_DN"), BindPassword: pw,
+		}
 	}
 	token, err := config.Secret("GATEWAY_ADMIN_TOKEN")
 	if err != nil {
-		return c, err
+		return err
 	}
 	user := os.Getenv("GATEWAY_ADMIN_USER")
 	c.Admin.Bootstrap = func(_ context.Context, t string) (identity.Session, error) {
@@ -102,30 +122,30 @@ func (g gateway) control() (cp.Config, error) {
 		}
 		return g.ids.StartSession(ctx, s.UserID)
 	}
+	return nil
+}
+
+func (g gateway) buildAdminOps() map[string]cp.Operation {
 	gov := governance.Store{Pool: g.pool}
-	ops := cp.CatalogOperations(g.catalog, discover)
+	ops := cp.CatalogOperations(g.catalog)
+	maps.Copy(ops, g.projectOperations())
 	ops["listWorkspaces"] = g.listWorkspaces
 	ops["listAuditEvents"] = cp.AuditEvents(gov)
 	review := cp.ReviewDecision(gov, g.review)
 	ops["approveReleaseReview"] = review
 	ops["rejectReleaseReview"] = review
 	maps.Copy(ops, cp.SubscriptionOperations(g.events, g.scopes, g.secrets.issue))
-	c.Admin.Operations = ops
-	c.Admin.Authorize = g.authorize
-	return c, nil
-}
-func discover(ctx context.Context, _ catalog.Scope, card string) (string, json.RawMessage, error) {
-	remote := registry.Remote{CardURL: card, AllowedEndpoints: strings.Fields(os.Getenv("GATEWAY_REMOTE_ENDPOINTS")), Timeout: 10 * time.Second}
-	tr := &http.Transport{DialContext: httpkit.SafeDialContext}
-	defer tr.CloseIdleConnections()
-	d, err := remote.Discover(ctx, &http.Client{Transport: tr}, nil)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(d.Candidate.Interfaces) == 0 {
-		return "", nil, registry.ErrUnsupported
-	}
-	return d.Candidate.Interfaces[0].URL, d.Candidate.Card, nil
+	maps.Copy(ops, cp.UpstreamOperations(cp.UpstreamConfig{
+		Catalog:     g.catalog,
+		Credentials: g.engine,
+		KeyRing:     g.keyRing,
+		Allowlist:   g.allowlist,
+		Runtime:     g.runtimeReader(),
+	}))
+	maps.Copy(ops, cp.GroupOperations(groupRepo{cat: g.catalog}))
+	maps.Copy(ops, cp.ReviewOperations(gov, reviewRepo{cat: g.catalog, gov: gov}))
+	maps.Copy(ops, cp.CostBudgetOperations(costBudgetRepo{g: g}))
+	return ops
 }
 
 func (g gateway) authorize(ctx context.Context, c cp.Command) error {
@@ -134,6 +154,24 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 	switch c.Operation {
 	case "listWorkspaces", "listEventSubscriptions":
 		return nil // Both queries filter by authenticated membership.
+	case "listProjects":
+		if pid := c.Query.Get("projectId"); pid != "" {
+			scope.ProjectID = pid
+		}
+		roles = append(roles, "project admin")
+	case "createProject":
+		// Workspace-scoped role check: workspace admin, superadmin.
+	case "updateProject", "putConsumerProjectStatus":
+		if scope.ProjectID == "" {
+			return identity.ErrDenied
+		}
+	case "listCosts":
+		if ws := c.Query.Get("workspaceId"); ws != "" {
+			scope = identity.Scope{WorkspaceID: ws, ProjectID: c.Query.Get("projectId")}
+			roles = append(roles, "project admin", "audit")
+		} else {
+			return nil // Query filters by authorized workspace memberships.
+		}
 	case "listAuditEvents":
 		scope = identity.Scope{WorkspaceID: c.Query.Get("workspaceId"), ProjectID: c.Query.Get("projectId")}
 		roles = append(roles, "audit")
@@ -141,10 +179,18 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		if json.Unmarshal(c.Body, &scope) != nil || scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
-	case "approveReleaseReview", "rejectReleaseReview", "createManagedAgent", "createRemoteAgent", "createAgentGroup":
+	case "getTaskBudget", "putTaskBudget":
+		// Workspace-scoped budget check.
+	case "approveReleaseReview", "rejectReleaseReview", "requestReleaseReview", "listReleaseReviews",
+		"listAgentGroups", "getAgentGroup", "createAgentGroup", "updateAgentGroup",
+		"listUpstreamAgents", "createUpstreamAgent", "getUpstreamAgent", "updateUpstreamAgent",
+		"deleteUpstreamAgent", "probeUpstreamAgentCard",
+		"listUpstreamAgentCredentials", "issueUpstreamAgentCredential",
+		"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget":
 		if scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
+		roles = append(roles, "project admin")
 	default:
 		return identity.ErrDenied
 	}
@@ -152,4 +198,150 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		return identity.ErrDenied
 	}
 	return g.ids.RequireRole(ctx, c.Actor, scope, roles...)
+}
+
+func (g gateway) runtimeReader() cp.RuntimeReader {
+	if g.hub == nil {
+		return nil
+	}
+	return func(ctx context.Context, ws, proj, agentID string) (cp.RuntimeSnapshot, bool, error) {
+		st, online, err := g.hub.RuntimeState(ctx, ws, proj, agentID)
+		if err != nil || !online {
+			return cp.RuntimeSnapshot{}, online, err
+		}
+		var crewRaw json.RawMessage
+		if len(st.Crew) > 0 {
+			crewRaw, _ = json.Marshal(st.Crew)
+		}
+		return cp.RuntimeSnapshot{
+			Online: true, AvailableSlots: st.AvailableSlots, MaxSlots: st.MaxSlots,
+			ModelProfile: st.ModelProfile, Skills: st.Skills, Crew: crewRaw,
+			Role: st.Role, UpdatedAt: st.UpdatedAt,
+		}, true, nil
+	}
+}
+
+func (g gateway) outboundHandler() http.Handler {
+	if g.hub == nil {
+		return nil
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/upstream/outbound/connect", g.hub.HandleWS)
+	mux.HandleFunc("/v1/upstream/outbound/poll", g.hub.HandlePoll)
+	mux.HandleFunc("/v1/upstream/outbound/send", g.hub.HandleSend)
+	return mux
+}
+
+type directRunner struct {
+	keyRing   *crypto.KeyRing
+	allowlist httpkit.UpstreamAllowlist
+}
+
+func (r directRunner) RunDirect(ctx context.Context, req dispatch.DirectDispatchInput) (dispatch.DirectDispatchResult, error) {
+	iface := resolveDirectInterface(req.Agent)
+	authCfg, err := r.resolveDirectAuth(req)
+	if err != nil {
+		return dispatch.DirectDispatchResult{}, err
+	}
+	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: r.allowlist.DialContext}}
+	exReq := buildDirectExchangeReq(req, authCfg, r.allowlist)
+	res, err := connector.Exchange(ctx, iface, hc, exReq)
+	if err != nil {
+		return dispatch.DirectDispatchResult{}, err
+	}
+	return mapDirectResult(req.AttemptID, res), nil
+}
+
+func resolveDirectInterface(agent dispatch.WorkerRecord) registry.Interface {
+	var card sdk.AgentCard
+	if len(agent.AgentCard) > 0 {
+		_ = json.Unmarshal(agent.AgentCard, &card)
+	}
+	for _, i := range card.SupportedInterfaces {
+		if i != nil && i.URL == agent.Endpoint && i.ProtocolVersion == sdk.Version {
+			if i.ProtocolBinding == sdk.TransportProtocolHTTPJSON || i.ProtocolBinding == sdk.TransportProtocolJSONRPC {
+				return registry.Interface{
+					URL: i.URL, Binding: string(i.ProtocolBinding),
+					ProtocolVersion: string(i.ProtocolVersion), Tenant: i.Tenant,
+				}
+			}
+		}
+	}
+	return registry.Interface{
+		URL: agent.Endpoint, Binding: string(sdk.TransportProtocolHTTPJSON), ProtocolVersion: string(sdk.Version),
+	}
+}
+
+func (r directRunner) resolveDirectAuth(req dispatch.DirectDispatchInput) (connector.AuthConfig, error) {
+	var authCfg connector.AuthConfig
+	if len(req.Agent.AuthConfig) > 0 {
+		_ = json.Unmarshal(req.Agent.AuthConfig, &authCfg)
+	}
+	authCfg.Type = req.Agent.AuthType
+	if req.Agent.CredentialRef != "" && r.keyRing != nil {
+		aad := []byte("catalog_upstream_agents\x00" + req.WorkspaceID + "\x00" + req.PublicationProjectID + "\x00" + req.Agent.AgentID + "\x00" + req.Agent.Endpoint)
+		secret, err := r.keyRing.Open(req.Agent.CredentialRef, aad)
+		if err != nil {
+			return connector.AuthConfig{}, err
+		}
+		authCfg.Secret = string(secret)
+	}
+	return authCfg, nil
+}
+
+func buildDirectExchangeReq(req dispatch.DirectDispatchInput, authCfg connector.AuthConfig, allowlist httpkit.UpstreamAllowlist) connector.Request {
+	op := req.Operation
+	if op == "" {
+		op = "send"
+	}
+	var parts sdk.ContentParts
+	if req.Message != nil {
+		parts = req.Message.Parts
+	}
+	exReq := connector.Request{
+		Operation: op, MessageID: req.AttemptID, Input: req.Input, Parts: parts,
+		AgentID: req.Agent.AgentID, Auth: authCfg, Allowlist: allowlist,
+	}
+	if op != "send" {
+		exReq.TaskID = req.TaskID
+		exReq.ContextID = req.ContextID
+		if req.Message != nil {
+			if req.Message.TaskID != "" {
+				exReq.TaskID = string(req.Message.TaskID)
+			}
+			if req.Message.ContextID != "" {
+				exReq.ContextID = req.Message.ContextID
+			}
+		}
+	}
+	return exReq
+}
+
+func mapDirectResult(attemptID string, res sdk.SendMessageResult) dispatch.DirectDispatchResult {
+	out := dispatch.DirectDispatchResult{Status: scheduler.Completed, Metadata: res.Meta()}
+	switch v := res.(type) {
+	case *sdk.Task:
+		out.RemoteTaskID, out.RemoteCtxID, out.Artifacts = string(v.ID), v.ContextID, v.Artifacts
+		switch v.Status.State {
+		case sdk.TaskStateWorking:
+			out.Status = scheduler.Working
+		case sdk.TaskStateSubmitted:
+			out.Status = scheduler.Submitted
+		case sdk.TaskStateFailed:
+			out.Status = scheduler.Failed
+		case sdk.TaskStateCanceled:
+			out.Status = scheduler.Canceled
+		case sdk.TaskStateRejected:
+			out.Status = scheduler.Rejected
+		case sdk.TaskStateInputRequired:
+			out.Status = scheduler.InputRequired
+		}
+	case *sdk.Message:
+		out.Artifacts = []*sdk.Artifact{{ID: sdk.ArtifactID(attemptID), Parts: v.Parts}}
+	}
+	return out
+}
+
+func (r directRunner) CancelDirect(context.Context, string, string, string, string, string) error {
+	return nil
 }

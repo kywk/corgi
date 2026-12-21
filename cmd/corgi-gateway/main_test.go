@@ -27,7 +27,6 @@ import (
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/testdb"
-	"github.com/whippet/corgi/runtime"
 	corgi "github.com/whippet/corgi/sdks/go"
 )
 
@@ -143,31 +142,24 @@ func TestV1Isolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ids := identity.New(db)
-	if err = ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "Workspace", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	cat := catalog.Store{Pool: db}
-	if err = cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}, Slug: "parent", Name: "Parent", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: "parent", KeyID: "key", CanCreate: true}
-	if err = ids.PutClient(ctx, identity.AccessClient{WorkspaceID: c.WorkspaceID, ClientID: c.ClientID, Name: "client", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	ids, cat := identity.New(db), catalog.Store{Pool: db}
+	must(ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "Workspace", Enabled: true}))
+	must(cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}, Slug: "parent", Name: "Parent", Enabled: true}))
+	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: "parent", KeyID: "key", CanCreate: true}
+	must(ids.PutClient(ctx, identity.AccessClient{WorkspaceID: c.WorkspaceID, ClientID: c.ClientID, Name: "client", Enabled: true}))
 	must(ids.ReplaceGrants(ctx, c.ClientRef, []string{"parent"}))
 	token, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "key", Projects: []string{"parent"}})
 	must(err)
 	otherKey, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "other-key", Projects: []string{"parent"}})
 	must(err)
 	q := catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}
-	must(cat.CreateManagedAgent(ctx, catalog.ManagedAgent{Agent: catalog.Agent{Scope: q, AgentID: "agent", Name: "agent"}}))
+	must(cat.CreateUpstreamAgent(ctx, catalog.UpstreamAgent{Agent: catalog.Agent{Scope: q, AgentID: "agent", Name: "agent"}, Alias: "demo", ConnectionMode: "outbound", Role: "worker"}))
 	must(cat.CreateTarget(ctx, catalog.PublishedTarget{Scope: q, Alias: "demo", AgentID: "agent", Card: []byte(`{"businessContractSchema":{"type":"object"}}`)}))
 	for _, actor := range []string{"publisher", "reviewer"} {
 		must(ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""))
@@ -193,30 +185,23 @@ func TestV1Isolation(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 	srv.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 	t.Run("bootstrap workspaces", func(t *testing.T) {
 		login, err := http.NewRequestWithContext(ctx, "POST", srv.URL+"/v1/admin/session", strings.NewReader(`{"adminToken":"test-bootstrap"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		login.Header.Set("Origin", g.public)
 		login.Header.Set("Content-Type", "application/json")
 		resp, err := srv.Client().Do(login)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		resp.Body.Close()
 		if resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
 			t.Fatal(resp.Status)
 		}
 		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/admin/workspaces", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		req.AddCookie(resp.Cookies()[0])
 		resp, err = srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(err)
 		defer resp.Body.Close()
 		var out struct{ Workspaces []struct{ ID, Status string } }
 		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&out) != nil || len(out.Workspaces) != 1 || out.Workspaces[0].ID != "w" || out.Workspaces[0].Status != "active" {
@@ -241,101 +226,87 @@ func TestV1Isolation(t *testing.T) {
 	must(err)
 	_, err = repo.Get(ctx, "demo", local.TaskID, false)
 	must(err)
-	{
-		node := scheduler.NodeKey{WorkspaceID: "w", NodeID: "worker"}
-		if err := engine.RegisterNode(ctx, scheduler.Node{NodeKey: node, Name: "worker", Capacity: 1, Projects: []string{"parent"}}); err != nil {
-			t.Fatal(err)
-		}
-		_, err := db.Exec(ctx, `INSERT INTO scheduler_node_credentials(workspace_id,node_id,credential_id,token_hash,expires_at) VALUES('w','worker','cred',$1,now()+interval '1 hour')`, fmt.Sprintf("%x", sha256.Sum256([]byte("node-token"))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		send := func(method, path, auth, body string, want int) []byte {
-			t.Helper()
-			r, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Header.Set("Authorization", "Bearer "+auth)
-			r.Header.Set("Content-Type", "application/json")
-			if strings.HasSuffix(path, "/subprojects") {
-				r.Header.Set("Idempotency-Key", "once")
-			}
-			r.Header.Set("A2A-Extensions", a2a.ReceiptURI)
-			resp, err := srv.Client().Do(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			data, err := io.ReadAll(resp.Body)
-			if err != nil || resp.StatusCode != want {
-				t.Fatalf("%s got %d want %d %s %v", path, resp.StatusCode, want, data, err)
-			}
-			return data
-		}
-		complete := func(taskID, project string) {
-			t.Helper()
-			var claim struct{ Assignment runtime.Assignment }
-			if err := json.Unmarshal(send("POST", "/v1/nodes/worker/claim", "node-token", "{}", 200), &claim); err != nil {
-				t.Fatal(err)
-			}
-			a := claim.Assignment
-			if a.ProjectID != project || a.TargetAlias != "demo" || len(a.Input) == 0 || a.ExpiresAt.IsZero() || a.TaskID != taskID || a.LeaseVersion == 0 || a.AttemptID == "" {
-				t.Fatal(a)
-			}
-			output := `{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`
-			outcome := runtime.Outcome{Status: runtime.Succeeded, Output: &output}
-			finish := func(version int64, want int) {
-				req, err := json.Marshal(outcome.FinishRequest(version, false))
-				if err != nil {
-					t.Fatal(err)
-				}
-				send("POST", "/v1/nodes/worker/attempts/"+a.AttemptID+"/finish", "node-token", string(req), want)
-			}
-			finish(a.LeaseVersion+1, 409)
-			finish(a.LeaseVersion, 200)
-			finish(a.LeaseVersion, 409)
-			body := send("GET", "/v1/projects/"+project+"/agents/demo/http/v1/tasks/"+taskID, token, "", 200)
-			var result struct {
-				Metadata  map[string]corgi.Object
-				Artifacts []struct {
-					Parts []struct{ Data json.RawMessage }
-				}
-			}
-			if json.Unmarshal(body, &result) != nil || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 {
-				t.Fatal(string(body))
-			}
-			keys, err := corgi.NewClient(srv.URL, token).FetchJWKS(ctx)
-			must(err)
-			data := result.Artifacts[0].Parts[0].Data
-			if string(data) != `{"answer":{"first":true,"z":9007199254740993},"z":1000}` || !corgi.VerifyReceipt(result.Metadata[a2a.ReceiptURI], keys, taskID, data) {
-				t.Fatal(string(body))
-			}
-		}
-		complete(local.TaskID, "parent")
-		client := corgi.NewClient(srv.URL, token)
-		const request = `{"externalProjectId":"ext","name":"Child"}`
-		var child struct{ ID, Status string }
-		must(json.Unmarshal(send("POST", "/v1/projects/parent/subprojects", token, request, 201), &child))
-		if child.Status != "AVAILABLE" || child.ID == "" {
-			t.Fatal(child)
-		}
-		id := child.ID
-		agent, err := client.GetAgent(ctx, id, "demo")
-		must(err)
-		response, err := client.SendMessage(ctx, agent, corgi.Object{
-			"configuration": corgi.Object{"returnImmediately": true},
-			"message":       corgi.Object{"messageId": "child-message", "role": "ROLE_USER", "parts": []corgi.Object{{"data": corgi.Object{"text": "hello"}}}},
-		})
-		must(err)
-		taskID := response["task"].(map[string]any)["id"].(string)
-		complete(taskID, id)
-		send("POST", "/v1/projects/"+id+"/subprojects", token, request, 403)
-		if _, err := ids.AuthenticateKey(ctx, identity.Scope{WorkspaceID: "w", ProjectID: id}, otherKey); !errors.Is(err, identity.ErrDenied) {
-			t.Fatal("unrelated key", err)
-		}
-		send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+taskID, token, "", 404)
+
+	_, err = db.Exec(ctx, `INSERT INTO scheduler_agent_credentials(workspace_id,project_id,agent_id,credential_id,token_hash,expires_at) VALUES('w','parent','agent','cred',$1,now()+interval '1 hour')`, fmt.Sprintf("%x", sha256.Sum256([]byte("agent-token"))))
+	must(err)
+	agentKey, err := engine.AuthenticateAgent(ctx, "agent-token")
+	if err != nil || agentKey.WorkspaceID != "w" || agentKey.ProjectID != "parent" || agentKey.AgentID != "agent" || agentKey.Role != "worker" {
+		t.Fatal(agentKey, err)
 	}
+	send := func(method, path, auth, body string, want int) []byte {
+		t.Helper()
+		r, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
+		must(err)
+		r.Header.Set("Authorization", "Bearer "+auth)
+		r.Header.Set("Content-Type", "application/json")
+		if strings.HasSuffix(path, "/subprojects") {
+			r.Header.Set("Idempotency-Key", "once")
+		}
+		r.Header.Set("A2A-Extensions", a2a.ReceiptURI)
+		resp, err := srv.Client().Do(r)
+		must(err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s got %d want %d %s %v", path, resp.StatusCode, want, data, err)
+		}
+		return data
+	}
+	complete := func(taskID, project string) {
+		t.Helper()
+		a, err := engine.StartAttempt(ctx, scheduler.TaskKey{WorkspaceID: "w", ProjectID: project, TaskID: taskID}, "parent", "agent", 180*time.Second)
+		must(err)
+		output := json.RawMessage(`{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`)
+		if _, _, err := engine.FinishAttempt(ctx, agentKey, a.AttemptID, a.Version+1, scheduler.Completed, output); !errors.Is(err, scheduler.ErrConflict) {
+			t.Fatalf("expected conflict on stale version, got %v", err)
+		}
+		if _, _, err := engine.FinishAttempt(ctx, agentKey, a.AttemptID, a.Version, scheduler.Completed, output); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := engine.FinishAttempt(ctx, agentKey, a.AttemptID, a.Version, scheduler.Completed, output); !errors.Is(err, scheduler.ErrConflict) {
+			t.Fatalf("expected conflict on finished attempt, got %v", err)
+		}
+		body := send("GET", "/v1/projects/"+project+"/agents/demo/http/v1/tasks/"+taskID, token, "", 200)
+		var result struct {
+			Metadata  map[string]corgi.Object
+			Artifacts []struct {
+				Parts []struct{ Data json.RawMessage }
+			}
+		}
+		if json.Unmarshal(body, &result) != nil || len(result.Artifacts) != 1 || len(result.Artifacts[0].Parts) != 1 {
+			t.Fatal(string(body))
+		}
+		keys, err := corgi.NewClient(srv.URL, token).FetchJWKS(ctx)
+		must(err)
+		data := result.Artifacts[0].Parts[0].Data
+		if string(data) != `{"answer":{"first":true,"z":9007199254740993},"z":1000}` || !corgi.VerifyReceipt(result.Metadata[a2a.ReceiptURI], keys, taskID, data) {
+			t.Fatal(string(body))
+		}
+	}
+	complete(local.TaskID, "parent")
+	client := corgi.NewClient(srv.URL, token)
+	const request = `{"externalProjectId":"ext","name":"Child"}`
+	var child struct{ ID, Status string }
+	must(json.Unmarshal(send("POST", "/v1/projects/parent/subprojects", token, request, 201), &child))
+	if child.Status != "AVAILABLE" || child.ID == "" {
+		t.Fatal(child)
+	}
+	id := child.ID
+	agent, err := client.GetAgent(ctx, id, "demo")
+	must(err)
+	response, err := client.SendMessage(ctx, agent, corgi.Object{
+		"configuration": corgi.Object{"returnImmediately": true},
+		"message":       corgi.Object{"messageId": "child-message", "role": "ROLE_USER", "parts": []corgi.Object{{"data": corgi.Object{"text": "hello"}}}},
+	})
+	must(err)
+	taskID := response["task"].(map[string]any)["id"].(string)
+	complete(taskID, id)
+	send("POST", "/v1/projects/"+id+"/subprojects", token, request, 403)
+	if _, err := ids.AuthenticateKey(ctx, identity.Scope{WorkspaceID: "w", ProjectID: id}, otherKey); !errors.Is(err, identity.ErrDenied) {
+		t.Fatal("unrelated key", err)
+	}
+	send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+taskID, token, "", 404)
+
 	result, err := repo.RecordRemote(ctx, route, protocol.Message{Alias: "demo", Input: []byte(`{}`)}, &sdk.Task{ID: "upstream", ContextID: "external", Status: sdk.TaskStatus{State: sdk.TaskStateWorking}})
 	must(err)
 	if result.ID == "upstream" || result.Status != "running" {
@@ -345,7 +316,7 @@ func TestV1Isolation(t *testing.T) {
 	if _, err = repo.Get(ctx, "demo", result.ID, false); !errors.Is(err, protocol.ErrMissing) {
 		t.Fatal("remote ownership", err)
 	}
-	s := children{db}
+	s := children{store: cat.Subprojects()}
 	ch, created, err := s.Create(ctx, c, "once", "ext", "Child")
 	if err != nil || created {
 		t.Fatal(err)
@@ -360,7 +331,7 @@ func TestV1Isolation(t *testing.T) {
 			t.Fatal(status, items)
 		}
 	}
-	if _, err = s.Rename(ctx, c, ch.ProjectID, ch.Version+1, "renamed"); !errors.Is(err, scheduler.ErrConflict) {
+	if _, err = s.Rename(ctx, c, ch.ProjectID, ch.Version+1, "renamed"); !errors.Is(err, catalog.ErrConflict) {
 		t.Fatal("revision", err)
 	}
 	c.ClientID = "other"

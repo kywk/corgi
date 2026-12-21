@@ -2,179 +2,263 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/catalog"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/governance"
-	"github.com/whippet/corgi/internal/identity"
-	"github.com/whippet/corgi/internal/platform/database"
-	"github.com/whippet/corgi/internal/scheduler"
 )
 
+type projectLimitsDTO struct {
+	Capabilities       []string `json:"capabilities"`
+	Tools              []string `json:"tools"`
+	ResourcePools      []string `json:"resourcePools"`
+	ModelIDs           []string `json:"modelIds"`
+	MaxConcurrency     int      `json:"maxConcurrency"`
+	ModelRequestBudget int      `json:"modelRequestBudget"`
+	RateLimitRPS       *int     `json:"rateLimitRps,omitempty"`
+}
+
+type projectPolicyDTO struct {
+	Capabilities       []string `json:"capabilities"`
+	Tools              []string `json:"tools"`
+	ResourcePools      []string `json:"resourcePools"`
+	ModelIDs           []string `json:"modelIds"`
+	MaxConcurrency     int      `json:"maxConcurrency"`
+	ModelRequestBudget int      `json:"modelRequestBudget"`
+}
+
+type projectDTO struct {
+	WorkspaceID           string           `json:"workspaceId"`
+	ID                    string           `json:"id"`
+	Name                  string           `json:"name"`
+	Background            string           `json:"background"`
+	PolicyVersion         int64            `json:"policyVersion"`
+	Limits                projectLimitsDTO `json:"limits"`
+	Policy                projectPolicyDTO `json:"policy"`
+	ModelRequestsUsed     int              `json:"modelRequestsUsed"`
+	ModelRequestsReserved int              `json:"modelRequestsReserved"`
+	Status                string           `json:"status"`
+	StatusReason          *string          `json:"statusReason"`
+	StatusChangedAt       *time.Time       `json:"statusChangedAt"`
+	CreatedAt             time.Time        `json:"createdAt"`
+	Slug                  *string          `json:"slug"`
+	Revision              int64            `json:"revision"`
+}
+
 func (g gateway) listWorkspaces(ctx context.Context, c cp.Command) (any, error) {
-	rows, err := g.pool.Query(ctx, `SELECT w.workspace_id,w.name,w.created_at,m.role
- FROM identity_workspace_members m JOIN identity_admin_users u USING(user_id)
- JOIN identity_workspaces w USING(workspace_id)
- WHERE m.user_id=$1 AND u.enabled AND w.enabled ORDER BY w.workspace_id`, c.Actor)
+	rows, err := g.ids.ListAdminWorkspaces(ctx, c.Actor)
 	if err != nil {
 		return nil, err
 	}
 	menu := c.Query.Get("view") == "menu"
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
-		var id, name, role string
-		var created time.Time
-		if err := row.Scan(&id, &name, &created, &role); err != nil {
-			return nil, err
-		}
-		item := map[string]any{"id": id, "name": name}
-		if !menu && (role == "workspace admin" || role == "superadmin") {
+	items := make([]map[string]any, 0, len(rows))
+	for _, w := range rows {
+		item := map[string]any{"id": w.ID, "name": w.Name}
+		if !menu && (w.Role == "workspace admin" || w.Role == "superadmin") {
 			item["status"] = "active"
-			item["createdAt"] = created.UTC()
+			item["createdAt"] = w.CreatedAt.UTC()
 		}
-		return item, nil
-	})
-	return map[string]any{"workspaces": items}, err
+		items = append(items, item)
+	}
+	return map[string]any{"workspaces": items}, nil
 }
 
 func (g gateway) scopes(ctx context.Context, actor string) ([]catalog.Scope, error) {
-	rows, err := g.pool.Query(ctx, `SELECT p.workspace_id,p.project_id FROM identity_workspace_members m JOIN identity_admin_users u USING(user_id)
- JOIN identity_workspaces w USING(workspace_id) JOIN catalog_projects p USING(workspace_id)
- WHERE m.user_id=$1 AND m.role IN ('workspace admin','superadmin') AND u.enabled AND w.enabled ORDER BY 1,2`, actor)
+	scopes, err := g.ids.ListAdminScopes(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[catalog.Scope])
+	out := make([]catalog.Scope, 0, len(scopes))
+	for _, s := range scopes {
+		out = append(out, catalog.Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID})
+	}
+	return out, nil
 }
+
 func (g gateway) review(ctx context.Context, q catalog.Scope, id string) (governance.DualReview, json.RawMessage, error) {
-	r := governance.DualReview{Target: governance.Target{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID}, ReviewID: id}
-	var request json.RawMessage
-	err := g.pool.QueryRow(ctx, `SELECT r.alias,r.revision,r.requested_by,r.status,
- jsonb_build_object('targetType',case a.kind when 'managed' then 'managedAgent' when 'remote' then 'remoteAgent' else 'group' end,
- 'targetId',coalesce(t.agent_id,t.group_id),'action','publish','revision',r.revision,'reason','')
- FROM governance_publish_reviews r JOIN catalog_published_targets t USING(workspace_id,project_id,alias)
- LEFT JOIN catalog_agents a USING(workspace_id,project_id,agent_id)
- WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.review_id=$3 AND r.revision=t.version`, q.WorkspaceID, q.ProjectID, id).Scan(&r.Alias, &r.Revision, &r.RequestedBy, &r.Status, &request)
-	return r, request, err
+	return governance.Store{Pool: g.pool}.LoadReview(ctx, q.WorkspaceID, q.ProjectID, id)
 }
 
-type children struct{ pool *pgxpool.Pool }
-
-const childFields = `child.workspace_id,child.project_id,child.parent_project_id,child.external_project_id,child.slug,child.name,child.enabled,child.version,child.archived_at,` + catalog.ChildAgentsSQL
-const visible = ` FROM catalog_projects child JOIN identity_project_grants g USING(workspace_id,project_id)
- WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND g.client_id=$3`
-
-func child(row pgx.Row, c cp.Caller) (cp.Child, error) {
-	var x cp.Child
-	err := row.Scan(&x.WorkspaceID, &x.ProjectID, &x.ParentProjectID, &x.ExternalProjectID, &x.Slug, &x.Name, &x.Enabled, &x.Version, &x.ArchivedAt, &x.Agents)
-	if c.Aliases != nil {
-		visible := x.Agents[:0]
-		for _, a := range x.Agents {
-			if c.Aliases[a.Alias] {
-				visible = append(visible, a)
-			}
-		}
-		x.Agents = visible
+func (g gateway) projectOperations() map[string]cp.Operation {
+	return map[string]cp.Operation{
+		"listProjects":             g.listProjects,
+		"createProject":            g.createProject,
+		"updateProject":            g.updateProject,
+		"putConsumerProjectStatus": g.putConsumerProjectStatus,
 	}
-	x.Rename = x.ArchivedAt == nil
-	x.Archive = x.Rename
-	return x, err
 }
-func (s children) Get(ctx context.Context, c cp.Caller, id string) (cp.Child, error) {
-	return child(s.pool.QueryRow(ctx, "SELECT "+childFields+visible+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
-}
-func (s children) List(ctx context.Context, c cp.Caller, f cp.Filter) ([]cp.Child, string, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+childFields+visible+` AND child.project_id>$4 AND ($5='' OR child.external_project_id=$5)
- ORDER BY child.project_id LIMIT CASE WHEN $6='' THEN $7::int END`, c.WorkspaceID, c.ProjectID, c.ClientID, f.Cursor, f.ExternalProjectID, f.Status, f.Limit+1)
+
+func (g gateway) listProjects(ctx context.Context, c cp.Command) (any, error) {
+	menu := c.Query.Get("view") == "menu"
+	filterID := c.Query.Get("projectId")
+	list, err := g.catalog.ListProjects(ctx, c.Path["workspaceId"], menu)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	defer rows.Close()
-	var list []cp.Child
-	for rows.Next() {
-		x, err := child(rows, c)
-		if err != nil {
-			return nil, "", err
+	if menu {
+		items := make([]catalog.ProjectSummary, 0, len(list))
+		for _, p := range list {
+			if filterID == "" || p.ID == filterID {
+				items = append(items, p)
+			}
 		}
-		if f.Status != "" && x.Status() != f.Status {
-			continue
-		}
-		list = append(list, x)
-		if len(list) > f.Limit {
-			break
+		return map[string]any{"projects": items}, nil
+	}
+	items := make([]projectDTO, 0, len(list))
+	for _, p := range list {
+		if filterID == "" || p.ID == filterID {
+			items = append(items, summaryToProjectDTO(p))
 		}
 	}
-	err = rows.Err()
-	if len(list) > f.Limit {
-		return list[:f.Limit], list[f.Limit-1].ProjectID, err
-	}
-	return list, "", err
+	return map[string]any{"projects": items}, nil
 }
-func (s children) Create(ctx context.Context, c cp.Caller, key, external, name string) (cp.Child, bool, error) {
-	var result cp.Child
-	if !c.CanCreate || key == "" {
-		return result, false, identity.ErrDenied
+
+func (g gateway) createProject(ctx context.Context, c cp.Command) (any, error) {
+	var req struct {
+		Name   string  `json:"name"`
+		Slug   *string `json:"slug"`
+		Limits *struct {
+			MaxConcurrency *int `json:"maxConcurrency"`
+			RateLimitRPS   *int `json:"rateLimitRps"`
+		} `json:"limits"`
+		Policy *struct {
+			MaxConcurrency *int `json:"maxConcurrency"`
+		} `json:"policy"`
 	}
-	data, _ := json.Marshal([]string{c.WorkspaceID, c.ProjectID, c.ClientID, key})
-	sum := sha256.Sum256(data)
-	slug := fmt.Sprintf("sub-%x", sum[:16])
-	id := fmt.Sprintf("prj_%x-%x-4%03x-8%03x-%x", sum[:4], sum[4:6], uint16(sum[6]&15)<<8|uint16(sum[7]), uint16(sum[8]&15)<<8|uint16(sum[9]), sum[10:16])
-	parent := catalog.Project{Scope: catalog.Scope{WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID}}
-	if _, err := parent.Subproject(id, external, slug, name); err != nil {
-		return result, false, err
+	if json.Unmarshal(c.Body, &req) != nil {
+		return nil, catalog.ErrInvalid
 	}
-	created := false
-	err := database.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name)
- SELECT workspace_id,$3,project_id,$4,$5,$6 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND enabled AND archived_at IS NULL AND parent_project_id IS NULL ON CONFLICT DO NOTHING`, c.WorkspaceID, c.ProjectID, id, external, slug, name)
-		if err != nil {
-			return err
-		}
-		created = tag.RowsAffected() == 1
-		if created {
-			tag, err := tx.Exec(ctx, `WITH granted AS (
- INSERT INTO identity_project_grants(workspace_id,client_id,project_id)
- SELECT workspace_id,client_id,$4 FROM identity_project_grants
- WHERE workspace_id=$1 AND client_id=$2 AND project_id=$3 FOR SHARE
- RETURNING workspace_id,client_id,project_id
-)
- INSERT INTO identity_api_key_projects(workspace_id,client_id,key_id,project_id)
- SELECT g.workspace_id,g.client_id,k.key_id,g.project_id FROM granted g
- JOIN identity_api_key_projects k USING(workspace_id,client_id)
- WHERE k.project_id=$3 AND k.key_id=$5 FOR SHARE OF k`, c.WorkspaceID, c.ClientID, c.ProjectID, id, c.KeyID)
-			if err == nil && tag.RowsAffected() != 1 {
-				return identity.ErrDenied
-			}
-			if err != nil {
-				return err
-			}
-		}
-		result, err = child(tx.QueryRow(ctx, "SELECT "+childFields+visible+" AND child.project_id=$4", c.WorkspaceID, c.ProjectID, c.ClientID, id), c)
-		if err == pgx.ErrNoRows || err == nil && (result.Name != name || result.ExternalProjectID != external) {
-			return scheduler.ErrConflict
-		}
-		return err
+	id := newCanonicalProjectID()
+	slug := "prj-" + strings.TrimPrefix(id, "prj_")
+	if req.Slug != nil && *req.Slug != "" {
+		slug = *req.Slug
+	}
+	var rps, conc *int
+	if req.Limits != nil {
+		rps, conc = req.Limits.RateLimitRPS, req.Limits.MaxConcurrency
+	}
+	if conc == nil && req.Policy != nil {
+		conc = req.Policy.MaxConcurrency
+	}
+	ws := c.Path["workspaceId"]
+	err := g.catalog.CreateProject(ctx, catalog.Project{
+		Scope: catalog.Scope{WorkspaceID: ws, ProjectID: id}, Slug: slug, Name: req.Name,
+		RateLimitRPS: rps, MaxConcurrency: conc, Enabled: true,
 	})
-	return result, created, err
-}
-func (s children) Rename(ctx context.Context, c cp.Caller, id string, v int64, name string) (cp.Child, error) {
-	return s.update(ctx, c, id, v, name, false)
-}
-func (s children) Archive(ctx context.Context, c cp.Caller, id string, v int64, _ string) (cp.Child, error) {
-	return s.update(ctx, c, id, v, "", true)
-}
-func (s children) update(ctx context.Context, c cp.Caller, id string, v int64, name string, archive bool) (cp.Child, error) {
-	x, err := child(s.pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
- enabled=enabled AND NOT $6, archived_at=CASE WHEN $6 THEN now() END
- WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND child.project_id=$4 AND child.version=$5 AND child.archived_at IS NULL
- AND EXISTS(SELECT FROM identity_project_grants g WHERE g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4) RETURNING `+childFields, c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name), c)
-	if err == pgx.ErrNoRows {
-		return x, scheduler.ErrConflict
+	if err != nil {
+		return nil, err
 	}
-	return x, err
+	created, err := g.catalog.Project(ctx, ws, id)
+	if err != nil {
+		return nil, err
+	}
+	return projectToDTO(created, ""), nil
+}
+
+func (g gateway) updateProject(ctx context.Context, c cp.Command) (any, error) {
+	var req struct {
+		Name *string `json:"name"`
+		Slug *string `json:"slug"`
+	}
+	if json.Unmarshal(c.Body, &req) != nil {
+		return nil, catalog.ErrInvalid
+	}
+	updated, err := g.catalog.UpdateProject(ctx, catalog.ProjectUpdate{
+		Scope: catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]},
+		Name:  req.Name,
+		Slug:  req.Slug,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return projectToDTO(updated, ""), nil
+}
+
+func (g gateway) putConsumerProjectStatus(ctx context.Context, c cp.Command) (any, error) {
+	var req struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(c.Body, &req) != nil || req.Status != "archived" {
+		return nil, catalog.ErrInvalid
+	}
+	q := catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
+	archived, err := g.catalog.ArchiveProject(ctx, q, req.Reason)
+	if err != nil {
+		return nil, err
+	}
+	return projectToDTO(archived, req.Reason), nil
+}
+
+func newCanonicalProjectID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("prj_%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func summaryToProjectDTO(p catalog.ProjectSummary) projectDTO {
+	var created time.Time
+	if p.CreatedAt != nil {
+		created = p.CreatedAt.UTC()
+	}
+	var conc int
+	if p.MaxConcurrency != nil {
+		conc = *p.MaxConcurrency
+	}
+	status := p.Status
+	if status == "" {
+		status = "active"
+	}
+	var slug *string
+	if p.Slug != "" {
+		s := p.Slug
+		slug = &s
+	}
+	return buildProjectDTO(p.WorkspaceID, p.ID, p.Name, status, "", nil, created, slug, p.Version, conc, p.RateLimitRPS)
+}
+
+func projectToDTO(p catalog.Project, reason string) projectDTO {
+	var conc int
+	if p.MaxConcurrency != nil {
+		conc = *p.MaxConcurrency
+	}
+	var changedAt *time.Time
+	if p.ArchivedAt != nil {
+		t := p.ArchivedAt.UTC()
+		changedAt = &t
+	}
+	var slug *string
+	if p.Slug != "" {
+		s := p.Slug
+		slug = &s
+	}
+	return buildProjectDTO(p.WorkspaceID, p.ProjectID, p.Name, p.Status(), reason, changedAt, p.CreatedAt.UTC(), slug, p.Version, conc, p.RateLimitRPS)
+}
+
+func buildProjectDTO(ws, id, name, status, reason string, changedAt *time.Time, createdAt time.Time, slug *string, ver int64, conc int, rps *int) projectDTO {
+	var statusReason *string
+	if reason != "" {
+		statusReason = &reason
+	}
+	empty := []string{}
+	return projectDTO{
+		WorkspaceID: ws, ID: id, Name: name, Background: "", PolicyVersion: 1,
+		Limits: projectLimitsDTO{
+			Capabilities: empty, Tools: empty, ResourcePools: empty, ModelIDs: empty,
+			MaxConcurrency: conc, RateLimitRPS: rps,
+		},
+		Policy: projectPolicyDTO{
+			Capabilities: empty, Tools: empty, ResourcePools: empty, ModelIDs: empty,
+			MaxConcurrency: conc,
+		},
+		Status: status, StatusReason: statusReason, StatusChangedAt: changedAt,
+		CreatedAt: createdAt, Slug: slug, Revision: ver,
+	}
 }

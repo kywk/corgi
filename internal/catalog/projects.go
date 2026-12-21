@@ -20,9 +20,33 @@ type Scope struct{ WorkspaceID, ProjectID string }
 type Project struct {
 	Scope
 	ParentWorkspaceID, ParentProjectID, ExternalProjectID, Slug, Name string
+	RateLimitRPS, MaxConcurrency                                      *int
 	Enabled                                                           bool
 	Version                                                           int64
 	ArchivedAt                                                        *time.Time
+	CreatedAt                                                         time.Time
+}
+
+type ProjectSummary struct {
+	WorkspaceID    string     `json:"workspaceId"`
+	ID             string     `json:"id"`
+	Slug           string     `json:"slug"`
+	Name           string     `json:"name"`
+	Status         string     `json:"status,omitempty"`
+	RateLimitRPS   *int       `json:"rateLimitRps,omitempty"`
+	MaxConcurrency *int       `json:"maxConcurrency,omitempty"`
+	CreatedAt      *time.Time `json:"createdAt,omitempty"`
+	Version        int64      `json:"version,omitempty"`
+}
+
+type ProjectUpdate struct {
+	Scope
+	ExpectedVersion int64
+	Name            *string
+	Slug            *string
+	RateLimitRPS    *int
+	MaxConcurrency  *int
+	Enabled         *bool
 }
 
 var ErrInvalid = errors.New("invalid catalog definition or state")
@@ -40,16 +64,41 @@ func (p Project) PolicyScope() Scope {
 	return p.Scope
 }
 
-func (p Project) Subproject(id, external, slug, name string) (Project, error) {
-	if p.ParentProjectID != "" || p.ExternalProjectID != "" || p.ArchivedAt != nil || id == p.ProjectID || !externalPattern.MatchString(external) {
-		return Project{}, ErrInvalid
+func (p Project) Status() string {
+	if p.ArchivedAt != nil {
+		return "archived"
 	}
-	child := Project{Scope: Scope{p.WorkspaceID, id}, ParentWorkspaceID: p.WorkspaceID, ParentProjectID: p.ProjectID, ExternalProjectID: external, Slug: slug, Name: name}
-	return child, child.validate()
+	if !p.Enabled {
+		return "suspended"
+	}
+	return "active"
+}
+
+func (p Project) Summary() ProjectSummary {
+	created := p.CreatedAt.UTC()
+	return ProjectSummary{
+		WorkspaceID: p.WorkspaceID, ID: p.ProjectID, Slug: p.Slug, Name: p.Name,
+		Status: p.Status(), RateLimitRPS: p.RateLimitRPS, MaxConcurrency: p.MaxConcurrency,
+		CreatedAt: &created, Version: p.Version,
+	}
+}
+
+func normalizeLimit(v *int) (*int, error) {
+	if v == nil || *v == 0 {
+		return nil, nil
+	}
+	if *v < 0 {
+		return nil, ErrInvalid
+	}
+	n := *v
+	return &n, nil
 }
 
 func (p Project) validate() error {
 	if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.ProjectID) == "" || p.ProjectID == "." || p.ProjectID == ".." || len(p.Slug) < 3 || len(p.Slug) > 63 || !slugPattern.MatchString(p.Slug) {
+		return ErrInvalid
+	}
+	if p.RateLimitRPS != nil && *p.RateLimitRPS < 0 || p.MaxConcurrency != nil && *p.MaxConcurrency < 0 {
 		return ErrInvalid
 	}
 	return nil
@@ -70,14 +119,22 @@ func insertProject(ctx context.Context, tx pgx.Tx, p Project) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
-	// Serialize namespace checks within this workspace only.
+	rps, err := normalizeLimit(p.RateLimitRPS)
+	if err != nil {
+		return err
+	}
+	conc, err := normalizeLimit(p.MaxConcurrency)
+	if err != nil {
+		return err
+	}
 	var id string
 	if err := tx.QueryRow(ctx, "SELECT workspace_id FROM identity_workspaces WHERE workspace_id=$1 FOR UPDATE", p.WorkspaceID).Scan(&id); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name,enabled)
- SELECT $1,$2,nullif($3,''),nullif($4,''),$5,$6,$7 WHERE NOT EXISTS
- (SELECT FROM catalog_projects WHERE workspace_id=$1 AND (slug=$2 OR project_id=$5))`, p.WorkspaceID, p.ProjectID, p.ParentProjectID, p.ExternalProjectID, p.Slug, p.Name, p.Enabled)
+	tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name,rate_limit_rps,max_concurrency,enabled)
+ SELECT $1,$2,nullif($3,''),nullif($4,''),$5,$6,$7,$8,$9 WHERE NOT EXISTS
+ (SELECT FROM catalog_projects WHERE workspace_id=$1 AND (slug=$2 OR project_id=$5))`,
+		p.WorkspaceID, p.ProjectID, p.ParentProjectID, p.ExternalProjectID, p.Slug, p.Name, rps, conc, p.Enabled)
 	return changed(tag.RowsAffected(), err)
 }
 
@@ -88,12 +145,130 @@ func (s Store) CreateProject(ctx context.Context, p Project) error {
 	return s.write(ctx, func(tx pgx.Tx) error { return insertProject(ctx, tx, p) })
 }
 
-const projectColumns = "workspace_id,project_id,coalesce(parent_project_id,''),coalesce(external_project_id,''),slug,name,enabled,version,archived_at"
+const projectColumns = "workspace_id,project_id,coalesce(parent_project_id,''),coalesce(external_project_id,''),slug,name,rate_limit_rps,max_concurrency,enabled,version,archived_at,created_at"
 
 func scanProject(row pgx.Row) (Project, error) {
 	var p Project
-	err := row.Scan(&p.WorkspaceID, &p.ProjectID, &p.ParentProjectID, &p.ExternalProjectID, &p.Slug, &p.Name, &p.Enabled, &p.Version, &p.ArchivedAt)
+	err := row.Scan(&p.WorkspaceID, &p.ProjectID, &p.ParentProjectID, &p.ExternalProjectID, &p.Slug, &p.Name, &p.RateLimitRPS, &p.MaxConcurrency, &p.Enabled, &p.Version, &p.ArchivedAt, &p.CreatedAt)
 	return p, err
+}
+
+func (s Store) ListProjects(ctx context.Context, workspaceID string, menuOnly bool) ([]ProjectSummary, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrInvalid
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+projectColumns+` FROM catalog_projects
+ WHERE workspace_id=$1 AND parent_project_id IS NULL ORDER BY created_at ASC,project_id ASC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProjectSummary{}
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		if menuOnly {
+			out = append(out, ProjectSummary{WorkspaceID: p.WorkspaceID, ID: p.ProjectID, Slug: p.Slug, Name: p.Name})
+		} else {
+			out = append(out, p.Summary())
+		}
+	}
+	return out, rows.Err()
+}
+
+func applyProjectUpdate(ctx context.Context, tx pgx.Tx, cur *Project, u ProjectUpdate) error {
+	if u.Name != nil {
+		if strings.TrimSpace(*u.Name) == "" {
+			return ErrInvalid
+		}
+		cur.Name = *u.Name
+	}
+	if u.Slug != nil {
+		if len(*u.Slug) < 3 || len(*u.Slug) > 63 || !slugPattern.MatchString(*u.Slug) {
+			return ErrInvalid
+		}
+		if *u.Slug != cur.Slug {
+			var dup bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_projects WHERE workspace_id=$1 AND (project_id=$2 OR slug=$2) AND project_id<>$3)`,
+				u.WorkspaceID, *u.Slug, u.ProjectID).Scan(&dup); err != nil {
+				return err
+			}
+			if dup {
+				return ErrConflict
+			}
+			cur.Slug = *u.Slug
+		}
+	}
+	if u.RateLimitRPS != nil {
+		v, err := normalizeLimit(u.RateLimitRPS)
+		if err != nil {
+			return err
+		}
+		cur.RateLimitRPS = v
+	}
+	if u.MaxConcurrency != nil {
+		v, err := normalizeLimit(u.MaxConcurrency)
+		if err != nil {
+			return err
+		}
+		cur.MaxConcurrency = v
+	}
+	if u.Enabled != nil {
+		cur.Enabled = *u.Enabled
+	}
+	return nil
+}
+
+func (s Store) UpdateProject(ctx context.Context, u ProjectUpdate) (Project, error) {
+	if strings.TrimSpace(u.WorkspaceID) == "" || strings.TrimSpace(u.ProjectID) == "" {
+		return Project{}, ErrInvalid
+	}
+	var updated Project
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		cur, err := scanProject(tx.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 FOR UPDATE", u.WorkspaceID, u.ProjectID))
+		if err != nil {
+			return err
+		}
+		if cur.ArchivedAt != nil || u.ExpectedVersion > 0 && cur.Version != u.ExpectedVersion {
+			return ErrConflict
+		}
+		if err := applyProjectUpdate(ctx, tx, &cur, u); err != nil {
+			return err
+		}
+		updated, err = scanProject(tx.QueryRow(ctx, `UPDATE catalog_projects
+ SET name=$3,slug=$4,rate_limit_rps=$5,max_concurrency=$6,enabled=$7,version=version+1
+ WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL RETURNING `+projectColumns,
+			u.WorkspaceID, u.ProjectID, cur.Name, cur.Slug, cur.RateLimitRPS, cur.MaxConcurrency, cur.Enabled))
+		return err
+	})
+	return updated, err
+}
+
+func (s Store) ArchiveProject(ctx context.Context, q Scope, reason string) (Project, error) {
+	if strings.TrimSpace(q.WorkspaceID) == "" || strings.TrimSpace(q.ProjectID) == "" || strings.TrimSpace(reason) == "" {
+		return Project{}, ErrInvalid
+	}
+	var out Project
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		cur, err := scanProject(tx.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 FOR UPDATE", q.WorkspaceID, q.ProjectID))
+		if err != nil {
+			return err
+		}
+		if cur.ArchivedAt != nil {
+			return ErrConflict
+		}
+		if err := archive(ctx, tx, q); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			return err
+		}
+		out, err = scanProject(tx.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2", q.WorkspaceID, q.ProjectID))
+		return err
+	})
+	return out, err
 }
 
 // Walk completed transfers back to the original child. Never copy policy rows.
@@ -116,20 +291,6 @@ func (s Store) Project(ctx context.Context, w, ref string) (Project, error) {
 
 func lockProject(ctx context.Context, tx pgx.Tx, q Scope) (Project, error) {
 	return scanProject(tx.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL FOR UPDATE", q.WorkspaceID, q.ProjectID))
-}
-
-func (s Store) CreateSubproject(ctx context.Context, parent Scope, id, external, slug, name string) error {
-	return s.write(ctx, func(tx pgx.Tx) error {
-		p, err := lockProject(ctx, tx, parent)
-		if err != nil {
-			return err
-		}
-		child, err := p.Subproject(id, external, slug, name)
-		if err != nil {
-			return err
-		}
-		return insertProject(ctx, tx, child)
-	})
 }
 
 func (s Store) SetProjectEnabled(ctx context.Context, q Scope, enabled bool) error {

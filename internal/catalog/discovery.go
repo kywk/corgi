@@ -59,13 +59,13 @@ func directory(base string, access Access, items []candidate) ([]AvailableAgent,
 }
 
 const targetReady = `coalesce(g.enabled,true) AND EXISTS (
- SELECT FROM catalog_publication_members m JOIN catalog_agents member USING(workspace_id,project_id,agent_id)
+ SELECT FROM catalog_publication_members m JOIN catalog_upstream_agents member USING(workspace_id,project_id,agent_id)
  WHERE m.workspace_id=t.workspace_id AND m.project_id=t.project_id AND m.alias=t.alias AND m.revision=v.revision
  AND member.enabled AND member.version=m.agent_version)`
 const targetTables = `FROM catalog_projects p JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_published_targets t USING(workspace_id,project_id)
  JOIN catalog_publication_versions v USING(workspace_id,project_id,alias)
- LEFT JOIN catalog_agents a ON a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND a.agent_id=t.agent_id
+ LEFT JOIN catalog_upstream_agents a ON a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND a.agent_id=t.agent_id
  LEFT JOIN catalog_agent_groups g ON g.workspace_id=t.workspace_id AND g.project_id=t.project_id AND g.group_id=t.group_id
 `
 const targetEnabled = `w.enabled AND p.enabled AND p.archived_at IS NULL AND t.enabled AND v.revision=t.version
@@ -85,7 +85,8 @@ const ChildAgentsSQL = `(SELECT coalesce(jsonb_agg(to_jsonb(active) ORDER BY ali
 // ListAvailableAgents resolves a slug within the caller's workspace. Grants
 // are checked against canonical IDs, never against mutable slugs.
 func (s Store) ListAvailableAgents(ctx context.Context, access Access, ref, base string) ([]AvailableAgent, string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (child.project_id,t.alias) child.workspace_id,child.project_id,t.alias,coalesce(a.kind,'group'),
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (child.project_id,t.alias) child.workspace_id,child.project_id,t.alias,
+ CASE a.connection_mode WHEN 'outbound' THEN 'managed' WHEN 'direct' THEN 'remote' ELSE 'group' END,
  `+targetReady+`,
  v.agent_card->'businessContractSchema'
  `+targetTables+` JOIN catalog_projects child ON child.workspace_id=p.workspace_id AND p.project_id IN (child.project_id,child.parent_project_id)

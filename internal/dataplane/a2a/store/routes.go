@@ -34,7 +34,8 @@ func (s Tasks) Lookup(ctx context.Context, q protocol.Target) (a2a.Route, error)
 		return a2a.Route{}, protocol.ErrMissing
 	}
 	var card []byte
-	err := s.Pool.QueryRow(ctx, `SELECT v.revision,v.agent_card,p.project_id FROM catalog_published_targets p
+	var groupID string
+	err := s.Pool.QueryRow(ctx, `SELECT v.revision,v.agent_card,p.project_id,coalesce(p.group_id,'') FROM catalog_published_targets p
  JOIN catalog_publication_versions v USING(workspace_id,project_id,alias)
  JOIN catalog_projects src USING(workspace_id,project_id)
  JOIN catalog_projects dst ON dst.workspace_id=p.workspace_id AND dst.project_id=$2
@@ -44,7 +45,7 @@ func (s Tasks) Lookup(ctx context.Context, q protocol.Target) (a2a.Route, error)
  OR (v.revision=$4 AND p.project_id=$5))
  AND EXISTS(SELECT FROM governance_publish_reviews r WHERE (r.workspace_id,r.project_id,r.alias,r.revision)=(v.workspace_id,v.project_id,v.alias,v.revision) AND r.status='approved')
 ORDER BY (p.project_id=dst.project_id) DESC LIMIT 1
-`, s.WorkspaceID, s.ProjectID, alias, revision, source).Scan(&revision, &card, &source)
+`, s.WorkspaceID, s.ProjectID, alias, revision, source).Scan(&revision, &card, &source, &groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a2a.Route{}, protocol.ErrMissing
 	}
@@ -67,7 +68,7 @@ ORDER BY (p.project_id=dst.project_id) DESC LIMIT 1
 		spec.Input = json.RawMessage(`{"type":"object"}`)
 	}
 	version := strconv.FormatInt(revision, 10)
-	p := a2a.Route{PublicationProjectID: source, Publication: protocol.Publication{Alias: alias, Version: version, Resolution: alias + "@" + version, ToolName: alias, Capability: alias, Push: s.Issue != nil, Streaming: true, Cancel: true, MultiTurn: true, InputRequired: true, Input: spec.Input, Output: spec.Output, Timeout: 30 * time.Minute}, Revision: revision, Requirements: spec.Requirements, Amount: spec.Amount, Currency: spec.Currency}
+	p := a2a.Route{PublicationProjectID: source, Publication: protocol.Publication{Alias: alias, Version: version, Resolution: alias + "@" + version, ToolName: alias, Capability: alias, Push: s.Issue != nil, Streaming: true, Cancel: true, MultiTurn: true, InputRequired: true, Input: spec.Input, Output: spec.Output, Timeout: 30 * time.Minute}, Revision: revision, Requirements: spec.Requirements, GroupID: groupID, Amount: spec.Amount, Currency: spec.Currency}
 	if err := s.remote(ctx, &p, q.TaskID); err != nil {
 		return a2a.Route{}, err
 	}

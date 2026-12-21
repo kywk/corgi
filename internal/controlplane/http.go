@@ -78,8 +78,8 @@ type Config struct {
 	Directory                          Directory
 	Consumer                           func(context.Context, string, string, string) (Caller, error)
 	Subprojects                        Subprojects
+	Outbound                           http.Handler
 	Admin                              Admin
-	Nodes                              Nodes
 }
 
 func New(c Config) http.Handler {
@@ -87,9 +87,7 @@ func New(c Config) http.Handler {
 	for pattern, op := range routes() {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			var err error
-			if strings.HasPrefix(pattern, "POST /v1/nodes/") {
-				err = c.Nodes.handle(w, r, op)
-			} else if strings.Contains(pattern, " /v1/admin/") {
+			if strings.Contains(pattern, " /v1/admin/") {
 				err = c.Admin.handle(w, r, op)
 			} else {
 				err = c.consumer(w, r, op)
@@ -99,7 +97,6 @@ func New(c Config) http.Handler {
 			}
 		})
 	}
-	c.Nodes.mount(mux)
 	static := staticHandler(c.AdminDir, c.AdminBasePath)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -110,6 +107,14 @@ func New(c Config) http.Handler {
 		}
 		if p != "/v1" && !strings.HasPrefix(p, "/v1/") {
 			static.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(p, "/v1/upstream/outbound/") {
+			if c.Outbound != nil {
+				c.Outbound.ServeHTTP(w, r)
+				return
+			}
+			problem(w, status(503))
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -158,11 +163,11 @@ func problem(w http.ResponseWriter, err error) {
 		code = 401
 	case errors.Is(err, identity.ErrDenied), errors.Is(err, governance.ErrReview):
 		code = 403
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, billing.ErrNoPolicy):
 		code = 404
 	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid):
 		code = 400
-	case errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation):
+	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation):
 		code = 409
 	case errors.Is(err, billing.ErrBudget):
 		code = 429

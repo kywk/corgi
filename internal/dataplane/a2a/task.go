@@ -12,13 +12,41 @@ import (
 )
 
 func message(alias string, m *a2a.Message) (protocol.Message, error) {
-	if m == nil || m.ID == "" || m.Role != a2a.MessageRoleUser || len(m.Parts) != 1 || m.Parts[0] == nil || m.TaskID != "" && m.ContextID == "" {
+	if m == nil || m.ID == "" || m.Role != a2a.MessageRoleUser || len(m.Parts) == 0 || m.TaskID != "" && m.ContextID == "" {
 		return protocol.Message{}, a2a.ErrInvalidParams
 	}
-	if _, ok := m.Parts[0].Content.(a2a.Data); !ok {
-		return protocol.Message{}, a2a.ErrUnsupportedContentType
+	for _, p := range m.Parts {
+		if p == nil {
+			return protocol.Message{}, a2a.ErrInvalidParams
+		}
+		switch p.Content.(type) {
+		case a2a.Data, a2a.Text:
+		case a2a.URL:
+			if string(p.URL()) == "" {
+				return protocol.Message{}, a2a.ErrInvalidParams
+			}
+		case a2a.Raw:
+			if len(p.Raw()) == 0 {
+				return protocol.Message{}, a2a.ErrInvalidParams
+			}
+		default:
+			return protocol.Message{}, a2a.ErrUnsupportedContentType
+		}
 	}
-	input, err := json.Marshal(m.Parts[0].Data())
+	var input json.RawMessage
+	var err error
+	if len(m.Parts) == 1 {
+		switch m.Parts[0].Content.(type) {
+		case a2a.Data:
+			input, err = json.Marshal(m.Parts[0].Data())
+		case a2a.Text:
+			input, err = json.Marshal(map[string]any{"text": m.Parts[0].Text()})
+		default:
+			input, err = json.Marshal(map[string]any{"parts": m.Parts})
+		}
+	} else {
+		input, err = json.Marshal(map[string]any{"parts": m.Parts})
+	}
 	if err != nil {
 		return protocol.Message{}, a2a.ErrInvalidParams
 	}
@@ -156,6 +184,18 @@ func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.L
 
 func (h handler) SendStreamingMessage(ctx context.Context, r *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
+		if r.Config == nil || r.Config.PushConfig == nil {
+			if ss, ok := h.service.(streamingService); ok {
+				msg, _, err := h.prepareSend(ctx, r, true)
+				if err != nil {
+					yield(nil, err)
+					return
+				}
+				if ss.SendStream(withParts(ctx, r.Message.Parts), msg, h.attach, yield) {
+					return
+				}
+			}
+		}
 		t, _, err := h.send(ctx, r, true)
 		if err != nil {
 			yield(nil, err)
@@ -189,6 +229,11 @@ func (h handler) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequ
 		if !p.Streaming {
 			yield(nil, a2a.ErrUnsupportedOperation)
 			return
+		}
+		if ss, ok := h.service.(streamingService); ok {
+			if ss.SubscribeStream(ctx, h.alias, string(r.ID), h.attach, yield) {
+				return
+			}
 		}
 		h.stream(ctx, string(r.ID), nil, yield)
 	}

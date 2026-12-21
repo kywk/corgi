@@ -3,25 +3,18 @@ package catalog
 import (
 	"context"
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
+	"errors"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
+
+var ErrConflict = errors.New("catalog conflict or referenced resource")
 
 type Agent struct {
 	Scope
 	AgentID, Name string
 	Capabilities  map[string]string
-}
-
-type RemoteAgent struct {
-	Agent
-	Endpoint, CredentialRef string
-	Card                    json.RawMessage
-}
-
-type ManagedAgent struct {
-	Agent
-	Instructions string
 }
 
 type AgentGroup struct {
@@ -56,47 +49,8 @@ type PublishedTarget struct {
 	Card             json.RawMessage
 }
 
-func (s Store) createAgent(ctx context.Context, a Agent, kind string, detail func(pgx.Tx) error) error {
-	if a.AgentID == "" || strings.TrimSpace(a.Name) == "" {
-		return ErrInvalid
-	}
-	return s.write(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO catalog_agents(workspace_id,project_id,agent_id,name,kind) VALUES($1,$2,$3,$4,$5)", a.WorkspaceID, a.ProjectID, a.AgentID, a.Name, kind)
-		if err != nil {
-			return err
-		}
-		for k, v := range a.Capabilities {
-			if _, err = tx.Exec(ctx, "INSERT INTO catalog_agent_capabilities(workspace_id,project_id,agent_id,capability,value) VALUES($1,$2,$3,$4,$5)", a.WorkspaceID, a.ProjectID, a.AgentID, k, v); err != nil {
-				return err
-			}
-		}
-		return detail(tx)
-	})
-}
-
-func (s Store) CreateRemoteAgent(ctx context.Context, a RemoteAgent) error {
-	if a.Endpoint == "" || !json.Valid(a.Card) {
-		return ErrInvalid
-	}
-	return s.createAgent(ctx, a.Agent, "remote", func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO catalog_remote_agents(workspace_id,project_id,agent_id,endpoint,credential_ref) VALUES($1,$2,$3,$4,nullif($5,''))", a.WorkspaceID, a.ProjectID, a.AgentID, a.Endpoint, a.CredentialRef)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO catalog_remote_agent_versions(workspace_id,project_id,agent_id,agent_card) VALUES($1,$2,$3,$4)", a.WorkspaceID, a.ProjectID, a.AgentID, a.Card)
-		return err
-	})
-}
-
-func (s Store) CreateManagedAgent(ctx context.Context, a ManagedAgent) error {
-	return s.createAgent(ctx, a.Agent, "managed", func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO catalog_managed_agents(workspace_id,project_id,agent_id,instructions) VALUES($1,$2,$3,$4)", a.WorkspaceID, a.ProjectID, a.AgentID, a.Instructions)
-		return err
-	})
-}
-
 func (s Store) CreateGroup(ctx context.Context, g AgentGroup) error {
-	if g.GroupID == "" || len(g.Priorities) == 0 {
+	if g.GroupID == "" || g.GroupID == "." || g.GroupID == ".." || strings.TrimSpace(g.Name) == "" || len(g.Priorities) == 0 {
 		return ErrInvalid
 	}
 	return s.write(ctx, func(tx pgx.Tx) error {
@@ -109,13 +63,8 @@ func (s Store) CreateGroup(ctx context.Context, g AgentGroup) error {
 				return err
 			}
 		}
-		return nil
+		return ensureDraftTarget(ctx, tx, PublishedTarget{Scope: g.Scope, Alias: g.GroupID, GroupID: g.GroupID, Card: json.RawMessage(`{}`)})
 	})
-}
-
-func (s Store) SetAgentEnabled(ctx context.Context, q Scope, id string, on bool) error {
-	tag, err := s.Pool.Exec(ctx, "UPDATE catalog_agents SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3", q.WorkspaceID, q.ProjectID, id, on)
-	return changed(tag.RowsAffected(), err)
 }
 
 func (s Store) SetGroupEnabled(ctx context.Context, q Scope, id string, on bool) error {
@@ -160,22 +109,91 @@ func (s Store) BindResource(ctx context.Context, b AgentResource) error {
 	return changed(tag.RowsAffected(), err)
 }
 
+func ensureDraftTarget(ctx context.Context, tx pgx.Tx, t PublishedTarget) error {
+	_, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled)
+ VALUES($1,$2,$3,nullif($4,''),nullif($5,''),false) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card)
+ VALUES($1,$2,$3,1,$4) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.Card)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO catalog_publication_members(workspace_id,project_id,alias,agent_id,revision,agent_version)
+ SELECT workspace_id,project_id,$3,agent_id,1,version FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND
+ (agent_id=nullif($4,'') OR agent_id IN (SELECT agent_id FROM catalog_agent_group_members WHERE workspace_id=$1 AND project_id=$2 AND group_id=nullif($5,'')))
+ ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
+	return err
+}
+
+func listDraftTargets(ctx context.Context, tx pgx.Tx, ref draftTargetRef, prevVer int64) ([]draftTargetRef, error) {
+	rows, err := tx.Query(ctx, `SELECT t.alias, v.agent_card
+ FROM catalog_published_targets t
+ JOIN catalog_publication_versions v
+   ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.alias=t.alias AND v.revision=t.version
+ WHERE t.workspace_id=$1 AND t.project_id=$2
+   AND ($3='' OR t.alias=$3)
+   AND (t.agent_id=nullif($4,'') OR t.group_id=nullif($5,''))
+   AND t.version=$6 AND NOT t.enabled
+   AND NOT EXISTS(
+     SELECT 1 FROM governance_publish_reviews r
+     WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.alias=t.alias
+       AND r.revision=t.version AND r.status IN ('pending','approved')
+   )`, ref.WorkspaceID, ref.ProjectID, ref.Alias, ref.AgentID, ref.GroupID, prevVer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []draftTargetRef
+	for rows.Next() {
+		item := ref
+		if err := rows.Scan(&item.Alias, &item.AgentCard); err != nil {
+			return nil, err
+		}
+		if len(ref.AgentCard) > 0 {
+			item.AgentCard = ref.AgentCard
+		}
+		targets = append(targets, item)
+	}
+	return targets, rows.Err()
+}
+
 // CreateTarget freezes the initial member versions. Governance enables it after review.
 func (s Store) CreateTarget(ctx context.Context, t PublishedTarget) error {
 	if strings.TrimSpace(t.Alias) == "" || t.Alias == "." || t.Alias == ".." || !json.Valid(t.Card) || (t.AgentID == "") == (t.GroupID == "") {
 		return ErrInvalid
 	}
 	return s.write(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled) VALUES($1,$2,$3,nullif($4,''),nullif($5,''),false)`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
-		if err != nil {
+		var curAgent, curGroup string
+		var ver int64
+		var enabled, reviewed bool
+		err := tx.QueryRow(ctx, `SELECT coalesce(agent_id,''),coalesce(group_id,''),version,enabled,
+ EXISTS(SELECT 1 FROM governance_publish_reviews r WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.alias=t.alias AND r.revision=1)
+ FROM catalog_published_targets t WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 FOR UPDATE`,
+			t.WorkspaceID, t.ProjectID, t.Alias).Scan(&curAgent, &curGroup, &ver, &enabled, &reviewed)
+		if err == nil {
+			if enabled || reviewed || ver != 1 || curAgent != t.AgentID || curGroup != t.GroupID {
+				return ErrConflict
+			}
+			tag, err := tx.Exec(ctx, `UPDATE catalog_publication_versions SET agent_card=$4
+ WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=1`, t.WorkspaceID, t.ProjectID, t.Alias, t.Card)
+			if err != nil {
+				return err
+			}
+			return changed(tag.RowsAffected(), err)
+		}
+		if err != pgx.ErrNoRows {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card) VALUES($1,$2,$3,1,$4)", t.WorkspaceID, t.ProjectID, t.Alias, t.Card)
-		if err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled) VALUES($1,$2,$3,nullif($4,''),nullif($5,''),false)`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card) VALUES($1,$2,$3,1,$4)", t.WorkspaceID, t.ProjectID, t.Alias, t.Card); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO catalog_publication_members(workspace_id,project_id,alias,agent_id,revision,agent_version)
- SELECT workspace_id,project_id,$3,agent_id,1,version FROM catalog_agents WHERE workspace_id=$1 AND project_id=$2 AND
+ SELECT workspace_id,project_id,$3,agent_id,1,version FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND
  (agent_id=nullif($4,'') OR agent_id IN (SELECT agent_id FROM catalog_agent_group_members WHERE workspace_id=$1 AND project_id=$2 AND group_id=nullif($5,'')))`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
 		return changed(tag.RowsAffected(), err)
 	})

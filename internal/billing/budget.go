@@ -5,18 +5,33 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/big"
 	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func New(pool *pgxpool.Pool, key []byte) (*Store, error) {
+	if pool == nil || len(key) != 32 {
+		return nil, ErrInvalid
+	}
+	return &Store{pool: pool}, nil
+}
+
 var (
+	ErrInvalid     = errors.New("billing: invalid parameters")
 	ErrBudget      = errors.New("billing: budget exceeded")
 	ErrNoPolicy    = errors.New("billing: no applicable budget or invalid task scope")
 	ErrReservation = errors.New("billing: unknown or closed reservation")
+	ErrConflict    = fmt.Errorf("billing: budget policy version conflict (%w)", ErrReservation)
 	decimal        = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 )
 
@@ -24,29 +39,99 @@ type BudgetPolicy struct {
 	WorkspaceID, PolicyID, ProjectID, ClientID, KeyID string
 	Amount, Currency                                  string
 	PeriodStart, PeriodEnd                            time.Time
+	Mode, WarningAmount                               string
+	Version                                           int64
+}
+
+func normalizePolicy(p *BudgetPolicy) {
+	if p.Mode == "" {
+		p.Mode = "hard"
+	}
+	if p.WarningAmount == "" {
+		p.WarningAmount = "0"
+	}
+}
+
+func validMode(mode string) bool {
+	switch mode {
+	case "none", "hard", "soft", "shadow":
+		return true
+	default:
+		return false
+	}
 }
 
 // AddPolicy uses empty scope fields for SQL NULL. A project policy also
 // covers its children. A key policy must identify its owning client.
 func (s *Store) AddPolicy(ctx context.Context, p BudgetPolicy) error {
-	if !decimal.MatchString(p.Amount) || p.Currency == "" || p.PolicyID == "" {
+	normalizePolicy(&p)
+	if s == nil || s.pool == nil || !validPolicy(p) {
 		return ErrInvalid
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO billing_budget_policies
- (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period_start,period_end)
- VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9)`,
-		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.PeriodStart, p.PeriodEnd)
+ (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period_start,period_end,mode,warning_amount,version)
+ VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9,$10,$11::text::numeric,1)`,
+		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.PeriodStart, p.PeriodEnd, p.Mode, p.WarningAmount)
 	return err
+}
+
+// PutBudgetPolicy upserts a 4-layer task-level budget policy.
+func (s *Store) PutBudgetPolicy(ctx context.Context, p BudgetPolicy) error {
+	normalizePolicy(&p)
+	if s == nil || s.pool == nil || p.WorkspaceID == "" || !validPolicy(p) || !p.PeriodStart.Before(p.PeriodEnd) {
+		return ErrInvalid
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO billing_budget_policies
+ (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period_start,period_end,mode,warning_amount,version)
+ VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9,$10,$11::text::numeric,1)
+ ON CONFLICT (workspace_id,policy_id) DO UPDATE SET
+ project_id=EXCLUDED.project_id,client_id=EXCLUDED.client_id,key_id=EXCLUDED.key_id,
+ amount=EXCLUDED.amount,currency=EXCLUDED.currency,period_start=EXCLUDED.period_start,period_end=EXCLUDED.period_end,
+ mode=EXCLUDED.mode,warning_amount=EXCLUDED.warning_amount,version=billing_budget_policies.version+1`,
+		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.PeriodStart, p.PeriodEnd, p.Mode, p.WarningAmount)
+	return err
+}
+
+// GetBudgetPolicy loads one budget policy within a workspace.
+func (s *Store) GetBudgetPolicy(ctx context.Context, workspaceID, policyID string) (BudgetPolicy, error) {
+	if s == nil || s.pool == nil || workspaceID == "" || policyID == "" {
+		return BudgetPolicy{}, ErrInvalid
+	}
+	var p BudgetPolicy
+	err := s.pool.QueryRow(ctx, `SELECT workspace_id,policy_id,coalesce(project_id,''),coalesce(client_id,''),coalesce(key_id,''),
+ amount::text,currency,period_start,period_end,mode,warning_amount::text,version
+ FROM billing_budget_policies WHERE workspace_id=$1 AND policy_id=$2`, workspaceID, policyID).
+		Scan(&p.WorkspaceID, &p.PolicyID, &p.ProjectID, &p.ClientID, &p.KeyID, &p.Amount, &p.Currency, &p.PeriodStart, &p.PeriodEnd, &p.Mode, &p.WarningAmount, &p.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BudgetPolicy{}, ErrNoPolicy
+	}
+	return p, err
+}
+
+// ListBudgetPolicies lists policies for a workspace, optionally filtered by project.
+func (s *Store) ListBudgetPolicies(ctx context.Context, workspaceID, projectID string) ([]BudgetPolicy, error) {
+	if s == nil || s.pool == nil || workspaceID == "" {
+		return nil, ErrInvalid
+	}
+	rows, err := s.pool.Query(ctx, `SELECT workspace_id,policy_id,coalesce(project_id,''),coalesce(client_id,''),coalesce(key_id,''),
+ amount::text,currency,period_start,period_end,mode,warning_amount::text,version
+ FROM billing_budget_policies WHERE workspace_id=$1 AND ($2='' OR project_id=$2)
+ ORDER BY policy_id`, workspaceID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[BudgetPolicy])
+}
+
+func validPolicy(p BudgetPolicy) bool {
+	return decimal.MatchString(p.Amount) && decimal.MatchString(p.WarningAmount) && validMode(p.Mode) &&
+		p.Currency != "" && p.PolicyID != "" && (p.KeyID == "" || p.ClientID != "")
 }
 
 type Task struct{ WorkspaceID, ProjectID, TaskID string }
 type Reservation struct {
 	Task
 	ID string
-}
-type ModelUsageReceipt struct {
-	ReceiptID, RouteID        string
-	InputTokens, OutputTokens int64
 }
 type CostLedger struct {
 	EntryID, Amount, Currency string
@@ -138,6 +223,9 @@ func checkCharge(ctx context.Context, tx pgx.Tx, r Reservation, ids []string, am
 // Reserve requires the authenticated key ID (empty only for keyless callers).
 // Fail closed if no policy applies or the currencies differ.
 func (s *Store) Reserve(ctx context.Context, t Task, keyID, amount, currency string, expires time.Time) (Reservation, error) {
+	if s == nil || s.pool == nil || t.WorkspaceID == "" || t.ProjectID == "" || t.TaskID == "" {
+		return Reservation{}, ErrInvalid
+	}
 	r := Reservation{t, newID()}
 	err := database.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		ids, err := lockPolicies(ctx, tx, reserveLocks, t, keyID)
@@ -166,20 +254,59 @@ func (s *Store) Reserve(ctx context.Context, t Task, keyID, amount, currency str
 }
 
 func (s *Store) Release(ctx context.Context, r Reservation) error {
-	return s.finish(ctx, r, nil, CostLedger{})
+	return s.finish(ctx, r)
 }
 
-// Reconcile replaces the estimate with the caller's actual charge on every
-// original policy, recording one receipt and ledger entry across all layers.
-// Late receipts must fit alongside holds issued since expiration.
-func (s *Store) Reconcile(ctx context.Context, r Reservation, u ModelUsageReceipt, c CostLedger) error {
-	if c.EntryID == "" || u.ReceiptID == "" || u.RouteID == "" || u.InputTokens < 0 || u.OutputTokens < 0 {
+// Settle marks an open reservation as settled and records its final amount.
+func (s *Store) Settle(ctx context.Context, r Reservation, amount string) error {
+	if s == nil || s.pool == nil || !decimal.MatchString(amount) || r.WorkspaceID == "" || r.ProjectID == "" || r.TaskID == "" || r.ID == "" {
 		return ErrInvalid
 	}
-	return s.finish(ctx, r, &u, c)
+	return database.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return settleTx(ctx, tx, r, amount)
+	})
 }
 
-func (s *Store) finish(ctx context.Context, r Reservation, u *ModelUsageReceipt, c CostLedger) error {
+func settleTx(ctx context.Context, tx pgx.Tx, r Reservation, amount string) error {
+	ids, err := lockPolicies(ctx, tx, settleLocks, r.Task, r.ID)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return ErrReservation
+	}
+	tag, err := tx.Exec(ctx, `UPDATE billing_budget_reservations SET settled_at=statement_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND reservation_id=$4 AND settled_at IS NULL`,
+		r.WorkspaceID, r.ProjectID, r.TaskID, r.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var settled int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM billing_budget_settlements
+ WHERE workspace_id=$1 AND policy_id=ANY($2::text[]) AND reservation_id=$3`,
+			r.WorkspaceID, ids, r.ID).Scan(&settled); err != nil {
+			return err
+		}
+		if settled != len(ids) {
+			return ErrReservation
+		}
+		return nil
+	}
+	if tag.RowsAffected() != int64(len(ids)) {
+		return ErrReservation
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO billing_budget_settlements (workspace_id,policy_id,reservation_id,amount)
+ SELECT $1,policy_id,$3,$4::text::numeric FROM unnest($2::text[]) AS policies(policy_id)
+ ON CONFLICT (workspace_id,policy_id,reservation_id) DO NOTHING`,
+		r.WorkspaceID, ids, r.ID, amount)
+	return err
+}
+
+func (s *Store) finish(ctx context.Context, r Reservation) error {
+	if s == nil || s.pool == nil || r.WorkspaceID == "" || r.ProjectID == "" || r.TaskID == "" || r.ID == "" {
+		return ErrInvalid
+	}
 	return database.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		ids, err := lockPolicies(ctx, tx, settleLocks, r.Task, r.ID)
 		if err != nil {
@@ -187,11 +314,6 @@ func (s *Store) finish(ctx context.Context, r Reservation, u *ModelUsageReceipt,
 		}
 		if len(ids) == 0 {
 			return ErrReservation
-		}
-		if u != nil {
-			if err = checkCharge(ctx, tx, r, ids, c.Amount, c.Currency); err != nil {
-				return err
-			}
 		}
 		tag, err := tx.Exec(ctx, `UPDATE billing_budget_reservations SET settled_at=statement_timestamp()
  WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND reservation_id=$4 AND settled_at IS NULL`,
@@ -202,27 +324,6 @@ func (s *Store) finish(ctx context.Context, r Reservation, u *ModelUsageReceipt,
 		if tag.RowsAffected() != int64(len(ids)) {
 			return ErrReservation
 		}
-		if u == nil {
-			return nil
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO billing_budget_settlements(workspace_id,policy_id,reservation_id,amount)
- SELECT $1,policy_id,$3,$4::text::numeric FROM unnest($2::text[]) AS policies(policy_id)`, r.WorkspaceID, ids, r.ID, c.Amount)
-		if err != nil {
-			return err
-		}
-		tag, err = tx.Exec(ctx, `INSERT INTO billing_model_usage_receipts
- (workspace_id,project_id,receipt_id,task_id,route_id,input_tokens,output_tokens)
- SELECT $1,$2,$3,$4,$5,$6,$7 FROM billing_model_routes r JOIN billing_provider_models m USING(workspace_id,provider_id,model_id)
- WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.route_id=$5 AND m.currency=$8`,
-			r.WorkspaceID, r.ProjectID, u.ReceiptID, r.TaskID, u.RouteID, u.InputTokens, u.OutputTokens, c.Currency)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrInvalid
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,receipt_id,amount,currency)
- VALUES ($1,$2,$3,$4,$5,$6::text::numeric,$7)`, c.EntryID, r.WorkspaceID, r.ProjectID, r.TaskID, u.ReceiptID, c.Amount, c.Currency)
-		return err
+		return nil
 	})
 }

@@ -1,0 +1,166 @@
+package outbound
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	r "github.com/redis/go-redis/v9"
+	"github.com/whippet/corgi/internal/platform/httpkit"
+	"github.com/whippet/corgi/internal/platform/redis"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+// HandlePoll blocks up to PollTimeout (25s) waiting for an outbound frame on the agent's queue.
+func (h *Hub) HandlePoll(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	agent, err := h.Authenticate(req.Context(), req)
+	if err != nil {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusUnauthorized, Detail: "invalid or expired agent token"})
+		return
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(h.pollTimeout + 5*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusInternalServerError})
+		return
+	}
+
+	frame, ok, err := h.awaitPollFrame(req.Context(), agent)
+	if err != nil {
+		if req.Context().Err() != nil {
+			return
+		}
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusInternalServerError, Detail: err.Error()})
+		return
+	}
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if frame.CorrelationID != "" {
+		_ = h.publishAck(req.Context(), frame.CorrelationID)
+	}
+	writeJSON(w, http.StatusOK, frame)
+}
+
+func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Frame, bool, error) {
+	h.refreshLongPollTTL(ctx, agent)
+	sub, err := redis.Subscribe(ctx, h.redis, wakeChannel(agent.WorkspaceID, agent.ProjectID, agent.AgentID))
+	if err != nil {
+		return Frame{}, false, err
+	}
+	defer sub.Close()
+
+	if f, ok, err := h.popQueuedFrame(ctx, agent); err != nil || ok {
+		return f, ok, err
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, h.pollTimeout)
+	defer cancel()
+	wakeCh := make(chan struct{}, 4)
+	stop := context.AfterFunc(waitCtx, func() { _ = sub.Close() })
+	defer stop()
+
+	go func() {
+		for waitCtx.Err() == nil {
+			if _, err := sub.ReceiveMessage(waitCtx); err != nil {
+				return
+			}
+			select {
+			case wakeCh <- struct{}{}:
+			default:
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return Frame{}, false, ctx.Err()
+			}
+			return Frame{}, false, nil
+		case <-wakeCh:
+			if f, ok, err := h.popQueuedFrame(ctx, agent); err != nil || ok {
+				return f, ok, err
+			}
+		}
+	}
+}
+
+func (h *Hub) refreshLongPollTTL(ctx context.Context, agent scheduler.AgentKey) {
+	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	val, err := h.redis.Get(ctx, sk).Result()
+	if err == nil && val == "lp:"+agent.AgentID {
+		_ = h.redis.Expire(ctx, sk, h.sessionTTL).Err()
+		_ = h.redis.Expire(ctx, rk, h.sessionTTL).Err()
+	}
+}
+
+func (h *Hub) popQueuedFrame(ctx context.Context, agent scheduler.AgentKey) (Frame, bool, error) {
+	raw, err := h.redis.LPop(ctx, queueKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+	if errors.Is(err, r.Nil) || raw == "" {
+		return Frame{}, false, nil
+	}
+	if err != nil {
+		return Frame{}, false, err
+	}
+	var f Frame
+	if err := json.Unmarshal([]byte(raw), &f); err != nil {
+		return Frame{}, false, err
+	}
+	return f, true, nil
+}
+
+// HandleSend accepts register, heartbeat, a2a.event, a2a.response, and dispatch.roster frames over HTTP.
+func (h *Hub) HandleSend(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	agent, err := h.Authenticate(req.Context(), req)
+	if err != nil {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusUnauthorized, Detail: "invalid or expired agent token"})
+		return
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, wsReadLimit)
+	var frame Frame
+	if err := json.NewDecoder(req.Body).Decode(&frame); err != nil || !isAllowedInboundFrame(frame.FrameType) {
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: http.StatusBadRequest, Detail: "invalid outbound frame"})
+		return
+	}
+	reply := h.ProcessFrame(req.Context(), agent, "lp:"+agent.AgentID, frame)
+	if reply.FrameType == FrameError {
+		var ep ErrorPayload
+		_ = json.Unmarshal(reply.Payload, &ep)
+		status := http.StatusBadRequest
+		if ep.Code == "forbidden" {
+			status = http.StatusForbidden
+		}
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: status, Title: ep.Code, Detail: ep.Message})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, reply)
+}
+
+func isAllowedInboundFrame(ft string) bool {
+	switch ft {
+	case FrameRegister, FrameHeartbeat, FrameA2AEvent, FrameA2AResponse, FrameDispatchRoster, FrameA2ARequest, FrameAck:
+		return true
+	default:
+		return false
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

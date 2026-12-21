@@ -1,0 +1,392 @@
+package a2a
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/billing"
+	remote "github.com/whippet/corgi/internal/connector/a2a"
+	"github.com/whippet/corgi/internal/protocol"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+var ErrRateLimited = errors.New("dataplane: rate or concurrency limit exceeded")
+
+type RateLimitError struct {
+	Reason     string
+	RetryAfter int
+}
+
+func (e *RateLimitError) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
+	return ErrRateLimited.Error()
+}
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
+
+type RateLimiter interface {
+	CheckSendLimit(ctx context.Context, c Caller, isNewTask bool) error
+}
+
+type UsageReconciler interface {
+	ReconcileUsage(ctx context.Context, r billing.Reservation, agentID, attemptID string, report billing.UsageReport) error
+	RecordUsageLedger(ctx context.Context, t billing.Task, agentID, attemptID string, report billing.UsageReport) error
+}
+
+type OutboundDispatcher interface {
+	Available(ctx context.Context, workspaceID, projectID, agentID string) (bool, error)
+	DispatchTask(ctx context.Context, task scheduler.Task) error
+}
+
+type TaskEventSubscriber interface {
+	SubscribeTaskEvents(ctx context.Context, taskID string) (<-chan struct{}, func(), error)
+}
+
+type RemoteAttemptRecorder interface {
+	RecordRemoteAttempt(ctx context.Context, p Route, m protocol.Message, result sdk.SendMessageResult) (protocol.Task, string, error)
+}
+
+type attachFunc func(context.Context, protocol.Task, *sdk.Task) error
+
+type streamingService interface {
+	SendStream(context.Context, protocol.Message, attachFunc, func(sdk.Event, error) bool) bool
+	SubscribeStream(context.Context, string, string, attachFunc, func(sdk.Event, error) bool) bool
+}
+
+type partsKeyType struct{}
+type rateTrapKeyType struct{}
+
+func withParts(ctx context.Context, parts sdk.ContentParts) context.Context {
+	return context.WithValue(ctx, partsKeyType{}, parts)
+}
+
+func partsFromContext(ctx context.Context) sdk.ContentParts {
+	parts, _ := ctx.Value(partsKeyType{}).(sdk.ContentParts)
+	return parts
+}
+
+func withRateLimitTrap(ctx context.Context, trap *atomic.Pointer[RateLimitError]) context.Context {
+	return context.WithValue(ctx, rateTrapKeyType{}, trap)
+}
+
+func captureRateLimit(ctx context.Context, err error) {
+	var rl *RateLimitError
+	if !errors.As(err, &rl) {
+		return
+	}
+	if trap, ok := ctx.Value(rateTrapKeyType{}).(*atomic.Pointer[RateLimitError]); ok && trap != nil {
+		trap.Store(rl)
+	}
+}
+
+func (s *dispatch) checkSendLimit(ctx context.Context, isNewTask bool) error {
+	var err error
+	if s.RateLimiter != nil {
+		err = s.RateLimiter.CheckSendLimit(ctx, s.Caller, isNewTask)
+	} else if limiter, ok := s.repo.(RateLimiter); ok {
+		err = limiter.CheckSendLimit(ctx, s.Caller, isNewTask)
+	}
+	if err != nil {
+		captureRateLimit(ctx, err)
+	}
+	return err
+}
+
+func (s *dispatch) selectMemberForNewTask(ctx context.Context, p *Route) error {
+	if len(p.Members) == 0 {
+		if p.GroupID != "" && p.Remote == nil {
+			return protocol.ErrDenied
+		}
+		return nil
+	}
+	hasOutbound := false
+	for i := range p.Members {
+		m := p.Members[i]
+		switch m.ConnectionMode {
+		case "direct":
+			if m.Interface != nil {
+				p.Remote = m.Interface
+				p.RemoteMember = &m
+				return nil
+			}
+		case "outbound":
+			hasOutbound = true
+			if s.Outbound != nil {
+				ok, err := s.Outbound.Available(ctx, s.WorkspaceID, m.ProjectID, m.AgentID)
+				if err == nil && ok {
+					p.Remote = nil
+					p.RemoteMember = nil
+					return nil
+				}
+			}
+		}
+	}
+	if hasOutbound {
+		p.Remote = nil
+		p.RemoteMember = nil
+		return nil
+	}
+	return protocol.ErrDenied
+}
+
+func (s *dispatch) wakeOutbound(ctx context.Context, t scheduler.Task) {
+	if s.Outbound != nil {
+		_ = s.Outbound.DispatchTask(ctx, t)
+		return
+	}
+	if s.Scheduler != nil {
+		_ = s.Scheduler.WakeOne(ctx, t.TaskKey)
+	}
+}
+
+func (s *dispatch) buildRemoteAuth(p Route) (remote.AuthConfig, string, error) {
+	if p.RemoteMember == nil {
+		return remote.AuthConfig{Type: "none"}, "", nil
+	}
+	m := p.RemoteMember
+	var cfg remote.AuthConfig
+	if len(m.AuthConfig) > 0 {
+		if json.Unmarshal(m.AuthConfig, &cfg) != nil {
+			return remote.AuthConfig{}, "", protocol.ErrInvalid
+		}
+	}
+	cfg.Type = m.AuthType
+	if cfg.Type == "" || cfg.Type == "none" {
+		return cfg, m.AgentID, nil
+	}
+	if m.CredentialRef != "" {
+		if s.KeyRing == nil {
+			return remote.AuthConfig{}, "", protocol.ErrInvalid
+		}
+		aad := []byte("catalog_upstream_agents\x00" + s.WorkspaceID + "\x00" + m.ProjectID + "\x00" + m.AgentID + "\x00" + m.Endpoint)
+		secret, err := s.KeyRing.Open(m.CredentialRef, aad)
+		if err != nil {
+			return remote.AuthConfig{}, "", protocol.ErrDenied
+		}
+		cfg.Secret = string(secret)
+	}
+	return cfg, m.AgentID, nil
+}
+
+func (s *dispatch) httpClient(streaming bool) *http.Client {
+	if s.UpstreamClient != nil {
+		if !streaming {
+			return s.UpstreamClient
+		}
+		cp := *s.UpstreamClient
+		cp.Timeout = 0
+		return &cp
+	}
+	timeout := 30 * time.Second
+	if streaming {
+		timeout = 0
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext:           s.Allowlist.DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       time.Minute,
+		},
+	}
+}
+
+func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op string) (protocol.Task, error) {
+	authCfg, agentID, err := s.buildRemoteAuth(p)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	req := remote.Request{
+		Operation: op,
+		MessageID: m.MessageID,
+		TaskID:    p.RemoteTask,
+		ContextID: p.RemoteContext,
+		Input:     m.Input,
+		Parts:     partsFromContext(ctx),
+		AgentID:   agentID,
+		Auth:      authCfg,
+		Allowlist: s.Allowlist,
+	}
+	result, err := remote.Exchange(ctx, *p.Remote, s.httpClient(false), req)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	task, attemptID, err := s.recordRemote(ctx, p, m, result)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if task.Status == "succeeded" {
+		s.reconcileDirectUsage(ctx, task.ID, agentID, attemptID, extractResultMeta(result))
+	}
+	return task, nil
+}
+
+func (s *dispatch) recordRemote(ctx context.Context, p Route, m protocol.Message, res sdk.SendMessageResult) (protocol.Task, string, error) {
+	if rec, ok := s.repo.(RemoteAttemptRecorder); ok {
+		return rec.RecordRemoteAttempt(ctx, p, m, res)
+	}
+	t, err := s.repo.RecordRemote(ctx, p, m, res)
+	return t, "", err
+}
+
+func (s *dispatch) reconcileDirectUsage(ctx context.Context, taskID, agentID, attemptID string, meta map[string]any) {
+	if s.Usage == nil || len(meta) == 0 {
+		return
+	}
+	report, ok, err := billing.ParseUsageExtension(meta)
+	if err != nil || !ok || report == nil {
+		return
+	}
+	_ = s.Usage.RecordUsageLedger(ctx, billing.Task{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: taskID}, agentID, attemptID, *report)
+}
+
+func extractResultMeta(res sdk.SendMessageResult) map[string]any {
+	if res == nil {
+		return nil
+	}
+	out := map[string]any{}
+	if t, ok := res.(*sdk.Task); ok && t.Status.Message != nil {
+		maps.Copy(out, t.Status.Message.Metadata)
+	}
+	maps.Copy(out, res.Meta())
+	return out
+}
+
+func (s *dispatch) Watch(ctx context.Context, alias, id string, emit func(protocol.Task) error) error {
+	var ch <-chan struct{}
+	if s.Events != nil {
+		subCh, closeSub, err := s.Events.SubscribeTaskEvents(ctx, id)
+		if err == nil {
+			defer closeSub()
+			ch = subCh
+		}
+	}
+	interval := time.Second
+	if ch != nil {
+		interval = 5 * time.Second
+	}
+	var last protocol.Task
+	for {
+		t, err := s.Get(ctx, alias, id, true)
+		if err != nil {
+			return err
+		}
+		if t.Version != last.Version || t.Status != last.Status {
+			if err := emit(t); err != nil {
+				return err
+			}
+			last = t
+		}
+		if t.Terminal() || t.Interrupted() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		case <-time.After(interval):
+		}
+	}
+}
+
+func (s *dispatch) SendStream(ctx context.Context, m protocol.Message, attach attachFunc, yield func(sdk.Event, error) bool) bool {
+	action, op := "invoke", "send"
+	if m.TaskID != "" {
+		action, op = "resume", "input"
+	}
+	p, err := s.route(ctx, protocol.Target{Action: action, Alias: m.Alias, TaskID: m.TaskID, MessageID: m.MessageID})
+	if err != nil {
+		yield(nil, apiError(err))
+		return true
+	}
+	if m.Resolution != "" && m.Resolution != p.Resolution {
+		yield(nil, apiError(protocol.ErrState))
+		return true
+	}
+	if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
+		yield(nil, apiError(err))
+		return true
+	}
+	if m.TaskID != "" {
+		prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)
+		if err != nil {
+			yield(nil, apiError(err))
+			return true
+		}
+		if prior.ContextID != m.ContextID || prior.Alias != p.Alias || prior.ID != m.TaskID {
+			yield(nil, apiError(protocol.ErrDenied))
+			return true
+		}
+		if prior.Status == "waiting_auth" {
+			op = "auth"
+		}
+	} else if err := s.selectMemberForNewTask(ctx, &p); err != nil {
+		yield(nil, apiError(err))
+		return true
+	}
+	if p.Remote == nil {
+		return false
+	}
+	s.runDirectStream(ctx, p, m, op, attach, yield)
+	return true
+}
+
+func (s *dispatch) SubscribeStream(ctx context.Context, alias, id string, attach attachFunc, yield func(sdk.Event, error) bool) bool {
+	p, err := s.route(ctx, protocol.Target{Action: "read", Alias: alias, TaskID: id})
+	if err != nil {
+		yield(nil, apiError(err))
+		return true
+	}
+	t, err := s.repo.Get(ctx, p.Alias, id, false)
+	if err != nil {
+		yield(nil, apiError(err))
+		return true
+	}
+	if t.Alias != p.Alias || t.ID != id {
+		yield(nil, apiError(protocol.ErrDenied))
+		return true
+	}
+	if p.Remote == nil {
+		return false
+	}
+	if t.Terminal() {
+		yield(nil, sdk.ErrUnsupportedOperation)
+		return true
+	}
+	s.runDirectStream(ctx, p, protocol.Message{Alias: p.Alias, TaskID: id, ContextID: t.ContextID}, "reconcile", attach, yield)
+	return true
+}
+
+func (s *dispatch) runDirectStream(ctx context.Context, p Route, m protocol.Message, op string, attach attachFunc, yield func(sdk.Event, error) bool) {
+	authCfg, agentID, err := s.buildRemoteAuth(p)
+	if err != nil {
+		yield(nil, apiError(err))
+		return
+	}
+	req := remote.Request{
+		Operation: op, MessageID: m.MessageID, TaskID: p.RemoteTask, ContextID: p.RemoteContext,
+		Input: m.Input, Parts: partsFromContext(ctx), AgentID: agentID, Auth: authCfg, Allowlist: s.Allowlist,
+	}
+	upstreamStreaming := p.RemoteMember != nil && p.RemoteMember.Streaming
+	acc := &directStreamAcc{s: s, p: p, msg: m, agentID: agentID, attach: attach, meta: map[string]any{}, artifacts: map[sdk.ArtifactID]*sdk.Artifact{}}
+	if m.TaskID != "" {
+		acc.local = protocol.Task{ID: m.TaskID, ContextID: m.ContextID, Alias: p.Alias, Status: "running"}
+	}
+	for ev, err := range remote.Stream(ctx, *p.Remote, upstreamStreaming, s.httpClient(true), req) {
+		if err != nil {
+			yield(nil, apiError(err))
+			return
+		}
+		if !acc.handle(ctx, ev, yield) {
+			return
+		}
+	}
+}

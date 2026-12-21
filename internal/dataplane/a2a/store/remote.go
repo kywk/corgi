@@ -2,55 +2,105 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"slices"
+	"errors"
+	"time"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/events"
+	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/registry"
+	"github.com/whippet/corgi/internal/scheduler"
 )
 
-// Use only a single pinned remote member and a deployment-approved endpoint.
-// Mixed groups cannot safely be treated as local scheduler work.
 func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
-	var endpoint string
-	var body []byte
-	var count int
-	err := s.Pool.QueryRow(ctx, `SELECT count(*),coalesce(max(r.endpoint),''),max(v.agent_card::text)
- FROM catalog_publication_members m JOIN catalog_agents a USING(workspace_id,project_id,agent_id)
- LEFT JOIN catalog_remote_agents r USING(workspace_id,project_id,agent_id)
- LEFT JOIN catalog_remote_agent_versions v ON (v.workspace_id,v.project_id,v.agent_id,v.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
- WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4`, s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision).Scan(&count, &endpoint, &body)
+	rows, err := s.Pool.Query(ctx, `SELECT a.project_id,a.agent_id,a.connection_mode,a.role,a.endpoint,a.auth_type,a.auth_config,
+ coalesce(a.credential_ref,''),a.capacity,coalesce(v.agent_card,a.agent_card),coalesce(v.version,a.version)
+ FROM catalog_publication_members m
+ JOIN catalog_upstream_agents a USING(workspace_id,project_id,agent_id)
+ LEFT JOIN catalog_upstream_agent_versions v ON (v.workspace_id,v.project_id,v.agent_id,v.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
+ LEFT JOIN catalog_agent_group_members gm ON (gm.workspace_id,gm.project_id,gm.group_id,gm.agent_id)=(m.workspace_id,m.project_id,$5,m.agent_id)
+ WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4 AND a.enabled
+ ORDER BY coalesce(gm.priority,0) ASC,a.agent_id ASC`,
+		s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision, p.GroupID)
 	if err != nil {
 		return err
 	}
-	if endpoint == "" {
-		return nil
-	}
-	if count != 1 || !slices.Contains(s.RemoteEndpoints, endpoint) || p.Amount != "" {
-		return protocol.ErrDenied
-	}
-	var card sdk.AgentCard
-	if json.Unmarshal(body, &card) != nil {
-		return protocol.ErrInvalid
-	}
-	for _, i := range card.SupportedInterfaces {
-		if i != nil && i.URL == endpoint && i.ProtocolVersion == sdk.Version {
-			p.Remote = &registry.Interface{URL: endpoint, Binding: string(i.ProtocolBinding), ProtocolVersion: string(i.ProtocolVersion), Tenant: i.Tenant}
-			break
+	defer rows.Close()
+
+	var members []a2a.TargetMember
+	for rows.Next() {
+		var m a2a.TargetMember
+		if err := rows.Scan(&m.ProjectID, &m.AgentID, &m.ConnectionMode, &m.Role, &m.Endpoint, &m.AuthType, &m.AuthConfig, &m.CredentialRef, &m.Capacity, &m.AgentCard, &m.Version); err != nil {
+			return err
 		}
+		if m.ConnectionMode == "direct" {
+			var card sdk.AgentCard
+			if json.Unmarshal(m.AgentCard, &card) != nil {
+				return protocol.ErrInvalid
+			}
+			m.Streaming = card.Capabilities.Streaming
+			m.Interface = matchInterface(card.SupportedInterfaces, m.Endpoint)
+		}
+		members = append(members, m)
 	}
-	if p.Remote == nil {
-		return protocol.ErrDenied
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	p.Members = members
+	if len(members) == 1 && members[0].ConnectionMode == "direct" {
+		if members[0].Interface == nil {
+			return protocol.ErrDenied
+		}
+		p.Remote = members[0].Interface
+		p.RemoteMember = &members[0]
 	}
 	if id != "" {
-		return s.Pool.QueryRow(ctx, `SELECT m.metadata->>'task',m.metadata->>'context' FROM scheduler_tasks t JOIN scheduler_task_messages m USING(workspace_id,project_id,task_id)
- WHERE `+owner+` AND t.task_id=$5 AND m.message_id='remote'`, s.args(id)...).Scan(&p.RemoteTask, &p.RemoteContext)
+		return s.loadRemoteBinding(ctx, p, id)
+	}
+	return nil
+}
+
+func matchInterface(ifaces []*sdk.AgentInterface, endpoint string) *registry.Interface {
+	for _, i := range ifaces {
+		if i == nil || i.URL != endpoint || i.ProtocolVersion != sdk.Version {
+			continue
+		}
+		if i.ProtocolBinding == sdk.TransportProtocolHTTPJSON || i.ProtocolBinding == sdk.TransportProtocolJSONRPC {
+			return &registry.Interface{URL: endpoint, Binding: string(i.ProtocolBinding), ProtocolVersion: string(i.ProtocolVersion), Tenant: i.Tenant}
+		}
+	}
+	return nil
+}
+
+func (s Tasks) loadRemoteBinding(ctx context.Context, p *a2a.Route, id string) error {
+	var agentID string
+	err := s.Pool.QueryRow(ctx, `SELECT coalesce(m.metadata->>'task',''),coalesce(m.metadata->>'context',''),coalesce(m.metadata->>'agentId','')
+ FROM scheduler_tasks t JOIN scheduler_task_messages m USING(workspace_id,project_id,task_id)
+ WHERE `+owner+` AND t.task_id=$5 AND m.message_id='remote'`, s.args(id)...).Scan(&p.RemoteTask, &p.RemoteContext, &agentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if agentID != "" {
+		for i := range p.Members {
+			if p.Members[i].AgentID == agentID && p.Members[i].ConnectionMode == "direct" && p.Members[i].Interface != nil {
+				m := p.Members[i]
+				p.Remote = m.Interface
+				p.RemoteMember = &m
+				break
+			}
+		}
 	}
 	return nil
 }
@@ -59,16 +109,21 @@ var remoteStates = map[sdk.TaskState]string{
 	sdk.TaskStateSubmitted: "working", sdk.TaskStateWorking: "working", sdk.TaskStateCompleted: "completed", sdk.TaskStateFailed: "failed", sdk.TaskStateCanceled: "canceled", sdk.TaskStateRejected: "rejected", sdk.TaskStateInputRequired: "input-required", sdk.TaskStateAuthRequired: "auth-required",
 }
 
-// RecordRemote never uses an upstream identifier as a local task ID. Remote
-// tasks remain outside the local claim queue, even when upstream is queued.
 func (s Tasks) RecordRemote(ctx context.Context, p a2a.Route, m protocol.Message, result sdk.SendMessageResult) (protocol.Task, error) {
+	t, _, err := s.RecordRemoteAttempt(ctx, p, m, result)
+	return t, err
+}
+
+// RecordRemoteAttempt persists direct agent state, attempts, multimodal artifacts,
+// and signed execution receipts while keeping local task IDs isolated from upstream.
+func (s Tasks) RecordRemoteAttempt(ctx context.Context, p a2a.Route, m protocol.Message, result sdk.SendMessageResult) (protocol.Task, string, error) {
 	var outputs []sdk.ContentParts
 	state := "completed"
 	switch v := result.(type) {
 	case *sdk.Task:
 		state = remoteStates[v.Status.State]
 		if state == "" || v.ID == "" || v.ContextID == "" {
-			return protocol.Task{}, protocol.ErrInvalid
+			return protocol.Task{}, "", protocol.ErrInvalid
 		}
 		for _, a := range v.Artifacts {
 			if a != nil {
@@ -78,55 +133,246 @@ func (s Tasks) RecordRemote(ctx context.Context, p a2a.Route, m protocol.Message
 	case *sdk.Message:
 		outputs = append(outputs, v.Parts)
 	default:
-		return protocol.Task{}, protocol.ErrInvalid
+		return protocol.Task{}, "", protocol.ErrInvalid
 	}
+	agentID := resolveMemberAgentID(p)
 	id := m.TaskID
+	var attemptID string
 	err := database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if id == "" {
-			id = rand.Text()
-			if m.ContextID == "" {
-				m.ContextID = rand.Text()
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, s.args(m.ContextID)...); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,client_id,tenant,task_id,context_id,alias,revision,status,publication_project_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, s.args(id, m.ContextID, p.Alias, p.Revision, state, p.PublicationProjectID)...); err != nil {
-				return err
-			}
-			info := result.TaskInfo()
-			metadata, _ := json.Marshal(map[string]string{"task": string(info.TaskID), "context": info.ContextID})
-			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_task_messages(workspace_id,project_id,task_id,message_id,role,parts,metadata) VALUES($1,$2,$3,'remote','user',$4,$5)`, s.WorkspaceID, s.ProjectID, id, m.Input, json.RawMessage(metadata)); err != nil {
-				return err
-			}
-		} else {
-			tag, err := tx.Exec(ctx, `UPDATE scheduler_tasks t SET status=$6,updated_at=now(),version=version+1 WHERE `+owner+` AND t.task_id=$5 AND t.status IN ('working','input-required','auth-required') AND t.status<>$6`, s.args(id, state)...)
-			if err != nil || tag.RowsAffected() == 0 {
+		var err error
+		id, err = s.upsertRemoteTask(ctx, tx, p, &m, result, agentID, state)
+		if err != nil {
+			return err
+		}
+		if agentID != "" {
+			attemptID, err = s.syncRemoteAttempt(ctx, tx, p, id, agentID, state)
+			if err != nil {
 				return err
 			}
 		}
 		if state == "completed" {
-			for _, parts := range outputs {
-				for _, part := range parts {
-					if part == nil {
-						continue
-					}
-					if _, ok := part.Content.(sdk.Data); !ok {
-						return protocol.ErrInvalid
-					}
-					data, err := json.Marshal(part.Data())
-					if err != nil {
-						return err
-					}
-					if _, err = tx.Exec(ctx, `INSERT INTO scheduler_task_artifacts(workspace_id,project_id,task_id,artifact_id,parts) VALUES($1,$2,$3,$4,$5)`, s.WorkspaceID, s.ProjectID, id, rand.Text(), json.RawMessage(data)); err != nil {
-						return err
-					}
+			digestBytes, err := s.insertRemoteArtifacts(ctx, tx, id, outputs)
+			if err != nil {
+				return err
+			}
+			if agentID != "" && len(s.ReceiptSigner) == ed25519.PrivateKeySize {
+				if err := s.insertRemoteReceipt(ctx, tx, id, attemptID, agentID, digestBytes); err != nil {
+					return err
 				}
 			}
 		}
 		return events.TaskChanged(ctx, tx, s.WorkspaceID, s.ProjectID, id, state)
 	})
 	if err != nil {
-		return protocol.Task{}, err
+		return protocol.Task{}, "", err
 	}
-	return s.Get(ctx, p.Alias, id, true)
+	t, err := s.Get(ctx, p.Alias, id, true)
+	return t, attemptID, err
+}
+
+func resolveMemberAgentID(p a2a.Route) string {
+	if p.RemoteMember != nil && p.RemoteMember.AgentID != "" {
+		return p.RemoteMember.AgentID
+	}
+	if len(p.Members) == 1 {
+		return p.Members[0].AgentID
+	}
+	return ""
+}
+
+func (s Tasks) upsertRemoteTask(ctx context.Context, tx pgx.Tx, p a2a.Route, m *protocol.Message, result sdk.SendMessageResult, agentID, state string) (string, error) {
+	id := m.TaskID
+	if id == "" {
+		id = rand.Text()
+		if m.ContextID == "" {
+			m.ContextID = rand.Text()
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, s.args(m.ContextID)...); err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,client_id,tenant,task_id,context_id,alias,revision,status,publication_project_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			s.args(id, m.ContextID, p.Alias, p.Revision, state, p.PublicationProjectID)...); err != nil {
+			return "", err
+		}
+		info := result.TaskInfo()
+		metadata, _ := json.Marshal(map[string]string{"task": string(info.TaskID), "context": info.ContextID, "agentId": agentID})
+		if _, err := tx.Exec(ctx, `INSERT INTO scheduler_task_messages(workspace_id,project_id,task_id,message_id,role,parts,metadata) VALUES($1,$2,$3,'remote','user',$4,$5)`,
+			s.WorkspaceID, s.ProjectID, id, m.Input, json.RawMessage(metadata)); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	if state == "working" {
+		var current string
+		err := tx.QueryRow(ctx, `SELECT t.status FROM scheduler_tasks t WHERE `+owner+` AND t.task_id=$5 FOR UPDATE`, s.args(id)...).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", protocol.ErrState
+		}
+		if err != nil {
+			return "", err
+		}
+		if current == "working" {
+			return id, nil
+		}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE scheduler_tasks t SET status=$6,updated_at=now(),version=version+1 WHERE `+owner+` AND t.task_id=$5 AND t.status IN ('working','input-required','auth-required') AND t.status<>$6`, s.args(id, state)...)
+	if err != nil {
+		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", protocol.ErrState
+	}
+	return id, nil
+}
+
+func (s Tasks) syncRemoteAttempt(ctx context.Context, tx pgx.Tx, p a2a.Route, taskID, agentID, state string) (string, error) {
+	pubProj := p.PublicationProjectID
+	if pubProj == "" {
+		pubProj = s.ProjectID
+	}
+	open := state == "working" || state == "auth-required"
+	var attemptID string
+	err := tx.QueryRow(ctx, `SELECT attempt_id FROM scheduler_task_attempts WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL`,
+		s.WorkspaceID, s.ProjectID, taskID).Scan(&attemptID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		attemptID = rand.Text()
+		var finished any
+		if !open {
+			finished = time.Now().UTC()
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_attempts
+ (publication_project_id,workspace_id,project_id,task_id,attempt_id,agent_id,lease_expires_at,finished_at)
+ VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '180 seconds',$7)`,
+			pubProj, s.WorkspaceID, s.ProjectID, taskID, attemptID, agentID, finished)
+		return attemptID, err
+	}
+	if err != nil {
+		return "", err
+	}
+	if !open {
+		_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND attempt_id=$4 AND finished_at IS NULL`,
+			s.WorkspaceID, s.ProjectID, taskID, attemptID)
+	}
+	return attemptID, err
+}
+
+func (s Tasks) insertRemoteArtifacts(ctx context.Context, tx pgx.Tx, taskID string, outputs []sdk.ContentParts) ([]byte, error) {
+	var dataDigestBytes, fallbackBytes []byte
+	baseTime := time.Now().UTC()
+	idx := 0
+	for _, parts := range outputs {
+		for _, part := range parts {
+			if part == nil {
+				continue
+			}
+			kind, media, body, sha, err := encodePart(part)
+			if err != nil {
+				return nil, err
+			}
+			createdAt := baseTime.Add(time.Duration(idx) * time.Microsecond)
+			idx++
+			if _, err := tx.Exec(ctx, `INSERT INTO scheduler_task_artifacts(workspace_id,project_id,task_id,artifact_id,part_kind,parts,sha256,media_type,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+				s.WorkspaceID, s.ProjectID, taskID, rand.Text(), kind, json.RawMessage(body), sha, media, createdAt); err != nil {
+				return nil, err
+			}
+			if kind == "data" && dataDigestBytes == nil {
+				dataDigestBytes = body
+			} else if fallbackBytes == nil {
+				fallbackBytes = body
+			}
+		}
+	}
+	if dataDigestBytes != nil {
+		return dataDigestBytes, nil
+	}
+	return fallbackBytes, nil
+}
+
+func encodePart(part *sdk.Part) (kind, media string, body []byte, sha string, err error) {
+	switch part.Content.(type) {
+	case sdk.Data:
+		raw, err := json.Marshal(part.Data())
+		if err != nil {
+			return "", "", nil, "", protocol.ErrInvalid
+		}
+		canon, err := scheduler.CanonicalOutput(raw)
+		if err != nil {
+			return "", "", nil, "", protocol.ErrInvalid
+		}
+		media = part.MediaType
+		if media == "" {
+			media = "application/json"
+		}
+		return "data", media, canon, sha256Hex(canon), nil
+	case sdk.Text:
+		txt := part.Text()
+		body, err := json.Marshal(txt)
+		if err != nil {
+			return "", "", nil, "", protocol.ErrInvalid
+		}
+		media = part.MediaType
+		if media == "" {
+			media = "text/plain"
+		}
+		return "text", media, body, sha256Hex([]byte(txt)), nil
+	case sdk.URL:
+		body, err := json.Marshal(map[string]string{"url": string(part.URL()), "filename": part.Filename})
+		if err != nil {
+			return "", "", nil, "", protocol.ErrInvalid
+		}
+		media = part.MediaType
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		return "file", media, body, sha256Hex(body), nil
+	case sdk.Raw:
+		raw := part.Raw()
+		body, err := json.Marshal(map[string]any{"raw": raw, "filename": part.Filename})
+		if err != nil {
+			return "", "", nil, "", protocol.ErrInvalid
+		}
+		media = part.MediaType
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		return "file", media, body, sha256Hex(raw), nil
+	default:
+		return "", "", nil, "", protocol.ErrInvalid
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (s Tasks) insertRemoteReceipt(ctx context.Context, tx pgx.Tx, taskID, attemptID, agentID string, digestBytes []byte) error {
+	if len(digestBytes) == 0 {
+		digestBytes = []byte("{}")
+	}
+	outHash := sha256Hex(digestBytes)
+	claims := scheduler.ReceiptClaims{
+		ReceiptID:    rand.Text(),
+		TaskID:       taskID,
+		AttemptID:    attemptID,
+		NodeID:       agentID,
+		OutputSHA256: outHash,
+		IssuedAt:     time.Now().UTC().Truncate(time.Microsecond),
+	}
+	raw, err := json.Marshal(claims)
+	if err != nil {
+		return err
+	}
+	jws, err := crypto.SignJWS(s.ReceiptSigner, s.KeyID, raw)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO scheduler_execution_receipts
+ (receipt_id,workspace_id,project_id,task_id,attempt_id,agent_id,output_sha256,issued_at,jws)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+ ON CONFLICT (workspace_id,project_id,task_id,attempt_id) DO NOTHING`,
+		claims.ReceiptID, s.WorkspaceID, s.ProjectID, taskID, attemptID, agentID, outHash, claims.IssuedAt, jws)
+	return err
 }

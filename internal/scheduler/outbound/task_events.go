@@ -1,0 +1,283 @@
+package outbound
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+	var ev A2AEventPayload
+	if len(frame.Payload) == 0 || json.Unmarshal(frame.Payload, &ev) != nil {
+		return errorFrame(frame.CorrelationID, "invalid_event", "malformed a2a.event payload")
+	}
+	attemptID := ev.AttemptID
+	if attemptID == "" {
+		attemptID = frame.CorrelationID
+	}
+	meta, err := h.resolveAttemptMeta(ctx, agent, attemptID, ev)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "attempt_not_found", err.Error())
+	}
+	if ev.TaskID == "" {
+		ev.TaskID = meta.TaskID
+	}
+	if ev.Status == nil {
+		if ev.Artifact != nil {
+			h.bufferArtifact(ctx, attemptID, ev.Artifact)
+			_ = h.publishTaskEvent(ctx, TaskEvent{
+				TaskID: ev.TaskID, ContextID: ev.ContextID, AttemptID: attemptID,
+				Artifact: ev.Artifact, Append: ev.Append, LastChunk: ev.LastChunk,
+				Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
+			})
+			return ackFrame(frame.CorrelationID, AckPayload{AttemptID: attemptID, TaskID: ev.TaskID, Status: "working"})
+		}
+		return errorFrame(frame.CorrelationID, "invalid_event", "status or artifact is required")
+	}
+	status, ok := NormalizeTaskState(ev.Status.State)
+	if !ok {
+		return errorFrame(frame.CorrelationID, "invalid_state", "unknown task state")
+	}
+	return h.applyTaskState(ctx, agent, frame.CorrelationID, meta, ev, status)
+}
+
+func (h *Hub) applyTaskState(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload, status scheduler.Status) Frame {
+	if status == scheduler.Working || status == scheduler.Submitted {
+		if ev.Artifact != nil {
+			h.bufferArtifact(ctx, meta.AttemptID, ev.Artifact)
+		}
+		_ = h.publishTaskEvent(ctx, TaskEvent{
+			TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
+			Status: string(status), Artifact: ev.Artifact, Append: ev.Append,
+			LastChunk: ev.LastChunk, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
+		})
+		return ackFrame(corrID, AckPayload{AttemptID: meta.AttemptID, TaskID: meta.TaskID, Status: string(status)})
+	}
+	if status == scheduler.InputRequired {
+		return h.pauseAttempt(ctx, agent, corrID, meta, ev)
+	}
+	if status == scheduler.Completed {
+		return h.completeAttempt(ctx, agent, corrID, meta, ev)
+	}
+	parts := extractMessageParts(ev.Status, ev.Output)
+	if _, _, err := h.engine.FinishAttempt(ctx, agent, meta.AttemptID, meta.Version, status, parts); err != nil {
+		return errorFrame(corrID, "finish_failed", err.Error())
+	}
+	h.clearAttemptMeta(ctx, meta.AttemptID)
+	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	_ = h.publishTaskEvent(ctx, TaskEvent{
+		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
+		Status: string(status), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
+	})
+	return ackFrame(corrID, AckPayload{AttemptID: meta.AttemptID, TaskID: meta.TaskID, Status: string(status)})
+}
+
+func (h *Hub) pauseAttempt(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload) Frame {
+	parts := extractMessageParts(ev.Status, ev.Output)
+	if _, err := h.engine.PauseForInput(ctx, agent, meta.AttemptID, meta.Version, parts); err != nil {
+		return errorFrame(corrID, "pause_failed", err.Error())
+	}
+	h.clearAttemptMeta(ctx, meta.AttemptID)
+	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	_ = h.publishTaskEvent(ctx, TaskEvent{
+		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
+		Status: string(scheduler.InputRequired), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
+	})
+	return ackFrame(corrID, AckPayload{AttemptID: meta.AttemptID, TaskID: meta.TaskID, Status: string(scheduler.InputRequired)})
+}
+
+func (h *Hub) completeAttempt(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload) Frame {
+	artifacts := h.collectArtifacts(ctx, meta.AttemptID, ev)
+	outputJSON, err := h.persistFileArtifactsAndExtractJSON(ctx, meta, ev, artifacts)
+	if err != nil {
+		return errorFrame(corrID, "artifact_error", err.Error())
+	}
+	_, receipt, err := h.engine.FinishAttempt(ctx, agent, meta.AttemptID, meta.Version, scheduler.Completed, outputJSON)
+	if err != nil {
+		return errorFrame(corrID, "finish_failed", err.Error())
+	}
+	h.recordUsage(ctx, meta, agent.AgentID, ev, artifacts)
+	h.clearAttemptMeta(ctx, meta.AttemptID)
+	_ = h.ReleaseSlot(ctx, agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+
+	eventMeta := map[string]any{}
+	maps.Copy(eventMeta, ev.Metadata)
+	if receipt != nil {
+		eventMeta[scheduler.ReceiptURI] = receipt
+	}
+	_ = h.publishTaskEvent(ctx, TaskEvent{
+		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
+		Status: string(scheduler.Completed), Final: true, Metadata: eventMeta, Timestamp: time.Now().UTC(),
+	})
+	return ackFrame(corrID, AckPayload{AttemptID: meta.AttemptID, TaskID: meta.TaskID, Status: string(scheduler.Completed)})
+}
+
+func (h *Hub) persistFileArtifactsAndExtractJSON(ctx context.Context, meta attemptMeta, ev A2AEventPayload, artifacts []*a2a.Artifact) (json.RawMessage, error) {
+	var dataParts []any
+	var textParts []map[string]string
+	for _, art := range artifacts {
+		if art == nil {
+			continue
+		}
+		for _, p := range art.Parts {
+			if p == nil {
+				continue
+			}
+			switch c := p.Content.(type) {
+			case a2a.Data:
+				dataParts = append(dataParts, c.Value)
+			case a2a.Text:
+				textParts = append(textParts, map[string]string{"text": string(c)})
+			case a2a.Raw:
+				if err := h.storeRawArtifact(ctx, meta, []byte(c), p.MediaType); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if len(ev.Output) > 0 && json.Valid(ev.Output) {
+		return ev.Output, nil
+	}
+	if len(dataParts) == 1 && len(textParts) == 0 {
+		return json.Marshal(dataParts[0])
+	}
+	if len(dataParts) > 0 {
+		return json.Marshal(dataParts)
+	}
+	if len(textParts) > 0 {
+		return json.Marshal(textParts)
+	}
+	if ev.Status != nil && ev.Status.Message != nil {
+		return extractMessageParts(ev.Status, nil), nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+func (h *Hub) storeRawArtifact(ctx context.Context, meta attemptMeta, raw []byte, mediaType string) error {
+	if h.objects == nil || h.tasks == nil {
+		return nil
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if err := h.objects.Put(ctx, digest, raw); err != nil {
+		return err
+	}
+	return h.tasks.RecordFileArtifact(ctx, scheduler.TaskKey{
+		WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID,
+	}, rand.Text(), digest, digest, mediaType)
+}
+
+func (h *Hub) recordUsage(ctx context.Context, meta attemptMeta, agentID string, ev A2AEventPayload, artifacts []*a2a.Artifact) {
+	if h.billing == nil {
+		return
+	}
+	var md map[string]any
+	if len(ev.Metadata) > 0 && ev.Metadata[billing.UsageExtURI] != nil {
+		md = ev.Metadata
+	} else if ev.Status != nil && ev.Status.Message != nil && ev.Status.Message.Metadata[billing.UsageExtURI] != nil {
+		md = ev.Status.Message.Metadata
+	} else {
+		for _, a := range artifacts {
+			if a != nil && a.Metadata[billing.UsageExtURI] != nil {
+				md = a.Metadata
+			}
+		}
+	}
+	report, ok, err := billing.ParseUsageExtension(md)
+	if !ok || err != nil {
+		return
+	}
+	_ = h.billing.RecordUsageLedger(ctx, billing.Task{
+		WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID,
+	}, agentID, meta.AttemptID, *report)
+}
+
+func (h *Hub) storeAttemptMeta(ctx context.Context, att scheduler.Attempt, pubProj string) {
+	b, err := json.Marshal(attemptMeta{
+		WorkspaceID: att.WorkspaceID, ProjectID: att.ProjectID, PublicationProjectID: pubProj,
+		TaskID: att.TaskID, AttemptID: att.AttemptID, AgentID: att.AgentID, Version: att.Version,
+	})
+	if err == nil {
+		_ = h.redis.Set(ctx, attemptMetaKey(att.AttemptID), string(b), h.attemptLease+time.Minute).Err()
+	}
+}
+
+func (h *Hub) resolveAttemptMeta(ctx context.Context, agent scheduler.AgentKey, attemptID string, ev A2AEventPayload) (attemptMeta, error) {
+	if attemptID == "" {
+		return attemptMeta{}, ErrInvalidPayload
+	}
+	raw, err := h.redis.Get(ctx, attemptMetaKey(attemptID)).Bytes()
+	if err == nil {
+		var meta attemptMeta
+		if json.Unmarshal(raw, &meta) == nil {
+			if meta.WorkspaceID != agent.WorkspaceID || meta.PublicationProjectID != agent.ProjectID || meta.AgentID != agent.AgentID {
+				return attemptMeta{}, ErrUnauthorized
+			}
+			if ev.Version > 0 {
+				meta.Version = ev.Version
+			}
+			return meta, nil
+		}
+	}
+	if ev.TaskID == "" || ev.Version <= 0 {
+		return attemptMeta{}, ErrInvalidPayload
+	}
+	return attemptMeta{
+		WorkspaceID: agent.WorkspaceID, ProjectID: agent.ProjectID, PublicationProjectID: agent.ProjectID,
+		TaskID: ev.TaskID, AttemptID: attemptID, AgentID: agent.AgentID, Version: ev.Version,
+	}, nil
+}
+
+func (h *Hub) clearAttemptMeta(ctx context.Context, attemptID string) {
+	_ = h.redis.Del(ctx, attemptMetaKey(attemptID), attemptArtifactsKey(attemptID)).Err()
+}
+
+func (h *Hub) bufferArtifact(ctx context.Context, attemptID string, art *a2a.Artifact) {
+	b, err := json.Marshal(art)
+	if err != nil {
+		return
+	}
+	k := attemptArtifactsKey(attemptID)
+	_ = h.redis.RPush(ctx, k, string(b)).Err()
+	_ = h.redis.Expire(ctx, k, h.attemptLease+time.Minute).Err()
+}
+
+func (h *Hub) collectArtifacts(ctx context.Context, attemptID string, ev A2AEventPayload) []*a2a.Artifact {
+	var out []*a2a.Artifact
+	if len(ev.Artifacts) > 0 {
+		return ev.Artifacts
+	}
+	items, err := h.redis.LRange(ctx, attemptArtifactsKey(attemptID), 0, -1).Result()
+	if err == nil {
+		for _, item := range items {
+			var a a2a.Artifact
+			if json.Unmarshal([]byte(item), &a) == nil {
+				out = append(out, &a)
+			}
+		}
+	}
+	if ev.Artifact != nil {
+		out = append(out, ev.Artifact)
+	}
+	return out
+}
+
+func extractMessageParts(st *EventStatus, fallback json.RawMessage) json.RawMessage {
+	if len(fallback) > 0 && json.Valid(fallback) {
+		return fallback
+	}
+	if st != nil && st.Message != nil && len(st.Message.Parts) > 0 {
+		if b, err := json.Marshal(st.Message.Parts); err == nil {
+			return b
+		}
+	}
+	return json.RawMessage(`{}`)
+}

@@ -35,6 +35,42 @@ func Allow(ctx context.Context, client r.UniversalClient, key string, limit int,
 	return n == 1, err
 }
 
+// NewScript compiles a Redis Lua script for reuse with EvalScript.
+func NewScript(src string) *r.Script {
+	return r.NewScript(src)
+}
+
+// EvalScript executes a Lua script against client using KEYS and ARGV.
+func EvalScript(ctx context.Context, client r.UniversalClient, script *r.Script, keys []string, args ...any) *r.Cmd {
+	if client == nil || script == nil {
+		cmd := r.NewCmd(ctx)
+		cmd.SetErr(errors.New("invalid redis client or script"))
+		return cmd
+	}
+	return script.Run(ctx, client, keys, args...)
+}
+
+// Publish sends a payload to a Redis Pub/Sub channel.
+func Publish(ctx context.Context, client r.UniversalClient, channel string, payload any) error {
+	if client == nil || channel == "" {
+		return errors.New("invalid redis publish target")
+	}
+	return client.Publish(ctx, channel, payload).Err()
+}
+
+// Subscribe waits for subscription acknowledgement. Call Close on the returned PubSub.
+func Subscribe(ctx context.Context, client r.UniversalClient, channels ...string) (*r.PubSub, error) {
+	if client == nil || len(channels) == 0 {
+		return nil, errors.New("invalid redis subscription")
+	}
+	sub := client.Subscribe(ctx, channels...)
+	if _, err := sub.Receive(ctx); err != nil {
+		sub.Close()
+		return nil, err
+	}
+	return sub, nil
+}
+
 type Sessions struct{ Client r.UniversalClient }
 
 // Register also refreshes the heartbeat for a live session.

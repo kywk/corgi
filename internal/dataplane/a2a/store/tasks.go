@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
@@ -20,13 +21,15 @@ import (
 )
 
 type Tasks struct {
-	RemoteEndpoints []string
+	RemoteEndpoints []string // deprecated: ignored; retained until W3.2 cleans up cmd/corgi-gateway
 	Issue           func(context.Context, catalog.Scope, string) (string, string, error)
 	Objects         artifact.Objects
 	Pool            *pgxpool.Pool
+	Redis           r.UniversalClient
 	a2a.Caller
-	ReceiptKey ed25519.PublicKey
-	KeyID      string
+	ReceiptKey    ed25519.PublicKey
+	ReceiptSigner ed25519.PrivateKey
+	KeyID         string
 }
 
 const owner = `t.workspace_id=$1 AND t.project_id=$2 AND t.client_id=$3 AND t.tenant=$4`
@@ -72,7 +75,7 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 	if err != nil || !results || t.Status != "succeeded" {
 		return t, err
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT a.artifact_id,a.parts,coalesce(a.object_key,''),coalesce(a.sha256,''),coalesce(a.media_type,'') FROM scheduler_tasks t JOIN scheduler_task_artifacts a USING(workspace_id,project_id,task_id)
+	rows, err := s.Pool.Query(ctx, `SELECT a.artifact_id,a.part_kind,a.parts,coalesce(a.object_key,''),coalesce(a.sha256,''),coalesce(a.media_type,'') FROM scheduler_tasks t JOIN scheduler_task_artifacts a USING(workspace_id,project_id,task_id)
  WHERE `+owner+` AND t.alias=$5 AND t.task_id=$6 ORDER BY a.created_at,a.artifact_id`, args...)
 	if err != nil {
 		return t, err
@@ -80,9 +83,10 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 	defer rows.Close()
 	for rows.Next() {
 		var a artifact.Result
+		var kind string
 		var body json.RawMessage
 		var object, hash, media string
-		if err := rows.Scan(&a.Artifact, &body, &object, &hash, &media); err != nil {
+		if err := rows.Scan(&a.Artifact, &kind, &body, &object, &hash, &media); err != nil {
 			return t, err
 		}
 		a.Task = id
@@ -93,14 +97,61 @@ func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protoco
 			}
 			a.Parts = []artifact.Output{out}
 		} else {
-			if !json.Valid(body) {
-				return t, protocol.ErrState
+			out, err := decodeInlinePart(kind, body, hash, media)
+			if err != nil {
+				return t, err
 			}
-			a.Parts = []artifact.Output{{Info: artifact.Info{Kind: "data", MediaType: "application/json"}, Body: body}}
+			a.Parts = []artifact.Output{out}
 		}
 		t.Artifacts = append(t.Artifacts, a)
 	}
 	return t, rows.Err()
+}
+
+func decodeInlinePart(kind string, body json.RawMessage, hash, media string) (artifact.Output, error) {
+	if !json.Valid(body) {
+		return artifact.Output{}, protocol.ErrState
+	}
+	switch kind {
+	case "", "data":
+		canon, err := scheduler.CanonicalOutput(body)
+		if err != nil {
+			return artifact.Output{}, protocol.ErrState
+		}
+		if media == "" {
+			media = "application/json"
+		}
+		return artifact.Output{Info: artifact.Info{Kind: "data", MediaType: media, SHA256: hash}, Body: canon}, nil
+	case "text":
+		if media == "" {
+			media = "text/plain"
+		}
+		var text string
+		if json.Unmarshal(body, &text) == nil {
+			return artifact.Output{Info: artifact.Info{Kind: "text", MediaType: media, SHA256: hash}, Body: []byte(text)}, nil
+		}
+		var wrapped struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(body, &wrapped) == nil {
+			return artifact.Output{Info: artifact.Info{Kind: "text", MediaType: media, SHA256: hash}, Body: []byte(wrapped.Text)}, nil
+		}
+		return artifact.Output{}, protocol.ErrState
+	case "file":
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		var file struct {
+			URL string `json:"url"`
+			Raw []byte `json:"raw"`
+		}
+		if json.Unmarshal(body, &file) != nil || (file.URL == "" && len(file.Raw) == 0) {
+			return artifact.Output{}, protocol.ErrState
+		}
+		return artifact.Output{Info: artifact.Info{Kind: "file", MediaType: media, SHA256: hash}, Body: file.Raw, URL: file.URL}, nil
+	default:
+		return artifact.Output{}, protocol.ErrState
+	}
 }
 func (s Tasks) List(ctx context.Context, q protocol.Query) (protocol.Page, error) {
 	var page protocol.Page

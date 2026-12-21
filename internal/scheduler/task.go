@@ -57,6 +57,7 @@ func allowed(from, to Status) bool {
 type TaskKey struct{ WorkspaceID, ProjectID, TaskID string }
 type Task struct {
 	PublicationProjectID string
+	ParentTaskID         string
 	TaskKey
 	ClientID, Tenant, ContextID, Alias string
 	Revision, Version                  int64
@@ -64,9 +65,64 @@ type Task struct {
 }
 type Attempt struct {
 	Task
-	AttemptID, NodeID string
-	LeaseExpiresAt    time.Time
-	Input             json.RawMessage
+	AttemptID, AgentID string
+	LeaseExpiresAt     time.Time
+	Input              json.RawMessage
+}
+
+// WakeOne is a minimal stub in Wave 0/1; Wave 2 wires Outbound Hub wakeups.
+func (e *Engine) WakeOne(context.Context, TaskKey) error { return nil }
+
+func (e *Engine) notify(ctx context.Context, k TaskKey) {
+	_ = e.WakeOne(ctx, k)
+}
+
+// StartAttempt transitions a submitted task to working and records an attempt lease.
+func (e *Engine) StartAttempt(ctx context.Context, k TaskKey, pubProjectID, agentID string, lease time.Duration) (Attempt, error) {
+	if lease < time.Second || lease > 600*time.Second || agentID == "" {
+		return Attempt{}, ErrInvalid
+	}
+	if pubProjectID == "" {
+		pubProjectID = k.ProjectID
+	}
+	var a Attempt
+	err := e.transaction(ctx, func(tx pgx.Tx) error {
+		return e.startAttempt(ctx, tx, k, pubProjectID, agentID, lease, &a)
+	})
+	if err != nil {
+		return Attempt{}, err
+	}
+	return a, nil
+}
+
+func (e *Engine) startAttempt(ctx context.Context, tx pgx.Tx, k TaskKey, pubProjectID, agentID string, lease time.Duration, a *Attempt) error {
+	var err error
+	a.Task, err = readTask(tx.QueryRow(ctx, `SELECT `+taskFields+` FROM scheduler_tasks t
+ WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.task_id=$3 AND t.status='submitted'
+ AND t.created_at > clock_timestamp()-$4::bigint * interval '1 microsecond'
+ FOR UPDATE OF t SKIP LOCKED`, k.WorkspaceID, k.ProjectID, k.TaskID, e.TaskTimeout.Microseconds()))
+	if err != nil {
+		return err
+	}
+	if err = tx.QueryRow(ctx, `SELECT parts FROM scheduler_task_messages
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND role='user'
+ ORDER BY created_at DESC,message_id DESC LIMIT 1`, a.WorkspaceID, a.ProjectID, a.TaskID).Scan(&a.Input); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalid
+		}
+		return err
+	}
+	if err = advance(ctx, tx, &a.Task, a.Version, Working); err != nil {
+		return err
+	}
+	if pubProjectID == "" {
+		pubProjectID = a.PublicationProjectID
+	}
+	a.AttemptID, a.AgentID = rand.Text(), agentID
+	return tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
+ (workspace_id,project_id,task_id,attempt_id,agent_id,publication_project_id,lease_expires_at)
+ VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
+		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, agentID, lease.Microseconds(), pubProjectID).Scan(&a.LeaseExpiresAt)
 }
 
 func (e *Engine) transaction(ctx context.Context, fn func(pgx.Tx) error) error {
@@ -89,35 +145,15 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 	if t.TaskID == "" {
 		t.TaskID = rand.Text()
 	}
+	if t.ParentTaskID == t.TaskID {
+		return Task{}, ErrInvalid
+	}
 	if t.PublicationProjectID == "" {
 		t.PublicationProjectID = t.ProjectID
 	}
 	t.Status, t.Version = Submitted, 1
 	err := e.transaction(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id)
- VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.ClientID, t.Tenant, t.ContextID)
-		if err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,task_id,client_id,tenant,context_id,alias,revision,publication_project_id)
- SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND $9 IN (project_id,parent_project_id)`, t.WorkspaceID, t.ProjectID, t.TaskID, t.ClientID, t.Tenant, t.ContextID, t.Alias, t.Revision, t.PublicationProjectID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrInvalid
-		}
-		for cap, value := range requirements {
-			_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_requirements(workspace_id,project_id,task_id,capability,value)
- VALUES ($1,$2,$3,$4,$5)`, t.WorkspaceID, t.ProjectID, t.TaskID, cap, value)
-			if err != nil {
-				return err
-			}
-		}
-		if err := message(ctx, tx, t.TaskKey, "user", parts); err != nil {
-			return err
-		}
-		return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(t.Status))
+		return insertSubmittedTask(ctx, tx, t, parts, requirements)
 	})
 	if err != nil {
 		return Task{}, err
@@ -126,11 +162,37 @@ func (e *Engine) Submit(ctx context.Context, t Task, parts json.RawMessage, requ
 	return t, nil
 }
 
-const taskFields = `t.workspace_id,t.project_id,t.task_id,t.client_id,t.tenant,t.context_id,t.alias,t.revision,t.version,t.status,t.publication_project_id`
+func insertSubmittedTask(ctx context.Context, tx pgx.Tx, t Task, parts json.RawMessage, requirements map[string]string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id)
+ VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.ClientID, t.Tenant, t.ContextID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO scheduler_tasks(workspace_id,project_id,task_id,parent_task_id,client_id,tenant,context_id,alias,revision,publication_project_id)
+ SELECT $1,$2,$3,nullif($10,''),$4,$5,$6,$7,$8,$9 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND $9 IN (project_id,parent_project_id)`,
+		t.WorkspaceID, t.ProjectID, t.TaskID, t.ClientID, t.Tenant, t.ContextID, t.Alias, t.Revision, t.PublicationProjectID, t.ParentTaskID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrInvalid
+	}
+	for cap, value := range requirements {
+		if _, err = tx.Exec(ctx, `INSERT INTO scheduler_task_requirements(workspace_id,project_id,task_id,capability,value)
+ VALUES ($1,$2,$3,$4,$5)`, t.WorkspaceID, t.ProjectID, t.TaskID, cap, value); err != nil {
+			return err
+		}
+	}
+	if err := message(ctx, tx, t.TaskKey, "user", parts); err != nil {
+		return err
+	}
+	return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(t.Status))
+}
+
+const taskFields = `t.workspace_id,t.project_id,t.task_id,t.client_id,t.tenant,t.context_id,t.alias,t.revision,t.version,t.status,t.publication_project_id,coalesce(t.parent_task_id,'')`
 
 func readTask(row pgx.Row) (Task, error) {
 	var t Task
-	err := row.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.ClientID, &t.Tenant, &t.ContextID, &t.Alias, &t.Revision, &t.Version, &t.Status, &t.PublicationProjectID)
+	err := row.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.ClientID, &t.Tenant, &t.ContextID, &t.Alias, &t.Revision, &t.Version, &t.Status, &t.PublicationProjectID, &t.ParentTaskID)
 	return t, err
 }
 

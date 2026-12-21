@@ -17,23 +17,25 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/platform/httpkit"
 )
 
 const MaxCardBytes = 1 << 20
 
 var (
-	ErrEndpoint     = errors.New("registry: invalid or unapproved HTTPS endpoint")
+	ErrEndpoint     = errors.New("registry: invalid or unapproved upstream endpoint")
 	ErrCardTooLarge = errors.New("registry: agent card exceeds size limit")
 	ErrInvalidCard  = errors.New("registry: invalid agent card")
 	ErrUnsupported  = errors.New("registry: no supported A2A interface")
 )
 
 // Remote is trusted direct-connection configuration from the registry.
-// CardURL and AllowedEndpoints are exact URLs, never supplied by consumers.
+// CardURL and Allowlist are server-configured, never supplied by consumers.
 type Remote struct {
-	CardURL          string
-	AllowedEndpoints []string
-	Timeout          time.Duration
+	CardURL   string
+	Allowlist httpkit.UpstreamAllowlist
+	Timeout   time.Duration
+	Headers   http.Header
 }
 
 type Interface struct {
@@ -54,6 +56,7 @@ type Revision struct {
 	Streaming         bool
 	PushNotifications bool
 	Interfaces        []Interface
+	Extensions        []string
 }
 
 type Discovery struct {
@@ -63,13 +66,25 @@ type Discovery struct {
 	Changes []string
 }
 
-// Discover uses the caller's trusted transport (including upstream auth and
-// TLS roots). It never follows redirects or contacts advertised interfaces.
-func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Revision) (Discovery, error) {
-	if client == nil || r.Timeout <= 0 {
-		return Discovery{}, errors.New("registry: trusted client and positive timeout required")
+// NewHTTPClient returns an SSRF-protected HTTP client using allowlist.DialContext.
+func NewHTTPClient(allowlist httpkit.UpstreamAllowlist, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext:         allowlist.DialContext,
+			TLSHandshakeTimeout: 10 * time.Second,
+			IdleConnTimeout:     time.Minute,
+		},
 	}
-	if !validHTTPS(r.CardURL) {
+}
+
+// Discover uses the caller's trusted transport (or an SSRF-protected client built
+// from Allowlist). It never follows redirects or contacts advertised interfaces.
+func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Revision) (Discovery, error) {
+	if r.Timeout <= 0 {
+		return Discovery{}, errors.New("registry: positive timeout required")
+	}
+	if !ValidEndpointURL(r.CardURL, r.Allowlist) {
 		return Discovery{}, ErrEndpoint
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
@@ -79,8 +94,12 @@ func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Rev
 		return Discovery{}, ErrEndpoint
 	}
 	req.Header.Set("Accept", "application/json")
-	probe := *client
-	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for k, vals := range r.Headers {
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
+	}
+	probe := r.probeClient(client)
 	resp, err := probe.Do(req)
 	if err != nil {
 		return Discovery{}, fmt.Errorf("registry: fetch card: %w", err)
@@ -99,9 +118,38 @@ func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Rev
 	return r.evaluate(body, approved)
 }
 
-func validHTTPS(raw string) bool {
+func (r Remote) probeClient(client *http.Client) http.Client {
+	var probe http.Client
+	if client != nil {
+		probe = *client
+	} else {
+		probe.Timeout = r.Timeout
+	}
+	if probe.Transport == nil {
+		probe.Transport = &http.Transport{
+			DialContext:         r.Allowlist.DialContext,
+			TLSHandshakeTimeout: 10 * time.Second,
+			IdleConnTimeout:     time.Minute,
+		}
+	}
+	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return probe
+}
+
+// ValidEndpointURL permits https:// by default and http:// only when allowlist permits the host/IP.
+func ValidEndpointURL(raw string, allowlist httpkit.UpstreamAllowlist) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.Contains(raw, "#") && u.String() == raw
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") || u.String() != raw {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		return allowlist.AllowsHost(raw)
+	default:
+		return false
+	}
 }
 
 // Preserve unknown fields (including contract extensions) and exact numbers
@@ -139,11 +187,16 @@ func (r Remote) evaluate(body []byte, approved *Revision) (Discovery, error) {
 		Streaming:         card.Capabilities.Streaming,
 		PushNotifications: card.Capabilities.PushNotifications,
 	}
+	for _, ext := range card.Capabilities.Extensions {
+		if ext.URI != "" {
+			rev.Extensions = append(rev.Extensions, ext.URI)
+		}
+	}
 	for _, i := range card.SupportedInterfaces {
 		if i == nil || i.ProtocolVersion == "" || i.ProtocolBinding == "" {
 			return Discovery{}, ErrInvalidCard
 		}
-		if !validHTTPS(i.URL) || !slices.Contains(r.AllowedEndpoints, i.URL) {
+		if !ValidEndpointURL(i.URL, r.Allowlist) {
 			return Discovery{}, ErrEndpoint
 		}
 		if i.ProtocolVersion != a2a.Version {

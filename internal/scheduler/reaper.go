@@ -8,12 +8,21 @@ import (
 	"github.com/whippet/corgi/internal/events"
 )
 
+type ReapedTask struct {
+	TaskKey
+	PublicationProjectID string
+	AttemptID            string
+	AgentID              string
+	Status               Status
+}
+
 // ExpiryReaper runs in a background worker only. TaskTimeout covers the
 // entire task lifetime, including queueing, retries and waiting for input.
 type ExpiryReaper struct {
 	Engine    *Engine
 	Interval  time.Duration
 	BatchSize int
+	OnReap    func(context.Context, ReapedTask)
 }
 
 func batchSize(n int) int {
@@ -37,12 +46,14 @@ const reapSQL = `WITH due AS (
 ), changed AS (
  UPDATE scheduler_tasks t SET status=CASE WHEN d.timed_out THEN 'failed' ELSE 'submitted' END,
  version=t.version+1,updated_at=now() FROM due d WHERE t.task_id=d.task_id AND t.version=d.version
- RETURNING t.workspace_id,t.project_id,t.task_id,t.status
+ RETURNING t.workspace_id,t.project_id,t.task_id,t.publication_project_id,t.status
 ), closed AS (
  UPDATE scheduler_task_attempts a SET finished_at=now() FROM changed c
  WHERE a.workspace_id=c.workspace_id AND a.project_id=c.project_id AND a.task_id=c.task_id AND a.finished_at IS NULL
+ RETURNING a.workspace_id,a.project_id,a.task_id,a.attempt_id,a.agent_id
 )
-SELECT workspace_id,project_id,task_id,status FROM changed`
+SELECT c.workspace_id,c.project_id,c.task_id,c.publication_project_id,coalesce(cl.attempt_id,''),coalesce(cl.agent_id,''),c.status
+FROM changed c LEFT JOIN closed cl USING(workspace_id,project_id,task_id)`
 
 func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 	e := r.Engine
@@ -58,20 +69,16 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	type change struct {
-		TaskKey
-		status string
-	}
-	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (change, error) {
-		var c change
-		err := row.Scan(&c.WorkspaceID, &c.ProjectID, &c.TaskID, &c.status)
+	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReapedTask, error) {
+		var c ReapedTask
+		err := row.Scan(&c.WorkspaceID, &c.ProjectID, &c.TaskID, &c.PublicationProjectID, &c.AttemptID, &c.AgentID, &c.Status)
 		return c, err
 	})
 	if err != nil {
 		return 0, err
 	}
 	for _, c := range changes {
-		if err = events.TaskChanged(ctx, tx, c.WorkspaceID, c.ProjectID, c.TaskID, c.status); err != nil {
+		if err = events.TaskChanged(ctx, tx, c.WorkspaceID, c.ProjectID, c.TaskID, string(c.Status)); err != nil {
 			return 0, err
 		}
 	}
@@ -79,7 +86,10 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, c := range changes {
-		if c.status == string(Submitted) {
+		if r.OnReap != nil {
+			r.OnReap(ctx, c)
+		}
+		if c.Status == Submitted {
 			e.notify(ctx, c.TaskKey)
 		}
 	}

@@ -1,0 +1,241 @@
+package outbound
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	r "github.com/redis/go-redis/v9"
+	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/platform/redis"
+	"github.com/whippet/corgi/internal/scheduler"
+)
+
+func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
+	switch frame.FrameType {
+	case FrameRegister:
+		return h.handleRegister(ctx, agent, sessionVal, frame)
+	case FrameHeartbeat:
+		return h.handleHeartbeat(ctx, agent, sessionVal, frame)
+	case FrameA2AEvent:
+		return h.handleA2AEvent(ctx, agent, frame)
+	case FrameA2AResponse:
+		return h.handleA2AResponse(ctx, agent, frame)
+	case FrameDispatchRoster:
+		return h.handleDispatchRoster(ctx, agent, frame)
+	case FrameA2ARequest:
+		return h.handleManagerRequest(ctx, agent, frame)
+	case FrameAck:
+		if frame.CorrelationID != "" {
+			_ = h.publishAck(ctx, frame.CorrelationID)
+		}
+		return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
+	default:
+		return errorFrame(frame.CorrelationID, "invalid_frame", "unsupported frameType")
+	}
+}
+
+func (h *Hub) handleRegister(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
+	reg, err := ParseRegisterPayload(frame.Payload, agent.Role)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "invalid_register", err.Error())
+	}
+	now := time.Now().UTC()
+	state := RuntimeState{
+		AvailableSlots: reg.RuntimeMeta.AvailableSlots,
+		MaxSlots:       reg.RuntimeMeta.MaxSlots,
+		ModelProfile:   reg.RuntimeMeta.ModelProfile,
+		Skills:         reg.RuntimeMeta.Skills,
+		Crew:           reg.RuntimeMeta.Crew,
+		Role:           reg.RuntimeMeta.Role,
+		UpdatedAt:      now,
+	}
+	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state); err != nil {
+		return errorFrame(frame.CorrelationID, "redis_error", err.Error())
+	}
+	if h.catalog != nil {
+		metaJSON, _ := json.Marshal(reg.RuntimeMeta)
+		scope := catalog.Scope{WorkspaceID: agent.WorkspaceID, ProjectID: agent.ProjectID}
+		if err := h.catalog.UpdateAgentRuntime(ctx, scope, agent.AgentID, reg.AgentCard, metaJSON, now); err != nil {
+			return errorFrame(frame.CorrelationID, "catalog_error", err.Error())
+		}
+	}
+	if state.AvailableSlots > 0 {
+		h.wakeAgentBestEffort(agent)
+	}
+	_, sessID, _ := strings.Cut(sessionVal, ":")
+	return ackFrame(frame.CorrelationID, AckPayload{
+		SessionID:           sessID,
+		InstanceID:          h.instanceID,
+		HeartbeatIntervalMs: h.heartbeatInterval.Milliseconds(),
+		Status:              "registered",
+	})
+}
+
+func (h *Hub) handleHeartbeat(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {
+	hb, err := ParseHeartbeatPayload(frame.Payload)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "invalid_heartbeat", err.Error())
+	}
+	state, err := h.mergeRuntimeState(ctx, agent, hb)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "invalid_heartbeat", err.Error())
+	}
+	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state); err != nil {
+		return errorFrame(frame.CorrelationID, "redis_error", err.Error())
+	}
+	if h.catalog != nil {
+		metaJSON, _ := json.Marshal(RuntimeMeta{
+			Role: state.Role, ModelProfile: state.ModelProfile, Skills: state.Skills,
+			MaxSlots: state.MaxSlots, AvailableSlots: state.AvailableSlots, Crew: state.Crew,
+		})
+		scope := catalog.Scope{WorkspaceID: agent.WorkspaceID, ProjectID: agent.ProjectID}
+		if err := h.catalog.UpdateAgentRuntime(ctx, scope, agent.AgentID, nil, metaJSON, state.UpdatedAt); err != nil {
+			return errorFrame(frame.CorrelationID, "catalog_error", err.Error())
+		}
+	}
+	if state.AvailableSlots > 0 {
+		h.wakeAgentBestEffort(agent)
+	}
+	return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
+}
+
+func (h *Hub) mergeRuntimeState(ctx context.Context, agent scheduler.AgentKey, hb HeartbeatPayload) (RuntimeState, error) {
+	state := RuntimeState{Role: agent.Role, MaxSlots: 1, AvailableSlots: 1, UpdatedAt: time.Now().UTC()}
+	raw, err := h.redis.Get(ctx, runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Bytes()
+	if err == nil {
+		_ = json.Unmarshal(raw, &state)
+	} else if !errors.Is(err, r.Nil) {
+		return RuntimeState{}, err
+	}
+	state.UpdatedAt = time.Now().UTC()
+	if hb.MaxSlots != nil {
+		state.MaxSlots = *hb.MaxSlots
+	}
+	if hb.AvailableSlots != nil {
+		state.AvailableSlots = *hb.AvailableSlots
+	}
+	if hb.ModelProfile != "" {
+		state.ModelProfile = hb.ModelProfile
+	}
+	if hb.Skills != nil {
+		state.Skills = hb.Skills
+	}
+	if hb.Crew != nil {
+		state.Crew = hb.Crew
+	}
+	if state.MaxSlots < 1 || state.AvailableSlots < 0 || state.AvailableSlots > state.MaxSlots {
+		return RuntimeState{}, ErrInvalidPayload
+	}
+	return state, nil
+}
+
+func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKey, sessionVal string, state RuntimeState) error {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	if err := h.redis.Set(ctx, sk, sessionVal, h.sessionTTL).Err(); err != nil {
+		return err
+	}
+	return h.redis.Set(ctx, rk, string(raw), h.sessionTTL).Err()
+}
+
+func (h *Hub) handleA2AResponse(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+	h.mu.RLock()
+	ch := h.respWaiters[frame.CorrelationID]
+	h.mu.RUnlock()
+	if ch != nil {
+		select {
+		case ch <- frame:
+		default:
+		}
+		return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
+	}
+	var ev A2AEventPayload
+	if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &ev) == nil && ev.Status != nil {
+		return h.handleA2AEvent(ctx, agent, frame)
+	}
+	return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
+}
+
+func (h *Hub) handleDispatchRoster(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+	var q RosterQueryPayload
+	if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &q) != nil {
+		return errorFrame(frame.CorrelationID, "invalid_query", "malformed dispatch.roster payload")
+	}
+	if h.OnDispatchRoster == nil {
+		return errorFrame(frame.CorrelationID, "not_configured", "dispatch roster handler is not configured")
+	}
+	resp, err := h.OnDispatchRoster(ctx, agent, q)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "dispatch_error", err.Error())
+	}
+	b, _ := json.Marshal(resp)
+	return Frame{FrameType: FrameDispatchRoster, CorrelationID: frame.CorrelationID, Payload: b}
+}
+
+func (h *Hub) handleManagerRequest(ctx context.Context, agent scheduler.AgentKey, frame Frame) Frame {
+	if agent.Role != "manager" {
+		return errorFrame(frame.CorrelationID, "forbidden", "manager role required")
+	}
+	var req A2ARequestPayload
+	if len(frame.Payload) == 0 || json.Unmarshal(frame.Payload, &req) != nil {
+		return errorFrame(frame.CorrelationID, "invalid_request", "malformed a2a.request payload")
+	}
+	if h.OnManagerRequest == nil {
+		return errorFrame(frame.CorrelationID, "not_configured", "manager request handler is not configured")
+	}
+	resp, err := h.OnManagerRequest(ctx, agent, frame.CorrelationID, req)
+	if err != nil {
+		return errorFrame(frame.CorrelationID, "dispatch_error", err.Error())
+	}
+	return Frame{FrameType: FrameA2AResponse, CorrelationID: frame.CorrelationID, Payload: resp}
+}
+
+func (h *Hub) publishAck(ctx context.Context, attemptID string) error {
+	if attemptID == "" {
+		return nil
+	}
+	return redis.Publish(ctx, h.redis, ackChannel(attemptID), "ok")
+}
+
+func (h *Hub) publishTaskEvent(ctx context.Context, ev TaskEvent) error {
+	if ev.TaskID == "" {
+		return nil
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return redis.Publish(ctx, h.redis, taskEventsChannel(ev.TaskID), string(b))
+}
+
+func (h *Hub) wakeAgentBestEffort(agent scheduler.AgentKey) {
+	if h.tasks == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		key, ok, err := h.tasks.FindPendingTaskForAgent(ctx, agent)
+		if err != nil || !ok {
+			return
+		}
+		_ = h.DispatchTask(ctx, key, agent.ProjectID, agent.AgentID)
+	}()
+}
+
+func ackFrame(corrID string, p AckPayload) Frame {
+	b, _ := json.Marshal(p)
+	return Frame{FrameType: FrameAck, CorrelationID: corrID, Payload: b}
+}
+
+func errorFrame(corrID, code, msg string) Frame {
+	b, _ := json.Marshal(ErrorPayload{Code: code, Message: msg})
+	return Frame{FrameType: FrameError, CorrelationID: corrID, Payload: b}
+}

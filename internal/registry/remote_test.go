@@ -11,11 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"github.com/whippet/corgi/internal/platform/httpkit"
 )
 
 const testCard = `{
  "name":"Summary","version":"2","description":"Summarize text",
- "capabilities":{"streaming":true},"skills":[],
+ "capabilities":{"streaming":true,"extensions":[{"uri":"https://corgi.internal/ext/usage/v1"}]},"skills":[],
  "defaultInputModes":["text/plain"],"defaultOutputModes":["application/json"],
  "outputSchema":{"required":["summary"]},
  "supportedInterfaces":[
@@ -27,6 +28,10 @@ func TestDiscover(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/prefix/card":
+			if r.Header.Get("Authorization") != "Bearer test-secret" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
 			io.WriteString(w, testCard)
 		case "/redirect":
 			http.Redirect(w, r, "/prefix/card", http.StatusFound)
@@ -41,7 +46,8 @@ func TestDiscover(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	remote := Remote{CardURL: server.URL + "/prefix/card", AllowedEndpoints: []string{"https://agent.invalid/http", "https://agent.invalid/rpc"}, Timeout: time.Second}
+	headers := http.Header{"Authorization": {"Bearer test-secret"}}
+	remote := Remote{CardURL: server.URL + "/prefix/card", Timeout: time.Second, Headers: headers}
 	client := server.Client()
 	first, err := remote.Discover(t.Context(), client, nil)
 	if err != nil {
@@ -49,10 +55,10 @@ func TestDiscover(t *testing.T) {
 	}
 	approved := first.Candidate
 	want := []Interface{
-		{URL: remote.AllowedEndpoints[0], Binding: "HTTP+JSON", ProtocolVersion: "1.0"},
-		{URL: remote.AllowedEndpoints[1], Binding: "JSONRPC", ProtocolVersion: "1.0", Tenant: "demo"},
+		{URL: "https://agent.invalid/http", Binding: "HTTP+JSON", ProtocolVersion: "1.0"},
+		{URL: "https://agent.invalid/rpc", Binding: "JSONRPC", ProtocolVersion: "1.0", Tenant: "demo"},
 	}
-	if len(first.Changes) == 0 || approved.Version != "2" || !approved.Streaming || !slices.Equal(approved.Interfaces, want) {
+	if len(first.Changes) == 0 || approved.Version != "2" || !approved.Streaming || !slices.Equal(approved.Interfaces, want) || !slices.Equal(approved.Extensions, []string{"https://corgi.internal/ext/usage/v1"}) {
 		t.Fatalf("unexpected discovery: %+v", first)
 	}
 	for _, tc := range []struct {
@@ -85,19 +91,64 @@ func TestDiscover(t *testing.T) {
 }
 
 func TestInterfacePolicy(t *testing.T) {
-	remote := Remote{AllowedEndpoints: []string{"https://agent.invalid/http", "http://agent.invalid/http"}}
+	allowHTTP, err := httpkit.ParseUpstreamAllowlist("agent.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		endpoint, binding, version string
-		want                       error
+		name      string
+		allowlist httpkit.UpstreamAllowlist
+		endpoint  string
+		binding   string
+		version   string
+		want      error
 	}{
-		{"https://agent.invalid/other", "JSONRPC", "1.0", ErrEndpoint},
-		{"http://agent.invalid/http", "HTTP+JSON", "1.0", ErrEndpoint},
-		{"https://agent.invalid/http", "GRPC", "1.0", ErrUnsupported},
-		{"https://agent.invalid/http", "JSONRPC", "0.3", ErrUnsupported},
+		{"https allowed without allowlist", httpkit.UpstreamAllowlist{}, "https://agent.invalid/other", "JSONRPC", "1.0", nil},
+		{"http blocked without allowlist", httpkit.UpstreamAllowlist{}, "http://agent.invalid/http", "HTTP+JSON", "1.0", ErrEndpoint},
+		{"http allowed with allowlist", allowHTTP, "http://agent.invalid/http", "HTTP+JSON", "1.0", nil},
+		{"http blocked for other host", allowHTTP, "http://other.invalid/http", "HTTP+JSON", "1.0", ErrEndpoint},
+		{"unsupported binding", httpkit.UpstreamAllowlist{}, "https://agent.invalid/http", "GRPC", "1.0", ErrUnsupported},
+		{"unsupported version", httpkit.UpstreamAllowlist{}, "https://agent.invalid/http", "JSONRPC", "0.3", ErrUnsupported},
 	} {
-		body := fmt.Sprintf(`{"name":"Test","version":"1","supportedInterfaces":[{"url":%q,"protocolBinding":%q,"protocolVersion":%q}]}`, tc.endpoint, tc.binding, tc.version)
-		if _, err := remote.evaluate([]byte(body), nil); !errors.Is(err, tc.want) {
-			t.Errorf("%+v: %v", tc, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			remote := Remote{Allowlist: tc.allowlist}
+			body := fmt.Sprintf(`{"name":"Test","version":"1","supportedInterfaces":[{"url":%q,"protocolBinding":%q,"protocolVersion":%q}]}`, tc.endpoint, tc.binding, tc.version)
+			_, err := remote.evaluate([]byte(body), nil)
+			if tc.want == nil && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscoverSSRFAndAllowlist(t *testing.T) {
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"name":"Local","version":"1","supportedInterfaces":[{"url":%q,"protocolBinding":"HTTP+JSON","protocolVersion":"1.0"}]}`, srvURL+"/a2a")
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	// Empty allowlist blocks http:// endpoint immediately.
+	if _, err := (Remote{CardURL: srv.URL + "/card", Timeout: time.Second}).Discover(t.Context(), nil, nil); !errors.Is(err, ErrEndpoint) {
+		t.Fatalf("expected ErrEndpoint for http:// without allowlist, got %v", err)
+	}
+	// SSRF: even HTTPS on 127.0.0.1 with default nil client is blocked by Allowlist.DialContext.
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer tlsSrv.Close()
+	if _, err := (Remote{CardURL: tlsSrv.URL + "/card", Timeout: time.Second}).Discover(t.Context(), nil, nil); !errors.Is(err, httpkit.ErrBlocked) {
+		t.Fatalf("expected ErrBlocked for loopback TLS without allowlist, got %v", err)
+	}
+
+	allowLoopback, err := httpkit.ParseUpstreamAllowlist("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := (Remote{CardURL: srv.URL + "/card", Allowlist: allowLoopback, Timeout: time.Second}).Discover(t.Context(), nil, nil)
+	if err != nil || got.Candidate.Name != "Local" || len(got.Candidate.Interfaces) != 1 || got.Candidate.Interfaces[0].URL != srv.URL+"/a2a" {
+		t.Fatalf("allowlisted http discovery failed: %+v, err=%v", got, err)
 	}
 }
