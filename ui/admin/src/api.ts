@@ -10,7 +10,13 @@ export type Operation = keyof typeof routes;
 type Json<T> = T extends { content: { 'application/json': infer V } } ? V : void;
 type Success<T> = Json<T[Extract<keyof T, 200 | 201 | 202 | 204>]>;
 type Input<K extends Operation> = Pick<operations[K]['parameters'], 'path' | 'query'> &
-  (operations[K] extends { requestBody: infer R } ? { body: Json<R> } : { body?: never });
+  (operations[K] extends { requestBody: infer R }
+    ? { body: Json<R> }
+    : operations[K] extends { requestBody?: never }
+      ? { body?: never }
+      : operations[K] extends { requestBody?: infer R }
+        ? { body?: Json<NonNullable<R>> }
+        : { body?: never });
 export type Fields = Record<string, unknown>;
 
 export class ApiError extends Error {

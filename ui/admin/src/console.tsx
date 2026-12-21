@@ -5,10 +5,7 @@ import { FormFields, label, parseForm } from './form';
 import { routes } from './generated/admin-routes';
 import { context, type Action, type Page } from './pages';
 import { matchesKeyLifecycle, type KeyLifecycleFilter } from './keys/key-lifecycle';
-
-const nodeStatus: Record<string, string> = {
-  online: '在線', busy: '忙碌', draining: '停止接單中', offline: '離線',
-};
+import { UpstreamAgentsPage } from './upstream/UpstreamAgentsPage';
 
 function display(value: unknown): string {
   if (value == null) return '—';
@@ -28,12 +25,14 @@ export function availableActions(page: Page, row: Fields, actor: string) {
 function Editor({
   action: [id, title],
   initial,
+  scope,
   client,
   close,
   refresh,
 }: {
   action: Action;
   initial: Fields;
+  scope: Fields;
   client: Client;
   close: () => void;
   refresh: () => void;
@@ -74,7 +73,7 @@ function Editor({
             }
           }}
         >
-          <FormFields id={id} initial={initial} />
+          <FormFields id={id} initial={initial} client={client} scope={scope} />
           {error && <p role="alert">{error}</p>}
           <footer>
             <button type="button" disabled={busy} onClick={close}>
@@ -113,8 +112,10 @@ export function ResourcePage({
   const { workspaceId, projectId } = scope;
   const needsWorkspace = page.scope === 'workspace' || page.scope === 'project';
   const missing = (needsWorkspace && !workspaceId) || (page.scope === 'project' && !projectId);
+  const customUpstream = page.list === 'listUpstreamAgents' && !missing;
+
   useEffect(() => {
-    if (missing) return;
+    if (missing || customUpstream) return;
     const abort = new AbortController();
     setData(undefined);
     setError('');
@@ -133,7 +134,41 @@ export function ResourcePage({
         if (!abort.signal.aborted) setError(message(err));
       });
     return () => abort.abort();
-  }, [page, client, missing, workspaceId, projectId, version, params]);
+  }, [page, client, missing, customUpstream, workspaceId, projectId, version, params]);
+
+  function open(action: Action, row: Fields = {}) {
+    const initial = context(
+      page,
+      { ...(page.scope === 'global' ? {} : scope), revision: (data as Fields | undefined)?.revision },
+      row,
+    );
+    if (action[0] === 'requestReleaseReview' && page.target === 'project') initial.projectId = row.id;
+    if (action[0] === 'redeliverConsumerEvent') delete initial.id;
+    if (action[0] === 'requestSubprojectTransfer') initial.idempotencyKey = crypto.randomUUID();
+    setEditor({ action, initial });
+  }
+
+  if (customUpstream) {
+    return (
+      <>
+        <UpstreamAgentsPage
+          client={client}
+          workspaceId={String(workspaceId)}
+          projectId={String(projectId)}
+          onRequestReview={(agent) => open(['requestReleaseReview', '送交覆核'], agent as Fields)}
+        />
+        {editor && (
+          <Editor
+            {...editor}
+            scope={scope}
+            client={client}
+            close={() => setEditor(undefined)}
+            refresh={() => setVersion((v) => v + 1)}
+          />
+        )}
+      </>
+    );
+  }
 
   const { [page.collection ?? '']: items, ...meta } = (Array.isArray(data) ? {} : (data ?? {})) as Fields;
   const rows: Fields[] = Array.isArray(data) ? data : Array.isArray(items) ? items : [];
@@ -142,17 +177,6 @@ export function ResourcePage({
       display(row).toLowerCase().includes(query.toLowerCase()) &&
       (!filter || matchesKeyLifecycle(row as KeyEntry, filter, Date.now())),
   );
-  function open(action: Action, row: Fields = {}) {
-    const initial = context(
-      page,
-      { ...(page.scope === 'global' ? {} : scope), revision: meta.revision },
-      row,
-    );
-    if (action[0] === 'requestReleaseReview' && page.target === 'project') initial.projectId = row.id;
-    if (action[0] === 'redeliverConsumerEvent') delete initial.id;
-    if (action[0] === 'requestSubprojectTransfer') initial.idempotencyKey = crypto.randomUUID();
-    setEditor({ action, initial });
-  }
   const extra = routes[page.list].parameters.filter(
     (p) => p.location === 'query' && !['workspaceId', 'projectId', 'kind', 'view'].includes(p.name),
   );
@@ -243,11 +267,7 @@ export function ResourcePage({
                       {visible.map((row, i) => (
                         <tr key={i}>
                           {page.columns.map((c) => (
-                            <td key={c}>
-                              {page.list === 'listNodes' && c === 'status'
-                                ? nodeStatus[String(row.status)] ?? display(row.status)
-                                : display(row[c])}
-                            </td>
+                            <td key={c}>{display(row[c])}</td>
                           ))}
                           <td>
                             {page.target && page.target !== 'project' && typeof row.alias === 'string' && (
@@ -276,6 +296,7 @@ export function ResourcePage({
       {editor && (
         <Editor
           {...editor}
+          scope={scope}
           client={client}
           close={() => setEditor(undefined)}
           refresh={() => {

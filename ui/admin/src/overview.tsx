@@ -39,8 +39,8 @@ export function Overview({ projectId }: { projectId: string }) {
         </section>
         <section>
           <h2>監控與事件</h2>
-          <p>查看節點心跳與容量，或追查事件投遞結果。</p>
-          <a href="#節點 Node">Node 健康</a>
+          <p>查看上游 Agent 心跳與槽位容量，或追查事件投遞結果。</p>
+          <a href="#上游 Agent">上游 Agent 狀態</a>
           <a href="#事件訂閱">Event Subscriptions</a>
         </section>
       </div>

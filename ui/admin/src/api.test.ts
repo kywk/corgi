@@ -11,7 +11,7 @@ test('project path and audit query use separate encodings', () => {
     '/v1/admin/audit?workspaceId=team+A&limit=10',
   );
   for (const projectId of ['', '..', 'other/project', 'other\\project']) {
-    assert.throws(() => endpoint('listManagedAgents', { ...path, projectId }));
+    assert.throws(() => endpoint('listUpstreamAgents', { ...path, projectId }));
   }
 });
 
@@ -25,10 +25,10 @@ test('LDAP session supplies CSRF for mutation and logout, never for reads', asyn
       : new Response('{}', { headers: { 'X-CSRF-Token': 'session-token' } });
   });
   await client.call('loginAdminLDAP', { body: { username: 'example', password: 'test' } });
-  await client.call('listManagedAgents', { path });
+  await client.call('listUpstreamAgents', { path });
   const body = {
     targetId: 'agent',
-    targetType: 'managedAgent',
+    targetType: 'upstreamAgent',
     revision: 3,
     action: 'publish',
     reason: 'ready',

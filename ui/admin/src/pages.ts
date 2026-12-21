@@ -13,7 +13,7 @@ export interface Page {
   columns: string[];
   actions: Action[];
   row: Action[];
-  target?: 'managedAgent' | 'remoteAgent' | 'group' | 'project';
+  target?: 'upstreamAgent' | 'group' | 'project';
 }
 const review: Action = ['requestReleaseReview', '送交覆核'];
 export const pages: Page[] = [
@@ -99,25 +99,29 @@ export const pages: Page[] = [
     ],
   },
   {
-    title: '託管 Agent',
+    title: '上游 Agent',
     section: '發布目標與覆核',
     icon: 'model',
     scope: 'project',
-    list: 'listManagedAgents',
-    target: 'managedAgent',
-    columns: ['name', 'alias', 'modelId', 'enabled', 'revision'],
-    actions: [['createManagedAgent', '新增 Agent']],
-    row: [['updateManagedAgent', '編輯草稿'], review],
-  },
-  {
-    title: '遠端 Agent',
-    icon: 'model',
-    scope: 'project',
-    list: 'listRemoteAgents',
-    target: 'remoteAgent',
-    columns: ['name', 'alias', 'cardUrl', 'enabled', 'revision'],
-    actions: [['createRemoteAgent', '新增遠端 Agent']],
-    row: [['updateRemoteAgent', '編輯草稿'], review],
+    list: 'listUpstreamAgents',
+    collection: 'items',
+    target: 'upstreamAgent',
+    columns: [
+      'name',
+      'alias',
+      'connectionMode',
+      'role',
+      'status',
+      'modelProfile',
+      'availableSlots',
+      'enabled',
+      'revision',
+    ],
+    actions: [
+      ['createUpstreamAgent', '新增上游 Agent'],
+      ['probeUpstreamAgentCard', '探測 AgentCard'],
+    ],
+    row: [['updateUpstreamAgent', '編輯'], ['deleteUpstreamAgent', '刪除'], review],
   },
   {
     title: '群組 Group',
@@ -162,44 +166,8 @@ export const pages: Page[] = [
     ],
   },
   {
-    title: '節點 Node',
-    hint: 'Node 健康狀態涵蓋全平台。請搭配最近心跳與可用槽位判斷能否接收新任務。',
-    section: '節點與用量',
-    icon: 'nodes',
-    scope: 'global',
-    list: 'listNodes',
-    collection: 'nodes',
-    columns: ['name', 'nodeId', 'status', 'availableSlots', 'capacity', 'lastHeartbeatAt', 'enabled'],
-    actions: [['createNode', '新增節點']],
-    row: [
-      ['updateNode', '編輯'],
-      ['listNodeCredentials', '憑證清單'],
-      ['issueNodeCredential', '核發憑證'],
-      ['rotateNodeCredential', '輪替憑證'],
-      ['revokeNodeCredential', '撤銷憑證'],
-    ],
-  },
-  {
-    title: '供應商 Provider',
-    icon: 'providers',
-    scope: 'global',
-    list: 'listWorkbenchProviders',
-    collection: 'providers',
-    columns: ['name', 'id', 'kind', 'available'],
-    actions: [['putWorkbenchProvider', '新增供應商']],
-    row: [
-      ['putWorkbenchProvider', '編輯'],
-      ['listWorkbenchProviderModels', '模型'],
-      ['putWorkbenchProviderModel', '模型設定'],
-      ['createModelPrice', '新增費率'],
-      ['syncWorkbenchProvider', '同步'],
-      ['issueWorkbenchProviderCredential', '核發憑證'],
-      ['rotateWorkbenchProviderCredential', '輪替憑證'],
-      ['revokeWorkbenchProviderCredential', '撤銷憑證'],
-    ],
-  },
-  {
     title: '預算',
+    section: '額度與用量',
     icon: 'shield',
     scope: 'workspace',
     list: 'listProjects',
@@ -218,10 +186,7 @@ export const pages: Page[] = [
     list: 'listCosts',
     collection: 'entries',
     columns: ['projectId', 'currency', 'estimatedCostMicros', 'at'],
-    actions: [
-      ['reconcileProjectModel', '模型對帳'],
-      ['reconcileRemoteUsage', '遠端用量對帳'],
-    ],
+    actions: [],
     row: [],
   },
   {
@@ -270,9 +235,6 @@ export function context(page: Page, scope: Fields, row: Fields): Fields {
       groupId: row.id,
       expectedRevision: row.revision,
     });
-  if (page.list === 'listNodes') values.id = row.nodeId;
-  if (page.list === 'listWorkbenchProviders')
-    Object.assign(values, { providerId: row.id, expectedVersion: row.version });
   if (page.list === 'listAccessClients') values.id = row.accessClient;
   if (page.list === 'listWorkspaceKeys') values.lineage = row.lineageId;
   if (page.list === 'listProjectAgentResources')

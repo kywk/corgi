@@ -1013,307 +1013,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出平台的執行節點 */
-        get: operations["listNodes"];
-        put?: never;
-        /**
-         * 建立執行節點並核發憑證
-         * @description 指定的 Project 須已存在。nodeDirect 須搭配 managed。external 須為 selfManaged worker、容量為 1、隸屬單一 Project，並指定該 Project 的 Workspace。節點 ID 重複時回 invalidState。
-         */
-        post: operations["createNode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/nodes/{nodeId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * 更新執行節點設定
-         * @description nodeDirect 與 external 保留原 kind、mode 與 modelRoute。這兩條路由須使用新節點 ID 及憑證啟用。縮小外部節點的 Workspace 範圍會取消超出範圍的執行中任務。
-         */
-        put: operations["updateNode"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/nodes/{nodeId}/credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出節點憑證中繼資料 */
-        get: operations["listNodeCredentials"];
-        put?: never;
-        /** 核發節點憑證 */
-        post: operations["issueNodeCredential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/nodes/{nodeId}/credentials/{credentialId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** 撤銷節點憑證 */
-        delete: operations["revokeNodeCredential"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/nodes/{nodeId}/credentials/{credentialId}/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 輪替節點憑證 */
-        post: operations["rotateNodeCredential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出全域 Provider〔含同步狀態〕 */
-        get: operations["listWorkbenchProviders"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** 建立或更新全域 Provider */
-        put: operations["putWorkbenchProvider"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 核發 outbound Provider 憑證
-         * @description token 只出現一次。
-         */
-        post: operations["issueWorkbenchProviderCredential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/credentials/{credentialId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * 撤銷 outbound Provider 憑證
-         * @description 使用中的 session 收到 4001 或 401。
-         */
-        delete: operations["revokeWorkbenchProviderCredential"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/credentials/{credentialId}/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 輪替 outbound Provider 憑證
-         * @description 舊 token 保留到重疊期限。
-         */
-        post: operations["rotateWorkbenchProviderCredential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/model-changes/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 預檢模型啟停與可見依賴
-         * @description 限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。
-         */
-        post: operations["previewProviderModelChanges"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/model-changes/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 逐項套用模型啟停與查回收據
-         * @description 限具名 human 且須 provider.read。預檢有效十分鐘，套用逐項重驗權限與版本。詳見 workbench-providers-v1.md。
-         */
-        post: operations["applyProviderModelChanges"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出 Provider 模型與現行狀態 */
-        get: operations["listWorkbenchProviderModels"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/models/{modelId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** 設定個別模型全域啟停 */
-        put: operations["putWorkbenchProviderModel"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/models/{modelId}/prices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * 登錄不可變的模型價目
-         * @description 生效時間與模型版本、出口及 routeKey 綁定核准的供應商模型。省略 routeKey 採用 primary。相同版本與內容可重送。
-         */
-        put: operations["createModelPrice"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/providers/{providerId}/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 更新 Provider 模型清冊
-         * @description 同步結果透過 syncStatus 與 syncErrorCode 表示。過期的同步結果回 409。
-         */
-        post: operations["syncWorkbenchProvider"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/release-governance": {
         parameters: {
             query?: never;
@@ -1853,43 +1552,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/cost-reconciliations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 以原路由嘗試識別對帳
-         * @description 只使用可核實的證據。未知曾送出及未回報用量保留原預留。
-         */
-        post: operations["reconcileProjectModel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-cost-reconciliations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 補登待對帳遠端用量 */
-        post: operations["reconcileRemoteUsage"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/access-clients": {
         parameters: {
             query?: never;
@@ -2176,74 +1838,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listRemoteAgents"];
-        put?: never;
-        /** @description Create a disabled draft. Publication requires independent review. */
-        post: operations["createRemoteAgent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents/{agentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getRemoteAgent"];
-        /** @description Save a new draft without changing the published revision. */
-        put: operations["updateRemoteAgent"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listManagedAgents"];
-        put?: never;
-        /** @description Create a disabled draft. Publication requires independent review. */
-        post: operations["createManagedAgent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents/{agentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getManagedAgent"];
-        /** @description Save a new draft without changing the published revision. */
-        put: operations["updateManagedAgent"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/groups": {
         parameters: {
             query?: never;
@@ -2323,6 +1917,169 @@ export interface paths {
         put?: never;
         /** @description Only a second authorized administrator may decide. Approval applies the requested change atomically. Return 409 for stale revisions or closed reviews. */
         post: operations["rejectReleaseReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出專案的上游 Agent */
+        get: operations["listUpstreamAgents"];
+        put?: never;
+        /**
+         * 建立上游 Agent（Direct 或 Outbound）草稿
+         * @description 建立停用的上游 Agent 與未發布版本；正式發布須經雙人覆核。
+         */
+        post: operations["createUpstreamAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 即時探測遠端 Direct Agent 的 AgentCard */
+        post: operations["probeUpstreamAgentCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 取得上游 Agent 詳細資料 */
+        get: operations["getUpstreamAgent"];
+        /**
+         * 更新上游 Agent 設定
+         * @description 更新設定；傳入 credential 為空字串或 null 時顯式清除既有憑證。
+         */
+        put: operations["updateUpstreamAgent"];
+        post?: never;
+        /** 刪除未被引用的上游 Agent */
+        delete: operations["deleteUpstreamAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出上游 Outbound Agent 憑證中繼資料 */
+        get: operations["listUpstreamAgentCredentials"];
+        put?: never;
+        /** 核發上游 Outbound Agent 憑證 */
+        post: operations["issueUpstreamAgentCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 輪替上游 Outbound Agent 憑證 */
+        post: operations["rotateUpstreamAgentCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 立即撤銷上游 Outbound Agent 憑證 */
+        delete: operations["revokeUpstreamAgentCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/upstream/outbound/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Outbound Agent 建立 WebSocket 反向連線 */
+        get: operations["connectOutboundAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/upstream/outbound/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Outbound Agent HTTP Long-Poll 領取下一個通道 Frame */
+        post: operations["pollOutboundAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/upstream/outbound/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster） */
+        post: operations["sendOutboundFrame"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3102,7 +2859,7 @@ export interface components {
             nodeId?: components["schemas"]["Identifier"];
             toolId?: components["schemas"]["Identifier"];
             requestId?: components["schemas"]["Identifier"];
-            modelRoute?: components["schemas"]["NodeModelRoute"];
+            modelRoute?: string;
             policyVersion?: components["schemas"]["PositiveInteger"];
             actor?: components["schemas"]["AdminActor"];
             credentialId?: components["schemas"]["Identifier"];
@@ -3119,8 +2876,6 @@ export interface components {
             reason?: string;
             resourceId?: components["schemas"]["Identifier"];
         };
-        /** @enum {string} */
-        NodeModelRoute: "gateway" | "node_direct" | "none" | "external";
         /** @description 有欄位讀取權時回傳所用的 grant 範圍、基準版本、責任人與用途前後值。 */
         AgentLifecycleChange: {
             scope: components["schemas"]["Scope"];
@@ -3163,7 +2918,7 @@ export interface components {
             durationMs?: components["schemas"]["NonNegativeInteger"];
             actor?: components["schemas"]["AdminActor"];
             credentialId?: components["schemas"]["Identifier"];
-            modelRoute?: components["schemas"]["NodeModelRoute"];
+            modelRoute?: string;
             draftId?: components["schemas"]["Identifier"];
             draftVersion?: components["schemas"]["PositiveInteger"];
             changeReasonCode?: components["schemas"]["Identifier"];
@@ -3231,10 +2986,6 @@ export interface components {
             effectiveAgentId?: components["schemas"]["Identifier"] | null;
             /** @enum {unknown} */
             executionKind?: "production" | "rehearsal" | "evaluation";
-            providerId?: components["schemas"]["Identifier"] | null;
-            providerModelId?: string | null;
-            inputMicrosPerToken?: components["schemas"]["CostUnsigned"] | null;
-            outputMicrosPerToken?: components["schemas"]["CostUnsigned"] | null;
             source: components["schemas"]["CostSource"];
             at: components["schemas"]["Timestamp"];
             atBasis: components["schemas"]["CostAtBasis"];
@@ -3246,13 +2997,8 @@ export interface components {
             requestId?: components["schemas"]["Identifier"];
             routeAttempt?: components["schemas"]["PositiveInteger"];
             routeKey?: components["schemas"]["Identifier"];
-            modelRoute?: string;
-            modelId?: components["schemas"]["Identifier"];
-            modelVersion?: components["schemas"]["PositiveInteger"];
             agentRevision?: components["schemas"]["PositiveInteger"];
             assignmentRevision?: components["schemas"]["PositiveInteger"];
-            priceVersion?: components["schemas"]["PositiveInteger"];
-            priceEffectiveAt?: components["schemas"]["Timestamp"];
             periodStart?: components["schemas"]["Timestamp"];
             periodEnd?: components["schemas"]["Timestamp"];
             /** @enum {string} */
@@ -3293,7 +3039,6 @@ export interface components {
             outputTokens: components["schemas"]["CostUnsigned"] | null;
             estimatedCostMicros: components["schemas"]["CostUnsigned"] | null;
             heldMicros: components["schemas"]["CostUnsigned"] | null;
-            unresolvedModelAttempts: number;
             incompleteUsageAttempts: number;
             externalAttempts: number;
             /** @description 只在 groupBy=keyLineage 時提供。 */
@@ -3321,7 +3066,7 @@ export interface components {
         OperationsPriceTotal: {
             projectId: components["schemas"]["Identifier"];
             modelId: components["schemas"]["Identifier"];
-            modelRoute: components["schemas"]["NodeModelRoute"];
+            modelRoute: string;
             routeKey: components["schemas"]["Identifier"];
             priceVersion: components["schemas"]["PositiveInteger"];
             periodStart: components["schemas"]["Timestamp"];
@@ -3389,345 +3134,10 @@ export interface components {
             /** @description 僅在建立或輪替時回傳一次。 */
             secret: string;
         };
-        Nodes: {
-            nodes: components["schemas"]["Node"][];
-        };
-        Node: {
-            /** @description external 節點的群組；未宣告時為 Gateway 推定的單一 default 群組。 */
-            workerPools?: components["schemas"]["WorkerPoolStatus"][];
-            nodeId: components["schemas"]["Identifier"];
-            name: components["schemas"]["Label"];
-            kind: components["schemas"]["NodeKind"];
-            mode: components["schemas"]["NodeMode"];
-            modelRoute: components["schemas"]["NodeModelRoute"];
-            poolId: components["schemas"]["Identifier"];
-            capabilities: components["schemas"]["IdentifierList"];
-            readyModelIds: components["schemas"]["IdentifierList"];
-            /** @enum {string} */
-            status: "online" | "busy" | "draining" | "offline";
-            availableSlots: components["schemas"]["NonNegativeInteger"];
-            lastHeartbeatAt: components["schemas"]["NullableTimestamp"];
-            /** Format: int32 */
-            capacity: number;
-            readyModels?: components["schemas"]["ProjectReadyModels"];
-            enabled: boolean;
-            agentResourceCapabilities?: components["schemas"]["AgentResourceNodeCapabilities"];
-            /** @description 允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。 */
-            projects: components["schemas"]["NodeProjects"];
-        } & unknown;
-        WorkerPoolStatus: {
-            /** @description 僅管理端節點投影。 */
-            hostType?: string;
-            poolId: components["schemas"]["Identifier"];
-            providerId?: components["schemas"]["Identifier"];
-            model?: components["schemas"]["Identifier"];
-            capacity: number;
-            busy: number;
-        };
-        /** @enum {string} */
-        NodeKind: "manager" | "worker";
-        /** @enum {string} */
-        NodeMode: "managed" | "self_managed";
         IdentifierList: components["schemas"]["Identifier"][];
-        /** @description 依節點核發的 Project 回報各 Project 的就緒模型。 */
-        ProjectReadyModels: {
-            workspaceId: components["schemas"]["Identifier"];
-            projectId: components["schemas"]["Identifier"];
-            modelIds: components["schemas"]["IdentifierList"];
-        }[];
-        AgentResourceNodeCapabilities: {
-            /** @constant */
-            manifestVersions: [
-                2
-            ];
-            /** @constant */
-            contentFormats: [
-                "text/plain"
-            ];
-            /** Format: int64 */
-            maxResolvedTextBytes: number;
-            packageHosts?: components["schemas"]["Identifier"][];
-            readyPackages?: components["schemas"]["AgentResourceReadyPackage"][];
-            runtimeCapabilities: components["schemas"]["AgentResourcePolicyHostCapability"][];
-        };
-        AgentResourceReadyPackage: {
-            workspaceId: components["schemas"]["Identifier"];
-            projectId: components["schemas"]["Identifier"];
-            ref: components["schemas"]["AgentResourceReference"];
-            hostType: components["schemas"]["Identifier"];
-            packageSha256: string;
-        };
-        NodeProjects: components["schemas"]["NodeProjectScope"][];
-        NodeProjectScope: {
-            workspaceId: components["schemas"]["Identifier"];
-            projectId: components["schemas"]["Identifier"];
-        };
-        CreateNodeRequest: {
-            id: components["schemas"]["Identifier"];
-            name: components["schemas"]["Label"];
-            expiresAt?: components["schemas"]["NullableTimestamp"];
-            kind: components["schemas"]["NodeKind"];
-            mode: components["schemas"]["NodeMode"];
-            /** @description 省略時 managed 使用 gateway，selfManaged 使用 none。nodeDirect 與 external 須明確指定。 */
-            modelRoute?: components["schemas"]["NodeModelRoute"];
-            poolId: components["schemas"]["Identifier"];
-            /**
-             * Format: int32
-             * @description external worker 固定為 1；external manager（selfManaged、external）為 1–64。
-             */
-            capacity: number;
-            /** @default true */
-            enabled?: boolean | null;
-            /** @description 允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。 */
-            projects?: components["schemas"]["NodeProjects"];
-        };
-        CreatedNode: {
-            node: components["schemas"]["Node"];
-            credential: components["schemas"]["NodeCredential"];
-            /** @description 建立節點時核發的 Bearer 憑證。 */
-            token: string;
-        };
-        NodeCredential: {
-            id: components["schemas"]["Identifier"];
-            issuedAt: components["schemas"]["NullableTimestamp"];
-            expiresAt: components["schemas"]["NullableTimestamp"];
-            revokedAt: components["schemas"]["NullableTimestamp"];
-            lastUsedAt: components["schemas"]["NullableTimestamp"];
-            nodeId: components["schemas"]["Identifier"];
-            /** @constant */
-            purpose: "node";
-        };
-        UpdateNodeRequest: {
-            /** @description 可省略。提供非空 ID 時須與路徑的 nodeId 相同。 */
-            id?: components["schemas"]["Identifier"] | ("" | null);
-            name: components["schemas"]["Label"];
-            kind: components["schemas"]["NodeKind"];
-            mode: components["schemas"]["NodeMode"];
-            /** @description nodeDirect 與 external 省略時沿用原路由，提供時須一致。gateway 與 none 依 mode 決定。 */
-            modelRoute?: components["schemas"]["NodeModelRoute"];
-            poolId: components["schemas"]["Identifier"];
-            /**
-             * Format: int32
-             * @description external worker 固定為 1；external manager（selfManaged、external）為 1–64。
-             */
-            capacity: number;
-            /** @description 省略或為 null 時沿用既有狀態。 */
-            enabled?: boolean | null;
-            /** @description 允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。 */
-            projects?: components["schemas"]["NodeProjects"];
-        };
-        NodeCredentials: {
-            credentials: components["schemas"]["NodeCredential"][];
-        };
         CredentialLifetime: {
             /** @description 指定未來時間。省略或 null 時由核發起算 365 天。 */
             expiresAt?: components["schemas"]["NullableTimestamp"];
-        };
-        IssuedNodeCredential: {
-            credential: components["schemas"]["NodeCredential"];
-            token: string;
-        };
-        WorkbenchProviders: {
-            providers: components["schemas"]["WorkbenchProvider"][];
-        };
-        WorkbenchProvider: {
-            /** @enum {string} */
-            connectionMode: "inbound" | "outbound";
-            /** @enum {string} */
-            connectionState: "connected" | "disconnected";
-            /** @enum {string|null} */
-            transport: "websocket" | "long_poll" | null;
-            /** Format: date-time */
-            lastSeenAt: string | null;
-            sessionEpoch: number | null;
-            id: components["schemas"]["Identifier"];
-            kind: components["schemas"]["WorkbenchProviderKind"];
-            name: components["schemas"]["Label"];
-            endpoint: components["schemas"]["WorkbenchProviderEndpoint"];
-            enabled: boolean;
-            credentialConfigured: boolean;
-            available: boolean;
-            version: components["schemas"]["PositiveInteger"];
-            /** @enum {string} */
-            syncStatus: "pending" | "succeeded" | "failed";
-            /** @enum {string} */
-            syncErrorCode?: "provider_credential_missing" | "provider_credential_invalid" | "provider_authentication_failed" | "provider_unreachable" | "provider_catalog_invalid" | "provider_catalog_failed" | "provider_discovery_timeout" | "manager_discovery_failed" | "manager_revision_conflict";
-            /** Format: date-time */
-            lastSyncAttemptAt: string | null;
-            /** Format: date-time */
-            lastSyncSuccessAt: string | null;
-            maxWorkers?: number;
-            busyWorkers?: number;
-            managerRevision?: components["schemas"]["PositiveInteger"];
-            /** Format: date-time */
-            availableUntil?: string;
-        };
-        /** @enum {string} */
-        WorkbenchProviderKind: "openai_compatible" | "mcp_manager";
-        /** @description OpenAI 相容 API 基底 URL 或 Manager MCP 完整 URL。使用 HTTPS，本機測試可用 loopback HTTP。禁止內嵌使用者資訊、查詢參數或 fragment。 */
-        WorkbenchProviderEndpoint: string;
-        PutWorkbenchProviderRequest: {
-            /**
-             * @description 僅 mcpManager 可用 outbound；outbound 須省略 endpoint 與 credential，inbound 須提供 endpoint。建立後不可變更。
-             * @default inbound
-             * @enum {string}
-             */
-            connectionMode?: "inbound" | "outbound";
-            kind: components["schemas"]["WorkbenchProviderKind"];
-            name: components["schemas"]["Label"];
-            endpoint?: components["schemas"]["WorkbenchProviderEndpoint"];
-            enabled: boolean;
-            /** @description 建立傳 0，更新傳上次讀取的版號。 */
-            expectedVersion: number;
-            /** @description 寫入專用 Bearer 憑證。空字串清除。同一端點省略或傳 null 會保留。端點變更時須重新提交。 */
-            credential?: string | null;
-        };
-        ProviderCredentialIssueRequest: {
-            /**
-             * @description mtls 為保留值，回 400。
-             * @enum {string}
-             */
-            credentialType?: "bearer";
-        };
-        ProviderCredential: {
-            credentialId: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            credentialType: "bearer";
-            /** @description 只在核發與輪替回應出現一次。 */
-            token: string;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            expiresAt: string | null;
-            /**
-             * Format: date-time
-             * @description 僅輪替回應。
-             */
-            previousExpiresAt?: string;
-        };
-        ProviderCredentialRotateRequest: {
-            /** @default 3600 */
-            overlapSeconds?: number;
-        };
-        ProviderModelChange: {
-            modelId: components["schemas"]["ProviderModelID"];
-            enabled: boolean;
-        };
-        /** @description 上游回報的模型識別碼，最多 256 個 UTF-8 位元組。不可含空白或控制字元。放在路徑時須進行 URL 編碼。 */
-        ProviderModelID: string;
-        ProviderModelImpact: {
-            modelId: components["schemas"]["ProviderModelID"];
-            enabled: boolean;
-            currentEnabled: boolean;
-            present: boolean;
-            /** Format: int64 */
-            observedVersion: number;
-            impactComplete: boolean;
-            canApply: boolean;
-            dependencies: {
-                /** @enum {string} */
-                kind: "agent" | "assignment" | "grant" | "user";
-                workspaceId?: components["schemas"]["Identifier"];
-                projectId?: components["schemas"]["Identifier"];
-                agentId?: components["schemas"]["Identifier"];
-                userId?: string;
-            }[];
-        };
-        ProviderModelApplyItem: {
-            modelId: components["schemas"]["ProviderModelID"];
-            enabled: boolean;
-            /** Format: int64 */
-            observedVersion: number;
-            idempotencyKey: components["schemas"]["Identifier"];
-        };
-        ProviderModelChangeResult: {
-            modelId: components["schemas"]["ProviderModelID"];
-            /** @enum {string} */
-            status: "succeeded" | "failed" | "conflict" | "not_executed";
-            replayed: boolean;
-            /** Format: int64 */
-            version?: number;
-            /** @enum {string} */
-            reasonCode?: "preview_expired" | "version_conflict" | "impact_changed" | "idempotency_conflict" | "model_unavailable" | "not_found" | "forbidden";
-        };
-        WorkbenchProviderModels: {
-            models: components["schemas"]["WorkbenchProviderModel"][];
-        };
-        WorkbenchProviderModel: {
-            providerId: components["schemas"]["Identifier"];
-            modelId: components["schemas"]["ProviderModelID"];
-            enabled: boolean;
-            present: boolean;
-            fallback?: components["schemas"]["ModelFallback"] | null;
-        };
-        ModelFallback: {
-            dataRegion: components["schemas"]["Identifier"];
-            profile: components["schemas"]["ModelFallbackProfile"];
-            totalTimeoutMs: components["schemas"]["ModelFallbackTimeout"];
-            cooldownMs: components["schemas"]["ModelFallbackCooldown"];
-            targets: components["schemas"]["ModelFallbackTarget"][];
-        };
-        /**
-         * @description 單一非串流文字 completion。chatTools 另支援 function tool 宣告及訊息。
-         * @enum {string}
-         */
-        ModelFallbackProfile: "chat" | "chat_tools";
-        ModelFallbackTimeout: number;
-        ModelFallbackCooldown: number;
-        ModelFallbackTarget: {
-            routeKey: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            modelRoute: "gateway" | "node_direct";
-            dataRegion: components["schemas"]["Identifier"];
-            profile: components["schemas"]["ModelFallbackProfile"];
-        };
-        WorkbenchProviderEnabledRequest: {
-            enabled: boolean;
-            /** @description 受管模型備援。省略沿用目前設定，null 清除。變更主綁定時須重新核准備援或明確清除。 */
-            fallback?: components["schemas"]["PutModelFallback"] | null;
-        };
-        PutModelFallback: {
-            dataRegion: components["schemas"]["Identifier"];
-            profile: components["schemas"]["ModelFallbackProfile"];
-            totalTimeoutMs: components["schemas"]["ModelFallbackTimeout"];
-            cooldownMs: components["schemas"]["ModelFallbackCooldown"];
-            nodeDirectPrimaryBindingSha256?: string;
-            /** @description 按優先順序排列。每個出口最多兩個目標，路由鍵唯一，地區與能力須與主綁定一致。 */
-            targets: components["schemas"]["PutModelFallbackTarget"][];
-        };
-        PutModelFallbackTarget: {
-            routeKey: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            modelRoute: "gateway" | "node_direct";
-            dataRegion: components["schemas"]["Identifier"];
-            profile: components["schemas"]["ModelFallbackProfile"];
-            /** @description Gateway 備援使用 HTTPS 或 loopback HTTP。 */
-            endpoint?: components["schemas"]["ModelEndpoint"] | "";
-            model?: components["schemas"]["Label"] | "";
-            credential?: string;
-            bindingSha256?: string;
-        };
-        /**
-         * Format: uri
-         * @description 供應商的完整 Chat Completions HTTP(S) 端點，最多 2,048 個 UTF-8 位元組。須有主機名稱，不可含帳密、查詢參數或非空的片段。
-         */
-        ModelEndpoint: string;
-        ManagedModelPrice: {
-            modelVersion: components["schemas"]["PositiveInteger"];
-            /** @enum {string} */
-            modelRoute: "gateway" | "node_direct";
-            /** @default primary */
-            routeKey?: components["schemas"]["Identifier"];
-            version: components["schemas"]["PositiveInteger"];
-            effectiveAt: components["schemas"]["Timestamp"];
-            currency: components["schemas"]["CostCurrency"];
-            inputMicrosPerToken: components["schemas"]["CostUnsigned"];
-            outputMicrosPerToken: components["schemas"]["CostUnsigned"];
-            inputTokenLimit: number;
-            outputTokenLimit: number;
-            /** @enum {string} */
-            outputLimitField: "max_tokens" | "max_completion_tokens";
-            bindingSha256?: string;
         };
         ReleaseGovernance: {
             enabled: boolean;
@@ -4003,31 +3413,6 @@ export interface components {
             limitMicros: components["schemas"]["CostUnsigned"];
             version: number;
         };
-        ProjectModelReconciliationRequest: {
-            attemptId: components["schemas"]["Identifier"];
-            requestId: components["schemas"]["Identifier"];
-            routeAttempt: components["schemas"]["PositiveInteger"];
-            routeKey: components["schemas"]["Identifier"];
-            status: components["schemas"]["SettledModelStatus"];
-            usage?: components["schemas"]["ManagedModelUsage"];
-        };
-        /** @enum {string} */
-        SettledModelStatus: "succeeded" | "failed" | "unknown" | "not_sent";
-        ManagedModelUsage: {
-            /** Format: int64 */
-            inputTokens?: number | null;
-            /** Format: int64 */
-            outputTokens?: number | null;
-            /** @description 供應商回報的資料有無法驗證或表示的 token。 */
-            invalid?: boolean;
-        };
-        ProjectModelReconciliation: {
-            status: components["schemas"]["SettledModelStatus"];
-            ledgerState: components["schemas"]["ManagedModelLedgerState"];
-            reasonCode: string;
-        };
-        /** @enum {string} */
-        ManagedModelLedgerState: "reserved" | "started" | "pending" | "settled" | "released";
         AccessClientList: {
             items: components["schemas"]["AccessClient"][];
             revision: number;
@@ -4205,36 +3590,6 @@ export interface components {
             revision: number;
             reason?: string;
         };
-        RemoteAgent: {
-            id: string;
-            revision: number;
-            enabled: boolean;
-            alias: string;
-            name: string;
-            /** Format: uri */
-            cardUrl: string;
-        };
-        RemoteAgentDraft: {
-            alias: string;
-            name: string;
-            /** Format: uri */
-            cardUrl: string;
-        };
-        ManagedAgent: {
-            id: string;
-            revision: number;
-            enabled: boolean;
-            alias: string;
-            name: string;
-            nodeId: string;
-            modelId: string;
-        };
-        ManagedAgentDraft: {
-            alias: string;
-            name: string;
-            nodeId: string;
-            modelId: string;
-        };
         AgentGroup: {
             id: string;
             revision: number;
@@ -4257,12 +3612,144 @@ export interface components {
         };
         ReviewRequest: {
             /** @enum {string} */
-            targetType: "remoteAgent" | "managedAgent" | "group" | "project";
+            targetType: "upstreamAgent" | "group" | "project";
             targetId: string;
             revision: number;
             /** @enum {string} */
             action: "publish" | "enable" | "disable";
             reason: string;
+        };
+        /** @enum {string} */
+        UpstreamConnectionMode: "direct" | "outbound";
+        /** @enum {string} */
+        UpstreamAgentRole: "manager" | "worker";
+        /** @enum {string} */
+        UpstreamAuthType: "none" | "bearer" | "api_key_header" | "oauth2_client_credentials";
+        UpstreamAuthConfig: {
+            headerName?: string;
+            /** Format: uri */
+            tokenUrl?: string;
+            clientId?: string;
+            scopes?: string[];
+        };
+        UpstreamCrewMember: {
+            name: string;
+            skills: string[];
+            modelProfile?: string | null;
+            maxSlots: number;
+            availableSlots: number;
+        };
+        UpstreamRuntimeMeta: {
+            role?: components["schemas"]["UpstreamAgentRole"];
+            modelProfile?: string | null;
+            skills?: string[];
+            maxSlots?: number;
+            availableSlots?: number;
+            crew?: components["schemas"]["UpstreamCrewMember"][];
+        } & {
+            [key: string]: unknown;
+        };
+        UpstreamAgentSummary: {
+            id: components["schemas"]["Identifier"];
+            alias: string;
+            name: string;
+            connectionMode: components["schemas"]["UpstreamConnectionMode"];
+            role: components["schemas"]["UpstreamAgentRole"];
+            /** @enum {string} */
+            status: "online" | "busy" | "offline";
+            capacity: number;
+            availableSlots: number;
+            modelProfile?: string | null;
+            lastSeenAt?: components["schemas"]["NullableTimestamp"];
+            enabled: boolean;
+            revision: components["schemas"]["PositiveInteger"];
+        };
+        UpstreamAgentList: {
+            items: components["schemas"]["UpstreamAgentSummary"][];
+        };
+        UpstreamAgentDetail: {
+            id: components["schemas"]["Identifier"];
+            alias: string;
+            name: string;
+            connectionMode: components["schemas"]["UpstreamConnectionMode"];
+            role: components["schemas"]["UpstreamAgentRole"];
+            /** @enum {string} */
+            status: "online" | "busy" | "offline";
+            capacity: number;
+            availableSlots: number;
+            modelProfile?: string | null;
+            lastSeenAt?: components["schemas"]["NullableTimestamp"];
+            enabled: boolean;
+            revision: components["schemas"]["PositiveInteger"];
+            endpoint: string;
+            authType: components["schemas"]["UpstreamAuthType"];
+            authConfig: components["schemas"]["UpstreamAuthConfig"];
+            credentialConfigured: boolean;
+            agentCard: {
+                [key: string]: unknown;
+            };
+            runtimeMeta: components["schemas"]["UpstreamRuntimeMeta"];
+        };
+        CreateUpstreamAgentRequest: {
+            alias: string;
+            name: string;
+            connectionMode: components["schemas"]["UpstreamConnectionMode"];
+            role: components["schemas"]["UpstreamAgentRole"];
+            endpoint?: string;
+            /** Format: uri */
+            cardUrl?: string;
+            authType?: components["schemas"]["UpstreamAuthType"];
+            authConfig?: components["schemas"]["UpstreamAuthConfig"];
+            credential?: string;
+            capacity?: number;
+            /** @default true */
+            enabled?: boolean;
+        };
+        UpdateUpstreamAgentRequest: {
+            name?: string;
+            endpoint?: string;
+            authType?: components["schemas"]["UpstreamAuthType"];
+            authConfig?: components["schemas"]["UpstreamAuthConfig"];
+            credential?: string | null;
+            capacity?: number;
+            enabled?: boolean | null;
+            expectedRevision: components["schemas"]["PositiveInteger"];
+        };
+        ProbeUpstreamAgentRequest: {
+            /** Format: uri */
+            cardUrl: string;
+            authType?: components["schemas"]["UpstreamAuthType"];
+            authConfig?: components["schemas"]["UpstreamAuthConfig"];
+            credential?: string;
+        };
+        ProbeUpstreamAgentResponse: {
+            valid: boolean;
+            endpoint: string;
+            agentCard: {
+                [key: string]: unknown;
+            };
+            interfaces: string[];
+            extensions: string[];
+            error?: string | null;
+        };
+        UpstreamAgentCredential: {
+            credentialId: components["schemas"]["Identifier"];
+            expiresAt: components["schemas"]["Timestamp"];
+            revokedAt: components["schemas"]["NullableTimestamp"];
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        UpstreamAgentCredentials: {
+            items: components["schemas"]["UpstreamAgentCredential"][];
+        };
+        IssuedUpstreamAgentCredential: {
+            credential: components["schemas"]["UpstreamAgentCredential"];
+            token: string;
+        };
+        OutboundFrame: {
+            /** @enum {string} */
+            frameType: "register" | "heartbeat" | "a2a.request" | "a2a.event" | "a2a.response" | "dispatch.roster" | "ack" | "error";
+            correlationId?: string;
+            payload?: unknown;
         };
     };
     responses: {
@@ -4306,7 +3793,6 @@ export interface components {
         /** @description 比對實際執行的 Agent。成本依該筆收據或成功費的 attempt 比對。 */
         OperationsEffectiveAgentID: components["schemas"]["Identifier"];
         OperationsExecutionKind: "production" | "rehearsal" | "evaluation";
-        OperationsProviderID: components["schemas"]["Identifier"];
         /** @description 依送件時的公司 Agent ID 精確篩選。省略取所有任務，空值只取未記錄 Agent 的任務。 */
         AdminAgentFilter: components["schemas"]["Identifier"] | "";
         /** @description RFC 3339 起點，包含邊界。 */
@@ -4314,12 +3800,7 @@ export interface components {
         /** @description RFC 3339 終點，不包含邊界。 */
         AdminBefore: string;
         ConsumerEventID: components["schemas"]["Identifier"];
-        /** @description 節點 ID。 */
-        NodeId: components["schemas"]["Identifier"];
         CredentialId: components["schemas"]["Identifier"];
-        ProviderId: components["schemas"]["Identifier"];
-        /** @description Project 內的模型 ID。 */
-        ModelId: components["schemas"]["Identifier"];
         /** @description 回傳 ID 及名稱投影。 */
         MenuView: "menu";
         /** @description Workspace ID。 */
@@ -6490,7 +5971,6 @@ export interface operations {
                 /** @description 比對實際執行的 Agent。成本依該筆收據或成功費的 attempt 比對。 */
                 effectiveAgentId?: components["parameters"]["OperationsEffectiveAgentID"];
                 executionKind?: components["parameters"]["OperationsExecutionKind"];
-                providerId?: components["parameters"]["OperationsProviderID"];
                 attemptId?: components["schemas"]["Identifier"];
                 requestId?: components["schemas"]["Identifier"];
                 routeKey?: components["schemas"]["Identifier"];
@@ -6713,666 +6193,6 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listNodes: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 節點清單與席位狀態。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Nodes"];
-                };
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    createNode: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateNodeRequest"];
-            };
-        };
-        responses: {
-            /** @description 新節點與其 Bearer 憑證。 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CreatedNode"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    updateNode: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description 節點 ID。 */
-                nodeId: components["parameters"]["NodeId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateNodeRequest"];
-            };
-        };
-        responses: {
-            /** @description 更新後的節點。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Node"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listNodeCredentials: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description 節點 ID。 */
-                nodeId: components["parameters"]["NodeId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 節點憑證清單。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeCredentials"];
-                };
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    issueNodeCredential: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description 節點 ID。 */
-                nodeId: components["parameters"]["NodeId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["CredentialLifetime"];
-            };
-        };
-        responses: {
-            /** @description 新憑證與只回傳一次的 token。 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IssuedNodeCredential"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    revokeNodeCredential: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description 節點 ID。 */
-                nodeId: components["parameters"]["NodeId"];
-                credentialId: components["parameters"]["CredentialId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已撤銷該節點的指定憑證。 */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    rotateNodeCredential: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description 節點 ID。 */
-                nodeId: components["parameters"]["NodeId"];
-                credentialId: components["parameters"]["CredentialId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["CredentialLifetime"];
-            };
-        };
-        responses: {
-            /** @description 同一節點的新憑證與只回傳一次的 token。 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IssuedNodeCredential"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listWorkbenchProviders: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkbenchProviders"];
-                };
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putWorkbenchProvider: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutWorkbenchProviderRequest"];
-            };
-        };
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkbenchProvider"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    issueWorkbenchProviderCredential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ProviderCredentialIssueRequest"];
-            };
-        };
-        responses: {
-            /** @description 新憑證。 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProviderCredential"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    revokeWorkbenchProviderCredential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                providerId: components["schemas"]["Identifier"];
-                credentialId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已撤銷。 */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    rotateWorkbenchProviderCredential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                providerId: components["schemas"]["Identifier"];
-                credentialId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ProviderCredentialRotateRequest"];
-            };
-        };
-        responses: {
-            /** @description 新憑證。 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProviderCredential"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    previewProviderModelChanges: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    items: components["schemas"]["ProviderModelChange"][];
-                };
-            };
-        };
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        previewId: components["schemas"]["Identifier"];
-                        /** Format: date-time */
-                        expiresAt: string;
-                        items: components["schemas"]["ProviderModelImpact"][];
-                    };
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    applyProviderModelChanges: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    previewId: components["schemas"]["Identifier"];
-                    items: components["schemas"]["ProviderModelApplyItem"][];
-                };
-            };
-        };
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["ProviderModelChangeResult"][];
-                    };
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listWorkbenchProviderModels: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkbenchProviderModels"];
-                };
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putWorkbenchProviderModel: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-                modelId: components["schemas"]["ProviderModelID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkbenchProviderEnabledRequest"];
-            };
-        };
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkbenchProviderModel"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    createModelPrice: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["parameters"]["ProviderId"];
-                /** @description Project 內的模型 ID。 */
-                modelId: components["parameters"]["ModelId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagedModelPrice"];
-            };
-        };
-        responses: {
-            /** @description 登錄不可變的模型價目。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedModelPrice"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    syncWorkbenchProvider: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                providerId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": Record<string, never>;
-            };
-        };
-        responses: {
-            /** @description 操作結果。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkbenchProvider"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
             500: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
@@ -8911,89 +7731,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    reconcileProjectModel: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectModelReconciliationRequest"];
-            };
-        };
-        responses: {
-            /** @description 以原路由嘗試識別對帳。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectModelReconciliation"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    reconcileRemoteUsage: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    attemptId: string;
-                    dispatchId: string;
-                    usageCount: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 已確認遠端用量 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @constant */
-                        reconciliationState?: "resolved";
-                    };
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     listAccessClients: {
         parameters: {
             query?: never;
@@ -9752,232 +8489,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    listRemoteAgents: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteAgent"][];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    createRemoteAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RemoteAgentDraft"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getRemoteAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-                agentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    updateRemoteAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-                agentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    expectedRevision: number;
-                    draft: components["schemas"]["RemoteAgentDraft"];
-                };
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listManagedAgents: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedAgent"][];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    createManagedAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagedAgentDraft"];
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getManagedAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-                agentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    updateManagedAgent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                projectId: string;
-                agentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    expectedRevision: number;
-                    draft: components["schemas"]["ManagedAgentDraft"];
-                };
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedAgent"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     listAgentGroups: {
         parameters: {
             query?: never;
@@ -10207,6 +8718,410 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listUpstreamAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 上游 Agent 清單 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamAgentList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    createUpstreamAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUpstreamAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description 已建立的上游 Agent 詳細資料 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamAgentDetail"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    probeUpstreamAgentCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeUpstreamAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description AgentCard 探測結果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeUpstreamAgentResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    getUpstreamAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 上游 Agent 詳細資料 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamAgentDetail"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    updateUpstreamAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUpstreamAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新後的上游 Agent 詳細資料 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamAgentDetail"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    deleteUpstreamAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已刪除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listUpstreamAgentCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 憑證清單（不含明文 Token） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamAgentCredentials"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    issueUpstreamAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CredentialLifetime"];
+            };
+        };
+        responses: {
+            /** @description 新核發憑證與一次性明文 Token */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedUpstreamAgentCredential"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    rotateUpstreamAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CredentialLifetime"];
+            };
+        };
+        responses: {
+            /** @description 新憑證與一次性明文 Token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedUpstreamAgentCredential"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    revokeUpstreamAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                projectId: string;
+                agentId: string;
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤銷 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    connectOutboundAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching Protocols (WebSocket) */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WebSocket 升級或通道就緒 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    pollOutboundAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取得一個 OutboundFrame */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundFrame"];
+                };
+            };
+            /** @description 長輪詢逾時，無待處理 Frame */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    sendOutboundFrame: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutboundFrame"];
+            };
+        };
+        responses: {
+            /** @description 已受理之 OutboundFrame */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundFrame"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
         };

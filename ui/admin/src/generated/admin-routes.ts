@@ -1334,14 +1334,6 @@ export const routes = {
         "location": "query"
       },
       {
-        "name": "providerId",
-        "required": false,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "query"
-      },
-      {
         "name": "attemptId",
         "required": false,
         "schema": {
@@ -1601,348 +1593,6 @@ export const routes = {
         "location": "path"
       }
     ]
-  },
-  "listNodes": {
-    "path": "/v1/admin/nodes",
-    "method": "GET",
-    "parameters": []
-  },
-  "createNode": {
-    "path": "/v1/admin/nodes",
-    "method": "POST",
-    "parameters": [],
-    "body": {
-      "$ref": "#/components/schemas/CreateNodeRequest"
-    }
-  },
-  "updateNode": {
-    "path": "/v1/admin/nodes/{nodeId}",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "nodeId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/UpdateNodeRequest"
-    }
-  },
-  "listNodeCredentials": {
-    "path": "/v1/admin/nodes/{nodeId}/credentials",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "nodeId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "issueNodeCredential": {
-    "path": "/v1/admin/nodes/{nodeId}/credentials",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "nodeId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/CredentialLifetime"
-    }
-  },
-  "revokeNodeCredential": {
-    "path": "/v1/admin/nodes/{nodeId}/credentials/{credentialId}",
-    "method": "DELETE",
-    "parameters": [
-      {
-        "name": "nodeId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "credentialId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "rotateNodeCredential": {
-    "path": "/v1/admin/nodes/{nodeId}/credentials/{credentialId}/rotate",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "nodeId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "credentialId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/CredentialLifetime"
-    }
-  },
-  "listWorkbenchProviders": {
-    "path": "/v1/admin/providers",
-    "method": "GET",
-    "parameters": []
-  },
-  "putWorkbenchProvider": {
-    "path": "/v1/admin/providers/{providerId}",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/PutWorkbenchProviderRequest"
-    }
-  },
-  "issueWorkbenchProviderCredential": {
-    "path": "/v1/admin/providers/{providerId}/credentials",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/ProviderCredentialIssueRequest"
-    }
-  },
-  "revokeWorkbenchProviderCredential": {
-    "path": "/v1/admin/providers/{providerId}/credentials/{credentialId}",
-    "method": "DELETE",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "credentialId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "rotateWorkbenchProviderCredential": {
-    "path": "/v1/admin/providers/{providerId}/credentials/{credentialId}/rotate",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "credentialId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/ProviderCredentialRotateRequest"
-    }
-  },
-  "previewProviderModelChanges": {
-    "path": "/v1/admin/providers/{providerId}/model-changes/preview",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "items"
-      ],
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/components/schemas/ProviderModelChange"
-          },
-          "minItems": 1,
-          "maxItems": 100
-        }
-      }
-    }
-  },
-  "applyProviderModelChanges": {
-    "path": "/v1/admin/providers/{providerId}/model-changes/apply",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "previewId",
-        "items"
-      ],
-      "properties": {
-        "previewId": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/components/schemas/ProviderModelApplyItem"
-          },
-          "minItems": 1,
-          "maxItems": 100
-        }
-      }
-    }
-  },
-  "listWorkbenchProviderModels": {
-    "path": "/v1/admin/providers/{providerId}/models",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "putWorkbenchProviderModel": {
-    "path": "/v1/admin/providers/{providerId}/models/{modelId}",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "modelId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/ProviderModelID"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/WorkbenchProviderEnabledRequest"
-    }
-  },
-  "createModelPrice": {
-    "path": "/v1/admin/providers/{providerId}/models/{modelId}/prices",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "modelId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/ManagedModelPrice"
-    }
-  },
-  "syncWorkbenchProvider": {
-    "path": "/v1/admin/providers/{providerId}/sync",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "providerId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "additionalProperties": false
-    }
   },
   "getGlobalReleaseGovernance": {
     "path": "/v1/admin/release-governance",
@@ -3082,74 +2732,6 @@ export const routes = {
       "$ref": "#/components/schemas/ProjectCostBudgetWrite"
     }
   },
-  "reconcileProjectModel": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/cost-reconciliations",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/CanonicalProjectId"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/ProjectModelReconciliationRequest"
-    }
-  },
-  "reconcileRemoteUsage": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-cost-reconciliations",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/Identifier"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/CanonicalProjectId"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "attemptId": {
-          "type": "string"
-        },
-        "dispatchId": {
-          "type": "string"
-        },
-        "usageCount": {
-          "type": "string",
-          "pattern": "^[0-9]+$"
-        }
-      },
-      "required": [
-        "attemptId",
-        "dispatchId",
-        "usageCount"
-      ]
-    }
-  },
   "listAccessClients": {
     "path": "/v1/admin/workspaces/{workspaceId}/access-clients",
     "method": "GET",
@@ -3623,250 +3205,6 @@ export const routes = {
     "method": "GET",
     "parameters": []
   },
-  "listRemoteAgents": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "createRemoteAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/RemoteAgentDraft"
-    }
-  },
-  "getRemoteAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents/{agentId}",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "agentId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "updateRemoteAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/remote-agents/{agentId}",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "agentId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "properties": {
-        "expectedRevision": {
-          "type": "integer"
-        },
-        "draft": {
-          "$ref": "#/components/schemas/RemoteAgentDraft"
-        }
-      },
-      "required": [
-        "expectedRevision",
-        "draft"
-      ]
-    }
-  },
-  "listManagedAgents": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "createManagedAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents",
-    "method": "POST",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "$ref": "#/components/schemas/ManagedAgentDraft"
-    }
-  },
-  "getManagedAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents/{agentId}",
-    "method": "GET",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "agentId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ]
-  },
-  "updateManagedAgent": {
-    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/managed-agents/{agentId}",
-    "method": "PUT",
-    "parameters": [
-      {
-        "name": "workspaceId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "projectId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      },
-      {
-        "name": "agentId",
-        "required": true,
-        "schema": {
-          "type": "string"
-        },
-        "location": "path"
-      }
-    ],
-    "body": {
-      "type": "object",
-      "properties": {
-        "expectedRevision": {
-          "type": "integer"
-        },
-        "draft": {
-          "$ref": "#/components/schemas/ManagedAgentDraft"
-        }
-      },
-      "required": [
-        "expectedRevision",
-        "draft"
-      ]
-    }
-  },
   "listAgentGroups": {
     "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/groups",
     "method": "GET",
@@ -4117,6 +3455,313 @@ export const routes = {
         "reason"
       ]
     }
+  },
+  "listUpstreamAgents": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ]
+  },
+  "createUpstreamAgent": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ],
+    "body": {
+      "$ref": "#/components/schemas/CreateUpstreamAgentRequest"
+    }
+  },
+  "probeUpstreamAgentCard": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/probe",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ],
+    "body": {
+      "$ref": "#/components/schemas/ProbeUpstreamAgentRequest"
+    }
+  },
+  "getUpstreamAgent": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ]
+  },
+  "updateUpstreamAgent": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}",
+    "method": "PUT",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ],
+    "body": {
+      "$ref": "#/components/schemas/UpdateUpstreamAgentRequest"
+    }
+  },
+  "deleteUpstreamAgent": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}",
+    "method": "DELETE",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ]
+  },
+  "listUpstreamAgentCredentials": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ]
+  },
+  "issueUpstreamAgentCredential": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ],
+    "body": {
+      "$ref": "#/components/schemas/CredentialLifetime"
+    }
+  },
+  "rotateUpstreamAgentCredential": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}/rotate",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "credentialId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ],
+    "body": {
+      "$ref": "#/components/schemas/CredentialLifetime"
+    }
+  },
+  "revokeUpstreamAgentCredential": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents/{agentId}/credentials/{credentialId}",
+    "method": "DELETE",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "agentId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      },
+      {
+        "name": "credentialId",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "location": "path"
+      }
+    ]
   }
 };
 export const schemas = {
@@ -5335,621 +4980,6 @@ export const schemas = {
       "project.status_changed"
     ]
   },
-  "CreateNodeRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "id",
-      "name",
-      "kind",
-      "mode",
-      "poolId",
-      "capacity"
-    ],
-    "properties": {
-      "id": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "name": {
-        "$ref": "#/components/schemas/Label"
-      },
-      "expiresAt": {
-        "$ref": "#/components/schemas/NullableTimestamp"
-      },
-      "kind": {
-        "$ref": "#/components/schemas/NodeKind"
-      },
-      "mode": {
-        "$ref": "#/components/schemas/NodeMode"
-      },
-      "modelRoute": {
-        "$ref": "#/components/schemas/NodeModelRoute",
-        "description": "省略時 managed 使用 gateway，selfManaged 使用 none。nodeDirect 與 external 須明確指定。"
-      },
-      "poolId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "capacity": {
-        "description": "external worker 固定為 1；external manager（selfManaged、external）為 1–64。",
-        "type": "integer",
-        "format": "int32",
-        "minimum": 1,
-        "maximum": 2147483647
-      },
-      "enabled": {
-        "type": [
-          "boolean",
-          "null"
-        ],
-        "default": true
-      },
-      "projects": {
-        "$ref": "#/components/schemas/NodeProjects",
-        "description": "允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。"
-      }
-    }
-  },
-  "NullableTimestamp": {
-    "type": [
-      "string",
-      "null"
-    ],
-    "format": "date-time",
-    "pattern": "Z$"
-  },
-  "NodeKind": {
-    "type": "string",
-    "enum": [
-      "manager",
-      "worker"
-    ]
-  },
-  "NodeMode": {
-    "type": "string",
-    "enum": [
-      "managed",
-      "self_managed"
-    ]
-  },
-  "NodeModelRoute": {
-    "type": "string",
-    "enum": [
-      "gateway",
-      "node_direct",
-      "none",
-      "external"
-    ]
-  },
-  "NodeProjects": {
-    "type": "array",
-    "items": {
-      "$ref": "#/components/schemas/NodeProjectScope"
-    },
-    "uniqueItems": true
-  },
-  "NodeProjectScope": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "workspaceId",
-      "projectId"
-    ],
-    "properties": {
-      "workspaceId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "projectId": {
-        "$ref": "#/components/schemas/Identifier"
-      }
-    }
-  },
-  "UpdateNodeRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "name",
-      "kind",
-      "mode",
-      "poolId",
-      "capacity"
-    ],
-    "properties": {
-      "id": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          {
-            "enum": [
-              "",
-              null
-            ]
-          }
-        ],
-        "description": "可省略。提供非空 ID 時須與路徑的 nodeId 相同。"
-      },
-      "name": {
-        "$ref": "#/components/schemas/Label"
-      },
-      "kind": {
-        "$ref": "#/components/schemas/NodeKind"
-      },
-      "mode": {
-        "$ref": "#/components/schemas/NodeMode"
-      },
-      "modelRoute": {
-        "$ref": "#/components/schemas/NodeModelRoute",
-        "description": "nodeDirect 與 external 省略時沿用原路由，提供時須一致。gateway 與 none 依 mode 決定。"
-      },
-      "poolId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "capacity": {
-        "description": "external worker 固定為 1；external manager（selfManaged、external）為 1–64。",
-        "type": "integer",
-        "format": "int32",
-        "minimum": 1,
-        "maximum": 2147483647
-      },
-      "enabled": {
-        "type": [
-          "boolean",
-          "null"
-        ],
-        "description": "省略或為 null 時沿用既有狀態。"
-      },
-      "projects": {
-        "$ref": "#/components/schemas/NodeProjects",
-        "description": "允許使用節點的 Project。external 節點須恰有一項。省略時 CREATE 為空，UPDATE 沿用原設定。"
-      }
-    }
-  },
-  "CredentialLifetime": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [],
-    "properties": {
-      "expiresAt": {
-        "$ref": "#/components/schemas/NullableTimestamp",
-        "description": "指定未來時間。省略或 null 時由核發起算 365 天。"
-      }
-    }
-  },
-  "PutWorkbenchProviderRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "kind",
-      "name",
-      "enabled",
-      "expectedVersion"
-    ],
-    "properties": {
-      "connectionMode": {
-        "type": "string",
-        "enum": [
-          "inbound",
-          "outbound"
-        ],
-        "default": "inbound",
-        "description": "僅 mcpManager 可用 outbound；outbound 須省略 endpoint 與 credential，inbound 須提供 endpoint。建立後不可變更。"
-      },
-      "kind": {
-        "$ref": "#/components/schemas/WorkbenchProviderKind"
-      },
-      "name": {
-        "$ref": "#/components/schemas/Label"
-      },
-      "endpoint": {
-        "$ref": "#/components/schemas/WorkbenchProviderEndpoint"
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "expectedVersion": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "建立傳 0，更新傳上次讀取的版號。"
-      },
-      "credential": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "maxLength": 8192,
-        "pattern": "^[^ \\t\\r\\n\\u0000]*$",
-        "writeOnly": true,
-        "description": "寫入專用 Bearer 憑證。空字串清除。同一端點省略或傳 null 會保留。端點變更時須重新提交。"
-      }
-    }
-  },
-  "WorkbenchProviderKind": {
-    "type": "string",
-    "enum": [
-      "openai_compatible",
-      "mcp_manager"
-    ]
-  },
-  "WorkbenchProviderEndpoint": {
-    "type": "string",
-    "maxLength": 2048,
-    "description": "OpenAI 相容 API 基底 URL 或 Manager MCP 完整 URL。使用 HTTPS，本機測試可用 loopback HTTP。禁止內嵌使用者資訊、查詢參數或 fragment。"
-  },
-  "ProviderCredentialIssueRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "properties": {
-      "credentialType": {
-        "type": "string",
-        "enum": [
-          "bearer"
-        ],
-        "description": "mtls 為保留值，回 400。"
-      }
-    }
-  },
-  "ProviderCredentialRotateRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "properties": {
-      "overlapSeconds": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 604800,
-        "default": 3600
-      }
-    }
-  },
-  "ProviderModelChange": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "modelId",
-      "enabled"
-    ],
-    "properties": {
-      "modelId": {
-        "$ref": "#/components/schemas/ProviderModelID"
-      },
-      "enabled": {
-        "type": "boolean"
-      }
-    }
-  },
-  "ProviderModelID": {
-    "type": "string",
-    "minLength": 1,
-    "maxLength": 256,
-    "description": "上游回報的模型識別碼，最多 256 個 UTF-8 位元組。不可含空白或控制字元。放在路徑時須進行 URL 編碼。"
-  },
-  "ProviderModelApplyItem": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "modelId",
-      "enabled",
-      "observedVersion",
-      "idempotencyKey"
-    ],
-    "properties": {
-      "modelId": {
-        "$ref": "#/components/schemas/ProviderModelID"
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "observedVersion": {
-        "type": "integer",
-        "format": "int64",
-        "minimum": 1
-      },
-      "idempotencyKey": {
-        "$ref": "#/components/schemas/Identifier"
-      }
-    }
-  },
-  "WorkbenchProviderEnabledRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "enabled"
-    ],
-    "properties": {
-      "enabled": {
-        "type": "boolean"
-      },
-      "fallback": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/PutModelFallback"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "description": "受管模型備援。省略沿用目前設定，null 清除。變更主綁定時須重新核准備援或明確清除。"
-      }
-    }
-  },
-  "PutModelFallback": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "dataRegion",
-      "profile",
-      "totalTimeoutMs",
-      "cooldownMs",
-      "targets"
-    ],
-    "properties": {
-      "dataRegion": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "profile": {
-        "$ref": "#/components/schemas/ModelFallbackProfile"
-      },
-      "totalTimeoutMs": {
-        "$ref": "#/components/schemas/ModelFallbackTimeout"
-      },
-      "cooldownMs": {
-        "$ref": "#/components/schemas/ModelFallbackCooldown"
-      },
-      "nodeDirectPrimaryBindingSha256": {
-        "type": "string",
-        "pattern": "^([0-9a-f]{64})?$",
-        "writeOnly": true
-      },
-      "targets": {
-        "type": "array",
-        "minItems": 1,
-        "maxItems": 4,
-        "items": {
-          "$ref": "#/components/schemas/PutModelFallbackTarget"
-        },
-        "description": "按優先順序排列。每個出口最多兩個目標，路由鍵唯一，地區與能力須與主綁定一致。"
-      }
-    },
-    "if": {
-      "properties": {
-        "targets": {
-          "contains": {
-            "properties": {
-              "modelRoute": {
-                "const": "node_direct"
-              }
-            }
-          }
-        }
-      }
-    },
-    "then": {
-      "required": [
-        "nodeDirectPrimaryBindingSha256"
-      ],
-      "properties": {
-        "nodeDirectPrimaryBindingSha256": {
-          "minLength": 64
-        }
-      }
-    },
-    "else": {
-      "properties": {
-        "nodeDirectPrimaryBindingSha256": {
-          "const": ""
-        }
-      }
-    }
-  },
-  "ModelFallbackProfile": {
-    "type": "string",
-    "enum": [
-      "chat",
-      "chat_tools"
-    ],
-    "description": "單一非串流文字 completion。chatTools 另支援 function tool 宣告及訊息。"
-  },
-  "ModelFallbackTimeout": {
-    "type": "integer",
-    "minimum": 100,
-    "maximum": 60000
-  },
-  "ModelFallbackCooldown": {
-    "type": "integer",
-    "minimum": 1000,
-    "maximum": 300000
-  },
-  "PutModelFallbackTarget": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "routeKey",
-      "modelRoute",
-      "dataRegion",
-      "profile"
-    ],
-    "properties": {
-      "routeKey": {
-        "$ref": "#/components/schemas/Identifier",
-        "not": {
-          "const": "primary"
-        }
-      },
-      "modelRoute": {
-        "type": "string",
-        "enum": [
-          "gateway",
-          "node_direct"
-        ]
-      },
-      "dataRegion": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "profile": {
-        "$ref": "#/components/schemas/ModelFallbackProfile"
-      },
-      "endpoint": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/ModelEndpoint"
-          },
-          {
-            "const": ""
-          }
-        ],
-        "description": "Gateway 備援使用 HTTPS 或 loopback HTTP。",
-        "writeOnly": true
-      },
-      "model": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Label"
-          },
-          {
-            "const": ""
-          }
-        ],
-        "writeOnly": true
-      },
-      "credential": {
-        "type": "string",
-        "maxLength": 8192,
-        "pattern": "^[^ \\t\\r\\n\\u0000]*$",
-        "writeOnly": true
-      },
-      "bindingSha256": {
-        "type": "string",
-        "pattern": "^([0-9a-f]{64})?$",
-        "writeOnly": true
-      }
-    },
-    "if": {
-      "properties": {
-        "modelRoute": {
-          "const": "gateway"
-        }
-      }
-    },
-    "then": {
-      "required": [
-        "endpoint",
-        "model",
-        "credential"
-      ],
-      "properties": {
-        "endpoint": {
-          "$ref": "#/components/schemas/ModelEndpoint"
-        },
-        "model": {
-          "$ref": "#/components/schemas/Label"
-        },
-        "credential": {
-          "minLength": 1
-        },
-        "bindingSha256": {
-          "const": ""
-        }
-      }
-    },
-    "else": {
-      "required": [
-        "bindingSha256"
-      ],
-      "properties": {
-        "bindingSha256": {
-          "minLength": 64
-        },
-        "endpoint": {
-          "const": ""
-        },
-        "model": {
-          "const": ""
-        },
-        "credential": {
-          "const": ""
-        }
-      }
-    }
-  },
-  "ModelEndpoint": {
-    "type": "string",
-    "format": "uri",
-    "maxLength": 2048,
-    "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:][^/?#@]*(?:/[^?#]*)?#?$",
-    "description": "供應商的完整 Chat Completions HTTP(S) 端點，最多 2,048 個 UTF-8 位元組。須有主機名稱，不可含帳密、查詢參數或非空的片段。"
-  },
-  "ManagedModelPrice": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "modelVersion",
-      "modelRoute",
-      "version",
-      "effectiveAt",
-      "currency",
-      "inputMicrosPerToken",
-      "outputMicrosPerToken",
-      "inputTokenLimit",
-      "outputTokenLimit",
-      "outputLimitField"
-    ],
-    "properties": {
-      "modelVersion": {
-        "$ref": "#/components/schemas/PositiveInteger"
-      },
-      "modelRoute": {
-        "type": "string",
-        "enum": [
-          "gateway",
-          "node_direct"
-        ]
-      },
-      "routeKey": {
-        "$ref": "#/components/schemas/Identifier",
-        "default": "primary"
-      },
-      "version": {
-        "$ref": "#/components/schemas/PositiveInteger"
-      },
-      "effectiveAt": {
-        "$ref": "#/components/schemas/Timestamp"
-      },
-      "currency": {
-        "$ref": "#/components/schemas/CostCurrency"
-      },
-      "inputMicrosPerToken": {
-        "$ref": "#/components/schemas/CostUnsigned"
-      },
-      "outputMicrosPerToken": {
-        "$ref": "#/components/schemas/CostUnsigned"
-      },
-      "inputTokenLimit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000000
-      },
-      "outputTokenLimit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000000
-      },
-      "outputLimitField": {
-        "type": "string",
-        "enum": [
-          "max_tokens",
-          "max_completion_tokens"
-        ]
-      },
-      "bindingSha256": {
-        "type": "string",
-        "pattern": "^([0-9a-f]{64})?$"
-      }
-    }
-  },
-  "CostUnsigned": {
-    "type": "string",
-    "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。",
-    "pattern": "^[0-9]+$"
-  },
   "PutReleaseGovernanceRequest": {
     "type": "object",
     "additionalProperties": false,
@@ -6392,72 +5422,10 @@ export const schemas = {
       }
     }
   },
-  "ProjectModelReconciliationRequest": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "attemptId",
-      "requestId",
-      "routeAttempt",
-      "routeKey",
-      "status"
-    ],
-    "properties": {
-      "attemptId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "requestId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "routeAttempt": {
-        "$ref": "#/components/schemas/PositiveInteger"
-      },
-      "routeKey": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "status": {
-        "$ref": "#/components/schemas/SettledModelStatus"
-      },
-      "usage": {
-        "$ref": "#/components/schemas/ManagedModelUsage"
-      }
-    }
-  },
-  "SettledModelStatus": {
+  "CostUnsigned": {
     "type": "string",
-    "enum": [
-      "succeeded",
-      "failed",
-      "unknown",
-      "not_sent"
-    ]
-  },
-  "ManagedModelUsage": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [],
-    "properties": {
-      "inputTokens": {
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "int64",
-        "minimum": 0
-      },
-      "outputTokens": {
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "int64",
-        "minimum": 0
-      },
-      "invalid": {
-        "type": "boolean",
-        "description": "供應商回報的資料有無法驗證或表示的 token。"
-      }
-    }
+    "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。",
+    "pattern": "^[0-9]+$"
   },
   "AccessClientId": {
     "type": "string",
@@ -6606,6 +5574,14 @@ export const schemas = {
         "$ref": "#/components/schemas/AccessClientId"
       }
     }
+  },
+  "NullableTimestamp": {
+    "type": [
+      "string",
+      "null"
+    ],
+    "format": "date-time",
+    "pattern": "Z$"
   },
   "GovernanceUpdateKeyRequest": {
     "type": "object",
@@ -6793,49 +5769,6 @@ export const schemas = {
       }
     }
   },
-  "RemoteAgentDraft": {
-    "type": "object",
-    "properties": {
-      "alias": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string"
-      },
-      "cardUrl": {
-        "type": "string",
-        "format": "uri"
-      }
-    },
-    "required": [
-      "alias",
-      "name",
-      "cardUrl"
-    ]
-  },
-  "ManagedAgentDraft": {
-    "type": "object",
-    "properties": {
-      "alias": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string"
-      },
-      "nodeId": {
-        "type": "string"
-      },
-      "modelId": {
-        "type": "string"
-      }
-    },
-    "required": [
-      "alias",
-      "name",
-      "nodeId",
-      "modelId"
-    ]
-  },
   "AgentGroupDraft": {
     "type": "object",
     "properties": {
@@ -6866,8 +5799,7 @@ export const schemas = {
       "targetType": {
         "type": "string",
         "enum": [
-          "remoteAgent",
-          "managedAgent",
+          "upstreamAgent",
           "group",
           "project"
         ]
@@ -6897,5 +5829,177 @@ export const schemas = {
       "action",
       "reason"
     ]
+  },
+  "CreateUpstreamAgentRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "alias",
+      "name",
+      "connectionMode",
+      "role"
+    ],
+    "properties": {
+      "alias": {
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "connectionMode": {
+        "$ref": "#/components/schemas/UpstreamConnectionMode"
+      },
+      "role": {
+        "$ref": "#/components/schemas/UpstreamAgentRole"
+      },
+      "endpoint": {
+        "type": "string"
+      },
+      "cardUrl": {
+        "type": "string",
+        "format": "uri"
+      },
+      "authType": {
+        "$ref": "#/components/schemas/UpstreamAuthType"
+      },
+      "authConfig": {
+        "$ref": "#/components/schemas/UpstreamAuthConfig"
+      },
+      "credential": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "capacity": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "enabled": {
+        "type": "boolean",
+        "default": true
+      }
+    }
+  },
+  "UpstreamConnectionMode": {
+    "type": "string",
+    "enum": [
+      "direct",
+      "outbound"
+    ]
+  },
+  "UpstreamAgentRole": {
+    "type": "string",
+    "enum": [
+      "manager",
+      "worker"
+    ]
+  },
+  "UpstreamAuthType": {
+    "type": "string",
+    "enum": [
+      "none",
+      "bearer",
+      "api_key_header",
+      "oauth2_client_credentials"
+    ]
+  },
+  "UpstreamAuthConfig": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "headerName": {
+        "type": "string"
+      },
+      "tokenUrl": {
+        "type": "string",
+        "format": "uri"
+      },
+      "clientId": {
+        "type": "string"
+      },
+      "scopes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "ProbeUpstreamAgentRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cardUrl"
+    ],
+    "properties": {
+      "cardUrl": {
+        "type": "string",
+        "format": "uri"
+      },
+      "authType": {
+        "$ref": "#/components/schemas/UpstreamAuthType"
+      },
+      "authConfig": {
+        "$ref": "#/components/schemas/UpstreamAuthConfig"
+      },
+      "credential": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "UpdateUpstreamAgentRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedRevision"
+    ],
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "endpoint": {
+        "type": "string"
+      },
+      "authType": {
+        "$ref": "#/components/schemas/UpstreamAuthType"
+      },
+      "authConfig": {
+        "$ref": "#/components/schemas/UpstreamAuthConfig"
+      },
+      "credential": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "writeOnly": true
+      },
+      "capacity": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "enabled": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "expectedRevision": {
+        "$ref": "#/components/schemas/PositiveInteger"
+      }
+    }
+  },
+  "CredentialLifetime": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "expiresAt": {
+        "$ref": "#/components/schemas/NullableTimestamp",
+        "description": "指定未來時間。省略或 null 時由核發起算 365 天。"
+      }
+    }
   }
 };

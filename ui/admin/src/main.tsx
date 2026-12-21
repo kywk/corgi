@@ -6,6 +6,7 @@ import { Overview } from './overview';
 import { ResourcePage } from './console';
 import { pages } from './pages';
 import './styles.css';
+import './upstream/upstream.css';
 
 function Login({
   client,
