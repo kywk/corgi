@@ -26,3 +26,12 @@ v2 仍使用 [openapi-v1.json](../contracts/openapi-v1.json)。測試比對 [控
 未設定 `GATEWAY_TEST_DATABASE_URL` 時，需要 PostgreSQL 的測試會略過。若要在隔離環境驗證資料庫與服務啟停，準備 Docker 和 Flyway 後執行 `bash integration/gateway-v1.sh`。腳本建立暫時的 PostgreSQL 與 Redis，從空庫執行 Flyway migrate、validate，再以範本執行 Go 測試並檢查四種 Gateway 模式。
 
 [跨語言互通](agent-gateway/interop/README.md)與[監控規則](monitoring/README.md)可獨立驗證。`testdata/` 保留範例與 UI 腳本仍引用的合成資料。
+
+## 部署後的消費端驗收
+
+使用測試帳號及合成資料。從管理台核對各產品的 Workspace、Project、Access Client 與發布別名。將實機版本、帳號來源和錄影保存在版本庫外的私人目錄。
+
+1. 以產品實際使用的金鑰執行 [REST 探索](../docs/guides/consumer-integration.md)，確認預期別名可用。用同一把金鑰查詢未授權的另一個工作區專案，應回傳 403 或 404，且不揭露資源。使用子案時，分開記錄執行子案和提供發布的母案。
+2. 登入後開始錄影。從產品前臺提交一筆可辨識的合成需求，核對 Gateway 任務的專案、別名、執行節點及終態。串流中斷時依任務 ID 查詢原任務，避免重複送件。
+3. 檢查產品是否採用回傳結果。腳本須實際執行並檢查斷言，客服回答須與核准的知識來源一致，小工具須可預覽、修訂、儲存且重載後仍可用。若有啟用執行回條，依[驗簽流程](../contracts/a2a.md#離線驗證執行回條)確認。
+4. 分列直接呼叫、前臺操作及替代登入的驗收範圍。若任務已完成但前臺失敗，優先比對回傳欄位、應用程式驗證結果和請求逾時。保留必要的時間與錯誤碼，排除憑證、對話原文和個資。
