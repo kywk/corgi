@@ -29,13 +29,13 @@ type CostFilter struct {
 
 // CostPage matches the AdminCostPage wire contract.
 type CostPage struct {
-	Entries        []CostPageEntry `json:"entries"`
-	Totals         []CostPageTotal `json:"totals"`
-	Budgets        []any           `json:"budgets"`
-	ByPriceVersion []any           `json:"byPriceVersion"`
-	From           time.Time       `json:"from"`
-	Before         time.Time       `json:"before"`
-	NextOffset     *int            `json:"nextOffset,omitempty"`
+	Entries        []CostPageEntry   `json:"entries"`
+	Totals         []CostPageTotal   `json:"totals"`
+	Budgets        []CostBudgetAlert `json:"budgets"`
+	ByPriceVersion []any             `json:"byPriceVersion"`
+	From           time.Time         `json:"from"`
+	Before         time.Time         `json:"before"`
+	NextOffset     *int              `json:"nextOffset,omitempty"`
 }
 
 // CostPageEntry matches the AdminCostEntry wire contract.
@@ -89,7 +89,7 @@ func (s *Store) ListCosts(ctx context.Context, f CostFilter) (CostPage, error) {
 	}
 	page := CostPage{
 		Entries: []CostPageEntry{}, Totals: []CostPageTotal{},
-		Budgets: []any{}, ByPriceVersion: []any{},
+		Budgets: []CostBudgetAlert{}, ByPriceVersion: []any{},
 		From: from, Before: before,
 	}
 	if len(f.WorkspaceIDs) == 0 {
@@ -105,7 +105,11 @@ func (s *Store) ListCosts(ctx context.Context, f CostFilter) (CostPage, error) {
 		if err != nil {
 			return err
 		}
-		page.Entries, page.Totals, page.NextOffset = entries, totals, nextOffset
+		budgets, err := queryCostBudgets(ctx, tx, f)
+		if err != nil {
+			return err
+		}
+		page.Entries, page.Totals, page.Budgets, page.NextOffset = entries, totals, budgets, nextOffset
 		return nil
 	})
 	return page, err

@@ -277,4 +277,8 @@ func TestBillingAdaptersWireResponses(t *testing.T) {
 	if cb["limitMicros"] != "1000" || cb["version"].(float64) != 1 {
 		t.Fatalf("unexpected PutCostBudget: %+v", cb)
 	}
+	budgets := doAdminJSON(t, srv, origin, ck, csrf, "GET", "/v1/admin/costs?workspaceId=w", "", 200)["budgets"].([]any)
+	if len(budgets) != 1 || budgets[0].(map[string]any)["limitMicros"] != "1000" {
+		t.Fatalf("unexpected budgets: %+v", budgets)
+	}
 }
