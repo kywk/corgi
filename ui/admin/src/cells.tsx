@@ -84,12 +84,12 @@ const renderers: Record<string, Render> = {
   costBudgets: (value) => <CostBudgets value={value} />,
   state: badge,
   enabled: (value) => <Badge tone={value ? 'good' : 'muted'}>{value ? '啟用中' : '未啟用'}</Badge>,
-  published: (value, row) => (
-    <Badge tone={value ? 'good' : 'muted'}>
-      {!value ? '未發布' : Number(row.publicationRevision) < Number(row.revision) ? `已發布第 ${row.publicationRevision} 版` : '已發布'}
-    </Badge>
-  ),
+  published: (value, row) => {
+    if (!value) return <Badge tone="muted">{row.publishableRevision ? '未發布' : '已停用'}</Badge>;
+    return row.publishableRevision ? <Badge tone="warn">已發布，新版本待核准</Badge> : <Badge tone="good">已發布</Badge>;
+  },
   publicationRevision: version,
+  publishableRevision: version,
   connectionMode: words,
   role: words,
   environment: words,

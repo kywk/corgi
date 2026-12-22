@@ -53,13 +53,14 @@ function DirectSection({
   draft,
   set,
   configured,
+  moved,
   client,
   path,
   onProbe,
-}: SectionProps & { configured: boolean; client: Client; path: AgentPath; onProbe: (result: ProbeUpstreamAgentResponse) => void }) {
+}: SectionProps & { configured: boolean; moved: boolean; client: Client; path: AgentPath; onProbe: (result: ProbeUpstreamAgentResponse) => void }) {
   return (
     <>
-      <Labelled title="A2A 端點網址" required>
+      <Labelled title="A2A 端點網址" required help={moved ? '儲存後，用戶端要等新網址通過覆核才能再呼叫這個 Agent。' : undefined}>
         <input type="url" required value={draft.endpoint} placeholder="https://agent.example/a2a" onChange={(e) => set({ endpoint: e.target.value })} />
       </Labelled>
       <AuthFields value={draft.auth} onChange={(auth) => set({ auth })} />
@@ -142,7 +143,12 @@ export function AgentSettingsTab(props: TabProps) {
         </span>
       </label>
       {detail.connectionMode === 'direct' && (
-        <DirectSection {...{ draft, set, client, path }} configured={detail.credentialConfigured} onProbe={applyProbe} />
+        <DirectSection
+          {...{ draft, set, client, path }}
+          configured={detail.credentialConfigured}
+          moved={detail.published && draft.endpoint.trim() !== detail.endpoint}
+          onProbe={applyProbe}
+        />
       )}
       {error && <ErrorNotice error={error} />}
       <button className="primary" disabled={busy || !dirty}>

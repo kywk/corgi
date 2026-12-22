@@ -53,7 +53,7 @@ type groupRepo struct{ cat catalog.Store }
 func toCPGroup(g catalog.GroupInfo, p catalog.Publication) cp.AgentGroupDTO {
 	return cp.AgentGroupDTO{
 		ID: g.ID, Revision: g.Revision, Enabled: g.Enabled,
-		Published: p.Live, PublicationRevision: max(p.Revision, 1),
+		Published: p.Live, PublicationRevision: max(p.Revision, 1), PublishableRevision: p.Publishable,
 		Alias: g.Alias, Name: g.Name, AgentIDs: g.AgentIDs,
 	}
 }

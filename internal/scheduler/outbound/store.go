@@ -50,17 +50,13 @@ func (s pgTaskStore) HasPriorInputRequired(ctx context.Context, key scheduler.Ta
 func (s pgTaskStore) ResolveOutboundCandidates(ctx context.Context, key scheduler.TaskKey) ([]OutboundCandidate, error) {
 	rows, err := s.pool.Query(ctx, `SELECT t.publication_project_id, m.agent_id
  FROM scheduler_tasks t
- JOIN catalog_published_targets pt
-   ON (pt.workspace_id, pt.project_id, pt.alias) = (t.workspace_id, t.publication_project_id, t.alias)
  JOIN catalog_publication_members m
    ON (m.workspace_id, m.project_id, m.alias, m.revision) = (t.workspace_id, t.publication_project_id, t.alias, t.revision)
  JOIN catalog_upstream_agents a
    ON (a.workspace_id, a.project_id, a.agent_id) = (m.workspace_id, m.project_id, m.agent_id)
- LEFT JOIN catalog_agent_group_members gm
-   ON (gm.workspace_id, gm.project_id, gm.group_id, gm.agent_id) = (pt.workspace_id, pt.project_id, pt.group_id, m.agent_id)
  WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.task_id=$3
    AND t.status='submitted' AND a.connection_mode='outbound' AND a.enabled
- ORDER BY coalesce(gm.priority, 0) ASC, m.agent_id ASC`,
+ ORDER BY m.priority, m.agent_id`,
 		key.WorkspaceID, key.ProjectID, key.TaskID)
 	if err != nil {
 		return nil, err

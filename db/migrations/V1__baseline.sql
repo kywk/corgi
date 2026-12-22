@@ -382,6 +382,7 @@ CREATE TABLE catalog_publication_members (
     agent_id text NOT NULL,
     revision bigint NOT NULL,
     agent_version bigint NOT NULL,
+    priority integer NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, project_id, alias, revision, agent_id),
     FOREIGN KEY (workspace_id, project_id, alias, revision) REFERENCES catalog_publication_versions (workspace_id, project_id, alias, revision),
     FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)

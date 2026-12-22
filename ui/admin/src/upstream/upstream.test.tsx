@@ -77,6 +77,7 @@ const sampleAgent: DetailType = {
   enabled: true,
   published: true,
   publicationRevision: 1,
+  publishableRevision: 2,
   revision: 2,
   endpoint: '',
   authType: 'none',
@@ -103,7 +104,7 @@ test('upstream pages render from cached data without exposing stored credentials
   assert.match(list, /新增上游 Agent/);
   assert.match(list, /Foreman/);
   assert.match(list, /3 \/ 4/);
-  assert.match(list, /已發布第 1 版/);
+  assert.match(list, /已發布，新版本待核准/);
 
   const detail = render(
     <UpstreamAgentDetail client={client} path={path} agentId="agt_1" onClose={() => {}} onRequestReview={() => {}} />,

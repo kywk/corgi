@@ -54,19 +54,12 @@ func (s Store) ListReviews(ctx context.Context, workspaceID, projectID string) (
 
 func (s Store) LoadReview(ctx context.Context, workspaceID, projectID, reviewID string) (DualReview, json.RawMessage, error) {
 	r := DualReview{Target: Target{WorkspaceID: workspaceID, ProjectID: projectID}, ReviewID: reviewID}
-	var targetVersion int64
 	var request json.RawMessage
-	err := s.Pool.QueryRow(ctx, `SELECT r.alias,r.revision,r.action,r.requested_by,coalesce(r.reviewed_by,''),r.status,r.created_at,t.version,
+	err := s.Pool.QueryRow(ctx, `SELECT r.alias,r.revision,r.action,r.requested_by,coalesce(r.reviewed_by,''),r.status,r.created_at,
  jsonb_build_object('targetType',case when t.agent_id is not null then 'upstreamAgent' else 'group' end,
  'targetId',coalesce(t.agent_id,t.group_id),'action',r.action,'revision',r.revision,'reason',r.reason)
  FROM governance_publish_reviews r JOIN catalog_published_targets t USING(workspace_id,project_id,alias)
  WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.review_id=$3`, workspaceID, projectID, reviewID).
-		Scan(&r.Alias, &r.Revision, &r.Action, &r.RequestedBy, &r.ReviewedBy, &r.Status, &r.RequestedAt, &targetVersion, &request)
-	if err != nil {
-		return r, request, err
-	}
-	if r.Revision != targetVersion {
-		return r, request, ErrTransition
-	}
-	return r, request, nil
+		Scan(&r.Alias, &r.Revision, &r.Action, &r.RequestedBy, &r.ReviewedBy, &r.Status, &r.RequestedAt, &request)
+	return r, request, err
 }

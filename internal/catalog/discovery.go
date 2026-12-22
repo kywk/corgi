@@ -58,10 +58,13 @@ func directory(base string, access Access, items []candidate) ([]AvailableAgent,
 	return out, fmt.Sprintf(`"%x"`, sha256.Sum256(data)), nil
 }
 
+// A direct Agent stops serving when its endpoint moves away from the reviewed
+// one. Other edits, such as a new name or capacity, keep the target available.
 const targetReady = `coalesce(g.enabled,true) AND EXISTS (
  SELECT FROM catalog_publication_members m JOIN catalog_upstream_agents member USING(workspace_id,project_id,agent_id)
+ JOIN catalog_upstream_agent_versions pinned ON (pinned.workspace_id,pinned.project_id,pinned.agent_id,pinned.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
  WHERE m.workspace_id=t.workspace_id AND m.project_id=t.project_id AND m.alias=t.alias AND m.revision=v.revision
- AND member.enabled AND member.version=m.agent_version)`
+ AND member.enabled AND (member.connection_mode<>'direct' OR member.endpoint=pinned.endpoint))`
 const targetTables = `FROM catalog_projects p JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_published_targets t USING(workspace_id,project_id)
  JOIN catalog_publication_versions v USING(workspace_id,project_id,alias)

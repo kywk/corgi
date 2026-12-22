@@ -2,6 +2,8 @@ import { ApiError, type Client, type Fields, type Operation } from './api';
 
 /** 補上契約無法表達的操作知識：後果、預設值、不需要使用者處理的欄位。 */
 export interface ActionRule {
+  /** 對話框標題。按鈕文字隨資料狀態改變時使用。 */
+  title?: string;
   /** 送出前需要知道的後果。 */
   note?: string;
   danger?: boolean;
@@ -59,6 +61,12 @@ const costBudgetVersion: ActionRule['finish'] = ({ values, body }, { budgets }) 
   const next = body as Fields;
   const current = (budgets as Fields[]).find((item) => item.period === next.period && item.currency === values.currency);
   next.expectedVersion = current?.version ?? 0;
+};
+
+/** 發布針對新版本，啟用與停用針對用戶端目前使用的版本。 */
+const reviewedRevision: ActionRule['finish'] = ({ body }, { publishableRevision, publicationRevision }) => {
+  const next = body as Fields;
+  next.revision = (next.action === 'publish' && publishableRevision) || publicationRevision;
 };
 
 const taskBudgetVersion: ActionRule['finish'] = async ({ values, body }, _, client) => {
@@ -132,11 +140,13 @@ export const rules: Partial<Record<Operation, ActionRule>> = {
   claimWorkspaceKeyOwnership: { done: '已認領 Key', note: '你會成為這把 Key 的持有人。' },
   revokeWorkspaceKey: { danger: true, done: '已撤銷 Key', note: '這把 Key 會立即失效，而且無法復原。' },
   createAgentGroup: { done: '已新增群組', help: { alias: '用戶端呼叫時使用的名稱。' } },
-  updateAgentGroup: { done: '已更新群組', note: '更新後會產生新版本，需要重新送交覆核才會發布。' },
+  updateAgentGroup: { done: '已更新群組', note: '成員或順序改變後要重新送審。核准前，用戶端仍使用目前發布的版本。' },
   requestReleaseReview: {
+    title: '送交覆核',
     done: '已送交覆核',
     note: '另一位管理者核准後才會生效。原因會顯示給覆核人。',
-    help: { action: '「發布」用於尚未核准的版本，「啟用」用於恢復先前停用的版本。' },
+    help: { action: '「發布」用於尚未核准的版本，核准後取代目前的版本。「啟用」用於恢復先前停用的版本。' },
+    finish: reviewedRevision,
   },
   approveReleaseReview: { done: '已核准', note: '核准後立即生效。' },
   rejectReleaseReview: { done: '已退回', note: '申請會退回給送審人，原因會一併顯示。' },

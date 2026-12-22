@@ -71,15 +71,36 @@ func (r DualReview) Decide(actor string, approve bool) (DualReview, error) {
 	return r, nil
 }
 
+// serving is the revision a target points at and whether consumers reach it.
+type serving struct {
+	Revision int64
+	Enabled  bool
+}
+
+// accepts reports whether an action still applies. Publishing may move a
+// target forward to a newer revision, enabled or not. The other actions only
+// concern the revision the target already points at.
+func (s serving) accepts(action string, revision int64) bool {
+	switch action {
+	case ActionPublish:
+		return revision > s.Revision || revision == s.Revision && !s.Enabled
+	case ActionEnable:
+		return revision == s.Revision && !s.Enabled
+	case ActionDisable:
+		return revision == s.Revision && s.Enabled
+	}
+	return false
+}
+
 // Serialize reviews and lifecycle transitions on one target. Read retirement
 // after acquiring the row lock so a concurrent commit is visible.
-func (s Store) change(ctx context.Context, t Target, actor string, fn func(pgx.Tx, bool) error) error {
+func (s Store) change(ctx context.Context, t Target, actor string, fn func(pgx.Tx, serving) error) error {
 	if !named(actor) {
 		return ErrReview
 	}
 	return database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		var enabled bool
-		err := tx.QueryRow(ctx, `SELECT enabled FROM catalog_published_targets WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND version=$4 FOR UPDATE`, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision).Scan(&enabled)
+		var now serving
+		err := tx.QueryRow(ctx, `SELECT version,enabled FROM catalog_published_targets WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 FOR UPDATE`, t.WorkspaceID, t.ProjectID, t.Alias).Scan(&now.Revision, &now.Enabled)
 		if err != nil {
 			return err
 		}
@@ -95,7 +116,7 @@ func (s Store) change(ctx context.Context, t Target, actor string, fn func(pgx.T
 		if !admin {
 			return ErrReview
 		}
-		return fn(tx, enabled)
+		return fn(tx, now)
 	})
 }
 
@@ -123,15 +144,14 @@ func (s Store) SubmitAction(ctx context.Context, t Target, in Submission) error 
 	if !named(in.ID) {
 		return ErrReview
 	}
-	return s.change(ctx, t, in.Actor, func(tx pgx.Tx, enabled bool) error {
-		if (action == ActionPublish || action == ActionEnable) && enabled {
-			return ErrTransition
-		}
-		if action == ActionDisable && !enabled {
+	return s.change(ctx, t, in.Actor, func(tx pgx.Tx, now serving) error {
+		if !now.accepts(action, t.Revision) {
 			return ErrTransition
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO governance_publish_reviews(workspace_id,project_id,alias,revision,action,review_id,requested_by,reason)
- SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE NOT EXISTS(
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE EXISTS(
+  SELECT FROM catalog_publication_versions WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4)
+ AND NOT EXISTS(
   SELECT FROM governance_publish_reviews WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4
   AND (status='pending' OR ($5='publish' AND action='publish' AND status='approved')))`,
 			t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, action, in.ID, in.Actor, in.Reason)
@@ -145,9 +165,12 @@ func (s Store) SubmitAction(ctx context.Context, t Target, in Submission) error 
 	})
 }
 
+// Review records the decision. Approving a publication points the target at the
+// reviewed revision in the same transaction. A request that no longer applies
+// can still be rejected, so it never stays pending.
 func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 	id, actor := in.ID, in.Actor
-	return s.change(ctx, t, actor, func(tx pgx.Tx, _ bool) error {
+	return s.change(ctx, t, actor, func(tx pgx.Tx, now serving) error {
 		r := DualReview{Target: t, ReviewID: id}
 		err := tx.QueryRow(ctx, `SELECT requested_by,status,action FROM governance_publish_reviews
  WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4 AND review_id=$5 FOR UPDATE`,
@@ -159,6 +182,9 @@ func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 		if err != nil {
 			return err
 		}
+		if in.Approve && !now.accepts(r.Action, t.Revision) {
+			return ErrTransition
+		}
 		if _, err = tx.Exec(ctx, "UPDATE governance_publish_reviews SET status=$2,reviewed_by=$3,decision_reason=$4,reviewed_at=now() WHERE review_id=$1", id, r.Status, actor, in.Reason); err != nil {
 			return err
 		}
@@ -169,7 +195,7 @@ func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 			return nil
 		}
 		nextEnabled := r.Action != ActionDisable
-		if _, err = tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, nextEnabled); err != nil {
+		if _, err = tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4,version=$5 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, nextEnabled, t.Revision); err != nil {
 			return err
 		}
 		pubAction := "publication.enabled"
@@ -181,7 +207,10 @@ func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 }
 
 func (s Store) Transition(ctx context.Context, t Target, actor string, next State) error {
-	return s.change(ctx, t, actor, func(tx pgx.Tx, on bool) error {
+	return s.change(ctx, t, actor, func(tx pgx.Tx, now serving) error {
+		if now.Revision != t.Revision {
+			return pgx.ErrNoRows
+		}
 		switch next {
 		case Enabled:
 			var approved bool
@@ -192,11 +221,11 @@ func (s Store) Transition(ctx context.Context, t Target, actor string, next Stat
 			if !approved {
 				return ErrTransition
 			}
-			if on {
+			if now.Enabled {
 				return nil
 			}
 		case Disabled:
-			if !on {
+			if !now.Enabled {
 				return ErrTransition
 			}
 		case Retired:

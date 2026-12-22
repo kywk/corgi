@@ -17206,7 +17206,11 @@
           },
           "publicationRevision": {
             "$ref": "#/components/schemas/PositiveInteger",
-            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
+            "description": "用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。"
+          },
+          "publishableRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。"
           },
           "alias": {
             "type": "string"
@@ -17522,7 +17526,11 @@
           },
           "publicationRevision": {
             "$ref": "#/components/schemas/PositiveInteger",
-            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
+            "description": "用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。"
+          },
+          "publishableRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。"
           },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger"
@@ -17619,7 +17627,11 @@
           },
           "publicationRevision": {
             "$ref": "#/components/schemas/PositiveInteger",
-            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
+            "description": "用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。"
+          },
+          "publishableRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。"
           },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger"

@@ -91,7 +91,7 @@ func CatalogOperations(store catalog.Store) map[string]Operation {
 		for i, member := range draft.AgentIDs {
 			priorities[member] = i
 		}
-		return map[string]any{"id": draft.Alias, "name": draft.Name, "alias": draft.Alias, "enabled": true, "published": false, "publicationRevision": 1, "revision": 1, "agentIds": draft.AgentIDs},
+		return map[string]any{"id": draft.Alias, "name": draft.Name, "alias": draft.Alias, "enabled": true, "published": false, "publicationRevision": 1, "publishableRevision": 1, "revision": 1, "agentIds": draft.AgentIDs},
 			store.CreateGroup(ctx, catalog.AgentGroup{Scope: q, GroupID: draft.Alias, Name: draft.Name, Priorities: priorities})
 	}
 	return map[string]Operation{"createAgentGroup": createGroup}
@@ -339,6 +339,7 @@ type AgentGroupDTO struct {
 	Enabled             bool     `json:"enabled"`
 	Published           bool     `json:"published"`
 	PublicationRevision int64    `json:"publicationRevision"`
+	PublishableRevision int64    `json:"publishableRevision,omitempty"`
 	Alias               string   `json:"alias"`
 	Name                string   `json:"name"`
 	AgentIDs            []string `json:"agentIds"`

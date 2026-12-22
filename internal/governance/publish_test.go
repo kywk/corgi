@@ -161,7 +161,7 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 		t.Fatalf("expected ErrNoRows for missing review, got %v", err)
 	}
 
-	// Stale revision (after draft target advances from v1 to v2) returns ErrTransition.
+	// A rejected draft advances with the next edit, so its old revision cannot be submitted again.
 	if err := cat.CreateUpstreamAgent(ctx, catalog.UpstreamAgent{
 		Agent: catalog.Agent{Scope: q, AgentID: "agt2", Name: "Agent 2"}, Alias: "demo2", ConnectionMode: "outbound",
 	}); err != nil {
@@ -178,7 +178,7 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	if _, err := cat.UpdateUpstreamAgent(ctx, catalog.UpstreamAgentUpdate{Scope: q, AgentID: "agt2", ExpectedVersion: 1, Name: &newName}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := gov.LoadReview(ctx, "w", "p", "rev-stale"); !errors.Is(err, ErrTransition) {
+	if err := gov.Submit(ctx, target2, "rev-again", "req"); !errors.Is(err, ErrTransition) {
 		t.Fatalf("expected ErrTransition on stale revision, got %v", err)
 	}
 }

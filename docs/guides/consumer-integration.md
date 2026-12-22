@@ -27,7 +27,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 單一別名的探索網址不加尾斜線，成功時直接回 200 JSON。子案的可用狀態會計入已核准、啟用且可見的母案發布目標，同名時優先採用子案發布。全部可用時為 `AVAILABLE`，沒有設定時為 `PENDING_CONFIGURATION`。
 
-清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標，依 `businessContractSchema` 準備輸入。探索成功後，每次執行仍須通過授權。
+清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標。`paused` 表示目標暫停服務，例如成員停用，或直連 Agent 改了連線位址而新版本尚未核准。依 `businessContractSchema` 準備輸入。探索成功後，每次執行仍須通過授權。
 
 ## AI Agent 用 A2A 或 MCP
 

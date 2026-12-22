@@ -112,7 +112,11 @@ func (s Store) UpdateGroup(ctx context.Context, q Scope, id string, expectedRev 
 		if err := replaceGroupMembers(ctx, tx, q, id, draft.AgentIDs); err != nil {
 			return err
 		}
-		if err := refreshDraftPublication(ctx, tx, draftTargetRef{Scope: q, GroupID: id}, curVer, nextVer); err != nil {
+		states, err := publicationStates(ctx, tx, q, "", id)
+		if err != nil {
+			return err
+		}
+		if err := snapshotPublications(ctx, tx, q, states, nextVer); err != nil {
 			return err
 		}
 		out = GroupInfo{ID: id, Revision: nextVer, Enabled: enabled, Alias: id, Name: draft.Name, AgentIDs: append([]string(nil), draft.AgentIDs...)}

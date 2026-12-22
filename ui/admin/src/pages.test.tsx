@@ -130,6 +130,14 @@ test('actions follow the state of the row', () => {
   assert.ok(ids('active').includes('suspendWorkspaceKey') && !ids('active').includes('resumeWorkspaceKey'));
   assert.ok(ids('suspended').includes('resumeWorkspaceKey') && !ids('suspended').includes('rotateWorkspaceKey'));
   assert.deepEqual(ids('revoked'), []);
+  const agents = pages.find((p) => p.slug === 'agents')!;
+  const review = (row: Record<string, unknown>) => {
+    const [, title] = availableActions(agents, row, 'me').find(([id]) => id === 'requestReleaseReview')!;
+    return [title, context(agents, {}, row).action];
+  };
+  assert.deepEqual(review({ published: true, publishableRevision: 2 }), ['送審發布', 'publish']);
+  assert.deepEqual(review({ published: true }), ['申請停用', 'disable']);
+  assert.deepEqual(review({ published: false }), ['申請啟用', 'enable']);
 });
 
 test('irreversible actions are marked, explained and named by row', () => {
@@ -153,10 +161,21 @@ test('form rules only name fields that exist in the contract', () => {
   }
 });
 
-test('a review addresses the published revision, not the latest draft', () => {
+test('a review offers the action that applies and names the matching revision', () => {
   const page = pages.find((p) => p.slug === 'agents')!;
-  const live = context(page, scope, { id: 'a', published: true, publicationRevision: 1, revision: 4 });
-  assert.deepEqual([live.action, live.revision, live.expectedRevision], ['disable', 1, 4]);
-  const draft = context(page, scope, { id: 'a', enabled: true, published: false, publicationRevision: 2, revision: 2 });
-  assert.equal(draft.action, 'publish');
+  const offered = (row: Record<string, unknown>) => {
+    const { action, revision } = context(page, scope, { id: 'a', revision: 4, ...row });
+    return [action, revision];
+  };
+  assert.deepEqual(offered({ published: false, publicationRevision: 4, publishableRevision: 4 }), ['publish', 4]);
+  assert.deepEqual(offered({ published: true, publicationRevision: 1, publishableRevision: 4 }), ['publish', 4]);
+  assert.deepEqual(offered({ published: true, publicationRevision: 1 }), ['disable', 1]);
+  assert.deepEqual(offered({ published: false, publicationRevision: 1 }), ['enable', 1]);
+
+  const revisions = { publicationRevision: 1, publishableRevision: 4 };
+  for (const [action, revision] of [['publish', 4], ['disable', 1]] as const) {
+    const body = { action, revision: 4 };
+    rules.requestReleaseReview!.finish!({ values: {}, body }, revisions, {} as never);
+    assert.equal(body.revision, revision);
+  }
 });

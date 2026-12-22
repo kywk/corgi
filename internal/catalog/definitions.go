@@ -110,54 +110,18 @@ func (s Store) BindResource(ctx context.Context, b AgentResource) error {
 	return changed(tag.RowsAffected(), err)
 }
 
+// ensureDraftTarget reserves the alias. An alias already used by another Agent
+// or group is a conflict.
 func ensureDraftTarget(ctx context.Context, tx pgx.Tx, t PublishedTarget) error {
-	_, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled)
+	tag, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled)
  VALUES($1,$2,$3,nullif($4,''),nullif($5,''),false) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card)
- VALUES($1,$2,$3,1,$4) ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.Card)
-	if err != nil {
-		return err
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO catalog_publication_members(workspace_id,project_id,alias,agent_id,revision,agent_version)
- SELECT workspace_id,project_id,$3,agent_id,1,version FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND
- (agent_id=nullif($4,'') OR agent_id IN (SELECT agent_id FROM catalog_agent_group_members WHERE workspace_id=$1 AND project_id=$2 AND group_id=nullif($5,'')))
- ON CONFLICT DO NOTHING`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
-	return err
-}
-
-func listDraftTargets(ctx context.Context, tx pgx.Tx, ref draftTargetRef, prevVer int64) ([]draftTargetRef, error) {
-	rows, err := tx.Query(ctx, `SELECT t.alias, v.agent_card
- FROM catalog_published_targets t
- JOIN catalog_publication_versions v
-   ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.alias=t.alias AND v.revision=t.version
- WHERE t.workspace_id=$1 AND t.project_id=$2
-   AND ($3='' OR t.alias=$3)
-   AND (t.agent_id=nullif($4,'') OR t.group_id=nullif($5,''))
-   AND t.version=$6 AND NOT t.enabled
-   AND NOT EXISTS(
-     SELECT 1 FROM governance_publish_reviews r
-     WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.alias=t.alias
-       AND r.revision=t.version AND r.status IN ('pending','approved')
-   )`, ref.WorkspaceID, ref.ProjectID, ref.Alias, ref.AgentID, ref.GroupID, prevVer)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var targets []draftTargetRef
-	for rows.Next() {
-		item := ref
-		if err := rows.Scan(&item.Alias, &item.AgentCard); err != nil {
-			return nil, err
-		}
-		if len(ref.AgentCard) > 0 {
-			item.AgentCard = ref.AgentCard
-		}
-		targets = append(targets, item)
-	}
-	return targets, rows.Err()
+	return insertSnapshot(ctx, tx, t.Scope, t.Alias, 1, t.Card)
 }
 
 // CreateTarget freezes the initial member versions. Governance enables it after review.
@@ -187,15 +151,6 @@ func (s Store) CreateTarget(ctx context.Context, t PublishedTarget) error {
 		if err != pgx.ErrNoRows {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id,group_id,enabled) VALUES($1,$2,$3,nullif($4,''),nullif($5,''),false)`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card) VALUES($1,$2,$3,1,$4)", t.WorkspaceID, t.ProjectID, t.Alias, t.Card); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO catalog_publication_members(workspace_id,project_id,alias,agent_id,revision,agent_version)
- SELECT workspace_id,project_id,$3,agent_id,1,version FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND
- (agent_id=nullif($4,'') OR agent_id IN (SELECT agent_id FROM catalog_agent_group_members WHERE workspace_id=$1 AND project_id=$2 AND group_id=nullif($5,'')))`, t.WorkspaceID, t.ProjectID, t.Alias, t.AgentID, t.GroupID)
-		return changed(tag.RowsAffected(), err)
+		return ensureDraftTarget(ctx, tx, t)
 	})
 }

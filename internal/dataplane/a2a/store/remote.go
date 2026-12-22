@@ -27,10 +27,9 @@ func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
  FROM catalog_publication_members m
  JOIN catalog_upstream_agents a USING(workspace_id,project_id,agent_id)
  LEFT JOIN catalog_upstream_agent_versions v ON (v.workspace_id,v.project_id,v.agent_id,v.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
- LEFT JOIN catalog_agent_group_members gm ON (gm.workspace_id,gm.project_id,gm.group_id,gm.agent_id)=(m.workspace_id,m.project_id,$5,m.agent_id)
  WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4 AND a.enabled
- ORDER BY coalesce(gm.priority,0) ASC,a.agent_id ASC`,
-		s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision, p.GroupID)
+ ORDER BY m.priority,a.agent_id`,
+		s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision)
 	if err != nil {
 		return err
 	}

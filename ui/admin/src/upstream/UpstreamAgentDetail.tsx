@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { Tabs } from '../components/Tabs';
 import { DataEndpoints } from '../endpoints';
 import { term } from '../format';
+import { reviewAction } from '../pages';
 import { useResource, useResources } from '../resources';
 import { leaveAfter, useUnsavedChanges } from '../unsaved-changes';
 import { AgentCredentialsTab } from './AgentCredentialsTab';
@@ -104,7 +105,7 @@ export function UpstreamAgentDetail({
             </Tabs>
             {!pending && (
               <button type="button" className="review" onClick={() => onRequestReview(detail)}>
-                送交覆核
+                {reviewAction(detail)[1]}
               </button>
             )}
           </>

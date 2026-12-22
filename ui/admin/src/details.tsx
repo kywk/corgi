@@ -56,7 +56,7 @@ export function FieldList({ value, skip = [] }: { value: Fields; skip?: string[]
           <div key={key}>
             <dt>{label(key)}</dt>
             <dd>
-              {['status', 'enabled', 'published', 'publicationRevision', 'revision', 'expiresAt'].includes(key) || isEmpty(item) ? renderCell(key, value) : <Value name={key} value={item} />}
+              {['status', 'enabled', 'published', 'publicationRevision', 'publishableRevision', 'revision', 'expiresAt'].includes(key) || isEmpty(item) ? renderCell(key, value) : <Value name={key} value={item} />}
             </dd>
           </div>
         ))}

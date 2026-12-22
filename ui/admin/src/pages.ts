@@ -279,9 +279,8 @@ export function context(page: Page, scope: Fields, row: Fields): Fields {
     Object.assign(values, {
       targetType: page.target,
       targetId: row.id,
-      action: row.published ? 'disable' : 'publish',
-      // 送審對象是發布目標固定的版本，不一定是最新設定。
-      revision: row.publicationRevision,
+      action: row.publishableRevision ? 'publish' : row.published ? 'disable' : 'enable',
+      revision: row.publishableRevision ?? row.publicationRevision,
       draft: row,
       agentId: row.id,
       groupId: row.id,
@@ -292,6 +291,12 @@ export function context(page: Page, scope: Fields, row: Fields): Fields {
     Object.assign(values, { kind: 'skill', baseRevision: row.latestRevision ?? 0 });
   return values;
 }
+
+/** 送審按鈕直接寫明會申請什麼，與 context() 帶入的動作一致。 */
+export const reviewAction = (row: { published?: unknown; publishableRevision?: unknown }): Action => [
+  review[0],
+  row.publishableRevision ? '送審發布' : row.published ? '申請停用' : '申請啟用',
+];
 
 const offeredWhen: Partial<Record<Operation, (row: Fields) => boolean>> = {
   rotateWorkspaceKey: (row) => row.status === 'active',
@@ -305,7 +310,8 @@ export function availableActions(page: Page, row: Fields, actor: string): Action
   if (page.list === 'listReleaseReviews')
     return row.status === 'pending' && row.requestedBy !== actor ? page.row : [];
   if (closed.has(String(row.status))) return [];
-  return page.row.filter(([id]) => offeredWhen[id]?.(row) ?? true);
+  const offered = page.row.filter(([id]) => offeredWhen[id]?.(row) ?? true);
+  return page.target ? offered.map((action) => (action === review ? reviewAction(row) : action)) : offered;
 }
 
 /** 對話框、抽屜與選單標示單筆資料時使用的名稱。 */

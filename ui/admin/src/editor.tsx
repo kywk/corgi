@@ -106,7 +106,8 @@ function QueryResult({ value }: { value: unknown }) {
 
 export default function Editor(props: EditorProps) {
   const { action, subject, scope, client, onClose } = props;
-  const [id, title] = action;
+  const [id] = action;
+  const title = rules[id]?.title ?? action[1];
   const rule = rules[id];
   const prepared = usePrepared(action, props.initial, client);
   const { busy, error, result, guard, reading, submit } = useSubmit(props, prepared.initial);

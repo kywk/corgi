@@ -6,7 +6,7 @@ import { Confirm, Empty, SkeletonRows, toast } from '../components/feedback';
 import { searchText } from '../format';
 import { label } from '../labels';
 import { ListError, ListTools, PageHeading } from '../list-tools';
-import { context, type Page } from '../pages';
+import { context, reviewAction, type Page } from '../pages';
 import { Editor, type PageProps } from '../resource-page';
 import { useResource, useResources } from '../resources';
 import { clearFilters, navigate, useFilters, useRoute } from '../router';
@@ -77,7 +77,7 @@ function AgentTable({ page, agents, actions }: { page: Page; agents: UpstreamAge
       menu={(agent) => [
         { label: '設定', onSelect: () => actions.open(agent.id, 'settings') },
         ...(agent.connectionMode === 'outbound' ? [{ label: '憑證與接入', onSelect: () => actions.open(agent.id, 'credentials') }] : []),
-        { label: '送交覆核', onSelect: () => actions.review(agent) },
+        { label: reviewAction(agent)[1], onSelect: () => actions.review(agent) },
         { label: '刪除', danger: true, onSelect: () => actions.remove(agent) },
       ]}
     />
@@ -111,8 +111,8 @@ function ReviewAgent({ page, agent, client, path, onClose }: DialogProps & { pag
   return (
     <Suspense fallback={null}>
       <Editor
-        action={['requestReleaseReview', '送交覆核']}
-        subject={`${agent.name}，第 ${agent.publicationRevision} 版`}
+        action={reviewAction(agent)}
+        subject={`${agent.name}，第 ${agent.publishableRevision ?? agent.publicationRevision} 版`}
         initial={context(page, path, fields(agent))}
         scope={path}
         client={client}

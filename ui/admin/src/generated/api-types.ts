@@ -3579,8 +3579,10 @@ export interface components {
             enabled: boolean;
             /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
             published: boolean;
-            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            /** @description 用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。 */
             publicationRevision: components["schemas"]["PositiveInteger"];
+            /** @description 可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。 */
+            publishableRevision?: components["schemas"]["PositiveInteger"];
             alias: string;
             name: string;
             agentIds: string[];
@@ -3656,8 +3658,10 @@ export interface components {
             enabled: boolean;
             /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
             published: boolean;
-            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            /** @description 用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。 */
             publicationRevision: components["schemas"]["PositiveInteger"];
+            /** @description 可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。 */
+            publishableRevision?: components["schemas"]["PositiveInteger"];
             revision: components["schemas"]["PositiveInteger"];
         };
         UpstreamAgentList: {
@@ -3678,8 +3682,10 @@ export interface components {
             enabled: boolean;
             /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
             published: boolean;
-            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            /** @description 用戶端目前使用的版本，可能早於 revision。送審啟用或停用時指定這個版本。 */
             publicationRevision: components["schemas"]["PositiveInteger"];
+            /** @description 可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。 */
+            publishableRevision?: components["schemas"]["PositiveInteger"];
             revision: components["schemas"]["PositiveInteger"];
             endpoint: string;
             authType: components["schemas"]["UpstreamAuthType"];

@@ -225,13 +225,15 @@ func applyUpstreamUpdate(cur *UpstreamAgent, u UpstreamAgentUpdate) error {
 	return nil
 }
 
+// UpdateUpstreamAgent leaves group rows free for concurrent membership checks,
+// which take key-share locks on the Agent.
 func (s Store) UpdateUpstreamAgent(ctx context.Context, u UpstreamAgentUpdate) (UpstreamAgent, error) {
 	if u.WorkspaceID == "" || u.ProjectID == "" || u.AgentID == "" || u.ExpectedVersion < 1 {
 		return UpstreamAgent{}, ErrInvalid
 	}
 	var updated UpstreamAgent
 	err := s.write(ctx, func(tx pgx.Tx) error {
-		cur, err := scanUpstreamAgent(tx.QueryRow(ctx, "SELECT "+upstreamColumns+" FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 FOR UPDATE", u.WorkspaceID, u.ProjectID, u.AgentID))
+		cur, err := scanUpstreamAgent(tx.QueryRow(ctx, "SELECT "+upstreamColumns+" FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 FOR NO KEY UPDATE", u.WorkspaceID, u.ProjectID, u.AgentID))
 		if err != nil {
 			return err
 		}
@@ -254,52 +256,14 @@ func (s Store) UpdateUpstreamAgent(ctx context.Context, u UpstreamAgentUpdate) (
 			u.WorkspaceID, u.ProjectID, u.AgentID, nextVer, cur.ConnectionMode, cur.Role, cur.Endpoint, cur.AgentCard, cur.RuntimeMeta); err != nil {
 			return err
 		}
-		if err := refreshDraftPublication(ctx, tx, draftTargetRef{
-			Scope:     cur.Scope,
-			Alias:     cur.Alias,
-			AgentID:   cur.AgentID,
-			AgentCard: cur.AgentCard,
-		}, u.ExpectedVersion, nextVer); err != nil {
+		cur.Version = nextVer
+		if err := refreshAgentPublications(ctx, tx, cur); err != nil {
 			return err
 		}
-		cur.Version = nextVer
 		updated = cur
 		return nil
 	})
 	return updated, err
-}
-
-type draftTargetRef struct {
-	Scope
-	Alias     string
-	AgentID   string
-	GroupID   string
-	AgentCard json.RawMessage
-}
-
-func refreshDraftPublication(ctx context.Context, tx pgx.Tx, ref draftTargetRef, prevVer, nextVer int64) error {
-	targets, err := listDraftTargets(ctx, tx, ref, prevVer)
-	if err != nil {
-		return err
-	}
-	for _, tc := range targets {
-		if _, err := tx.Exec(ctx, `INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, ref.WorkspaceID, ref.ProjectID, tc.Alias, nextVer, tc.AgentCard); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO catalog_publication_members(workspace_id,project_id,alias,agent_id,revision,agent_version)
- SELECT $1,$2,$3,a.agent_id,$4,a.version FROM catalog_upstream_agents a
- WHERE a.workspace_id=$1 AND a.project_id=$2
-   AND (a.agent_id=nullif($5,'') OR a.agent_id IN (SELECT agent_id FROM catalog_agent_group_members WHERE workspace_id=$1 AND project_id=$2 AND group_id=nullif($6,'')))
- ON CONFLICT DO NOTHING`, ref.WorkspaceID, ref.ProjectID, tc.Alias, nextVer, ref.AgentID, ref.GroupID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE catalog_published_targets SET version=$4 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND version=$5 AND NOT enabled`,
-			ref.WorkspaceID, ref.ProjectID, tc.Alias, nextVer, prevVer); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s Store) DeleteUpstreamAgent(ctx context.Context, q Scope, agentID string) error {

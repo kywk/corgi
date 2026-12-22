@@ -357,6 +357,9 @@ func (h upstreamHandler) runtimes(ctx context.Context, q catalog.Scope, agents .
 func addPublication(out map[string]any, a catalog.UpstreamAgent, published map[string]catalog.Publication) {
 	p := published[a.Alias]
 	out["published"], out["publicationRevision"] = p.Live, max(p.Revision, 1)
+	if p.Publishable > 0 {
+		out["publishableRevision"] = p.Publishable
+	}
 }
 func (h upstreamHandler) toDetail(ctx context.Context, a catalog.UpstreamAgent) (map[string]any, error) {
 	published, err := h.cfg.Catalog.Publications(ctx, a.Scope, a.Alias)
