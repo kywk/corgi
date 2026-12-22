@@ -72,6 +72,8 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 每個新操作使用獨立的 messageId，先持久保存，再送出單一 data Part。範例中的固定值只供示意。對已確認採用本地排程的首次送件，Gateway 在 Workspace、Project、Client、Tenant 內以 messageId 去重。每次仍須通過授權、路由及速率檢查。任務保留期間，別名、傳入的 contextId 與輸入相同時沿用原任務，不重複保留費用或喚醒。改變內容會回 A2A 無效參數，錯誤詳情的 reason 是 idempotency_conflict，請停止重試並檢查操作鍵。
 
+本地首次派工每次請求仍須通過授權及速率檢查。收到回應前斷線時，先查原鍵。即使專案已滿，同鍵同內容可取回原任務，異內容仍回報 `idempotency_conflict`。只有新任務需要取得併發名額。遇到 429 請遵守 `Retry-After`，保留原鍵，勿另開操作。直接轉送上游的任務依上游契約處理。
+
 已知任務 ID 時以查件為先。本地補件沿用 taskId 和 contextId，使用新操作鍵。相同補件可憑原鍵辨識，不會再派工。此保證未涵蓋遠端轉送、已刪除任務或不明路由。受理結果不明且無法證明上述條件時保留待確認狀態，不可另發新鍵補送。三語 SDK 不會自動重試。
 
 ## 遺失回應與重新訂閱

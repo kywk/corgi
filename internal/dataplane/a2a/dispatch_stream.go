@@ -86,6 +86,17 @@ func captureRateLimit(ctx context.Context, err error) {
 	}
 }
 
+type initialLimiter interface {
+	PrepareInitial(context.Context, Caller) (scheduler.Admission, error)
+}
+
+func (s *dispatch) prepareInitial(ctx context.Context) (scheduler.Admission, error) {
+	if limit, ok := s.repo.(initialLimiter); ok && s.RateLimiter == nil {
+		return limit.PrepareInitial(ctx, s.Caller)
+	}
+	return nil, s.checkSendLimit(ctx, true)
+}
+
 func (s *dispatch) checkSendLimit(ctx context.Context, isNewTask bool) error {
 	var err error
 	if s.RateLimiter != nil {
@@ -311,10 +322,6 @@ func (s *dispatch) SendStream(ctx context.Context, m protocol.Message, attach at
 		yield(nil, apiError(protocol.ErrState))
 		return true
 	}
-	if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
-		yield(nil, apiError(err))
-		return true
-	}
 	if m.TaskID != "" {
 		prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)
 		if err != nil {
@@ -334,6 +341,11 @@ func (s *dispatch) SendStream(ctx context.Context, m protocol.Message, attach at
 	}
 	if p.Remote == nil {
 		return false
+	}
+	// Outbound streams fall through to Send, which charges the request once.
+	if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
+		yield(nil, apiError(err))
+		return true
 	}
 	s.runDirectStream(ctx, p, m, op, attach, yield)
 	return true

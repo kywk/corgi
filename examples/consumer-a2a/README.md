@@ -6,6 +6,8 @@
 
 新操作使用新的 messageId 和單一 data Part。服務整合時請先持久保存操作鍵，並遵循[重送限制](../../docs/guides/consumer-integration.md#首次送件與重送)。
 
+本地任務已受理但回應遺失時，請執行查件範例。專案額滿仍可找回原任務。重播仍檢查授權與速率，遇到 429 請遵守 `Retry-After`。
+
 ```json
 {"parts":[{"data":{"text":"整理筆記"}}]}
 ```

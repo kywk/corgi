@@ -11,7 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Admission runs after claiming a new operation key, before inserting the task.
+// It must only perform database work using the supplied transaction.
+type Admission func(context.Context, pgx.Tx) error
+
 type InitialSubmission struct {
+	Admission    Admission
 	Task         Task
 	MessageID    string
 	Input        json.RawMessage
@@ -87,7 +92,7 @@ func (e *Engine) submitOnce(ctx context.Context, r InitialSubmission, t Task) (T
 			return err
 		}
 		if r.Task.TaskID == "" {
-			return insertSubmittedTask(ctx, tx, t, r.Input, r.Requirements)
+			return r.insert(ctx, tx, t)
 		}
 		t, err = changeTask(ctx, tx, r.Task, Submitted)
 		if err == ErrConflict {
@@ -121,4 +126,13 @@ func (r InitialSubmission) replay(ctx context.Context, tx pgx.Tx, digest string)
 		return Task{}, ErrConflict
 	}
 	return task, err
+}
+
+func (r InitialSubmission) insert(ctx context.Context, tx pgx.Tx, t Task) error {
+	if r.Admission != nil {
+		if err := r.Admission(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return insertSubmittedTask(ctx, tx, t, r.Input, r.Requirements)
 }

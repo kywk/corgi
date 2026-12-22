@@ -243,9 +243,7 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 	if m.Resolution != "" && m.Resolution != p.Resolution {
 		return protocol.Task{}, protocol.ErrState
 	}
-	if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
-		return protocol.Task{}, err
-	}
+
 	ref := s.ref(p.Alias, m.TaskID)
 	ref.PublicationProjectID = p.PublicationProjectID
 	ref.ContextID, ref.Revision = m.ContextID, p.Revision
@@ -263,6 +261,11 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		}
 	} else if err := s.selectMemberForNewTask(ctx, &p); err != nil {
 		return protocol.Task{}, err
+	}
+	if p.Remote != nil || m.TaskID != "" {
+		if err := s.checkSendLimit(ctx, m.TaskID == ""); err != nil {
+			return protocol.Task{}, err
+		}
 	}
 	if p.Remote != nil {
 		return s.exchange(ctx, p, m, op)
@@ -293,8 +296,13 @@ func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Ta
 		maps.Copy(requirements, p.Requirements)
 		requirements[BudgetGate] = gate
 	}
+	admit, err := s.prepareInitial(ctx)
+	if err != nil {
+		return protocol.Task{}, err
+	}
 	t, created, err := s.Scheduler.SubmitInitial(ctx, scheduler.InitialSubmission{
-		Task: ref, MessageID: m.MessageID, Input: m.Input, Requirements: requirements,
+		Admission: admit,
+		Task:      ref, MessageID: m.MessageID, Input: m.Input, Requirements: requirements,
 	})
 	if err != nil {
 		return protocol.Task{}, submissionError(err)

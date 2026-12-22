@@ -25,6 +25,8 @@ v2 仍使用 [openapi-v1.json](../contracts/openapi-v1.json)。測試比對 [控
 
 未設定 `GATEWAY_TEST_DATABASE_URL` 時，需要 PostgreSQL 的測試會略過。若要在隔離環境驗證資料庫與服務啟停，準備 Docker 和 Flyway 後執行 `bash integration/gateway-v1.sh`。腳本建立暫時的 PostgreSQL 與 Redis，從空庫執行 Flyway migrate、validate，再以範本執行 Go 測試並檢查四種 Gateway 模式。
 
+使用本機 Docker Unix socket，預設在 `~/workspace/tests/corgi/gateway-v1` 建立獨立子目錄，可用 `GATEWAY_TEST_ROOT` 選擇其他測試目錄。腳本確認兩個資料目錄都是本輪 bind mount，結束時停止容器並刪除子目錄。共享 Redis 案例會停止已受理但尚未回覆的 Gateway 子程序，由存活副本按原鍵查件，再測試同鍵重播、衝突及名額限制。另以連線故障驗證 PostgreSQL 與 Redis 中斷時的拒絕及恢復。測試範圍見 [W6 驗收紀錄](../docs/requirements/ai-performance/w6.md)。
+
 [跨語言互通](agent-gateway/interop/README.md)與[監控規則](monitoring/README.md)可獨立驗證。`testdata/` 保留範例與 UI 腳本仍引用的合成資料。
 
 ## 部署後的消費端驗收

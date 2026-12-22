@@ -37,7 +37,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	if os.Getenv("CORGI_TEST_RECOVERY_CHILD") == "1" {
+	if os.Getenv("CORGI_TEST_RECOVERY_CHILD") != "" {
 		recoverAfterRestart(t)
 		return
 	}
@@ -290,14 +290,22 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 
 	mgrTarget, err := client.GetAgent(ctx, "proj-1", "mgr")
 	must(err)
-	mRes, err := client.SendMessage(ctx, mgrTarget, corgi.Object{
-		"configuration": corgi.Object{"returnImmediately": true},
-		"message":       corgi.Object{"messageId": "mm-1", "role": "ROLE_USER", "parts": []corgi.Object{{"data": corgi.Object{"goal": "query"}}}},
-	})
+	f := restartFixture{Agent: mgrTarget, DSN: dsn, APIKey: apiKey, Key: signKey}
+	f.Agent.CardURL = strings.TrimPrefix(f.Agent.CardURL, srv.URL)
+	var accepted string
+	if os.Getenv("GATEWAY_TEST_REDIS_ADDR") != "" {
+		_, err = db.Exec(ctx, "UPDATE catalog_projects SET max_concurrency=1 WHERE workspace_id='w' AND project_id='proj-1'")
+		must(err)
+		accepted = checkLostReply(t, f, client, mgrTarget)
+	}
+	mRes, err := client.SendMessage(ctx, mgrTarget, managerInput("query"))
 	must(err)
 	mTask := mRes["task"].(map[string]any)
 	mTaskID, mCtxID := mTask["id"].(string), mTask["contextId"].(string)
 
+	if accepted != "" && accepted != mTaskID {
+		t.Fatal("replay created a second task")
+	}
 	reqFrame := readWS()
 	var mReq outbound.A2ARequestPayload
 	must(json.Unmarshal(reqFrame.Payload, &mReq))
@@ -395,6 +403,6 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)
 	}
 	srv.Close()
-	mgrTarget.CardURL = strings.TrimPrefix(mgrTarget.CardURL, srv.URL)
-	restartFixture{Agent: mgrTarget, DSN: dsn, APIKey: apiKey, TaskID: mTaskID, Key: signKey}.run(t)
+	f.TaskID = mTaskID
+	f.run(t)
 }

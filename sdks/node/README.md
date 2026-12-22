@@ -4,6 +4,8 @@ Node.js 20+，原生 ESM，無外部依賴。執行 `npm test`，用 `npm pack` 
 
 範例的 messageId 由呼叫端為每個新操作產生並先保存。已知 task.id 時直接查件。只有已確認支援冪等的本地首次派工，才可在任務保留期間沿用原鍵與相同內容重送。異內容衝突應停止重試。詳見[首次送件與重送](../../docs/guides/consumer-integration.md#首次送件與重送)。
 
+本地重播仍檢查授權與速率，取回原任務不占第二個併發名額。遇到 429 請依 `Retry-After` 等待並查原鍵。呼叫方式與預設值不變。
+
 ```js
 import { Client, ProblemDetail, verifyReceipt, receiptURI } from '@whippet/corgi-sdk'
 

@@ -61,8 +61,12 @@ func recoverAfterRestart(t *testing.T) {
 	srv := httptest.NewUnstartedServer(nil)
 	ids := identity.New(db)
 	g := gateway{pool: db, ids: ids, catalog: catalog.Store{Pool: db}, redis: openTestRedis(t),
-		engine: &scheduler.Engine{DB: db, KeyID: "gw-k1", Key: f.Key},
+		engine: &scheduler.Engine{DB: db, KeyID: "gw-k1", Key: f.Key, TaskTimeout: time.Hour},
 		public: "http://" + srv.Listener.Addr().String()}
+	if os.Getenv("CORGI_TEST_RECOVERY_CHILD") == "drop" {
+		holdAcceptedReply(t, srv, g)
+		return
+	}
 	srv.Config.Handler, err = g.handler(config.DataPlane)
 	if err != nil {
 		t.Fatal(err)

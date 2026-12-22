@@ -2,7 +2,16 @@
 # Disposable V1 baseline and process smoke test. Only loopback ports are published.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-work=$(mktemp -d)
+umask 077
+socket=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+[[ ${DOCKER_HOST:-$socket} == unix://* ]] || { echo 'local Docker socket required' >&2; exit 1; }
+root=${GATEWAY_TEST_ROOT:-"$HOME/workspace/tests/corgi/gateway-v1"}
+mkdir -p "$root"
+root=$(cd "$root" && pwd -P)
+work=$(mktemp -d "$root/gateway-v1.XXXXXXXX")
+mkdir -p "$work/docker/postgres" "$work/docker/redis"
+export TMPDIR="$work"
+unset GATEWAY_TEST_REDIS_ADDR
 pg=
 cache=
 pid=
@@ -10,13 +19,21 @@ cleanup() {
   if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; fi
   if [[ -n "$pg" ]]; then docker stop "$pg" >/dev/null; fi
   if [[ -n "$cache" ]]; then docker stop "$cache" >/dev/null; fi
-  rm -f "$work/gateway" "$work/log"
-  rmdir "$work"
+  rm -rf -- "$work"
 }
 trap cleanup EXIT
 export POSTGRES_PASSWORD=$(openssl rand -hex 24)
-pg=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:17-alpine)
-cache=$(docker run --rm -d -p 127.0.0.1::6379 redis:7-alpine)
+pg=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 \
+  --mount "type=bind,source=$work/docker/postgres,target=/var/lib/postgresql/data" postgres:17-alpine)
+cache=$(docker run --rm -d -p 127.0.0.1::6379 \
+  --mount "type=bind,source=$work/docker/redis,target=/data" redis:7-alpine)
+check_mount() {
+  local actual
+  actual=$(docker inspect --format '{{range .Mounts}}{{println .Type .Source .Destination}}{{end}}' "$1")
+  [[ "$actual" == "bind $work/docker/$2 $3" ]] || { echo 'unexpected Docker mount' >&2; exit 1; }
+}
+check_mount "$pg" postgres /var/lib/postgresql/data
+check_mount "$cache" redis /data
 for i in {1..60}; do
   if docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 0.5
@@ -28,7 +45,10 @@ docker exec "$pg" createdb -U postgres baseline
 export FLYWAY_URL="jdbc:postgresql://$addr/baseline?sslmode=disable" FLYWAY_USER=postgres FLYWAY_PASSWORD="$POSTGRES_PASSWORD"
 bash scripts/flyway.sh migrate validate
 export GATEWAY_TEST_TEMPLATE_DATABASE=baseline
-go test -race -count=1 ./internal/... ./cmd/...
+# The process-loss case needs shared Redis. Other packages keep independent fixtures.
+GATEWAY_TEST_REDIS_ADDR="$GATEWAY_REDIS_ADDRS" go test -race -count=1 -timeout 2m -v \
+  -run '^(TestGatewaySeam2And3E2E|TestAdmissionDependencyOutage)$' ./cmd/corgi-gateway ./internal/dataplane/a2a/store
+go test -race -count=1 -skip '^(TestGatewaySeam2And3E2E|TestAdmissionDependencyOutage)$' ./contracts/... ./internal/... ./cmd/...
 export GATEWAY_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$addr/baseline?sslmode=disable"
 export GATEWAY_ENCRYPTION_KEY=$(openssl rand -base64 32)
 export GATEWAY_SIGNING_SEED=$(openssl rand -base64 32)

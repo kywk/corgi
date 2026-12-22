@@ -59,6 +59,8 @@ Corgi-Message-Id: bW0tMQ
 
 同一 Workspace、Project、Client、Tenant 內的首次送件與補件共用鍵空間。兩次操作應各有自己的鍵。同鍵須維持動作、別名、傳入的 contextId、目標 taskId 和資料內容相同，重複補件不重啟任務，內容衝突以 idempotency_conflict 識別。鍵隨任務刪除。遠端轉送不在此保證範圍內。
 
+本地首次送件先檢查授權與速率，再由操作鍵決定是否建立任務。只有新任務檢查併發名額，並在同一交易內寫入操作鍵與任務。額滿拒絕時兩者一併回滾。相同操作的重播仍適用速率限制。
+
 ## 選用的 A2A Extensions
 
 Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-Extensions` 請求標頭列出需要的 URI，可單選或同時啟用。以下為名片片段。
