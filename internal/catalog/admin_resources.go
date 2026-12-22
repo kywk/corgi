@@ -233,6 +233,13 @@ func (s Store) ResourceVersions(ctx context.Context, c ResourceCommand, f Resour
 	return pgx.CollectRows(rows, pgx.RowTo[ResourceVersion])
 }
 
+// ResourceVersion includes the settings that ResourceVersions leaves out.
+func (s Store) ResourceVersion(ctx context.Context, c ResourceCommand, revision int64) (ResourceVersion, error) {
+	var v ResourceVersion
+	err := s.Pool.QueryRow(ctx, "SELECT publication FROM catalog_resource_versions"+resourceWhere+" AND version=$4 AND publication IS NOT NULL", c.WorkspaceID, c.ProjectID, c.ResourceID, revision).Scan(&v)
+	return v, err
+}
+
 func (s Store) ArchiveResource(ctx context.Context, c ResourceCommand) (AdminResource, error) {
 	record := Lifecycle{ResourceActor{"human", c.Actor}, time.Now().UTC(), c.ChangeReasonCode}
 	rows, err := s.Pool.Query(ctx, `UPDATE catalog_resources r SET archive=coalesce(archive,$4),archive_key=$5`+resourceWhere+`

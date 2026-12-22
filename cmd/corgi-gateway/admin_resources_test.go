@@ -19,6 +19,11 @@ func TestAdminSkillContract(t *testing.T) {
 	if len(v["versions"].([]any)) != 1 {
 		t.Fatal(v)
 	}
+	published := call("GET", item+"/versions/1", "", 200)
+	if published["settings"].(map[string]any)["textBody"] != "技能" {
+		t.Fatal(published)
+	}
+	call("GET", item+"/versions/2", "", 404)
 	call("POST", item+"/archive", `{"changeReasonCode":"retire","idempotencyKey":"archive"}`, 200)
 	call("GET", path, "", 200)
 	call("POST", path, `{"kind":"skill","idempotencyKey":"another",`+settings+"}", 201)

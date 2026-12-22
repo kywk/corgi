@@ -39,6 +39,7 @@ func (g gateway) resourceAdminOperations() map[string]cp.Operation {
 		"putProjectAgentResourceDraft":     resourceOperation(g.catalog.PutResourceDraft),
 		"publishProjectAgentResource":      resourceOperation(g.catalog.PublishResource),
 		"listProjectAgentResourceVersions": g.listResourceVersions,
+		"getProjectAgentResourceVersion":   g.getResourceVersion,
 		"archiveProjectAgentResource":      resourceOperation(g.catalog.ArchiveResource),
 	}
 }
@@ -71,6 +72,14 @@ func (g gateway) listResourceVersions(ctx context.Context, c cp.Command) (any, e
 	}
 	page["versions"] = items
 	return page, err
+}
+
+func (g gateway) getResourceVersion(ctx context.Context, c cp.Command) (any, error) {
+	revision, err := strconv.ParseInt(c.Path["revision"], 10, 64)
+	if err != nil || revision < 1 {
+		return nil, catalog.ErrInvalid
+	}
+	return g.catalog.ResourceVersion(ctx, catalog.ResourceCommand{Scope: adminProjectScope(c), ResourceID: c.Path["resourceId"]}, revision)
 }
 
 func resourceFilter(q url.Values) (catalog.ResourceFilter, error) {

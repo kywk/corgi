@@ -198,7 +198,7 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		"listSubprojectAccess", "createSubprojectAccess", "updateSubprojectAccess", "updateSubprojectPolicy",
 		"listProjectAgentResources", "createProjectAgentResource", "getProjectAgentResourceDraft",
 		"putProjectAgentResourceDraft", "publishProjectAgentResource",
-		"listProjectAgentResourceVersions", "archiveProjectAgentResource":
+		"listProjectAgentResourceVersions", "getProjectAgentResourceVersion", "archiveProjectAgentResource":
 		if scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
