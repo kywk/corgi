@@ -11,6 +11,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/whippet/corgi/internal/scheduler/outbound"
@@ -44,6 +45,20 @@ func (m *memRedisSrv) execSub(conn net.Conn, channels []string, subCh *chan stri
 		*subCh <- fmt.Sprintf("*3\r\n$9\r\nsubscribe\r\n$%d\r\n%s\r\n:%d\r\n", len(ch), ch, i+1)
 	}
 	m.mu.Unlock()
+}
+
+// awaitSubscriber waits for the hub to subscribe. Redis drops commands published before that.
+func (m *memRedisSrv) awaitSubscriber(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		m.mu.Lock()
+		n := len(m.subs)
+		m.mu.Unlock()
+		if n > 0 {
+			return
+		}
+	}
+	t.Fatal("hub did not subscribe to its command channel")
 }
 
 func (m *memRedisSrv) execPub(conn net.Conn, ch, payload string) {

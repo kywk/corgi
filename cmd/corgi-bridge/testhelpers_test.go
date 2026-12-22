@@ -40,7 +40,7 @@ type bridgeTestEnv struct {
 
 func setupBridgeTestEnv(t *testing.T, rejectWS bool) *bridgeTestEnv {
 	t.Helper()
-	rdb := openMemRedis(t)
+	rdb, redisSrv := openMemRedis(t)
 	eng := newBridgeFakeEngine()
 	bill := &bridgeFakeBilling{}
 	objs, err := artifact.OpenLocal(t.TempDir())
@@ -71,6 +71,7 @@ func setupBridgeTestEnv(t *testing.T, rejectWS bool) *bridgeTestEnv {
 		cancel()
 		<-done
 	})
+	redisSrv.awaitSubscriber(t)
 
 	mux := http.NewServeMux()
 	if rejectWS {
@@ -292,7 +293,7 @@ func (b *bridgeFakeBilling) RecordUsageLedger(_ context.Context, _ billing.Task,
 	return nil
 }
 
-func openMemRedis(t *testing.T) r.UniversalClient {
+func openMemRedis(t *testing.T) (r.UniversalClient, *memRedisSrv) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -303,7 +304,7 @@ func openMemRedis(t *testing.T) r.UniversalClient {
 	t.Cleanup(func() { _ = ln.Close() })
 	c := redis.New(r.UniversalOptions{Addrs: []string{ln.Addr().String()}})
 	t.Cleanup(func() { _ = c.Close() })
-	return c
+	return c, srv
 }
 
 type memEntry struct {
