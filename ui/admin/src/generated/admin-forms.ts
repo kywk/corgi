@@ -1475,7 +1475,7 @@ export const schemas = {
       "period",
       "currency",
       "mode",
-      "limitMinor",
+      "limitMicros",
       "expectedVersion",
       "reason"
     ],
@@ -1511,9 +1511,9 @@ export const schemas = {
           "shadow"
         ]
       },
-      "limitMinor": {
+      "limitMicros": {
         "type": "string",
-        "description": "十進位字串，範圍為 0 至 9223372036854775807，單位為最小貨幣單位。"
+        "description": "十進位字串，範圍為 0 至 9223372036854775807，單位為幣別一單位的百萬分之一。"
       },
       "expectedVersion": {
         "type": "integer",
@@ -1566,7 +1566,7 @@ export const schemas = {
   },
   "CostUnsigned": {
     "type": "string",
-    "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。"
+    "description": "精確的非負十進位整數。名稱以 Micros 結尾的金額，單位為幣別一單位的百萬分之一，例如 USD 的 12500 為 0.0125 美元，與 Agent 回報的 estimatedCost 同一基準。"
   },
   "AccessClientId": {
     "type": "string"

@@ -265,12 +265,12 @@ func TestBillingAdaptersWireResponses(t *testing.T) {
 		t.Fatalf("unexpected empty task budget: %+v", tb0)
 	}
 	tb1 := doAdminJSON(t, srv, origin, ck, csrf, "PUT", "/v1/admin/workspaces/w/task-budgets",
-		`{"scope":"key","subjectId":"key-1","period":"day","currency":"USD","mode":"hard","limitMinor":"500","expectedVersion":0,"reason":"cap"}`, 200)
-	if tb1["limitMinor"] != "500" || tb1["version"].(float64) != 1 {
+		`{"scope":"key","subjectId":"key-1","period":"day","currency":"USD","mode":"hard","limitMicros":"500","expectedVersion":0,"reason":"cap"}`, 200)
+	if tb1["limitMicros"] != "500" || tb1["version"].(float64) != 1 {
 		t.Fatalf("unexpected PutTaskBudget: %+v", tb1)
 	}
 	doAdminJSON(t, srv, origin, ck, csrf, "PUT", "/v1/admin/workspaces/w/task-budgets",
-		`{"scope":"key","subjectId":"key-1","period":"day","currency":"USD","mode":"hard","limitMinor":"600","expectedVersion":0,"reason":"stale"}`, 409)
+		`{"scope":"key","subjectId":"key-1","period":"day","currency":"USD","mode":"hard","limitMicros":"600","expectedVersion":0,"reason":"stale"}`, 409)
 
 	cb := doAdminJSON(t, srv, origin, ck, csrf, "PUT", "/v1/admin/workspaces/w/projects/"+pid+"/cost-budgets/USD",
 		`{"expectedVersion":0,"period":"month","mode":"hard","warningMicros":"100","limitMicros":"1000"}`, 200)

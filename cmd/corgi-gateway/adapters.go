@@ -286,8 +286,8 @@ func (r costBudgetRepo) PutTaskBudget(ctx context.Context, ws string, body json.
 		return nil, billing.ErrInvalid
 	}
 	var req struct {
-		Scope, SubjectID, Period, Currency, Mode, LimitMinor, Reason string
-		ExpectedVersion                                              int64
+		Scope, SubjectID, Period, Currency, Mode, LimitMicros, Reason string
+		ExpectedVersion                                               int64
 	}
 	if json.Unmarshal(body, &req) != nil {
 		return nil, billing.ErrInvalid
@@ -302,7 +302,7 @@ func (r costBudgetRepo) PutTaskBudget(ctx context.Context, ws string, body json.
 	}
 	return r.g.billing.PutTaskBudget(ctx, billing.TaskBudgetInput{
 		WorkspaceID: ws, Scope: req.Scope, SubjectID: req.SubjectID, ClientID: clientID,
-		Period: req.Period, Currency: req.Currency, Mode: req.Mode, LimitMinor: req.LimitMinor,
+		Period: req.Period, Currency: req.Currency, Mode: req.Mode, LimitMicros: req.LimitMicros,
 		ExpectedVersion: req.ExpectedVersion, Reason: req.Reason,
 	})
 }

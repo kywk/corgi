@@ -16,9 +16,9 @@ func TestFourLayerBudget(t *testing.T) {
 		t.Run(level, func(t *testing.T) {
 			balances := make([]balance, 4)
 			for j := range balances {
-				balances[j] = balance{"100", "0", "0", "0"}
+				balances[j] = balance{"100", "0", "0", "0", true}
 			}
-			balances[i] = balance{"1", "0.6", "0.1", "0"}
+			balances[i] = balance{"1", "0.6", "0.1", "0", true}
 			if err := checkBudget(balances, "0.3"); err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +33,7 @@ func TestFourLayerBudget(t *testing.T) {
 			if err := checkBudget(balances, "0.2"); err != nil {
 				t.Fatal(err)
 			}
-			balances[i] = balance{"1", "0.8", "0.1", "0"}
+			balances[i] = balance{"1", "0.8", "0.1", "0", true}
 			if err := checkBudget(balances, "0.1"); err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +150,7 @@ func TestUsageLedgerAndBudgetDB(t *testing.T) {
 	now := time.Now().UTC()
 	pol := BudgetPolicy{
 		WorkspaceID: "w", PolicyID: "pol-ws", ProjectID: "p1", ClientID: "c1", KeyID: "k1",
-		Amount: "10.0", Currency: "USD", PeriodStart: now.Add(-time.Hour), PeriodEnd: now.Add(time.Hour),
+		Amount: "10.0", Currency: "USD", Period: "month",
 	}
 	if err := store.PutBudgetPolicy(ctx, pol); err != nil {
 		t.Fatal(err)
@@ -285,14 +285,14 @@ func TestTaskAndCostBudgetDB(t *testing.T) {
 	}
 	created, err := store.PutTaskBudget(ctx, TaskBudgetInput{
 		WorkspaceID: "w", Scope: "parent", SubjectID: "p1", Period: "month", Currency: "USD",
-		Mode: "hard", LimitMinor: "100", ExpectedVersion: 0, Reason: "init",
+		Mode: "hard", LimitMicros: "100000000", ExpectedVersion: 0, Reason: "init",
 	})
-	if err != nil || created.Version != 1 || created.Mode != "hard" || created.LimitMinor != "100" {
+	if err != nil || created.Version != 1 || created.Mode != "hard" || created.LimitMicros != "100000000" {
 		t.Fatalf("PutTaskBudget create = %+v, err=%v", created, err)
 	}
 	if _, err := store.PutTaskBudget(ctx, TaskBudgetInput{
 		WorkspaceID: "w", Scope: "parent", SubjectID: "p1", Period: "month", Currency: "USD",
-		Mode: "shadow", LimitMinor: "200", ExpectedVersion: 0,
+		Mode: "shadow", LimitMicros: "200000000", ExpectedVersion: 0,
 	}); !errors.Is(err, ErrReservation) || !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale v0 err = %v, want ErrReservation/ErrConflict", err)
 	}
@@ -310,14 +310,14 @@ func TestTaskAndCostBudgetDB(t *testing.T) {
 	}
 	_ = r2
 	got, err := store.GetTaskBudget(ctx, q)
-	if err != nil || got.SettledMinor != "25" || got.ReservedMinor != "40" || got.Version != 1 || got.Mode != "hard" {
+	if err != nil || got.SettledMicros != "25000000" || got.ReservedMicros != "40000000" || got.Version != 1 || got.Mode != "hard" {
 		t.Fatalf("GetTaskBudget usage = %+v, err=%v", got, err)
 	}
 	updated, err := store.PutTaskBudget(ctx, TaskBudgetInput{
 		WorkspaceID: "w", Scope: "parent", SubjectID: "p1", Period: "month", Currency: "USD",
-		Mode: "shadow", LimitMinor: "200", ExpectedVersion: 1, Reason: "bump",
+		Mode: "shadow", LimitMicros: "200000000", ExpectedVersion: 1, Reason: "bump",
 	})
-	if err != nil || updated.Version != 2 || updated.Mode != "shadow" || updated.SettledMinor != "25" || updated.ReservedMinor != "40" {
+	if err != nil || updated.Version != 2 || updated.Mode != "shadow" || updated.SettledMicros != "25000000" || updated.ReservedMicros != "40000000" {
 		t.Fatalf("PutTaskBudget update = %+v, err=%v", updated, err)
 	}
 	cb, err := store.PutCostBudget(ctx, CostBudgetInput{

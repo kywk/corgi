@@ -3032,7 +3032,7 @@ export interface components {
             type: "agent" | "group";
             id: components["schemas"]["Identifier"];
         };
-        /** @description 精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。 */
+        /** @description 精確的非負十進位整數。名稱以 Micros 結尾的金額，單位為幣別一單位的百萬分之一，例如 USD 的 12500 為 0.0125 美元，與 Agent 回報的 estimatedCost 同一基準。 */
         CostUnsigned: string;
         AdminCostTotal: {
             currency: components["schemas"]["CostCurrency"] | null;
@@ -3370,11 +3370,11 @@ export interface components {
             currency: components["schemas"]["CostCurrency"];
             /** @enum {string} */
             mode: "none" | "hard" | "shadow";
-            limitMinor: string;
+            limitMicros: string;
             /** Format: int64 */
             version: number;
-            settledMinor: string;
-            reservedMinor: string;
+            settledMicros: string;
+            reservedMicros: string;
             /** @enum {string} */
             state: "normal" | "hard_limit_reached" | "shadow_limit_reached" | "unpriced";
             /** Format: date-time */
@@ -3391,8 +3391,8 @@ export interface components {
             currency: components["schemas"]["CostCurrency"];
             /** @enum {string} */
             mode: "hard" | "shadow";
-            /** @description 十進位字串，範圍為 0 至 9223372036854775807，單位為最小貨幣單位。 */
-            limitMinor: string;
+            /** @description 十進位字串，範圍為 0 至 9223372036854775807，單位為幣別一單位的百萬分之一。 */
+            limitMicros: string;
             /** Format: int64 */
             expectedVersion: number;
             reason: string;
@@ -7624,7 +7624,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 期間用量與現行門檻，金額為最小貨幣單位。 */
+            /** @description 期間用量與現行門檻。預算按 UTC 日或月自動換期，用量依任務受理時間歸期。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
@@ -7663,7 +7663,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 期間用量與現行門檻，金額為最小貨幣單位。 */
+            /** @description 期間用量與現行門檻。預算按 UTC 日或月自動換期，用量依任務受理時間歸期。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];

@@ -7721,7 +7721,7 @@
         ],
         "responses": {
           "200": {
-            "description": "期間用量與現行門檻，金額為最小貨幣單位。",
+            "description": "期間用量與現行門檻。預算按 UTC 日或月自動換期，用量依任務受理時間歸期。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -7844,7 +7844,7 @@
         },
         "responses": {
           "200": {
-            "description": "期間用量與現行門檻，金額為最小貨幣單位。",
+            "description": "期間用量與現行門檻。預算按 UTC 日或月自動換期，用量依任務受理時間歸期。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -14887,7 +14887,7 @@
       },
       "CostUnsigned": {
         "type": "string",
-        "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。",
+        "description": "精確的非負十進位整數。名稱以 Micros 結尾的金額，單位為幣別一單位的百萬分之一，例如 USD 的 12500 為 0.0125 美元，與 Agent 回報的 estimatedCost 同一基準。",
         "pattern": "^[0-9]+$"
       },
       "AdminCostTotal": {
@@ -16367,10 +16367,10 @@
           "period",
           "currency",
           "mode",
-          "limitMinor",
+          "limitMicros",
           "version",
-          "settledMinor",
-          "reservedMinor",
+          "settledMicros",
+          "reservedMicros",
           "state",
           "from",
           "before"
@@ -16409,7 +16409,7 @@
               "shadow"
             ]
           },
-          "limitMinor": {
+          "limitMicros": {
             "type": "string",
             "pattern": "^[0-9]+$"
           },
@@ -16418,11 +16418,11 @@
             "minimum": 0,
             "format": "int64"
           },
-          "settledMinor": {
+          "settledMicros": {
             "type": "string",
             "pattern": "^[0-9]+$"
           },
-          "reservedMinor": {
+          "reservedMicros": {
             "type": "string",
             "pattern": "^[0-9]+$"
           },
@@ -16454,7 +16454,7 @@
           "period",
           "currency",
           "mode",
-          "limitMinor",
+          "limitMicros",
           "expectedVersion",
           "reason"
         ],
@@ -16491,9 +16491,9 @@
               "shadow"
             ]
           },
-          "limitMinor": {
+          "limitMicros": {
             "type": "string",
-            "description": "十進位字串，範圍為 0 至 9223372036854775807，單位為最小貨幣單位。",
+            "description": "十進位字串，範圍為 0 至 9223372036854775807，單位為幣別一單位的百萬分之一。",
             "pattern": "^[0-9]+$"
           },
           "expectedVersion": {

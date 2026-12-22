@@ -171,7 +171,7 @@ export const rules: Partial<Record<Operation, ActionRule>> = {
     note: '同一個對象、週期與幣別只有一份預算，送出後會取代原本的設定。',
     defaults: { expectedVersion: 0, currency: 'TWD' },
     internal: ['expectedVersion'],
-    help: { subjectId: subjectHelp, currency: '三碼大寫幣別，例如 TWD。', limitMinor: `只接受整數，${amountHelp}` },
+    help: { subjectId: subjectHelp, currency: '三碼大寫幣別，例如 TWD。', limitMicros: `預算每天或每月自動重新計算，${amountHelp}` },
     finish: taskBudgetVersion,
   },
   getTaskBudget: { defaults: { currency: 'TWD' }, help: { subjectId: subjectHelp } },

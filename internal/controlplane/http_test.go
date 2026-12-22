@@ -556,11 +556,11 @@ func (fakeGroupReviewBilling) ListCosts(context.Context, string, url.Values) (an
 }
 func (fakeGroupReviewBilling) GetTaskBudget(context.Context, string, url.Values) (any, error) {
 	now := time.Now().UTC()
-	return map[string]any{"scope": "workspace", "subjectId": "w", "period": "day", "currency": "USD", "mode": "none", "limitMinor": "0", "version": 0, "settledMinor": "0", "reservedMinor": "0", "state": "normal", "from": now, "before": now.Add(24 * time.Hour)}, nil
+	return map[string]any{"scope": "workspace", "subjectId": "w", "period": "day", "currency": "USD", "mode": "none", "limitMicros": "0", "version": 0, "settledMicros": "0", "reservedMicros": "0", "state": "normal", "from": now, "before": now.Add(24 * time.Hour)}, nil
 }
 func (fakeGroupReviewBilling) PutTaskBudget(context.Context, string, json.RawMessage) (any, error) {
 	now := time.Now().UTC()
-	return map[string]any{"scope": "workspace", "subjectId": "w", "period": "day", "currency": "USD", "mode": "hard", "limitMinor": "100", "version": 1, "settledMinor": "0", "reservedMinor": "0", "state": "normal", "from": now, "before": now.Add(24 * time.Hour)}, nil
+	return map[string]any{"scope": "workspace", "subjectId": "w", "period": "day", "currency": "USD", "mode": "hard", "limitMicros": "100", "version": 1, "settledMicros": "0", "reservedMicros": "0", "state": "normal", "from": now, "before": now.Add(24 * time.Hour)}, nil
 }
 func (fakeGroupReviewBilling) PutCostBudget(context.Context, catalog.Scope, string, json.RawMessage) (any, error) {
 	return map[string]any{"period": "month", "mode": "hard", "warningMicros": "100", "limitMicros": "1000", "version": 1}, nil
@@ -612,6 +612,6 @@ func TestGroupReviewAndCostBudgetOperations(t *testing.T) {
 	call("GET /v1/admin/workspaces/{workspaceId}/projects/{projectId}/reviews", "GET", "/v1/admin/workspaces/w/projects/p/reviews", "", pv)
 	call("GET /v1/admin/costs", "GET", "/v1/admin/costs", "", nil)
 	call("GET /v1/admin/workspaces/{workspaceId}/task-budgets", "GET", "/v1/admin/workspaces/w/task-budgets?scope=workspace&subjectId=w&period=day&currency=USD", "", map[string]string{"workspaceId": "w"})
-	call("PUT /v1/admin/workspaces/{workspaceId}/task-budgets", "PUT", "/v1/admin/workspaces/w/task-budgets", `{"scope":"workspace","subjectId":"w","period":"day","currency":"USD","mode":"hard","limitMinor":"100","expectedVersion":0,"reason":"test"}`, map[string]string{"workspaceId": "w"})
+	call("PUT /v1/admin/workspaces/{workspaceId}/task-budgets", "PUT", "/v1/admin/workspaces/w/task-budgets", `{"scope":"workspace","subjectId":"w","period":"day","currency":"USD","mode":"hard","limitMicros":"100","expectedVersion":0,"reason":"test"}`, map[string]string{"workspaceId": "w"})
 	call("PUT /v1/admin/workspaces/{workspaceId}/projects/{projectId}/cost-budgets/{currency}", "PUT", "/v1/admin/workspaces/w/projects/p/cost-budgets/USD", `{"expectedVersion":0,"period":"month","mode":"hard","warningMicros":"100","limitMicros":"1000"}`, map[string]string{"workspaceId": "w", "projectId": "p", "currency": "USD"})
 }

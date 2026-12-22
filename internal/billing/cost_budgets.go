@@ -26,19 +26,15 @@ type CostBudgetAlert struct {
 }
 
 // queryCostBudgets counts usage the way checkCharge does: settlements plus
-// live holds. Windows that already ended stay listed because callers need the
-// version to renew them.
+// live holds in the current window.
 func queryCostBudgets(ctx context.Context, tx pgx.Tx, f CostFilter) ([]CostBudgetAlert, error) {
-	rows, err := tx.Query(ctx, `SELECT p.workspace_id,p.project_id,split_part(right(p.policy_id,-length('cb:'||p.project_id||':')),':',1),
- p.mode,p.currency,p.warning_amount::text,p.amount::text,p.period_start,p.period_end,p.version,
+	rows, err := tx.Query(ctx, `SELECT p.workspace_id,p.project_id,p.period,
+ p.mode,p.currency,p.warning_amount::text,p.amount::text,w.since,w.until,p.version,
  coalesce(sum(s.amount),0)::text,
  coalesce(sum(r.amount) FILTER (WHERE r.settled_at IS NULL AND r.expires_at>statement_timestamp()),0)::text
- FROM billing_budget_policies p
- LEFT JOIN billing_budget_reservations r ON r.workspace_id=p.workspace_id AND r.policy_id=p.policy_id
- LEFT JOIN billing_budget_settlements s ON s.workspace_id=r.workspace_id AND s.policy_id=r.policy_id AND s.reservation_id=r.reservation_id
- WHERE p.workspace_id=ANY($1::text[]) AND ($2='' OR p.project_id=$2) AND ($3='' OR p.currency=$3)
+ FROM billing_budget_policies p`+currentWindow+` WHERE p.workspace_id=ANY($1::text[]) AND ($2='' OR p.project_id=$2) AND ($3='' OR p.currency=$3)
  AND p.mode IN ('hard','shadow') AND starts_with(p.policy_id,'cb:'||p.project_id||':')
- GROUP BY p.workspace_id,p.policy_id
+ GROUP BY p.workspace_id,p.policy_id,w.since,w.until
  ORDER BY p.workspace_id,p.policy_id`, f.WorkspaceIDs, f.ProjectID, f.Currency)
 	if err != nil {
 		return nil, err

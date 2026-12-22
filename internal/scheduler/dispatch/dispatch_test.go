@@ -89,10 +89,9 @@ func TestRosterSubprojectScopeAndAutoSelectAndBilling(t *testing.T) {
 	env.createUpstreamAndPublish(t, "parent", "w-off", "w-off", "outbound", "worker", "", 1, nil, false)
 	tokChild := env.createUpstreamAndPublish(t, "child", "w-child", "w-child", "outbound", "worker", "", 2, nil, false)
 
-	now := time.Now().UTC()
 	if err := env.bill.PutBudgetPolicy(ctx, billing.BudgetPolicy{
 		WorkspaceID: "ws", PolicyID: "pol-1", ProjectID: "parent",
-		Amount: "2.00", Currency: "USD", PeriodStart: now.Add(-time.Hour), PeriodEnd: now.Add(time.Hour),
+		Amount: "2.00", Currency: "USD", Period: "month",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -356,10 +355,9 @@ func TestCancelCascadeAcrossDataplaneA2A(t *testing.T) {
 	tokOut1 := env.createUpstreamAndPublish(t, "p1", "w-out1", "w-out1", "outbound", "worker", "", 1, nil, false)
 	env.createUpstreamAndPublish(t, "p1", "w-dir1", "w-dir1", "direct", "worker", "https://dir.invalid/a2a", 1, nil, false)
 
-	now := time.Now().UTC()
 	if err := env.bill.PutBudgetPolicy(ctx, billing.BudgetPolicy{
 		WorkspaceID: "ws", PolicyID: "pol-c", ProjectID: "p1",
-		Amount: "10.00", Currency: "USD", PeriodStart: now.Add(-time.Hour), PeriodEnd: now.Add(time.Hour),
+		Amount: "10.00", Currency: "USD", Period: "month",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +389,7 @@ func TestCancelCascadeAcrossDataplaneA2A(t *testing.T) {
 	if _, err := env.engine.StartAttempt(ctx, c2.TaskKey, "p1", "w-dir1", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	res, err := env.bill.Reserve(ctx, billing.Task{WorkspaceID: "ws", ProjectID: "p1", TaskID: c1.TaskID}, "", "4.00", "USD", now.Add(time.Hour))
+	res, err := env.bill.Reserve(ctx, billing.Task{WorkspaceID: "ws", ProjectID: "p1", TaskID: c1.TaskID}, "", "4.00", "USD", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,10 +458,9 @@ func TestDirectAutoSelectResumeOperationAndAsyncWorkingPG(t *testing.T) {
 		json.RawMessage(`{"modelProfile":"fast","skills":["sql"]}`)); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
 	if err := env.bill.PutBudgetPolicy(ctx, billing.BudgetPolicy{
 		WorkspaceID: "ws", PolicyID: "pol-dir", ProjectID: "p1",
-		Amount: "5.00", Currency: "USD", PeriodStart: now.Add(-time.Hour), PeriodEnd: now.Add(time.Hour),
+		Amount: "5.00", Currency: "USD", Period: "month",
 	}); err != nil {
 		t.Fatal(err)
 	}

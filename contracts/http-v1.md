@@ -788,7 +788,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 ### 任務成功費預算與彙總
 
-管理路徑為 `/v1/admin/workspaces/{workspace_id}/task-budgets`。GET 必填 `scope`、`subject_id`、`period`、`currency` 四個查詢參數。`subject_id` 必須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`，使用正式主體 ID，不能用外部 ID 取代。選填 `at` 為 RFC 3339 時間，預設查當期。依任務接受時間歸入 UTC 日（day）或曆月（month），含起點、不含終點。歷史用量採現行門檻比較。金額為最小貨幣單位十進位字串，不換匯。模型費的 micros 預算仍獨立檢查。
+管理路徑為 `/v1/admin/workspaces/{workspace_id}/task-budgets`。GET 必填 `scope`、`subject_id`、`period`、`currency` 四個查詢參數。`subject_id` 必須符合 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`，使用正式主體 ID，不能用外部 ID 取代。選填 `at` 為 RFC 3339 時間，預設查當期。依任務接受時間歸入 UTC 日（day）或曆月（month），含起點、不含終點。換期自動發生，不必重新設定，新週期從零起算。跨期才結算的任務仍計入受理當期。歷史用量採現行門檻比較。`limitMicros`、`settledMicros`、`reservedMicros` 為幣別一單位的百萬分之一，以十進位字串傳送，不換匯。例如 USD `12500` 等於 Agent 回報的 `estimatedCost: "0.0125"`。`shadow` 只統計，不會拒絕任務。Project 成本預算另行檢查。
 
 | scope | subject_id | 用量與權限 |
 | --- | --- | --- |
@@ -824,9 +824,9 @@ GET、PUT 成功均回 200。未設定時 mode 為 none、version 為 0、limit_
 | GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`agent_id`、`currency`、`source`、`at_basis`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
 | PUT `P/cost-budgets/{currency}` | `{expected_version,period,mode,warning_micros,limit_micros}` | 當前週期、門檻設定與 version |
 
-價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。價目依模型版本、出口及 `route_key` 指向核准綁定，省略 `route_key` 時為 `primary`。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。每次路由嘗試在預留時選當下最新生效的該路由價目，保存該版本、幣別、費率、上界及原計費週期。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
+價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為幣別一單位的百萬分之一／token，以十進位字串傳送。價目依模型版本、出口及 `route_key` 指向核准綁定，省略 `route_key` 時為 `primary`。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。每次路由嘗試在預留時選當下最新生效的該路由價目，保存該版本、幣別、費率、上界及原計費週期。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
 
-預算以 Project、幣別分開，`period` 為 UTC 日 `day` 或曆月 `month`。金額以十進位字串的 `*_micros` 表示。警示比較當前週期的已估成本與尚未對帳的預留。狀態為 `normal`、`warning`、`shadow_limit_reached` 或 `hard_limit_reached`。影子模式可觀測預算門檻並繼續放行。含硬上限的 Project 僅允許可以預留及結算的受管路由，每個啟用的幣別須配置 `hard` 或明確的 `shadow` 預算。預留以同一交易核對現有結算、保留額與新呼叫的最壞成本，跨實例共用資料庫額度。額度不足回 409 `model_cost_budget_exhausted`，路由、協定或請求無法證明成本上界時回 403 `model_cost_route_unavailable`。沒有模型的本機任務可照常派工。
+預算以 Project、幣別分開，`period` 為 UTC 日 `day` 或曆月 `month`。金額以十進位字串的 `*_micros` 表示，單位為幣別一單位的百萬分之一。預算每日或每月自動換期。警示比較當前週期的已估成本與尚未對帳的預留。狀態為 `normal`、`warning`、`shadow_limit_reached` 或 `hard_limit_reached`。影子模式可觀測預算門檻並繼續放行。含硬上限的 Project 僅允許可以預留及結算的受管路由，每個啟用的幣別須配置 `hard` 或明確的 `shadow` 預算。預留以同一交易核對現有結算、保留額與新呼叫的最壞成本，跨實例共用資料庫額度。額度不足回 409 `model_cost_budget_exhausted`，路由、協定或請求無法證明成本上界時回 403 `model_cost_route_unavailable`。沒有模型的本機任務可照常派工。
 
 人工對帳用相同路由嘗試的識別碼更新證據。 `succeeded`、`failed` 或 `unknown` 可提供已回報的 `usage.input_tokens` 和 `usage.output_tokens`，缺少的欄位保持未知。僅有可核實的未送出證據時，才能使用 `not_sent` 釋放可能送出的預留。已結算的事實、價目與原週期保留。相衝突的已知狀態或用量回 409 `idempotency_conflict`。供應商報告無效或超過核准上界時，保留原預留、已取得的測值與 `usage_invalid` 或 `usage_out_of_bounds` 原因碼，對該模型版本及路由停止硬上限放行。
 

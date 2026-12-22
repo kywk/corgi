@@ -65,7 +65,7 @@ export function formatRelative(iso: unknown, now = Date.now()): string {
 }
 
 const amount = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 6 });
-/** API 以字串傳回微單位，避免浮點誤差。 */
+/** API 以字串傳回幣別一單位的百萬分之一，避免浮點誤差。 */
 export function formatMicros(micros: unknown, currency?: unknown): string {
   if (micros == null || micros === '') return '—';
   return `${currency ? `${currency} ` : ''}${amount.format(Number(micros) / 1_000_000)}`;

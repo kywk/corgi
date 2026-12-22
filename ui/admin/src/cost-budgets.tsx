@@ -16,7 +16,6 @@ export function useCostBudgets(rows: Fields[], workspaceId: string, enabled: boo
 }
 
 function BudgetLine({ budget }: { budget: Fields }) {
-  const ended = Date.parse(String(budget.periodEnd)) <= Date.now();
   const used = Number(budget.estimatedCostMicros) + Number(budget.heldMicros);
   return (
     <div className="budget-line">
@@ -24,7 +23,7 @@ function BudgetLine({ budget }: { budget: Fields }) {
         {term(budget.period)} {formatMicros(budget.limitMicros, budget.currency)}
       </span>
       <small>已用 {formatMicros(used)}</small>
-      {ended ? <Badge tone="warn">週期已結束，請重新設定</Badge> : <Badge value={budget.status} />}
+      <Badge value={budget.status} />
     </div>
   );
 }

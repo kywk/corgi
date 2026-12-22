@@ -35,10 +35,11 @@ var (
 	decimal        = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 )
 
+// BudgetPolicy limits spending per UTC day or month. Amounts are decimal
+// strings in whole currency units, the same unit Agents report.
 type BudgetPolicy struct {
 	WorkspaceID, PolicyID, ProjectID, ClientID, KeyID string
-	Amount, Currency                                  string
-	PeriodStart, PeriodEnd                            time.Time
+	Amount, Currency, Period                          string
 	Mode, WarningAmount                               string
 	Version                                           int64
 }
@@ -61,34 +62,22 @@ func validMode(mode string) bool {
 	}
 }
 
-// AddPolicy uses empty scope fields for SQL NULL. A project policy also
-// covers its children. A key policy must identify its owning client.
-func (s *Store) AddPolicy(ctx context.Context, p BudgetPolicy) error {
-	normalizePolicy(&p)
-	if s == nil || s.pool == nil || !validPolicy(p) {
-		return ErrInvalid
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO billing_budget_policies
- (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period_start,period_end,mode,warning_amount,version)
- VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9,$10,$11::text::numeric,1)`,
-		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.PeriodStart, p.PeriodEnd, p.Mode, p.WarningAmount)
-	return err
-}
-
-// PutBudgetPolicy upserts a 4-layer task-level budget policy.
+// PutBudgetPolicy upserts a 4-layer task-level budget policy. Empty scope
+// fields mean SQL NULL. A project policy also covers its children. A key
+// policy must identify its owning client.
 func (s *Store) PutBudgetPolicy(ctx context.Context, p BudgetPolicy) error {
 	normalizePolicy(&p)
-	if s == nil || s.pool == nil || p.WorkspaceID == "" || !validPolicy(p) || !p.PeriodStart.Before(p.PeriodEnd) {
+	if s == nil || s.pool == nil || p.WorkspaceID == "" || !validPolicy(p) {
 		return ErrInvalid
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO billing_budget_policies
- (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period_start,period_end,mode,warning_amount,version)
- VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9,$10,$11::text::numeric,1)
+ (workspace_id,policy_id,project_id,client_id,key_id,amount,currency,period,mode,warning_amount,version)
+ VALUES ($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6::text::numeric,$7,$8,$9,$10::text::numeric,1)
  ON CONFLICT (workspace_id,policy_id) DO UPDATE SET
  project_id=EXCLUDED.project_id,client_id=EXCLUDED.client_id,key_id=EXCLUDED.key_id,
- amount=EXCLUDED.amount,currency=EXCLUDED.currency,period_start=EXCLUDED.period_start,period_end=EXCLUDED.period_end,
+ amount=EXCLUDED.amount,currency=EXCLUDED.currency,period=EXCLUDED.period,
  mode=EXCLUDED.mode,warning_amount=EXCLUDED.warning_amount,version=billing_budget_policies.version+1`,
-		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.PeriodStart, p.PeriodEnd, p.Mode, p.WarningAmount)
+		p.WorkspaceID, p.PolicyID, p.ProjectID, p.ClientID, p.KeyID, p.Amount, p.Currency, p.Period, p.Mode, p.WarningAmount)
 	return err
 }
 
@@ -99,9 +88,9 @@ func (s *Store) GetBudgetPolicy(ctx context.Context, workspaceID, policyID strin
 	}
 	var p BudgetPolicy
 	err := s.pool.QueryRow(ctx, `SELECT workspace_id,policy_id,coalesce(project_id,''),coalesce(client_id,''),coalesce(key_id,''),
- amount::text,currency,period_start,period_end,mode,warning_amount::text,version
+ amount::text,currency,period,mode,warning_amount::text,version
  FROM billing_budget_policies WHERE workspace_id=$1 AND policy_id=$2`, workspaceID, policyID).
-		Scan(&p.WorkspaceID, &p.PolicyID, &p.ProjectID, &p.ClientID, &p.KeyID, &p.Amount, &p.Currency, &p.PeriodStart, &p.PeriodEnd, &p.Mode, &p.WarningAmount, &p.Version)
+		Scan(&p.WorkspaceID, &p.PolicyID, &p.ProjectID, &p.ClientID, &p.KeyID, &p.Amount, &p.Currency, &p.Period, &p.Mode, &p.WarningAmount, &p.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BudgetPolicy{}, ErrNoPolicy
 	}
@@ -114,7 +103,7 @@ func (s *Store) ListBudgetPolicies(ctx context.Context, workspaceID, projectID s
 		return nil, ErrInvalid
 	}
 	rows, err := s.pool.Query(ctx, `SELECT workspace_id,policy_id,coalesce(project_id,''),coalesce(client_id,''),coalesce(key_id,''),
- amount::text,currency,period_start,period_end,mode,warning_amount::text,version
+ amount::text,currency,period,mode,warning_amount::text,version
  FROM billing_budget_policies WHERE workspace_id=$1 AND ($2='' OR project_id=$2)
  ORDER BY policy_id`, workspaceID, projectID)
 	if err != nil {
@@ -124,7 +113,7 @@ func (s *Store) ListBudgetPolicies(ctx context.Context, workspaceID, projectID s
 }
 
 func validPolicy(p BudgetPolicy) bool {
-	return decimal.MatchString(p.Amount) && decimal.MatchString(p.WarningAmount) && validMode(p.Mode) &&
+	return decimal.MatchString(p.Amount) && decimal.MatchString(p.WarningAmount) && validMode(p.Mode) && validPeriod(p.Period) &&
 		p.Currency != "" && p.PolicyID != "" && (p.KeyID == "" || p.ClientID != "")
 }
 
@@ -143,7 +132,11 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-type balance struct{ Limit, Settled, Held, Replaced string }
+type balance struct {
+	Limit, Settled, Held, Replaced string
+	// Enforced is false for policies that only observe spending.
+	Enforced bool
+}
 
 // Usage includes other live holds and actual settlements, never both for
 // the same reservation. Decimal strings preserve PostgreSQL numeric precision.
@@ -156,6 +149,9 @@ func checkBudget(balances []balance, amount string) error {
 	}
 	charge, _ := new(big.Rat).SetString(amount)
 	for _, b := range balances {
+		if !b.Enforced {
+			continue
+		}
 		limit, ok := new(big.Rat).SetString(b.Limit)
 		used, valid := new(big.Rat).SetString(b.Settled)
 		held, validHeld := new(big.Rat).SetString(b.Held)
@@ -171,12 +167,23 @@ func checkBudget(balances []balance, amount string) error {
 	return nil
 }
 
+// currentWindow is the UTC day or month of policy p at transaction start.
+// A reservation counts toward the window it was accepted in, even when it
+// settles after the window has ended.
+const currentWindow = ` CROSS JOIN LATERAL (SELECT start_at AT TIME ZONE 'UTC' AS since,
+ (start_at+('1 '||p.period)::interval) AT TIME ZONE 'UTC' AS until
+ FROM date_trunc(p.period,now() AT TIME ZONE 'UTC') AS start_at) w
+ LEFT JOIN billing_budget_reservations r ON r.workspace_id=p.workspace_id AND r.policy_id=p.policy_id
+ AND r.created_at>=w.since AND r.created_at<w.until
+ LEFT JOIN billing_budget_settlements s ON s.workspace_id=r.workspace_id AND s.policy_id=r.policy_id AND s.reservation_id=r.reservation_id
+`
+
 // Lock policy rows in the same order for both paths. The subsequent statement
 // gets a fresh READ COMMITTED snapshot after any concurrent holder commits.
 const reserveLocks = `SELECT p.policy_id FROM billing_budget_policies p
  JOIN catalog_projects c ON c.workspace_id=p.workspace_id AND c.project_id=$2
  JOIN scheduler_tasks t ON t.workspace_id=c.workspace_id AND t.project_id=c.project_id AND t.task_id=$3
- WHERE p.workspace_id=$1 AND p.period_start<=now() AND now()<p.period_end
+ WHERE p.workspace_id=$1
  AND (p.project_id IS NULL OR p.project_id IN (c.project_id,c.parent_project_id))
  AND (p.client_id IS NULL OR p.client_id=t.client_id)
  AND (p.key_id IS NULL OR p.key_id=nullif($4,''))
@@ -201,11 +208,9 @@ func checkCharge(ctx context.Context, tx pgx.Tx, r Reservation, ids []string, am
 	rows, err := tx.Query(ctx, `SELECT p.amount::text,
  coalesce(sum(s.amount),0)::text,
  coalesce(sum(r.amount) FILTER (WHERE r.settled_at IS NULL AND r.expires_at>statement_timestamp()),0)::text,
- coalesce(sum(r.amount) FILTER (WHERE r.settled_at IS NULL AND r.expires_at>statement_timestamp() AND r.reservation_id=$3),0)::text
- FROM billing_budget_policies p
- LEFT JOIN billing_budget_reservations r ON r.workspace_id=p.workspace_id AND r.policy_id=p.policy_id
- LEFT JOIN billing_budget_settlements s ON s.workspace_id=r.workspace_id AND s.policy_id=r.policy_id AND s.reservation_id=r.reservation_id
- WHERE p.workspace_id=$1 AND p.policy_id=ANY($2::text[]) AND p.currency=$4
+ coalesce(sum(r.amount) FILTER (WHERE r.settled_at IS NULL AND r.expires_at>statement_timestamp() AND r.reservation_id=$3),0)::text,
+ p.mode='hard'
+ FROM billing_budget_policies p`+currentWindow+` WHERE p.workspace_id=$1 AND p.policy_id=ANY($2::text[]) AND p.currency=$4
  GROUP BY p.workspace_id,p.policy_id,p.amount`, r.WorkspaceID, ids, r.ID, currency)
 	if err != nil {
 		return err

@@ -228,6 +228,7 @@ func periodWindow(period string, now time.Time) (time.Time, time.Time) {
 	return s, s.AddDate(0, 1, 0)
 }
 
+// Micros are millionths of one currency unit, never of a minor unit.
 func decimalToMicros(s string) *big.Int {
 	r, ok := new(big.Rat).SetString(s)
 	if !ok {
@@ -235,14 +236,6 @@ func decimalToMicros(s string) *big.Int {
 	}
 	r.Mul(r, big.NewRat(1_000_000, 1))
 	return new(big.Int).Div(r.Num(), r.Denom())
-}
-
-func decimalToIntStr(s string) string {
-	r, ok := new(big.Rat).SetString(s)
-	if !ok {
-		return "0"
-	}
-	return new(big.Int).Div(r.Num(), r.Denom()).String()
 }
 
 func microsToDecimal(s string) string {

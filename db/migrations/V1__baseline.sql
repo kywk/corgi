@@ -442,11 +442,9 @@ CREATE TABLE billing_budget_policies (
     warning_amount numeric NOT NULL DEFAULT 0 CHECK (warning_amount >= 0),
     amount numeric NOT NULL CHECK (amount >= 0),
     currency text NOT NULL,
-    period_start timestamptz NOT NULL,
-    period_end timestamptz NOT NULL,
+    period text NOT NULL CHECK (period IN ('day', 'month')),
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     PRIMARY KEY (workspace_id, policy_id),
-    CHECK (period_start < period_end),
     CHECK (key_id IS NULL OR client_id IS NOT NULL),
     FOREIGN KEY (workspace_id) REFERENCES identity_workspaces (workspace_id),
     FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
@@ -655,6 +653,7 @@ CREATE TABLE billing_budget_reservations (
     FOREIGN KEY (workspace_id, project_id, task_id) REFERENCES scheduler_tasks (workspace_id, project_id, task_id)
 );
 CREATE INDEX ON billing_budget_reservations (workspace_id, project_id, task_id);
+CREATE INDEX ON billing_budget_reservations (workspace_id, policy_id, created_at);
 
 CREATE INDEX ON billing_budget_reservations (expires_at) WHERE settled_at IS NULL;
 
