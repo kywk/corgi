@@ -93,7 +93,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	dStore := dispatch.NewStore(db)
 	dSvc, err := dispatch.NewService(dispatch.Config{
 		Store: dStore, Engine: engine, Outbound: hub, Billing: bills,
-		Direct: directRunner{keyRing: kr, allowlist: allow}, Redis: rdb, TaskTimeout: time.Hour,
+		Direct: newDirectRunner(kr, allow), Redis: rdb, TaskTimeout: time.Hour,
 	})
 	must(err)
 	hub.OnDispatchRoster = dSvc.HandleRoster

@@ -162,7 +162,7 @@ func buildGatewayStores(ctx context.Context, c config.Config, seed []byte, pool 
 	dStore := dispatch.NewStore(pool)
 	dSvc, err := dispatch.NewService(dispatch.Config{
 		Store: dStore, Engine: engine, Outbound: hub, Billing: bills,
-		Direct: directRunner{keyRing: g.keyRing, allowlist: g.allowlist}, Redis: client, TaskTimeout: engine.TaskTimeout,
+		Direct: newDirectRunner(g.keyRing, g.allowlist), Redis: client, TaskTimeout: engine.TaskTimeout,
 	})
 	if err != nil {
 		return gateway{}, nil, err

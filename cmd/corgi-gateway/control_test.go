@@ -165,7 +165,7 @@ func TestDirectRunnerOperationAndStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := directRunner{allowlist: allow}
+	runner := newDirectRunner(nil, allow)
 	agent := dispatch.WorkerRecord{AgentID: "ag-1", Endpoint: srv.URL, AuthType: "none"}
 
 	cases := []struct {

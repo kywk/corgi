@@ -404,3 +404,31 @@ func TestInputRequiredFollowUpOperation(t *testing.T) {
 		t.Fatalf("follow-up dispatch=%+v, want operation=input and supplemented input", p2)
 	}
 }
+
+func TestRuntimeStatesBatch(t *testing.T) {
+	hub, _, _, _ := setupTestHub(t, time.Second, time.Second)
+	ctx := t.Context()
+	set := func(id, session, runtime string) {
+		if err := hub.redis.Set(ctx, sessionKey("ws", "p", id), session, 0).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if runtime != "" {
+			if err := hub.redis.Set(ctx, runtimeKey("ws", "p", id), runtime, 0).Err(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set("ok", "gw-1", `{"availableSlots":2,"maxSlots":3}`)
+	set("no-runtime", "gw-1", "")
+	set("broken", "gw-1", "{")
+	got, err := hub.RuntimeStates(ctx, "ws", "p", []string{"broken", "missing", "ok", "no-runtime"})
+	if err == nil || len(got) != 1 || got["ok"].AvailableSlots != 2 {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	if _, _, err := hub.RuntimeState(ctx, "ws", "p", "broken"); err == nil {
+		t.Fatal("a corrupt entry must be reported for a single lookup")
+	}
+	if got, err := hub.RuntimeStates(ctx, "ws", "p", nil); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}

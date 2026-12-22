@@ -41,7 +41,7 @@ type SchedulerEngine interface {
 }
 
 type OutboundHub interface {
-	RuntimeState(ctx context.Context, ws, proj, agentID string) (outbound.RuntimeState, bool, error)
+	RuntimeStates(ctx context.Context, ws, proj string, agentIDs []string) (map[string]outbound.RuntimeState, error)
 	DispatchTask(ctx context.Context, key scheduler.TaskKey, pubProjectID, agentID string) error
 	CancelTask(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, attemptID string) error
 	SubscribeTaskEvents(ctx context.Context, taskID string) (<-chan outbound.TaskEvent, func(), error)
@@ -182,8 +182,9 @@ func (s *Service) loadEnrichedWorkers(ctx context.Context, ws string, scopes []s
 		return nil, err
 	}
 	var out []enrichedWorker
+	live := s.runtimeStates(ctx, records)
 	for _, rec := range records {
-		rw := s.enrichWorker(ctx, rec)
+		rw := enrichWorker(rec, live)
 		if !req.IncludeOffline && !rw.Online {
 			continue
 		}
@@ -196,7 +197,32 @@ func (s *Service) loadEnrichedWorkers(ctx context.Context, ws string, scopes []s
 	return out, nil
 }
 
-func (s *Service) enrichWorker(ctx context.Context, rec WorkerRecord) outbound.RosterWorker {
+type agentRef struct{ workspaceID, projectID, agentID string }
+
+// runtimeStates reads each project's outbound Agents in one round trip.
+// Unreadable Agents are absent and therefore treated as offline.
+func (s *Service) runtimeStates(ctx context.Context, records []WorkerRecord) map[agentRef]outbound.RuntimeState {
+	out := map[agentRef]outbound.RuntimeState{}
+	if s.outbound == nil {
+		return out
+	}
+	groups := map[agentRef][]string{}
+	for _, rec := range records {
+		if rec.ConnectionMode != "direct" {
+			scope := agentRef{workspaceID: rec.WorkspaceID, projectID: rec.ProjectID}
+			groups[scope] = append(groups[scope], rec.AgentID)
+		}
+	}
+	for scope, ids := range groups {
+		states, _ := s.outbound.RuntimeStates(ctx, scope.workspaceID, scope.projectID, ids)
+		for id, st := range states {
+			out[agentRef{scope.workspaceID, scope.projectID, id}] = st
+		}
+	}
+	return out
+}
+
+func enrichWorker(rec WorkerRecord, live map[agentRef]outbound.RuntimeState) outbound.RosterWorker {
 	var meta outbound.RuntimeMeta
 	if len(rec.RuntimeMeta) > 0 {
 		_ = json.Unmarshal(rec.RuntimeMeta, &meta)
@@ -218,29 +244,30 @@ func (s *Service) enrichWorker(ctx context.Context, rec WorkerRecord) outbound.R
 		rw.AvailableSlots = maxSlots
 		return rw
 	}
-	if s.outbound != nil {
-		if st, online, err := s.outbound.RuntimeState(ctx, rec.WorkspaceID, rec.ProjectID, rec.AgentID); err == nil && online {
-			rw.Online = true
-			rw.AvailableSlots = st.AvailableSlots
-			if st.MaxSlots > 0 {
-				rw.MaxSlots = st.MaxSlots
-			}
-			if st.ModelProfile != "" {
-				rw.ModelProfile = st.ModelProfile
-			}
-			if len(st.Skills) > 0 {
-				rw.Skills = st.Skills
-			}
-			if len(st.Crew) > 0 {
-				rw.Crew = st.Crew
-			}
-			if !st.UpdatedAt.IsZero() {
-				ts := st.UpdatedAt
-				rw.LastSeenAt = &ts
-			}
-		}
+	if st, online := live[agentRef{rec.WorkspaceID, rec.ProjectID, rec.AgentID}]; online {
+		applyRuntime(&rw, st)
 	}
 	return rw
+}
+
+func applyRuntime(rw *outbound.RosterWorker, st outbound.RuntimeState) {
+	rw.Online = true
+	rw.AvailableSlots = st.AvailableSlots
+	if st.MaxSlots > 0 {
+		rw.MaxSlots = st.MaxSlots
+	}
+	if st.ModelProfile != "" {
+		rw.ModelProfile = st.ModelProfile
+	}
+	if len(st.Skills) > 0 {
+		rw.Skills = st.Skills
+	}
+	if len(st.Crew) > 0 {
+		rw.Crew = st.Crew
+	}
+	if !st.UpdatedAt.IsZero() {
+		rw.LastSeenAt = &st.UpdatedAt
+	}
 }
 
 func skillsFromMetaOrCard(metaSkills []string, rawCard json.RawMessage) []string {

@@ -353,26 +353,3 @@ func (h *Hub) UnregisterSession(ctx context.Context, agent scheduler.AgentKey, s
 		[]string{sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID), runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)},
 		sessionVal).Err()
 }
-
-// RuntimeState returns the live Redis runtime state and online status for an Outbound Agent.
-func (h *Hub) RuntimeState(ctx context.Context, ws, proj, agentID string) (RuntimeState, bool, error) {
-	sess, err := h.redis.Get(ctx, sessionKey(ws, proj, agentID)).Result()
-	if errors.Is(err, r.Nil) || sess == "" {
-		return RuntimeState{}, false, nil
-	}
-	if err != nil {
-		return RuntimeState{}, false, err
-	}
-	raw, err := h.redis.Get(ctx, runtimeKey(ws, proj, agentID)).Bytes()
-	if errors.Is(err, r.Nil) {
-		return RuntimeState{}, false, nil
-	}
-	if err != nil {
-		return RuntimeState{}, false, err
-	}
-	var st RuntimeState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return RuntimeState{}, false, err
-	}
-	return st, true, nil
-}

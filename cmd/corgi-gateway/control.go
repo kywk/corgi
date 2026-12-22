@@ -247,6 +247,19 @@ func (g gateway) outboundHandler() http.Handler {
 type directRunner struct {
 	keyRing   *crypto.KeyRing
 	allowlist httpkit.UpstreamAllowlist
+	client    *http.Client
+}
+
+// newDirectRunner shares one connection pool across dispatches. The allowlist
+// is fixed at startup and is enforced whenever a connection is dialed.
+func newDirectRunner(keys *crypto.KeyRing, allow httpkit.UpstreamAllowlist) directRunner {
+	return directRunner{keyRing: keys, allowlist: allow, client: &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			DialContext: allow.DialContext, TLSHandshakeTimeout: 10 * time.Second,
+			MaxIdleConns: 256, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second,
+		},
+	}}
 }
 
 func (r directRunner) RunDirect(ctx context.Context, req dispatch.DirectDispatchInput) (dispatch.DirectDispatchResult, error) {
@@ -255,9 +268,8 @@ func (r directRunner) RunDirect(ctx context.Context, req dispatch.DirectDispatch
 	if err != nil {
 		return dispatch.DirectDispatchResult{}, err
 	}
-	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: r.allowlist.DialContext}}
 	exReq := buildDirectExchangeReq(req, authCfg, r.allowlist)
-	res, err := connector.Exchange(ctx, iface, hc, exReq)
+	res, err := connector.Exchange(ctx, iface, r.client, exReq)
 	if err != nil {
 		return dispatch.DirectDispatchResult{}, err
 	}
