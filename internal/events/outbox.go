@@ -62,7 +62,8 @@ SELECT workspace_id,project_id,event_id,subscription_id FROM published
 // next_attempt_at doubles as a crash-recovery lease. Increment attempts
 // under the lock so a late completion cannot overwrite a newer claim.
 const claimSQL = `WITH batch AS (
- SELECT d.workspace_id,d.project_id,d.event_id,d.subscription_id,s.endpoint,s.secret_ref,o.payload,o.published_at
+ SELECT d.workspace_id,d.project_id,d.event_id,d.subscription_id,s.endpoint,s.secret_ref,o.payload,
+  CASE WHEN s.secret_rotated_at>now()-interval '24 hours' THEN s.previous_secret_ref END AS previous_secret_ref
  FROM events_event_deliveries d
  JOIN events_event_subscriptions s USING(workspace_id,project_id,subscription_id)
  JOIN events_event_outbox o USING(workspace_id,project_id,event_id)
@@ -72,13 +73,15 @@ const claimSQL = `WITH batch AS (
 UPDATE events_event_deliveries d SET attempts=d.attempts+1,next_attempt_at=now()+interval '1 minute'
  FROM batch b WHERE (d.workspace_id,d.project_id,d.event_id,d.subscription_id)=
  (b.workspace_id,b.project_id,b.event_id,b.subscription_id)
- RETURNING d.workspace_id,d.project_id,d.event_id,d.subscription_id,b.endpoint,b.secret_ref,b.payload,d.attempts,b.published_at`
+ RETURNING d.workspace_id,d.project_id,d.event_id,d.subscription_id,b.endpoint,b.secret_ref,coalesce(b.previous_secret_ref,''),b.payload,d.attempts,d.queued_at`
 
 type delivery struct {
-	Workspace, Project, EventID, Subscription, Endpoint, SecretRef string
-	Payload                                                        []byte
-	Attempts                                                       int
-	Published                                                      time.Time
+	Workspace, Project, EventID, Subscription, Endpoint string
+	// PreviousRef is empty unless the key was rotated within the last day.
+	SecretRef, PreviousRef string
+	Payload                []byte
+	Attempts               int
+	Queued                 time.Time
 }
 
 func (s Store) claim(ctx context.Context, limit int) ([]delivery, error) {
@@ -102,9 +105,9 @@ func (s Store) claim(ctx context.Context, limit int) ([]delivery, error) {
 
 func (s Store) finish(ctx context.Context, d delivery, r result) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE events_event_deliveries SET
- delivered_at=CASE WHEN $6='' THEN now() END,last_error=nullif($6,''),
+ delivered_at=CASE WHEN $6='' THEN now() END,last_error=nullif($6,''),last_status=coalesce(nullif($8::int,0),last_status),
  next_attempt_at=CASE WHEN $7::int=0 THEN 'infinity'::timestamptz ELSE now()+$7::int*interval '1 second' END
  WHERE workspace_id=$1 AND project_id=$2 AND event_id=$3 AND subscription_id=$4 AND attempts=$5 AND delivered_at IS NULL`,
-		d.Workspace, d.Project, d.EventID, d.Subscription, d.Attempts, r.failure, int(r.delay/time.Second))
+		d.Workspace, d.Project, d.EventID, d.Subscription, d.Attempts, r.failure, int(r.delay/time.Second), r.status)
 	return err
 }

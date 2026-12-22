@@ -2,6 +2,7 @@
 const terms: Record<string, string> = {
   active: '啟用中', suspended: '已暫停', expired: '已到期', revoked: '已撤銷', archived: '已封存',
   pending: '待覆核', approved: '已核准', rejected: '已退回',
+  delivered: '已送達', dead: '已放棄',
   online: '在線', busy: '忙碌', offline: '離線',
   ARCHIVED: '已封存', SUSPENDED: '已暫停', AVAILABLE: '可使用', PARTIALLY_AVAILABLE: '部分可用',
   PENDING_CONFIGURATION: '待設定', UNAVAILABLE: '無法使用',
@@ -21,6 +22,7 @@ const terms: Record<string, string> = {
   'review.submitted': '送交覆核', 'review.approved': '核准覆核', 'review.rejected': '退回覆核',
   'publication.enabled': '啟用發布', 'publication.disabled': '停用發布', 'publication.retired': '退役發布',
   updateSubprojectPolicy: '更新子專案政策',
+  createWorkspace: '新增工作區', updateWorkspace: '工作區更名', putWorkspaceStatus: '變更工作區狀態',
   'budget.warning': '預算接近上限', 'budget.exhausted': '預算用盡', 'key.cost_warning': 'Key 費用警示',
   'key.expiring': 'Key 即將到期', 'key.idle': 'Key 閒置', 'key.suspended': 'Key 已暫停', 'key.resumed': 'Key 已恢復',
   'key.revoked': 'Key 已撤銷', 'key.rotation_completed': 'Key 輪替完成', 'key.leaked': 'Key 外洩',
@@ -32,9 +34,9 @@ export const term = (value: unknown): string => terms[String(value)] ?? String(v
 
 export type Tone = 'good' | 'warn' | 'bad' | 'muted' | 'info';
 const tones: Record<Tone, string[]> = {
-  good: ['active', 'approved', 'online', 'AVAILABLE', 'success', 'succeeded', 'settled', 'normal'],
+  good: ['active', 'approved', 'online', 'AVAILABLE', 'success', 'succeeded', 'settled', 'normal', 'delivered'],
   warn: ['pending', 'busy', 'suspended', 'SUSPENDED', 'PENDING_CONFIGURATION', 'PARTIALLY_AVAILABLE', 'warning', 'draft', 'shadow_limit_reached'],
-  bad: ['expired', 'revoked', 'rejected', 'offline', 'UNAVAILABLE', 'failure', 'failed', 'denied', 'hard_limit_reached'],
+  bad: ['expired', 'revoked', 'rejected', 'offline', 'UNAVAILABLE', 'failure', 'failed', 'denied', 'hard_limit_reached', 'dead'],
   info: ['direct', 'outbound', 'prod'],
   muted: [],
 };

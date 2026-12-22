@@ -93,11 +93,14 @@ func (s Store) save(ctx context.Context, sub EventSubscription, create bool) err
 		return err
 	}
 	return database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		q := `UPDATE events_event_subscriptions SET endpoint=$4,secret_ref=$5,enabled=$6 WHERE workspace_id=$1 AND project_id=$2 AND subscription_id=$3`
+		// An update leaves the key alone. Only RotateSecret replaces it.
+		q := `UPDATE events_event_subscriptions SET endpoint=$4,enabled=$5 WHERE workspace_id=$1 AND project_id=$2 AND subscription_id=$3`
+		args := []any{sub.WorkspaceID, sub.ProjectID, sub.ID, sub.Endpoint, sub.Enabled}
 		if create {
-			q = `INSERT INTO events_event_subscriptions(workspace_id,project_id,subscription_id,endpoint,secret_ref,enabled) VALUES($1,$2,$3,$4,$5,$6)`
+			q = `INSERT INTO events_event_subscriptions(workspace_id,project_id,subscription_id,endpoint,enabled,secret_ref) VALUES($1,$2,$3,$4,$5,$6)`
+			args = append(args, sub.SecretRef)
 		}
-		tag, err := tx.Exec(ctx, q, sub.WorkspaceID, sub.ProjectID, sub.ID, sub.Endpoint, sub.SecretRef, sub.Enabled)
+		tag, err := tx.Exec(ctx, q, args...)
 		if err != nil {
 			return err
 		}
@@ -143,10 +146,7 @@ func (s Store) ListProjects(ctx context.Context, refs []ProjectRef) ([]EventSubs
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	workspaces, projects := make([]string, len(refs)), make([]string, len(refs))
-	for i, q := range refs {
-		workspaces[i], projects[i] = q.WorkspaceID, q.ProjectID
-	}
+	workspaces, projects := split(refs)
 	rows, err := s.Pool.Query(ctx, subscriptionRows+` JOIN unnest($1::text[],$2::text[]) WITH ORDINALITY q(workspace_id,project_id,n)
  ON s.workspace_id=q.workspace_id AND s.project_id=q.project_id ORDER BY q.n,s.subscription_id`, workspaces, projects)
 	if err != nil {

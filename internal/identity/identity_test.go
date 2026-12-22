@@ -171,7 +171,7 @@ func TestAdminQueriesDB(t *testing.T) {
 	}
 
 	ws, err := store.ListAdminWorkspaces(ctx, "u1")
-	if err != nil || len(ws) != 1 || ws[0].ID != "w1" || ws[0].Role != "workspace admin" {
+	if err != nil || len(ws) != 2 || ws[0].ID != "w1" || ws[0].Role != "workspace admin" || !ws[0].Enabled || ws[1].Enabled {
 		t.Fatalf("ListAdminWorkspaces = %+v, err=%v", ws, err)
 	}
 	scopes, err := store.ListAdminScopes(ctx, "u1")

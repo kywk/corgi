@@ -4,15 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/catalog"
-	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -153,75 +150,6 @@ func AuditEvents(store governance.Store) Operation {
 			items = append(items, row)
 		}
 		return map[string]any{"events": items}, err
-	}
-}
-
-func subscription(s events.EventSubscription) map[string]any {
-	return map[string]any{"id": s.ID, "workspaceId": s.WorkspaceID, "projectId": s.ProjectID, "url": s.Endpoint, "enabled": s.Enabled, "eventTypes": s.EventTypes}
-}
-
-// SubscriptionOperations never exposes the secret reference. Secret creation
-// is delegated to the deployment's event secret store.
-func SubscriptionOperations(store events.Store, scopes func(context.Context, string) ([]catalog.Scope, error), issue func(context.Context, catalog.Scope, string) (ref, secret string, err error)) map[string]Operation {
-	return map[string]Operation{
-		"listEventSubscriptions": func(ctx context.Context, c Command) (any, error) {
-			allowed, err := scopes(ctx, c.Actor)
-			if err != nil {
-				return nil, err
-			}
-			refs := make([]events.ProjectRef, len(allowed))
-			for i, q := range allowed {
-				refs[i] = events.ProjectRef(q)
-			}
-			list, err := store.ListProjects(ctx, refs)
-			out := []any{}
-			for _, s := range list {
-				if !strings.HasPrefix(s.ID, "a2a:") {
-					out = append(out, subscription(s))
-				}
-			}
-			return out, err
-		},
-		"putConsumerEventSubscription": func(ctx context.Context, c Command) (any, error) {
-			var req struct {
-				WorkspaceID, ProjectID, URL string
-				Enabled                     bool
-				EventTypes                  []string
-			}
-			if json.Unmarshal(c.Body, &req) != nil || req.WorkspaceID == "" || req.ProjectID == "" || len(req.EventTypes) == 0 {
-				return nil, status(400)
-			}
-			id := c.Path["id"]
-			if strings.HasPrefix(id, "a2a:") {
-				return nil, identity.ErrDenied
-			}
-			s, err := store.Get(ctx, req.WorkspaceID, req.ProjectID, id)
-			create := errors.Is(err, pgx.ErrNoRows)
-			if err != nil && !create {
-				return nil, err
-			}
-			var secret string
-			if create {
-				if err := events.ValidateEndpoint(ctx, req.URL); err != nil {
-					return nil, err
-				}
-				s = events.EventSubscription{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, ID: id}
-				if s.SecretRef, secret, err = issue(ctx, catalog.Scope{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID}, id); err != nil {
-					return nil, err
-				}
-			}
-			s.Endpoint, s.Enabled, s.EventTypes = req.URL, req.Enabled, req.EventTypes
-			if create {
-				err = store.Create(ctx, s)
-			} else {
-				err = store.Update(ctx, s)
-			}
-			out := subscription(s)
-			if create {
-				out["secret"] = secret
-			}
-			return out, err
-		},
 	}
 }
 

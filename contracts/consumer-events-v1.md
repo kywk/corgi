@@ -51,14 +51,14 @@ Gateway 以 JSON POST 投遞事件，`Content-Type` 為 `application/json`。時
 | --- | --- | --- |
 | PUT `/event-subscriptions/{id}` | `url`、`event_types`、`enabled`、選用 `workspace_id` 與 `project_id` | 200 EventSubscription。首次建立時另附一次性 `secret` |
 | POST `/event-subscriptions/{id}/rotate-secret` | | 200，含一次性 `secret` |
-| GET `/event-subscriptions/{id}/deliveries` | | 200 `{deliveries:[EventDelivery]}` |
+| GET `/event-subscriptions/{id}/deliveries` | | 200 `{deliveries:[EventDelivery]}`，最近 200 筆 |
 | POST `/event-deliveries/{id}/redeliver` | | 202 EventDelivery，重新排入投遞 |
 
 EventSubscription 包含 `id`、`url`、`event_types`、`workspace_id`、`project_id`、`enabled`。範圍欄位未指定時，請求可省略或填入 `null`，回應使用 `null`。指定 `project_id` 時須同時提供 `workspace_id`。只指定 Workspace 時，匹配該 Workspace 本身及其下所有 Project 的事件。兩個欄位都未指定時使用全域範圍。管理訂閱與投遞需要所選範圍的有效授權。
 
 訂閱網址必須使用 HTTPS。隔離測試可依 Gateway 設定開放 HTTP loopback。
 
-EventDelivery 包含 `id`、`event_id`、`status`、`attempts`、`last_status`、`next_attempt_at`。`status` 為 `pending`、`delivered` 或 `dead`。`last_status` 為上次 HTTP 狀態，尚未收到回應時為 `null`。`next_attempt_at` 只對待投遞紀錄有值。
+投遞紀錄由新到舊列出最近 200 筆。EventDelivery 包含 `id`、`eventId`、`status`、`attempts`、`lastStatus`、`nextAttemptAt`。`status` 為 `pending`、`delivered` 或 `dead`。`lastStatus` 為最近一次收到的 HTTP 狀態，尚未收到回應時為 `null`。`nextAttemptAt` 只對待投遞紀錄有值。輪替金鑰、查詢紀錄與重送只用 ID 指定對象，因此訂閱 ID 不可在多個 Project 重複，否則回 409。
 
 ## 簽章與驗證
 
@@ -68,7 +68,7 @@ EventDelivery 包含 `id`、`event_id`、`status`、`attempts`、`last_status`�
 | `X-Gateway-Event-Timestamp` | 當次送出的 Unix 秒，十進位整數 |
 | `X-Gateway-Signature` | `v1=` 接 64 字元的小寫十六進位 HMAC-SHA256 |
 
-簽章輸入為時間戳的原始標頭字串、單一 ASCII 句點與收到的原始 HTTP body 位元組，依序串接。每次投遞都有當次時間戳與簽章。簽章金鑰輪替後 24 小時內同時送出新、舊簽章，各值可獨立出現於同名標頭，也可由中介以逗號合併。收端有任一有效簽章即可驗證。
+簽章輸入為時間戳的原始標頭字串、單一 ASCII 句點與收到的原始 HTTP body 位元組，依序串接。每次投遞都有當次時間戳與簽章。簽章金鑰輪替後 24 小時內同時送出新、舊簽章，新金鑰的簽章在前。24 小時內再次輪替時，更早的金鑰立即停用。各值可獨立出現於同名標頭，也可由中介以逗號合併。收端有任一有效簽章即可驗證。
 
 收端拒絕時間戳與現在相差超過 300 秒的投遞，並確認事件 ID 標頭等於信封 ID。驗證成功後，以事件 ID 做持久化去重；重複送達的已處理事件可直接回 2xx。以下 Go 範例由呼叫端傳入原始 body 與目前可用的簽章金鑰。
 
@@ -131,4 +131,4 @@ func verifyEvent(h http.Header, body []byte, now time.Time, signingKeys [][]byte
 
 事件與狀態變更同交易寫入 outbox。交易回滾時沒有事件。多個投遞器以 `FOR UPDATE SKIP LOCKED` 分配待送紀錄，每個匹配的訂閱獨立追蹤。投遞具至少一次語意，收端可能收到相同事件 ID。
 
-HTTP 2xx 表示成功。非 2xx、網路錯誤或 10 秒逾時均重試。首個間隔 30 秒，此後倍增，最大 1 小時。從首次投遞起累計 24 小時後標為 `dead`。手動重送重新排入既有事件，使用新的投遞時間戳與簽章。
+HTTP 2xx 表示成功。非 2xx、網路錯誤或 10 秒逾時均重試。首個間隔 30 秒，此後倍增，最大 1 小時。從首次投遞起累計 24 小時後標為 `dead`。手動重送重新排入既有事件，沿用原事件 ID，使用新的投遞時間戳與簽章，並重新計算 24 小時。訂閱停用時回 409。

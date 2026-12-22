@@ -2,33 +2,9 @@ package identity
 
 import (
 	"context"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
-
-// AdminWorkspace represents an enabled workspace membership for an admin user.
-type AdminWorkspace struct {
-	ID        string
-	Name      string
-	Role      string
-	CreatedAt time.Time
-}
-
-// ListAdminWorkspaces returns enabled workspaces accessible to the given admin user.
-func (s *Store) ListAdminWorkspaces(ctx context.Context, actor string) ([]AdminWorkspace, error) {
-	if s == nil || s.pool == nil || !validID(actor) {
-		return nil, ErrInvalid
-	}
-	rows, err := s.pool.Query(ctx, `SELECT w.workspace_id,w.name,m.role,w.created_at
- FROM identity_workspace_members m JOIN identity_admin_users u USING(user_id)
- JOIN identity_workspaces w USING(workspace_id)
- WHERE m.user_id=$1 AND u.enabled AND w.enabled ORDER BY w.workspace_id`, actor)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[AdminWorkspace])
-}
 
 // ListAdminScopes returns workspace/project scopes where actor holds workspace admin or superadmin.
 func (s *Store) ListAdminScopes(ctx context.Context, actor string) ([]Scope, error) {

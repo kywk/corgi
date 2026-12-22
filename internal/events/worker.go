@@ -62,58 +62,78 @@ func (s Store) Run(ctx context.Context, workers int, resolve ResolveSecret) erro
 	}
 }
 
+// status is the HTTP status of this attempt, or zero without a response.
 type result struct {
 	failure string
+	status  int
 	delay   time.Duration
 }
 
 func dispatch(ctx context.Context, client *http.Client, resolve ResolveSecret, d delivery) result {
-	deadline := d.Published.Add(24 * time.Hour)
+	deadline := d.Queued.Add(24 * time.Hour)
 	if !time.Now().Before(deadline) {
 		return result{failure: "dead"}
 	}
-	failure := post(ctx, client, resolve, d)
-	if failure == "" {
-		return result{}
+	r := post(ctx, client, resolve, d)
+	if r.failure == "" {
+		return r
 	}
-	delay := min(30*time.Second<<min(d.Attempts-1, 7), time.Hour)
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		return result{failure: "dead: " + failure}
+		r.failure = "dead: " + r.failure
+		return r
 	}
-	return result{failure: failure, delay: min(delay, remaining.Truncate(time.Second)+time.Second)}
+	r.delay = min(30*time.Second<<min(d.Attempts-1, 7), time.Hour, remaining.Truncate(time.Second)+time.Second)
+	return r
 }
 
 // Return only sanitized failure codes. URLs and resolver errors may contain secrets.
-func post(ctx context.Context, client *http.Client, resolve ResolveSecret, d delivery) string {
+func post(ctx context.Context, client *http.Client, resolve ResolveSecret, d delivery) result {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := address(d.Endpoint); err != nil {
-		return "invalid endpoint"
+		return result{failure: "invalid endpoint"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.Endpoint, bytes.NewReader(d.Payload))
 	if err != nil {
-		return "invalid request"
+		return result{failure: "invalid request"}
 	}
-	key, err := resolve(ctx, d.Workspace, d.Project, d.SecretRef)
-	if err != nil || len(key) == 0 {
-		return "signing key unavailable"
-	}
-	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(stamp + "."))
-	mac.Write(d.Payload)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Gateway-Event-ID", d.EventID)
-	req.Header.Set("X-Gateway-Event-Timestamp", stamp)
-	req.Header.Set("X-Gateway-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	if !sign(ctx, req.Header, resolve, d) {
+		return result{failure: "signing key unavailable"}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "request failed"
+		return result{failure: "request failed"}
 	}
 	resp.Body.Close()
+	r := result{status: resp.StatusCode}
 	if resp.StatusCode/100 != 2 {
-		return "HTTP " + strconv.Itoa(resp.StatusCode)
+		r.failure = "HTTP " + strconv.Itoa(resp.StatusCode)
 	}
-	return ""
+	return r
+}
+
+// sign adds one signature per valid key, the current key first.
+func sign(ctx context.Context, h http.Header, resolve ResolveSecret, d delivery) bool {
+	stamp := strconv.FormatInt(time.Now().Unix(), 10)
+	h.Set("X-Gateway-Event-Timestamp", stamp)
+	for _, ref := range []string{d.SecretRef, d.PreviousRef} {
+		if ref == "" {
+			continue
+		}
+		key, err := resolve(ctx, d.Workspace, d.Project, ref)
+		if err != nil || len(key) == 0 {
+			if ref == d.SecretRef {
+				return false
+			}
+			continue
+		}
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(stamp + "."))
+		mac.Write(d.Payload)
+		h.Add("X-Gateway-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	return h.Get("X-Gateway-Signature") != ""
 }

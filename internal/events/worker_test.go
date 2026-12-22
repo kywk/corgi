@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,22 +30,22 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestOutboxDispatch(t *testing.T) {
-	d := delivery{Endpoint: "https://example.org", EventID: "evt", Payload: []byte(`{"id":"evt"}`), Published: time.Now()}
-	resolve := func(context.Context, string, string, string) ([]byte, error) { return []byte("fixture"), nil }
+	d := delivery{Endpoint: "https://example.org", EventID: "evt", SecretRef: "new", PreviousRef: "old", Payload: []byte(`{"id":"evt"}`), Queued: time.Now()}
+	resolve := func(_ context.Context, _, _, ref string) ([]byte, error) { return []byte(ref), nil }
 	client := webhookClient()
 	for _, tc := range []struct {
 		attempt, status int
 		want            result
 	}{
-		{1, 503, result{"HTTP 503", 30 * time.Second}},
-		{2, 302, result{"HTTP 302", time.Minute}},
-		{8, 429, result{"HTTP 429", time.Hour}},
-		{9, 204, result{}},
+		{1, 503, result{"HTTP 503", 503, 30 * time.Second}},
+		{2, 302, result{"HTTP 302", 302, time.Minute}},
+		{8, 429, result{"HTTP 429", 429, time.Hour}},
+		{9, 204, result{status: 204}},
 	} {
 		d.Attempts = tc.attempt
 		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(r.Body)
-			if err != nil || string(body) != string(d.Payload) || r.Method != "POST" || r.Header.Get("X-Gateway-Event-ID") != d.EventID || r.Header.Get("X-Gateway-Signature") == "" {
+			if err != nil || string(body) != string(d.Payload) || r.Method != "POST" || r.Header.Get("X-Gateway-Event-ID") != d.EventID || len(slices.Compact(r.Header.Values("X-Gateway-Signature"))) != 2 {
 				t.Error("invalid webhook")
 			}
 			return &http.Response{StatusCode: tc.status, Body: http.NoBody, Header: http.Header{"Location": {"https://example.org/redirect"}}}, nil
@@ -53,7 +54,7 @@ func TestOutboxDispatch(t *testing.T) {
 			t.Errorf("attempt %d: %+v", tc.attempt, got)
 		}
 	}
-	d.Published = time.Now().Add(-24 * time.Hour)
+	d.Queued = time.Now().Add(-24 * time.Hour)
 	if got := dispatch(t.Context(), client, resolve, d); got != (result{failure: "dead"}) {
 		t.Errorf("expired: %+v", got)
 	}

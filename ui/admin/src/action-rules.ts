@@ -89,6 +89,17 @@ export const rules: Partial<Record<Operation, ActionRule>> = {
     help: { slug: '小寫英數與連字號，留白由系統產生。', ...limitHelp },
   },
   updateProject: { done: '已更新專案', omit: ['background'] },
+  createWorkspace: {
+    done: '已新增工作區',
+    note: '建立後只有你能管理這個工作區。發布需要另一位管理者覆核，請平台維運人員加入其他管理者。',
+    help: { id: '建立後不能更改。可用英數、點、底線、冒號與連字號。' },
+  },
+  updateWorkspace: { done: '已更名' },
+  putWorkspaceStatus: {
+    done: '已變更工作區狀態',
+    internal: ['status'],
+    note: '封存前要先封存所有專案。封存期間，這個工作區的 Key 都無法使用。',
+  },
   putConsumerProjectStatus: {
     danger: true,
     done: '已封存專案',
@@ -192,6 +203,11 @@ export const rules: Partial<Record<Operation, ActionRule>> = {
     prepare: currentCostBudget,
     finish: costBudgetVersion,
   },
+  rotateConsumerEventSecret: {
+    done: '已輪替簽章金鑰',
+    note: '新金鑰只顯示一次。接下來 24 小時，每次投遞會同時附上新、舊金鑰的簽章，請在期限內讓接收端換用新金鑰。',
+  },
+  redeliverConsumerEvent: { done: '已排入投遞', note: '同一個事件會再送一次，事件 ID 不變。' },
   putConsumerEventSubscription: {
     done: '已儲存訂閱',
     defaults: { enabled: true },

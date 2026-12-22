@@ -31,7 +31,7 @@ function RelatedList({
           caption={related.title}
           columns={related.columns.map((key) => ({ key, label: label(key), render: (row: Fields) => renderCell(key, row) }))}
           rows={rows}
-          rowKey={(row) => String(row.grantId ?? row.revision)}
+          rowKey={(row) => String(row.grantId ?? row.id ?? row.revision)}
           rowName={rowTitle}
           inline={
             related.row.length

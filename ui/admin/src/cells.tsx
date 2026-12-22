@@ -78,8 +78,11 @@ const renderers: Record<string, Render> = {
   requestedAt: ago,
   lastUsedAt: ago,
   lastSeenAt: ago,
+  eventId: code,
+  nextAttemptAt: (value) => (value ? <Time value={value} ago /> : '—'),
   expiresAt: (value) => <Expiry value={value} />,
-  status: badge,
+  // 投遞紀錄與覆核申請共用 pending，意思不同。
+  status: (value, row) => (row.eventId && value === 'pending' ? <Badge tone="warn">等待投遞</Badge> : badge(value, row)),
   outcome: badge,
   costBudgets: (value) => <CostBudgets value={value} />,
   state: badge,

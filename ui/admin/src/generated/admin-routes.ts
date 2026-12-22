@@ -254,9 +254,42 @@ export const routes = {
       }
     ]
   },
+  "redeliverConsumerEvent": {
+    "path": "/v1/admin/event-deliveries/{id}/redeliver",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "id",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
   "putConsumerEventSubscription": {
     "path": "/v1/admin/event-subscriptions/{id}",
     "method": "PUT",
+    "parameters": [
+      {
+        "name": "id",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "listConsumerEventDeliveries": {
+    "path": "/v1/admin/event-subscriptions/{id}/deliveries",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "id",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "rotateConsumerEventSecret": {
+    "path": "/v1/admin/event-subscriptions/{id}/rotate-secret",
+    "method": "POST",
     "parameters": [
       {
         "name": "id",
@@ -293,6 +326,22 @@ export const routes = {
         "name": "view",
         "required": false,
         "location": "query"
+      }
+    ]
+  },
+  "createWorkspace": {
+    "path": "/v1/admin/workspaces",
+    "method": "POST",
+    "parameters": []
+  },
+  "updateWorkspace": {
+    "path": "/v1/admin/workspaces/{workspaceId}",
+    "method": "PATCH",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
       }
     ]
   },
@@ -750,6 +799,17 @@ export const routes = {
       },
       {
         "name": "projectId",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "putWorkspaceStatus": {
+    "path": "/v1/admin/workspaces/{workspaceId}/status",
+    "method": "PUT",
+    "parameters": [
+      {
+        "name": "workspaceId",
         "required": true,
         "location": "path"
       }

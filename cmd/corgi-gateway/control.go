@@ -129,12 +129,12 @@ func (g gateway) buildAdminOps() map[string]cp.Operation {
 	gov := governance.Store{Pool: g.pool}
 	ops := cp.CatalogOperations(g.catalog)
 	maps.Copy(ops, g.projectOperations())
-	ops["listWorkspaces"] = g.listWorkspaces
+	maps.Copy(ops, g.workspaceOperations())
 	ops["listAuditEvents"] = cp.AuditEvents(gov)
 	review := cp.ReviewDecision(gov, g.review)
 	ops["approveReleaseReview"] = review
 	ops["rejectReleaseReview"] = review
-	maps.Copy(ops, cp.SubscriptionOperations(g.events, g.scopes, g.secrets.issue))
+	maps.Copy(ops, cp.SubscriptionOperations(cp.SubscriptionConfig{Store: g.events, Scopes: g.scopes, Issue: g.secrets.issue}))
 	maps.Copy(ops, cp.UpstreamOperations(cp.UpstreamConfig{
 		Catalog:     g.catalog,
 		Credentials: g.engine,
@@ -152,18 +152,17 @@ func (g gateway) buildAdminOps() map[string]cp.Operation {
 }
 
 func (g gateway) authorize(ctx context.Context, c cp.Command) error {
+	if decided, err := g.authorizeMember(ctx, c); decided {
+		return err
+	}
 	scope := identity.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
 	roles := []string{"workspace admin", "superadmin"}
 	switch c.Operation {
-	case "listWorkspaces", "listEventSubscriptions":
-		return nil // Both queries filter by authenticated membership.
 	case "listProjects":
 		if pid := c.Query.Get("projectId"); pid != "" {
 			scope.ProjectID = pid
 		}
 		roles = append(roles, "project admin")
-	case "createProject":
-		// Workspace-scoped role check: workspace admin, superadmin.
 	case "updateProject", "putConsumerProjectStatus":
 		if scope.ProjectID == "" {
 			return identity.ErrDenied
@@ -182,7 +181,7 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		if json.Unmarshal(c.Body, &scope) != nil || scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
-	case "getTaskBudget", "putTaskBudget",
+	case "updateWorkspace", "createProject", "getTaskBudget", "putTaskBudget",
 		"listAccessClients", "putAccessClient", "revokeAllClientKeys",
 		"listWorkspaceKeys", "issueWorkspaceKey", "getWorkspaceKey",
 		"updateGovernedWorkspaceKey", "rotateWorkspaceKey", "suspendWorkspaceKey",

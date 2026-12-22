@@ -84,9 +84,9 @@ func TestWorkspaceListAuthorization(t *testing.T) {
 	if err := c.Admin.Authorize(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Operation = "createWorkspace"
+	cmd.Operation = "unlistedOperation"
 	if !errors.Is(c.Admin.Authorize(t.Context(), cmd), identity.ErrDenied) {
-		t.Fatal("unexpected write access")
+		t.Fatal("an operation without a rule is allowed")
 	}
 }
 

@@ -209,6 +209,13 @@ export const forms = {
       }
     }
   },
+  "redeliverConsumerEvent": {
+    "parameters": {
+      "id": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    }
+  },
   "putConsumerEventSubscription": {
     "parameters": {
       "id": {
@@ -219,6 +226,20 @@ export const forms = {
       "$ref": "#/components/schemas/PutConsumerEventSubscription"
     }
   },
+  "listConsumerEventDeliveries": {
+    "parameters": {
+      "id": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    }
+  },
+  "rotateConsumerEventSecret": {
+    "parameters": {
+      "id": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    }
+  },
   "listWorkspaces": {
     "parameters": {
       "view": {
@@ -227,6 +248,22 @@ export const forms = {
           "menu"
         ]
       }
+    }
+  },
+  "createWorkspace": {
+    "parameters": {},
+    "body": {
+      "$ref": "#/components/schemas/CreateWorkspaceRequest"
+    }
+  },
+  "updateWorkspace": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    },
+    "body": {
+      "$ref": "#/components/schemas/UpdateWorkspaceRequest"
     }
   },
   "listProjects": {
@@ -567,6 +604,16 @@ export const forms = {
     },
     "body": {
       "$ref": "#/components/schemas/ProjectStatusRequest"
+    }
+  },
+  "putWorkspaceStatus": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    },
+    "body": {
+      "$ref": "#/components/schemas/WorkspaceStatusRequest"
     }
   },
   "revokeWorkspaceKey": {
@@ -1051,6 +1098,39 @@ export const schemas = {
       "review.overdue",
       "project.status_changed"
     ]
+  },
+  "CreateWorkspaceRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name"
+    ],
+    "properties": {
+      "id": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "name": {
+        "$ref": "#/components/schemas/Label"
+      }
+    }
+  },
+  "UpdateWorkspaceRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "description": "省略或為 null 時沿用既有名稱。",
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Label"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
   },
   "CreateProjectRequest": {
     "type": "object",
@@ -1848,6 +1928,27 @@ export const schemas = {
     "properties": {
       "status": {
         "const": "archived"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "WorkspaceStatusRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "reason"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "active",
+          "archived"
+        ]
       },
       "reason": {
         "type": "string",

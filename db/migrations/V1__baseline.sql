@@ -698,6 +698,8 @@ CREATE TABLE events_event_subscriptions (
     subscription_id text NOT NULL,
     endpoint text NOT NULL,
     secret_ref text NOT NULL,
+    previous_secret_ref text,
+    secret_rotated_at timestamptz,
     enabled boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, subscription_id),
@@ -733,14 +735,18 @@ CREATE TABLE events_event_deliveries (
     project_id text NOT NULL,
     event_id text NOT NULL,
     subscription_id text NOT NULL,
+    delivery_id text NOT NULL DEFAULT gen_random_uuid()::text,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    queued_at timestamptz NOT NULL DEFAULT now(),
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
     delivered_at timestamptz,
+    last_status integer,
     last_error text,
     PRIMARY KEY (workspace_id, project_id, event_id, subscription_id),
+    UNIQUE (delivery_id),
     FOREIGN KEY (workspace_id, project_id, event_id) REFERENCES events_event_outbox (workspace_id, project_id, event_id),
     FOREIGN KEY (workspace_id, project_id, subscription_id) REFERENCES events_event_subscriptions (workspace_id, project_id, subscription_id)
 );
-CREATE INDEX ON events_event_deliveries (workspace_id, project_id, subscription_id);
+CREATE INDEX ON events_event_deliveries (workspace_id, project_id, subscription_id, queued_at);
 
 CREATE INDEX ON events_event_deliveries (next_attempt_at) WHERE delivered_at IS NULL;

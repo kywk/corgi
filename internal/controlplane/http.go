@@ -173,7 +173,7 @@ func statusOf(err error) int {
 		code = 404
 	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, events.ErrEndpoint):
 		code = 400
-	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation):
+	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation), errors.Is(err, events.ErrState), errors.Is(err, identity.ErrWorkspaceInUse):
 		code = 409
 	case errors.Is(err, billing.ErrBudget):
 		code = 429

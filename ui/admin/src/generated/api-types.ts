@@ -954,7 +954,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 將事件重新排入投遞 */
+        /**
+         * 將事件重新排入投遞
+         * @description 沿用原事件 ID 重新投遞，並重新計算 24 小時的重試期限。訂閱停用時回 409。
+         */
         post: operations["redeliverConsumerEvent"];
         delete?: never;
         options?: never;
@@ -986,7 +989,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出事件投遞紀錄 */
+        /**
+         * 列出事件投遞紀錄
+         * @description 由新到舊列出最近 200 筆。只限管理範圍內的訂閱。訂閱 ID 在多個 Project 重複時回 409。
+         */
         get: operations["listConsumerEventDeliveries"];
         put?: never;
         post?: never;
@@ -1005,7 +1011,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 輪替事件訂閱的簽章金鑰 */
+        /**
+         * 輪替事件訂閱的簽章金鑰
+         * @description 回傳新的簽章金鑰一次。24 小時內的投遞同時附上新、舊金鑰的簽章。訂閱 ID 在多個 Project 重複時回 409。
+         */
         post: operations["rotateConsumerEventSecret"];
         delete?: never;
         options?: never;
@@ -1163,12 +1172,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出可存取的 Workspace */
+        /**
+         * 列出可存取的 Workspace
+         * @description 管理角色可看到已封存的 Workspace。view=menu 只列使用中的 Workspace。
+         */
         get: operations["listWorkspaces"];
         put?: never;
         /**
          * 建立 Workspace
-         * @description 只有 superadmin 可建立。Workspace ID 重複回 409 invalidState。
+         * @description 只有 superadmin 可建立，建立者成為新 Workspace 的 superadmin。Workspace ID 重複回 409 invalidState。
          */
         post: operations["createWorkspace"];
         delete?: never;
@@ -1762,7 +1774,7 @@ export interface paths {
         get?: never;
         /**
          * 封存或恢復 Workspace
-         * @description 封存 Workspace 前須先封存所有 Project。封存專案只停用該專案授權，其他專案共用的 Key 仍可使用。
+         * @description 只有該 Workspace 的 superadmin 可執行。封存前須先封存所有 Project，否則回 409。封存期間，該 Workspace 的 Key 無法使用。
          */
         put: operations["putWorkspaceStatus"];
         post?: never;
@@ -3097,6 +3109,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "delivered" | "dead";
             attempts: components["schemas"]["NonNegativeInteger"];
+            /** @description 最近一次收到的 HTTP 狀態。尚未收到回應時為 null。 */
             lastStatus: number | null;
             nextAttemptAt: components["schemas"]["NullableTimestamp"];
         };

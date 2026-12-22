@@ -128,7 +128,7 @@ func insertProject(ctx context.Context, tx pgx.Tx, p Project) error {
 		return err
 	}
 	var id string
-	if err := tx.QueryRow(ctx, "SELECT workspace_id FROM identity_workspaces WHERE workspace_id=$1 FOR UPDATE", p.WorkspaceID).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT workspace_id FROM identity_workspaces WHERE workspace_id=$1 AND enabled FOR UPDATE", p.WorkspaceID).Scan(&id); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,parent_project_id,external_project_id,slug,name,rate_limit_rps,max_concurrency,enabled)

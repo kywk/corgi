@@ -50,24 +50,6 @@ type projectDTO struct {
 	Revision              int64            `json:"revision"`
 }
 
-func (g gateway) listWorkspaces(ctx context.Context, c cp.Command) (any, error) {
-	rows, err := g.ids.ListAdminWorkspaces(ctx, c.Actor)
-	if err != nil {
-		return nil, err
-	}
-	menu := c.Query.Get("view") == "menu"
-	items := make([]map[string]any, 0, len(rows))
-	for _, w := range rows {
-		item := map[string]any{"id": w.ID, "name": w.Name}
-		if !menu && (w.Role == "workspace admin" || w.Role == "superadmin") {
-			item["status"] = "active"
-			item["createdAt"] = w.CreatedAt.UTC()
-		}
-		items = append(items, item)
-	}
-	return map[string]any{"workspaces": items}, nil
-}
-
 func (g gateway) scopes(ctx context.Context, actor string) ([]catalog.Scope, error) {
 	scopes, err := g.ids.ListAdminScopes(ctx, actor)
 	if err != nil {

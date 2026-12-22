@@ -54,8 +54,8 @@ export const pages: Page[] = [
     collection: 'workspaces',
     columns: ['name', 'id', 'status', 'createdAt'],
     empty: '你的帳號還沒有加入任何工作區。請聯絡平台管理員授權。',
-    actions: [],
-    row: [],
+    actions: [['createWorkspace', '新增工作區']],
+    row: [['updateWorkspace', '更名'], ['putWorkspaceStatus', '封存']],
   },
   {
     slug: 'projects',
@@ -242,7 +242,15 @@ export const pages: Page[] = [
     empty: '新增訂閱後，Gateway 會把 Key、預算與覆核事件送到指定網址。',
     keywords: 'webhook event',
     actions: [['putConsumerEventSubscription', '新增訂閱']],
-    row: [['putConsumerEventSubscription', '編輯']],
+    row: [['putConsumerEventSubscription', '編輯'], ['rotateConsumerEventSecret', '輪替簽章金鑰']],
+    related: {
+      title: '最近的投遞',
+      list: 'listConsumerEventDeliveries',
+      collection: 'deliveries',
+      columns: ['eventId', 'status', 'attempts', 'lastStatus', 'nextAttemptAt'],
+      row: [['redeliverConsumerEvent', '重新投遞']],
+      empty: '還沒有事件送到這個訂閱。',
+    },
   },
   {
     slug: 'audit',
@@ -270,9 +278,13 @@ export function rowId(page: Page, row: Fields): string {
   return String(row[key ?? 'id'] ?? `${row.taskId}:${row.attemptId ?? ''}:${row.source}`);
 }
 
+const archived = (row: Fields) => row.status === 'archived';
+
 export function context(page: Page, scope: Fields, row: Fields): Fields {
   const values = { ...scope, ...row };
   if (page.list === 'listProjects' || page.list === 'listAdminSubprojects') values.projectId = row.id;
+  // 狀態欄帶入要切換成的狀態。
+  if (page.list === 'listWorkspaces') Object.assign(values, { workspaceId: row.id, status: archived(row) ? 'active' : 'archived' });
   if (page.slug === 'budgets')
     Object.assign(values, row.id ? { scope: 'parent', subjectId: row.id } : { scope: 'workspace', subjectId: scope.workspaceId });
   if (page.target)
@@ -309,6 +321,8 @@ const closed = new Set(['archived', 'ARCHIVED', 'revoked']);
 export function availableActions(page: Page, row: Fields, actor: string): Action[] {
   if (page.list === 'listReleaseReviews')
     return row.status === 'pending' && row.requestedBy !== actor ? page.row : [];
+  // 只有管理角色拿得到工作區狀態，其他人沒有可用的動作。
+  if (page.list === 'listWorkspaces' && (archived(row) || !row.status)) return row.status ? [['putWorkspaceStatus', '恢復']] : [];
   if (closed.has(String(row.status))) return [];
   const offered = page.row.filter(([id]) => offeredWhen[id]?.(row) ?? true);
   return page.target ? offered.map((action) => (action === review ? reviewAction(row) : action)) : offered;

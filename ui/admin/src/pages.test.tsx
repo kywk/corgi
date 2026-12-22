@@ -179,3 +179,13 @@ test('a review offers the action that applies and names the matching revision', 
     assert.equal(body.revision, revision);
   }
 });
+
+test('an archived workspace can only be restored', () => {
+  const page = pages.find((p) => p.slug === 'workspaces')!;
+  const offered = (row: Record<string, unknown>) => availableActions(page, row, 'me').map(([, title]) => title);
+  assert.deepEqual(offered({ id: 'w', status: 'active' }), ['更名', '封存']);
+  assert.deepEqual(offered({ id: 'w', status: 'archived' }), ['恢復']);
+  assert.deepEqual(offered({ id: 'w' }), []);
+  const next = (status: string) => context(page, {}, { id: 'w', status });
+  assert.deepEqual([next('active').status, next('archived').status, next('active').workspaceId], ['archived', 'active', 'w']);
+});
