@@ -9,7 +9,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
 	"github.com/whippet/corgi/internal/platform/httpkit"
@@ -93,6 +96,9 @@ func New(c Config) http.Handler {
 				err = c.consumer(w, r, op)
 			}
 			if err != nil {
+				if statusOf(err) == http.StatusInternalServerError {
+					slog.ErrorContext(r.Context(), "control plane request failed", "operation", op.Name, "error", err)
+				}
 				problem(w, err)
 			}
 		})
@@ -152,7 +158,7 @@ func (p *problemWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 type status int
 
 func (s status) Error() string { return http.StatusText(int(s)) }
-func problem(w http.ResponseWriter, err error) {
+func statusOf(err error) int {
 	code := 500
 	var s status
 	var db interface{ SQLState() string }
@@ -165,7 +171,7 @@ func problem(w http.ResponseWriter, err error) {
 		code = 403
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, billing.ErrNoPolicy):
 		code = 404
-	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid):
+	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, events.ErrEndpoint):
 		code = 400
 	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation):
 		code = 409
@@ -181,10 +187,14 @@ func problem(w http.ResponseWriter, err error) {
 			code = 400
 		}
 	}
+	return code
+}
+
+func problem(w http.ResponseWriter, err error) {
 	w.Header().Del("Set-Cookie")
 	w.Header().Del("X-CSRF-Token")
 	w.Header().Del("Content-Length")
-	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: code})
+	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err)})
 }
 
 // Check projections before writing headers. A store struct is not a wire DTO.
@@ -199,10 +209,26 @@ func (op route) respond(w http.ResponseWriter, v any) error {
 	var value any
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	if dec.Decode(&value) != nil || op.output.Validate(value) != nil {
-		return status(500)
+	if err := dec.Decode(&value); err != nil {
+		return err
 	}
-	return respond(w, op.Status, json.RawMessage(b))
+	if err := op.output.Validate(value); err != nil {
+		return fmt.Errorf("response does not match the contract at %s", mismatch(err))
+	}
+	return writeJSON(w, op.Status, b)
+}
+
+// mismatch locates the first invalid field. Values stay out of the logs
+// because responses may carry one-time credentials.
+func mismatch(err error) string {
+	var v *jsonschema.ValidationError
+	if !errors.As(err, &v) {
+		return "unknown location"
+	}
+	for len(v.Causes) > 0 {
+		v = v.Causes[0]
+	}
+	return "/" + strings.Join(v.InstanceLocation, "/")
 }
 func respond(w http.ResponseWriter, n int, v any) error {
 	if n == 204 || n == 304 {
@@ -213,6 +239,9 @@ func respond(w http.ResponseWriter, n int, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeJSON(w, n, data)
+}
+func writeJSON(w http.ResponseWriter, n int, data []byte) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(n)
 	_, _ = w.Write(data)

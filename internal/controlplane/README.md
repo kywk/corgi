@@ -7,6 +7,7 @@
 - `Admin.Sessions` 使用 `identity.Admin`。反向代理須覆寫外部傳入的 `X-Forwarded-Proto`。登入由 `Login` 交換已建立的 session 和不透明 cookie 值。後續寫入需帶相同 Origin 及登入回應的 `X-CSRF-Token`。LDAP 走 `identity.Admin.Login`。
 - `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍，移轉需核對來源和目的。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
 - `Nodes.Scheduler` 可用 `*scheduler.Engine`。必須提供節點憑證解析及模型服務，由模型服務核對 attempt 租約、預算並代理呼叫。
+- 未預期的錯誤回 500，並以 `operation` 與 `error` 寫入結構化日誌。回應不符契約時，日誌只記欄位位置，不含內容。
 - `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。
 
 ## 執行入口

@@ -162,16 +162,18 @@ func SubscriptionOperations(store events.Store, scopes func(context.Context, str
 	return map[string]Operation{
 		"listEventSubscriptions": func(ctx context.Context, c Command) (any, error) {
 			allowed, err := scopes(ctx, c.Actor)
+			if err != nil {
+				return nil, err
+			}
+			refs := make([]events.ProjectRef, len(allowed))
+			for i, q := range allowed {
+				refs[i] = events.ProjectRef(q)
+			}
+			list, err := store.ListProjects(ctx, refs)
 			out := []any{}
-			for _, q := range allowed {
-				list, lErr := store.List(ctx, q.WorkspaceID, q.ProjectID)
-				if lErr != nil {
-					return nil, lErr
-				}
-				for _, s := range list {
-					if !strings.HasPrefix(s.ID, "a2a:") {
-						out = append(out, subscription(s))
-					}
+			for _, s := range list {
+				if !strings.HasPrefix(s.ID, "a2a:") {
+					out = append(out, subscription(s))
 				}
 			}
 			return out, err
@@ -196,8 +198,8 @@ func SubscriptionOperations(store events.Store, scopes func(context.Context, str
 			}
 			var secret string
 			if create {
-				if events.ValidateEndpoint(ctx, req.URL) != nil {
-					return nil, status(400)
+				if err := events.ValidateEndpoint(ctx, req.URL); err != nil {
+					return nil, err
 				}
 				s = events.EventSubscription{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, ID: id}
 				if s.SecretRef, secret, err = issue(ctx, catalog.Scope{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID}, id); err != nil {

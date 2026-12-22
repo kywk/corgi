@@ -13,7 +13,7 @@ import (
 
 func TestRejectEndpoint(t *testing.T) {
 	for _, endpoint := range []string{"http://example.org", "https:///path", "https://user@example.org", "https://example.org:0"} {
-		if !errors.Is(ValidateEndpoint(t.Context(), endpoint), errEndpoint) {
+		if !errors.Is(ValidateEndpoint(t.Context(), endpoint), ErrEndpoint) {
 			t.Errorf("accepted %s", endpoint)
 		}
 	}
