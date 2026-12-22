@@ -306,6 +306,7 @@ func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 		},
 	}
 	if g.hub != nil {
+		d.NotifyCancel = g.hub.CancelTask
 		d.Outbound = outboundDispatcherAdapter{hub: g.hub}
 		d.Events = outboundEventsAdapter{hub: g.hub}
 	}

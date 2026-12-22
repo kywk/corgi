@@ -161,7 +161,7 @@ func (h *Hub) HandleSend(w http.ResponseWriter, req *http.Request) {
 
 func isAllowedInboundFrame(ft string) bool {
 	switch ft {
-	case FrameRegister, FrameHeartbeat, FrameA2AEvent, FrameA2AResponse, FrameDispatchRoster, FrameA2ARequest, FrameAck:
+	case FrameStop, FrameRegister, FrameHeartbeat, FrameA2AEvent, FrameA2AResponse, FrameDispatchRoster, FrameA2ARequest, FrameAck:
 		return true
 	default:
 		return false

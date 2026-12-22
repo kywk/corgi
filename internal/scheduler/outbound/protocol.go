@@ -36,7 +36,7 @@ type Frame struct {
 
 func ValidFrameType(ft string) bool {
 	switch ft {
-	case FrameRegister, FrameHeartbeat, FrameA2ARequest, FrameA2AEvent,
+	case FrameStop, FrameRegister, FrameHeartbeat, FrameA2ARequest, FrameA2AEvent,
 		FrameA2AResponse, FrameDispatchRoster, FrameAck, FrameError:
 		return true
 	default:

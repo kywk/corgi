@@ -1,0 +1,136 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"os/exec"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/whippet/corgi/internal/scheduler/outbound"
+	corgi "github.com/whippet/corgi/sdks/go"
+)
+
+type stopFixture struct {
+	client *corgi.Client
+	agent  corgi.Agent
+	node   string
+	send   func(outbound.Frame)
+	read   func() outbound.Frame
+	other  func(string, *outbound.Frame) *http.Response
+}
+
+func (f stopFixture) check(t *testing.T) recoveredExecution {
+	ctx := t.Context()
+	input := managerInput("stop")
+	input["message"].(corgi.Object)["messageId"] = "stop-1"
+	res, err := f.client.SendMessage(ctx, f.agent, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res["task"].(map[string]any)["id"].(string)
+	var claim, notice outbound.A2ARequestPayload
+	if json.Unmarshal(f.read().Payload, &claim) != nil || claim.TaskID != id {
+		t.Fatal("wrong claim")
+	}
+	var slot sync.Mutex
+	slot.Lock()
+	worker := exec.CommandContext(ctx, "cat")
+	inputPipe, err := worker.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := worker.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = worker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if worker.ProcessState == nil {
+			_ = worker.Process.Kill()
+			_ = worker.Wait()
+		}
+	}()
+	if _, err = f.client.CancelTask(ctx, f.agent, id); err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(f.read().Payload, &notice) != nil || notice.Operation != "cancel" || notice.TaskID != id || notice.AttemptID != claim.AttemptID {
+		t.Fatal("wrong cancel")
+	}
+	f.verify(t, notice, "pending")
+	if _, err = io.WriteString(inputPipe, id); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, len(id))
+	if _, err = io.ReadFull(output, reply); err != nil || string(reply) != id || slot.TryLock() {
+		t.Fatal("expected live worker holding slot")
+	}
+	if inputPipe.Close() != nil || worker.Wait() != nil || slot.TryLock() {
+		t.Fatal("expected exited worker with slot still held")
+	}
+	f.report(t, notice, &slot)
+	return recoveredExecution{id, "stop-1", notice.AttemptID, f.node}
+}
+
+func (f stopFixture) report(t *testing.T, notice outbound.A2ARequestPayload, slot *sync.Mutex) {
+	id := notice.TaskID
+	report := map[string]any{"projectId": notice.ProjectID, "taskId": id, "attemptId": notice.AttemptID, "stoppedAtMs": 1}
+	submit := func(want string) {
+		b, _ := json.Marshal(report)
+		f.send(outbound.Frame{FrameType: outbound.FrameStop, CorrelationID: notice.AttemptID, Payload: b})
+		if got := f.read(); got.FrameType != want {
+			t.Fatalf("stop reply %+v want %s", got, want)
+		}
+	}
+	submit(outbound.FrameError)
+	report["stoppedAtMs"] = time.Now().UnixMilli()
+	b, _ := json.Marshal(report)
+	resp := f.other("/send", &outbound.Frame{FrameType: outbound.FrameStop, CorrelationID: notice.AttemptID, Payload: b})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other node status %d", resp.StatusCode)
+	}
+	report["taskId"] = "wrong"
+	submit(outbound.FrameError)
+	report["taskId"] = id
+	submit(outbound.FrameAck)
+	f.verify(t, notice, "exited")
+	slot.Unlock()
+	if !slot.TryLock() {
+		t.Fatal("slot unavailable")
+	}
+	slot.Unlock()
+	report["releasedAtMs"] = time.Now().UnixMilli()
+	submit(outbound.FrameAck)
+	submit(outbound.FrameAck)
+	report["stoppedAtMs"] = 1
+	submit(outbound.FrameError)
+	f.verify(t, notice, "released")
+}
+
+func (f stopFixture) verify(t *testing.T, n outbound.A2ARequestPayload, phase string) {
+	want := phase == "released"
+	t.Helper()
+	task, err := f.client.GetTask(t.Context(), f.agent, n.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := f.client.GetTaskByMessageID(t.Context(), f.agent, "stop-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []corgi.Object{task, recovered} {
+		md, _ := item["metadata"].(map[string]any)
+		e, _ := md[corgi.StopURI].(map[string]any)
+		if e["attemptId"] != n.AttemptID || e["nodeId"] != f.node || (e["stoppedAtMs"] != nil) != (phase != "pending") || (e["releasedAtMs"] != nil) != want {
+			t.Fatalf("invalid %s evidence: %+v", phase, e)
+		}
+		if corgi.ConfirmedStop(item, n.TaskID, n.AttemptID, f.node) != want {
+			t.Fatalf("confirmation want %v: %+v", want, item)
+		}
+	}
+}

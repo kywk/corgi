@@ -194,3 +194,7 @@ Corgi Agent Gateway (配額 / 雙人覆核 / Execution Receipt)
 | **Pi** | `corgi-bridge mcp` + `pi-agent.toml` + `SKILL.md` | [examples/upstream-pi](../../examples/upstream-pi/README.md) |
 | **Hermes** | `corgi-bridge mcp` + `crew[]` 宣告 + `SKILL.md` | [examples/upstream-hermes](../../examples/upstream-hermes/README.md) |
 | **Freehand** | `corgi-bridge mcp` + `a2a-proxy` 雙模式 | [examples/upstream-freehand](../../examples/upstream-freehand/README.md) |
+
+### Outbound 取消
+
+監督程序保存領件的 projectId、taskId 與 attemptId。收到相同嘗試的 cancel 後停止執行，等待子程序退出，再依 [execution.stop](../../contracts/a2a.md#outbound-停止查證-stopv1) 回報。另行驗證本機槽位可重取後才附釋放時間。保留觀測紀錄至收到 recorded，斷線重連可用同一節點身分重送原值。維持節點與 Gateway 資料庫時鐘同步，取消前或資料庫當下之後的觀測會遭拒。未實作回報時消費端將持續待確認。

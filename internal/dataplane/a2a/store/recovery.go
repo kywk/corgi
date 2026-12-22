@@ -18,5 +18,14 @@ func (s Tasks) LookupInitial(ctx context.Context, alias, messageID string) (prot
 	if errors.Is(err, protocol.ErrMissing) {
 		return protocol.Task{}, false, nil
 	}
+	if err == nil && t.Status == "cancelled" {
+		err = s.loadStop(ctx, &t)
+	}
 	return t, err == nil, err
+}
+
+func (s Tasks) loadStop(ctx context.Context, t *protocol.Task) error {
+	return s.Pool.QueryRow(ctx, `SELECT (SELECT e.payload FROM scheduler_tasks t
+ JOIN scheduler_task_events e USING(workspace_id,project_id,task_id,version)
+ WHERE `+owner+` AND t.task_id=$5 AND t.status='canceled' AND e.event_type='execution.stop')`, s.args(t.ID)...).Scan(&t.Stop)
 }

@@ -31,10 +31,16 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if id, check := os.LookupEnv("CORGI_STOP_TASK"); check && !corgi.ConfirmedStop(task, id, required("CORGI_STOP_ATTEMPT"), required("CORGI_STOP_NODE")) {
+			log.Fatal("stop unconfirmed")
+		}
 		if err = json.NewEncoder(os.Stdout).Encode(task); err != nil {
 			log.Fatal(err)
 		}
 		return
+	}
+	if _, check := os.LookupEnv("CORGI_STOP_TASK"); check {
+		log.Fatal("missing CORGI_RECOVER_MESSAGE_ID")
 	}
 	var id [16]byte
 	if _, err = rand.Read(id[:]); err != nil {

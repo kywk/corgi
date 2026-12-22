@@ -112,3 +112,15 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
 大型成果沿用 Gateway 提供的 `GET /artifacts/download?project=...&task=...&artifact=...&part=...&expires=...&sig=...`。確認同源、部署前綴及正式專案 ID 後，以原主體的 Bearer 下載，保留簽章參數。
 
 MCP 用戶端連至 `/v1/projects/{projectId}/mcp`（Streamable HTTP），使用 `tools/list` 探索工具與輸入輸出結構，再以 `tools/call` 呼叫。雙方協商支援 MCP Tasks 後才使用非同步任務。消費端提供工具時可公開標準 MCP Server，或使用上述 A2A 補件流程。不得將消費端憑證轉送上游。
+
+## Outbound 停止查證 stop/v1
+
+最小反例為 Worker 領件後保持程序與本機槽位，取消成功並查回 TASK_STATE_CANCELED，程序仍可回應。即使程序退出，槽位仍可能鎖住。排程器 finished_at、Redis 容量、取消回應與 ACK 均不能證明實際回收。
+
+Gateway 盡力將 operation=cancel 送往原工作階段。可信 Outbound 監督程序須保存領件識別碼，確認程序退出後透過已認證 WS 或長輪詢回報，確認本機槽位已釋放可再取得後，再送相同資料加 releasedAtMs。時間為 UTC Unix 毫秒，第二次可合併兩項觀測。重送相同觀測安全，衝突不得覆寫。
+
+```json
+{"frameType":"execution.stop","correlationId":"a","payload":{"projectId":"consumer","taskId":"t","attemptId":"a","stoppedAtMs":1790000000000,"releasedAtMs":1790000000100}}
+```
+
+GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/stop/v1"] 由 Gateway 提供 taskId、attemptId、nodeId（已認證 Agent）、canceledAtMs，收到可信回報才增加 stoppedAtMs、releasedAtMs。僅對取消時仍有唯一一次執行的本地 Outbound 任務提供。查無、拒權、非取消終態、識別不符、缺時間、順序錯誤或多次嘗試一律待確認。信任邊界為受信 Gateway 連線及受管節點對其程序與槽位的觀測，無離線簽章。Direct、遠端及未實作回報的節點無法確認。消費端另核對外部副作用與子任務。

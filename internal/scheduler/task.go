@@ -56,6 +56,7 @@ func allowed(from, to Status) bool {
 
 type TaskKey struct{ WorkspaceID, ProjectID, TaskID string }
 type Task struct {
+	CancelTarget         *CancelTarget `json:"-"`
 	PublicationProjectID string
 	ParentTaskID         string
 	TaskKey
@@ -264,6 +265,11 @@ func changeTask(ctx context.Context, tx pgx.Tx, ref Task, to Status) (Task, erro
 	active := t.Status == Working
 	if err = advance(ctx, tx, &t, ref.Version, to); err != nil {
 		return Task{}, err
+	}
+	if active && to == Canceled {
+		if err = captureCancel(ctx, tx, &t); err != nil {
+			return Task{}, err
+		}
 	}
 	if active {
 		_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()

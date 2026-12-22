@@ -396,12 +396,14 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		t.Fatalf("Seam 2 manager receipt verification failed: %+v", finalTask)
 	}
 
-	checkRecoveryExamples(t, srv.URL, apiKey, mTaskID)
+	checkRecoveryExamples(t, srv.URL, apiKey, recoveredExecution{task: mTaskID, message: "mm-1"})
 
 	costs := adminCall(pubCookie, pubCSRF, "GET", "/v1/admin/costs?workspaceId=w&projectId=proj-1", "", 200)
 	if len(costs["entries"].([]any)) != 3 {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)
 	}
+	execution := (stopFixture{client, mgrTarget, mgrID, sendWS, readWS, lpPost}).check(t)
+	checkRecoveryExamples(t, srv.URL, apiKey, execution)
 	srv.Close()
 	f.TaskID = mTaskID
 	f.run(t)

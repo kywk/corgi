@@ -73,3 +73,5 @@ Gateway 測試用受管 Agent 完成補件，核對首次與補件的兩個鍵�
 ## W4 上游與單件隔離
 
 [執行端驗證](performance/README.md)包括角色與代次、結構化輸出及降級、CP 和 Laddi 的本地單件接線、逐件與預熱比較。Gateway 與模型可用合成資料獨立測量。實際切換仍需雙副本驗收。
+
+Gateway 的 TestGatewaySeam2And3E2E 另驗證 Outbound 取消後的 stop/v1。測試在合成子程序仍回應、已退出但槽位仍上鎖、槽位已可重取三階段，交叉核對 GetTask 與 messageId 查回，並檢查錯誤任務、過早時間與重送。

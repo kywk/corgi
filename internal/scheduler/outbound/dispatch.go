@@ -33,6 +33,12 @@ func (h *Hub) DispatchTask(ctx context.Context, key scheduler.TaskKey, pubProjec
 		return err
 	}
 	meta := newAttemptMeta(att, pubProjectID, sessionVal)
+	if store, ok := h.tasks.(stopRecorder); ok {
+		if err := store.recordDispatch(ctx, att); err != nil {
+			h.recoverFailedDispatch(ctx, att, agent, meta)
+			return err
+		}
+	}
 	op, err := h.resolveRequestOperation(ctx, key, att.AttemptID)
 	if err != nil {
 		h.recoverFailedDispatch(ctx, att, agent, meta)
@@ -186,7 +192,7 @@ func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, agent sched
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(A2ARequestPayload{Operation: "cancel", TaskID: key.TaskID, AttemptID: attemptID})
+	payload, err := json.Marshal(A2ARequestPayload{Operation: "cancel", ProjectID: key.ProjectID, TaskID: key.TaskID, AttemptID: attemptID})
 	if err != nil {
 		return err
 	}

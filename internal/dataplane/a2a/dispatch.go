@@ -91,6 +91,7 @@ type Caller struct {
 	KeyID, Tenant string
 }
 type Dispatcher struct {
+	NotifyCancel   func(context.Context, scheduler.TaskKey, scheduler.AgentKey, string) error
 	Identity       Identity
 	Catalog        Catalog
 	Scheduler      Scheduler
@@ -352,7 +353,13 @@ func (s *dispatch) Cancel(ctx context.Context, alias, id string) (protocol.Task,
 	}
 	ref := s.ref(p.Alias, id)
 	ref.Version = prior.Version
-	return scheduled(s.Scheduler.Cancel(ctx, ref))
+	task, err := s.Scheduler.Cancel(ctx, ref)
+	if target := task.CancelTarget; err == nil && target != nil && s.NotifyCancel != nil {
+		notify, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer done()
+		_ = s.NotifyCancel(notify, task.TaskKey, target.Agent, target.AttemptID)
+	}
+	return scheduled(task, err)
 }
 func (s *dispatch) Get(ctx context.Context, alias, id string, results bool) (protocol.Task, error) {
 	p, err := s.route(ctx, protocol.Target{Action: "read", Alias: alias, TaskID: id})

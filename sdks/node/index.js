@@ -211,3 +211,15 @@ export function verifyReceipt(receipt, jwks, taskId, output) {
         k => typeof claims[k] === 'string' && claims[k].length > 0 && claims[k] === receipt[k])
   } catch { return false }
 }
+
+export const stopURI = 'https://corgi.internal/ext/stop/v1'
+
+export function confirmedStop(task, taskId, attemptId, nodeId) {
+  const e = task?.metadata?.[stopURI]
+  if (!e || task.status?.state !== 'TASK_STATE_CANCELED' || task.id !== taskId) return false
+  if (![taskId, attemptId, nodeId].every(id => typeof id === 'string' && id.trim())) return false
+  if (e.taskId !== taskId || e.attemptId !== attemptId || e.nodeId !== nodeId) return false
+  const times = [e.canceledAtMs, e.stoppedAtMs, e.releasedAtMs]
+  return times.every(Number.isSafeInteger) && times[0] > 0 &&
+    times[0] <= times[1] && times[1] <= times[2] && times[2] <= Date.now()
+}

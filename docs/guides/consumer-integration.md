@@ -91,3 +91,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 ## 單件上游的派工識別
 
 [上游 MCP 工具](upstream-agent-integration.md)改用當次 attemptId 核對所有回報。下游仍以 messageId 送件、taskId 查件。消費端不得在業務輸入中指定派工身分。Go、Java、Node.js 消費端 SDK 的探索、送件與查件介面不變。
+
+### 取消後查證退出與釋放
+
+保留原始 taskId，以 GetTask 查回。若取消回應遺失，也可用支援復原的原 messageId 查回。從可信 Gateway 回傳的 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1) 保存 attemptId、nodeId 與取消時間，對照既有執行紀錄。三語 SDK 的判定函式只接受取消終態、三個識別碼吻合，且取消、程序退出、槽位釋放時間依序成立且不在未來的 Task。原有呼叫與逾時預設不變。缺證、時鐘偏差、查詢錯誤或判定為 false 時保留待確認，禁止重派。重新查詢或人工對帳，勿自行補值。

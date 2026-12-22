@@ -26,6 +26,8 @@ func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessio
 		sessionVal = current
 	}
 	switch frame.FrameType {
+	case FrameStop:
+		return h.handleStop(ctx, agent, frame)
 	case FrameHeartbeat:
 		return h.handleHeartbeat(ctx, agent, sessionVal, frame)
 	case FrameA2AEvent:
