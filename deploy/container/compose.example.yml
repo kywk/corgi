@@ -1,0 +1,45 @@
+# 單一 Gateway 的 Compose 範本。複製到部署主機的 SITE_DIR/compose.yml 後修改。
+# PostgreSQL、Redis 與反向代理由站點另行提供，並加入下列網路。
+name: corgi
+services:
+  gateway:
+    # update-site.sh 只改寫這一行。
+    image: corgi:site-00000000
+    container_name: corgi-gateway
+    pull_policy: never
+    command: ["--mode=all"]
+    environment:
+      GATEWAY_DATABASE_URL_FILE: /run/secrets/database-url
+      GATEWAY_REDIS_ADDRS: redis:6379
+      GATEWAY_REDIS_PASSWORD_FILE: /run/secrets/redis-password
+      GATEWAY_ENCRYPTION_KEY_FILE: /run/secrets/gateway-encryption-key
+      GATEWAY_SIGNING_SEED_FILE: /run/secrets/gateway-signing-seed
+      GATEWAY_ADMIN_TOKEN_FILE: /run/secrets/gateway-admin-token
+      GATEWAY_ADMIN_USER: admin@example.invalid
+      GATEWAY_KEY_ID: site-key-1
+      GATEWAY_PUBLIC_URL: https://gateway.example.invalid
+      GATEWAY_ADMIN_BASE_PATH: /admin
+      # 單機可用本機目錄存成果。多實例改用 GATEWAY_S3_*。
+      GATEWAY_DEVELOPMENT: "true"
+      GATEWAY_ARTIFACT_DIR: /var/lib/corgi/artifacts
+    volumes:
+      - ./secrets/database-url:/run/secrets/database-url:ro
+      - ./secrets/redis-password:/run/secrets/redis-password:ro
+      - ./secrets/gateway-encryption-key:/run/secrets/gateway-encryption-key:ro
+      - ./secrets/gateway-signing-seed:/run/secrets/gateway-signing-seed:ro
+      - ./secrets/gateway-admin-token:/run/secrets/gateway-admin-token:ro
+      - ./artifacts:/var/lib/corgi/artifacts
+    networks: [ingress, data]
+    restart: unless-stopped
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "3", -o, /dev/null, http://127.0.0.1:8080/v1/.well-known/jwks.json]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+networks:
+  ingress:
+    external: true
+  data:
+    external: true

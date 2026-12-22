@@ -2,9 +2,9 @@
 
 [新專案設定](../docs/guides/new-project.md) · [資料庫](../db/README.md) · [節點與連線](../docs/guides/outbound-sessions-deploy.md) · [故障驗收](../docs/architecture/execution.md)
 
-**先決定資料範圍。** 新環境使用獨立空庫、成果儲存、加密金鑰、簽章種子、入口與節點身分。既有站台若更新同一 V1 結構的程式，先以此次發布的 Flyway 遷移檔驗證既有庫。若版本或校驗碼不符，須另建空庫。
+**先決定資料範圍。** 新環境使用獨立空庫、成果儲存、加密金鑰、簽章種子、入口與節點身分。既有站台若更新同一 V1 結構的程式，先以此次發布的 Flyway 遷移檔驗證既有庫。若版本或校驗碼不符，須另建空庫，或依[保留資料的做法](container/README.md#資料表有變更時)轉換。
 
-容器化部署與雙實例故障轉移驗收請見[本機 HA 部署](ha/README.md)。
+已用 Docker Compose 執行單一 Gateway 的站台，請用[容器站台更新腳本](container/README.md)換版。雙實例故障轉移驗收請見[本機 HA 部署](ha/README.md)。
 
 ## 1. 鎖定版本並建置
 
