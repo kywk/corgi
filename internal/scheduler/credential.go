@@ -19,10 +19,11 @@ const (
 )
 
 type AgentKey struct {
-	WorkspaceID string
-	ProjectID   string
-	AgentID     string
-	Role        string
+	credentialHash string
+	WorkspaceID    string
+	ProjectID      string
+	AgentID        string
+	Role           string
 }
 
 type AgentCredential struct {
@@ -175,21 +176,58 @@ func (e *Engine) RevokeAgentCredential(ctx context.Context, k AgentKey, credenti
 	})
 }
 
+const authenticatedAgent = `SELECT a.workspace_id,a.project_id,a.agent_id,a.role
+ FROM scheduler_agent_credentials c
+ JOIN catalog_upstream_agents a USING(workspace_id,project_id,agent_id)
+ JOIN identity_workspaces w USING(workspace_id)
+ JOIN catalog_projects p USING(workspace_id,project_id)
+ WHERE c.token_hash=$1 AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()
+ AND a.enabled AND w.enabled AND p.enabled AND p.archived_at IS NULL`
+
 func (e *Engine) AuthenticateAgent(ctx context.Context, token string) (AgentKey, error) {
 	var a AgentKey
 	if token == "" {
 		return a, identity.ErrDenied
 	}
-	err := e.DB.QueryRow(ctx, `SELECT a.workspace_id,a.project_id,a.agent_id,a.role
- FROM scheduler_agent_credentials c
- JOIN catalog_upstream_agents a USING(workspace_id,project_id,agent_id)
- JOIN identity_workspaces w USING(workspace_id)
- JOIN catalog_projects p USING(workspace_id,project_id)
- WHERE c.token_hash=$1 AND c.revoked_at IS NULL AND c.expires_at>now()
- AND a.enabled AND w.enabled AND p.enabled AND p.archived_at IS NULL`,
+	err := e.DB.QueryRow(ctx, authenticatedAgent,
 		hashAgentToken(token)).Scan(&a.WorkspaceID, &a.ProjectID, &a.AgentID, &a.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, identity.ErrDenied
 	}
+	if err == nil {
+		a.credentialHash = hashAgentToken(token)
+	}
 	return a, err
+}
+
+// LockStopReporter rechecks the exact handshake credential and its scope.
+// SHARE conflicts with revocation, rotation and scope changes until commit.
+func (a AgentKey) LockStopReporter(ctx context.Context, tx pgx.Tx) error {
+	if a.credentialHash == "" {
+		return identity.ErrDenied
+	}
+	var current AgentKey
+	err := tx.QueryRow(ctx, authenticatedAgent+` AND a.connection_mode='outbound'
+ FOR SHARE OF c,a,w,p`, a.credentialHash).Scan(&current.WorkspaceID, &current.ProjectID, &current.AgentID, &current.Role)
+	if err != nil {
+		return err
+	}
+	current.credentialHash = a.credentialHash
+	if current != a {
+		return identity.ErrDenied
+	}
+	return nil
+}
+
+// CheckStopExpiry uses database time after any wait for the observation row.
+func (a AgentKey) CheckStopExpiry(ctx context.Context, tx pgx.Tx) error {
+	var live bool
+	err := tx.QueryRow(ctx, `SELECT expires_at>clock_timestamp() FROM scheduler_agent_credentials WHERE token_hash=$1`, a.credentialHash).Scan(&live)
+	if err != nil {
+		return err
+	}
+	if !live {
+		return identity.ErrDenied
+	}
+	return nil
 }

@@ -124,3 +124,5 @@ Gateway 盡力將 operation=cancel 送往原工作階段。可信 Outbound 監�
 ```
 
 GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/stop/v1"] 由 Gateway 提供 taskId、attemptId、nodeId（已認證 Agent）、canceledAtMs，收到可信回報才增加 stoppedAtMs、releasedAtMs。僅對取消時仍有唯一一次執行的本地 Outbound 任務提供。查無、拒權、非取消終態、識別不符、缺時間、順序錯誤或多次嘗試一律待確認。信任邊界為受信 Gateway 連線及受管節點對其程序與槽位的觀測，無離線簽章。Direct、遠端及未實作回報的節點無法確認。消費端另核對外部副作用與子任務。
+
+每次寫入 execution.stop 均重新核對本次連線的原憑證、節點身分與啟用範圍。撤銷、輪替或到期後，舊 WebSocket 即使仍連線也不能新增或補齊觀測。既有證據保留，缺項仍待確認。同一節點可用有效憑證重新連線、註冊並重送原始觀測。

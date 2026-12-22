@@ -402,7 +402,20 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	if len(costs["entries"].([]any)) != 3 {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)
 	}
-	execution := (stopFixture{client, mgrTarget, mgrID, sendWS, readWS, lpPost}).check(t)
+	auth := stopAuth{
+		engine: engine, credential: mgrCred["credential"].(map[string]any)["credentialId"].(string),
+		reconnect: func(token string) {
+			conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
+			must(err)
+			t.Cleanup(func() { _ = conn.CloseNow() })
+			mgrWS = conn
+			sendWS(outbound.Frame{FrameType: outbound.FrameRegister, Payload: mgrCard})
+			if readWS().FrameType != outbound.FrameAck {
+				t.Fatal("replacement registration failed")
+			}
+		},
+	}
+	execution := (stopFixture{client, mgrTarget, mgrID, sendWS, readWS, lpPost, auth}).check(t)
 	checkRecoveryExamples(t, srv.URL, apiKey, execution)
 	srv.Close()
 	f.TaskID = mTaskID

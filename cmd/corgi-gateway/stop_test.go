@@ -9,9 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 	corgi "github.com/whippet/corgi/sdks/go"
 )
+
+type stopAuth struct {
+	engine     *scheduler.Engine
+	credential string
+	reconnect  func(string)
+}
 
 type stopFixture struct {
 	client *corgi.Client
@@ -20,6 +27,7 @@ type stopFixture struct {
 	send   func(outbound.Frame)
 	read   func() outbound.Frame
 	other  func(string, *outbound.Frame) *http.Response
+	auth   stopAuth
 }
 
 func (f stopFixture) check(t *testing.T) recoveredExecution {
@@ -97,6 +105,7 @@ func (f stopFixture) report(t *testing.T, notice outbound.A2ARequestPayload, slo
 	report["taskId"] = "wrong"
 	submit(outbound.FrameError)
 	report["taskId"] = id
+	f.rejectRevoked(t, notice, submit)
 	submit(outbound.FrameAck)
 	f.verify(t, notice, "exited")
 	slot.Unlock()
@@ -105,6 +114,7 @@ func (f stopFixture) report(t *testing.T, notice outbound.A2ARequestPayload, slo
 	}
 	slot.Unlock()
 	report["releasedAtMs"] = time.Now().UnixMilli()
+	f.rejectRotated(t, notice, submit)
 	submit(outbound.FrameAck)
 	submit(outbound.FrameAck)
 	report["stoppedAtMs"] = 1
@@ -133,4 +143,46 @@ func (f stopFixture) verify(t *testing.T, n outbound.A2ARequestPayload, phase st
 			t.Fatalf("confirmation want %v: %+v", want, item)
 		}
 	}
+}
+
+func (f stopFixture) principal() scheduler.AgentKey {
+	return scheduler.AgentKey{WorkspaceID: "w", ProjectID: "proj-1", AgentID: f.node}
+}
+
+func (f stopFixture) rejectRevoked(t *testing.T, n outbound.A2ARequestPayload, submit func(string)) {
+	ctx := t.Context()
+	// A second valid credential for this same agent must not authorize the old socket.
+	_, next, err := f.auth.engine.IssueAgentCredential(ctx, f.principal(), "replacement", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.auth.engine.RevokeAgentCredential(ctx, f.principal(), f.auth.credential); err != nil {
+		t.Fatal(err)
+	}
+	submit(outbound.FrameError)
+	f.verify(t, n, "pending")
+	f.auth.reconnect(next)
+}
+
+func (f stopFixture) rejectRotated(t *testing.T, n outbound.A2ARequestPayload, submit func(string)) {
+	ctx := t.Context()
+	_, next, err := f.auth.engine.RotateAgentCredential(ctx, f.principal(), "replacement", "rotated", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit(outbound.FrameError)
+	f.verify(t, n, "exited")
+	f.auth.reconnect(next)
+	_, err = f.auth.engine.DB.Exec(ctx, `UPDATE scheduler_agent_credentials SET expires_at=clock_timestamp()
+ WHERE workspace_id='w' AND project_id='proj-1' AND agent_id=$1 AND credential_id='rotated'`, f.node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit(outbound.FrameError)
+	f.verify(t, n, "exited")
+	_, fresh, err := f.auth.engine.IssueAgentCredential(ctx, f.principal(), "fresh", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.auth.reconnect(fresh)
 }

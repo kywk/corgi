@@ -3,6 +3,9 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/scheduler"
 )
 
@@ -39,7 +42,19 @@ func (h *Hub) handleStop(ctx context.Context, agent scheduler.AgentKey, f Frame)
 // The row lock taken by UPDATE serializes retries. A late exit-only observation
 // can neither erase a release nor change the first exit time.
 func (s pgTaskStore) recordStop(ctx context.Context, a scheduler.AgentKey, r stopReport) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE scheduler_task_events e
+	return database.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := a.LockStopReporter(ctx, tx); err != nil {
+			return err
+		}
+		if err := updateStop(ctx, tx, a, r); err != nil {
+			return err
+		}
+		return a.CheckStopExpiry(ctx, tx)
+	})
+}
+
+func updateStop(ctx context.Context, tx pgx.Tx, a scheduler.AgentKey, r stopReport) error {
+	tag, err := tx.Exec(ctx, `UPDATE scheduler_task_events e
  SET payload=e.payload || jsonb_strip_nulls(jsonb_build_object('stoppedAtMs',$7::bigint,'releasedAtMs',$8::bigint))
  FROM scheduler_task_attempts x
  WHERE e.workspace_id=$1 AND e.project_id=$2 AND e.task_id=$3 AND e.event_type='execution.stop'
