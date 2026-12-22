@@ -9,7 +9,7 @@ const settings = { idle_prod_notify_days: 10, idle_non_prod_notify_days: 4 };
 const key: KeyEntry = {
   environment: 'prod', status: 'active', workspaceId: 'ws-notes', id: 'sample-key', revision: 1, lineageId: 'line', grants: [], name: '報表整合',
   createdAt: at(-4), expiresAt: at(90), revokedAt: null, lastUsedAt: null,
-};
+} as unknown as KeyEntry;
 
 test('idle uses the current environment threshold and falls back to issue time', () => {
   assert.equal(matchesKeyLifecycle({ ...key, environment: 'non_prod' }, 'idle', now, settings), true);

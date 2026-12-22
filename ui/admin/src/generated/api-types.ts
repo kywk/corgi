@@ -3449,7 +3449,7 @@ export interface components {
             revision: number;
         };
         WorkspaceKeys: {
-            items: (components["schemas"]["WorkspaceKey"] | components["schemas"]["WorkspaceKeySummary"])[];
+            items: components["schemas"]["WorkspaceKey"][];
             revision: number;
         };
         WorkspaceKey: {
@@ -3488,25 +3488,6 @@ export interface components {
             grants: components["schemas"]["WorkspaceGrant"][];
             maskedKey: string;
             accessClient?: components["schemas"]["AccessClientId"];
-        };
-        WorkspaceKeySummary: {
-            id: components["schemas"]["Identifier"];
-            workspaceId: components["schemas"]["Identifier"];
-            name: components["schemas"]["Label"];
-            /** @enum {string} */
-            environment: "prod" | "non_prod";
-            /** @enum {string} */
-            status: "active" | "suspended" | "expired" | "revoked";
-            createdAt: components["schemas"]["Timestamp"];
-            expiresAt: components["schemas"]["NullableTimestamp"];
-            lastUsedAt: components["schemas"]["NullableTimestamp"];
-            revokedAt: components["schemas"]["NullableTimestamp"];
-            grants: {
-                projectId: components["schemas"]["CanonicalProjectId"];
-                enabled: boolean;
-                actions: string[];
-                targets: string[];
-            }[];
         };
         IssueWorkspaceKeyRequest: {
             name: components["schemas"]["Label"];

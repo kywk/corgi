@@ -3,9 +3,7 @@ import { routes } from './generated/admin-routes';
 
 export type Session = components['schemas']['AdminSession'];
 export type ProblemDetail = components['schemas']['ProblemDetail'];
-type Key = components['schemas']['WorkspaceKey'];
-export type KeyEntry = components['schemas']['WorkspaceKeySummary'] &
-  Partial<Pick<Key, 'lineageId' | 'revision' | 'revokeAfter' | 'suspendedReason'>>;
+export type KeyEntry = components['schemas']['WorkspaceKey'];
 export type Operation = keyof typeof routes;
 type Json<T> = T extends { content: { 'application/json': infer V } } ? V : void;
 type Success<T> = Json<T[Extract<keyof T, 200 | 201 | 202 | 204>]>;

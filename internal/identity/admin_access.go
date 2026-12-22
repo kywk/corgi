@@ -35,10 +35,11 @@ type AccessList[T any] struct {
 	Revision int64 `json:"revision"`
 }
 
+// The C collation keeps the per-grant pattern check cheap.
 const grantProjection = `coalesce(jsonb_agg(coalesce(g.policy,jsonb_build_object(
  'projectId',g.project_id,'enabled',true,'actions',array['discover','invoke','read','resume','cancel'],
- 'targets','[]'::jsonb,'createSubproject',false)) ORDER BY g.project_id)
- FILTER (WHERE g.project_id ~ '^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),'[]')`
+ 'targets','[]'::jsonb,'createSubproject',false)) ORDER BY g.project_id COLLATE "C")
+ FILTER (WHERE g.project_id COLLATE "C" ~ '^prj_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),'[]')`
 
 func (s *Store) AdminClients(ctx context.Context, w string) (AccessList[AdminClient], error) {
 	var out AccessList[AdminClient]
@@ -143,7 +144,7 @@ const keySelect = `SELECT k.workspace_id,k.key_id,k.client_id,coalesce(k.key_nam
  CASE WHEN k.revoked_at IS NOT NULL OR k.revoke_after<=now() THEN 'revoked'
  WHEN k.expires_at<=now() THEN 'expired' WHEN k.suspended_reason IS NOT NULL THEN 'suspended' ELSE 'active' END,
  k.suspended_reason,'none',coalesce(k.rate_limit_rps,0),coalesce(k.max_concurrency,0),w.key_revision,
- (SELECT ` + grantProjection + ` FROM identity_api_key_projects g WHERE g.workspace_id=k.workspace_id AND g.key_id=k.key_id),
+ (SELECT ` + grantProjection + ` FROM identity_api_key_projects g WHERE g.workspace_id=k.workspace_id AND g.client_id=k.client_id AND g.key_id=k.key_id),
  coalesce(k.masked_key,'corgi_live_…000000')
  FROM identity_api_keys k JOIN identity_workspaces w USING(workspace_id)
  WHERE k.workspace_id=$1 AND k.revoke_after IS NULL
