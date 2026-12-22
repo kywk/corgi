@@ -21,8 +21,6 @@
 | `GET R` | | `200 AgentResource` |
 | `GET R/draft` | | `200 AgentResourceDraft`，無草稿回 `404 not_found` |
 | `PUT R/draft` | `{base_revision,expected_draft_version,settings,change_reason_code}` | `200 AgentResourceDraft` |
-| `POST R/draft/preflight` | `{expected_draft_version}` | `200 AgentResourcePreflight` |
-| `POST R/draft/approve`、`POST R/draft/reject` | `{expected_draft_version,preflight_id}` | `200 AgentResourceReview` |
 | `POST R/publish` | `{expected_draft_version,idempotency_key}` | `200 AgentResourceVersion` |
 | `GET R/versions` | `limit?`、`before_revision?` | `200 {versions:[AgentResourceVersion],next_before_revision?}` |
 | `GET R/versions/{revision}` | | `200 AgentResourceVersion` |

@@ -1,6 +1,6 @@
 # SP01 子專案目標契約（AC01）
 
-依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP3 已納入同工作區獨立授權、批查、更名、封存及批次配給，SP4 納入跨工作區移轉，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
+依 [Q1–Q41](../docs/requirements/subproject/spec.md)、[介面](../docs/requirements/subproject/interfaces.md) 與 [SDK](../docs/requirements/subproject/sdk.md) 定稿。以下為 SP0 定稿時的設計。SP3 已納入同工作區獨立授權、批查、更名、封存及批次配給，以 [HTTP v1](http-v1.md) 為準。SP02 另驗證歷史 FK 與跨工作區解析。
 
 ## SP0 歷史差異（ec6b2d6）
 
@@ -39,15 +39,11 @@ W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。
 | 操作 | 範圍及條件 |
 | --- | --- |
 | GET A/subprojects、PATCH A/subproject-policy | 母案管理清單、未封存數上限（預設 100，含已移轉）與各 Access Client 建立權 |
-| PATCH W/access-clients/{id}/subproject-policy | 來源管理員調整跨 Key、跨母案新增速率，預設 60 秒 10 筆 |
 | SP3 PATCH A/subproject、POST A/subproject/archive | 子案管理員以子案 revision 更名或封存，分別帶 name 或 reason，回建立格式摘要 |
 | SP3 GET、POST A/subproject-access、PATCH A/subproject-access/{grantId} | 子案列出授權。新增帶 sourceWorkspaceId、accessClient 及子案 revision，子案修訂加一。修改帶授權 revision，僅授權修訂加一。兩者必填 independent、denied、rename、archive 及 reason，回 Grant，關閉旗標撤權 |
 | SP3 GET A/subproject-access/impact?accessClient=… | 母案撤權預覽，逐案回 projectId、derived、independent、denied |
 | POST W/subproject-bindings/preview、POST W/subproject-bindings/apply | 保留單案。SP3 批次 items 限 1–100 個不重複子案，各列明示 activate，套用沿用 batchId 和逐列 previewHash。逐案重驗並獨立提交，回 index、projectId 及 result 或 error。只重新預覽失敗列 |
 | 既有 Project 啟停、封存、工作查詢 | 母案暫停阻擋所有子案新件。母案須待所有子案封存才可封存 |
-| SP4 GET W/transfers、GET A/transfers | 具名 Workspace 管理員驗工作區 project.write。前者列本端紀錄，後者限當期來源管理員預覽目標、兼任範圍、子案版本及影響筆數 |
-| SP4 POST A/transfers | 來源帶建立規則的 Idempotency-Key、targetWorkspaceId、reason、epoch、revision、acceptImmediately。兼任立即接受仍須驗兩端 |
-| SP4 POST W/transfers/{transferId}/accept、reject、cancel | 目標接受或拒絕，來源取消。帶 revision、epoch、reason。所有移轉 POST 均 200 直接回 Transfer，保留申請時子案版本 |
 
 ## 拒絕與重試矩陣
 
@@ -55,24 +51,23 @@ W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。
 
 | HTTP | error.code | 判斷及處理 |
 | --- | --- | --- |
-| 400 | invalid_request | 缺欄、未知欄、無效 ID／名稱／游標、選案互斥或一般建立注入。移轉申請缺鍵、理由空白或超過 500 字亦拒絕。修正請求 |
+| 400 | invalid_request | 缺欄、未知欄、無效 ID／名稱／游標、選案互斥或一般建立注入。修正請求 |
 | 401 | unauthenticated、credential_suspended | 無效、過期、撤銷或暫停憑證。停止使用 |
-| 403 | forbidden | 可見但缺操作權，含未開建立權或唯讀者查移轉 |
+| 403 | forbidden | 可見但缺操作權，含未開建立權 |
 | 403 | target_disabled、project_suspended | 目標停用或母子案暫停，阻擋新件 |
-| 404 | project_inaccessible | 不存在、錯母案、其他身分、單案拒絕、移轉錯端與舊投影均同形。批查放入該列，列表直接過濾 |
+| 404 | project_inaccessible | 不存在、錯母案、其他身分、單案拒絕均同形。批查放入該列，列表直接過濾 |
 | 409 | idempotency_conflict、external_project_id_conflict | 同鍵異內容、新鍵同外部 ID 異現名。先查冪等再查外部 ID，重播回現況，不改名或重扣 |
-| 409 | invalid_state、revision_conflict | 封存後重建、孫案或非法轉換遭拒。重複待決屬 invalid_state。移轉 epoch 或修訂過期回 revision_conflict，重讀確認 |
+| 409 | invalid_state、revision_conflict | 封存後重建、孫案或非法轉換遭拒。修訂過期回 revision_conflict，重讀確認 |
 | 409 | subproject_limit_exceeded | 查重後才計額，需調上限或封存 |
 | 409 | agent_not_configured | SDK 保留 externalProjectId、需求名、retryable=false。無任務、預留、派工、排隊或回退 |
 | 429 | rate_limited | Retry-After 整數秒，等待後沿用原建立鍵 |
 
-錯誤外框沿用 HTTP v1 的 error.code、error.message。握手、心跳與送件另含 retryable、actionRequired、traceId。建立與移轉申請逾時可沿用原鍵及原內容重試。移轉決定同人、同決定、同理由、同版本重送回原結果。送件不自動重播，A2A、MCP、Group、工作流與工具共用拒絕判斷，保留各協定外框。
+錯誤外框沿用 HTTP v1 的 error.code、error.message。握手、心跳與送件另含 retryable、actionRequired、traceId。建立逾時可沿用原鍵及原內容重試。送件不自動重播，A2A、MCP、Group、工作流與工具共用拒絕判斷，保留各協定外框。
 
 ## 共用向量
 
 [cases.json](../integration/testdata/subproject/cases.json) 的 services 對應母案各身分核准需求。wire 是案例名對交換物件，每筆含 method、path、http、response，按需帶 body、headers、responseHeaders。split、client 只供測試選情境。各案例獨立，省略共通認證與 Content-Type。
 
-- [SP4 向量](../integration/testdata/subproject/sp4.json) 的 accept、reject、cancel 是同一申請的互斥分支，immediate 是兼任者另一次獨立情境。readOnly 為可見但無管理權，wrongSide 為來源嘗試接受。ownership 依序記錄 A1、B2、A3，B2 重配後再移回。receipts 依任務接受時的 epoch 對帳，重複收據僅計一次，預期金額見 charged。
 - [SP3 向量](../integration/testdata/subproject/sp3.json) 沿用批查、授權交集、明拒與生命週期案例。grantCreate 以子案修訂 3 新增授權，grantRevoke 使用授權修訂 1。batchPreview 後第二案失權、第三案修訂過期，batchApply 僅第一案成功，applyReplay 驗證成功列不能重送。詳見 [HTTP v1](http-v1.md)。
 - [SP2 向量](../integration/testdata/subproject/sp2.json) 以同一子案示範正式 ID 握手、混合可見範圍、單案預覽與套用、部分可用心跳及送件。管理拒絕案例各自假設修訂已變、資源不符、跨範圍或缺權。
 - createWorkspace、createProject 示範同母案、同身分的兩種切分。replay 沿用第一筆鍵。衝突案例以第一筆已建立為前提。

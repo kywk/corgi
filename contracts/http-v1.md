@@ -360,15 +360,14 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 
 ### 子專案清單與政策（SP1）
 
-使用具名管理會話。W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。讀取需 `settings.read`，兩個 PATCH 限具 `project.write` 的工作區管理員。
+使用具名管理會話。W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`。讀取需 `settings.read`，PATCH 限具 `project.write` 的工作區管理員。
 
 | 操作 | 契約 |
 | --- | --- |
 | `GET A/subprojects` | 不分頁，200 回 `{revision,limit,activeCount,pendingCount,clients,subprojects}`。`activeCount` 計未封存案，`pendingCount` 計待配置案。可調整政策的工作區管理員另可見最近一次保留中的建立拒絕 `latestRejection`（UTC 時間 `at` 及錯誤碼 `code`），無紀錄時省略。`clients` 每列為 `{accessClient,name,createSubproject,rateLimit,revision}`。`subprojects` 每列為子案摘要加 `workspaceId,accessClient,createdAt,lastUsedAt`，時間使用 UTC，未使用時 `lastUsedAt` 為 null |
 | `PATCH A/subproject-policy` | 必填母案 `revision`，可改 `limit` 或同時提供 `accessClient`、`createSubproject`，也可一起調整。未封存上限預設 100，含待配置、暫停及已移轉案 |
-| `PATCH W/access-clients/{id}/subproject-policy` | `id` 為來源 Access Client。必填該 Client 的 `revision` 與 `rateLimit`。最近 60 秒成功新增筆數跨 Key、跨母案合計，預設 10 筆 |
 
-`limit`、`rateLimit` 為正整數。母案及各 Client 修訂從 1 起算。兩個 PATCH 成功均回 200，包含新 `revision` 與字串 `auditId`。修訂過期回 409 `revision_conflict`，先重讀清單再確認變更。
+`limit` 為正整數。母案及各 Client 修訂從 1 起算。PATCH 成功回 200，包含新 `revision` 與字串 `auditId`。修訂過期回 409 `revision_conflict`，先重讀清單再確認變更。
 
 ### 子案治理（SP3）
 
@@ -384,29 +383,6 @@ LDAP 會話有效期為 8 小時，目錄群組於登入時更新。移除群組
 | `GET A/subproject-access/impact?accessClient=ac_audit` | A 指母案，必填來源 Access Client。預覽撤回母案存取的影響，回 `{results:[{projectId,derived,independent,denied}]}` |
 
 Grant 為 `{grantId,sourceWorkspaceId,accessClient,projectId,derived,independent,denied,rename,archive,revision}`。伺服器產生唯一 UUID 字串 `grantId`，固定來源工作區、Access Client 與正式子案 ID。`derived` 唯讀，`independent` 授予獨立存取，`denied` 優先於兩種允許。`rename` 仍限建立者，`archive` 另行授予。關閉獨立授權不會關閉衍生存取。
-
-### 跨 Workspace 移轉子案（SP4）
-
-W 為 `/v1/admin/workspaces/{workspace_id}`，A 為 `W/projects/{project_id}`，此處 project_id 必須是當期子案正式 ID。六個操作都限具名 Workspace 管理員，含兩個 GET，逐端驗工作區範圍的 `project.write`。唯讀、單案權限與消費端 Key 均不足。下表所有本文欄位必填，禁止額外欄位。成功均回 200。
-
-| 操作 | 呼叫端與內容 |
-| --- | --- |
-| `GET W/transfers` | 來源或目標管理員查本端紀錄，回 `{transfers:[Transfer]}` |
-| `GET A/transfers` | 來源預覽，回 `{targets,epoch,revision,runningTasks,requirements,canAcceptImmediately}`。targets 是可選 workspaceId 字串陣列，canAcceptImmediately 是其中兼具管理權的 ID 陣列 |
-| `POST A/transfers` | 來源提交 `{targetWorkspaceId,reason,epoch,revision,acceptImmediately}`，必帶 `Idempotency-Key`。布林 false 等待目標決定，true 由兼任管理員一次完成，仍分別驗兩端並記錄雙方同意，決定沿用申請理由 |
-| `POST W/transfers/{transferId}/accept` | 目標接受，提交 `{revision,epoch,reason}` |
-| `POST W/transfers/{transferId}/reject` | 目標拒絕，提交 `{revision,epoch,reason}` |
-| `POST W/transfers/{transferId}/cancel` | 來源取消，提交 `{revision,epoch,reason}` |
-
-POST 直接回 Transfer，包含 `{transferId,projectId,sourceWorkspaceId,targetWorkspaceId,status,epoch,revision,reason,decisionReason,requirements,runningTasks}`。ID 均為字串。epoch、revision 是申請當刻子案的正整數歸屬期與修訂，即使已接受也保留原值。requirements、runningTasks 分別為需求及執行中任務的非負整數筆數。申請及決定的 reason 均須含非空白字元，最多 500 字。reason 保留申請理由，decisionReason 在 pending 時為空字串，決定後記錄理由。每案至多一筆 pending，僅可轉為 accepted、rejected 或 cancelled。待決期間仍由來源管理。拒絕或取消保留配置，封存關閉未決申請。
-
-申請鍵沿用建立規則，單一有效 UTF-8 值，不得全空白或含 NUL。逾時保留原鍵與原內容重送，同鍵異內容回 409 `idempotency_conflict`。決定重送須同一人、同一決定、理由及版本，驗權後回原結果。epoch 或 revision 過期回 409 `revision_conflict`，重讀後重新確認。非法轉換或重複待決回 409 `invalid_state`。格式錯誤回 400 `invalid_request`，未登入回 401 `unauthenticated`，可見但缺管理權回 403 `forbidden`。不存在、越界、錯端或舊投影均回 404 `project_inaccessible`，不得揭露歸屬。
-
-接受交易依序鎖定按 ID 排序的兩端工作區、母案、子案、授權及當地資源，重驗雙方現權、申請、當期歸屬、版本、封存與 Slug 衝突。失敗整筆回滾。成功關閉舊區間，增加 epoch 與子案修訂。當期清單及直接管理查詢排除舊投影。目標從 `GET W/transfers` 找到 accepted 的 projectId，在目標工作區用既有單案或批次 API 重新預覽、配給及明確啟用。舊移轉紀錄不授予當期存取權。
-
-- 保留原母案、外部 ID、來源 Workspace、Access Client、Key 與 lineage。衍生和獨立路徑各自重驗逐 Key 動作與目標限制，明拒優先。更名與封存權歸零，每筆 grant revision 加一。每期新建當地身分映射，禁止以同名身分重綁。A1 → B2 → A3 即使重用投影也不復活角色、發布、配給、訂閱、對話、檔案連結或工具租約。
-- HTTP v1、握手 1.0 及消費端欄位不變。原 Key 可依現權查詢，重配啟用前不接新件。修訂單調增加，切換使舊 ETag 與快照失效，遲到回應不能覆寫新版，304 不延長健康證據。
-- 送件與移轉依交易提交順序判定。先接受的任務按原快照完成，預留、費率、費用與收據固定於接受時的工作區，重送收據不重扣。移轉先提交則舊配給無效。任務、對話、附件及收據依原任務定位，另驗原主體與目前讀權，目標管理權不含舊資料。
 
 ### 單一子案配給
 
@@ -757,7 +733,6 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 | 方法與後綴 | 參數 | 成功回應 |
 | --- | --- | --- |
 | GET `/tasks/{id}/diagnostics` | 選用 `project_id`、`workspace_id`、`limit`、`cursor` | 200 `{task, config, queue?, attempts, events, next_cursor?}` |
-| GET `/audit/events` | 選用 `project_id`、`workspace_id`、`q`、`action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before`、`limit`、`cursor` | 200 `{events, next_cursor?}` |
 
 值班人員與授權管理者可查任務診斷。待派工案件可用 `status=queued&reason_code=model_not_ready` 篩選，`reason_code` 比對最新的排程判定。明細的 `task` 採 AdminTask 中繼資料，`config` 提供送件時的 `policy_version`、可辨識的 `agent_revision` 與 `assignment_revision`，以及可取得的 `model_id`、`model_route`、`model_version`。排隊時另帶判定當下的 `decision_policy_version` 與目前配置的模型版本。已領件時使用對應 attempt 記錄的模型版本。
 
@@ -767,22 +742,13 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 
 發布、回復及審查事件使用目標的 Project／Workspace scope。事件保留當次操作的 `draft_id`、`draft_version`、`change_reason_code` 及適用的發布版本。既有任務仍顯示送件時保存的配置版本。
 
-稽核和任務時間線以 `at` 由新到舊排序，同一時間以 `event_id` 遞減。預設 50 筆，上限 200。下一頁沿用篩選並原樣回傳 `next_cursor` 為 `cursor`。稽核 `q` 在投影的識別碼與代碼中不分大小寫做字面部分比對，最多 256 UTF-8 位元組。`from`（含）與 `before`（不含）使用 RFC 3339 時間。`GET /audit` 以數字 `after_id` 遞增分頁。
+稽核和任務時間線以 `at` 由新到舊排序，同一時間以 `event_id` 遞減。預設 50 筆，上限 200。下一頁沿用篩選並原樣回傳 `next_cursor` 為 `cursor`。稽核使用 `GET /v1/admin/audit`，查詢參數與回應見 [OpenAPI](openapi-v1.json) 的 `listAuditEvents`。
 
-### 稽核匯出與清理
-
-匯出在所選範圍須同時擁有稽核讀取與 `audit.export`。`scope` 可指定單一 Workspace 或單一 Project（`{workspace_id,project_id}`），checkpoint 固定建檔當時的範圍。明確提供全域 `{}` 且具有全域匯出授權時可外送部署內所有範圍。每次取頁及 ACK 重驗授權。
+### 資料保存與清理
 
 | 方法與後綴 | Body 或參數 | 成功回應 |
 | --- | --- | --- |
-| POST `/audit/exports` | `{scope, query?, snapshot?}`。結構化 `query` 可填 `action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before` | 201 `{checkpoint_id, scope, cursor, snapshot?}` |
-| GET `/audit/exports/{checkpoint_id}` | 選用目前已確認的 `cursor` 與 `limit`（預設 50，上限 200） | 200 `{cursor, events, delivery_cursor?}` |
-| POST `/audit/exports/{checkpoint_id}/ack` | `{cursor}`，填持久接收後取得的 `delivery_cursor` | 200 `{checkpoint_id, scope, cursor, snapshot?}` |
 | POST `/retention/purge` | `{scope, task_payload_before?, task_replay_before?, audit_before?, export_before?, limit?}` | 200 `{batch_id, scope, results}` |
-
-Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保存窗口的最早事件開始，依寫入順序送出。接收端可省略 `cursor` 以服務端最近確認的進度續傳。送出的頁面在 ACK 前會以同一批 `event_id` 與 `delivery_cursor` 重送，接收端以 `event_id` 去重。重送目前已確認的 ACK 會成功，空頁省略 `delivery_cursor`。不符該 checkpoint 的游標回 400 `invalid_request`。清理移除該查詢尚未確認的事件時，合法游標回 410 `cursor_expired`。接收端確認缺口後，可用原 scope 及 query 新建 checkpoint。
-
-匯出檔案時，`POST /audit/exports` 的 body 帶 `snapshot: true`。Gateway 固定建立當下最後的事件寫入序號，並沿用 checkpoint 的 scope、query、`cursor` 與 `delivery_cursor`。接收整頁後 ACK 該筆 `delivery_cursor`，收到沒有 `delivery_cursor` 的空頁即為快照結束。省略 `snapshot` 為持續匯出。
 
 清理需 `superadmin`。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收且已過重送窗口的內容，保留任務、收據、冪等及結算中繼資料。進行中的工作流會保留摘要步驟內容。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限依部署核准後換算成每類截止時間。
 

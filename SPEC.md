@@ -12,7 +12,7 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 
 ## 控制面與上游管理
 
-[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，未接線的管理操作回 503。
+[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，未接線的管理操作回 403。
 
 - **消費端唯讀探索**：`GET /v1/projects/{projectIdOrSlug}/agents` 取得授權目錄（支援 ETag／`If-None-Match`），追加 `/{alias}` 查單筆。`kind` 欄位維持下游零破壞映射：`outbound` 對應 `"managed"`、`direct` 對應 `"remote"`、群組維持 `"group"`。簽章公鑰由 `GET /v1/.well-known/jwks.json` 提供。
 - **子專案佈建**：以 `/v1/projects/{projectId}/subprojects` 列出或建立子專案。建立須帶 `Idempotency-Key`，更名與封存核對 `revision`。
