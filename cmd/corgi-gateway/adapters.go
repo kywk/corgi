@@ -50,9 +50,10 @@ func (a outboundEventsAdapter) SubscribeTaskEvents(ctx context.Context, taskID s
 
 type groupRepo struct{ cat catalog.Store }
 
-func toCPGroup(g catalog.GroupInfo) cp.AgentGroupDTO {
+func toCPGroup(g catalog.GroupInfo, p catalog.Publication) cp.AgentGroupDTO {
 	return cp.AgentGroupDTO{
 		ID: g.ID, Revision: g.Revision, Enabled: g.Enabled,
+		Published: p.Live, PublicationRevision: max(p.Revision, 1),
 		Alias: g.Alias, Name: g.Name, AgentIDs: g.AgentIDs,
 	}
 }
@@ -62,9 +63,13 @@ func (r groupRepo) ListGroups(ctx context.Context, q catalog.Scope) ([]cp.AgentG
 	if err != nil {
 		return nil, err
 	}
+	published, err := r.cat.Publications(ctx, q, "")
+	if err != nil {
+		return nil, err
+	}
 	out := make([]cp.AgentGroupDTO, 0, len(items))
 	for _, item := range items {
-		out = append(out, toCPGroup(item))
+		out = append(out, toCPGroup(item, published[item.Alias]))
 	}
 	return out, nil
 }
@@ -74,7 +79,7 @@ func (r groupRepo) GetGroup(ctx context.Context, q catalog.Scope, id string) (cp
 	if err != nil {
 		return cp.AgentGroupDTO{}, err
 	}
-	return toCPGroup(g), nil
+	return r.withPublication(ctx, q, g)
 }
 
 func (r groupRepo) UpdateGroup(ctx context.Context, q catalog.Scope, id string, expectedRev int64, draft cp.AgentGroupDraft) (cp.AgentGroupDTO, error) {
@@ -84,7 +89,12 @@ func (r groupRepo) UpdateGroup(ctx context.Context, q catalog.Scope, id string, 
 	if err != nil {
 		return cp.AgentGroupDTO{}, err
 	}
-	return toCPGroup(g), nil
+	return r.withPublication(ctx, q, g)
+}
+
+func (r groupRepo) withPublication(ctx context.Context, q catalog.Scope, g catalog.GroupInfo) (cp.AgentGroupDTO, error) {
+	published, err := r.cat.Publications(ctx, q, g.Alias)
+	return toCPGroup(g, published[g.Alias]), err
 }
 
 type reviewRepo struct {
@@ -114,9 +124,21 @@ func (r reviewRepo) ListReviews(ctx context.Context, q catalog.Scope) ([]cp.Rele
 			},
 			RequestedBy: it.RequestedBy,
 			Status:      it.Status,
+			RequestedAt: it.RequestedAt.UTC(),
+			ReviewedBy:  it.ReviewedBy,
+			ReviewedAt:  utc(it.ReviewedAt),
+			Decision:    it.Decision,
 		})
 	}
 	return out, nil
+}
+
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.UTC()
+	return &v
 }
 
 type children struct{ store catalog.SubprojectStore }

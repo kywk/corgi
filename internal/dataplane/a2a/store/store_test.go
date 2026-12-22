@@ -126,7 +126,7 @@ func TestStoreDirectGroupReceiptAndLimitsDB(t *testing.T) {
 		if err := gov.Submit(ctx, target, "r-"+alias, "pub"); err != nil {
 			t.Fatal(err)
 		}
-		if err := gov.Review(ctx, target, "r-"+alias, "rev", true); err != nil {
+		if err := gov.Review(ctx, target, governance.Decision{ID: "r-" + alias, Actor: "rev", Approve: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,7 +243,7 @@ func openDirectStoreTest(t *testing.T) (*pgxpool.Pool, Tasks, a2a.Route) {
 	if err := gov.Submit(ctx, target, "r-d1", "pub"); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target, "r-d1", "rev", true); err != nil {
+	if err := gov.Review(ctx, target, governance.Decision{ID: "r-d1", Actor: "rev", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
 	s := Tasks{Pool: db, Caller: a2a.Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "p", ClientID: "c"}, KeyID: "k1"}}

@@ -17297,6 +17297,14 @@
           "enabled": {
             "type": "boolean"
           },
+          "published": {
+            "type": "boolean",
+            "description": "用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。"
+          },
+          "publicationRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
+          },
           "alias": {
             "type": "string"
           },
@@ -17316,6 +17324,8 @@
           "id",
           "revision",
           "enabled",
+          "published",
+          "publicationRevision",
           "alias",
           "name",
           "agentIds"
@@ -17364,13 +17374,27 @@
               "approved",
               "rejected"
             ]
+          },
+          "requestedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reviewedBy": {
+            "type": "string"
+          },
+          "reviewedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "decisionReason": {
+            "type": "string",
+            "description": "覆核人核准或退回時填寫的原因。"
           }
         },
         "required": [
           "reviewId",
           "request",
           "requestedBy",
-          "status"
+          "status",
+          "requestedAt"
         ]
       },
       "ReviewRequest": {
@@ -17539,6 +17563,8 @@
           "capacity",
           "availableSlots",
           "enabled",
+          "published",
+          "publicationRevision",
           "revision"
         ],
         "properties": {
@@ -17587,6 +17613,14 @@
           "enabled": {
             "type": "boolean"
           },
+          "published": {
+            "type": "boolean",
+            "description": "用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。"
+          },
+          "publicationRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
+          },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger"
           }
@@ -17620,6 +17654,8 @@
           "capacity",
           "availableSlots",
           "enabled",
+          "published",
+          "publicationRevision",
           "revision",
           "endpoint",
           "authType",
@@ -17673,6 +17709,14 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。"
+          },
+          "publicationRevision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。"
           },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger"

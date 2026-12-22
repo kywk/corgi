@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -333,6 +334,9 @@ func (m *memUpstreamStore) DeleteUpstreamAgent(_ context.Context, _ catalog.Scop
 	delete(m.agents, id)
 	return nil
 }
+func (m *memUpstreamStore) Publications(context.Context, catalog.Scope, string) (map[string]catalog.Publication, error) {
+	return nil, nil
+}
 func (m *memUpstreamStore) SetAgentEnabled(_ context.Context, _ catalog.Scope, id string, on bool) error {
 	a := m.agents[id]
 	a.Enabled = on
@@ -414,11 +418,12 @@ func TestUpstreamAgentOperationsAndProbe(t *testing.T) {
 	}
 	store := &memUpstreamStore{}
 	now := time.Now().UTC()
-	rtReader := func(_ context.Context, _, _, id string) (RuntimeSnapshot, bool, error) {
-		if id == "out-busy" {
-			return RuntimeSnapshot{Online: true, AvailableSlots: 0, MaxSlots: 2, ModelProfile: "sonnet", UpdatedAt: now}, true, nil
+	rtReader := func(_ context.Context, _ catalog.Scope, ids []string) (map[string]RuntimeSnapshot, error) {
+		out := map[string]RuntimeSnapshot{}
+		if slices.Contains(ids, "out-busy") {
+			out["out-busy"] = RuntimeSnapshot{AvailableSlots: 0, MaxSlots: 2, ModelProfile: "sonnet", UpdatedAt: now}
 		}
-		return RuntimeSnapshot{}, false, nil
+		return out, nil
 	}
 	ops := UpstreamOperations(UpstreamConfig{Catalog: store, Credentials: store, KeyRing: kr, Allowlist: allow, Runtime: rtReader})
 	callRoute := func(pattern, method, path, body string, pathVals map[string]string, want int) map[string]any {
@@ -531,13 +536,13 @@ func TestUpstreamAgentOperationsAndProbe(t *testing.T) {
 type fakeGroupReviewBilling struct{}
 
 func (fakeGroupReviewBilling) ListGroups(context.Context, catalog.Scope) ([]AgentGroupDTO, error) {
-	return []AgentGroupDTO{{ID: "g1", Revision: 1, Enabled: true, Alias: "g1", Name: "G1", AgentIDs: []string{"a1"}}}, nil
+	return []AgentGroupDTO{{ID: "g1", Revision: 1, PublicationRevision: 1, Enabled: true, Alias: "g1", Name: "G1", AgentIDs: []string{"a1"}}}, nil
 }
 func (fakeGroupReviewBilling) GetGroup(context.Context, catalog.Scope, string) (AgentGroupDTO, error) {
-	return AgentGroupDTO{ID: "g1", Revision: 1, Enabled: true, Alias: "g1", Name: "G1", AgentIDs: []string{"a1"}}, nil
+	return AgentGroupDTO{ID: "g1", Revision: 1, PublicationRevision: 1, Enabled: true, Alias: "g1", Name: "G1", AgentIDs: []string{"a1"}}, nil
 }
 func (fakeGroupReviewBilling) UpdateGroup(_ context.Context, _ catalog.Scope, id string, rev int64, d AgentGroupDraft) (AgentGroupDTO, error) {
-	return AgentGroupDTO{ID: id, Revision: rev + 1, Enabled: true, Alias: d.Alias, Name: d.Name, AgentIDs: d.AgentIDs}, nil
+	return AgentGroupDTO{ID: id, Revision: rev + 1, PublicationRevision: rev, Enabled: true, Alias: d.Alias, Name: d.Name, AgentIDs: d.AgentIDs}, nil
 }
 func (fakeGroupReviewBilling) ResolveTargetAlias(context.Context, catalog.Scope, string, string) (string, error) {
 	return "g1", nil

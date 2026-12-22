@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -36,7 +37,7 @@ func TestActionValidation(t *testing.T) {
 		t.Fatal("accepted invalid action")
 	}
 	s := Store{}
-	if err := s.SubmitAction(context.Background(), Target{}, "r1", "a1", "bogus"); !errors.Is(err, ErrTransition) {
+	if err := s.SubmitAction(context.Background(), Target{}, Submission{ID: "r1", Actor: "a1", Action: "bogus"}); !errors.Is(err, ErrTransition) {
 		t.Fatalf("expected ErrTransition, got %v", err)
 	}
 }
@@ -83,10 +84,10 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	if err := gov.Submit(ctx, target, "rev-rej", "req"); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target, "rev-rej", "req", true); !errors.Is(err, ErrReview) {
+	if err := gov.Review(ctx, target, Decision{ID: "rev-rej", Actor: "req", Approve: true}); !errors.Is(err, ErrReview) {
 		t.Fatalf("expected self-review ErrReview, got %v", err)
 	}
-	if err := gov.Review(ctx, target, "rev-rej", "rev", false); err != nil {
+	if err := gov.Review(ctx, target, Decision{ID: "rev-rej", Actor: "rev"}); err != nil {
 		t.Fatal(err)
 	}
 	if isEnabled() {
@@ -94,10 +95,10 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	}
 
 	// Approving publish enables target atomically.
-	if err := gov.SubmitAction(ctx, target, "rev-pub", "req", ActionPublish); err != nil {
+	if err := gov.SubmitAction(ctx, target, Submission{ID: "rev-pub", Actor: "req", Action: ActionPublish, Reason: "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target, "rev-pub", "rev", true); err != nil {
+	if err := gov.Review(ctx, target, Decision{ID: "rev-pub", Actor: "rev", Approve: true, Reason: "checked"}); err != nil {
 		t.Fatal(err)
 	}
 	if !isEnabled() {
@@ -105,10 +106,10 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	}
 
 	// Disable via dual review sets enabled=false atomically.
-	if err := gov.SubmitAction(ctx, target, "rev-dis", "req", ActionDisable); err != nil {
+	if err := gov.SubmitAction(ctx, target, Submission{ID: "rev-dis", Actor: "req", Action: ActionDisable}); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target, "rev-dis", "rev", true); err != nil {
+	if err := gov.Review(ctx, target, Decision{ID: "rev-dis", Actor: "rev", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
 	if isEnabled() {
@@ -116,10 +117,10 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	}
 
 	// Enable via dual review sets enabled=true atomically.
-	if err := gov.SubmitAction(ctx, target, "rev-en", "req", ActionEnable); err != nil {
+	if err := gov.SubmitAction(ctx, target, Submission{ID: "rev-en", Actor: "req", Action: ActionEnable}); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target, "rev-en", "rev", true); err != nil {
+	if err := gov.Review(ctx, target, Decision{ID: "rev-en", Actor: "rev", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !isEnabled() {
@@ -139,6 +140,10 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 		t.Fatalf("unexpected review item: %+v", reviews[0])
 	}
 
+	pub := reviews[slices.IndexFunc(reviews, func(r ReleaseReview) bool { return r.ReviewID == "rev-pub" })]
+	if pub.Request.Reason != "ready" || pub.Decision != "checked" || pub.ReviewedBy != "rev" || pub.ReviewedAt == nil || pub.RequestedAt.IsZero() {
+		t.Fatalf("review reasons are lost: %+v", pub)
+	}
 	loaded, reqRaw, err := gov.LoadReview(ctx, "w", "p", "rev-pub")
 	if err != nil || loaded.Alias != "demo" || loaded.Action != ActionPublish || loaded.ReviewedBy != "rev" || loaded.Status != "approved" {
 		t.Fatalf("LoadReview: %+v err=%v", loaded, err)
@@ -166,7 +171,7 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	if err := gov.Submit(ctx, target2, "rev-stale", "req"); err != nil {
 		t.Fatal(err)
 	}
-	if err := gov.Review(ctx, target2, "rev-stale", "rev", false); err != nil {
+	if err := gov.Review(ctx, target2, Decision{ID: "rev-stale", Actor: "rev"}); err != nil {
 		t.Fatal(err)
 	}
 	newName := "Agent 2 v2"

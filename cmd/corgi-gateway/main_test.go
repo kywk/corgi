@@ -167,7 +167,7 @@ func TestV1Isolation(t *testing.T) {
 	gov := governance.Store{Pool: db}
 	target := governance.Target{WorkspaceID: "w", ProjectID: "parent", Alias: "demo", Revision: 1}
 	must(gov.Submit(ctx, target, "review", "publisher"))
-	must(gov.Review(ctx, target, "review", "reviewer", true))
+	must(gov.Review(ctx, target, governance.Decision{ID: "review", Actor: "reviewer", Approve: true}))
 	must(gov.Transition(ctx, target, "reviewer", governance.Enabled))
 	_, key, err := ed25519.GenerateKey(nil)
 	must(err)

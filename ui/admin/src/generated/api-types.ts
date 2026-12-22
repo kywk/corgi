@@ -3596,6 +3596,10 @@ export interface components {
             id: string;
             revision: number;
             enabled: boolean;
+            /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
+            published: boolean;
+            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            publicationRevision: components["schemas"]["PositiveInteger"];
             alias: string;
             name: string;
             agentIds: string[];
@@ -3611,6 +3615,11 @@ export interface components {
             requestedBy: string;
             /** @enum {string} */
             status: "pending" | "approved" | "rejected";
+            requestedAt: components["schemas"]["Timestamp"];
+            reviewedBy?: string;
+            reviewedAt?: components["schemas"]["Timestamp"];
+            /** @description 覆核人核准或退回時填寫的原因。 */
+            decisionReason?: string;
         };
         ReviewRequest: {
             /** @enum {string} */
@@ -3664,6 +3673,10 @@ export interface components {
             modelProfile?: string | null;
             lastSeenAt?: components["schemas"]["NullableTimestamp"];
             enabled: boolean;
+            /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
+            published: boolean;
+            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            publicationRevision: components["schemas"]["PositiveInteger"];
             revision: components["schemas"]["PositiveInteger"];
         };
         UpstreamAgentList: {
@@ -3682,6 +3695,10 @@ export interface components {
             modelProfile?: string | null;
             lastSeenAt?: components["schemas"]["NullableTimestamp"];
             enabled: boolean;
+            /** @description 用戶端目前能否以別名呼叫。需經雙人覆核，與 enabled（是否接受派工）分開。 */
+            published: boolean;
+            /** @description 發布目標固定的版本。送審、啟用與停用都指定這個版本，可能早於 revision。 */
+            publicationRevision: components["schemas"]["PositiveInteger"];
             revision: components["schemas"]["PositiveInteger"];
             endpoint: string;
             authType: components["schemas"]["UpstreamAuthType"];

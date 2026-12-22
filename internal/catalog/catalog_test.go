@@ -190,6 +190,20 @@ func TestUpstreamAgentLifecycleAndDiscovery(t *testing.T) {
 	if err != nil || len(avail) != 3 {
 		t.Fatalf("ListAvailableAgents: %+v err=%v", avail, err)
 	}
+
+	// A live target keeps the approved revision when the Agent changes later.
+	before, err := cat.Publications(ctx, q, "")
+	if err != nil || len(before) != 3 || before["worker-out"] != (Publication{Revision: 1, Live: true}) {
+		t.Fatalf("Publications: %+v err=%v", before, err)
+	}
+	if _, err := cat.UpdateUpstreamAgent(ctx, UpstreamAgentUpdate{Scope: q, AgentID: "agt-out", ExpectedVersion: 1, Name: &newName}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := cat.Publications(ctx, q, "worker-out")
+	if err != nil || len(after) != 1 || after["worker-out"].Revision != 1 {
+		t.Fatalf("Publications after edit: %+v err=%v", after, err)
+	}
+
 	kinds := map[string]string{}
 	for _, item := range avail {
 		kinds[item.Alias] = item.Kind

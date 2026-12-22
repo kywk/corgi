@@ -30,6 +30,7 @@ type Target struct {
 type DualReview struct {
 	Target
 	ReviewID, Action, RequestedBy, ReviewedBy, Status string
+	RequestedAt                                       time.Time
 }
 
 type AuditLog struct {
@@ -99,42 +100,53 @@ func (s Store) change(ctx context.Context, t Target, actor string, fn func(pgx.T
 }
 
 func (s Store) Submit(ctx context.Context, t Target, id, actor string) error {
-	return s.SubmitAction(ctx, t, id, actor, ActionPublish)
+	return s.SubmitAction(ctx, t, Submission{ID: id, Actor: actor, Action: ActionPublish})
 }
 
-func (s Store) SubmitAction(ctx context.Context, t Target, id, actor, action string) error {
+// Submission is one review request. Reason is shown to the second reviewer.
+type Submission struct{ ID, Actor, Action, Reason string }
+
+// Decision is the second person's answer to a pending review.
+type Decision struct {
+	ID, Actor, Reason string
+	Approve           bool
+}
+
+func (s Store) SubmitAction(ctx context.Context, t Target, in Submission) error {
+	action := in.Action
 	if action == "" {
 		action = ActionPublish
 	}
 	if !validAction(action) {
 		return ErrTransition
 	}
-	if !named(id) {
+	if !named(in.ID) {
 		return ErrReview
 	}
-	return s.change(ctx, t, actor, func(tx pgx.Tx, enabled bool) error {
+	return s.change(ctx, t, in.Actor, func(tx pgx.Tx, enabled bool) error {
 		if (action == ActionPublish || action == ActionEnable) && enabled {
 			return ErrTransition
 		}
 		if action == ActionDisable && !enabled {
 			return ErrTransition
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO governance_publish_reviews(workspace_id,project_id,alias,revision,action,review_id,requested_by)
- SELECT $1,$2,$3,$4,$5,$6,$7 WHERE NOT EXISTS(
+		tag, err := tx.Exec(ctx, `INSERT INTO governance_publish_reviews(workspace_id,project_id,alias,revision,action,review_id,requested_by,reason)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE NOT EXISTS(
   SELECT FROM governance_publish_reviews WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4
   AND (status='pending' OR ($5='publish' AND action='publish' AND status='approved')))`,
-			t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, action, id, actor)
+			t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, action, in.ID, in.Actor, in.Reason)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
 			return ErrTransition
 		}
-		return record(ctx, tx, t, actor, "review.submitted", id)
+		return record(ctx, tx, t, in.Actor, "review.submitted", in.ID)
 	})
 }
 
-func (s Store) Review(ctx context.Context, t Target, id, actor string, approve bool) error {
+func (s Store) Review(ctx context.Context, t Target, in Decision) error {
+	id, actor := in.ID, in.Actor
 	return s.change(ctx, t, actor, func(tx pgx.Tx, _ bool) error {
 		r := DualReview{Target: t, ReviewID: id}
 		err := tx.QueryRow(ctx, `SELECT requested_by,status,action FROM governance_publish_reviews
@@ -143,17 +155,17 @@ func (s Store) Review(ctx context.Context, t Target, id, actor string, approve b
 		if err != nil {
 			return err
 		}
-		r, err = r.Decide(actor, approve)
+		r, err = r.Decide(actor, in.Approve)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "UPDATE governance_publish_reviews SET status=$2,reviewed_by=$3,reviewed_at=now() WHERE review_id=$1", id, r.Status, actor); err != nil {
+		if _, err = tx.Exec(ctx, "UPDATE governance_publish_reviews SET status=$2,reviewed_by=$3,decision_reason=$4,reviewed_at=now() WHERE review_id=$1", id, r.Status, actor, in.Reason); err != nil {
 			return err
 		}
 		if err = record(ctx, tx, t, actor, "review."+r.Status, id); err != nil {
 			return err
 		}
-		if !approve {
+		if !in.Approve {
 			return nil
 		}
 		nextEnabled := r.Action != ActionDisable

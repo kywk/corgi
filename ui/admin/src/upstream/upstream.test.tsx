@@ -102,6 +102,8 @@ test('UpstreamAgentsPage, UpstreamAgentDetail, and AgentCredentialsTab render cl
     modelProfile: 'claude-sonnet-4',
     lastSeenAt: '2026-12-21T05:59:00Z',
     enabled: true,
+    published: true,
+    publicationRevision: 1,
     revision: 2,
     endpoint: '',
     authType: 'none',

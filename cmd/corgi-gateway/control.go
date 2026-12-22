@@ -216,20 +216,21 @@ func (g gateway) runtimeReader() cp.RuntimeReader {
 	if g.hub == nil {
 		return nil
 	}
-	return func(ctx context.Context, ws, proj, agentID string) (cp.RuntimeSnapshot, bool, error) {
-		st, online, err := g.hub.RuntimeState(ctx, ws, proj, agentID)
-		if err != nil || !online {
-			return cp.RuntimeSnapshot{}, online, err
+	return func(ctx context.Context, q catalog.Scope, ids []string) (map[string]cp.RuntimeSnapshot, error) {
+		states, err := g.hub.RuntimeStates(ctx, q.WorkspaceID, q.ProjectID, ids)
+		out := make(map[string]cp.RuntimeSnapshot, len(states))
+		for id, st := range states {
+			snap := cp.RuntimeSnapshot{
+				AvailableSlots: st.AvailableSlots, MaxSlots: st.MaxSlots,
+				ModelProfile: st.ModelProfile, Skills: st.Skills,
+				Role: st.Role, UpdatedAt: st.UpdatedAt,
+			}
+			if len(st.Crew) > 0 {
+				snap.Crew, _ = json.Marshal(st.Crew)
+			}
+			out[id] = snap
 		}
-		var crewRaw json.RawMessage
-		if len(st.Crew) > 0 {
-			crewRaw, _ = json.Marshal(st.Crew)
-		}
-		return cp.RuntimeSnapshot{
-			Online: true, AvailableSlots: st.AvailableSlots, MaxSlots: st.MaxSlots,
-			ModelProfile: st.ModelProfile, Skills: st.Skills, Crew: crewRaw,
-			Role: st.Role, UpdatedAt: st.UpdatedAt,
-		}, true, nil
+		return out, err
 	}
 }
 

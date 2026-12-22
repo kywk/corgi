@@ -223,7 +223,7 @@ func (e *testEnv) createUpstreamAndPublish(t *testing.T, projID, agentID, alias,
 		if err := e.gov.Submit(ctx, target, "rev-"+projID+"-"+alias, "pub"); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.gov.Review(ctx, target, "rev-"+projID+"-"+alias, "rev", true); err != nil {
+		if err := e.gov.Review(ctx, target, governance.Decision{ID: "rev-" + projID + "-" + alias, Actor: "rev", Approve: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

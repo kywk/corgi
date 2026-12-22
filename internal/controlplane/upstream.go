@@ -17,14 +17,15 @@ import (
 )
 
 type RuntimeSnapshot struct {
-	Online                   bool
 	AvailableSlots, MaxSlots int
 	ModelProfile, Role       string
 	Skills                   []string
 	Crew                     json.RawMessage
 	UpdatedAt                time.Time
 }
-type RuntimeReader func(ctx context.Context, workspaceID, projectID, agentID string) (RuntimeSnapshot, bool, error)
+
+// RuntimeReader returns online Agents only. It may return partial results with an error.
+type RuntimeReader func(ctx context.Context, q catalog.Scope, agentIDs []string) (map[string]RuntimeSnapshot, error)
 type UpstreamCatalog interface {
 	CreateUpstreamAgent(context.Context, catalog.UpstreamAgent) error
 	GetUpstreamAgent(context.Context, catalog.Scope, string) (catalog.UpstreamAgent, error)
@@ -32,6 +33,7 @@ type UpstreamCatalog interface {
 	UpdateUpstreamAgent(context.Context, catalog.UpstreamAgentUpdate) (catalog.UpstreamAgent, error)
 	DeleteUpstreamAgent(context.Context, catalog.Scope, string) error
 	SetAgentEnabled(context.Context, catalog.Scope, string, bool) error
+	Publications(context.Context, catalog.Scope, string) (map[string]catalog.Publication, error)
 }
 type AgentCredentialStore interface {
 	ListAgentCredentials(context.Context, scheduler.AgentKey) ([]scheduler.AgentCredential, error)
@@ -93,18 +95,28 @@ func upstreamAAD(q catalog.Scope, agentID, ep string) []byte {
 }
 func (h upstreamHandler) list(ctx context.Context, c Command) (any, error) {
 	agents, err := h.cfg.Catalog.ListUpstreamAgents(ctx, agentScope(c))
+	if err != nil {
+		return nil, err
+	}
+	published, err := h.cfg.Catalog.Publications(ctx, agentScope(c), "")
+	if err != nil {
+		return nil, err
+	}
+	live := h.runtimes(ctx, agentScope(c), agents...)
 	items := make([]map[string]any, 0, len(agents))
 	for _, a := range agents {
-		items = append(items, h.toSummary(ctx, a))
+		out, _ := summaryAndRuntime(a, live)
+		addPublication(out, a, published)
+		items = append(items, out)
 	}
-	return map[string]any{"items": items}, err
+	return map[string]any{"items": items}, nil
 }
 func (h upstreamHandler) get(ctx context.Context, c Command) (any, error) {
 	a, err := h.cfg.Catalog.GetUpstreamAgent(ctx, agentScope(c), c.Path["agentId"])
 	if err != nil {
 		return nil, err
 	}
-	return h.toDetail(ctx, a), nil
+	return h.toDetail(ctx, a)
 }
 
 type createUpstreamReq struct {
@@ -152,7 +164,7 @@ func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
 		}
 		a.Enabled = false
 	}
-	return h.toDetail(ctx, a), nil
+	return h.toDetail(ctx, a)
 }
 func (h upstreamHandler) resolveInitialCard(ctx context.Context, req createUpstreamReq) (string, json.RawMessage, error) {
 	if req.ConnectionMode == "outbound" {
@@ -232,7 +244,7 @@ func (h upstreamHandler) update(ctx context.Context, c Command) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return h.toDetail(ctx, updated), nil
+	return h.toDetail(ctx, updated)
 }
 func (h upstreamHandler) applyUpdateCredential(q catalog.Scope, cur catalog.UpstreamAgent, targetEP string, cred optionalNullableString, upd *catalog.UpstreamAgentUpdate) error {
 	if cred.Set && (cred.Value == nil || *cred.Value == "") {
@@ -320,21 +332,48 @@ func (h upstreamHandler) runProbe(ctx context.Context, req probeReq) map[string]
 	}
 	return map[string]any{"valid": true, "endpoint": disc.Candidate.Interfaces[0].URL, "agentCard": nonEmptyJSON(disc.Candidate.Card, "{}"), "interfaces": ifaces, "extensions": exts, "error": nil}
 }
-func (h upstreamHandler) toSummary(ctx context.Context, a catalog.UpstreamAgent) map[string]any {
-	out, _ := h.summaryAndRuntime(ctx, a)
-	return out
+
+// runtimes looks up all outbound Agents at once. Agents that cannot be read
+// are shown as offline.
+func (h upstreamHandler) runtimes(ctx context.Context, q catalog.Scope, agents ...catalog.UpstreamAgent) map[string]RuntimeSnapshot {
+	if h.cfg.Runtime == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(agents))
+	for _, a := range agents {
+		if a.ConnectionMode == "outbound" {
+			ids = append(ids, a.AgentID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	live, _ := h.cfg.Runtime(ctx, q, ids)
+	return live
 }
-func (h upstreamHandler) toDetail(ctx context.Context, a catalog.UpstreamAgent) map[string]any {
-	out, rt := h.summaryAndRuntime(ctx, a)
+
+// addPublication reports whether consumers can call the Agent, which is
+// separate from the Agent accepting work.
+func addPublication(out map[string]any, a catalog.UpstreamAgent, published map[string]catalog.Publication) {
+	p := published[a.Alias]
+	out["published"], out["publicationRevision"] = p.Live, max(p.Revision, 1)
+}
+func (h upstreamHandler) toDetail(ctx context.Context, a catalog.UpstreamAgent) (map[string]any, error) {
+	published, err := h.cfg.Catalog.Publications(ctx, a.Scope, a.Alias)
+	if err != nil {
+		return nil, err
+	}
+	out, rt := summaryAndRuntime(a, h.runtimes(ctx, a.Scope, a))
 	rtMeta := nonEmptyJSON(a.RuntimeMeta, "{}")
 	if rt != nil {
 		rtMeta = mergeRuntimeMeta(rtMeta, *rt)
 	}
 	out["endpoint"], out["authType"], out["authConfig"] = a.Endpoint, strOr(nil, a.AuthType, "none"), nonEmptyJSON(a.AuthConfig, "{}")
 	out["credentialConfigured"], out["agentCard"], out["runtimeMeta"] = a.CredentialRef != "", nonEmptyJSON(a.AgentCard, "{}"), rtMeta
-	return out
+	addPublication(out, a, published)
+	return out, nil
 }
-func (h upstreamHandler) summaryAndRuntime(ctx context.Context, a catalog.UpstreamAgent) (map[string]any, *RuntimeSnapshot) {
+func summaryAndRuntime(a catalog.UpstreamAgent, live map[string]RuntimeSnapshot) (map[string]any, *RuntimeSnapshot) {
 	var lastSeen *time.Time
 	if a.LastSeenAt != nil {
 		t := a.LastSeenAt.UTC()
@@ -348,8 +387,8 @@ func (h upstreamHandler) summaryAndRuntime(ctx context.Context, a catalog.Upstre
 	st, avail, rtPtr := "offline", 0, (*RuntimeSnapshot)(nil)
 	if a.ConnectionMode == "direct" && a.Enabled {
 		st, avail = "online", max(a.Capacity, 1)
-	} else if a.ConnectionMode == "outbound" && h.cfg.Runtime != nil {
-		if rt, ok, err := h.cfg.Runtime(ctx, a.WorkspaceID, a.ProjectID, a.AgentID); err == nil && ok {
+	} else if a.ConnectionMode == "outbound" {
+		if rt, ok := live[a.AgentID]; ok {
 			rtPtr, avail = &rt, max(rt.AvailableSlots, 0)
 			st = map[bool]string{true: "online", false: "busy"}[rt.AvailableSlots > 0]
 			if rt.ModelProfile != "" {

@@ -91,7 +91,7 @@ func CatalogOperations(store catalog.Store) map[string]Operation {
 		for i, member := range draft.AgentIDs {
 			priorities[member] = i
 		}
-		return map[string]any{"id": draft.Alias, "name": draft.Name, "alias": draft.Alias, "enabled": true, "revision": 1, "agentIds": draft.AgentIDs},
+		return map[string]any{"id": draft.Alias, "name": draft.Name, "alias": draft.Alias, "enabled": true, "published": false, "publicationRevision": 1, "revision": 1, "agentIds": draft.AgentIDs},
 			store.CreateGroup(ctx, catalog.AgentGroup{Scope: q, GroupID: draft.Alias, Name: draft.Name, Priorities: priorities})
 	}
 	return map[string]Operation{"createAgentGroup": createGroup}
@@ -118,10 +118,14 @@ func ReviewDecision(store governance.Store, load func(context.Context, catalog.S
 		if err != nil {
 			return nil, err
 		}
-		if err = store.Review(ctx, review.Target, id, c.Actor, approve); err != nil {
+		var body struct{ Reason string }
+		if json.Unmarshal(c.Body, &body) != nil {
+			return nil, status(400)
+		}
+		if err = store.Review(ctx, review.Target, governance.Decision{ID: id, Actor: c.Actor, Approve: approve, Reason: body.Reason}); err != nil {
 			return nil, err
 		}
-		return map[string]any{"reviewId": id, "request": request, "requestedBy": review.RequestedBy, "status": decided.Status}, nil
+		return map[string]any{"reviewId": id, "request": request, "requestedBy": review.RequestedBy, "status": decided.Status, "requestedAt": review.RequestedAt.UTC()}, nil
 	}
 }
 
@@ -330,12 +334,14 @@ type AgentGroupDraft struct {
 	AgentIDs []string `json:"agentIds"`
 }
 type AgentGroupDTO struct {
-	ID       string   `json:"id"`
-	Revision int64    `json:"revision"`
-	Enabled  bool     `json:"enabled"`
-	Alias    string   `json:"alias"`
-	Name     string   `json:"name"`
-	AgentIDs []string `json:"agentIds"`
+	ID                  string   `json:"id"`
+	Revision            int64    `json:"revision"`
+	Enabled             bool     `json:"enabled"`
+	Published           bool     `json:"published"`
+	PublicationRevision int64    `json:"publicationRevision"`
+	Alias               string   `json:"alias"`
+	Name                string   `json:"name"`
+	AgentIDs            []string `json:"agentIds"`
 }
 type GroupStore interface {
 	ListGroups(context.Context, catalog.Scope) ([]AgentGroupDTO, error)
@@ -354,6 +360,10 @@ type ReleaseReviewDTO struct {
 	Request     ReviewRequestDTO `json:"request"`
 	RequestedBy string           `json:"requestedBy"`
 	Status      string           `json:"status"`
+	RequestedAt time.Time        `json:"requestedAt"`
+	ReviewedBy  string           `json:"reviewedBy,omitempty"`
+	ReviewedAt  *time.Time       `json:"reviewedAt,omitempty"`
+	Decision    string           `json:"decisionReason,omitempty"`
 }
 type ReviewRepository interface {
 	ResolveTargetAlias(context.Context, catalog.Scope, string, string) (string, error)
@@ -403,8 +413,8 @@ func ReviewOperations(gov governance.Store, repo ReviewRepository) map[string]Op
 				return nil, err
 			}
 			id := rand.Text()
-			err = gov.SubmitAction(ctx, governance.Target{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, Alias: alias, Revision: req.Revision}, id, c.Actor, req.Action)
-			return ReleaseReviewDTO{ReviewID: id, Request: req, RequestedBy: c.Actor, Status: "pending"}, err
+			err = gov.SubmitAction(ctx, governance.Target{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, Alias: alias, Revision: req.Revision}, governance.Submission{ID: id, Actor: c.Actor, Action: req.Action, Reason: req.Reason})
+			return ReleaseReviewDTO{ReviewID: id, Request: req, RequestedBy: c.Actor, Status: "pending", RequestedAt: time.Now().UTC()}, err
 		},
 		"listReleaseReviews": func(ctx context.Context, c Command) (any, error) {
 			items, err := repo.ListReviews(ctx, agentScope(c))
