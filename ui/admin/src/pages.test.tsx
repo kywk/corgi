@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FormFields, parseForm } from './form';
-import { pages, context } from './pages';
-import { DataEndpoints, Overview } from './overview';
-import { availableActions } from './console';
+import { rules } from './action-rules';
+import { DataEndpoints } from './endpoints';
+import { FormFields } from './form';
+import { formOf, parseForm } from './form-read';
+import { availableActions, context, isDanger, pages, rowId, rowTitle } from './pages';
+import { Overview } from './overview';
 import { routes } from './generated/admin-routes';
 import { endpoint } from './api';
 
@@ -15,7 +17,7 @@ const scope = { workspaceId: 'ws', projectId: 'prj_main' };
 test('every page and action resolves to a live operation and renders its request fields', () => {
   for (const page of pages) {
     assert.equal(routes[page.list].method, 'GET');
-    for (const [id] of [...page.actions, ...page.row]) {
+    for (const [id] of [...page.actions, ...page.row, ...(page.related?.row ?? [])]) {
       const { path, method } = routes[id];
       assert.equal(spec.paths[path][method.toLowerCase()].operationId, id);
       renderToStaticMarkup(<FormFields id={id} initial={{}} />);
@@ -107,21 +109,54 @@ test('Skill publication carries the selected draft version and preflight', () =>
   });
 });
 
-test('overview separates management links from project and agent endpoints', (t) => {
+test('overview links resolve to pages and endpoints use the public gateway address', (t) => {
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
     value: { origin: 'https://gateway.example' },
   });
   t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
-  const html = renderToStaticMarkup(<Overview projectId="prj_main" />);
-  assert.match(html, /Control Plane/);
-  assert.match(html, /Data Plane/);
+  const html = renderToStaticMarkup(<Overview scope={scope} actor="first" />);
   assert.ok(html.includes('https://gateway.example/v1/projects/prj_main/mcp'));
-  for (const [, hash] of html.matchAll(/href="#([^"]+)"/g)) {
-    assert.ok(pages.some((page) => page.title === decodeURIComponent(hash)));
-  }
+  for (const [, slug] of html.matchAll(/href="#([^"?]+)/g)) assert.ok(pages.some((page) => page.slug === slug), slug);
   const urls = renderToStaticMarkup(<DataEndpoints projectId="prj_main" alias="summary bot" />);
   assert.ok(urls.includes('/v1/projects/prj_main/agents/summary%20bot/.well-known/agent-card.json'));
   assert.ok(urls.includes('/v1/projects/prj_main/mcp'));
-  assert.ok(!renderToStaticMarkup(<Overview projectId="" />).includes('/mcp'));
+  assert.ok(!renderToStaticMarkup(<Overview scope={{ ...scope, projectId: '' }} actor="first" />).includes('/mcp'));
+});
+
+test('actions follow the state of the row', () => {
+  const keys = pages.find((p) => p.slug === 'keys')!;
+  const ids = (status: string) => availableActions(keys, { status }, 'me').map(([id]) => id);
+  assert.ok(ids('active').includes('suspendWorkspaceKey') && !ids('active').includes('resumeWorkspaceKey'));
+  assert.ok(ids('suspended').includes('resumeWorkspaceKey') && !ids('suspended').includes('rotateWorkspaceKey'));
+  assert.deepEqual(ids('revoked'), []);
+});
+
+test('irreversible actions are marked, explained and named by row', () => {
+  for (const page of pages)
+    for (const action of page.row)
+      if (isDanger(action) && page.slug !== 'agents')
+        assert.ok(rules[action[0]]?.note, action[0]);
+  assert.equal(rowTitle({ id: 'x', name: '摘要' }), '摘要');
+  const slugs = pages.map((page) => page.slug);
+  assert.equal(new Set(slugs).size, slugs.length);
+  const costs = pages.find((page) => page.slug === 'costs')!;
+  assert.notEqual(rowId(costs, { taskId: 't', source: 'reported' }), rowId(costs, { taskId: 't', source: 'estimated' }));
+});
+
+test('form rules only name fields that exist in the contract', () => {
+  for (const [id, rule] of Object.entries(rules)) {
+    const form = formOf(id as keyof typeof rules);
+    const text = JSON.stringify(form) + JSON.stringify(spec.components.schemas);
+    for (const name of [...(rule.omit ?? []), ...Object.keys(rule.fixed ?? {}), ...Object.keys(rule.help ?? {})])
+      assert.ok(text.includes(`"${name.split('.').pop()}"`), `${id}: ${name}`);
+  }
+});
+
+test('a review addresses the published revision, not the latest draft', () => {
+  const page = pages.find((p) => p.slug === 'agents')!;
+  const live = context(page, scope, { id: 'a', published: true, publicationRevision: 1, revision: 4 });
+  assert.deepEqual([live.action, live.revision, live.expectedRevision], ['disable', 1, 4]);
+  const draft = context(page, scope, { id: 'a', enabled: true, published: false, publicationRevision: 2, revision: 2 });
+  assert.equal(draft.action, 'publish');
 });

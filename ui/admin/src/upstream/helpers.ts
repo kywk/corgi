@@ -11,39 +11,12 @@ export type UpstreamConnectionMode = components['schemas']['UpstreamConnectionMo
 export type UpstreamAgentRole = components['schemas']['UpstreamAgentRole'];
 export type UpstreamCrewMember = components['schemas']['UpstreamCrewMember'];
 
-export const modeLabels: Record<UpstreamConnectionMode, string> = {
-  direct: '直連 Direct',
-  outbound: '外連 Outbound',
-};
-
-export const roleLabels: Record<UpstreamAgentRole, string> = {
-  manager: '工頭 Manager',
-  worker: '工班 Worker',
-};
-
-export const statusLabels: Record<UpstreamAgentSummary['status'], string> = {
-  online: '在線',
-  busy: '忙碌',
-  offline: '離線',
-};
-
 export const authTypeLabels: Record<UpstreamAuthType, string> = {
-  none: '無認證 (none)',
+  none: '不需要認證',
   bearer: 'Bearer Token',
-  api_key_header: 'API Key Header',
-  oauth2_client_credentials: 'OAuth2 Client Credentials',
+  api_key_header: 'API Key 標頭',
+  oauth2_client_credentials: 'OAuth2 用戶端憑證',
 };
-
-export function formatFreshness(iso?: string | null, now = Date.now()): string {
-  if (!iso) return '尚無心跳';
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return iso;
-  const sec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (sec < 60) return `剛剛（${sec} 秒前）`;
-  if (sec < 3600) return `${Math.floor(sec / 60)} 分鐘前`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)} 小時前`;
-  return `${Math.floor(sec / 86400)} 天前`;
-}
 
 export function credentialState(
   cred: UpstreamAgentCredential,
@@ -52,15 +25,6 @@ export function credentialState(
   if (cred.revokedAt) return 'revoked';
   if (Date.parse(cred.expiresAt) <= now) return 'expired';
   return 'active';
-}
-
-export function gatewayPublicUrl(): string {
-  const envUrl =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_GATEWAY_PUBLIC_URL as string | undefined)
-      : undefined;
-  const fallback = typeof location !== 'undefined' ? location.origin : 'https://gateway.example';
-  return (envUrl || fallback).replace(/\/+$/, '');
 }
 
 export function buildMcpConfigSnippet(opts: {
@@ -125,14 +89,4 @@ export function buildSkillSnippet(role: UpstreamAgentRole): string {
     '2. 依上方 MCP 設定啟動 corgi-bridge mcp，並以環境變數 CORGI_AGENT_TOKEN 傳入憑證（切勿把 Token 寫入 Prompt）。',
     '3. Agent 啟動後依 SKILL.md 持續呼叫 corgi_wait_task 接單，並於完成時呼叫 corgi_complete_task。',
   ].join('\n');
-}
-
-export async function copyToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }

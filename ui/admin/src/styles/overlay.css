@@ -1,0 +1,289 @@
+dialog {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+dialog:focus-visible {
+  outline: none;
+}
+dialog::backdrop {
+  background: rgb(20 47 64 / 0.45);
+}
+dialog.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  border-radius: 10px;
+}
+dialog.drawer {
+  width: min(600px, 100vw);
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+}
+dialog.wide {
+  width: min(880px, 100vw);
+}
+.modal-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 12px 12px 24px;
+  background: var(--surface);
+}
+.modal-head h2 {
+  overflow-wrap: anywhere;
+}
+.modal-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+}
+.modal-body {
+  display: grid;
+  gap: 16px;
+  padding: 4px 24px 24px;
+}
+.modal-body section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.modal-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.modal-foot span {
+  margin-right: auto;
+}
+.drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 24px 16px;
+}
+.consequence {
+  padding: 10px 14px;
+  border-radius: 6px;
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+.result {
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: var(--ground);
+}
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 152px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: inherit;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  border: 0;
+  text-align: start;
+}
+.palette {
+  display: grid;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+.palette ul {
+  max-height: 50dvh;
+  overflow: auto;
+}
+.palette li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.palette li small {
+  color: var(--ink-soft);
+}
+.palette [aria-selected='true'] {
+  background: var(--action-soft);
+}
+.toast {
+  position: fixed;
+  z-index: 4;
+  bottom: 24px;
+  left: 50%;
+  translate: -50%;
+  pointer-events: none;
+}
+.toast span {
+  display: block;
+  padding: 10px 18px;
+  border-radius: 6px;
+  color: #fff;
+  background: var(--rail);
+  box-shadow: var(--shadow);
+}
+
+.field,
+.field-group {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.field > :is(input, select, textarea) {
+  width: 100%;
+}
+.field-title,
+legend {
+  font-weight: 600;
+}
+:is(.field-title, legend) small {
+  margin-left: 6px;
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+.help {
+  color: var(--ink-soft);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.check.minor {
+  min-height: 32px;
+  color: var(--ink-soft);
+}
+.check span {
+  display: grid;
+  min-width: 0;
+}
+.check small {
+  color: var(--ink-soft);
+}
+fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+fieldset.plain > legend {
+  padding: 0;
+}
+fieldset.plain {
+  gap: 4px;
+  padding: 0;
+  border: 0;
+}
+fieldset > button {
+  justify-self: start;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+.repeated {
+  display: grid;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.repeated > button {
+  justify-self: start;
+}
+.checklist {
+  display: grid;
+  gap: 8px;
+}
+.checklist-options {
+  max-height: 260px;
+  overflow: auto;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.checklist-options .check {
+  padding: 4px 0;
+}
+.checklist output {
+  color: var(--ink-soft);
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+}
+.tabs [aria-selected='true'] {
+  border-color: var(--action);
+  color: var(--action);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog,
+  dialog::backdrop,
+  .menu {
+    transition: opacity 180ms ease-out, translate 180ms ease-out;
+  }
+  @starting-style {
+    dialog[open],
+    dialog[open]::backdrop,
+    .menu:popover-open {
+      opacity: 0;
+    }
+    dialog.drawer[open] {
+      translate: 32px 0;
+    }
+    dialog.dialog[open] {
+      translate: 0 8px;
+    }
+  }
+}
+@media (max-width: 760px) {
+  .modal-head {
+    padding: 12px 8px 8px 16px;
+  }
+  .modal-body {
+    padding-inline: 16px;
+  }
+  .modal-foot,
+  .drawer-actions {
+    padding-inline: 16px;
+  }
+  .tabs {
+    overflow-x: auto;
+  }
+}

@@ -4,23 +4,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createClient } from '../api';
 import { AgentCredentialsTab } from './AgentCredentialsTab';
 import { UpstreamAgentDetail } from './UpstreamAgentDetail';
-import { UpstreamAgentsPage } from './UpstreamAgentsPage';
+import UpstreamAgentsPage from './UpstreamAgentsPage';
+import { pages } from '../pages';
+import { ResourcesContext, createResources } from '../resources';
 import {
   buildA2AProxySnippet,
   buildMcpConfigSnippet,
   buildSkillSnippet,
   credentialState,
-  formatFreshness,
   type UpstreamAgentDetail as DetailType,
 } from './helpers';
 
-test('helpers format heartbeat freshness, credential states and corgi-bridge snippets', () => {
+test('helpers format credential states and corgi-bridge snippets', () => {
   const now = Date.parse('2026-12-21T06:00:00Z');
-  assert.equal(formatFreshness(null, now), '尚無心跳');
-  assert.equal(formatFreshness('2026-12-21T05:59:45Z', now), '剛剛（15 秒前）');
-  assert.equal(formatFreshness('2026-12-21T05:55:00Z', now), '5 分鐘前');
-  assert.equal(formatFreshness('2026-12-21T04:00:00Z', now), '2 小時前');
-
   assert.equal(
     credentialState({ credentialId: 'c1', createdAt: '2026-12-01T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z', revokedAt: null }, now),
     'active',
@@ -67,56 +63,58 @@ test('helpers format heartbeat freshness, credential states and corgi-bridge sni
   assert.match(skill, /corgi_delegate_task/);
 });
 
-test('UpstreamAgentsPage, UpstreamAgentDetail, and AgentCredentialsTab render cleanly', () => {
+const sampleAgent: DetailType = {
+  id: 'agt_1',
+  alias: 'foreman',
+  name: 'Foreman',
+  connectionMode: 'outbound',
+  role: 'manager',
+  status: 'online',
+  capacity: 4,
+  availableSlots: 3,
+  modelProfile: 'claude-sonnet-4',
+  lastSeenAt: '2026-12-21T05:59:00Z',
+  enabled: true,
+  published: true,
+  publicationRevision: 1,
+  revision: 2,
+  endpoint: '',
+  authType: 'none',
+  authConfig: {},
+  credentialConfigured: false,
+  agentCard: {},
+  runtimeMeta: { role: 'manager', skills: ['plan', 'review'], maxSlots: 4, availableSlots: 3 },
+};
+
+test('upstream pages render from cached data without exposing stored credentials', async () => {
   const client = createClient(() => {});
-  const pageHtml = renderToStaticMarkup(
-    <UpstreamAgentsPage client={client} workspaceId="ws" projectId="prj" onRequestReview={() => {}} />,
-  );
-  assert.match(pageHtml, /上游 Agent/);
-  assert.match(pageHtml, /新增上游 Agent/);
+  client.execute = async (id) => (id === 'getUpstreamAgent' ? sampleAgent : { items: [sampleAgent] });
+  const resources = createResources(client);
+  const path = { workspaceId: 'ws', projectId: 'prj' };
+  await Promise.all([
+    resources.entry('listUpstreamAgents', path).reload(),
+    resources.entry('getUpstreamAgent', { ...path, agentId: 'agt_1' }).reload(),
+  ]);
+  const render = (node: React.ReactNode) =>
+    renderToStaticMarkup(<ResourcesContext value={resources}>{node}</ResourcesContext>);
 
-  const detailHtml = renderToStaticMarkup(
-    <UpstreamAgentDetail
-      client={client}
-      workspaceId="ws"
-      projectId="prj"
-      agentId="agt_1"
-      onClose={() => {}}
-      onUpdated={() => {}}
-      onRequestReview={() => {}}
-    />,
-  );
-  assert.match(detailHtml, /基本設定與探測/);
-  assert.match(detailHtml, /即時工班與槽位/);
-  assert.match(detailHtml, /憑證管理/);
+  const page = pages.find((item) => item.slug === 'agents')!;
+  const list = render(<UpstreamAgentsPage page={page} client={client} scope={path} actor="me" />);
+  assert.match(list, /新增上游 Agent/);
+  assert.match(list, /Foreman/);
+  assert.match(list, /3 \/ 4/);
+  assert.match(list, /已發布第 1 版/);
 
-  const sampleAgent: DetailType = {
-    id: 'agt_1',
-    alias: 'foreman',
-    name: 'Foreman',
-    connectionMode: 'outbound',
-    role: 'manager',
-    status: 'online',
-    capacity: 4,
-    availableSlots: 3,
-    modelProfile: 'claude-sonnet-4',
-    lastSeenAt: '2026-12-21T05:59:00Z',
-    enabled: true,
-    published: true,
-    publicationRevision: 1,
-    revision: 2,
-    endpoint: '',
-    authType: 'none',
-    authConfig: {},
-    credentialConfigured: false,
-    agentCard: {},
-    runtimeMeta: { role: 'manager', skills: ['plan', 'review'], maxSlots: 4, availableSlots: 3 },
-  };
-  const credHtml = renderToStaticMarkup(
-    <AgentCredentialsTab client={client} workspaceId="ws" projectId="prj" agent={sampleAgent} />,
+  const detail = render(
+    <UpstreamAgentDetail client={client} path={path} agentId="agt_1" onClose={() => {}} onRequestReview={() => {}} />,
   );
-  assert.match(credHtml, /核發新憑證/);
-  assert.match(credHtml, /corgi-bridge mcp/);
-  assert.match(credHtml, /corgi-bridge a2a-proxy/);
-  assert.match(credHtml, /SKILL\.md/);
+  for (const tab of ['執行狀態', '設定', '憑證與接入']) assert.ok(detail.includes(tab), tab);
+  assert.match(detail, /agents\/foreman\/\.well-known\/agent-card\.json/);
+
+  const credentials = render(
+    <AgentCredentialsTab client={client} path={path} agent={sampleAgent} onFresh={() => {}} />,
+  );
+  assert.match(credentials, /核發新憑證/);
+  for (const way of [/corgi-bridge mcp/, /corgi-bridge a2a-proxy/, /SKILL\.md/]) assert.match(credentials, way);
+  assert.match(credentials, /&lt;|YOUR|corgi_agt/);
 });

@@ -1,0 +1,103 @@
+import type { Fields } from './api';
+import { renderCell } from './cells';
+import { DataTable } from './components/DataTable';
+import { ErrorNotice, SkeletonRows } from './components/feedback';
+import { Modal } from './components/Modal';
+import { FieldList, RawJson } from './details';
+import { DataEndpoints } from './endpoints';
+import { label } from './labels';
+import { context, isDanger, rowTitle, type Action, type Page, type Related } from './pages';
+import { useResource } from './resources';
+
+function RelatedList({
+  related,
+  values,
+  onAction,
+}: {
+  related: Related;
+  values: Fields;
+  onAction: (action: Action, row: Fields) => void;
+}) {
+  const { data, error, loading, reload } = useResource<Fields>(related.list, values);
+  const rows = (data?.[related.collection] ?? []) as Fields[];
+  return (
+    <section>
+      <h3>{related.title}</h3>
+      {error !== undefined && <ErrorNotice error={error} retry={reload} />}
+      {loading && <SkeletonRows rows={2} />}
+      {data && !rows.length && <p className="faint">{related.empty}</p>}
+      {rows.length > 0 && (
+        <DataTable
+          caption={related.title}
+          columns={related.columns.map((key) => ({ key, label: label(key), render: (row: Fields) => renderCell(key, row) }))}
+          rows={rows}
+          rowKey={(row) => String(row.grantId ?? row.revision)}
+          rowName={rowTitle}
+          inline={
+            related.row.length
+              ? (row) =>
+                  related.row.map((action) => (
+                    <button key={action[0]} type="button" onClick={() => onAction(action, { ...values, ...row })}>
+                      {action[1]}
+                    </button>
+                  ))
+              : undefined
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+export function RowDrawer({
+  page,
+  row,
+  workspaceId,
+  projectId,
+  actions,
+  onAction,
+  onClose,
+}: {
+  page: Page;
+  row: Fields;
+  workspaceId: string;
+  projectId: string;
+  actions: Action[];
+  onAction: (action: Action, row?: Fields) => void;
+  onClose: () => void;
+}) {
+  const alias = page.target && typeof row.alias === 'string' ? row.alias : undefined;
+  return (
+    <Modal variant="drawer" title={rowTitle(row)} subtitle={page.title} onDismiss={onClose}>
+      {actions.length > 0 && (
+        <div className="drawer-actions">
+          {actions.map((action) => (
+            <button key={action[0]} type="button" className={isDanger(action) ? 'danger' : undefined} onClick={() => onAction(action)}>
+              {action[1]}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="modal-body">
+        {(alias || page.slug === 'projects') && (
+          <section>
+            <h3>用戶端呼叫網址</h3>
+            <DataEndpoints projectId={alias ? projectId : String(row.id)} alias={alias} />
+          </section>
+        )}
+        <section>
+          <h3>詳細資料</h3>
+          <FieldList value={row} skip={['name', 'draft']} />
+        </section>
+        {page.related && (
+          <RelatedList
+            related={page.related}
+            values={{ ...context(page, { workspaceId, projectId }, row) }}
+            onAction={(action, item) => onAction(action, item)}
+          />
+        )}
+        <RawJson value={row} />
+      </div>
+    </Modal>
+  );
+}

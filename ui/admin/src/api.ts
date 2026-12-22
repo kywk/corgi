@@ -22,12 +22,36 @@ export class ApiError extends Error {
     super(problem.detail || problem.title);
   }
 }
+const statusMessages: Record<number, string> = {
+  400: '資料未通過檢查，請核對欄位後再試一次。',
+  401: '登入已失效，請重新登入。',
+  403: '你的角色沒有這項權限。請聯絡工作區管理員。',
+  404: '找不到這筆資料，可能已刪除或不在目前範圍。',
+  409: '資料已被更新。請重新整理，確認內容後再試一次。',
+  422: '資料未通過檢查，請核對欄位後再試一次。',
+  429: '請求太頻繁，請稍候再試。',
+  502: '管理服務暫時無法使用，請稍後再試。',
+  503: '管理服務暫時無法使用，請稍後再試。',
+  504: '管理服務沒有及時回應，請稍後再試。',
+};
+
 export function message(error: unknown) {
-  return error instanceof ApiError
-    ? error.message + '（HTTP ' + error.problem.status + '）'
-    : error instanceof Error
-      ? error.message
-      : '無法連線至管理服務';
+  if (error instanceof ApiError) {
+    const { status, detail } = error.problem;
+    const text = statusMessages[status] ?? '管理服務發生錯誤，請稍後再試。';
+    return `${text}${detail ? ` ${detail}` : ''}（HTTP ${status}）`;
+  }
+  // fetch 連線失敗時各瀏覽器都丟 TypeError，原文是英文技術訊息。
+  if (error instanceof TypeError) return '無法連線至管理服務，請檢查網路後再試一次。';
+  return error instanceof Error ? error.message : '無法連線至管理服務，請檢查網路後再試一次。';
+}
+
+export function loginMessage(error: unknown) {
+  if (!(error instanceof ApiError)) return message(error);
+  const { status } = error.problem;
+  if (status === 401 || status === 403) return '帳號或憑證不正確，請再確認一次。';
+  if (status === 503) return '這個環境尚未啟用此登入方式，請改用其他方式。';
+  return message(error);
 }
 
 export function endpoint(id: Operation, values: Fields) {
@@ -59,8 +83,6 @@ export function createClient(expired: () => void) {
     const { method } = routes[id];
     const current = generation;
     const headers = new Headers();
-    if (id === 'requestSubprojectTransfer')
-      headers.set('Idempotency-Key', String(values.idempotencyKey ?? crypto.randomUUID()));
     if (body !== undefined) headers.set('Content-Type', 'application/json');
     if (csrf && method !== 'GET') headers.set('X-CSRF-Token', csrf);
     const response = await fetch(endpoint(id, values), {

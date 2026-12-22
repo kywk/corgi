@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"sync/atomic"
 	"testing"
 
@@ -18,6 +20,44 @@ import (
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
 )
+
+// The console once offered 19 actions that no handler served. Every
+// operation named in the page list must exist in the running Gateway.
+func TestConsoleActionsAreServed(t *testing.T) {
+	source, err := os.ReadFile("../../ui/admin/src/pages.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		Paths map[string]map[string]struct{ OperationID string }
+	}
+	raw, err := os.ReadFile("../../contracts/openapi-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, item := range contract.Paths {
+		for _, op := range item {
+			known[op.OperationID] = true
+		}
+	}
+	served, used := (gateway{}).buildAdminOps(), 0
+	for _, m := range regexp.MustCompile(`'([a-z][A-Za-z0-9]+)'`).FindAllStringSubmatch(string(source), -1) {
+		if !known[m[1]] {
+			continue
+		}
+		used++
+		if served[m[1]] == nil {
+			t.Errorf("the console offers %s but the Gateway has no handler", m[1])
+		}
+	}
+	if used < 20 {
+		t.Fatalf("only %d operations found; has pages.ts changed format?", used)
+	}
+}
 
 func TestAuditListAfterReview(t *testing.T) {
 	f := newAccessFixture(t)

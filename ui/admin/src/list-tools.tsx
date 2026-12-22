@@ -1,0 +1,72 @@
+import type { ReactNode } from 'react';
+import { ApiError } from './api';
+import { ErrorNotice } from './components/feedback';
+import type { Page } from './pages';
+import { navigate, useFilters, useRoute } from './router';
+
+export function PageHeading({ page, children }: { page: Page; children?: ReactNode }) {
+  return (
+    <>
+      <div className="heading">
+        <h1>{page.title}</h1>
+        {children}
+      </div>
+      {page.hint && <p className="lead">{page.hint}</p>}
+    </>
+  );
+}
+
+/** 篩選條件存在網址，重新整理或分享連結都會保留。 */
+function Filters({ page }: { page: Page }) {
+  const { values, set } = useFilters();
+  return page.filters?.map(({ key, title, options }) => (
+    <select key={key} aria-label={title} value={values[key] ?? ''} onChange={(e) => set(key, e.target.value)}>
+      <option value="">全部{title}</option>
+      {Object.entries(options).map(([value, text]) => (
+        <option key={value} value={value}>
+          {text}
+        </option>
+      ))}
+    </select>
+  ));
+}
+
+export function ListTools({
+  page,
+  searchLabel,
+  placeholder = searchLabel,
+  count,
+  refreshing,
+  onReload,
+}: {
+  page: Page;
+  searchLabel: string;
+  placeholder?: string;
+  count?: string;
+  refreshing: boolean;
+  onReload: () => void;
+}) {
+  const { query } = useRoute();
+  return (
+    <div className="tools">
+      <input
+        type="search"
+        placeholder={placeholder}
+        aria-label={searchLabel}
+        value={query}
+        onChange={(e) => navigate({ query: e.target.value }, { replace: true })}
+      />
+      <Filters page={page} />
+      <span className="count">{count}</span>
+      <button type="button" className="quiet" disabled={refreshing} onClick={onReload}>
+        {refreshing ? '更新中…' : '重新整理'}
+      </button>
+    </div>
+  );
+}
+
+/** 沒有權限時重試也不會成功，因此不提供重試。 */
+export function ListError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  if (error === undefined) return null;
+  return <ErrorNotice error={error} retry={error instanceof ApiError && error.problem.status === 403 ? undefined : onRetry} />;
+}

@@ -1,7 +1,11 @@
 import test from 'node:test';
+import { rules } from './action-rules';
+import type { Client } from './api';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FormFields, isNullable, parseForm, primaryType } from './form';
+import { FormFields } from './form';
+import { parseForm } from './form-read';
+import { isNullable, primaryType } from './form-schema';
 import { ResourceSelect } from './components/ResourceSelect';
 
 test('primaryType and isNullable handle OpenAPI 3.1 type arrays and $ref unions', () => {
@@ -32,9 +36,8 @@ test('FormFields renders OpenAPI 3.1 nullable union fields with clear toggles', 
     <FormFields id="createProject" initial={{ workspaceId: 'ws_1', limits: {} }} />,
   );
   assert.match(projHtml, /type="number"[^>]*name="body\.limits\.rateLimitRps"/);
-  assert.match(projHtml, /name="body\.limits\.rateLimitRps\.clear"/);
   assert.match(projHtml, /type="number"[^>]*name="body\.limits\.maxConcurrency"/);
-  assert.match(projHtml, /name="body\.slug\.clear"/);
+  assert.doesNotMatch(projHtml, /\.clear"/, '新增時沒有可清除的既有值');
 });
 
 test('parseForm handles nullable boolean, integer and explicit clear on updateUpstreamAgent & create/updateProject', () => {
@@ -124,7 +127,8 @@ test('ResourceSelect renders multi-select options and parseForm reads multiple s
       ]}
     />,
   );
-  assert.match(html, /multiple/);
+  assert.match(html, /type="hidden" name="body\.agentIds" value="agt_1"/);
+  assert.doesNotMatch(html, /type="hidden"[^>]*value="agt_2"/);
   assert.match(html, /摘要工班/);
   assert.match(html, /審核工班/);
 
@@ -140,4 +144,67 @@ test('ResourceSelect renders multi-select options and parseForm reads multiple s
     name: '寫作群組',
     agentIds: ['agt_1', 'agt_2'],
   });
+});
+
+test('forms hide version and identity fields, and never let fixed values be edited', () => {
+  const html = renderToStaticMarkup(
+    <FormFields id="requestReleaseReview" initial={{ workspaceId: 'ws', projectId: 'p', targetId: 'agt_1', targetType: 'upstreamAgent', revision: 3, action: 'publish' }} />,
+  );
+  for (const name of ['workspaceId', 'projectId', 'body.targetId', 'body.targetType', 'body.revision'])
+    assert.match(html, new RegExp(`<input type="hidden" name="${name.replace('.', '\\.')}"`));
+  assert.match(html, /<textarea[^>]*name="body\.reason"/);
+
+  const archive = new FormData();
+  archive.set('workspaceId', 'ws');
+  archive.set('projectId', 'p');
+  archive.set('body.status', 'active');
+  archive.set('body.reason', '結束合作');
+  assert.deepEqual(parseForm('putConsumerProjectStatus', archive).body, { reason: '結束合作', status: 'archived' });
+});
+
+test('local date input is sent as UTC and round-trips into the form', () => {
+  const data = new FormData();
+  const local = '2027-01-02T03:04';
+  data.set('body.name', 'n');
+  data.set('body.expiresAt', local);
+  const body = parseForm('issueWorkspaceKey', data).body as Record<string, unknown>;
+  assert.equal(body.expiresAt, new Date(local).toISOString());
+  const html = renderToStaticMarkup(<FormFields id="issueWorkspaceKey" initial={{ expiresAt: body.expiresAt }} />);
+  assert.match(html, /type="datetime-local"[^>]*value="2027-01-02T03:04"/);
+});
+
+test('required lists report the field that is missing', () => {
+  const group = new FormData();
+  group.set('body.expectedRevision', '1');
+  assert.throws(() => parseForm('updateAgentGroup', group), /成員 Agent.*至少要有 1 項/);
+});
+
+test('money is entered in currency units and sent in micros', () => {
+  const html = renderToStaticMarkup(<FormFields id="putCostBudget" initial={{ limitMicros: '1250000', expectedVersion: 3 }} />);
+  assert.match(html, /name="body\.limitMicros"[^>]*value="1\.25"/);
+  assert.match(html, /type="hidden" name="body\.expectedVersion" value="3"/);
+  const data = new FormData();
+  data.set('body.limitMicros', '0.29');
+  assert.equal((parseForm('putCostBudget', data).body as { limitMicros: string }).limitMicros, '290000');
+});
+
+test('a cost budget keeps one version per period and currency', () => {
+  const budgets = [{ period: 'month', currency: 'TWD', version: 4 }];
+  const finish = (period: string) => {
+    const request = { values: { currency: 'TWD' }, body: { period, expectedVersion: 4 } };
+    rules.putCostBudget?.finish?.(request, { budgets }, {} as Client);
+    return request.body.expectedVersion;
+  };
+  assert.equal(finish('month'), 4);
+  assert.equal(finish('day'), 0);
+});
+
+test('an event subscription picks its project once', () => {
+  const fresh = renderToStaticMarkup(<FormFields id="putConsumerEventSubscription" initial={{}} />);
+  assert.match(fresh, /<select name="body\.projectId" required=""/);
+  const existing = renderToStaticMarkup(
+    <FormFields id="putConsumerEventSubscription" initial={{ id: 's1', workspaceId: 'w', projectId: 'p' }} />,
+  );
+  assert.match(existing, /type="hidden" name="body\.projectId" value="p"/);
+  assert.doesNotMatch(existing, /projectId\.clear/);
 });

@@ -1,0 +1,152 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { Menu, type MenuItem } from './Menu';
+
+export interface Column<T> {
+  key: string;
+  label: string;
+  render: (row: T) => ReactNode;
+  sort?: (row: T) => string | number;
+  numeric?: boolean;
+}
+type Sort = { key: string; descending: boolean };
+const pageSize = 50;
+
+function Pager({ page, total, onPage }: { page: number; total: number; onPage: (page: number) => void }) {
+  const pages = Math.ceil(total / pageSize);
+  if (pages < 2) return null;
+  return (
+    <nav className="pager" aria-label="分頁">
+      <span>
+        第 {page * pageSize + 1} 到 {Math.min(total, (page + 1) * pageSize)} 筆，共 {total} 筆
+      </span>
+      <button type="button" disabled={!page} onClick={() => onPage(page - 1)}>
+        上一頁
+      </button>
+      <button type="button" disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>
+        下一頁
+      </button>
+    </nav>
+  );
+}
+
+function compare(a: string | number, b: string | number) {
+  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'zh-TW', { numeric: true });
+}
+
+interface RowActions<T> {
+  rowName: (row: T) => string;
+  onOpen?: (row: T) => void;
+  menu?: (row: T) => MenuItem[];
+  inline?: (row: T) => ReactNode;
+}
+
+function HeaderCell<T>({ column, sort, onSort }: { column: Column<T>; sort?: Sort; onSort: (key: string) => void }) {
+  const active = sort?.key === column.key;
+  const direction = active ? (sort.descending ? 'descending' : 'ascending') : undefined;
+  return (
+    <th scope="col" aria-sort={direction} className={column.numeric ? 'numeric' : undefined}>
+      {column.sort ? (
+        <button type="button" className="sort" onClick={() => onSort(column.key)}>
+          {column.label}
+          <svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true" fill="currentColor">
+            <path className="up" d="M5 0l4 5H1z" />
+            <path className="down" d="M5 12L1 7h8z" />
+          </svg>
+        </button>
+      ) : (
+        column.label
+      )}
+    </th>
+  );
+}
+
+function Row<T>({ row, columns: [first, ...rest], rowName, onOpen, menu, inline }: RowActions<T> & { row: T; columns: Column<T>[] }) {
+  return (
+    <tr>
+      <th scope="row">
+        {onOpen ? (
+          <button type="button" className="link" onClick={() => onOpen(row)}>
+            {first.render(row)}
+          </button>
+        ) : (
+          first.render(row)
+        )}
+      </th>
+      {rest.map((column) => (
+        <td key={column.key} data-label={column.label} className={column.numeric ? 'numeric' : undefined}>
+          {column.render(row)}
+        </td>
+      ))}
+      {(menu || inline) && (
+        <td className="actions">
+          {inline?.(row)}
+          {menu && <Menu label={`${rowName(row)} 的動作`} items={menu(row)} />}
+        </td>
+      )}
+    </tr>
+  );
+}
+
+function useSorted<T>(rows: T[], columns: Column<T>[], sort?: Sort) {
+  return useMemo(() => {
+    const by = sort && columns.find((column) => column.key === sort.key)?.sort;
+    if (!by) return rows;
+    const direction = sort.descending ? -1 : 1;
+    return rows.toSorted((a, b) => direction * compare(by(a), by(b)));
+  }, [rows, columns, sort]);
+}
+
+/** 原生表格。窄容器改成卡片，欄名由 data-label 補上。 */
+export function DataTable<T>({
+  caption,
+  columns,
+  rows,
+  rowKey,
+  rowName,
+  onOpen,
+  menu,
+  inline,
+}: RowActions<T> & {
+  caption: string;
+  columns: Column<T>[];
+  rows: T[];
+  rowKey: (row: T) => string;
+}) {
+  const [sort, setSort] = useState<Sort>();
+  const [requested, setPage] = useState(0);
+  const sorted = useSorted(rows, columns, sort);
+  const page = Math.min(requested, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
+  const hasActions = !!(menu || inline);
+
+  function toggle(key: string) {
+    setPage(0);
+    setSort((now) => (now?.key !== key ? { key, descending: false } : now.descending ? undefined : { key, descending: true }));
+  }
+
+  return (
+    <>
+      <div className="table" role="region" aria-label={caption} tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <HeaderCell key={column.key} column={column} sort={sort} onSort={toggle} />
+              ))}
+              {hasActions && (
+                <th scope="col" className="actions">
+                  <span className="sr-only">動作</span>
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
+              <Row key={rowKey(row)} {...{ row, columns, rowName, onOpen, menu, inline }} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pager page={page} total={rows.length} onPage={setPage} />
+    </>
+  );
+}

@@ -5,9 +5,9 @@
 ## 管理台契約與驗證
 
 在 ui 目錄執行 npm ci，再執行 npm run generate:api、npm run build 和 npm test。
-[產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別與管理表單使用的路由及請求結構。契約調整後一併更新 admin/src/generated/ 下的兩份檔案。
+[產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別、首屏路由與表單結構三份檔案，放在 admin/src/generated/。路由只收錄管理台原始碼引用的操作，契約調整或管理台新增操作後都要重新產生。
 
-登入後從頂列選取工作區與專案。在 Agent 或群組清單送交發布申請，由另一位管理者到「雙人覆核」確認。Skill 在技能頁依序儲存草稿、預檢、視需要覆核並發布。
+登入後從頂列選取工作區與專案。在 Agent 或群組清單送交發布申請，由另一位管理者到「雙人覆核」確認。技能在技能頁儲存草稿後發布。
 
 建置時會為靜態檔預先產生 gzip 與 brotli 版本，由 Gateway 依瀏覽器支援的格式直接回傳。
 

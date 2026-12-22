@@ -2,94 +2,124 @@ import type { Fields, Operation } from './api';
 import type { NavIconName } from './brand';
 
 export type Action = [Operation, string];
+/** 詳情抽屜內附屬於單筆資料的清單。 */
+export interface Related {
+  title: string;
+  list: Operation;
+  collection: string;
+  columns: string[];
+  row: Action[];
+  empty: string;
+}
 export interface Page {
+  slug: string;
   title: string;
   section?: string;
   hint?: string;
+  /** 首次使用時說明怎麼開始。 */
+  empty: string;
   icon: NavIconName;
   scope: 'global' | 'workspace' | 'project' | 'filter';
   list: Operation;
   collection?: string;
+  /** 第一欄是可開啟詳情的名稱。 */
   columns: string[];
   actions: Action[];
   row: Action[];
-  target?: 'upstreamAgent' | 'group' | 'project';
+  target?: 'upstreamAgent' | 'group';
+  related?: Related;
+  keywords?: string;
+  /** 清單內容的名稱，與頁名不同時使用。 */
+  noun?: string;
+  /** 清單一次最多回傳的筆數。 */
+  limit?: number;
+  filters?: Filter[];
+}
+/** 可放進網址的篩選條件。 */
+export interface Filter {
+  key: string;
+  title: string;
+  options: Record<string, string>;
 }
 const review: Action = ['requestReleaseReview', '送交覆核'];
+
 export const pages: Page[] = [
   {
+    slug: 'workspaces',
     title: '工作區',
-    section: 'Control Plane · 專案與授權',
+    section: '專案管理',
     icon: 'overview',
     scope: 'global',
     list: 'listWorkspaces',
     collection: 'workspaces',
-    columns: ['name', 'id', 'status'],
-    actions: [['createWorkspace', '新增工作區']],
-    row: [
-      ['updateWorkspace', '編輯'],
-      ['putWorkspaceStatus', '變更狀態'],
-    ],
+    columns: ['name', 'id', 'status', 'createdAt'],
+    empty: '你的帳號還沒有加入任何工作區。請聯絡平台管理員授權。',
+    actions: [],
+    row: [],
   },
   {
+    slug: 'projects',
     title: '專案',
     icon: 'projects',
     scope: 'workspace',
     list: 'listProjects',
     collection: 'projects',
-    target: 'project',
-    columns: ['name', 'id', 'slug', 'status'],
+    columns: ['name', 'slug', 'status', 'createdAt'],
+    empty: '新增第一個專案後，就能加入上游 Agent 並授權用戶端呼叫。',
     actions: [['createProject', '新增專案']],
-    row: [['updateProject', '編輯'], ['putConsumerProjectStatus', '封存'], review],
+    row: [['updateProject', '編輯'], ['putConsumerProjectStatus', '封存']],
   },
   {
+    slug: 'subprojects',
     title: '子專案',
-    hint: 'Subproject 持續繼承母專案的 Agent 需求與 Skill 清單。請在子專案確認配置與授權。',
+    hint: '子專案沿用母專案的 Agent 需求與技能清單，授權則各自管理。',
     icon: 'workbench',
     scope: 'project',
     list: 'listAdminSubprojects',
     collection: 'subprojects',
-    columns: ['name', 'id', 'externalProjectId', 'status'],
-    actions: [
-      ['updateSubprojectPolicy', '設定建立政策'],
-      ['listSubprojectTransfer', '移轉紀錄'],
-      ['acceptSubprojectTransfer', '接受移轉'],
-      ['rejectSubprojectTransfer', '拒絕移轉'],
-      ['cancelSubprojectTransfer', '取消移轉'],
-    ],
+    columns: ['name', 'externalProjectId', 'status', 'accessClient', 'lastUsedAt'],
+    empty: '子專案由用戶端透過 API 建立。先設定建立政策，允許指定的用戶端建立。',
+    actions: [['updateSubprojectPolicy', '設定建立政策']],
     row: [
       ['adminRenameSubproject', '更名'],
-      ['adminArchiveSubproject', '封存'],
-      ['listSubprojectAccess', '授權清單'],
       ['createSubprojectAccess', '新增授權'],
-      ['updateSubprojectAccess', '調整授權'],
-      ['requestSubprojectTransfer', '移轉'],
+      ['adminArchiveSubproject', '封存'],
     ],
+    related: {
+      title: '用戶端授權',
+      list: 'listSubprojectAccess',
+      collection: 'grants',
+      columns: ['accessClient', 'independent', 'denied', 'rename', 'archive'],
+      row: [['updateSubprojectAccess', '調整授權']],
+      empty: '沒有另外設定授權，目前沿用母專案的授權。',
+    },
   },
   {
+    slug: 'clients',
     title: 'Access Client',
     icon: 'access',
     scope: 'workspace',
     list: 'listAccessClients',
     collection: 'items',
     columns: ['name', 'accessClient', 'enabled', 'grants'],
+    empty: '新增用戶端並授權專案後，就能替它核發 API Key。',
+    keywords: '用戶端 授權 client',
     actions: [['putAccessClient', '新增用戶端']],
-    row: [
-      ['putAccessClient', '調整授權'],
-      ['updateSubprojectRateLimit', '子專案限流'],
-      ['revokeAllClientKeys', '撤銷全部 Key'],
-    ],
+    row: [['putAccessClient', '調整授權'], ['revokeAllClientKeys', '撤銷全部 Key']],
   },
   {
+    slug: 'keys',
     title: 'API Key',
     icon: 'api-keys',
     scope: 'workspace',
     list: 'listWorkspaceKeys',
     collection: 'items',
-    columns: ['name', 'maskedKey', 'environment', 'status', 'expiresAt'],
+    columns: ['name', 'maskedKey', 'environment', 'status', 'expiresAt', 'lastUsedAt'],
+    empty: '核發第一把 Key 後，用戶端就能呼叫已授權的專案。',
+    keywords: '金鑰 憑證 token',
+    filters: [{ key: 'lifecycle', title: '狀態', options: { expiring: '30 天內到期', idle: '閒置暫停' } }],
     actions: [['issueWorkspaceKey', '核發 Key']],
     row: [
-      ['getWorkspaceKey', '詳細資料'],
       ['updateGovernedWorkspaceKey', '編輯'],
       ['rotateWorkspaceKey', '輪替'],
       ['suspendWorkspaceKey', '暫停'],
@@ -99,145 +129,193 @@ export const pages: Page[] = [
     ],
   },
   {
+    slug: 'agents',
     title: '上游 Agent',
-    section: '發布目標與覆核',
+    section: 'AI 管理',
     icon: 'model',
     scope: 'project',
     list: 'listUpstreamAgents',
     collection: 'items',
     target: 'upstreamAgent',
-    columns: [
-      'name',
-      'alias',
-      'connectionMode',
-      'role',
-      'status',
-      'modelProfile',
-      'availableSlots',
-      'enabled',
-      'revision',
+    columns: ['name', 'status', 'connectionMode', 'role', 'availableSlots', 'modelProfile', 'lastSeenAt', 'published'],
+    empty: '新增上游 Agent，再送交另一位管理者覆核，用戶端就能呼叫。',
+    keywords: 'AI Manager 模型 供應商 provider direct outbound',
+    filters: [
+      { key: 'status', title: '狀態', options: { online: '在線', busy: '忙碌', offline: '離線' } },
+      { key: 'connectionMode', title: '連線方式', options: { direct: '直連', outbound: '外連' } },
+      { key: 'role', title: '角色', options: { worker: '工班', manager: '工頭' } },
+      { key: 'published', title: '發布狀態', options: { true: '已發布', false: '未發布' } },
     ],
-    actions: [
-      ['createUpstreamAgent', '新增上游 Agent'],
-      ['probeUpstreamAgentCard', '探測 AgentCard'],
-    ],
-    row: [['updateUpstreamAgent', '編輯'], ['deleteUpstreamAgent', '刪除'], review],
+    actions: [['createUpstreamAgent', '新增上游 Agent']],
+    row: [['updateUpstreamAgent', '設定'], review, ['deleteUpstreamAgent', '刪除']],
   },
   {
-    title: '群組 Group',
+    slug: 'groups',
+    title: '群組',
     icon: 'company-agents',
     scope: 'project',
     list: 'listAgentGroups',
     target: 'group',
-    columns: ['name', 'alias', 'agentIds', 'enabled', 'revision'],
+    columns: ['name', 'alias', 'agentIds', 'revision', 'published'],
+    empty: '把多個上游 Agent 組成群組，用戶端以同一個別名呼叫。',
+    keywords: 'group',
     actions: [['createAgentGroup', '新增群組']],
-    row: [['updateAgentGroup', '編輯草稿'], review],
+    row: [['updateAgentGroup', '編輯'], review],
   },
   {
-    title: '技能 Skill',
+    slug: 'skills',
+    title: '技能',
+    limit: 200,
     icon: 'agent-resources',
     scope: 'project',
     list: 'listProjectAgentResources',
     collection: 'resources',
-    columns: ['name', 'slug', 'latestRevision', 'status'],
+    columns: ['name', 'slug', 'latestRevision', 'status', 'createdAt'],
+    empty: '新增技能並發布後，Agent 就能在執行時取得內容。',
+    keywords: 'skill',
     actions: [['createProjectAgentResource', '新增技能']],
     row: [
-      ['getProjectAgentResourceDraft', '檢視草稿'],
-      ['putProjectAgentResourceDraft', '儲存草稿'],
-      ['preflightProjectAgentResourceDraft', '預檢'],
-      ['approveProjectAgentResourceDraft', '核准'],
-      ['rejectProjectAgentResourceDraft', '退回'],
-      ['publishProjectAgentResource', '發布'],
-      ['listProjectAgentResourceVersions', '版本紀錄'],
+      ['putProjectAgentResourceDraft', '編輯草稿'],
+      ['publishProjectAgentResource', '發布草稿'],
       ['archiveProjectAgentResource', '封存'],
     ],
+    related: {
+      title: '已發布版本',
+      list: 'listProjectAgentResourceVersions',
+      collection: 'versions',
+      columns: ['revision', 'name', 'publishedBy', 'publishedAt'],
+      row: [],
+      empty: '尚未發布任何版本。',
+    },
   },
   {
+    slug: 'reviews',
     title: '雙人覆核',
-    hint: '送審人不能核准或退回自己的申請。請核對目標、版本與操作原因。',
+    noun: '覆核申請',
+    hint: '發布與啟停需要另一位管理者決定，送審人不能覆核自己的申請。',
     icon: 'release-inbox',
     scope: 'project',
     list: 'listReleaseReviews',
-    columns: ['request', 'requestedBy', 'status'],
-    actions: [review],
-    row: [
-      ['approveReleaseReview', '核准'],
-      ['rejectReleaseReview', '退回'],
-    ],
+    columns: ['request', 'requestedBy', 'requestedAt', 'status'],
+    empty: '從上游 Agent 或群組送交覆核後，申請會出現在這裡。',
+    keywords: 'review 發布 核准',
+    filters: [{ key: 'decision', title: '申請', options: { mine: '待我決定', pending: '所有待覆核' } }],
+    actions: [],
+    row: [['approveReleaseReview', '核准'], ['rejectReleaseReview', '退回']],
   },
   {
+    slug: 'budgets',
     title: '預算',
-    section: '額度與用量',
+    section: '監控與分析',
     icon: 'shield',
     scope: 'workspace',
     list: 'listProjects',
     collection: 'projects',
-    columns: ['name', 'id', 'status'],
-    actions: [
-      ['getTaskBudget', '查詢任務預算'],
-      ['putTaskBudget', '設定任務預算'],
-    ],
-    row: [['putCostBudget', '設定成本預算']],
+    columns: ['name', 'costBudgets', 'status'],
+    empty: '新增專案後，就能設定成本上限。',
+    keywords: 'budget 額度',
+    actions: [['putTaskBudget', '設定工作區預算'], ['getTaskBudget', '查詢任務預算']],
+    row: [['putCostBudget', '設定成本預算'], ['putTaskBudget', '設定任務預算'], ['getTaskBudget', '查詢任務預算']],
   },
   {
+    slug: 'costs',
     title: '成本',
+    noun: '費用紀錄',
     icon: 'costs',
     scope: 'filter',
     list: 'listCosts',
     collection: 'entries',
-    columns: ['projectId', 'currency', 'estimatedCostMicros', 'at'],
+    columns: ['taskId', 'at', 'state', 'source', 'estimatedCostMicros'],
+    empty: '這段期間沒有費用紀錄。任務執行後，費用會列在這裡。',
+    keywords: 'cost 費用 用量',
     actions: [],
     row: [],
   },
   {
+    slug: 'events',
     title: '事件訂閱',
-    hint: 'Event Subscriptions 依授權範圍列出。可查詢投遞紀錄、重新投遞或輪替簽章金鑰。',
-    section: '事件與稽核',
+    section: '系統管理',
     icon: 'event-subscriptions',
     scope: 'global',
     list: 'listEventSubscriptions',
-    columns: ['id', 'workspaceId', 'projectId', 'url', 'eventTypes', 'enabled'],
+    columns: ['url', 'eventTypes', 'workspaceId', 'projectId', 'enabled'],
+    empty: '新增訂閱後，Gateway 會把 Key、預算與覆核事件送到指定網址。',
+    keywords: 'webhook event',
     actions: [['putConsumerEventSubscription', '新增訂閱']],
-    row: [
-      ['putConsumerEventSubscription', '編輯'],
-      ['listConsumerEventDeliveries', '投遞紀錄'],
-      ['redeliverConsumerEvent', '重新投遞'],
-      ['rotateConsumerEventSecret', '輪替簽章金鑰'],
-    ],
+    row: [['putConsumerEventSubscription', '編輯']],
   },
   {
+    slug: 'audit',
     title: '稽核',
+    noun: '稽核紀錄',
+    limit: 200,
     icon: 'audit',
     scope: 'filter',
     list: 'listAuditEvents',
     collection: 'events',
-    columns: ['at', 'userId', 'action', 'outcome'],
-    actions: [
-      ['listEnterpriseAuditEvents', '搜尋事件'],
-      ['createAuditCheckpoint', '建立匯出'],
-      ['getAuditDelivery', '讀取匯出'],
-      ['acknowledgeAuditDelivery', '確認匯出'],
-    ],
+    columns: ['action', 'subject', 'actor', 'outcome', 'at'],
+    empty: '這個範圍還沒有稽核事件。送審、覆核與政策變更都會留下紀錄。',
+    keywords: 'audit log',
+    actions: [],
     row: [],
   },
 ];
 
+export const pageOf = (list: Operation, slug?: string) =>
+  pages.find((page) => page.list === list && (!slug || page.slug === slug))!;
+
+/** 每筆資料的識別碼，用於網址定位與 React key。 */
+export function rowId(page: Page, row: Fields): string {
+  const key = { clients: 'accessClient', keys: 'lineageId', skills: 'resourceId', reviews: 'reviewId' }[page.slug];
+  return String(row[key ?? 'id'] ?? `${row.taskId}:${row.attemptId ?? ''}:${row.source}`);
+}
+
 export function context(page: Page, scope: Fields, row: Fields): Fields {
   const values = { ...scope, ...row };
-  if (page.list === 'listWorkspaces') values.workspaceId = row.id;
   if (page.list === 'listProjects' || page.list === 'listAdminSubprojects') values.projectId = row.id;
+  if (page.slug === 'budgets')
+    Object.assign(values, row.id ? { scope: 'parent', subjectId: row.id } : { scope: 'workspace', subjectId: scope.workspaceId });
   if (page.target)
     Object.assign(values, {
       targetType: page.target,
       targetId: row.id,
+      action: row.published ? 'disable' : 'publish',
+      // 送審對象是發布目標固定的版本，不一定是最新設定。
+      revision: row.publicationRevision,
       draft: row,
       agentId: row.id,
       groupId: row.id,
       expectedRevision: row.revision,
     });
-  if (page.list === 'listAccessClients') values.id = row.accessClient;
   if (page.list === 'listWorkspaceKeys') values.lineage = row.lineageId;
   if (page.list === 'listProjectAgentResources')
-    Object.assign(values, { kind: 'skill', baseRevision: row.latestRevision });
+    Object.assign(values, { kind: 'skill', baseRevision: row.latestRevision ?? 0 });
   return values;
 }
+
+const offeredWhen: Partial<Record<Operation, (row: Fields) => boolean>> = {
+  rotateWorkspaceKey: (row) => row.status === 'active',
+  suspendWorkspaceKey: (row) => row.status === 'active',
+  resumeWorkspaceKey: (row) => row.status === 'suspended',
+};
+const closed = new Set(['archived', 'ARCHIVED', 'revoked']);
+
+/** 只列出這筆資料此刻做得到的動作。實際權限仍由 Gateway 驗證。 */
+export function availableActions(page: Page, row: Fields, actor: string): Action[] {
+  if (page.list === 'listReleaseReviews')
+    return row.status === 'pending' && row.requestedBy !== actor ? page.row : [];
+  if (closed.has(String(row.status))) return [];
+  return page.row.filter(([id]) => offeredWhen[id]?.(row) ?? true);
+}
+
+/** 對話框、抽屜與選單標示單筆資料時使用的名稱。 */
+export const rowTitle = (row: Fields) => {
+  const request = row.request as Fields | undefined;
+  return String(row.name ?? request?.targetId ?? row.accessClient ?? row.url ?? row.taskId ?? row.subject ?? row.id);
+};
+
+const dangerous = new Set([
+  'putConsumerProjectStatus', 'adminArchiveSubproject', 'revokeAllClientKeys', 'revokeWorkspaceKey',
+  'archiveProjectAgentResource', 'deleteUpstreamAgent',
+]);
+export const isDanger = ([id]: Action) => dangerous.has(id);

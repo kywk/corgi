@@ -1,0 +1,227 @@
+/* 色票與尺寸依 DESIGN.md。頁面只引用變數，不另寫色碼。 */
+:root {
+  color-scheme: light;
+  font: 14px/22px Inter, 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --rail: #142f40;
+  --rail-active: #305467;
+  --rail-text: #d8e8f1;
+  --rail-faint: #a0bbcb;
+  --ink: #193547;
+  --ink-soft: #4c6475;
+  --action: #12647c;
+  --action-strong: #0d4d60;
+  --action-soft: #e6f2f5;
+  --control: #bccbd3;
+  --line: #dde6eb;
+  --ground: #f3f6f8;
+  --surface: #fff;
+  --good: #14603b;
+  --good-soft: #dff3e7;
+  --warn: #7a4a00;
+  --warn-soft: #fdf0d5;
+  --bad: #96301f;
+  --bad-soft: #fbe9e5;
+  --focus: #d98a00;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --shadow: 0 12px 32px rgb(20 47 64 / 0.2);
+  color: var(--ink);
+  background: var(--ground);
+}
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+ul,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+ul {
+  padding: 0;
+  list-style: none;
+}
+h1 {
+  font-size: 26px;
+  line-height: 34px;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+h3 {
+  font-size: 16px;
+  line-height: 24px;
+}
+p {
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+a {
+  color: var(--action);
+  text-underline-offset: 3px;
+}
+code,
+pre,
+kbd {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+code {
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--ground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+small {
+  font-size: 12px;
+  line-height: 18px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--surface);
+}
+button,
+select,
+summary,
+label:has(input[type='checkbox']) {
+  cursor: pointer;
+}
+button {
+  white-space: nowrap;
+  transition: background-color 150ms, border-color 150ms;
+}
+button:hover:not(:disabled) {
+  background: var(--action-soft);
+  border-color: var(--action);
+}
+:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.primary {
+  color: #fff;
+  background: var(--action);
+  border-color: var(--action);
+  font-weight: 600;
+}
+.primary:hover:not(:disabled) {
+  background: var(--action-strong);
+}
+.danger {
+  color: var(--bad);
+}
+.danger:hover:not(:disabled) {
+  background: var(--bad-soft);
+  border-color: var(--bad);
+}
+.primary.danger {
+  color: #fff;
+  background: var(--bad);
+  border-color: var(--bad);
+}
+.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--action);
+}
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.icon-button[aria-expanded='true'] {
+  background: var(--action-soft);
+}
+.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--action);
+  font-weight: 600;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+main:focus {
+  outline: none;
+}
+input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--action);
+}
+textarea {
+  resize: vertical;
+}
+summary {
+  color: var(--action);
+  min-height: 38px;
+  align-content: center;
+}
+.faint {
+  color: var(--ink-soft);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (pointer: coarse) {
+  button:not(.link),
+  input:not([type='checkbox']),
+  select,
+  summary {
+    min-height: 44px;
+  }
+  .icon-button {
+    width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
