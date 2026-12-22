@@ -23,6 +23,7 @@ COPY ui/tsconfig.base.json ./
 COPY ui/packages/design-system/tsconfig.json ui/packages/design-system/styles.css ./packages/design-system/
 COPY ui/packages/design-system/src/ ./packages/design-system/src/
 COPY ui/admin/index.html ui/admin/tsconfig.json ui/admin/vite.config.ts ./admin/
+COPY ui/admin/scripts/precompress.ts ./admin/scripts/
 COPY ui/admin/src/ ./admin/src/
 COPY ui/admin/public/ ./admin/public/
 RUN npm run build:ui && npm run build -w @agent-gateway/admin

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { precompress } from './scripts/precompress';
 
 const proxy = {
   '/v1': {
@@ -9,7 +10,8 @@ const proxy = {
 };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), precompress()],
+  build: { target: 'es2023', modulePreload: { polyfill: false } },
   base: './',
   server: {
     port: 5174, strictPort: true, proxy,

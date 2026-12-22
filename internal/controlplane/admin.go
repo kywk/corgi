@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/httpkit"
 )
 
 // Command is built only after authentication. Path and query remain separate
@@ -178,6 +179,10 @@ func (a Admin) execute(w http.ResponseWriter, r *http.Request, op route, actor s
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(data)
 		return nil
+	}
+	if r.Method == http.MethodGet {
+		// Only reads are compressed. One-time secrets are returned by writes.
+		w = httpkit.CompressJSON(w, r)
 	}
 	return op.respond(w, out)
 }

@@ -194,6 +194,8 @@ func problem(w http.ResponseWriter, err error) {
 	w.Header().Del("Set-Cookie")
 	w.Header().Del("X-CSRF-Token")
 	w.Header().Del("Content-Length")
+	w.Header().Del("Content-Encoding")
+	w.Header().Del("ETag")
 	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err)})
 }
 

@@ -8,6 +8,7 @@
 - `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍，移轉需核對來源和目的。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
 - `Nodes.Scheduler` 可用 `*scheduler.Engine`。必須提供節點憑證解析及模型服務，由模型服務核對 attempt 租約、預算並代理呼叫。
 - 未預期的錯誤回 500，並以 `operation` 與 `error` 寫入結構化日誌。回應不符契約時，日誌只記欄位位置，不含內容。
+- 管理端的 JSON 回應在用戶端支援時以 gzip 傳送。靜態資產有預先壓縮的檔案時直接使用。
 - `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。
 
 ## 執行入口
