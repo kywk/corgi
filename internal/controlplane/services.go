@@ -128,7 +128,7 @@ func ReviewDecision(store governance.Store, load func(context.Context, catalog.S
 func AuditEvents(store governance.Store) Operation {
 	return func(ctx context.Context, c Command) (any, error) {
 		w, p := c.Query.Get("workspaceId"), c.Query.Get("projectId")
-		if w == "" || c.Query.Has("afterId") {
+		if w == "" {
 			return nil, status(400)
 		}
 		limit := 100
@@ -142,7 +142,7 @@ func AuditEvents(store governance.Store) Operation {
 		logs, err := store.AuditLogs(ctx, w, p, limit)
 		items := make([]any, 0, len(logs))
 		for _, l := range logs {
-			row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt, "action": l.Action, "outcome": "success", "actor": map[string]string{"kind": "human", "id": l.Actor}}
+			row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt.UTC(), "action": l.Action, "subject": l.Subject, "outcome": "success", "actor": map[string]string{"kind": "human", "id": l.Actor}}
 			if l.ProjectID != "" {
 				row["projectId"] = l.ProjectID
 			}

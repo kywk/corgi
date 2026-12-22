@@ -1093,17 +1093,6 @@ export const routes = {
         "location": "query"
       },
       {
-        "name": "afterId",
-        "required": false,
-        "schema": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 0,
-          "default": 0
-        },
-        "location": "query"
-      },
-      {
         "name": "limit",
         "required": false,
         "schema": {

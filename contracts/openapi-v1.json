@@ -4103,9 +4103,6 @@
             "$ref": "#/components/parameters/ProjectFilter"
           },
           {
-            "$ref": "#/components/parameters/AuditAfterId"
-          },
-          {
             "$ref": "#/components/parameters/AuditLimit"
           }
         ],
@@ -14158,7 +14155,12 @@
         ],
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/PositiveInteger"
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "操作對象。發布與覆核事件為目標的發布別名。"
           },
           "at": {
             "$ref": "#/components/schemas/Timestamp"
@@ -18129,18 +18131,6 @@
         "description": "限制在指定 Project。須同時指定 workspaceId。空值同省略。",
         "schema": {
           "$ref": "#/components/schemas/Identifier"
-        },
-        "allowEmptyValue": true
-      },
-      "AuditAfterId": {
-        "name": "afterId",
-        "in": "query",
-        "description": "前一頁最後一筆的數字 ID。僅回傳 ID 大於此值的事件，空值同省略。",
-        "schema": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 0,
-          "default": 0
         },
         "allowEmptyValue": true
       },

@@ -2846,7 +2846,9 @@ export interface components {
             events: components["schemas"]["AuditEvent"][];
         };
         AuditEvent: {
-            id: components["schemas"]["PositiveInteger"];
+            id: components["schemas"]["Identifier"];
+            /** @description 操作對象。發布與覆核事件為目標的發布別名。 */
+            subject?: string;
             at: components["schemas"]["Timestamp"];
             action: string;
             outcome: string;
@@ -3784,8 +3786,6 @@ export interface components {
         AdminWorkspaceFilter: components["schemas"]["Identifier"];
         /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
         ProjectFilter: components["schemas"]["Identifier"];
-        /** @description 前一頁最後一筆的數字 ID。僅回傳 ID 大於此值的事件，空值同省略。 */
-        AuditAfterId: number;
         /** @description 每次查詢的上限。空值同省略。 */
         AuditLimit: number;
         OperationsTargetType: "agent" | "group";
@@ -5757,8 +5757,6 @@ export interface operations {
                 workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
                 /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
                 projectId?: components["parameters"]["ProjectFilter"];
-                /** @description 前一頁最後一筆的數字 ID。僅回傳 ID 大於此值的事件，空值同省略。 */
-                afterId?: components["parameters"]["AuditAfterId"];
                 /** @description 每次查詢的上限。空值同省略。 */
                 limit?: components["parameters"]["AuditLimit"];
             };

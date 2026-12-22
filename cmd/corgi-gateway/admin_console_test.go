@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,9 +11,49 @@ import (
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/whippet/corgi/internal/catalog"
+	cp "github.com/whippet/corgi/internal/controlplane"
+	"github.com/whippet/corgi/internal/governance"
+	"github.com/whippet/corgi/internal/identity"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
 )
+
+func TestAuditListAfterReview(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx, scope := t.Context(), catalog.Scope{WorkspaceID: "w", ProjectID: accessProject}
+	db := f.db
+	gov, cat := governance.Store{Pool: db}, catalog.Store{Pool: db}
+	if err := cat.CreateUpstreamAgent(ctx, catalog.UpstreamAgent{Agent: catalog.Agent{Scope: scope, AgentID: "agt", Name: "A"}, Alias: "summary", ConnectionMode: "outbound"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gov.Submit(ctx, governance.Target{WorkspaceID: "w", ProjectID: accessProject, Alias: "summary", Revision: 1}, "rev", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := gov.AppendAudit(ctx, governance.AuditLog{AuditID: "aud", WorkspaceID: "w", Actor: "alice", Action: "workspace.note", Subject: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	h := cp.New(cp.Config{Admin: cp.Admin{
+		Sessions:   identity.Admin{Store: f.ids, Origin: "http://localhost"},
+		Authorize:  func(context.Context, cp.Command) error { return nil },
+		Operations: map[string]cp.Operation{"listAuditEvents": cp.AuditEvents(gov)},
+	}})
+	for query, subject := range map[string]string{"&projectId=" + accessProject: "summary", "": "w"} {
+		r := httptest.NewRequest("GET", "http://localhost/v1/admin/audit?workspaceId=w"+query, nil)
+		r.AddCookie(&http.Cookie{Name: identity.SessionCookie, Value: f.cookie})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var out struct {
+			Events []struct {
+				Subject string
+				Actor   struct{ ID string }
+			}
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Events) != 1 || out.Events[0].Subject != subject || out.Events[0].Actor.ID != "alice" {
+			t.Fatalf("%q: %d %s", query, w.Code, w.Body)
+		}
+	}
+}
 
 func TestDirectRunnerReusesConnections(t *testing.T) {
 	var opened atomic.Int32

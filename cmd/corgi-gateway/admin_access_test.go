@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/catalog"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/identity"
@@ -20,6 +21,7 @@ const accessGrants = `[{"projectId":"` + accessProject + `","actions":["read"],"
 
 type accessFixture struct {
 	t            *testing.T
+	db           *pgxpool.Pool
 	ids          *identity.Store
 	handler      http.Handler
 	cookie, csrf string
@@ -59,7 +61,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 		},
 		Operations: gateway{ids: ids}.accessAdminOperations(),
 	}})
-	return accessFixture{t, ids, handler, cookie, sess.CSRF}
+	return accessFixture{t, db, ids, handler, cookie, sess.CSRF}
 }
 
 func (f accessFixture) call(method, path, body string, status int) map[string]any {

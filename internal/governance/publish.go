@@ -224,7 +224,12 @@ func (s Store) AuditLogs(ctx context.Context, w, project string, limit int) ([]A
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT audit_id,workspace_id,coalesce(project_id,''),actor,action,subject,details,created_at FROM governance_audit_logs WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM nullif($2,'') ORDER BY created_at DESC,audit_id DESC LIMIT $3`, w, project, limit)
+	// IS NOT DISTINCT FROM would hide project_id from the index.
+	scope, args := "project_id IS NULL", []any{w, limit}
+	if project != "" {
+		scope, args = "project_id=$3", append(args, project)
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT audit_id,workspace_id,coalesce(project_id,''),actor,action,subject,details,created_at FROM governance_audit_logs WHERE workspace_id=$1 AND `+scope+` ORDER BY created_at DESC,audit_id DESC LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
