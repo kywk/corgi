@@ -1,6 +1,17 @@
 # Corgi 開發導覽
 
-使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台，唯一範圍模型是 Workspace ⊃ Project。整個專案仍在開發、測試與規格釐清階段。API、三語 SDK 與資料庫結構皆可直接調整，不保留向下相容層，不保存或轉移舊資料。只服務舊行為的程式、測試與文件直接刪除。
+使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台，唯一範圍模型是 Workspace ⊃ Project。v1 契約自 1.0.0-rc.1 起**凍結**：只疊加，不破壞。
+
+## v1 凍結
+
+凍結範圍是 REST、A2A Extension、Outbound 帧、事件、三語 SDK 的公開介面、`GATEWAY_` 環境變數名稱，以及已發布的 Flyway 版本檔。原因與取捨見 [ADR-0021](docs/adr/0021-freeze-v1-contract-at-rc1.md)。
+
+- **疊加**：新增操作、選填的請求欄位、回應欄位、列舉值或環境變數。
+- **其他變更另開新介面**：改名、移除、改為必填、縮小允許值、改變預設值或錯誤碼的意義，都走 `/v2` 路徑、新的 Extension URI 或新的變數名稱，並保留 v1。
+- `go test ./contracts/... ./internal/platform/config` 比對 `contracts/baseline/`，紅燈時修改程式或契約來恢復相容。
+- `contracts/baseline/` 只在發布新版本時更新，用來納入該版新增的內容。同時在 [CHANGELOG](CHANGELOG.md) 記錄變更。
+
+內部實作不受凍結限制。確認沒有呼叫端的內部程式、測試與文件直接刪除。
 
 ## SDK、範例與整合測試維護
 
@@ -8,7 +19,7 @@
 
 變更 API、授權範圍、節點連線、執行限制或部署預設時，在同一變更中更新受影響的 `examples/` 程式、設定與操作說明，並執行對應範例或契約測試。保留有明確整合用途的範例；移除用途已消失的範例及其引用。
 
-變更上述契約時，同步檢查 `integration/` 的驗收入口、測試資料、斷言及說明，更新受影響項目並執行對應案例。不建立舊版基線、升級重播或退回演練；移除已無驗收用途的工具及引用。交付時列出通過、略過與尚待環境驗證的項目。
+變更上述契約時，同步檢查 `integration/` 的驗收入口、測試資料、斷言及說明，更新受影響項目並執行對應案例。移除已無驗收用途的工具及引用。交付時列出通過、略過與尚待環境驗證的項目。
 
 ## 程式規模與品質紅線（防止巨型單檔與過度耦合）
 
@@ -28,9 +39,11 @@
 
 Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/flyway.sh` 執行（設定見 `db/flyway.toml`）。
 
-- 直接更新 Flyway 初始結構，可修改或整併已合併的版本檔，無須為舊結構另建升級遷移。同步核對相依 SQL、版本檢查、測試與文件，從空庫執行 `migrate` 和 `validate`。舊工作包的版本凍結與追加編號規則不再適用。
-- Gateway 與其他 Go 程式不執行 DDL，也不內嵌遷移；Gateway 只檢查 Flyway 版本與預期一致。
-- 不寫資料轉換或回填遷移；需要重建時清空資料庫後重跑 `migrate`。`flyway clean` 只能在本地或測試資料庫執行。
+- 已發布的版本檔（列在 `contracts/baseline/migrations.sha256`）保持原樣，連註解也不改，因為 Flyway 會核對校驗碼。調整結構一律新增下一個 `V<n>__<說明>.sql`，並更新 `database.SchemaVersion`。
+- **每個新版本檔都要讓上一版 Gateway 照常運作**：先新增表或可為空的欄位，程式改用之後，再於後續版本移除舊欄位。這讓滾動升級和退回舊映像都不需要還原資料庫。需要回填的資料寫在同一個版本檔。
+- 新版本檔要從空庫與上一版資料庫各執行一次 `migrate`、`validate`。
+- DDL 只由 Flyway 執行。Gateway 啟動時檢查版本：比程式舊就拒絕啟動，比程式新則記錄警告並繼續。
+- `flyway clean` 只能在本地或測試資料庫執行。
 - 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。
 
 ## 本地部署
@@ -41,15 +54,15 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 ## v2 開發入口
 
-先讀[系統規格](SPEC.md)與[重構計畫](docs/requirements/v2-refactor/plan.md)。計畫描述目標，現行行為要核對 handler、儲存層與測試。若根目錄有 `.codegraph/`，查找程式先用 CodeGraph，否則用 rg。
+先讀[系統規格](SPEC.md)與[RC1 規格與任務](docs/requirements/README.md)。計畫描述目標，現行行為要核對 handler、儲存層與測試。若根目錄有 `.codegraph/`，查找程式先用 CodeGraph，否則用 rg。
 
 | 工作 | 先讀與驗證 |
 | --- | --- |
 | 控制面、身分、發布、子專案 | [唯一 OpenAPI 3.1](contracts/openapi-v1.json)、[控制面](internal/controlplane/README.md)、[新專案](docs/guides/new-project.md)。維持 camelCase、RFC 9457。改契約後執行 `go generate ./internal/controlplane`，測試授權及跨範圍拒絕。 |
 | REST 探索與標準 A2A v1.0／MCP | [協定邊界](docs/adr/0015-standard-data-plane-and-control-plane-split.md)、[三語 SDK](docs/adr/0007-web-consumer-sdks.md)、[消費端指南](docs/guides/consumer-integration.md)。執行 `go test ./internal/controlplane/... ./internal/dataplane/...`。 |
-| 節點、排程與部署 | [接入設定](examples/managed-node/README.md)、[HA 驗收](docs/architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |
+| 節點、排程與部署 | [Outbound 連線](docs/guides/outbound-sessions-deploy.md)、[HA 驗收](docs/architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |
 | 管理台 | [前端](ui/admin)、[設計系統](ui/packages/design-system)。由 Gateway 驗證身分、動作與範圍，附瀏覽器驗證結果。 |
 
-核對資料面時，涵蓋[三語 SSE 與逾時](docs/guides/consumer-integration.md#三語-sdk-串流)、[子案授權與節點資格](docs/guides/subproject-consumer.md)、[領件與完成](contracts/agent-nodes-v1.md)及 [canonical JSON 回條驗簽](contracts/a2a.md#離線驗證執行回條)。契約檢查執行 `go test -race ./contracts/...`。
+核對資料面時，涵蓋[三語 SSE 與逾時](docs/guides/consumer-integration.md#三語-sdk-串流)、[子案授權與節點資格](docs/guides/subproject-consumer.md)、[領件與完成](docs/guides/upstream-agent-integration.md)及 [canonical JSON 回條驗簽](contracts/a2a.md#離線驗證執行回條)。契約檢查執行 `go test -race ./contracts/...`。
 
-直接修改 [Flyway V1](db/migrations/V1__baseline.sql)，維持單一基線。交付時區分已通過的編譯、模擬、契約與實機測試，列出略過或尚待環境驗證的項目。
+交付時區分已通過的編譯、模擬、契約與實機測試，列出略過或尚待環境驗證的項目。

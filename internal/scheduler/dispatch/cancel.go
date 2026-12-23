@@ -121,7 +121,7 @@ func (s *Service) publishCanceledEvent(ctx context.Context, taskID string) {
 		Timestamp: time.Now().UTC(),
 	})
 	if err == nil {
-		_ = redis.Publish(ctx, s.redis, "task:events:"+taskID, string(b))
+		_ = redis.Publish(ctx, s.redis, outbound.TaskEventsChannel(s.keys, taskID), string(b))
 	}
 }
 

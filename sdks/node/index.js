@@ -1,9 +1,10 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 
 export const receiptURI = 'https://corgi.internal/ext/receipt/v1'
+export const resourcesURI = 'https://corgi.internal/ext/resources/v1'
 
 export class ProblemDetail extends Error {
-  constructor(status, body) {
+  constructor(status, body, retryAfter) {
     super(body?.detail || body?.title || 'HTTP ' + status)
     this.name = 'ProblemDetail'
     this.status = status
@@ -12,6 +13,8 @@ export class ProblemDetail extends Error {
     this.detail = body?.detail
     this.instance = body?.instance
     this.body = body
+    // Seconds that a 429 or 503 asks to wait.
+    this.retryAfter = /^\d+$/.test(retryAfter ?? '') ? Number(retryAfter) : undefined
   }
 }
 
@@ -36,7 +39,7 @@ async function request(url, headers, method, body, { fetch = globalThis.fetch, t
   })
   const etag = response.headers.get('etag')
   if (response.status === 304 && 'If-None-Match' in headers) return { notModified: true, etag }
-  if (!response.ok) throw new ProblemDetail(response.status, await response.json().catch(() => null))
+  if (!response.ok) throw new ProblemDetail(response.status, await response.json().catch(() => null), response.headers.get('retry-after'))
   if (headers.Accept === 'text/event-stream') return response.body
   return { ...(headers['Corgi-Message-Id'] && { headers: response.headers }), data: response.status === 204 ? undefined : await response.json(), etag, notModified: false }
 }
@@ -55,7 +58,7 @@ function query(params) {
 }
 
 const recoveryURI = 'https://corgi.internal/ext/recovery/v1'
-const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI }
+const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI + ', ' + resourcesURI }
 
 export class Client {
   #base
@@ -207,19 +210,28 @@ export function verifyReceipt(receipt, jwks, taskId, output) {
     if (!verify(null, Buffer.from(header + '.' + payload), pub, decode(signature))) return false
     const claims = JSON.parse(decode(payload))
     return claims.taskId === taskId && claims.outputSha256 === createHash('sha256').update(output).digest('hex') &&
-      ['receiptId', 'taskId', 'attemptId', 'nodeId', 'issuedAt', 'outputSha256'].every(
+      ['receiptId', 'taskId', 'attemptId', 'agentId', 'issuedAt', 'outputSha256'].every(
         k => typeof claims[k] === 'string' && claims[k].length > 0 && claims[k] === receipt[k])
   } catch { return false }
 }
 
 export const stopURI = 'https://corgi.internal/ext/stop/v1'
 
-export function confirmedStop(task, taskId, attemptId, nodeId) {
+export function confirmedStop(task, taskId, attemptId, agentId) {
   const e = task?.metadata?.[stopURI]
   if (!e || task.status?.state !== 'TASK_STATE_CANCELED' || task.id !== taskId) return false
-  if (![taskId, attemptId, nodeId].every(id => typeof id === 'string' && id.trim())) return false
-  if (e.taskId !== taskId || e.attemptId !== attemptId || e.nodeId !== nodeId) return false
+  if (![taskId, attemptId, agentId].every(id => typeof id === 'string' && id.trim())) return false
+  if (e.taskId !== taskId || e.attemptId !== attemptId || e.agentId !== agentId) return false
   const times = [e.canceledAtMs, e.stoppedAtMs, e.releasedAtMs]
   return times.every(Number.isSafeInteger) && times[0] > 0 &&
     times[0] <= times[1] && times[1] <= times[2] && times[2] <= Date.now()
+}
+
+// Lists the Skill and Harness versions given to the Agent for the latest attempt.
+// Returns null when the Task has no readable record.
+export function usedResources(task) {
+  const { skills, harnesses } = task?.metadata?.[resourcesURI] ?? {}
+  if (!Array.isArray(skills) || !Array.isArray(harnesses)) return null
+  const read = item => ({ resourceId: item?.resourceId, slug: item?.slug, revision: item?.revision, sha256: item?.sha256, confirmed: item?.confirmed === true })
+  return { skills: skills.map(read), harnesses: harnesses.map(read) }
 }

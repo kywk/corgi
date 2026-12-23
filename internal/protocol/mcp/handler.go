@@ -23,7 +23,7 @@ type adapter struct{ protocol.TargetService }
 func Handler(s protocol.TargetService) http.Handler {
 	caps := &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}
 	caps.AddExtension(tasksExtension, nil)
-	server := sdk.NewServer(&sdk.Implementation{Name: "Corgi", Version: "1.0.0"}, &sdk.ServerOptions{
+	server := sdk.NewServer(&sdk.Implementation{Name: "Corgi", Version: "1.0.0-rc.1"}, &sdk.ServerOptions{
 		Capabilities: caps, SupportedProtocolVersions: []string{version},
 	})
 	a := adapter{s}

@@ -108,42 +108,6 @@ export const forms = {
   },
   "listCosts": {
     "parameters": {
-      "targetType": {
-        "enum": [
-          "agent",
-          "group"
-        ]
-      },
-      "targetId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "effectiveAgentId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "executionKind": {
-        "enum": [
-          "production",
-          "rehearsal",
-          "evaluation"
-        ]
-      },
-      "attemptId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "requestId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "routeKey": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "routeAttempt": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 2147483647
-      },
-      "priceVersion": {
-        "$ref": "#/components/schemas/PositiveInteger"
-      },
       "projectId": {
         "$ref": "#/components/schemas/Identifier"
       },
@@ -151,33 +115,13 @@ export const forms = {
         "$ref": "#/components/schemas/Identifier"
       },
       "agentId": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          {
-            "const": ""
-          }
-        ]
+        "$ref": "#/components/schemas/Identifier"
       },
       "taskId": {
         "$ref": "#/components/schemas/Identifier"
       },
       "currency": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/CostCurrency"
-          },
-          {
-            "const": "unknown"
-          }
-        ]
-      },
-      "source": {
-        "$ref": "#/components/schemas/CostSource"
-      },
-      "atBasis": {
-        "$ref": "#/components/schemas/CostAtBasis"
+        "$ref": "#/components/schemas/CostCurrency"
       },
       "from": {
         "type": "string",
@@ -197,15 +141,6 @@ export const forms = {
         "type": "integer",
         "minimum": 0,
         "maximum": 1000000000
-      },
-      "keyLineageId": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "groupBy": {
-        "type": "string",
-        "enum": [
-          "key_lineage"
-        ]
       }
     }
   },
@@ -405,6 +340,24 @@ export const forms = {
       "$ref": "#/components/schemas/PublishAgentResourceRequest"
     }
   },
+  "getProjectAgentResourceUsage": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "projectId": {
+        "$ref": "#/components/schemas/CanonicalProjectId"
+      },
+      "resourceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "revision": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      }
+    }
+  },
   "listProjectAgentResourceVersions": {
     "parameters": {
       "workspaceId": {
@@ -428,6 +381,27 @@ export const forms = {
         "format": "int64",
         "minimum": 1
       }
+    }
+  },
+  "revokeProjectAgentResourceVersion": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "projectId": {
+        "$ref": "#/components/schemas/CanonicalProjectId"
+      },
+      "resourceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "revision": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      }
+    },
+    "body": {
+      "$ref": "#/components/schemas/AgentResourceLifecycleRequest"
     }
   },
   "getTaskBudget": {
@@ -826,6 +800,55 @@ export const forms = {
         "type": "string"
       }
     }
+  },
+  "listWorkspaceMembers": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    }
+  },
+  "putWorkspaceMember": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "userId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    },
+    "body": {
+      "$ref": "#/components/schemas/PutWorkspaceMember"
+    }
+  },
+  "deleteWorkspaceMember": {
+    "parameters": {
+      "workspaceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "userId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    }
+  },
+  "listAdminUsers": {
+    "parameters": {}
+  },
+  "createAdminUser": {
+    "parameters": {},
+    "body": {
+      "$ref": "#/components/schemas/CreateAdminUserRequest"
+    }
+  },
+  "updateAdminUser": {
+    "parameters": {
+      "userId": {
+        "$ref": "#/components/schemas/Identifier"
+      }
+    },
+    "body": {
+      "$ref": "#/components/schemas/UpdateAdminUserRequest"
+    }
   }
 };
 export const schemas = {
@@ -986,31 +1009,8 @@ export const schemas = {
       ]
     }
   },
-  "PositiveInteger": {
-    "type": "integer",
-    "format": "int64",
-    "minimum": 1
-  },
   "CostCurrency": {
     "type": "string"
-  },
-  "CostSource": {
-    "type": "string",
-    "enum": [
-      "task_fee",
-      "managed_model",
-      "external",
-      "remote"
-    ]
-  },
-  "CostAtBasis": {
-    "type": "string",
-    "enum": [
-      "charged",
-      "reserved",
-      "attempt_claimed",
-      "task_created"
-    ]
   },
   "PutConsumerEventSubscription": {
     "type": "object",
@@ -1018,33 +1018,15 @@ export const schemas = {
     "required": [
       "url",
       "eventTypes",
+      "workspaceId",
+      "projectId",
       "enabled"
     ],
-    "if": {
-      "required": [
-        "projectId"
-      ],
-      "properties": {
-        "projectId": {
-          "type": "string"
-        }
-      }
-    },
-    "then": {
-      "required": [
-        "workspaceId"
-      ],
-      "properties": {
-        "workspaceId": {
-          "$ref": "#/components/schemas/Identifier"
-        }
-      }
-    },
     "properties": {
       "url": {
         "type": "string",
         "format": "uri",
-        "description": "HTTPS。隔離測試可依設定使用 HTTP loopback。"
+        "description": "必須使用 HTTPS，不能指向內部網路。"
       },
       "eventTypes": {
         "type": "array",
@@ -1054,24 +1036,10 @@ export const schemas = {
         "uniqueItems": true
       },
       "workspaceId": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/components/schemas/Identifier"
       },
       "projectId": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/components/schemas/Identifier"
       },
       "enabled": {
         "type": "boolean"
@@ -1081,23 +1049,10 @@ export const schemas = {
   "ConsumerEventType": {
     "type": "string",
     "enum": [
-      "budget.warning",
-      "budget.exhausted",
-      "key.cost_warning",
-      "key.expiring",
-      "key.idle",
-      "key.suspended",
-      "key.resumed",
-      "key.revoked",
-      "key.rotation_completed",
-      "key.leaked",
-      "key.pending_approval",
-      "key.request_decided",
-      "key.handover_pending",
-      "review.due",
-      "review.overdue",
-      "project.status_changed"
-    ]
+      "task.updated",
+      "publication.changed"
+    ],
+    "description": "日後可能新增其他類型，只會送給有訂閱的接收端。"
   },
   "CreateWorkspaceRequest": {
     "type": "object",
@@ -1142,31 +1097,10 @@ export const schemas = {
       "name": {
         "$ref": "#/components/schemas/Label"
       },
-      "background": {
-        "description": "省略或為 null 時使用空字串。",
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/Background"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
       "limits": {
         "anyOf": [
           {
             "$ref": "#/components/schemas/ProjectLimitsInput"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "policy": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/PolicyInput"
           },
           {
             "type": "null"
@@ -1178,27 +1112,11 @@ export const schemas = {
       }
     }
   },
-  "Background": {
-    "type": "string",
-    "maxLength": 32768,
-    "description": "提供給節點的 Project 背景，最多 32,768 個 UTF-8 位元組，且不可含 NUL。"
-  },
   "ProjectLimitsInput": {
     "type": "object",
     "additionalProperties": false,
+    "required": [],
     "properties": {
-      "capabilities": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "tools": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "resourcePools": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "modelIds": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
       "maxConcurrency": {
         "type": [
           "integer",
@@ -1206,17 +1124,7 @@ export const schemas = {
         ],
         "format": "int64",
         "minimum": 0,
-        "default": 0,
-        "description": "零代表暫停派工。"
-      },
-      "modelRequestBudget": {
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "int64",
-        "minimum": 0,
-        "default": 0
+        "description": "同時執行的任務上限。零代表不限。"
       },
       "rateLimitRps": {
         "type": [
@@ -1225,57 +1133,10 @@ export const schemas = {
         ],
         "format": "int64",
         "minimum": 0,
-        "description": "Key 每秒請求數的設定上限。零代表不限，更新時省略或為 null 會沿用既有值。"
+        "description": "每秒請求數上限。零代表不限。"
       }
     },
-    "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
-  },
-  "NullableIdentifierList": {
-    "type": [
-      "array",
-      "null"
-    ],
-    "items": {
-      "$ref": "#/components/schemas/Identifier"
-    }
-  },
-  "PolicyInput": {
-    "type": "object",
-    "additionalProperties": false,
-    "properties": {
-      "capabilities": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "tools": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "resourcePools": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "modelIds": {
-        "$ref": "#/components/schemas/NullableIdentifierList"
-      },
-      "maxConcurrency": {
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "int64",
-        "minimum": 0,
-        "default": 0,
-        "description": "零代表暫停派工。"
-      },
-      "modelRequestBudget": {
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "int64",
-        "minimum": 0,
-        "default": 0
-      }
-    },
-    "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
+    "description": "建立時省略或為 null 代表不限，更新時代表沿用既有值。"
   },
   "ProjectSlug": {
     "type": [
@@ -1305,19 +1166,18 @@ export const schemas = {
           }
         ]
       },
-      "background": {
-        "description": "省略或為 null 時沿用既有背景。可使用空字串清除。",
+      "slug": {
+        "$ref": "#/components/schemas/ProjectSlug"
+      },
+      "limits": {
         "anyOf": [
           {
-            "$ref": "#/components/schemas/Background"
+            "$ref": "#/components/schemas/ProjectLimitsInput"
           },
           {
             "type": "null"
           }
         ]
-      },
-      "slug": {
-        "$ref": "#/components/schemas/ProjectSlug"
       }
     }
   },
@@ -1414,70 +1274,6 @@ export const schemas = {
         },
         "maxItems": 64,
         "uniqueItems": true
-      },
-      "package": {
-        "$ref": "#/components/schemas/AgentResourcePackage",
-        "description": "B4 套件型 Skill。"
-      }
-    }
-  },
-  "AgentResourcePackage": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "hostType",
-      "entrypoint",
-      "version",
-      "sha256",
-      "attachments"
-    ],
-    "properties": {
-      "hostType": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "entrypoint": {
-        "type": "string",
-        "maxLength": 255,
-        "minLength": 1
-      },
-      "version": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "sha256": {
-        "type": "string"
-      },
-      "attachments": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/AgentResourceAttachment"
-        },
-        "minItems": 1,
-        "maxItems": 16
-      }
-    }
-  },
-  "AgentResourceAttachment": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "path",
-      "sizeBytes",
-      "sha256"
-    ],
-    "properties": {
-      "path": {
-        "type": "string",
-        "maxLength": 255,
-        "minLength": 1
-      },
-      "sizeBytes": {
-        "type": "integer",
-        "format": "int64",
-        "minimum": 1,
-        "maximum": 8388608
-      },
-      "sha256": {
-        "type": "string"
       }
     }
   },
@@ -1539,9 +1335,6 @@ export const schemas = {
         "minimum": 1
       },
       "idempotencyKey": {
-        "$ref": "#/components/schemas/Identifier"
-      },
-      "preflightId": {
         "$ref": "#/components/schemas/Identifier"
       }
     }
@@ -1707,10 +1500,7 @@ export const schemas = {
             "invoke",
             "read",
             "resume",
-            "cancel",
-            "requestAgent",
-            "registerSkill",
-            "registerHarness"
+            "cancel"
           ]
         }
       },
@@ -1720,7 +1510,7 @@ export const schemas = {
           "type": "string",
           "minLength": 1
         },
-        "description": "限 Project 內別名或單一 *。純申請動作可用空陣列。"
+        "description": "限 Project 內的發布別名，或單一 * 代表全部。"
       },
       "createSubproject": {
         "type": "boolean",
@@ -1749,6 +1539,7 @@ export const schemas = {
       "environment": {
         "type": "string",
         "enum": [
+          "prod",
           "non_prod"
         ]
       },
@@ -1918,6 +1709,11 @@ export const schemas = {
       }
     }
   },
+  "PositiveInteger": {
+    "type": "integer",
+    "format": "int64",
+    "minimum": 1
+  },
   "ProjectStatusRequest": {
     "type": "object",
     "additionalProperties": false,
@@ -2082,6 +1878,14 @@ export const schemas = {
       "enabled": {
         "type": "boolean",
         "default": true
+      },
+      "resources": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MountResource"
+        },
+        "maxItems": 16,
+        "description": "這個 Agent 掛載的 Skill 與 Harness，依陣列順序送出。版本須已發布且未撤銷，同一資源只能掛一個版本，全文合計不超過 262,144 bytes。直連 Agent 的 Agent Card 須宣告支援 resource-mount/v1。變更會產生新版本，核准後才生效。"
       }
     }
   },
@@ -2130,6 +1934,22 @@ export const schemas = {
       }
     }
   },
+  "MountResource": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "resourceId",
+      "revision"
+    ],
+    "properties": {
+      "resourceId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "revision": {
+        "$ref": "#/components/schemas/PositiveInteger"
+      }
+    }
+  },
   "UpdateUpstreamAgentRequest": {
     "type": "object",
     "additionalProperties": false,
@@ -2143,6 +1963,11 @@ export const schemas = {
       },
       "endpoint": {
         "type": "string"
+      },
+      "cardUrl": {
+        "type": "string",
+        "format": "uri",
+        "description": "重新讀取這個網址的 Agent Card 並存成新版本，送審核准後用戶端才會使用。沒有提供 endpoint 時沿用目前的端點。Card 需要驗證時須一併提供 credential，不會使用已儲存的憑證。只適用直連 Agent。"
       },
       "authType": {
         "$ref": "#/components/schemas/UpstreamAuthType"
@@ -2169,6 +1994,120 @@ export const schemas = {
       },
       "expectedRevision": {
         "$ref": "#/components/schemas/PositiveInteger"
+      },
+      "resources": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MountResource"
+        },
+        "maxItems": 16,
+        "description": "這個 Agent 掛載的 Skill 與 Harness，依陣列順序送出。版本須已發布且未撤銷，同一資源只能掛一個版本，全文合計不超過 262,144 bytes。直連 Agent 的 Agent Card 須宣告支援 resource-mount/v1。變更會產生新版本，核准後才生效。提供時整份替換，省略時沿用。"
+      }
+    }
+  },
+  "PutWorkspaceMember": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "role"
+    ],
+    "properties": {
+      "role": {
+        "$ref": "#/components/schemas/WorkspaceRole"
+      },
+      "projects": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ProjectMembership"
+        },
+        "maxItems": 1000,
+        "description": "整份替換專案角色。省略時沿用，空陣列代表全部移除。"
+      }
+    }
+  },
+  "WorkspaceRole": {
+    "type": "string",
+    "enum": [
+      "superadmin",
+      "workspace admin",
+      "audit",
+      "member"
+    ],
+    "description": "member 只在被指派的專案有權限。"
+  },
+  "ProjectMembership": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "projectId",
+      "role"
+    ],
+    "properties": {
+      "projectId": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "role": {
+        "$ref": "#/components/schemas/ProjectRole"
+      }
+    }
+  },
+  "ProjectRole": {
+    "type": "string",
+    "enum": [
+      "project admin"
+    ]
+  },
+  "CreateAdminUserRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "login"
+    ],
+    "properties": {
+      "id": {
+        "$ref": "#/components/schemas/Identifier"
+      },
+      "login": {
+        "$ref": "#/components/schemas/LoginName"
+      },
+      "directorySubject": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 512,
+        "description": "公司目錄中的 DN。使用者以公司帳號登入時，依此對應到這個帳號。需已設定 LDAP。"
+      }
+    }
+  },
+  "LoginName": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 128,
+    "description": "登入名稱，全平台不可重複。"
+  },
+  "UpdateAdminUserRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "login": {
+        "$ref": "#/components/schemas/LoginName"
+      },
+      "enabled": {
+        "type": "boolean",
+        "description": "停用會立即結束這個帳號的所有登入。"
+      },
+      "directorySubject": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 512,
+        "description": "公司目錄中的 DN。省略時沿用，null 會移除對應。"
       }
     }
   }

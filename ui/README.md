@@ -23,7 +23,7 @@ npm run dev:starter
 
 樣板預設位於 `http://127.0.0.1:5175`，使用本機示範資料。選取清單中的任務即可看排隊、執行與失敗，或從「新增任務」送出一筆示範工作。正式靜態產物位於 `starter/dist/`，可獨立部署。
 
-啟動 [Gateway 核心](../contracts/http-v1.md)後，在另一個終端機執行管理台。
+啟動 [Gateway 核心](../docs/history/http-v1.md)後，在另一個終端機執行管理台。
 
 ```sh
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin

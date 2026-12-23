@@ -1,0 +1,33 @@
+# 變更紀錄
+
+v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md)。每版列出新增、修正，以及升級時要做的事。
+
+## 1.0.0-rc.1（尚未發布）
+
+第一個凍結的版本。三語 SDK、Gateway 與 `corgi-bridge` 使用同一個版本號。SDK 需要 Go 1.26、Node.js 20 或 Java 17 以上。
+
+### 新增
+
+- 專案管理者可為上游 Agent 掛載指定版本的技能與 Harness。Gateway 在派工時送出全文，並記錄每次執行使用的版本。見 [ADR-0020](docs/adr/0020-resource-mounts-belong-to-agent-version.md)。
+- 技能與 Harness 的版本可以撤銷，也能查詢哪些 Agent 正在使用。
+- 消費端可從目錄與 `resources/v1` 讀取使用的版本。三語 SDK 提供對應的方法。
+- `corgi-gateway create-admin` 建立第一位管理者。管理台與 API 可管理帳號、成員與角色。
+- 登入失敗次數限制，超過時回 429 與 `Retry-After`。
+- `/healthz` 與 `/readyz`，四種模式都提供。
+- 所有環境設定都可用 `GATEWAY_` 變數指定，敏感值可改用 `_FILE` 從檔案讀取。
+- 請求不符規格時，400 的 `detail` 指出欄位。
+
+### 從先前的開發版升級
+
+- **資料庫**：重建，或做[一次性轉換](deploy/container/README.md#rc1-之前建立的站台)。
+- **Redis**：鍵名加上前綴，Outbound Agent 會重新連線。
+- **回條與停止證據**：`receipt/v1`、`stop/v1` 的 `nodeId` 改為 `agentId`。SDK 要與 Gateway 一起更新。
+- **目錄**：移除重複的 `agentCardUrl`，改讀 `cardUrl`。
+- **事件**：信封欄位改用 camelCase，只保留 `task.updated` 與 `publication.changed`。
+- **管理 API**：建立群組、送審與子專案授權改回 201。群組、覆核與事件訂閱清單改為 `{"items": […]}`。移除沒有實作的操作。
+- **管理台**：`VITE_ADMIN_TOKEN_LOGIN` 與 `VITE_GATEWAY_PUBLIC_URL` 不再使用，改由 Gateway 在執行時提供。
+- **Go SDK**：最低版本由 1.23 提高到 1.26，與官方 `a2a-go` v2.9.0 一致。
+
+### 已知限制
+
+- 工頭可以委派給尚未送審的工班，這時使用工班目前草稿的掛載。需要完整覆核時，先核准工班再開放委派。

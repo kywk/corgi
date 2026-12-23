@@ -45,8 +45,7 @@ const tableColumns = (names: string[]): Column<Fields>[] =>
   }));
 
 function split(page: Page, data: unknown): { rows: Fields[]; meta: Fields } {
-  if (Array.isArray(data)) return { rows: data, meta: {} };
-  const { [page.collection ?? '']: items, ...meta } = (data ?? {}) as Fields;
+  const { [page.collection]: items, ...meta } = (data ?? {}) as Fields;
   return { rows: Array.isArray(items) ? items : [], meta };
 }
 
@@ -85,7 +84,8 @@ function useFiltered(rows: Fields[], query: string, filter: Record<string, strin
       (row, i) =>
         index[i].includes(needle) &&
         matchesKeyLifecycle(row as unknown as KeyEntry, filter.lifecycle as KeyLifecycleFilter, now) &&
-        matchesDecision(row, filter.decision, actor),
+        matchesDecision(row, filter.decision, actor) &&
+        (!filter.kind || row.kind === filter.kind),
     );
   }, [rows, index, needle, filter, actor]);
 }
@@ -96,7 +96,6 @@ function usePageRows(page: Page, scope: PageProps['scope'], actor: string) {
   const query = {
     workspaceId: scope.workspaceId,
     projectId: page.scope === 'workspace' ? undefined : scope.projectId,
-    kind: page.list === 'listProjectAgentResources' ? 'skill' : undefined,
     limit: page.limit,
   };
   const resource = useResource<unknown>(page.list, page.scope === 'global' ? {} : query);
@@ -167,7 +166,7 @@ function RowTable({
 export function ResourcePage({ page, client, scope, actor }: PageProps) {
   const [editing, setEditing] = useState<Editing>();
   const { data, error, loading, refreshing, reload, rows, meta, visible, selected } = usePageRows(page, scope, actor);
-  const names = useScopeNames(scope, page.slug === 'reviews');
+  const names = useScopeNames(scope, page.slug === 'reviews' || page.slug === 'costs');
   const actions = (row: Fields) => availableActions(page, row, actor);
   const open = (action: Action, row?: Fields) =>
     setEditing({

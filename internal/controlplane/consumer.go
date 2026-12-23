@@ -11,7 +11,9 @@ import (
 	"strings"
 
 	"github.com/whippet/corgi/internal/catalog"
+	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/crypto"
 )
 
@@ -70,12 +72,8 @@ func (c Config) consumer(w http.ResponseWriter, r *http.Request, op route) error
 	if p.ParentProjectID != "" || p.ExternalProjectID != "" {
 		return identity.ErrDenied
 	}
-	return c.tenant(w, r, op, who)
-}
-
-type published struct {
-	catalog.AvailableAgent
-	CardURL string `json:"cardUrl"`
+	ctx = audit.With(ctx, governance.Recorder(governance.Actor{Kind: governance.ActorConsumer, ID: who.ClientID}, op.Name))
+	return c.tenant(w, r.WithContext(ctx), op, who)
 }
 
 func (c Config) discovery(w http.ResponseWriter, r *http.Request, who Caller) error {
@@ -85,16 +83,15 @@ func (c Config) discovery(w http.ResponseWriter, r *http.Request, who Caller) er
 		return err
 	}
 	alias := r.PathValue("alias")
-	items := make([]published, 0, len(agents))
+	items := make([]catalog.AvailableAgent, 0, len(agents))
 	for _, a := range agents {
 		if who.Aliases != nil && !who.Aliases[a.Alias] {
 			continue
 		}
-		item := published{a, a.AgentCardURL}
 		if alias == a.Alias {
-			return respond(w, 200, item)
+			return respond(w, 200, a)
 		}
-		items = append(items, item)
+		items = append(items, a)
 	}
 	if alias != "" {
 		return status(404)

@@ -22,9 +22,14 @@ import (
 const ReceiptURI = scheduler.ReceiptURI
 const ResourcesURI = "https://corgi.internal/ext/resources/v1"
 
+// Revision is one version that the latest attempt was given. Confirmed means
+// the Agent reported loading exactly this content.
 type Revision struct {
 	ResourceID string `json:"resourceId"`
+	Slug       string `json:"slug"`
 	Revision   int64  `json:"revision"`
+	SHA256     string `json:"sha256"`
+	Confirmed  bool   `json:"confirmed"`
 }
 type Resources struct {
 	Skills    []Revision `json:"skills"`

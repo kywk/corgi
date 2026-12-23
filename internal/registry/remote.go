@@ -29,6 +29,11 @@ var (
 	ErrUnsupported  = errors.New("registry: no supported A2A interface")
 )
 
+// StatusError is a card request answered with anything but 200.
+type StatusError int
+
+func (e StatusError) Error() string { return fmt.Sprintf("registry: card HTTP status %d", int(e)) }
+
 // Remote is trusted direct-connection configuration from the registry.
 // CardURL and Allowlist are server-configured, never supplied by consumers.
 type Remote struct {
@@ -80,6 +85,8 @@ func NewHTTPClient(allowlist httpkit.UpstreamAllowlist, timeout time.Duration) *
 
 // Discover uses the caller's trusted transport (or an SSRF-protected client built
 // from Allowlist). It never follows redirects or contacts advertised interfaces.
+// A readable card that fails validation returns its digest and changes together
+// with the error, so a replaced card is never mistaken for an unreachable one.
 func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Revision) (Discovery, error) {
 	if r.Timeout <= 0 {
 		return Discovery{}, errors.New("registry: positive timeout required")
@@ -106,7 +113,7 @@ func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Rev
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Discovery{}, fmt.Errorf("registry: card HTTP status %d", resp.StatusCode)
+		return Discovery{}, StatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxCardBytes+1))
 	if err != nil {
@@ -176,17 +183,26 @@ func (r Remote) evaluate(body []byte, approved *Revision) (Discovery, error) {
 	if err != nil {
 		return Discovery{}, ErrInvalidCard
 	}
+	changes, err := r.diff(fields, approved)
+	if err != nil {
+		return Discovery{}, err
+	}
+	rev := Revision{CardURL: r.CardURL, Card: raw, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	valid, err := r.validate(rev)
+	if err != nil {
+		return Discovery{Candidate: rev, Changes: changes}, err
+	}
+	return Discovery{Candidate: valid, Changes: changes}, nil
+}
+
+// validate fills in the declarations of a card that the Gateway can call.
+func (r Remote) validate(rev Revision) (Revision, error) {
 	var card a2a.AgentCard
-	if json.Unmarshal(raw, &card) != nil || strings.TrimSpace(card.Name) == "" || strings.TrimSpace(card.Version) == "" || len(card.SupportedInterfaces) == 0 {
-		return Discovery{}, ErrInvalidCard
+	if json.Unmarshal(rev.Card, &card) != nil || strings.TrimSpace(card.Name) == "" || strings.TrimSpace(card.Version) == "" || len(card.SupportedInterfaces) == 0 {
+		return Revision{}, ErrInvalidCard
 	}
-	rev := Revision{
-		CardURL: r.CardURL, Card: raw,
-		Digest: fmt.Sprintf("%x", sha256.Sum256(raw)),
-		Name:   card.Name, Version: card.Version,
-		Streaming:         card.Capabilities.Streaming,
-		PushNotifications: card.Capabilities.PushNotifications,
-	}
+	rev.Name, rev.Version = card.Name, card.Version
+	rev.Streaming, rev.PushNotifications = card.Capabilities.Streaming, card.Capabilities.PushNotifications
 	for _, ext := range card.Capabilities.Extensions {
 		if ext.URI != "" {
 			rev.Extensions = append(rev.Extensions, ext.URI)
@@ -194,10 +210,10 @@ func (r Remote) evaluate(body []byte, approved *Revision) (Discovery, error) {
 	}
 	for _, i := range card.SupportedInterfaces {
 		if i == nil || i.ProtocolVersion == "" || i.ProtocolBinding == "" {
-			return Discovery{}, ErrInvalidCard
+			return Revision{}, ErrInvalidCard
 		}
 		if !ValidEndpointURL(i.URL, r.Allowlist) {
-			return Discovery{}, ErrEndpoint
+			return Revision{}, ErrEndpoint
 		}
 		if i.ProtocolVersion != a2a.Version {
 			continue
@@ -208,13 +224,9 @@ func (r Remote) evaluate(body []byte, approved *Revision) (Discovery, error) {
 		}
 	}
 	if len(rev.Interfaces) == 0 {
-		return Discovery{}, ErrUnsupported
+		return Revision{}, ErrUnsupported
 	}
-	changes, err := r.diff(fields, approved)
-	if err != nil {
-		return Discovery{}, err
-	}
-	return Discovery{Candidate: rev, Changes: changes}, nil
+	return rev, nil
 }
 
 func (r Remote) diff(after map[string]any, approved *Revision) ([]string, error) {

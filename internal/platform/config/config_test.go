@@ -15,7 +15,7 @@ func TestLoad(t *testing.T) {
 	t.Setenv("GATEWAY_REDIS_PASSWORD", "fallback")
 	t.Setenv("GATEWAY_REDIS_PASSWORD_FILE", path)
 	c, err := Load([]string{"--mode=worker"})
-	if err != nil || c.Mode != Worker || c.RedisPassword != "file password" {
+	if err != nil || c.Mode != Worker || c.Redis.Password != "file password" {
 		t.Fatal("file or mode", err)
 	}
 	if _, err := Load([]string{"--mode=invalid"}); err == nil {

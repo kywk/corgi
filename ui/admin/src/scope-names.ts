@@ -11,9 +11,9 @@ export function useScopeNames(scope: { workspaceId: string; projectId: string },
   const { data: projects } = useResource<{ projects: Fields[] }>('listProjects', workspaceId ? { workspaceId, view: 'menu' } : null);
   const target = withTargets && workspaceId && projectId ? { workspaceId, projectId } : null;
   const { data: agents } = useResource<{ items: Fields[] }>('listUpstreamAgents', target);
-  const { data: groups } = useResource<Fields[]>('listAgentGroups', target);
+  const { data: groups } = useResource<{ items: Fields[] }>('listAgentGroups', target);
   return useMemo(
-    () => new Map([workspaces?.workspaces, projects?.projects, agents?.items, groups].flatMap((rows) => rows?.map(pair) ?? [])),
+    () => new Map([workspaces?.workspaces, projects?.projects, agents?.items, groups?.items].flatMap((rows) => rows?.map(pair) ?? [])),
     [workspaces, projects, agents, groups],
   );
 }

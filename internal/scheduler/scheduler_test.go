@@ -139,8 +139,8 @@ func TestReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), `"nodeId":"agent"`) {
-		t.Fatalf("expected nodeId=agent in JSON, got %s", b)
+	if !strings.Contains(string(b), `"agentId":"agent"`) {
+		t.Fatalf("expected agentId=agent in JSON, got %s", b)
 	}
 	var got Receipt
 	if err = json.Unmarshal(b, &got); err != nil {
@@ -152,7 +152,7 @@ func TestReceipt(t *testing.T) {
 	if got.Verify(pub, "key", nil) == nil || got.Verify(pub, "other", output) == nil {
 		t.Fatal("accepted different output or key ID")
 	}
-	got.NodeID = "other"
+	got.AgentID = "other"
 	if got.Verify(pub, "key", output) == nil {
 		t.Fatal("accepted modified node")
 	}

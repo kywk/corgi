@@ -4,7 +4,7 @@ Node.js 20+，原生 ESM，無外部依賴。執行 `npm test`，用 `npm pack` 
 
 範例的 messageId 由呼叫端為每個新操作產生並先保存。已知 task.id 時直接查件。只有已確認支援冪等的本地首次派工，才可在任務保留期間沿用原鍵與相同內容重送。異內容衝突應停止重試。詳見[首次送件與重送](../../docs/guides/consumer-integration.md#首次送件與重送)。
 
-本地重播仍檢查授權與速率，取回原任務不占第二個併發名額。遇到 429 請依 `Retry-After` 等待並查原鍵。呼叫方式與預設值不變。
+本地重播仍檢查授權與速率，取回原任務不占第二個併發名額。遇到 429 時，等待 `error.retryAfter`（秒） 後再查原鍵。
 
 ```js
 import { Client, ProblemDetail, verifyReceipt, receiptURI } from '@whippet/corgi-sdk'
@@ -24,13 +24,14 @@ const { task } = await client.sendMessage(agent, {
 Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。
 
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
-- `getAgent(projectIdOrSlug, alias)` 取得 alias 與 cardUrl。呼叫端負責驗證 Agent Card 簽章與支援的 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
-- `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1，不自動輪詢。
+- `getAgent(projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`agent.resources` 列出它使用的 Skill 與 Harness 版本。呼叫端負責驗證 Agent Card 簽章與支援的 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
+- `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1 與 resources/v1，不自動輪詢。
+- `usedResources(task)` 從 Task 讀取最近一次執行使用的 Skill 與 Harness 版本、內容摘要，以及 Agent 是否回報載入。沒有紀錄時回傳 `null`。沒有回報載入不代表任務失敗。
 - 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
 
 ## A2A SSE 串流
 
-`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0 與 receipt/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
+`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0、receipt/v1 與 resources/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
 
 第三個參數可指定 `timeoutMs`（預設 30000，涵蓋整段串流）及相容原生 Fetch API 的 `fetch`（預設 `globalThis.fetch`）。自訂函式需遵守 signal 和手動重新導向設定。開始迭代時才送出請求，非 2xx 拋出 `ProblemDetail`。提早 `break` 會取消讀取。
 
@@ -40,6 +41,10 @@ for await (const event of client.streamMessage(agent, body)) {
   console.log(event)
 }
 ```
+
+## 相容性
+
+v1 之後的版本可能增加回應欄位與列舉值。SDK 會略過不認得的欄位，應用程式遇到不認得的 `kind` 或 `status` 時也不要中止。
 
 ## 子專案與授權
 
@@ -61,4 +66,4 @@ for await (const event of client.streamMessage(agent, body)) {
 
 ### 取消後查證
 
-以 `confirmedStop(task, taskId, attemptId, nodeId)` 核對可信 Gateway 查回的 Task 和預期執行識別碼。僅取消成功或缺任一觀測時回傳 false，保留待確認。詳見 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1)。
+以 `confirmedStop(task, taskId, attemptId, agentId)` 核對可信 Gateway 查回的 Task 和預期執行識別碼。僅取消成功或缺任一觀測時回傳 false，保留待確認。詳見 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1)。

@@ -2,9 +2,10 @@ package identity
 
 import (
 	"context"
-	"net/http"
+	"crypto/rand"
+	"encoding/base64"
+	"hash/crc32"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,27 +68,6 @@ func (k *APIKey) replace(projects []string, now time.Time) error {
 	return nil
 }
 
-func (k *APIKey) rotate(id string, now time.Time) (APIKey, error) {
-	if !validID(id) || id == k.KeyID {
-		return APIKey{}, ErrInvalid
-	}
-	next := *k
-	if err := next.replace(k.Projects, now); err != nil {
-		return APIKey{}, err
-	}
-	next.KeyID = id
-	k.RevokedAt = &now
-	return next, nil
-}
-
-func loadKey(ctx context.Context, tx pgx.Tx, c ClientRef, id string) (APIKey, error) {
-	k := APIKey{ClientRef: c, KeyID: id}
-	err := tx.QueryRow(ctx, `SELECT expires_at,revoked_at,ARRAY(SELECT project_id FROM identity_api_key_projects
- WHERE workspace_id=$1 AND client_id=$2 AND key_id=$3)
- FROM identity_api_keys WHERE workspace_id=$1 AND client_id=$2 AND key_id=$3 FOR UPDATE`, c.WorkspaceID, c.ClientID, id).Scan(&k.ExpiresAt, &k.RevokedAt, &k.Projects)
-	return k, checked(err)
-}
-
 func (k APIKey) saveProjects(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `DELETE FROM identity_api_key_projects WHERE workspace_id=$1 AND client_id=$2 AND key_id=$3`, k.WorkspaceID, k.ClientID, k.KeyID)
 	if err != nil {
@@ -99,22 +79,37 @@ func (k APIKey) saveProjects(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-func (s *Store) ReplaceKeyProjects(ctx context.Context, c ClientRef, id string, projects []string) error {
-	return s.changeClient(ctx, c, func(tx pgx.Tx) error {
-		k, err := loadKey(ctx, tx, c, id)
-		if err != nil {
-			return err
-		}
-		if err = k.replace(projects, time.Now()); err != nil {
-			return err
-		}
-		return k.saveProjects(ctx, tx)
-	})
+// issuedToken is a new key together with the part that may be shown later.
+type issuedToken struct{ value, mask string }
+
+const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+// checksum lets secret scanners recognise a leaked key without calling the
+// Gateway. It is part of the published key format and proves nothing else.
+func checksum(body string) string {
+	sum := crc32.ChecksumIEEE([]byte(body))
+	var out [6]byte
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i], sum = base62[sum%62], sum/62
+	}
+	return string(out[:])
 }
 
-func (k APIKey) insert(ctx context.Context, tx pgx.Tx, token string) error {
+func newToken(production bool) issuedToken {
+	prefix := "corgi_test_"
+	if production {
+		prefix = "corgi_live_"
+	}
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	sum := checksum(body)
+	return issuedToken{prefix + body + "_" + sum, prefix + "…" + sum}
+}
+
+func (k APIKey) insert(ctx context.Context, tx pgx.Tx, token issuedToken) error {
 	_, err := tx.Exec(ctx, `INSERT INTO identity_api_keys(workspace_id,client_id,key_id,key_hash,expires_at,masked_key)
- VALUES($1,$2,$3,$4,$5,$6)`, k.WorkspaceID, k.ClientID, k.KeyID, digest(token), k.ExpiresAt, "corgi_live_…"+token[len(token)-6:])
+ VALUES($1,$2,$3,$4,$5,$6)`, k.WorkspaceID, k.ClientID, k.KeyID, digest(token.value), k.ExpiresAt, token.mask)
 	if err != nil {
 		return err
 	}
@@ -128,12 +123,12 @@ func (s *Store) IssueKey(ctx context.Context, k APIKey) (string, error) {
 	if err := k.replace(k.Projects, time.Now()); err != nil {
 		return "", err
 	}
-	token := "corgi_live_" + secret()
+	token := newToken(true)
 	err := s.changeClient(ctx, k.ClientRef, func(tx pgx.Tx) error { return k.insert(ctx, tx, token) })
 	if err != nil {
 		return "", err
 	}
-	return token, nil
+	return token.value, nil
 }
 
 func (k APIKey) revoke(ctx context.Context, tx pgx.Tx) error {
@@ -149,28 +144,6 @@ func (s *Store) RevokeKey(ctx context.Context, c ClientRef, id string) error {
 		now := time.Now()
 		return (APIKey{ClientRef: c, KeyID: id, RevokedAt: &now}).revoke(ctx, tx)
 	})
-}
-
-func (s *Store) RotateKey(ctx context.Context, c ClientRef, oldID, newID string) (string, error) {
-	token := "corgi_live_" + secret()
-	err := s.changeClient(ctx, c, func(tx pgx.Tx) error {
-		old, err := loadKey(ctx, tx, c, oldID)
-		if err != nil {
-			return err
-		}
-		next, err := old.rotate(newID, time.Now())
-		if err != nil {
-			return err
-		}
-		if err = old.revoke(ctx, tx); err != nil {
-			return err
-		}
-		return next.insert(ctx, tx, token)
-	})
-	if err != nil {
-		return "", err
-	}
-	return token, nil
 }
 
 func (s *Store) AuthenticateKey(ctx context.Context, target Scope, token string) (APIKey, error) {
@@ -196,36 +169,6 @@ func (s *Store) AuthenticateKey(ctx context.Context, target Scope, token string)
 	}
 	k.Projects = []string{target.ProjectID}
 	return k, nil
-}
-
-func (s *Store) BindOAuth(ctx context.Context, c ClientRef, issuer, subject string) error {
-	if !validID(issuer) || !validID(subject) {
-		return ErrInvalid
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO identity_oauth_bindings(issuer,subject,workspace_id,client_id) VALUES($1,$2,$3,$4)`, issuer, subject, c.WorkspaceID, c.ClientID)
-	return err
-}
-
-// AuthenticateBearer binds the issuer's client_id, never a delegated user's sub.
-func (s *Store) AuthenticateBearer(r *http.Request, v *Verifier, g ProjectGrant, requiredScope string) (Principal, error) {
-	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if v == nil || len(r.Header.Values("Authorization")) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
-		return Principal{}, ErrInvalidToken
-	}
-	p, err := v.Verify(token, time.Now())
-	if err != nil {
-		return Principal{}, err
-	}
-	if !slices.Contains(p.Scopes, requiredScope) {
-		return Principal{}, ErrDenied
-	}
-	var allowed bool
-	err = s.pool.QueryRow(r.Context(), "SELECT true"+activeGrant+` AND EXISTS(SELECT 1 FROM identity_oauth_bindings
- WHERE workspace_id=$1 AND client_id=$2 AND issuer=$4 AND subject=$5)`, g.WorkspaceID, g.ClientID, g.ProjectID, p.Issuer, p.ClientID).Scan(&allowed)
-	if err != nil {
-		return Principal{}, checked(err)
-	}
-	return p, nil
 }
 
 // KeyWorkspace resolves only the routing scope. AuthenticateKey must still

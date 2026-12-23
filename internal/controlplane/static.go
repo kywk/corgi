@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -69,6 +70,27 @@ func serveAsset(w http.ResponseWriter, r *http.Request, root *os.Root, name stri
 	h.Set("ETag", fmt.Sprintf(`W/"%x-%x-%s"`, st.ModTime().UnixNano(), st.Size(), encoding))
 	http.ServeContent(&problemWriter{ResponseWriter: w}, r, name, st.ModTime(), f)
 	return nil
+}
+
+// Console tells the management UI about this deployment at run time, so one
+// build serves every environment.
+type Console struct {
+	PublicURL    string `json:"publicUrl"`
+	TokenLogin   bool   `json:"tokenLogin"`
+	AccountLogin bool   `json:"accountLogin"`
+}
+
+func consoleHandler(c Config) http.Handler {
+	static, settings := staticHandler(c.AdminDir, c.AdminBasePath), strings.TrimSuffix(c.AdminBasePath, "/")+"/config.json"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.AdminDir == "" || r.URL.Path != settings || r.Method != http.MethodGet {
+			static.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(c.Console)
+	})
 }
 
 func staticHandler(dir, base string) http.Handler {

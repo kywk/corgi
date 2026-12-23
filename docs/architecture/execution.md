@@ -10,7 +10,7 @@
     - `GET /v1/projects/{projectIdOrSlug}/agents`（含 `/{alias}`）、管理台 `/v1/admin/*`、`/v1/.well-known/jwks.json`、子專案佈建，以及 Outbound 反向連線 `/v1/upstream/outbound/{connect,poll,send}` 送往 **Control Plane**（`/v1/upstream/outbound/connect` 須支援 WebSocket `Upgrade` 並取消寫入逾時限制；`/poll` 長輪詢建議代理逾時高於 30 秒）。
     - `/{alias}/.well-known/agent-card.json`、`/http/*`、`/a2a` 與 `/v1/projects/{projectId}/mcp` 送往 **Data Plane**（允許 A2A SSE、關閉串流緩衝、調整代理閒置逾時）。
   - Control Plane 模式同時掛載物件儲存、排程與帳務元件，以在 Outbound `a2a.event` 終態時寫入 MinIO 成果、簽發 `receipt/v1` JWS 與記錄 `usage/v1` 對帳。
-- **PostgreSQL HA（Patroni、PgBouncer）**：保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系（`parent_task_id`）、Attempt 租約與 `billing_cost_ledger`。排程採短交易並由背景 `worker`（`ExpiryReaper`）回收過期租約、釋放 Outbound 槽位與未結算預留，並從交易式 outbox 投遞 Webhook 事件。
+- **PostgreSQL HA（Patroni、PgBouncer）**：保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系（`parent_task_id`）、Attempt 租約與 `billing_cost_ledger`。排程採短交易並由背景 `worker`（`ExpiryReaper`）回收過期租約、釋放 Outbound 槽位與未結算預留，從交易式 outbox 投遞 Webhook 事件，並定期比對 Direct Agent 的 Agent Card。比對以資料庫列認領，多個 `worker` 不會重複讀取同一份 Card。
 - **Redis HA**：供跨副本限流（任務級 `rateLimitRps`）、即時事件推播與 Outbound Hub 狀態協調。Sentinel 部署另設 `GATEWAY_REDIS_MASTER`，視需要注入 `GATEWAY_REDIS_PASSWORD`、`GATEWAY_REDIS_SENTINEL_PASSWORD`。所有 `control-plane`、`data-plane` 與 `all` 副本使用同一 MinIO 叢集與 bucket。
   - **Session 與槽位鍵**：`session:agent:<ws>:<proj>:<agent>`（記錄 `<instanceID>:<sessionID>`，TTL 30 秒）與 `runtime:agent:<ws>:<proj>:<agent>`（`agent-runtime/v1` 快照與 `availableSlots`/`maxSlots`，TTL 30 秒）。
   - **跨實例通道**：`outbound:cmd:<instanceID>`（下發 `a2a.request`／取消）、`outbound:ack:<attemptID>`（2 秒未確認投遞即釋放槽位並重置任務）、`task:events:<taskID>`（跨副本即時推播 SSE 更新給 Data Plane）。
@@ -39,8 +39,9 @@ Gateway 訂閱中斷後退避重連並以持久狀態補查。事件只負責通
 3. **Direct Agent 安全邊界與即時 SSE**：
    - 驗證 Bearer／API Key Header／OAuth2 認證與 `GATEWAY_ENCRYPTION_KEYS` 多版本金鑰輪替解密（`v<N>:<ciphertext>`）。
    - 驗證預設封鎖私網／DNS Rebinding 與僅對 `GATEWAY_UPSTREAM_ALLOWLIST` 命中目標放行；對接標準 A2A Server 驗證超過 90 秒之即時 SSE 串流轉發與多模態 Parts。
+   - 發布後修改上游 Agent Card，驗證 `cardCheck` 轉為 `drifted`、只留下一筆稽核，且用戶端取得的 Card 不變。
 4. **跨副本一致、回條驗簽、對帳與跨租戶隔離**：
-   - 輪流由不同副本發起串流與查詢同一任務，驗證成果、`receipt/v1` [離線驗簽](../../contracts/a2a.md#離線驗證執行回條)（含 `nodeId` 相容欄位）與 `usage/v1` 對帳寫入 `billing_cost_ledger`。
+   - 輪流由不同副本發起串流與查詢同一任務，驗證成果、`receipt/v1` [離線驗簽](../../contracts/a2a.md#離線驗證執行回條)與 `usage/v1` 對帳寫入 `billing_cost_ledger`。
    - 測試任務級 `rateLimitRps`／`maxConcurrency` 限流與 Webhook 重送，並執行[子專案隔離](../../examples/subproject-provisioning/README.md)及未授權憑證拒絕測試，紀錄可用性、復原時間與拒絕結果。
 
 以上是[架構目標](../adr/0016-on-prem-ha-modular-monolith.md)與[純粹 Agent Gateway 決策](../adr/0017-pure-agent-gateway-no-llm-proxy.md)的驗收條件。各環境的實測紀錄存放在版本控制外。

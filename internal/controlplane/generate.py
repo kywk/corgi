@@ -46,8 +46,6 @@ for path, methods in spec["paths"].items():
                 p = spec["components"]["parameters"][p["$ref"].split("/")[-1]]
             if p["in"] == "path" or p.get("required"):
                 route.setdefault(p["in"], []).append(p["name"])
-        if any("BootstrapBearer" in sec for sec in operation.get("security", [])):
-            route["bootstrap"] = True
         routes[method.upper() + " " + path] = route
 
 with open("contract.json", "w") as out:

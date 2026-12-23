@@ -111,7 +111,13 @@ func SetWorkspaceEnabled(ctx context.Context, tx pgx.Tx, actor, id string, on bo
 	if open && !on {
 		return AdminWorkspace{}, ErrWorkspaceInUse
 	}
+	if err := lockSuperadmins(ctx, tx); err != nil {
+		return AdminWorkspace{}, err
+	}
 	if _, err := tx.Exec(ctx, "UPDATE identity_workspaces SET enabled=$2 WHERE workspace_id=$1", id, on); err != nil {
+		return AdminWorkspace{}, err
+	}
+	if err := requireSuperadminLeft(ctx, tx); err != nil {
 		return AdminWorkspace{}, err
 	}
 	return adminWorkspace(ctx, tx, actor, id)

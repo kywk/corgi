@@ -9,14 +9,32 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type Object map[string]any
+
+// Agent is one published target. Status is "available" or "paused".
 type Agent struct {
-	Alias   string `json:"alias"`
-	CardURL string `json:"cardUrl"`
+	Alias                  string          `json:"alias"`
+	Kind                   string          `json:"kind"`
+	Status                 string          `json:"status"`
+	CardURL                string          `json:"cardUrl"`
+	A2AHTTPURL             string          `json:"a2aHttpUrl"`
+	A2AJSONRPCURL          string          `json:"a2aJsonRpcUrl"`
+	MCPURL                 string          `json:"mcpUrl"`
+	BusinessContractSchema json.RawMessage `json:"businessContractSchema"`
+	Resources              []AgentResource `json:"resources"`
+}
+
+// AgentResource is a Skill or Harness version that the published target uses.
+type AgentResource struct {
+	Kind     string `json:"kind"`
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	Revision int64  `json:"revision"`
 }
 type AgentPage struct {
 	Items      []Agent `json:"items"`
@@ -31,6 +49,8 @@ type ProblemDetail struct {
 	Type, Title, Detail, Instance string
 	Status                        int
 	Body                          Object
+	// RetryAfter is how long a 429 or 503 asks to wait, or zero.
+	RetryAfter time.Duration
 }
 
 func (p *ProblemDetail) Error() string {
@@ -111,6 +131,8 @@ func (c *Client) open(ctx context.Context, method, path string, body any, header
 		_ = json.Unmarshal(raw, p)
 		_ = json.Unmarshal(raw, &p.Body)
 		p.Status = res.StatusCode
+		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+		p.RetryAfter = time.Duration(max(seconds, 0)) * time.Second
 		return nil, p
 	}
 	return res, nil
@@ -212,7 +234,7 @@ func (c *Client) a2aPath(a Agent, path string) (string, error) {
 }
 
 func a2aHeaders() map[string]string {
-	return map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI}
+	return map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI + ", " + ResourcesURI}
 }
 
 func (c *Client) a2a(ctx context.Context, a Agent, method, path string, body Object) (Object, error) {

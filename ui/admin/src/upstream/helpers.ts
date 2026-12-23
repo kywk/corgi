@@ -9,6 +9,11 @@ export type UpstreamAuthType = components['schemas']['UpstreamAuthType'];
 export type UpstreamAuthConfig = components['schemas']['UpstreamAuthConfig'];
 export type UpstreamConnectionMode = components['schemas']['UpstreamConnectionMode'];
 export type UpstreamAgentRole = components['schemas']['UpstreamAgentRole'];
+export type UpstreamCardCheck = components['schemas']['UpstreamCardCheck'];
+export type AgentMount = components['schemas']['AgentMount'];
+export type MountResource = components['schemas']['MountResource'];
+export type AgentResource = components['schemas']['AgentResource'];
+export type AgentResourceVersion = components['schemas']['AgentResourceVersion'];
 export type UpstreamCrewMember = components['schemas']['UpstreamCrewMember'];
 
 export const authTypeLabels: Record<UpstreamAuthType, string> = {

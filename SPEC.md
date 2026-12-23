@@ -1,6 +1,6 @@
 # Corgi v2 系統規格
 
-v2 是架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。
+v2 是架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。v1 契約與 Flyway V1 自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md)，之後只做相容的新增。
 
 Corgi 是**純粹的企業級 Agent Gateway**（方案 B）：負責多租戶授權、雙人覆核、標準 A2A v1.0／MCP 路由、排程與槽位治理、任務級配額／限流、執行回條簽章（`receipt/v1`）與選填用量對帳（`usage/v1`）。Gateway **不代理 LLM 請求、不保存 LLM API Key、也不維護模型目錄或費率表**；所有上游外部 Agent 皆自行直連企業既有 LLM Gateway 執行推理。
 
@@ -19,8 +19,10 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 - **統一上游 Agent 管理（`/v1/admin/workspaces/{workspaceId}/projects/{projectId}/upstream-agents*`）**：
   - 統一管理 `direct` 與 `outbound` 兩種連線模式及 `manager`（工頭）／`worker`（工班）角色，支援 `POST .../upstream-agents/probe` 即時探測 Direct Agent 的 `AgentCard`、介面與擴充宣告。
   - 發布採**雙人覆核（Dual Review）**，核准 `publish`／`enable`／`disable` 後原子更新 `catalog_published_targets.enabled` 並立即反映於消費端探索目錄。
+  - **Agent Card 比對**：背景工作定期讀取已發布 Direct Agent 的 Agent Card，與核准版本比對。結果列在 `cardCheck`，內容不同時留下 `upstreamAgent.cardDrifted` 稽核，不影響派工。更新時帶入 `cardUrl` 會重新讀取 Card 並產生待覆核的新版本。
   - **Direct Agent 安全強化**：支援 `none`、`bearer`、`api_key_header` 與 `oauth2_client_credentials` 上游認證；靜態憑證採 `v<N>:<base64>` AES-256-GCM 綁定 AAD 加密，並透過 `GATEWAY_ENCRYPTION_KEYS` 支援無停機金鑰輪替。出站連線預設封鎖私網／Loopback／Link-Local／CGNAT 並防範 DNS Rebinding，僅放行命中 `GATEWAY_UPSTREAM_ALLOWLIST`（CIDR 或精確 Hostname）的受信任內網目標。
   - **Outbound 憑證管理**：提供 `credentials` 清單、一次性明文 Token（`corgi_agt_*`，資料庫僅存 SHA-256 雜湊）核發、輪替與撤銷。
+- **稽核（`GET /v1/admin/audit`）**：工作區內的管理變更與消費端的子專案變更都與稽核寫在同一筆交易，稽核寫入失敗時變更一併取消。`actor.kind` 區分 `human`、`consumer` 與 `system`，`details` 為變更後的主要設定，不含憑證。設計取捨見 [ADR-0019](docs/adr/0019-borrow-from-agent-governance-toolkit.md)。
 - **Outbound 反向連線通道（`/v1/upstream/outbound/{connect,poll,send}`）**：採 `Authorization: Bearer <agent_token>` 認證，支援單連線多工 WebSocket（`connect`）與代理受限環境自動降級之 HTTP Long-Poll（`poll`／`send`），僅承載極薄信封（`frameType`、`correlationId`、`payload`）與標準 A2A／Extension 負載。
 
 ## 資料面與標準 A2A Extensions
@@ -39,7 +41,7 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 ### A2A Extensions
 
 - **下游**：
-  - `https://corgi.internal/ext/receipt/v1`：Direct 與 Outbound 任務完成後皆簽發 JWS 執行回條（為維持 Go／Java／Node.js 三語 SDK 零破壞相容，payload 中 `"nodeId"` 欄位填入執行 `agentId`）。消費端須保留 `data` 成果的 canonical JSON 原始位元組供[離線驗簽](contracts/a2a.md#離線驗證執行回條)。
+  - `https://corgi.internal/ext/receipt/v1`：Direct 與 Outbound 任務完成後皆簽發 JWS 執行回條，payload 以 `agentId` 標示執行的 Agent。消費端須保留 `data` 成果的 canonical JSON 原始位元組供[離線驗簽](contracts/a2a.md#離線驗證執行回條)。
   - `https://corgi.internal/ext/resources/v1`：記錄本次執行載入的 Skill 與 Harness 版本快照。
 - **上游**（詳見 [ADR-0018](docs/adr/0018-upstream-a2a-extensions-and-mcp-bridge.md) 與[上游規格](docs/requirements/upstream-a2a-standardization/spec.md)）：
   - `https://corgi.internal/ext/agent-runtime/v1`：隨 Outbound `register`／`heartbeat` 同步至 Redis HA，宣告 `role`、`modelProfile`、`skills`、`maxSlots`、`availableSlots` 與本地 `crew[]`。
@@ -53,6 +55,6 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
   - [corgi-bridge](cmd/corgi-bridge/main.go)：單一輕量橋接工具，提供 `mcp`（stdio MCP Server，Token 嚴格隔離於 Bridge 行程內不暴露給 LLM）與 `a2a-proxy`（轉發至內網原生 A2A v1.0 端點）雙模式。
   - [corgi](cmd/corgi/README.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
 - **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.md)、[Pi](examples/upstream-pi/README.md)、[Hermes](examples/upstream-hermes/README.md)、[Freehand](examples/upstream-freehand/README.md) 可執行範例。
-- **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 [V1 DDL](db/migrations/V1__baseline.sql)，不保留舊協定或資料遷移路徑。
+- **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 DDL，結構調整以 [V1](db/migrations/V1__baseline.sql) 之後的新版本檔疊加。
 
 驗收須涵蓋[跨租戶拒絕](examples/subproject-provisioning/README.md)、[上游整合流程](docs/guides/upstream-agent-integration.md)、[多實例故障情境](docs/architecture/execution.md)與三語 SDK 契約測試。

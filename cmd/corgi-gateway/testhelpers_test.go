@@ -186,9 +186,28 @@ func (m *memRedis) handle(conn net.Conn) {
 				}
 			}
 			m.mu.Lock()
-			m.kv[args[1]] = memEntry{val: args[2], expiresAt: exp}
+			_, taken := m.getAlive(args[1])
+			skip := taken && strings.EqualFold(args[len(args)-1], "NX")
+			if !skip {
+				m.kv[args[1]] = memEntry{val: args[2], expiresAt: exp}
+			}
 			m.mu.Unlock()
-			_, _ = conn.Write([]byte("+OK\r\n"))
+			if skip {
+				_, _ = conn.Write([]byte("$-1\r\n"))
+			} else {
+				_, _ = conn.Write([]byte("+OK\r\n"))
+			}
+		case "INCR", "DECR":
+			m.mu.Lock()
+			e, _ := m.getAlive(args[1])
+			n, _ := strconv.Atoi(e.val)
+			if n++; cmd == "DECR" {
+				n -= 2
+			}
+			e.val = strconv.Itoa(n)
+			m.kv[args[1]] = e
+			m.mu.Unlock()
+			_, _ = fmt.Fprintf(conn, ":%d\r\n", n)
 		case "DEL":
 			m.mu.Lock()
 			n := 0

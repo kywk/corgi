@@ -54,6 +54,7 @@ type HubConfig struct {
 	Objects           artifact.Objects
 	Tasks             TaskStore
 	DB                *pgxpool.Pool
+	Keys              redis.Keys
 	SessionTTL        time.Duration
 	HeartbeatInterval time.Duration
 	AttemptLease      time.Duration
@@ -71,6 +72,7 @@ type Hub struct {
 	billing           BillingRecorder
 	objects           artifact.Objects
 	tasks             TaskStore
+	keys              keyspace
 	sessionTTL        time.Duration
 	heartbeatInterval time.Duration
 	attemptLease      time.Duration
@@ -178,6 +180,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		billing:           cfg.Billing,
 		objects:           cfg.Objects,
 		tasks:             tasks,
+		keys:              keyspace{cfg.Keys},
 		sessionTTL:        durOrDefault(cfg.SessionTTL, defaultSessionTTL),
 		heartbeatInterval: durOrDefault(cfg.HeartbeatInterval, defaultHeartbeatInterval),
 		attemptLease:      durOrDefault(cfg.AttemptLease, defaultAttemptLease),
@@ -205,28 +208,10 @@ func durOrDefault(v, d time.Duration) time.Duration {
 	return d
 }
 
-func sessionKey(ws, proj, agent string) string {
-	return "session:agent:" + ws + ":" + proj + ":" + agent
-}
-func runtimeKey(ws, proj, agent string) string {
-	return "runtime:agent:" + ws + ":" + proj + ":" + agent
-}
-func cmdChannel(instanceID string) string { return "outbound:cmd:" + instanceID }
-func ackChannel(attemptID string) string  { return "outbound:ack:" + attemptID }
-func wakeChannel(ws, proj, agent string) string {
-	return "outbound:wake:" + ws + ":" + proj + ":" + agent
-}
-func queueKey(ws, proj, agent string) string {
-	return "outbound:queue:" + ws + ":" + proj + ":" + agent
-}
-func attemptMetaKey(attemptID string) string      { return "outbound:attempt:" + attemptID }
-func attemptArtifactsKey(attemptID string) string { return "outbound:artifacts:" + attemptID }
-func taskEventsChannel(taskID string) string      { return "task:events:" + taskID }
-
 // Run listens on this instance's Redis command channel and delivers frames to local WS sessions.
 func (h *Hub) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
-		sub, err := redis.Subscribe(ctx, h.redis, cmdChannel(h.instanceID))
+		sub, err := redis.Subscribe(ctx, h.redis, h.keys.commands(h.instanceID))
 		if err == nil {
 			h.consumeCommands(ctx, sub)
 		}
@@ -313,7 +298,7 @@ func (h *Hub) removeLocalSession(id string) {
 
 // ClaimSlot atomically verifies an active session and decrements availableSlots.
 func (h *Hub) ClaimSlot(ctx context.Context, ws, proj, agentID string) (string, error) {
-	sess, err := redis.EvalScript(ctx, h.redis, claimSlotScript, []string{sessionKey(ws, proj, agentID), runtimeKey(ws, proj, agentID)}).Text()
+	sess, err := redis.EvalScript(ctx, h.redis, claimSlotScript, []string{h.keys.session(ws, proj, agentID), h.keys.runtime(ws, proj, agentID)}).Text()
 	if errors.Is(err, r.Nil) || sess == "" {
 		return "", ErrUnavailable
 	}
@@ -330,14 +315,14 @@ func (h *Hub) releaseSlot(ctx context.Context, agent scheduler.AgentKey, meta at
 	if meta.Session == "" || ws == "" || proj == "" || id == "" {
 		return false, ErrInvalidPayload
 	}
-	keys := []string{runtimeKey(ws, proj, id), sessionKey(ws, proj, id)}
+	keys := []string{h.keys.runtime(ws, proj, id), h.keys.session(ws, proj, id)}
 	args := []any{meta.Session}
 	if meta.AttemptID != "" {
 		raw, err := json.Marshal(meta)
 		if err != nil {
 			return false, err
 		}
-		keys = append(keys, attemptMetaKey(meta.AttemptID), attemptArtifactsKey(meta.AttemptID))
+		keys = append(keys, h.keys.attempt(meta.AttemptID), h.keys.artifacts(meta.AttemptID))
 		args = append(args, string(raw))
 	}
 	n, err := redis.EvalScript(ctx, h.redis, releaseSlotScript, keys, args...).Int()
@@ -350,6 +335,6 @@ func (h *Hub) UnregisterSession(ctx context.Context, agent scheduler.AgentKey, s
 		return nil
 	}
 	return redis.EvalScript(ctx, h.redis, unregisterSessionScript,
-		[]string{sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID), runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)},
+		[]string{h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID), h.keys.runtime(agent.WorkspaceID, agent.ProjectID, agent.AgentID)},
 		sessionVal).Err()
 }

@@ -29,7 +29,8 @@ def assignment(wait, scope):
         raise ValueError("assignment")
     return dict(workspace_id=scope["workspaceId"], project_id=scope["projectId"],
                 agent_id=scope["agentId"], alias=scope["alias"], task_id=wait["taskId"],
-                attempt_id=wait["attemptId"], input=data)
+                attempt_id=wait["attemptId"], input=data,
+                resources=wait.get("resources") or [])
 
 
 def process(call, scope, handler):

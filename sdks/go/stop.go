@@ -8,14 +8,14 @@ import (
 const StopURI = "https://corgi.internal/ext/stop/v1"
 
 // ConfirmedStop checks a Task fetched from a trusted Gateway against the expected execution.
-func ConfirmedStop(task Object, taskID, attemptID, nodeID string) bool {
+func ConfirmedStop(task Object, taskID, attemptID, agentID string) bool {
 	status, _ := task["status"].(map[string]any)
 	metadata, _ := task["metadata"].(map[string]any)
 	e, _ := metadata[StopURI].(map[string]any)
 	if status["state"] != "TASK_STATE_CANCELED" || task["id"] != taskID {
 		return false
 	}
-	for key, want := range map[string]string{"taskId": taskID, "attemptId": attemptID, "nodeId": nodeID} {
+	for key, want := range map[string]string{"taskId": taskID, "attemptId": attemptID, "agentId": agentID} {
 		if strings.TrimSpace(want) == "" || e[key] != want {
 			return false
 		}

@@ -19,7 +19,7 @@ func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessio
 		return h.handleRegister(ctx, agent, sessionVal, frame)
 	}
 	if frame.FrameType != FrameHeartbeat || sessionVal == "lp:"+agent.AgentID {
-		current, err := h.redis.Get(ctx, sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+		current, err := h.redis.Get(ctx, h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
 		if err != nil || !matchesSession(agent, sessionVal, current) {
 			return errorFrame(frame.CorrelationID, "forbidden", "inactive session")
 		}
@@ -131,7 +131,7 @@ func (h *Hub) handleHeartbeat(ctx context.Context, agent scheduler.AgentKey, ses
 
 func (h *Hub) mergeRuntimeState(ctx context.Context, agent scheduler.AgentKey, hb HeartbeatPayload) (RuntimeState, error) {
 	state := RuntimeState{Role: agent.Role, MaxSlots: 1, AvailableSlots: 1, UpdatedAt: time.Now().UTC()}
-	raw, err := h.redis.Get(ctx, runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Bytes()
+	raw, err := h.redis.Get(ctx, h.keys.runtime(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Bytes()
 	if err == nil {
 		_ = json.Unmarshal(raw, &state)
 	} else if !errors.Is(err, r.Nil) {
@@ -170,8 +170,8 @@ func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKe
 	if err != nil {
 		return err
 	}
-	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
-	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	sk := h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	rk := h.keys.runtime(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	saved, err := redis.EvalScript(ctx, h.redis, saveSessionScript, []string{sk, rk}, sessionVal, string(raw), h.sessionTTL.Milliseconds(), register).Int()
 	if err != nil {
 		return err
@@ -238,7 +238,7 @@ func (h *Hub) publishAck(ctx context.Context, attemptID string) error {
 	if attemptID == "" {
 		return nil
 	}
-	return redis.Publish(ctx, h.redis, ackChannel(attemptID), "ok")
+	return redis.Publish(ctx, h.redis, h.keys.ack(attemptID), "ok")
 }
 
 func (h *Hub) publishTaskEvent(ctx context.Context, ev TaskEvent) error {
@@ -249,7 +249,7 @@ func (h *Hub) publishTaskEvent(ctx context.Context, ev TaskEvent) error {
 	if err != nil {
 		return err
 	}
-	return redis.Publish(ctx, h.redis, taskEventsChannel(ev.TaskID), string(b))
+	return redis.Publish(ctx, h.redis, h.keys.taskEvents(ev.TaskID), string(b))
 }
 
 func (h *Hub) wakeAgentBestEffort(agent scheduler.AgentKey) {

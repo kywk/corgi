@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { rules } from './action-rules';
+import { DeploymentContext, unknownDeployment } from './deployment';
 import { DataEndpoints } from './endpoints';
 import { FormFields } from './form';
+import { term } from './format';
 import { formOf, parseForm } from './form-read';
-import { availableActions, context, isDanger, pages, rowId, rowTitle } from './pages';
+import { MountChanges, differences } from './mount-changes';
+import { availableActions, context, isDanger, pages, pagesFor, relatedActions, rowId, rowTitle } from './pages';
 import { Overview } from './overview';
 import { routes } from './generated/admin-routes';
 import { endpoint } from './api';
@@ -17,10 +20,19 @@ const scope = { workspaceId: 'ws', projectId: 'prj_main' };
 test('every page and action resolves to a live operation and renders its request fields', () => {
   for (const page of pages) {
     assert.equal(routes[page.list].method, 'GET');
-    for (const [id] of [...page.actions, ...page.row, ...(page.related?.row ?? [])]) {
+    for (const [id] of [...page.actions, ...page.row, ...(page.related ?? []).flatMap((related) => related.row)]) {
       const { path, method } = routes[id];
       assert.equal(spec.paths[path][method.toLowerCase()].operationId, id);
       renderToStaticMarkup(<FormFields id={id} initial={{}} />);
+    }
+  }
+});
+
+test('every change made from the console has a readable name in the audit list', () => {
+  const reviews = new Set(['requestReleaseReview', 'approveReleaseReview', 'rejectReleaseReview']);
+  for (const page of pages) {
+    for (const [id] of [...page.actions, ...page.row, ...(page.related ?? []).flatMap((related) => related.row)]) {
+      if (routes[id].method !== 'GET' && !reviews.has(id)) assert.notEqual(term(id), id, id);
     }
   }
 });
@@ -97,14 +109,12 @@ test('event subscriptions expose the complete event enum from v1', () => {
   assert.match(html, /body.projectId/);
 });
 
-test('Skill publication carries the selected draft version and preflight', () => {
+test('Skill publication carries the selected draft version', () => {
   const data = new FormData();
   data.set('body.expectedDraftVersion', '7');
-  data.set('body.preflightId', 'check');
   data.set('body.idempotencyKey', 'request');
   assert.deepEqual(parseForm('publishProjectAgentResource', data).body, {
     expectedDraftVersion: 7,
-    preflightId: 'check',
     idempotencyKey: 'request',
   });
 });
@@ -121,6 +131,12 @@ test('overview links resolve to pages and endpoints use the public gateway addre
   const urls = renderToStaticMarkup(<DataEndpoints projectId="prj_main" alias="summary bot" />);
   assert.ok(urls.includes('/v1/projects/prj_main/agents/summary%20bot/.well-known/agent-card.json'));
   assert.ok(urls.includes('/v1/projects/prj_main/mcp'));
+  const configured = renderToStaticMarkup(
+    <DeploymentContext value={{ ...unknownDeployment, publicUrl: 'https://public.example/gw/' }}>
+      <DataEndpoints projectId="prj_main" />
+    </DeploymentContext>,
+  );
+  assert.ok(configured.includes('https://public.example/gw/v1/projects/prj_main/mcp'));
   assert.ok(!renderToStaticMarkup(<Overview scope={{ ...scope, projectId: '' }} actor="first" />).includes('/mcp'));
 });
 
@@ -149,7 +165,7 @@ test('irreversible actions are marked, explained and named by row', () => {
   const slugs = pages.map((page) => page.slug);
   assert.equal(new Set(slugs).size, slugs.length);
   const costs = pages.find((page) => page.slug === 'costs')!;
-  assert.notEqual(rowId(costs, { taskId: 't', source: 'reported' }), rowId(costs, { taskId: 't', source: 'estimated' }));
+  assert.notEqual(rowId(costs, { taskId: 't', at: '2026-12-01T00:00:00Z' }), rowId(costs, { taskId: 't', at: '2026-12-01T00:00:01Z' }));
 });
 
 test('form rules only name fields that exist in the contract', () => {
@@ -188,4 +204,38 @@ test('an archived workspace can only be restored', () => {
   assert.deepEqual(offered({ id: 'w' }), []);
   const next = (status: string) => context(page, {}, { id: 'w', status });
   assert.deepEqual([next('active').status, next('archived').status, next('active').workspaceId], ['archived', 'active', 'w']);
+});
+
+test('account pages follow the role of the signed-in administrator', () => {
+  const slugs = (role: 'superadmin' | 'workspace admin' | 'member') => pagesFor({ assignments: [{ workspaceId: 'w', role }] }).map((page) => page.slug);
+  assert.ok(slugs('superadmin').includes('users') && slugs('superadmin').includes('members'));
+  assert.ok(!slugs('workspace admin').includes('users') && slugs('workspace admin').includes('members'));
+  assert.ok(!slugs('member').includes('users') && !slugs('member').includes('members') && slugs('member').includes('agents'));
+  const members = pages.find((page) => page.slug === 'members')!;
+  assert.deepEqual(availableActions(members, { userId: 'me' }, 'me'), []);
+  assert.equal(availableActions(members, { userId: 'other' }, 'me').length, 2);
+  const users = pages.find((page) => page.slug === 'users')!;
+  assert.equal(endpoint('updateAdminUser', context(users, {}, { id: 'u1', login: 'a@b' })), '/v1/admin/users/u1');
+});
+
+test('a resource form asks for the kind once and a revoked version stays revoked', () => {
+  const page = pages.find((item) => item.slug === 'resources')!;
+  const create = renderToStaticMarkup(<FormFields id="createProjectAgentResource" initial={context(page, scope, {})} />);
+  assert.match(create, /<select name="body\.kind" required=""/);
+  assert.match(create, /Harness/);
+  const versions = page.related!.find((related) => related.list === 'listProjectAgentResourceVersions')!;
+  assert.equal(relatedActions(versions, { status: 'published' }).length, 1);
+  assert.deepEqual(relatedActions(versions, { status: 'revoked' }), []);
+  const values = { ...context(page, scope, { resourceId: 'r' }), revision: 3 };
+  assert.match(endpoint('revokeProjectAgentResourceVersion', values), /agent-resources\/r\/versions\/3\/revoke$/);
+});
+
+test('a reviewer sees what changes for each member', () => {
+  const mount = (resourceId: string, revision: number) => ({ resourceId, revision, kind: 'skill' as const, slug: resourceId, name: resourceId });
+  const change = { agentId: 'a', agentName: '摘要工班', proposed: [mount('new', 1), mount('up', 3), mount('same', 2)], current: [mount('up', 1), mount('same', 2), mount('gone', 4)] };
+  assert.deepEqual(differences(change).map((item) => [item.mount.resourceId, item.text]), [
+    ['new', '新增第 1 版'], ['up', '第 1 版改為第 3 版'], ['same', '第 2 版，不變'], ['gone', '移除第 4 版'],
+  ]);
+  assert.match(renderToStaticMarkup(<MountChanges changes={[change]} />), /摘要工班/);
+  assert.equal(renderToStaticMarkup(<MountChanges changes={[]} />), '');
 });

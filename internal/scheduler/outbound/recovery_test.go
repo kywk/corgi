@@ -23,7 +23,7 @@ func TestReconnectDuringAckTimeout(t *testing.T) {
 	agent := scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "proj", AgentID: "worker", Role: "worker"}
 	reg := Frame{FrameType: FrameRegister, Payload: makeAgentCardPayload("worker", "worker", "fast", 1, 1, nil)}
 	h.ProcessFrame(ctx, agent, "gw-1:gone", reg)
-	sub, err := redis.Subscribe(ctx, h.redis, cmdChannel("gw-1"))
+	sub, err := redis.Subscribe(ctx, h.redis, h.keys.commands("gw-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestReconnectDuringAckTimeout(t *testing.T) {
 	if h.ProcessFrame(ctx, agent, "gw-1:gone", hb).FrameType != FrameError {
 		t.Error("stale heartbeat accepted")
 	}
-	if got := h.redis.Get(ctx, sessionKey("ws", "proj", "worker")).Val(); got != "gw-2:new" {
+	if got := h.redis.Get(ctx, h.keys.session("ws", "proj", "worker")).Val(); got != "gw-2:new" {
 		t.Error("session overwritten")
 	}
 }
@@ -138,7 +138,7 @@ func (c missedWake) LPop(ctx context.Context, key string) *r.StringCmd {
 func TestPollRechecksQueueWithoutWake(t *testing.T) {
 	h := &Hub{redis: missedWake{openTestRedis(t)}, pollTimeout: time.Second, ackTimeout: 500 * time.Millisecond}
 	h.sessionTTL = time.Minute
-	if err := h.redis.Set(t.Context(), sessionKey("ws", "proj", "missed"), "lp:missed:session", time.Minute).Err(); err != nil {
+	if err := h.redis.Set(t.Context(), h.keys.session("ws", "proj", "missed"), "lp:missed:session", time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	f, ok, err := h.awaitPollFrame(t.Context(), scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "proj", AgentID: "missed"})
@@ -181,7 +181,7 @@ func TestProgressRenewsOnlyBoundSession(t *testing.T) {
 		return h.ProcessFrame(ctx, agent, session, Frame{FrameType: FrameA2AEvent, Payload: b})
 	}
 	nearExpiry := func() {
-		if err := h.redis.Expire(ctx, attemptMetaKey(att.AttemptID), time.Minute+h.attemptLease/3).Err(); err != nil {
+		if err := h.redis.Expire(ctx, h.keys.attempt(att.AttemptID), time.Minute+h.attemptLease/3).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,7 +212,7 @@ func TestProgressRenewsOnlyBoundSession(t *testing.T) {
 	progress("gw:old", att.Version)
 	progress("gw:new", att.Version)
 	h.ProcessFrame(ctx, agent, "lp:worker", reg)
-	lp := h.redis.Get(ctx, sessionKey("ws", "pub", "worker")).Val()
+	lp := h.redis.Get(ctx, h.keys.session("ws", "pub", "worker")).Val()
 	if err := h.storeAttemptMeta(ctx, att, "pub", lp); err != nil {
 		t.Fatal(err)
 	}

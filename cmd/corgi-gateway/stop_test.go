@@ -136,7 +136,7 @@ func (f stopFixture) verify(t *testing.T, n outbound.A2ARequestPayload, phase st
 	for _, item := range []corgi.Object{task, recovered} {
 		md, _ := item["metadata"].(map[string]any)
 		e, _ := md[corgi.StopURI].(map[string]any)
-		if e["attemptId"] != n.AttemptID || e["nodeId"] != f.node || (e["stoppedAtMs"] != nil) != (phase != "pending") || (e["releasedAtMs"] != nil) != want {
+		if e["attemptId"] != n.AttemptID || e["agentId"] != f.node || (e["stoppedAtMs"] != nil) != (phase != "pending") || (e["releasedAtMs"] != nil) != want {
 			t.Fatalf("invalid %s evidence: %+v", phase, e)
 		}
 		if corgi.ConfirmedStop(item, n.TaskID, n.AttemptID, f.node) != want {

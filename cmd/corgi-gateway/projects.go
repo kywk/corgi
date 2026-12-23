@@ -11,43 +11,30 @@ import (
 	"github.com/whippet/corgi/internal/catalog"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/governance"
+	"github.com/whippet/corgi/internal/identity"
 )
 
 type projectLimitsDTO struct {
-	Capabilities       []string `json:"capabilities"`
-	Tools              []string `json:"tools"`
-	ResourcePools      []string `json:"resourcePools"`
-	ModelIDs           []string `json:"modelIds"`
-	MaxConcurrency     int      `json:"maxConcurrency"`
-	ModelRequestBudget int      `json:"modelRequestBudget"`
-	RateLimitRPS       *int     `json:"rateLimitRps,omitempty"`
-}
-
-type projectPolicyDTO struct {
-	Capabilities       []string `json:"capabilities"`
-	Tools              []string `json:"tools"`
-	ResourcePools      []string `json:"resourcePools"`
-	ModelIDs           []string `json:"modelIds"`
-	MaxConcurrency     int      `json:"maxConcurrency"`
-	ModelRequestBudget int      `json:"modelRequestBudget"`
+	MaxConcurrency int `json:"maxConcurrency"`
+	RateLimitRPS   int `json:"rateLimitRps"`
 }
 
 type projectDTO struct {
-	WorkspaceID           string           `json:"workspaceId"`
-	ID                    string           `json:"id"`
-	Name                  string           `json:"name"`
-	Background            string           `json:"background"`
-	PolicyVersion         int64            `json:"policyVersion"`
-	Limits                projectLimitsDTO `json:"limits"`
-	Policy                projectPolicyDTO `json:"policy"`
-	ModelRequestsUsed     int              `json:"modelRequestsUsed"`
-	ModelRequestsReserved int              `json:"modelRequestsReserved"`
-	Status                string           `json:"status"`
-	StatusReason          *string          `json:"statusReason"`
-	StatusChangedAt       *time.Time       `json:"statusChangedAt"`
-	CreatedAt             time.Time        `json:"createdAt"`
-	Slug                  *string          `json:"slug"`
-	Revision              int64            `json:"revision"`
+	WorkspaceID     string           `json:"workspaceId"`
+	ID              string           `json:"id"`
+	Name            string           `json:"name"`
+	Limits          projectLimitsDTO `json:"limits"`
+	Status          string           `json:"status"`
+	StatusChangedAt *time.Time       `json:"statusChangedAt"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	Slug            *string          `json:"slug"`
+	Revision        int64            `json:"revision"`
+}
+
+// projectLimitsInput keeps the current value of a field that is nil.
+type projectLimitsInput struct {
+	MaxConcurrency *int `json:"maxConcurrency"`
+	RateLimitRPS   *int `json:"rateLimitRps"`
 }
 
 func (g gateway) scopes(ctx context.Context, actor string) ([]catalog.Scope, error) {
@@ -69,48 +56,69 @@ func (g gateway) review(ctx context.Context, q catalog.Scope, id string) (govern
 func (g gateway) projectOperations() map[string]cp.Operation {
 	return map[string]cp.Operation{
 		"listProjects":             g.listProjects,
+		"getProject":               g.getProject,
 		"createProject":            g.createProject,
 		"updateProject":            g.updateProject,
 		"putConsumerProjectStatus": g.putConsumerProjectStatus,
 	}
 }
 
-func (g gateway) listProjects(ctx context.Context, c cp.Command) (any, error) {
-	menu := c.Query.Get("view") == "menu"
-	filterID := c.Query.Get("projectId")
-	list, err := g.catalog.ListProjects(ctx, c.Path["workspaceId"], menu)
+// visibleProjects returns nil when the actor may see the whole workspace.
+func (g gateway) visibleProjects(ctx context.Context, actor, workspace string) (map[string]bool, error) {
+	roles, err := g.ids.Assignments(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	if menu {
-		items := make([]catalog.ProjectSummary, 0, len(list))
-		for _, p := range list {
-			if filterID == "" || p.ID == filterID {
-				items = append(items, p)
-			}
+	own := map[string]bool{}
+	for _, a := range roles {
+		switch {
+		case a.WorkspaceID != workspace:
+		case a.ProjectID != "":
+			own[a.ProjectID] = true
+		case a.Role != identity.RoleMember:
+			return nil, nil
 		}
-		return map[string]any{"projects": items}, nil
 	}
-	items := make([]projectDTO, 0, len(list))
+	return own, nil
+}
+
+func (g gateway) listProjects(ctx context.Context, c cp.Command) (any, error) {
+	workspace, only := c.Path["workspaceId"], c.Query.Get("projectId")
+	visible, err := g.visibleProjects(ctx, c.Actor, workspace)
+	if err != nil {
+		return nil, err
+	}
+	list, err := g.catalog.ListProjects(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	items := []any{}
 	for _, p := range list {
-		if filterID == "" || p.ID == filterID {
-			items = append(items, summaryToProjectDTO(p))
+		if only != "" && p.ProjectID != only || visible != nil && !visible[p.ProjectID] {
+			continue
+		}
+		if c.Query.Get("view") == "menu" {
+			items = append(items, map[string]any{"workspaceId": p.WorkspaceID, "id": p.ProjectID, "name": p.Name, "slug": p.Slug, "status": p.Status()})
+		} else {
+			items = append(items, projectToDTO(p))
 		}
 	}
 	return map[string]any{"projects": items}, nil
 }
 
+func (g gateway) getProject(ctx context.Context, c cp.Command) (any, error) {
+	p, err := g.catalog.Project(ctx, c.Path["workspaceId"], c.Path["projectId"])
+	if err != nil {
+		return nil, err
+	}
+	return projectToDTO(p), nil
+}
+
 func (g gateway) createProject(ctx context.Context, c cp.Command) (any, error) {
 	var req struct {
-		Name   string  `json:"name"`
-		Slug   *string `json:"slug"`
-		Limits *struct {
-			MaxConcurrency *int `json:"maxConcurrency"`
-			RateLimitRPS   *int `json:"rateLimitRps"`
-		} `json:"limits"`
-		Policy *struct {
-			MaxConcurrency *int `json:"maxConcurrency"`
-		} `json:"policy"`
+		Name   string
+		Slug   *string
+		Limits projectLimitsInput
 	}
 	if json.Unmarshal(c.Body, &req) != nil {
 		return nil, catalog.ErrInvalid
@@ -120,17 +128,10 @@ func (g gateway) createProject(ctx context.Context, c cp.Command) (any, error) {
 	if req.Slug != nil && *req.Slug != "" {
 		slug = *req.Slug
 	}
-	var rps, conc *int
-	if req.Limits != nil {
-		rps, conc = req.Limits.RateLimitRPS, req.Limits.MaxConcurrency
-	}
-	if conc == nil && req.Policy != nil {
-		conc = req.Policy.MaxConcurrency
-	}
 	ws := c.Path["workspaceId"]
 	err := g.catalog.CreateProject(ctx, catalog.Project{
 		Scope: catalog.Scope{WorkspaceID: ws, ProjectID: id}, Slug: slug, Name: req.Name,
-		RateLimitRPS: rps, MaxConcurrency: conc, Enabled: true,
+		RateLimitRPS: req.Limits.RateLimitRPS, MaxConcurrency: req.Limits.MaxConcurrency, Enabled: true,
 	})
 	if err != nil {
 		return nil, err
@@ -139,42 +140,37 @@ func (g gateway) createProject(ctx context.Context, c cp.Command) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projectToDTO(created, ""), nil
+	return projectToDTO(created), nil
 }
 
 func (g gateway) updateProject(ctx context.Context, c cp.Command) (any, error) {
 	var req struct {
-		Name *string `json:"name"`
-		Slug *string `json:"slug"`
+		Name, Slug *string
+		Limits     projectLimitsInput
 	}
 	if json.Unmarshal(c.Body, &req) != nil {
 		return nil, catalog.ErrInvalid
 	}
 	updated, err := g.catalog.UpdateProject(ctx, catalog.ProjectUpdate{
-		Scope: catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]},
-		Name:  req.Name,
-		Slug:  req.Slug,
+		Scope: adminProjectScope(c), Name: req.Name, Slug: req.Slug,
+		RateLimitRPS: req.Limits.RateLimitRPS, MaxConcurrency: req.Limits.MaxConcurrency,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return projectToDTO(updated, ""), nil
+	return projectToDTO(updated), nil
 }
 
 func (g gateway) putConsumerProjectStatus(ctx context.Context, c cp.Command) (any, error) {
-	var req struct {
-		Status string `json:"status"`
-		Reason string `json:"reason"`
-	}
+	var req struct{ Status, Reason string }
 	if json.Unmarshal(c.Body, &req) != nil || req.Status != "archived" {
 		return nil, catalog.ErrInvalid
 	}
-	q := catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
-	archived, err := g.catalog.ArchiveProject(ctx, q, req.Reason)
+	archived, err := g.catalog.ArchiveProject(ctx, adminProjectScope(c), req.Reason)
 	if err != nil {
 		return nil, err
 	}
-	return projectToDTO(archived, req.Reason), nil
+	return projectToDTO(archived), nil
 }
 
 func newCanonicalProjectID() string {
@@ -185,62 +181,19 @@ func newCanonicalProjectID() string {
 	return fmt.Sprintf("prj_%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-func summaryToProjectDTO(p catalog.ProjectSummary) projectDTO {
-	var created time.Time
-	if p.CreatedAt != nil {
-		created = p.CreatedAt.UTC()
+func projectToDTO(p catalog.Project) projectDTO {
+	out := projectDTO{
+		WorkspaceID: p.WorkspaceID, ID: p.ProjectID, Name: p.Name, Status: p.Status(),
+		StatusChangedAt: utc(p.ArchivedAt), CreatedAt: p.CreatedAt.UTC(), Revision: p.Version,
 	}
-	var conc int
-	if p.MaxConcurrency != nil {
-		conc = *p.MaxConcurrency
-	}
-	status := p.Status
-	if status == "" {
-		status = "active"
-	}
-	var slug *string
 	if p.Slug != "" {
-		s := p.Slug
-		slug = &s
+		out.Slug = &p.Slug
 	}
-	return buildProjectDTO(p.WorkspaceID, p.ID, p.Name, status, "", nil, created, slug, p.Version, conc, p.RateLimitRPS)
-}
-
-func projectToDTO(p catalog.Project, reason string) projectDTO {
-	var conc int
 	if p.MaxConcurrency != nil {
-		conc = *p.MaxConcurrency
+		out.Limits.MaxConcurrency = *p.MaxConcurrency
 	}
-	var changedAt *time.Time
-	if p.ArchivedAt != nil {
-		t := p.ArchivedAt.UTC()
-		changedAt = &t
+	if p.RateLimitRPS != nil {
+		out.Limits.RateLimitRPS = *p.RateLimitRPS
 	}
-	var slug *string
-	if p.Slug != "" {
-		s := p.Slug
-		slug = &s
-	}
-	return buildProjectDTO(p.WorkspaceID, p.ProjectID, p.Name, p.Status(), reason, changedAt, p.CreatedAt.UTC(), slug, p.Version, conc, p.RateLimitRPS)
-}
-
-func buildProjectDTO(ws, id, name, status, reason string, changedAt *time.Time, createdAt time.Time, slug *string, ver int64, conc int, rps *int) projectDTO {
-	var statusReason *string
-	if reason != "" {
-		statusReason = &reason
-	}
-	empty := []string{}
-	return projectDTO{
-		WorkspaceID: ws, ID: id, Name: name, Background: "", PolicyVersion: 1,
-		Limits: projectLimitsDTO{
-			Capabilities: empty, Tools: empty, ResourcePools: empty, ModelIDs: empty,
-			MaxConcurrency: conc, RateLimitRPS: rps,
-		},
-		Policy: projectPolicyDTO{
-			Capabilities: empty, Tools: empty, ResourcePools: empty, ModelIDs: empty,
-			MaxConcurrency: conc,
-		},
-		Status: status, StatusReason: statusReason, StatusChangedAt: changedAt,
-		CreatedAt: createdAt, Slug: slug, Revision: ver,
-	}
+	return out
 }

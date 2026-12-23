@@ -8,6 +8,7 @@ import { FieldList, RawJson } from './details';
 import { FormFields } from './form';
 import { parseForm } from './form-read';
 import { routes } from './generated/admin-routes';
+import { MountChanges, type MountChange } from './mount-changes';
 import type { Action } from './pages';
 import { useResources } from './resources';
 import { useLeaveGuard } from './unsaved-changes';
@@ -124,6 +125,7 @@ export default function Editor(props: EditorProps) {
         <form onSubmit={submit} onInput={() => guard.setDirty(!reading)}>
           <div className="modal-body">
             {rule?.note && <p className={rule.danger ? 'consequence' : undefined}>{rule.note}</p>}
+            {id === 'approveReleaseReview' && <MountChanges changes={(prepared.initial.mounts ?? []) as MountChange[]} />}
             <FormFields id={id} initial={prepared.initial} client={client} scope={scope} />
             <QueryResult value={result} />
             {error && <ErrorNotice error={error} />}

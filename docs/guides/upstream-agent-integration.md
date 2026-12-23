@@ -1,6 +1,6 @@
 # 上游外部 Agent 整合與工頭／工班部署指南
 
-本指南說明如何將外部 A2A 服務與開源 Agent 框架（OpenCode、Pi、Hermes、Freehand 等）接入 **Corgi Agent Gateway**，涵蓋純粹 Agent Gateway（方案 B）架構邊界、**Direct / Outbound** 雙連線模式、三個上游 **A2A Extensions**、`corgi-bridge`、管理台憑證核發流程，以及 **AI Manager（工頭）＋ Worker Agent（工班）** 的企業部署拓撲。
+本指南說明如何將外部 A2A 服務與開源 Agent 框架（OpenCode、Pi、Hermes、Freehand 等）接入 **Corgi Agent Gateway**，涵蓋純粹 Agent Gateway（方案 B）架構邊界、**Direct / Outbound** 雙連線模式、四個上游 **A2A Extensions**、`corgi-bridge`、管理台憑證核發流程，以及 **AI Manager（工頭）＋ Worker Agent（工班）** 的企業部署拓撲。
 
 ---
 
@@ -29,7 +29,7 @@ Corgi 採純粹 Agent Gateway 架構，嚴格切分「Agent 調度治理」與�
 
 ---
 
-## 3. 三個上游 A2A Extensions 契約
+## 3. 四個上游 A2A Extensions 契約
 
 所有上游能力皆遵循標準 A2A v1.0 擴充規格，以 URI 為命名空間宣告於 `AgentCard.capabilities.extensions` 與任務 `metadata`：
 
@@ -84,6 +84,16 @@ Agent 完成任務時可於終態 `metadata` 附帶自我回報的用量摘要�
 }
 ```
 
+### 3.4 `https://corgi.internal/ext/resource-mount/v1`（掛載的 Skill 與 Harness）
+
+管理者在 Gateway 為每個 Agent 版本指定 Skill 與 Harness，經雙人覆核後生效。Gateway 派工時把全文與摘要放進訊息的 `metadata`，執行端不需要另外下載或查詢。欄位、大小上限與回報格式見[契約](../../contracts/a2a.md#送給執行端的資源-resource-mountv1)。
+
+| 接入方式 | 執行端要做的事 |
+| --- | --- |
+| `corgi-bridge mcp` | 讀取 `corgi_wait_task` 回傳的 `resources`。Bridge 已核對摘要並回報載入 |
+| `corgi-bridge a2a-proxy` | Bridge 原樣轉送。後端自行核對摘要，並可在 Task 或事件的 `metadata` 回報 |
+| Direct | 在 Agent Card 宣告這個 URI。自行核對摘要與回報 |
+
 ---
 
 ## 4. `corgi-bridge` 與標準 `SKILL.md`
@@ -117,6 +127,8 @@ corgi-bridge a2a-proxy \
   --max-slots 2
 ```
 
+每個旗標都可改用環境變數，旗標優先：`CORGI_GATEWAY_URL`、`CORGI_AGENT_TOKEN`、`CORGI_AGENT_TOKEN_FILE`、`CORGI_AGENT_CARD`、`CORGI_AGENT_ROLE`、`CORGI_AGENT_SKILLS`、`CORGI_MODEL_PROFILE`、`CORGI_MAX_SLOTS`、`CORGI_AGENT_NAME`、`CORGI_TARGET_URL`。
+
 完整旗標：`--gateway-url`、`--token-env`（預設 `CORGI_AGENT_TOKEN`）、`--token-file`、`--agent-card`、`--role`（`worker`｜`manager`）、`--skills`（逗號分隔）、`--model-profile`、`--max-slots`、`--name`、`--target-url`（僅 `a2a-proxy` 必填）。
 
 ### 4.2 標準 MCP Tools 與 `skills/corgi-agent/SKILL.md`
@@ -129,7 +141,7 @@ corgi-bridge a2a-proxy \
 
 | MCP Tool | 適用角色 | 用途 |
 | --- | --- | --- |
-| `corgi_wait_task` | Worker / Manager | 阻塞等待下一筆指派任務或 `input-required` 補件回覆 |
+| `corgi_wait_task` | Worker / Manager | 阻塞等待下一筆指派任務或 `input-required` 補件回覆。有掛載時附上 `resources` 全文 |
 | `corgi_report_progress` | Worker / Manager | 推送 `working` 狀態文字與階段性 `artifact`（即時轉發下游 SSE） |
 | `corgi_request_input` | Worker / Manager | 暫停任務進入 `input-required` 並要求人工或上層補件（期間釋放並發槽位） |
 | `corgi_complete_task` | Worker / Manager | 以 `"completed"` 或 `"failed"` 結案，交付成果並可選填 `usage/v1` |

@@ -9,6 +9,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	r "github.com/redis/go-redis/v9"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/scheduler"
 )
@@ -81,6 +82,7 @@ func buildRequestFrame(att scheduler.Attempt, operation string) (Frame, error) {
 		ContextID: att.ContextID,
 		Role:      a2a.MessageRoleUser,
 		Parts:     a2a.ContentParts{a2a.NewDataPart(att.Input)},
+		Metadata:  mount.Attach(nil, att.Mounts),
 	}
 	req := A2ARequestPayload{
 		WorkspaceID:    att.WorkspaceID,
@@ -105,7 +107,7 @@ func buildRequestFrame(att scheduler.Attempt, operation string) (Frame, error) {
 }
 
 func (h *Hub) sendAndAwaitAck(ctx context.Context, ws, proj, agentID, sessionVal, attemptID string, frame Frame) error {
-	ackSub, err := redis.Subscribe(ctx, h.redis, ackChannel(attemptID))
+	ackSub, err := redis.Subscribe(ctx, h.redis, h.keys.ack(attemptID))
 	if err != nil {
 		return err
 	}
@@ -139,18 +141,18 @@ func (h *Hub) dispatchFrameToSession(ctx context.Context, ws, proj, agentID, ses
 		if err != nil {
 			return err
 		}
-		qk := queueKey(ws, proj, sessionVal)
+		qk := h.keys.queue(ws, proj, sessionVal)
 		if err := h.redis.RPush(ctx, qk, string(raw)).Err(); err != nil {
 			return err
 		}
 		_ = h.redis.Expire(ctx, qk, h.sessionTTL).Err()
-		return redis.Publish(ctx, h.redis, wakeChannel(ws, proj, agentID), frame.CorrelationID)
+		return redis.Publish(ctx, h.redis, h.keys.wake(ws, proj, agentID), frame.CorrelationID)
 	}
 	raw, err := json.Marshal(cmdEnvelope{SessionID: sessID, Frame: frame, AckID: ackID})
 	if err != nil {
 		return err
 	}
-	return redis.Publish(ctx, h.redis, cmdChannel(instID), string(raw))
+	return redis.Publish(ctx, h.redis, h.keys.commands(instID), string(raw))
 }
 
 func (h *Hub) recoverFailedDispatch(ctx context.Context, att scheduler.Attempt, agent scheduler.AgentKey, meta attemptMeta) {
@@ -213,7 +215,7 @@ func (h *Hub) WakeOne(ctx context.Context, key scheduler.TaskKey) error {
 	for _, c := range candidates {
 		if err := h.DispatchTask(ctx, key, c.PublicationProjectID, c.AgentID); err == nil {
 			return nil
-		} else if !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrAckTimeout) {
+		} else if !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrAckTimeout) && !errors.Is(err, mount.ErrRevoked) {
 			return err
 		}
 	}
@@ -222,7 +224,7 @@ func (h *Hub) WakeOne(ctx context.Context, key scheduler.TaskKey) error {
 
 // SubscribeTaskEvents subscribes to real-time task:events:<taskID> Pub/Sub updates.
 func (h *Hub) SubscribeTaskEvents(ctx context.Context, taskID string) (<-chan TaskEvent, func(), error) {
-	sub, err := redis.Subscribe(ctx, h.redis, taskEventsChannel(taskID))
+	sub, err := redis.Subscribe(ctx, h.redis, h.keys.taskEvents(taskID))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -251,7 +253,7 @@ func (h *Hub) forwardTaskEvents(ctx context.Context, taskID string, sub *r.PubSu
 			case <-time.After(delay):
 			}
 			delay = min(2*delay, 4*time.Second)
-			next, err := redis.Subscribe(ctx, h.redis, taskEventsChannel(taskID))
+			next, err := redis.Subscribe(ctx, h.redis, h.keys.taskEvents(taskID))
 			if err != nil {
 				continue
 			}

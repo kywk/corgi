@@ -23,11 +23,11 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
   "$CORGI_URL/v1/projects/$CORGI_PROJECT/agents/$CORGI_ALIAS"
 ```
 
-建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。任務執行依發布來源核對 Upstream Agent 資格，任務與收據歸屬子案。探索回傳的 `kind` 維持下游相容映射（`outbound` -> `managed`、`direct` -> `remote`、群組 -> `group`）。
+建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。其他 Key 不會自動取得子案權限。子案不能再建立子案。任務執行依發布來源核對 Upstream Agent 資格，任務與收據歸屬子案。探索回傳的 `kind` 以 `managed` 代表 Outbound Agent，`remote` 代表直連 Agent，`group` 代表群組。
 
 單一別名的探索網址不加尾斜線，成功時直接回 200 JSON。子案的可用狀態會計入已核准、啟用且可見的母案發布目標，同名時優先採用子案發布。全部可用時為 `AVAILABLE`，沒有設定時為 `PENDING_CONFIGURATION`。
 
-清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標。`paused` 表示目標暫停服務，例如成員停用，或直連 Agent 改了連線位址而新版本尚未核准。依 `businessContractSchema` 準備輸入。探索成功後，每次執行仍須通過授權。
+清單回傳 `items`，下次可將 ETag 原值送入 `If-None-Match`。304 沿用同一身分、專案與查詢的快取。更換金鑰或租戶時清除快取。探索接受 ID 或 slug，後續沿用回傳網址中的正式 ID 與部署前綴。只選 `status=available` 的目標。`paused` 表示目標暫停服務，例如成員停用，或直連 Agent 改了連線位址而新版本尚未核准。依 `businessContractSchema` 準備輸入。`resources` 列出目標使用的 Skill 與 Harness 版本，不含內容。略過不認得的欄位與列舉值，v1 之後的版本可能增加這些項目。探索成功後，每次執行仍須通過授權。
 
 ## AI Agent 用 A2A 或 MCP
 
@@ -46,11 +46,11 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 選用 Extension 時核對 Card 宣告，在 `A2A-Extensions` 指定 URI，從 Task metadata 讀取資料。
 
 - `https://corgi.internal/ext/receipt/v1` 為 SDK 預設請求的執行回條。從可信 Gateway 的 `GET /v1/.well-known/jwks.json` 取得公鑰，離線驗證 JWS、任務 ID 與原始輸出位元組的 SHA-256。JSON 成果取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，保留原始跳脫與數字格式。Gateway 會遞迴排序物件鍵並移除多餘空白，驗簽時不要重新序列化。
-- `https://corgi.internal/ext/resources/v1` 記錄本次載入的 Skill 和 Harness 版本。
+- `https://corgi.internal/ext/resources/v1` 記錄最近一次執行交給 Agent 的 Skill 和 Harness 版本，每筆含 `resourceId`、`slug`、`revision`、`sha256` 與 `confirmed`。`confirmed` 為 false 只代表 Agent 沒有回報載入，不影響任務結果。SDK 預設請求這項紀錄，以 Go 的 `UsedResources`、Node.js 的 `usedResources` 或 Java 的 `Resources.used` 讀取。
 
 ### 三語 SDK 串流
 
-將上面的完整請求作為 `body`，以探索取得的 `agent` 呼叫。三語 SDK 對 `{a2aHttpUrl}/v1/message:stream` 送出 POST，帶 Bearer、A2A 1.0 和 receipt/v1，接收 `text/event-stream`。每筆 SSE 的多行 data 以換行合併後解析為 JSON，略過心跳。
+將上面的完整請求作為 `body`，以探索取得的 `agent` 呼叫。三語 SDK 對 `{a2aHttpUrl}/v1/message:stream` 送出 POST，帶 Bearer、A2A 1.0、receipt/v1 和 resources/v1，接收 `text/event-stream`。每筆 SSE 的多行 data 以換行合併後解析為 JSON，略過心跳。
 
 | SDK | 自訂 HTTP 與逾時（預設 30 秒） | 讀取與釋放 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ## 錯誤與重試
 
-[控制面](../../contracts/openapi-v1.json)以 application/problem+json 回報 RFC 9457 錯誤。記錄 status、type、instance，避免記錄憑證及敏感輸入。401 檢查憑證，403／404 核對授權與發布範圍，409 重新讀取版本或核對冪等鍵。429 依 Retry-After 退避。三語 SDK 預設每次請求 30 秒，不跟隨重新導向、不自動重試。逾時後若已有 taskId，先查任務，避免重複送件。
+[控制面](../../contracts/openapi-v1.json)以 application/problem+json 回報 RFC 9457 錯誤。記錄 status、type、instance。type 目前是 `about:blank`，之後可能提供更明確的 URI。避免記錄憑證及敏感輸入。400 的 detail 會指出不符規格的欄位。401 檢查憑證，403／404 核對授權與發布範圍，409 重新讀取版本或核對冪等鍵。429 依 Retry-After 退避，SDK 的 ProblemDetail 以 `RetryAfter`（Go）或 `retryAfter`（Node.js、Java）提供這個值。三語 SDK 預設每次請求 30 秒，不跟隨重新導向、不自動重試。逾時後若已有 taskId，先查任務，避免重複送件。
 
 ## 首次送件與重送
 
@@ -94,4 +94,4 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ### 取消後查證退出與釋放
 
-保留原始 taskId，以 GetTask 查回。若取消回應遺失，也可用支援復原的原 messageId 查回。從可信 Gateway 回傳的 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1) 保存 attemptId、nodeId 與取消時間，對照既有執行紀錄。三語 SDK 的判定函式只接受取消終態、三個識別碼吻合，且取消、程序退出、槽位釋放時間依序成立且不在未來的 Task。原有呼叫與逾時預設不變。缺證、時鐘偏差、查詢錯誤或判定為 false 時保留待確認，禁止重派。重新查詢或人工對帳，勿自行補值。
+保留原始 taskId，以 GetTask 查回。若取消回應遺失，也可用支援復原的原 messageId 查回。從可信 Gateway 回傳的 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1) 保存 attemptId、agentId 與取消時間，對照既有執行紀錄。三語 SDK 的判定函式只接受取消終態、三個識別碼吻合，且取消、程序退出、槽位釋放時間依序成立且不在未來的 Task。原有呼叫與逾時預設不變。缺證、時鐘偏差、查詢錯誤或判定為 false 時保留待確認，禁止重派。重新查詢或人工對帳，勿自行補值。

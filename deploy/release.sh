@@ -17,15 +17,17 @@ check_bundle() {
 db_env() {
   : "${PGHOST:?}" "${PGPORT:?}" "${PGDATABASE:?}" "${PGUSER:?}" "${FLYWAY_PASSWORD:?}"
   [[ $PGHOST =~ ^[a-zA-Z0-9.-]+$ && $PGPORT =~ ^[0-9]+$ && $PGDATABASE =~ ^[a-zA-Z0-9_-]+$ ]] || fail 'Expected a single DNS/IPv4 host, numeric port and simple database name'
+  schema=${GATEWAY_DATABASE_SCHEMA:-public}
+  [[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || fail 'Expected a simple lowercase schema name'
   unset PGHOSTADDR PGSERVICE PGSERVICEFILE
-  export FLYWAY_URL="jdbc:postgresql://$PGHOST:$PGPORT/$PGDATABASE" FLYWAY_USER="$PGUSER"
-  export FLYWAY_DEFAULT_SCHEMA=public FLYWAY_SCHEMAS=public
+  export FLYWAY_URL="jdbc:postgresql://$PGHOST:$PGPORT/$PGDATABASE${PGSSLMODE:+?sslmode=$PGSSLMODE}" FLYWAY_USER="$PGUSER"
+  export FLYWAY_DEFAULT_SCHEMA=$schema FLYWAY_SCHEMAS=$schema
   export FLYWAY_CLEAN_DISABLED=true FLYWAY_BASELINE_ON_MIGRATE=false
-  export PGOPTIONS='-c search_path=public'
+  export PGOPTIONS="-c search_path=$schema"
 }
 query() { PGPASSWORD="$FLYWAY_PASSWORD" psql -XAtq -w -v ON_ERROR_STOP=1 "$@"; }
 check_db() {
-  scripts/flyway.sh validate -defaultSchema=public -schemas=public -ignoreMigrationPatterns=
+  scripts/flyway.sh validate -defaultSchema="$schema" -schemas="$schema" -ignoreMigrationPatterns=
 }
 [[ ${1:-} == start || $# == 1 ]] || usage
 case "${1:-}" in
@@ -37,7 +39,7 @@ case "${1:-}" in
       [[ ${CONFIRM_EMPTY_DB:-} == "$PGHOST:$PGPORT/$PGDATABASE" ]] || fail 'Confirm the new DB target'
       empty=$(query -c "SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')")
       [[ $empty == t ]] || fail 'Database is not empty'
-      scripts/flyway.sh migrate -defaultSchema=public -schemas=public
+      scripts/flyway.sh migrate -defaultSchema="$schema" -schemas="$schema"
     fi
     check_db ;;
   start)

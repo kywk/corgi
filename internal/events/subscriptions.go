@@ -13,11 +13,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 )
 
-type Store struct{ Pool *pgxpool.Pool }
+type Store struct {
+	Pool *pgxpool.Pool
+	// Timeout limits one delivery. Zero means 10 seconds.
+	Timeout time.Duration
+}
 
 type EventSubscription struct {
 	WorkspaceID string
@@ -114,8 +119,20 @@ func (s Store) save(ctx context.Context, sub EventSubscription, create bool) err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO events_subscription_types(workspace_id,project_id,subscription_id,event_type)
  SELECT $1,$2,$3,unnest($4::text[]) ON CONFLICT DO NOTHING`, sub.WorkspaceID, sub.ProjectID, sub.ID, sub.EventTypes)
-		return err
+		if err != nil {
+			return err
+		}
+		return sub.record(ctx, tx, map[string]any{"enabled": sub.Enabled, "eventTypes": sub.EventTypes})
 	})
+}
+
+// record keeps only the receiver's host. Webhook paths and queries often carry
+// a secret of their own.
+func (sub EventSubscription) record(ctx context.Context, tx pgx.Tx, details map[string]any) error {
+	if u, err := url.Parse(sub.Endpoint); err == nil {
+		details["host"] = u.Host
+	}
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: sub.WorkspaceID, ProjectID: sub.ProjectID, Subject: sub.ID, Details: details})
 }
 
 const subscriptionRows = `SELECT s.workspace_id,s.project_id,s.subscription_id,s.endpoint,s.secret_ref,s.enabled,

@@ -1,20 +1,21 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { loginMessage, type Client, type Session } from './api';
 import splashSmall from './assets/login-splash-960.webp';
 import splash from './assets/login-splash.webp';
 import { CorgiMark } from './brand';
-
-const tokenLogin = import.meta.env?.VITE_ADMIN_TOKEN_LOGIN !== '0';
+import { DeploymentContext } from './deployment';
 
 function TokenFields() {
   return (
     <>
       <label className="field">
-        管理權杖
+        <span className="field-title">管理權杖</span>
         <input name="token" type="password" required autoFocus autoComplete="off" />
       </label>
       <label className="field">
-        緊急登入原因
+        <span className="field-title">
+          登入原因<small>選填</small>
+        </span>
         <input name="reason" maxLength={512} />
       </label>
     </>
@@ -46,7 +47,8 @@ function Splash() {
 }
 
 export function Login({ client, login, notice }: { client: Client; login: (session: Session) => void; notice: string }) {
-  const [token, setToken] = useState(false);
+  const { tokenLogin, accountLogin } = useContext(DeploymentContext);
+  const [token, setToken] = useState(!accountLogin);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(notice);
 
@@ -89,9 +91,9 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
         <button className="primary" disabled={busy}>
           {busy ? '登入中…' : '登入'}
         </button>
-        {tokenLogin && (
+        {tokenLogin && accountLogin && (
           <button type="button" className="quiet" disabled={busy} onClick={switchMode}>
-            {token ? '使用企業帳號登入' : '使用管理權杖或緊急登入'}
+            {token ? '使用企業帳號登入' : '使用管理權杖登入'}
           </button>
         )}
       </form>

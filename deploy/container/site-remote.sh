@@ -11,14 +11,14 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 say() { echo "[$(date +%H:%M:%S)] $*"; }
 # DB_EXEC is a command prefix and must be split into words.
 # shellcheck disable=SC2086
-db() { $DB_EXEC psql -X -w -qAt -v ON_ERROR_STOP=1 -d "$DB_NAME" "$@" < "${SQL_FILE:-/dev/null}"; }
+db() { $DB_EXEC psql -X -w -qAt -v ON_ERROR_STOP=1 -d "dbname=$DB_NAME options='-c search_path=$DB_SCHEMA'" "$@" < "${SQL_FILE:-/dev/null}"; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
 running() { docker inspect -f '{{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER"; }
-schema() { db -c "SELECT checksum FROM flyway_schema_history WHERE version = '1' AND success"; }
+schema() { db -c "SELECT string_agg(version || ':' || checksum, ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE version IS NOT NULL AND success"; }
 active() { db -c "SELECT count(*) FROM scheduler_tasks WHERE status NOT IN ('completed', 'failed', 'canceled', 'rejected')"; }
 up() { docker compose -f compose.yml up -d --no-deps --pull never --force-recreate --wait --wait-timeout 120 "$SERVICE"; }
 counts() {
-  db -c "SELECT format('SELECT %L, count(*) FROM %I;', tablename, tablename) FROM pg_tables WHERE schemaname = 'public' ORDER BY 1" > "$release/counts.sql"
+  db -c "SELECT format('SELECT %L, count(*) FROM %I;', tablename, tablename) FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1" > "$release/counts.sql"
   SQL_FILE="$release/counts.sql" db
 }
 lock() { exec 9> .gateway.lock; flock -n 9 || fail 'another deployment is running'; }

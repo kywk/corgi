@@ -12,21 +12,25 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/explain"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/scheduler"
 )
@@ -38,7 +42,7 @@ var contract []byte
 type route struct {
 	Name, Media, Response string
 	Status                int
-	Required, Bootstrap   bool
+	Required              bool
 	Path, Header, Query   []string
 	schema, output        *jsonschema.Schema
 }
@@ -83,6 +87,8 @@ type Config struct {
 	Subprojects                        Subprojects
 	Outbound                           http.Handler
 	Admin                              Admin
+	// Console is public, because the sign-in page needs it.
+	Console Console
 }
 
 func New(c Config) http.Handler {
@@ -103,7 +109,7 @@ func New(c Config) http.Handler {
 			}
 		})
 	}
-	static := staticHandler(c.AdminDir, c.AdminBasePath)
+	static := consoleHandler(c)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		p := r.URL.Path
@@ -165,17 +171,15 @@ func statusOf(err error) int {
 	switch {
 	case errors.As(err, &s):
 		code = int(s)
-	case errors.Is(err, identity.ErrInvalidToken):
-		code = 401
 	case errors.Is(err, identity.ErrDenied), errors.Is(err, governance.ErrReview):
 		code = 403
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, billing.ErrNoPolicy):
 		code = 404
 	case errors.Is(err, identity.ErrInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, scheduler.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, events.ErrEndpoint):
 		code = 400
-	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation), errors.Is(err, events.ErrState), errors.Is(err, identity.ErrWorkspaceInUse):
+	case errors.Is(err, catalog.ErrConflict), errors.Is(err, scheduler.ErrConflict), errors.Is(err, governance.ErrTransition), errors.Is(err, billing.ErrReservation), errors.Is(err, events.ErrState), errors.Is(err, identity.ErrWorkspaceInUse), errors.Is(err, identity.ErrProtected):
 		code = 409
-	case errors.Is(err, billing.ErrBudget):
+	case errors.Is(err, billing.ErrBudget), errors.As(err, new(loginBlocked)):
 		code = 429
 	case errors.Is(err, context.DeadlineExceeded):
 		code = 504
@@ -196,7 +200,11 @@ func problem(w http.ResponseWriter, err error) {
 	w.Header().Del("Content-Length")
 	w.Header().Del("Content-Encoding")
 	w.Header().Del("ETag")
-	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err)})
+	var blocked loginBlocked
+	if errors.As(err, &blocked) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(blocked.wait.Seconds()))))
+	}
+	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err), Detail: explain.Detail(err)})
 }
 
 // Check projections before writing headers. A store struct is not a wire DTO.
@@ -223,14 +231,47 @@ func (op route) respond(w http.ResponseWriter, v any) error {
 // mismatch locates the first invalid field. Values stay out of the logs
 // because responses may carry one-time credentials.
 func mismatch(err error) string {
+	v := firstViolation(err)
+	if v == nil {
+		return "unknown location"
+	}
+	return "/" + strings.Join(v.InstanceLocation, "/")
+}
+
+// invalidField tells the caller which field to correct, without its value.
+func invalidField(err error) string {
+	v := firstViolation(err)
+	if v == nil {
+		return "格式不正確"
+	}
+	parent := strings.Join(v.InstanceLocation, ".")
+	names := func(list []string) string {
+		if parent != "" {
+			return parent + " 的 " + strings.Join(list, "、")
+		}
+		return strings.Join(list, "、")
+	}
+	switch k := v.ErrorKind.(type) {
+	case *kind.Required:
+		return "缺少 " + names(k.Missing)
+	case *kind.AdditionalProperties:
+		return "不接受 " + names(k.Properties)
+	}
+	if parent == "" {
+		return "格式不正確"
+	}
+	return parent + " 的值不正確"
+}
+
+func firstViolation(err error) *jsonschema.ValidationError {
 	var v *jsonschema.ValidationError
 	if !errors.As(err, &v) {
-		return "unknown location"
+		return nil
 	}
 	for len(v.Causes) > 0 {
 		v = v.Causes[0]
 	}
-	return "/" + strings.Join(v.InstanceLocation, "/")
+	return v
 }
 func respond(w http.ResponseWriter, n int, v any) error {
 	if n == 204 || n == 304 {
@@ -311,8 +352,13 @@ func (op route) input(r *http.Request) (Input, error) {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
-	if !utf8.Valid(b) || !json.Valid(b) || decoder.Decode(&v) != nil || v == nil || op.schema != nil && op.schema.Validate(v) != nil {
-		return in, status(400)
+	if !utf8.Valid(b) || !json.Valid(b) || decoder.Decode(&v) != nil || v == nil {
+		return in, explain.New(status(400), "請求內容不是有效的 JSON。")
+	}
+	if op.schema != nil {
+		if err := op.schema.Validate(v); err != nil {
+			return in, explain.New(status(400), "請求內容不符合 API 規格："+invalidField(err)+"。")
+		}
 	}
 	in.Body = b
 	return in, nil

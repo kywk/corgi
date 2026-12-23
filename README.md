@@ -11,13 +11,13 @@ Corgi 是可在地端高可用部署的**純粹企業級 Agent Gateway**（方�
 | 接入上游 Direct／Outbound Agent 與工頭／工班 | [上游整合指南](docs/guides/upstream-agent-integration.md) · [SKILL.md](skills/corgi-agent/SKILL.md) |
 | 開源 Agent 框架範例（`corgi-bridge`） | [OpenCode](examples/upstream-opencode/README.md) · [Pi](examples/upstream-pi/README.md) · [Hermes](examples/upstream-hermes/README.md) · [Freehand](examples/upstream-freehand/README.md) |
 
-三語 SDK 支援 [A2A SSE 串流與自訂 HTTP 逾時](docs/guides/consumer-integration.md#三語-sdk-串流)。完成後可用 [receipt/v1 離線驗簽](contracts/a2a.md#離線驗證執行回條)（payload 保留 `"nodeId"` 欄位供 SDK 零破壞相容）。建立子案的 API Key 可立即探索母案已啟用且核准的目標，詳見[子案授權與隔離](docs/guides/subproject-consumer.md)。
+三語 SDK 支援 [A2A SSE 串流與自訂 HTTP 逾時](docs/guides/consumer-integration.md#三語-sdk-串流)。完成後可用 [receipt/v1 離線驗簽](contracts/a2a.md#離線驗證執行回條)。建立子案的 API Key 可立即探索母案已啟用且核准的目標，詳見[子案授權與隔離](docs/guides/subproject-consumer.md)。
 
 ## 從空庫啟動
 
-準備 Go（版本見 [go.mod](go.mod)）、Flyway CLI 或 Docker、PostgreSQL、Redis 及 S3 相容儲存。v2 採單一 [Flyway V1](db/migrations/V1__baseline.sql)，僅支援從空庫建立，不提供舊資料升級或回填。
+準備 Go（版本見 [go.mod](go.mod)）、Flyway CLI 或 Docker、PostgreSQL、Redis 及 S3 相容儲存。資料庫從 [Flyway V1](db/migrations/V1__baseline.sql) 建立，後續版本以新的版本檔疊加，見[資料庫 schema](db/README.md)。`1.0.0-rc.1` 之前建立的資料庫需要重建，或做[一次性轉換](deploy/container/README.md#rc1-之前建立的站台)。各版變更見 [CHANGELOG](CHANGELOG.md)。
 
-1. 以秘密管理工具注入 Flyway 的 JDBC 連線 `FLYWAY_URL`、`FLYWAY_USER`、`FLYWAY_PASSWORD`。Gateway 的 `GATEWAY_DATABASE_URL` 使用同一個資料庫的 PostgreSQL 連線字串。
+1. 以秘密管理工具注入 Flyway 的 JDBC 連線 `FLYWAY_URL`、`FLYWAY_USER`、`FLYWAY_PASSWORD`。Gateway 的 `GATEWAY_DATABASE_URL` 使用同一個資料庫的 PostgreSQL 連線字串。也可以只設定 `GATEWAY_DATABASE_HOST` 等分項變數，Flyway 與 Gateway 會共用。全部設定見 [gateway.env.example](deploy/gateway.env.example)。
 2. 設定 `GATEWAY_REDIS_ADDRS`（逗號分隔的 `host:port`）、`GATEWAY_PUBLIC_URL`（對外網址含部署前綴，省略 `/v1`）。
 3. 注入靜態加密金鑰與簽章種子：`GATEWAY_ENCRYPTION_KEYS`（逗號分隔 `<version>:<base64-32-byte-key>`，支援無停機輪替；或使用 `GATEWAY_ENCRYPTION_KEY` 作為 `v1`）與 `GATEWAY_SIGNING_SEED`（32 位元組標準 Base64 Ed25519 種子）。若須連入受信任內網 Direct Agent，另設 `GATEWAY_UPSTREAM_ALLOWLIST`（CIDR 或精確 Hostname）。
 4. 為資料面與控制面成果寫入設定 `GATEWAY_S3_ENDPOINT`、`GATEWAY_S3_REGION`、`GATEWAY_S3_BUCKET` 與 AWS SDK 可讀取的 MinIO 存取憑證。確認 bucket 已建立且可讀寫。
@@ -39,7 +39,7 @@ go run ./cmd/corgi-gateway --mode=all
 | `--mode=all`（預設） | 同時執行控制面、資料面與背景工作 |
 | `--mode=control-plane` | [單一 OpenAPI 3.1](contracts/openapi-v1.json) REST、管理台 UI、探索、佈建、上游 Agent 管理與 Outbound 反向連線通道（`/v1/upstream/outbound/*`） |
 | `--mode=data-plane` | Agent Card、A2A HTTP+JSON／JSON-RPC／SSE、專案 MCP |
-| `--mode=worker` | 執行 `ExpiryReaper`（回收逾時租約、釋放 Outbound 槽位與未結算預留）及投遞 Webhook，不開 HTTP 監聽 |
+| `--mode=worker` | 執行 `ExpiryReaper`（回收逾時租約、釋放 Outbound 槽位與未結算預留）、投遞 Webhook 及比對 Direct Agent 的 Agent Card，不開 HTTP 監聽 |
 
 地端 HA 使用負載平衡器與多個 Gateway，共享 PostgreSQL HA、Redis HA、MinIO 叢集及一致的簽章與版本化加密設定。分角色部署時三種職責都要有執行個體。詳見[通用部署](deploy/README.md)與[路由及故障驗收](docs/architecture/execution.md)。
 

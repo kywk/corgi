@@ -28,7 +28,7 @@ func adminPageFixture(t *testing.T) gateway {
 	q := catalog.Scope{WorkspaceID: "w", ProjectID: parentID}
 	for _, err := range []error{
 		ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "Workspace", Enabled: true}),
-		ids.CreateAdmin(ctx, identity.AdminUser{ID: "admin", Login: "admin", Enabled: true}, ""),
+		ids.CreateAdmin(ctx, identity.AdminUser{ID: "admin", Login: "admin", Enabled: true}),
 		ids.SetRole(ctx, "admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}),
 		cat.CreateProject(ctx, catalog.Project{Scope: q, Slug: "parent", Name: "Parent", Enabled: true}),
 		cat.CreateSubproject(ctx, q, childID, "case", "child", "Child"),
@@ -53,7 +53,7 @@ func pageRequest(t *testing.T, g gateway) func(string, string, string, int) map[
 		}
 		return nil
 	}}
-	srv.Config.Handler = cp.New(cp.Config{Admin: admin})
+	srv.Config.Handler = checked(t, cp.New(cp.Config{Admin: admin}))
 	srv.Start()
 	t.Cleanup(srv.Close)
 	session, token, err := g.ids.StartSession(t.Context(), "admin")
@@ -75,7 +75,7 @@ func TestAdminChildContract(t *testing.T) {
 		t.Fatal(o)
 	}
 	path := childID + "/subproject-access"
-	g := call("POST", path, `{"sourceWorkspaceId":"w","accessClient":"ac_demo","revision":1,"independent":true,"denied":false,"rename":true,"archive":true,"reason":"grant"}`, 200)
+	g := call("POST", path, `{"sourceWorkspaceId":"w","accessClient":"ac_demo","revision":1,"independent":true,"denied":false,"rename":true,"archive":true,"reason":"grant"}`, 201)
 	call("GET", path, "", 200)
 	call("PATCH", path+"/"+g["grantId"].(string), `{"revision":1,"independent":false,"denied":true,"rename":false,"archive":false,"reason":"stop"}`, 200)
 	call("PATCH", childID+"/subproject", `{"name":"New","revision":2}`, 200)

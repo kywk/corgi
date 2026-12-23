@@ -135,23 +135,6 @@ export interface paths {
         patch: operations["updateSubprojectAccess"];
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/subproject-access/impact": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description 依母案及來源身分預覽撤回母案存取的影響。 */
-        get: operations["getSubprojectAccessImpact"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/projects/{projectId}/subprojects": {
         parameters: {
             query?: never;
@@ -222,486 +205,6 @@ export interface paths {
         patch: operations["updateSubprojectPolicy"];
         trace?: never;
     };
-    "/v1/admin/agent-resources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 依資源範圍查詢 Harness 與 Skill */
-        get: operations["listPlatformAgentResources"];
-        put?: never;
-        /** 原子建立資源與初始草稿 */
-        post: operations["createPlatformAgentResource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查詢資源中繼資料 */
-        get: operations["getPlatformAgentResource"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 封存資源並保留既有引用 */
-        post: operations["archivePlatformAgentResource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 讀取開啟中的草稿 */
-        get: operations["getPlatformAgentResourceDraft"];
-        /** 使用樂觀鎖新增或完整取代草稿 */
-        put: operations["putPlatformAgentResourceDraft"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/draft/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 以獨立具名管理者核准當版草稿 */
-        post: operations["approvePlatformAgentResourceDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/draft/attachments/{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** 上傳並驗證當版草稿中的附件 */
-        put: operations["putPlatformAgentResourceAttachment"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/draft/preflight": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 預檢當前草稿版本 */
-        post: operations["preflightPlatformAgentResourceDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/draft/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 以獨立具名管理者駁回當版草稿 */
-        post: operations["rejectPlatformAgentResourceDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 讀取平台資源目前的政策版
-         * @description 僅供具 audit 角色或 superadmin 的身分。
-         */
-        get: operations["getAgentResourcePolicy"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 讀取當前政策草稿 */
-        get: operations["getAgentResourcePolicyDraft"];
-        /** 依預期版本完整更新政策草稿 */
-        put: operations["putAgentResourcePolicyDraft"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/draft/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 核准固定政策草稿
-         * @description 作者及同份草稿的編輯者均不可覆核。
-         */
-        post: operations["approveAgentResourcePolicyDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/draft/preflight": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 固定候選政策的預檢及影響摘要 */
-        post: operations["preflightAgentResourcePolicyDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/draft/preflight/{preflightId}/impacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查詢預檢影響明細 */
-        get: operations["listAgentResourcePolicyPreflightImpacts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/draft/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 駁回固定政策草稿
-         * @description 作者及同份草稿的編輯者均不可覆核。
-         */
-        post: operations["rejectAgentResourcePolicyDraft"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/emergency-disable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 原子封鎖指定範圍的資源及其交付 */
-        post: operations["emergencyDisableAgentResourcePolicy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/emergency-disables/{disableId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查詢封鎖後的逐目標處置
-         * @description 僅供具 audit 角色或 superadmin 的身分。
-         */
-        get: operations["getAgentResourcePolicyDisableProgress"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 重新驗證並發布不可變政策 revision */
-        post: operations["publishAgentResourcePolicy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/revisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查詢平台資源政策歷史
-         * @description 僅供具 audit 角色或 superadmin 的身分。
-         */
-        get: operations["listAgentResourcePolicyRevisions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/policy/revisions/{revision}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查詢固定政策版
-         * @description 僅供具 audit 角色或 superadmin 的身分。
-         */
-        get: operations["getAgentResourcePolicyRevision"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 從當前草稿發布不可變版本 */
-        post: operations["publishPlatformAgentResource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/upgrades/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 依預覽與目標版號分別建立發布草稿 */
-        post: operations["applyPlatformAgentResourceUpgrade"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/upgrades/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 預覽各發布目標的引用升級與阻擋原因 */
-        post: operations["previewPlatformAgentResourceUpgrade"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/usage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 查詢已發布配置中的固定引用 */
-        get: operations["getPlatformAgentResourceUsage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 依版號遞減查詢版本中繼資料 */
-        get: operations["listPlatformAgentResourceVersions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/versions/{revision}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 讀取固定版本與經授權的內容 */
-        get: operations["getPlatformAgentResourceVersion"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/versions/{revision}/attachments/{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 下載同一資源範圍中固定版本的附件 */
-        get: operations["getPlatformAgentResourceAttachment"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/agent-resources/{resourceId}/versions/{revision}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 緊急撤銷固定版本 */
-        post: operations["revokePlatformAgentResourceVersion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/audit": {
         parameters: {
             query?: never;
@@ -731,29 +234,9 @@ export interface paths {
         };
         /**
          * 查詢授權範圍的成本、用量與預算
-         * @description 先按有效 Project／Workspace 授權過濾明細與彙總。Project 警示僅供具整個 Project 授權的管理者讀取。預設取 UTC 當月。Agent、來源與時間基準篩選適用於明細與彙總。
+         * @description 依有效的工作區與專案授權過濾明細與彙總。預設取 UTC 當月。
          */
         get: operations["listCosts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/effective-permissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查驗目前身分的有效權限
-         * @description 依 canonical Workspace 與 Project 驗權。可由 projectId 推得父 Workspace。403 表示缺少動作授權，404 表示目標不在有效範圍。
-         */
-        get: operations["getWorkbenchEffectivePermission"];
         put?: never;
         post?: never;
         delete?: never;
@@ -839,104 +322,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/release-governance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 讀取全域配置治理
-         * @description 回傳全域發布治理的狀態。
-         */
-        get: operations["getGlobalReleaseGovernance"];
-        /**
-         * 設定全域配置治理
-         * @description 需有目的範圍的平台管理 grant 與具名身分。啟用後受影響的直接寫入回 409 invalidState。
-         */
-        put: operations["putGlobalReleaseGovernance"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/release-inbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 查詢授權範圍的分配數與待審收件匣
-         * @description 計數與清單使用同一資料庫快照。具對應動作的角色依有效指派及當前分配委派查看可讀草稿。目錄草稿限 superadmin。待審草稿須有當版有效基準的預檢、要求核准、無阻擋且當版尚無審查決定。依更新時間與草稿 ID 遞減。
-         */
-        get: operations["getReleaseInbox"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/role-assignments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 列出工作台角色指派 */
-        get: operations["listWorkbenchRoleAssignments"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/role-assignments/{assignmentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * 建立或恢復角色指派
-         * @description 使用已知 actor ID、目前 LDAP 目錄的 subject 或群組屬性值。相同內容重試安全。
-         */
-        put: operations["putWorkbenchRoleAssignment"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/role-assignments/{assignmentId}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 撤銷角色指派 */
-        post: operations["revokeWorkbenchRoleAssignment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/session": {
         parameters: {
             query?: never;
@@ -949,7 +334,7 @@ export interface paths {
         put?: never;
         /**
          * 建立管理 session
-         * @description 同源瀏覽器可使用原平台 token，或使用具名緊急憑證及理由登入。
+         * @description 同源瀏覽器以部署時設定的管理 token 登入。登入失敗次數過多時回 429，Retry-After 為可再試的秒數。
          */
         post: operations["loginAdminSession"];
         /**
@@ -973,7 +358,7 @@ export interface paths {
         put?: never;
         /**
          * LDAP 帳密登入
-         * @description 以企業目錄驗證使用者，限同源管理台。
+         * @description 以企業目錄驗證使用者，限同源管理台。登入失敗次數過多時回 429，Retry-After 為可再試的秒數。
          */
         post: operations["loginAdminLDAP"];
         delete?: never;
@@ -1133,23 +518,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/draft/attachments/{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** 上傳並驗證當版草稿中的附件 */
-        put: operations["putProjectAgentResourceAttachment"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/publish": {
         parameters: {
             query?: never;
@@ -1167,40 +535,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/upgrades/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 依預覽與目標版號分別建立發布草稿 */
-        post: operations["applyProjectAgentResourceUpgrade"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/upgrades/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 預覽各發布目標的引用升級與阻擋原因 */
-        post: operations["previewProjectAgentResourceUpgrade"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/usage": {
         parameters: {
             query?: never;
@@ -1208,7 +542,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查詢已發布配置中的固定引用 */
+        /**
+         * 查詢掛載這個資源的 Agent
+         * @description 列出目前設定或已發布版本中掛載這個資源的 Agent。
+         */
         get: operations["getProjectAgentResourceUsage"];
         put?: never;
         post?: never;
@@ -1252,23 +589,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/versions/{revision}/attachments/{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 下載同一資源範圍中固定版本的附件 */
-        get: operations["getProjectAgentResourceAttachment"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/versions/{revision}/revoke": {
         parameters: {
             query?: never;
@@ -1278,7 +598,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 緊急撤銷固定版本 */
+        /**
+         * 永久停用已發布的版本
+         * @description 無法復原。掛載這個版本的 Agent 不再開始新的執行，已開始的執行會繼續。同一版本重複撤銷會回傳原本的結果。
+         */
         post: operations["revokeProjectAgentResourceVersion"];
         delete?: never;
         options?: never;
@@ -1417,24 +740,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/api-keys/{lineage}/cost-alerts/{currency}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** 設定譜系的成本警示門檻 */
-        put: operations["putConsumerKeyCostAlert"];
-        post?: never;
-        /** 移除譜系的成本警示門檻 */
-        delete: operations["deleteConsumerKeyCostAlert"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/api-keys/{lineage}/resume": {
         parameters: {
             query?: never;
@@ -1489,30 +794,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/release-governance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 讀取 Project 配置治理
-         * @description 回傳 Project 發布治理的目前狀態。Project 查詢需要整個 Project 的授權。
-         */
-        get: operations["getProjectReleaseGovernance"];
-        /**
-         * 設定 Project 配置治理
-         * @description 需有目的範圍的平台管理 grant 與具名身分。啟用後受影響的直接寫入回 409 invalidState。
-         */
-        put: operations["putProjectReleaseGovernance"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/status": {
         parameters: {
             query?: never;
@@ -1561,22 +842,6 @@ export interface paths {
         put?: never;
         /** 永久撤銷整個譜系 */
         post: operations["revokeWorkspaceKey"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/admin/session/oauth": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["loginOAuth"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1864,18 +1129,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/workspaces/{workspaceId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出工作區成員 */
+        get: operations["listWorkspaceMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/workspaces/{workspaceId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 加入成員或調整角色
+         * @description 不能調整自己的角色，也不能移除或停用最後一位可登入的 superadmin。只有 superadmin 能授予或變更 superadmin。
+         */
+        put: operations["putWorkspaceMember"];
+        post?: never;
+        /**
+         * 移除成員
+         * @description 同時移除這個工作區內的專案角色。不能調整自己的角色，也不能移除或停用最後一位可登入的 superadmin。只有 superadmin 能授予或變更 superadmin。
+         */
+        delete: operations["deleteWorkspaceMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出管理者帳號
+         * @description 只有 superadmin 可使用。
+         */
+        get: operations["listAdminUsers"];
+        put?: never;
+        /**
+         * 建立管理者帳號
+         * @description 只有 superadmin 可使用。建立後還要加入工作區才能登入。
+         */
+        post: operations["createAdminUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/users/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新管理者帳號
+         * @description 只有 superadmin 可使用。不能停用自己，也不能停用最後一位可登入的 superadmin。
+         */
+        patch: operations["updateAdminUser"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         PublishedAgentPage: {
             items: components["schemas"]["PublishedAgent"][];
+            /** @description 還有下一頁時提供。目前一次回傳全部。 */
             nextCursor?: string;
         };
+        /** @description 一個可呼叫的發布目標。消費端須忽略不認得的欄位與列舉值。 */
         PublishedAgent: {
+            /** @description 呼叫時使用的別名。 */
             alias: string;
-            /** Format: uri */
+            /**
+             * @description `managed` 為 Outbound Agent，`remote` 為直連 Agent，`group` 為 Agent 群組。
+             * @enum {string}
+             */
+            kind: "managed" | "remote" | "group";
+            /**
+             * @description `paused` 時暫停接受新任務。
+             * @enum {string}
+             */
+            status: "available" | "paused";
+            /**
+             * Format: uri
+             * @description 已簽章的 Agent Card。
+             */
             cardUrl: string;
+            /**
+             * Format: uri
+             * @description A2A HTTP+JSON 介面的基底網址，後面接 `/v1/message:send` 等路徑。
+             */
+            a2aHttpUrl: string;
+            /**
+             * Format: uri
+             * @description A2A JSON-RPC 2.0 端點。
+             */
+            a2aJsonRpcUrl: string;
+            /**
+             * Format: uri
+             * @description 專案的 MCP 端點，同一專案的目標共用。
+             */
+            mcpUrl: string;
+            /** @description 輸入資料的 JSON Schema。沒有設定時為 null。 */
+            businessContractSchema: Record<string, never> | boolean | null;
+            /** @description 這個 Agent 使用的 Skill 與 Harness。群組列出所有成員的聯集。 */
+            resources: {
+                /** @enum {string} */
+                kind: "skill" | "harness";
+                slug: string;
+                name: components["schemas"]["Label"];
+                revision: components["schemas"]["PositiveInteger"];
+            }[];
         };
         ProblemDetail: {
             /**
@@ -1968,14 +1359,6 @@ export interface components {
             rename: boolean;
             archive: boolean;
             reason: string;
-        };
-        SubprojectImpact: {
-            results: {
-                projectId: components["schemas"]["TenantProjectId"];
-                derived: boolean;
-                independent: boolean;
-                denied: boolean;
-            }[];
         };
         CreateSubprojectRequest: {
             externalProjectId: components["schemas"]["ExternalProjectId"];
@@ -2079,9 +1462,7 @@ export interface components {
         };
         AgentResource: {
             resourceId: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            scope: "platform" | "project";
-            projectId?: components["schemas"]["Identifier"];
+            projectId: components["schemas"]["Identifier"];
             /** @enum {string} */
             kind: "harness" | "skill";
             slug: string;
@@ -2094,7 +1475,7 @@ export interface components {
             latestRevision: number;
             createdAt: components["schemas"]["Timestamp"];
             archive?: components["schemas"]["AgentResourceLifecycleRecord"];
-        } & (unknown & unknown);
+        } & unknown;
         /**
          * Format: date-time
          * @description UTC RFC 3339 時間，可含小數秒。
@@ -2107,10 +1488,8 @@ export interface components {
         };
         AdminActor: {
             /** @enum {string} */
-            kind: "human" | "consumer" | "node" | "system";
+            kind: "human" | "consumer" | "system";
             id: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            role?: "superadmin" | "ai manager" | "workspace admin" | "workspace manager" | "business manager" | "audit" | "consumer" | "node";
         };
         CreateAgentResourceRequest: {
             /** @enum {string} */
@@ -2129,21 +1508,6 @@ export interface components {
             /** @description 原始 UTF-8，1–32,768 位元組。 */
             textBody: string;
             requiredTools: components["schemas"]["Identifier"][];
-            /** @description B4 套件型 Skill。 */
-            package?: components["schemas"]["AgentResourcePackage"];
-        };
-        AgentResourcePackage: {
-            hostType: components["schemas"]["Identifier"];
-            entrypoint: string;
-            version: components["schemas"]["Identifier"];
-            sha256: string;
-            attachments: components["schemas"]["AgentResourceAttachment"][];
-        };
-        AgentResourceAttachment: {
-            path: string;
-            /** Format: int64 */
-            sizeBytes: number;
-            sha256: string;
         };
         CreatedAgentResource: {
             resource: components["schemas"]["AgentResource"];
@@ -2162,68 +1526,9 @@ export interface components {
             author: components["schemas"]["AdminActor"];
             updatedAt: components["schemas"]["Timestamp"];
             changeReasonCode: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            state: "draft" | "approved" | "rejected";
-            reviewRequired: boolean;
-            preflight?: components["schemas"]["AgentResourcePreflight"];
-            review?: components["schemas"]["AgentResourceReview"];
-        };
-        AgentResourcePreflight: {
-            preflightId: components["schemas"]["Identifier"];
-            resourceId: components["schemas"]["Identifier"];
-            /** Format: int64 */
-            baseRevision: number;
-            /** Format: int64 */
-            draftVersion: number;
-            at: components["schemas"]["Timestamp"];
-            reviewRequired: boolean;
-            blockers: components["schemas"]["ResourcePreflightFinding"][];
-        };
-        ResourcePreflightFinding: {
-            /** @enum {string} */
-            code: "invalid_request" | "unauthenticated" | "forbidden" | "policy_denied" | "not_found" | "version_conflict" | "invalid_state" | "idempotency_conflict" | "stale_lease" | "resource_reference_conflict" | "resource_archived" | "resource_revoked" | "resource_digest_mismatch" | "resource_attachment_missing" | "resource_content_too_large" | "internal_error";
-            field?: string;
-            /** Format: int64 */
-            limitBytes?: number;
-            /** Format: int64 */
-            actualBytes?: number;
-            platformCase?: components["schemas"]["PlatformCaseMountLocation"];
-        };
-        PlatformCaseMountLocation: {
-            platformPolicy: components["schemas"]["PlatformCasePolicyReference"];
-            resource: components["schemas"]["AgentResourceReference"];
-            /** @description 依平台政策順序列出缺少有效通過證據的案例 ID。 */
-            caseIds: components["schemas"]["Identifier"][];
-        };
-        PlatformCasePolicyReference: {
-            resourceId: components["schemas"]["Identifier"];
-            /** @description 平台資源政策的發布版號。 */
-            revision: components["schemas"]["PositiveInteger"];
         };
         /** Format: int64 */
         PositiveInteger: number;
-        AgentResourceReference: {
-            resourceId: components["schemas"]["Identifier"];
-            /** Format: int64 */
-            revision: number;
-        };
-        AgentResourceReview: {
-            resourceId: components["schemas"]["Identifier"];
-            /** Format: int64 */
-            draftVersion: number;
-            preflightId: components["schemas"]["Identifier"];
-            actor: components["schemas"]["AdminActor"];
-            scope: components["schemas"]["Scope"];
-            at: components["schemas"]["Timestamp"];
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            changeReasonCode: components["schemas"]["Identifier"];
-        };
-        /** @description 範圍為 (workspaceId, projectId)。空物件代表全域；只有 workspaceId 代表整個 Workspace。 */
-        Scope: {
-            workspaceId?: components["schemas"]["Identifier"];
-            projectId?: components["schemas"]["Identifier"];
-        };
         AgentResourceLifecycleRequest: {
             changeReasonCode: components["schemas"]["Identifier"];
             idempotencyKey: components["schemas"]["Identifier"];
@@ -2236,249 +1541,12 @@ export interface components {
             settings: components["schemas"]["AgentResourceSettings"];
             changeReasonCode: components["schemas"]["Identifier"];
         };
-        ReviewAgentResourceDraftRequest: {
-            /** Format: int64 */
-            expectedDraftVersion: number;
-            preflightId: components["schemas"]["Identifier"];
-        };
-        AgentResourceDraftVersionRequest: {
-            /** Format: int64 */
-            expectedDraftVersion: number;
-        };
-        /** @description 強 ETag，保留前後引號。 */
-        AgentResourcePolicyETag: string;
-        AgentResourcePolicyRevision: {
-            resourceId: components["schemas"]["Identifier"];
-            revision: components["schemas"]["NonNegativeInteger"];
-            previousRevision: components["schemas"]["NonNegativeInteger"];
-            settings: components["schemas"]["AgentResourcePolicySettings"];
-            etag: components["schemas"]["AgentResourcePolicyETag"];
-            draftVersion?: components["schemas"]["PositiveInteger"];
-            author?: components["schemas"]["AgentResourcePolicyPlatformActor"];
-            publishedBy?: components["schemas"]["AgentResourcePolicyPlatformActor"];
-            publishedAt?: components["schemas"]["Timestamp"];
-            reason?: components["schemas"]["Identifier"];
-            review?: components["schemas"]["AgentResourcePolicyReview"] & {
-                /** @constant */
-                decision?: "approved";
-            };
-        };
         /** Format: int64 */
         NonNegativeInteger: number;
-        AgentResourcePolicySettings: {
-            baseline: components["schemas"]["AgentResourcePolicyRule"];
-            /** @description 每組 Workspace／Project 只可出現一次。 */
-            projectOverrides: {
-                workspaceId: components["schemas"]["Identifier"];
-                projectId: components["schemas"]["Identifier"];
-                rule: components["schemas"]["AgentResourcePolicyRule"];
-            }[];
-            clearEmergencyDisableIds: components["schemas"]["Identifier"][];
-            /** @description 僅用於具有 required 規則的平台 Harness 政策。caseId 不可重複。 */
-            platformCases?: components["schemas"]["PlatformAcceptanceCase"][];
-        };
-        /** @description Agent 與能力選擇器兩者皆須符合，各自的空陣列表示全部。步驟 ID 須在規則內唯一。 */
-        AgentResourcePolicyRule: {
-            /** @constant */
-            state: "blocked";
-        } | {
-            state: components["schemas"]["AgentResourcePolicyOpenState"];
-            resourceRevision: components["schemas"]["PositiveInteger"];
-            agentIds: components["schemas"]["Identifier"][];
-            capabilities: components["schemas"]["Identifier"][];
-            /**
-             * Format: int64
-             * @default 0
-             */
-            order?: number;
-            /** @description 省略表示無此限制，空陣列表示禁止全部工具。 */
-            toolAllowlist?: components["schemas"]["Identifier"][];
-            requiredHostCapabilities?: components["schemas"]["AgentResourcePolicyHostCapability"][];
-            requiredSteps?: components["schemas"]["AgentResourcePolicyStep"][];
-        };
-        AgentResourcePolicyOpenState: components["schemas"]["AgentResourcePolicyState"] & unknown;
-        /** @enum {string} */
-        AgentResourcePolicyState: "blocked" | "optional" | "default_on" | "required";
-        /** @enum {string} */
-        AgentResourcePolicyHostCapability: "layered_load" | "gateway_tools_only" | "egress_isolation" | "gateway_verified_finish";
-        AgentResourcePolicyStep: {
-            stepId: components["schemas"]["Identifier"];
-            /** @constant */
-            stepType: "redact_literals";
-            /** @constant */
-            contractRevision: 1;
-            profileId: components["schemas"]["Identifier"];
-            profileRevision: components["schemas"]["PositiveInteger"];
-        };
-        PlatformAcceptanceCase: {
-            caseId: components["schemas"]["Identifier"];
-            title: string;
-            /** @description 合成輸入，JSON 上限 16 KiB。 */
-            input: Record<string, never>;
-            assertions: {
-                /** @enum {unknown} */
-                kind: "output_contains" | "output_equals";
-                expected: string;
-            }[];
-        };
-        AgentResourcePolicyPlatformActor: components["schemas"]["AgentResourcePolicyHumanActor"] & {
-            /** @constant */
-            role?: "superadmin";
-        };
-        AgentResourcePolicyHumanActor: components["schemas"]["AdminActor"] & {
-            /** @constant */
-            kind?: "human";
-            /** @enum {string} */
-            role: "superadmin" | "workspace admin" | "workspace manager";
-        };
-        AgentResourcePolicyReview: {
-            resourceId: components["schemas"]["Identifier"];
-            baseRevision: components["schemas"]["NonNegativeInteger"];
-            draftVersion: components["schemas"]["PositiveInteger"];
-            preflightId: components["schemas"]["Identifier"];
-            preflightDigest: components["schemas"]["AgentResourcePolicySHA256"];
-            actor: components["schemas"]["AgentResourcePolicyPlatformActor"];
-            /** @constant */
-            scope: Record<string, never>;
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reason: components["schemas"]["Identifier"];
-            at: components["schemas"]["Timestamp"];
-        };
-        AgentResourcePolicySHA256: string;
-        AgentResourcePolicyDraft: {
-            resourceId: components["schemas"]["Identifier"];
-            baseRevision: components["schemas"]["NonNegativeInteger"];
-            draftVersion: components["schemas"]["PositiveInteger"];
-            settings: components["schemas"]["AgentResourcePolicySettings"];
-            reason: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            state: "draft" | "approved" | "rejected";
-            author: components["schemas"]["AgentResourcePolicyPlatformActor"];
-            updatedAt: components["schemas"]["Timestamp"];
-            etag: components["schemas"]["AgentResourcePolicyETag"];
-            preflight?: components["schemas"]["AgentResourcePolicyPreflight"];
-            review?: components["schemas"]["AgentResourcePolicyReview"];
-        };
-        AgentResourcePolicyPreflight: {
-            preflightId: components["schemas"]["Identifier"];
-            resourceId: components["schemas"]["Identifier"];
-            baseRevision: components["schemas"]["NonNegativeInteger"];
-            draftVersion: components["schemas"]["PositiveInteger"];
-            preflightDigest: components["schemas"]["AgentResourcePolicySHA256"];
-            at: components["schemas"]["Timestamp"];
-            /** @constant */
-            reviewRequired: true;
-            impact: components["schemas"]["AgentResourcePolicyImpactCounts"];
-            blockers: components["schemas"]["PolicyPreflightFinding"][];
-        };
-        AgentResourcePolicyImpactCounts: {
-            added: components["schemas"]["NonNegativeInteger"];
-            removed: components["schemas"]["NonNegativeInteger"];
-            required: components["schemas"]["NonNegativeInteger"];
-            conflicts: components["schemas"]["NonNegativeInteger"];
-            staleConfigurations: components["schemas"]["NonNegativeInteger"];
-        };
-        PolicyPreflightFinding: {
-            /** @enum {string} */
-            code: "invalid_request" | "unauthenticated" | "forbidden" | "policy_denied" | "not_found" | "version_conflict" | "invalid_state" | "idempotency_conflict" | "stale_lease" | "resource_reference_conflict" | "resource_archived" | "resource_revoked" | "resource_digest_mismatch" | "resource_attachment_missing" | "resource_content_too_large" | "internal_error" | "resource_policy_selection_locked" | "resource_policy_requirements_conflict" | "resource_policy_emergency_disabled" | "resource_policy_runtime_unavailable" | "resource_policy_load_required" | "resource_policy_step_failed" | "resource_policy_result_mismatch";
-            field?: string;
-            /** Format: int64 */
-            limitBytes?: number;
-            /** Format: int64 */
-            actualBytes?: number;
-            resourceRevision?: components["schemas"]["PositiveInteger"];
-        };
-        AgentResourcePolicyDraftRequest: {
-            baseRevision: components["schemas"]["NonNegativeInteger"];
-            expectedDraftVersion: components["schemas"]["NonNegativeInteger"];
-            settings: components["schemas"]["AgentResourcePolicySettings"];
-            reason: components["schemas"]["Identifier"];
-        };
-        AgentResourcePolicyReviewRequest: {
-            expectedDraftVersion: components["schemas"]["PositiveInteger"];
-            preflightId: components["schemas"]["Identifier"];
-            preflightDigest: components["schemas"]["AgentResourcePolicySHA256"];
-            reason: components["schemas"]["Identifier"];
-        };
-        AgentResourcePolicyDraftVersionRequest: {
-            expectedDraftVersion: components["schemas"]["PositiveInteger"];
-        };
-        AgentResourcePolicyImpactPage: {
-            preflightId: components["schemas"]["Identifier"];
-            impacts: {
-                projectId: components["schemas"]["Identifier"];
-                workspaceId?: components["schemas"]["Identifier"];
-                agentId?: components["schemas"]["Identifier"];
-                /** @enum {string} */
-                kind: "added" | "removed" | "required" | "conflict" | "stale_configuration";
-                problem?: components["schemas"]["PolicyPreflightFinding"];
-                resourceRevision?: components["schemas"]["PositiveInteger"];
-                field?: string;
-            }[];
-            nextCursor?: components["schemas"]["TaskCursor"];
-        };
-        AgentResourcePolicyDisableRequest: {
-            scope: components["schemas"]["AgentResourcePolicyDisableScope"];
-            /** @constant */
-            confirm: true;
-            reason: components["schemas"]["Identifier"];
-            idempotencyKey: components["schemas"]["Identifier"];
-        };
-        AgentResourcePolicyDisableScope: {
-            /** @constant */
-            kind: "all";
-        } | {
-            /** @constant */
-            kind: "projects";
-            projects: {
-                workspaceId: components["schemas"]["Identifier"];
-                projectId: components["schemas"]["Identifier"];
-            }[];
-        };
-        AgentResourcePolicyDisable: {
-            disableId: components["schemas"]["Identifier"];
-            resourceId: components["schemas"]["Identifier"];
-            scope: components["schemas"]["AgentResourcePolicyDisableScope"];
-            /** @enum {string} */
-            state: "active" | "cleared";
-            initiatedAt: components["schemas"]["Timestamp"];
-            submittedBy: components["schemas"]["AgentResourcePolicyPlatformActor"];
-            reason: components["schemas"]["Identifier"];
-            clearedByPolicyRevision?: components["schemas"]["PositiveInteger"];
-        };
-        AgentResourcePolicyDisableProgress: {
-            disable: components["schemas"]["AgentResourcePolicyDisable"];
-            targets: components["schemas"]["AgentResourcePolicyDisableTarget"][];
-            nextCursor?: components["schemas"]["TaskCursor"];
-        };
-        AgentResourcePolicyDisableTarget: {
-            workspaceId: components["schemas"]["Identifier"];
-            projectId: components["schemas"]["Identifier"];
-            taskId: components["schemas"]["Identifier"];
-            attemptId?: components["schemas"]["Identifier"];
-            leaseVersion?: components["schemas"]["PositiveInteger"];
-            /** @enum {string} */
-            state: "claim_blocked" | "cancel_requested" | "cancel_confirmed" | "result_revoked";
-            updatedAt: components["schemas"]["Timestamp"];
-        };
-        AgentResourcePolicyPublishRequest: {
-            expectedDraftVersion: components["schemas"]["PositiveInteger"];
-            preflightId: components["schemas"]["Identifier"];
-            preflightDigest: components["schemas"]["AgentResourcePolicySHA256"];
-            idempotencyKey: components["schemas"]["Identifier"];
-        };
-        AgentResourcePolicyRevisionPage: {
-            revisions: (components["schemas"]["AgentResourcePolicyRevision"] & {
-                revision?: components["schemas"]["PositiveInteger"];
-            })[];
-            nextBeforeRevision?: components["schemas"]["PositiveInteger"];
-        };
         PublishAgentResourceRequest: {
             /** Format: int64 */
             expectedDraftVersion: number;
             idempotencyKey: components["schemas"]["Identifier"];
-            preflightId?: components["schemas"]["Identifier"];
         };
         AgentResourceVersion: {
             resourceId: components["schemas"]["Identifier"];
@@ -2504,70 +1572,21 @@ export interface components {
             publishedAt: components["schemas"]["Timestamp"];
             changeReasonCode: components["schemas"]["Identifier"];
             settings?: components["schemas"]["AgentResourceSettings"];
-            review?: components["schemas"]["AgentResourceReview"];
             revocation?: components["schemas"]["AgentResourceLifecycleRecord"];
-            /** @constant */
-            contentPurged?: true;
-            bodyPurgedAt?: components["schemas"]["Timestamp"];
-        } & unknown;
-        AgentResourceUpgradeApplyRequest: {
-            previewId: components["schemas"]["Identifier"];
-            idempotencyKey: components["schemas"]["Identifier"];
-        };
-        AgentResourceUpgradeApplyResult: {
-            results: components["schemas"]["AgentResourceUpgradeResult"][];
-        };
-        AgentResourceUpgradeResult: {
-            target: components["schemas"]["ReleaseTarget"];
-            /** Format: int64 */
-            expectedRevision: number;
-            /** @enum {string} */
-            status: "ready" | "blocked" | "draft_created";
-            changes: components["schemas"]["AgentResourceUpgradeChange"][];
-            blockers: components["schemas"]["ResourcePreflightFinding"][];
-            draftId?: components["schemas"]["Identifier"];
-            /** Format: int64 */
-            draftVersion?: number;
-        };
-        ReleaseTarget: {
-            agentId: components["schemas"]["Identifier"];
-            projectId?: components["schemas"]["Identifier"];
-            workspaceId?: components["schemas"]["Identifier"];
-        };
-        AgentResourceUpgradeChange: {
-            field: string;
-            before: components["schemas"]["AgentResourceReference"];
-            after: components["schemas"]["AgentResourceReference"];
-        };
-        AgentResourceUpgradePreviewRequest: {
-            /** Format: int64 */
-            fromRevision: number;
-            /** Format: int64 */
-            toRevision: number;
-            targets: components["schemas"]["AgentResourceUpgradeTarget"][];
-        };
-        AgentResourceUpgradeTarget: {
-            target: components["schemas"]["ReleaseTarget"];
-            /** Format: int64 */
-            expectedRevision: number;
-        };
-        AgentResourceUpgradePreview: {
-            previewId: components["schemas"]["Identifier"];
-            expiresAt: components["schemas"]["Timestamp"];
-            results: components["schemas"]["AgentResourceUpgradeResult"][];
         };
         AgentResourceUsagePage: {
-            usage: components["schemas"]["AgentResourceUsage"][];
-            /** Format: int64 */
-            total: number;
-            nextCursor?: components["schemas"]["TaskCursor"];
+            items: components["schemas"]["AgentResourceUsage"][];
         };
         AgentResourceUsage: {
-            ref: components["schemas"]["AgentResourceReference"];
-            target: components["schemas"]["ReleaseTarget"];
-            /** Format: int64 */
-            targetRevision: number;
-            fields: string[];
+            agentId: components["schemas"]["Identifier"];
+            alias: string;
+            agentName: string;
+            /** @description 掛載的資源版本。 */
+            revision: components["schemas"]["PositiveInteger"];
+            /** @description 是 Agent 目前編輯中的設定。 */
+            current: boolean;
+            /** @description 用戶端目前使用的版本。 */
+            serving: boolean;
         };
         AgentResourceVersionPage: {
             versions: (components["schemas"]["AgentResourceVersion"] & unknown)[];
@@ -2580,52 +1599,20 @@ export interface components {
         AuditEvent: {
             id: components["schemas"]["Identifier"];
             /** @description 操作對象。發布與覆核事件為目標的發布別名。 */
-            subject?: string;
+            subject: string;
+            /** @description 變更後的主要設定，欄位依 action 而異。不含憑證、Token 或密鑰。 */
+            details?: {
+                [key: string]: unknown;
+            };
             at: components["schemas"]["Timestamp"];
+            /** @description 操作名稱。日後可能新增其他值。 */
             action: string;
             outcome: string;
             projectId?: components["schemas"]["Identifier"];
-            workspaceId?: components["schemas"]["Identifier"];
-            userId?: components["schemas"]["Identifier"];
-            taskId?: components["schemas"]["Identifier"];
-            agentId?: components["schemas"]["Identifier"];
-            attemptId?: components["schemas"]["Identifier"];
-            nodeId?: components["schemas"]["Identifier"];
-            toolId?: components["schemas"]["Identifier"];
-            requestId?: components["schemas"]["Identifier"];
-            modelRoute?: string;
-            policyVersion?: components["schemas"]["PositiveInteger"];
-            actor?: components["schemas"]["AdminActor"];
-            credentialId?: components["schemas"]["Identifier"];
-            targetActorId?: components["schemas"]["Identifier"];
-            draftId?: components["schemas"]["Identifier"];
-            draftVersion?: components["schemas"]["PositiveInteger"];
-            changeReasonCode?: components["schemas"]["Identifier"];
-            revision?: components["schemas"]["PositiveInteger"];
-            previousRevision?: components["schemas"]["PositiveInteger"];
-            restoredFromRevision?: components["schemas"]["PositiveInteger"];
-            lifecycleChange?: components["schemas"]["AgentLifecycleChange"];
-            reasonCode?: string;
-            /** @description 緊急登入理由，供有權查閱此事件的 superadmin 讀取。 */
-            reason?: string;
-            resourceId?: components["schemas"]["Identifier"];
-        };
-        /** @description 有欄位讀取權時回傳所用的 grant 範圍、基準版本、責任人與用途前後值。 */
-        AgentLifecycleChange: {
-            scope: components["schemas"]["Scope"];
-            baseRevision: components["schemas"]["NonNegativeInteger"];
-            changes: components["schemas"]["ReleaseChange"][];
-        };
-        ReleaseChange: {
-            field: string;
-            before: unknown;
-            after: unknown;
+            workspaceId: components["schemas"]["Identifier"];
+            actor: components["schemas"]["AdminActor"];
         };
         CostCurrency: string;
-        /** @enum {string} */
-        CostSource: "task_fee" | "managed_model" | "external" | "remote";
-        /** @enum {string} */
-        CostAtBasis: "charged" | "reserved" | "attempt_claimed" | "task_created";
         AdminCostPage: {
             entries: components["schemas"]["AdminCostEntry"][];
             totals: components["schemas"]["AdminCostTotal"][];
@@ -2633,71 +1620,28 @@ export interface components {
             from: components["schemas"]["Timestamp"];
             before: components["schemas"]["Timestamp"];
             nextOffset?: number;
-            byPriceVersion: components["schemas"]["OperationsPriceTotal"][];
         };
+        /** @description Agent 回報的一筆用量。 */
         AdminCostEntry: {
-            target?: components["schemas"]["OperationsTarget"] | null;
-            effectiveAgentId?: components["schemas"]["Identifier"] | null;
-            /** @enum {unknown} */
-            executionKind?: "production" | "rehearsal" | "evaluation";
-            source: components["schemas"]["CostSource"];
             at: components["schemas"]["Timestamp"];
-            atBasis: components["schemas"]["CostAtBasis"];
-            projectId: components["schemas"]["Identifier"];
             workspaceId: components["schemas"]["Identifier"];
-            agentId?: components["schemas"]["Identifier"];
+            projectId: components["schemas"]["Identifier"];
             taskId: components["schemas"]["Identifier"];
             attemptId?: components["schemas"]["Identifier"];
-            requestId?: components["schemas"]["Identifier"];
-            routeAttempt?: components["schemas"]["PositiveInteger"];
-            routeKey?: components["schemas"]["Identifier"];
-            agentRevision?: components["schemas"]["PositiveInteger"];
-            assignmentRevision?: components["schemas"]["PositiveInteger"];
-            periodStart?: components["schemas"]["Timestamp"];
-            periodEnd?: components["schemas"]["Timestamp"];
-            /** @enum {string} */
-            state: "reserved" | "started" | "pending" | "settled" | "released" | "unknown";
-            /** @enum {string} */
-            outcome?: "pending" | "reserved" | "succeeded" | "failed" | "unknown" | "not_sent";
-            reasonCode: string;
-            currency: components["schemas"]["CostCurrency"] | null;
-            taskFeeMinor: components["schemas"]["CostUnsigned"] | null;
-            inputTokens: components["schemas"]["CostUnsigned"] | null;
-            outputTokens: components["schemas"]["CostUnsigned"] | null;
-            estimatedCostMicros: components["schemas"]["CostUnsigned"] | null;
-            heldMicros: components["schemas"]["CostUnsigned"] | null;
-            keyId: components["schemas"]["Identifier"] | null;
-            keyLineageId: components["schemas"]["Identifier"] | null;
-            consumerId?: string;
-            principalId?: string;
-            publicationId?: string;
-            publicationRevision?: number;
-            remote?: {
-                priceMinor: string;
-                usageCount: string | null;
-                usageSource: string;
-                reconciliationState: string;
-            };
-        };
-        OperationsTarget: {
-            /** @enum {unknown} */
-            type: "agent" | "group";
-            id: components["schemas"]["Identifier"];
+            agentId?: components["schemas"]["Identifier"];
+            currency: components["schemas"]["CostCurrency"];
+            inputTokens: components["schemas"]["CostUnsigned"];
+            outputTokens: components["schemas"]["CostUnsigned"];
+            estimatedCostMicros: components["schemas"]["CostUnsigned"];
         };
         /** @description 精確的非負十進位整數。名稱以 Micros 結尾的金額，單位為幣別一單位的百萬分之一，例如 USD 的 12500 為 0.0125 美元，與 Agent 回報的 estimatedCost 同一基準。 */
         CostUnsigned: string;
         AdminCostTotal: {
-            currency: components["schemas"]["CostCurrency"] | null;
-            successfulTaskFeesMinor: components["schemas"]["CostUnsigned"] | null;
-            inputTokens: components["schemas"]["CostUnsigned"] | null;
-            outputTokens: components["schemas"]["CostUnsigned"] | null;
-            estimatedCostMicros: components["schemas"]["CostUnsigned"] | null;
-            heldMicros: components["schemas"]["CostUnsigned"] | null;
-            incompleteUsageAttempts: number;
-            externalAttempts: number;
-            /** @description 只在 groupBy=keyLineage 時提供。 */
-            keyLineageId?: components["schemas"]["Identifier"] | null;
-            pendingRemoteAttempts?: number;
+            currency: components["schemas"]["CostCurrency"];
+            entryCount: components["schemas"]["NonNegativeInteger"];
+            inputTokens: components["schemas"]["CostUnsigned"];
+            outputTokens: components["schemas"]["CostUnsigned"];
+            estimatedCostMicros: components["schemas"]["CostUnsigned"];
         };
         AdminCostBudgetAlert: {
             workspaceId: components["schemas"]["Identifier"];
@@ -2717,32 +1661,6 @@ export interface components {
             status: "normal" | "warning" | "shadow_limit_reached" | "hard_limit_reached";
             version: number;
         };
-        OperationsPriceTotal: {
-            projectId: components["schemas"]["Identifier"];
-            modelId: components["schemas"]["Identifier"];
-            modelRoute: string;
-            routeKey: components["schemas"]["Identifier"];
-            priceVersion: components["schemas"]["PositiveInteger"];
-            periodStart: components["schemas"]["Timestamp"];
-            periodEnd: components["schemas"]["Timestamp"];
-            entryCount: components["schemas"]["PositiveInteger"];
-            currency: components["schemas"]["CostCurrency"] | null;
-            successfulTaskFeesMinor: components["schemas"]["CostUnsigned"] | null;
-            inputTokens: components["schemas"]["CostUnsigned"] | null;
-            outputTokens: components["schemas"]["CostUnsigned"] | null;
-            estimatedCostMicros: components["schemas"]["CostUnsigned"] | null;
-            heldMicros: components["schemas"]["CostUnsigned"] | null;
-            unresolvedModelAttempts: number;
-            incompleteUsageAttempts: number;
-            externalAttempts: number;
-        };
-        EffectivePermission: {
-            action: components["schemas"]["Identifier"];
-            scope: components["schemas"]["Scope"];
-            assignmentIds: components["schemas"]["Identifier"][];
-            /** @enum {unknown} */
-            reasonCode: "role_assignment";
-        };
         ConsumerEventDelivery: {
             id: components["schemas"]["Identifier"];
             eventId: components["schemas"]["Identifier"];
@@ -2758,26 +1676,29 @@ export interface components {
         PutConsumerEventSubscription: {
             /**
              * Format: uri
-             * @description HTTPS。隔離測試可依設定使用 HTTP loopback。
+             * @description 必須使用 HTTPS，不能指向內部網路。
              */
             url: string;
             eventTypes: components["schemas"]["ConsumerEventType"][];
-            workspaceId?: components["schemas"]["Identifier"] | null;
-            projectId?: components["schemas"]["Identifier"] | null;
+            workspaceId: components["schemas"]["Identifier"];
+            projectId: components["schemas"]["Identifier"];
             enabled: boolean;
         };
-        /** @enum {string} */
-        ConsumerEventType: "budget.warning" | "budget.exhausted" | "key.cost_warning" | "key.expiring" | "key.idle" | "key.suspended" | "key.resumed" | "key.revoked" | "key.rotation_completed" | "key.leaked" | "key.pending_approval" | "key.request_decided" | "key.handover_pending" | "review.due" | "review.overdue" | "project.status_changed";
+        /**
+         * @description 日後可能新增其他類型，只會送給有訂閱的接收端。
+         * @enum {string}
+         */
+        ConsumerEventType: "task.updated" | "publication.changed";
         ConsumerEventSubscription: {
             id: components["schemas"]["Identifier"];
             /**
              * Format: uri
-             * @description HTTPS。隔離測試可依設定使用 HTTP loopback。
+             * @description 必須使用 HTTPS，不能指向內部網路。
              */
             url: string;
             eventTypes: components["schemas"]["ConsumerEventType"][];
-            workspaceId: components["schemas"]["Identifier"] | null;
-            projectId: components["schemas"]["Identifier"] | null;
+            workspaceId: components["schemas"]["Identifier"];
+            projectId: components["schemas"]["Identifier"];
             enabled: boolean;
             /** @description 僅在建立或輪替時回傳一次。 */
             secret?: string;
@@ -2789,93 +1710,20 @@ export interface components {
             /** @description 僅在建立或輪替時回傳一次。 */
             secret: string;
         };
-        IdentifierList: components["schemas"]["Identifier"][];
         CredentialLifetime: {
             /** @description 指定未來時間。省略或 null 時由核發起算 365 天。 */
             expiresAt?: components["schemas"]["NullableTimestamp"];
         };
-        ReleaseGovernance: {
-            enabled: boolean;
-            globalEnabled: boolean;
-            projectEnabled: boolean;
-            projectId?: components["schemas"]["Identifier"];
-        };
-        PutReleaseGovernanceRequest: {
-            enabled: boolean;
-        };
-        ReleaseInbox: {
-            /** @description 查詢篩選範圍。空物件查詢有效管理 grant 的聯集。 */
-            scope: components["schemas"]["Scope"];
-            observedAt: components["schemas"]["Timestamp"];
-            assignmentCount: components["schemas"]["NonNegativeInteger"];
-            pendingReviewCount: components["schemas"]["NonNegativeInteger"];
-            drafts: components["schemas"]["ReleaseInboxDraft"][];
-            nextCursor?: string;
-        };
-        ReleaseInboxDraft: {
-            target: components["schemas"]["ReleaseTarget"];
-            agentName?: string;
-            draftId: components["schemas"]["Identifier"];
-            draftVersion: components["schemas"]["PositiveInteger"];
-            changeReasonCode: components["schemas"]["Identifier"];
-            updatedAt: components["schemas"]["Timestamp"];
-        };
-        RoleAssignments: {
-            assignments: components["schemas"]["RoleAssignment"][];
-        };
-        RoleAssignment: {
-            id: components["schemas"]["Identifier"];
-            /** @enum {string} */
-            role: "superadmin" | "ai manager" | "workspace admin" | "workspace manager" | "business manager" | "audit";
-            scope: components["schemas"]["Scope"];
-            actorId?: components["schemas"]["Identifier"];
-            groupId?: string;
-            /** Format: uri */
-            issuer?: string;
-            permissions?: ("audit.export" | "key.leak.report")[];
-            revision: number;
-            revokedAt?: components["schemas"]["Timestamp"];
-        };
-        PutRoleAssignment: {
-            /** @enum {string} */
-            role: "superadmin" | "ai manager" | "workspace admin" | "workspace manager" | "business manager" | "audit";
-            scope: components["schemas"]["Scope"];
-            actorId?: components["schemas"]["Identifier"];
-            subject?: string;
-            groupId?: string;
-            permissions?: ("audit.export" | "key.leak.report")[];
-            reason: string;
-        } & (unknown | unknown | unknown);
-        RoleAssignmentRevocationReason: {
-            reason: string;
-        };
         LoginRequest: {
-            /** @description 部署時設定的平台 bootstrap 或具名緊急 token。 */
+            /** @description 部署時設定的管理 token。 */
             adminToken: string;
-            /** @description 緊急登入必填，記入稽核。 */
+            /** @description 登入原因，選填，記入稽核。 */
             reason?: string;
         };
         LoggedInSession: components["schemas"]["AdminSession"];
         AdminSession: {
             actor: components["schemas"]["AdminActor"];
-            assignments: {
-                id: components["schemas"]["Identifier"];
-                /** @enum {string} */
-                role: "superadmin" | "ai manager" | "workspace admin" | "workspace manager" | "business manager" | "audit";
-                scope: components["schemas"]["Scope"];
-                actorId?: components["schemas"]["Identifier"];
-                groupId?: string;
-                /** Format: uri */
-                issuer?: string;
-                permissions?: ("audit.export" | "key.leak.report")[];
-                revision: number;
-                revokedAt?: components["schemas"]["Timestamp"];
-                actions: components["schemas"]["Identifier"][];
-            }[];
-            workspaces: {
-                id: components["schemas"]["Identifier"];
-                projectIds: components["schemas"]["Identifier"][];
-            }[];
+            assignments: components["schemas"]["RoleAssignment"][];
         };
         Workspaces: {
             workspaces: (components["schemas"]["Workspace"] | components["schemas"]["WorkspaceMenuItem"])[];
@@ -2906,18 +1754,12 @@ export interface components {
             workspaceId: components["schemas"]["Identifier"];
             id: components["schemas"]["CanonicalProjectId"];
             name: components["schemas"]["Label"];
-            background: components["schemas"]["Background"];
-            policyVersion: components["schemas"]["PositiveInteger"];
             limits: components["schemas"]["ProjectLimits"];
-            policy: components["schemas"]["Policy"];
-            modelRequestsUsed: components["schemas"]["NonNegativeInteger"];
-            modelRequestsReserved: components["schemas"]["NonNegativeInteger"];
             /**
              * @default active
              * @enum {string}
              */
             status: "active" | "suspended" | "archived";
-            statusReason: string | null;
             statusChangedAt: components["schemas"]["NullableTimestamp"];
             createdAt: components["schemas"]["Timestamp"];
             slug: components["schemas"]["ProjectSlug"];
@@ -2925,27 +1767,17 @@ export interface components {
         };
         /** @description 由 Gateway 產生且不可變更。 */
         CanonicalProjectId: string;
-        /** @description 提供給節點的 Project 背景，最多 32,768 個 UTF-8 位元組，且不可含 NUL。 */
-        Background: string;
         ProjectLimits: {
-            capabilities: components["schemas"]["IdentifierList"];
-            tools: components["schemas"]["IdentifierList"];
-            resourcePools: components["schemas"]["IdentifierList"];
-            modelIds: components["schemas"]["IdentifierList"];
-            /** @description 零代表暫停派工。 */
-            maxConcurrency: components["schemas"]["NonNegativeInteger"];
-            modelRequestBudget: components["schemas"]["NonNegativeInteger"];
-            /** @description Key 每秒請求數的設定上限。省略或為零時不限。 */
-            rateLimitRps?: components["schemas"]["NonNegativeInteger"];
-        };
-        Policy: {
-            capabilities: components["schemas"]["IdentifierList"];
-            tools: components["schemas"]["IdentifierList"];
-            resourcePools: components["schemas"]["IdentifierList"];
-            modelIds: components["schemas"]["IdentifierList"];
-            /** @description 零代表暫停派工。 */
-            maxConcurrency: components["schemas"]["NonNegativeInteger"];
-            modelRequestBudget: components["schemas"]["NonNegativeInteger"];
+            /**
+             * Format: int64
+             * @description 同時執行的任務上限。零代表不限。
+             */
+            maxConcurrency: number;
+            /**
+             * Format: int64
+             * @description 每秒請求數上限。零代表不限。
+             */
+            rateLimitRps: number;
         };
         /** @description Workspace 內唯一，PATCH 省略時保留，傳 null 清除。 */
         ProjectSlug: string | null;
@@ -2959,60 +1791,27 @@ export interface components {
         };
         CreateProjectRequest: {
             name: components["schemas"]["Label"];
-            /** @description 省略或為 null 時使用空字串。 */
-            background?: components["schemas"]["Background"] | null;
             limits?: components["schemas"]["ProjectLimitsInput"] | null;
-            policy?: components["schemas"]["PolicyInput"] | null;
             slug?: components["schemas"]["ProjectSlug"];
         };
-        /** @description 省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。 */
+        /** @description 建立時省略或為 null 代表不限，更新時代表沿用既有值。 */
         ProjectLimitsInput: {
-            capabilities?: components["schemas"]["NullableIdentifierList"];
-            tools?: components["schemas"]["NullableIdentifierList"];
-            resourcePools?: components["schemas"]["NullableIdentifierList"];
-            modelIds?: components["schemas"]["NullableIdentifierList"];
             /**
              * Format: int64
-             * @description 零代表暫停派工。
-             * @default 0
+             * @description 同時執行的任務上限。零代表不限。
              */
             maxConcurrency?: number | null;
             /**
              * Format: int64
-             * @default 0
-             */
-            modelRequestBudget?: number | null;
-            /**
-             * Format: int64
-             * @description Key 每秒請求數的設定上限。零代表不限，更新時省略或為 null 會沿用既有值。
+             * @description 每秒請求數上限。零代表不限。
              */
             rateLimitRps?: number | null;
-        };
-        NullableIdentifierList: components["schemas"]["Identifier"][] | null;
-        /** @description 省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。 */
-        PolicyInput: {
-            capabilities?: components["schemas"]["NullableIdentifierList"];
-            tools?: components["schemas"]["NullableIdentifierList"];
-            resourcePools?: components["schemas"]["NullableIdentifierList"];
-            modelIds?: components["schemas"]["NullableIdentifierList"];
-            /**
-             * Format: int64
-             * @description 零代表暫停派工。
-             * @default 0
-             */
-            maxConcurrency?: number | null;
-            /**
-             * Format: int64
-             * @default 0
-             */
-            modelRequestBudget?: number | null;
         };
         UpdateProjectRequest: {
             /** @description 省略或為 null 時沿用既有名稱。 */
             name?: components["schemas"]["Label"] | null;
-            /** @description 省略或為 null 時沿用既有背景。可使用空字串清除。 */
-            background?: components["schemas"]["Background"] | null;
             slug?: components["schemas"]["ProjectSlug"];
+            limits?: components["schemas"]["ProjectLimitsInput"] | null;
         };
         TaskBudgetReport: {
             /** @enum {string} */
@@ -3082,8 +1881,8 @@ export interface components {
         WorkspaceGrant: {
             projectId: components["schemas"]["CanonicalProjectId"];
             enabled: boolean;
-            actions: ("discover" | "invoke" | "read" | "resume" | "cancel" | "requestAgent" | "registerSkill" | "registerHarness")[];
-            /** @description 限 Project 內別名或單一 *。純申請動作可用空陣列。 */
+            actions: ("discover" | "invoke" | "read" | "resume" | "cancel")[];
+            /** @description 限 Project 內的發布別名，或單一 * 代表全部。 */
             targets: string[];
             /** @default false */
             createSubproject: boolean;
@@ -3124,8 +1923,6 @@ export interface components {
             /** @enum {string} */
             status: "active" | "suspended" | "expired" | "revoked";
             suspendedReason: string | null;
-            /** @enum {string} */
-            handoverState: "none" | "pending" | "suspended_pending";
             /**
              * @description 0 表示未設定 Key 每秒請求數上限。
              * @default 0
@@ -3146,7 +1943,7 @@ export interface components {
             name: components["schemas"]["Label"];
             expiresAt?: components["schemas"]["NullableTimestamp"];
             /** @enum {string} */
-            environment: "non_prod";
+            environment: "prod" | "non_prod";
             owner: components["schemas"]["Identifier"];
             owningTeam: components["schemas"]["Identifier"];
             description?: components["schemas"]["Label"] | null;
@@ -3195,11 +1992,6 @@ export interface components {
         GovernanceClaimKeyRequest: {
             owningTeam?: components["schemas"]["Identifier"];
             revision: number;
-        };
-        GovernanceCostAlert: {
-            /** @enum {string} */
-            period: "day" | "month";
-            warningMicros: components["schemas"]["CostUnsigned"];
         };
         KeyReasonRequest: {
             revision: number;
@@ -3256,6 +2048,8 @@ export interface components {
             reviewedAt?: components["schemas"]["Timestamp"];
             /** @description 覆核人核准或退回時填寫的原因。 */
             decisionReason?: string;
+            /** @description 核准後各成員 Agent 掛載的 Skill 與 Harness，與目前發布的版本對照。只在待審時提供，並只列出有掛載的成員。 */
+            mounts?: components["schemas"]["MountChange"][];
         };
         ReviewRequest: {
             /** @enum {string} */
@@ -3296,6 +2090,24 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** @description 直連 Agent 目前公布的 Agent Card 與已核准版本的比對結果。只供察看，不影響派工。未發布、沒有 Card 網址或尚未比對時省略。 */
+        UpstreamCardCheck: {
+            /**
+             * @description matched 為一致，drifted 為內容不同，failed 為無法取得。曾發現不同但最近一次無法取得時，仍為 drifted 並附上 error。
+             * @enum {string}
+             */
+            status: "matched" | "drifted" | "failed";
+            /** @description 比對所用的已核准版本。 */
+            revision: components["schemas"]["PositiveInteger"];
+            checkedAt: components["schemas"]["Timestamp"];
+            /** @description 內容不同的 Card 頂層欄位。 */
+            changes: string[];
+            /**
+             * @description 最近一次無法取得 Card 的原因。
+             * @enum {string}
+             */
+            error?: "unreachable" | "unauthorized" | "http_status" | "invalid_card" | "credential_unavailable" | "blocked_by_allowlist";
+        };
         UpstreamAgentSummary: {
             id: components["schemas"]["Identifier"];
             alias: string;
@@ -3315,6 +2127,7 @@ export interface components {
             publicationRevision: components["schemas"]["PositiveInteger"];
             /** @description 可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。 */
             publishableRevision?: components["schemas"]["PositiveInteger"];
+            cardCheck?: components["schemas"]["UpstreamCardCheck"];
             revision: components["schemas"]["PositiveInteger"];
         };
         UpstreamAgentList: {
@@ -3339,8 +2152,14 @@ export interface components {
             publicationRevision: components["schemas"]["PositiveInteger"];
             /** @description 可以送審發布的版本，送審發布時指定這個版本。核准前，用戶端仍使用 publicationRevision。目前內容已核准時省略。 */
             publishableRevision?: components["schemas"]["PositiveInteger"];
+            cardCheck?: components["schemas"]["UpstreamCardCheck"];
             revision: components["schemas"]["PositiveInteger"];
             endpoint: string;
+            /**
+             * Format: uri
+             * @description 讀取 Agent Card 的網址。Card 不是從網址讀取時省略。
+             */
+            cardUrl?: string;
             authType: components["schemas"]["UpstreamAuthType"];
             authConfig: components["schemas"]["UpstreamAuthConfig"];
             credentialConfigured: boolean;
@@ -3348,6 +2167,7 @@ export interface components {
                 [key: string]: unknown;
             };
             runtimeMeta: components["schemas"]["UpstreamRuntimeMeta"];
+            resources: components["schemas"]["AgentMount"][];
         };
         CreateUpstreamAgentRequest: {
             alias: string;
@@ -3363,16 +2183,25 @@ export interface components {
             capacity?: number;
             /** @default true */
             enabled?: boolean;
+            /** @description 這個 Agent 掛載的 Skill 與 Harness，依陣列順序送出。版本須已發布且未撤銷，同一資源只能掛一個版本，全文合計不超過 262,144 bytes。直連 Agent 的 Agent Card 須宣告支援 resource-mount/v1。變更會產生新版本，核准後才生效。 */
+            resources?: components["schemas"]["MountResource"][];
         };
         UpdateUpstreamAgentRequest: {
             name?: string;
             endpoint?: string;
+            /**
+             * Format: uri
+             * @description 重新讀取這個網址的 Agent Card 並存成新版本，送審核准後用戶端才會使用。沒有提供 endpoint 時沿用目前的端點。Card 需要驗證時須一併提供 credential，不會使用已儲存的憑證。只適用直連 Agent。
+             */
+            cardUrl?: string;
             authType?: components["schemas"]["UpstreamAuthType"];
             authConfig?: components["schemas"]["UpstreamAuthConfig"];
             credential?: string | null;
             capacity?: number;
             enabled?: boolean | null;
             expectedRevision: components["schemas"]["PositiveInteger"];
+            /** @description 這個 Agent 掛載的 Skill 與 Harness，依陣列順序送出。版本須已發布且未撤銷，同一資源只能掛一個版本，全文合計不超過 262,144 bytes。直連 Agent 的 Agent Card 須宣告支援 resource-mount/v1。變更會產生新版本，核准後才生效。提供時整份替換，省略時沿用。 */
+            resources?: components["schemas"]["MountResource"][];
         };
         ProbeUpstreamAgentRequest: {
             /** Format: uri */
@@ -3410,11 +2239,119 @@ export interface components {
             correlationId?: string;
             payload?: unknown;
         };
+        /**
+         * @description member 只在被指派的專案有權限。
+         * @enum {string}
+         */
+        WorkspaceRole: "superadmin" | "workspace admin" | "audit" | "member";
+        /** @enum {string} */
+        ProjectRole: "project admin";
+        /** @description 有 projectId 時為專案角色，否則為工作區角色。 */
+        RoleAssignment: {
+            workspaceId: components["schemas"]["Identifier"];
+            projectId?: components["schemas"]["Identifier"];
+            /** @enum {string} */
+            role: "superadmin" | "workspace admin" | "audit" | "member" | "project admin";
+        };
+        ProjectMembership: {
+            projectId: components["schemas"]["Identifier"];
+            role: components["schemas"]["ProjectRole"];
+        };
+        WorkspaceMember: {
+            userId: components["schemas"]["Identifier"];
+            login: components["schemas"]["LoginName"];
+            /** @description 停用的帳號無法登入，角色仍保留。 */
+            enabled: boolean;
+            role: components["schemas"]["WorkspaceRole"];
+            projects: components["schemas"]["ProjectMembership"][];
+        };
+        WorkspaceMembers: {
+            members: components["schemas"]["WorkspaceMember"][];
+        };
+        PutWorkspaceMember: {
+            role: components["schemas"]["WorkspaceRole"];
+            /** @description 整份替換專案角色。省略時沿用，空陣列代表全部移除。 */
+            projects?: components["schemas"]["ProjectMembership"][];
+        };
+        AdminUser: {
+            id: components["schemas"]["Identifier"];
+            login: components["schemas"]["LoginName"];
+            enabled: boolean;
+            /** @description 公司目錄中的 DN。null 代表不能以公司帳號登入。 */
+            directorySubject: string | null;
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        AdminUsers: {
+            users: components["schemas"]["AdminUser"][];
+        };
+        CreateAdminUserRequest: {
+            id: components["schemas"]["Identifier"];
+            login: components["schemas"]["LoginName"];
+            /** @description 公司目錄中的 DN。使用者以公司帳號登入時，依此對應到這個帳號。需已設定 LDAP。 */
+            directorySubject?: string | null;
+        };
+        UpdateAdminUserRequest: {
+            login?: components["schemas"]["LoginName"];
+            /** @description 停用會立即結束這個帳號的所有登入。 */
+            enabled?: boolean;
+            /** @description 公司目錄中的 DN。省略時沿用，null 會移除對應。 */
+            directorySubject?: string | null;
+        };
+        MountResource: {
+            resourceId: components["schemas"]["Identifier"];
+            revision: components["schemas"]["PositiveInteger"];
+        };
+        MountedResource: {
+            resourceId: components["schemas"]["Identifier"];
+            /** @enum {string} */
+            kind: "skill" | "harness";
+            slug: string;
+            name: components["schemas"]["Label"];
+            revision: components["schemas"]["PositiveInteger"];
+        };
+        AgentMount: {
+            resourceId: components["schemas"]["Identifier"];
+            /** @enum {string} */
+            kind: "skill" | "harness";
+            slug: string;
+            name: components["schemas"]["Label"];
+            revision: components["schemas"]["PositiveInteger"];
+            sha256: string;
+            latestRevision: components["schemas"]["PositiveInteger"];
+            /**
+             * @description revoked 代表這個版本已撤銷，Agent 換掉它之前不會再接到新的執行。
+             * @enum {string}
+             */
+            status: "published" | "revoked";
+            archived: boolean;
+            lastAssignedAt: components["schemas"]["NullableTimestamp"];
+            /** @description 這個 Agent 最近一次回報已載入這個版本的時間。 */
+            lastConfirmedAt: components["schemas"]["NullableTimestamp"];
+        };
+        MountChange: {
+            agentId: components["schemas"]["Identifier"];
+            agentName: string;
+            proposed: components["schemas"]["MountedResource"][];
+            /** @description 用戶端目前使用的版本。尚未發布時為空陣列。 */
+            current: components["schemas"]["MountedResource"][];
+        };
+        /** @description 登入名稱，全平台不可重複。 */
+        LoginName: string;
     };
     responses: {
         /** @description RFC 9457 Problem Details */
         Problem: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description 登入失敗次數過多。 */
+        LoginBlocked: {
+            headers: {
+                "Retry-After": components["headers"]["RetryAfter"];
                 [name: string]: unknown;
             };
             content: {
@@ -3432,10 +2369,6 @@ export interface components {
         AgentResourcePageLimit: number;
         AgentResourceCursor: components["schemas"]["TaskCursor"];
         AgentResourceId: components["schemas"]["Identifier"];
-        AgentResourceAttachmentDigest: string;
-        AgentResourceExpectedDraftVersion: number;
-        AgentResourcePolicyPreflightId: components["schemas"]["Identifier"];
-        AgentResourcePolicyDisableId: components["schemas"]["Identifier"];
         AgentResourceBeforeRevision: number;
         AgentResourceRevision: number;
         AgentResourceUsageRevision: number;
@@ -3445,19 +2378,13 @@ export interface components {
         ProjectFilter: components["schemas"]["Identifier"];
         /** @description 每次查詢的上限。空值同省略。 */
         AuditLimit: number;
-        OperationsTargetType: "agent" | "group";
-        OperationsTargetID: components["schemas"]["Identifier"];
-        /** @description 比對實際執行的 Agent。成本依該筆收據或成功費的 attempt 比對。 */
-        OperationsEffectiveAgentID: components["schemas"]["Identifier"];
-        OperationsExecutionKind: "production" | "rehearsal" | "evaluation";
-        /** @description 依送件時的公司 Agent ID 精確篩選。省略取所有任務，空值只取未記錄 Agent 的任務。 */
-        AdminAgentFilter: components["schemas"]["Identifier"] | "";
+        /** @description 只列出由這個 Agent 執行的用量。 */
+        AdminAgentFilter: components["schemas"]["Identifier"];
         /** @description RFC 3339 起點，包含邊界。 */
         AdminFrom: string;
         /** @description RFC 3339 終點，不包含邊界。 */
         AdminBefore: string;
         ConsumerEventID: components["schemas"]["Identifier"];
-        CredentialId: components["schemas"]["Identifier"];
         /** @description 回傳 ID 及名稱投影。 */
         MenuView: "menu";
         /** @description Workspace ID。 */
@@ -3466,18 +2393,20 @@ export interface components {
         ProjectId: components["schemas"]["CanonicalProjectId"];
         /** @description Workspace API Key 譜系 ID，輪替後不變。 */
         Lineage: components["schemas"]["Identifier"];
-        ConsumerCostCurrency: components["schemas"]["CostCurrency"];
+        /** @description 管理者帳號 ID。 */
+        UserId: components["schemas"]["Identifier"];
     };
     requestBodies: never;
     headers: {
         /** @description Gateway 回應禁止儲存在快取。 */
         CacheControl: "no-store";
         NoSniff: "nosniff";
-        AgentResourcePolicyETag: components["schemas"]["AgentResourcePolicyETag"];
         /** @description gateway_admin_session 的 Path 為公開部署前綴加 /v1/admin，具 HttpOnly 與 SameSite=Strict。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。一般會話存續 28,800 秒，緊急會話存續 3,600 秒。 */
         SessionCookie: string;
         /** @description 以空值及 Max-Age=0 清除 gateway_admin_session。Path 為公開部署前綴加 /v1/admin，屬性與登入時相同。 */
         ExpiredSessionCookie: string;
+        /** @description 可再試之前的秒數。 */
+        RetryAfter: number;
     };
     pathItems: never;
 }
@@ -3722,7 +2651,7 @@ export interface operations {
         };
         responses: {
             /** @description 成功 */
-            200: {
+            201: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
                     [name: string]: unknown;
@@ -3772,38 +2701,6 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getSubprojectAccessImpact: {
-        parameters: {
-            query: {
-                accessClient: components["schemas"]["TenantClientId"];
-            };
-            header?: never;
-            path: {
-                workspaceId: components["schemas"]["Identifier"];
-                projectId: components["schemas"]["TenantProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SubprojectImpact"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
         };
@@ -4023,1153 +2920,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    listPlatformAgentResources: {
-        parameters: {
-            query?: {
-                kind?: components["parameters"]["AgentResourceKindFilter"];
-                status?: components["parameters"]["AgentResourceStatusFilter"];
-                /** @description 依 slug 或 name 搜尋，最多 128 個 UTF-8 位元組。 */
-                q?: components["parameters"]["AgentResourceQuery"];
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                cursor?: components["parameters"]["AgentResourceCursor"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 依資源範圍查詢 Harness 與 Skill */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    createPlatformAgentResource: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateAgentResourceRequest"];
-            };
-        };
-        responses: {
-            /** @description 原子建立資源與初始草稿 */
-            201: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CreatedAgentResource"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            413: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getPlatformAgentResource: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢資源中繼資料 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResource"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    archivePlatformAgentResource: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceLifecycleRequest"];
-            };
-        };
-        responses: {
-            /** @description 封存資源並保留既有引用 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResource"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getPlatformAgentResourceDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取開啟中的草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceDraft"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putPlatformAgentResourceDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutAgentResourceDraftRequest"];
-            };
-        };
-        responses: {
-            /** @description 使用樂觀鎖新增或完整取代草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceDraft"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            413: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    approvePlatformAgentResourceDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReviewAgentResourceDraftRequest"];
-            };
-        };
-        responses: {
-            /** @description 以獨立具名管理者核准當版草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceReview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putPlatformAgentResourceAttachment: {
-        parameters: {
-            query: {
-                expectedDraftVersion: components["parameters"]["AgentResourceExpectedDraftVersion"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                sha256: components["parameters"]["AgentResourceAttachmentDigest"];
-            };
-            cookie?: never;
-        };
-        /** @description 原始附件，一檔最多 8,388,608 位元組。 */
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            /** @description 附件已核對並綁定於目前草稿。 */
-            204: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            413: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    preflightPlatformAgentResourceDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceDraftVersionRequest"];
-            };
-        };
-        responses: {
-            /** @description 預檢當前草稿版本 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePreflight"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    rejectPlatformAgentResourceDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReviewAgentResourceDraftRequest"];
-            };
-        };
-        responses: {
-            /** @description 以獨立具名管理者駁回當版草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceReview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getAgentResourcePolicy: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取平台資源目前的政策版 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    ETag: components["headers"]["AgentResourcePolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyRevision"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getAgentResourcePolicyDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取當前政策草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    ETag: components["headers"]["AgentResourcePolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyDraft"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putAgentResourcePolicyDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyDraftRequest"];
-            };
-        };
-        responses: {
-            /** @description 依預期版本完整更新政策草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    ETag: components["headers"]["AgentResourcePolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyDraft"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    approveAgentResourcePolicyDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyReviewRequest"];
-            };
-        };
-        responses: {
-            /** @description 核准固定政策草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyReview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    preflightAgentResourcePolicyDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyDraftVersionRequest"];
-            };
-        };
-        responses: {
-            /** @description 固定候選政策的預檢及影響摘要 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyPreflight"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listAgentResourcePolicyPreflightImpacts: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                cursor?: components["parameters"]["AgentResourceCursor"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                preflightId: components["parameters"]["AgentResourcePolicyPreflightId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢預檢影響明細 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyImpactPage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    rejectAgentResourcePolicyDraft: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyReviewRequest"];
-            };
-        };
-        responses: {
-            /** @description 駁回固定政策草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyReview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    emergencyDisableAgentResourcePolicy: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyDisableRequest"];
-            };
-        };
-        responses: {
-            /** @description 原子封鎖指定範圍的資源及其交付 */
-            202: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyDisable"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getAgentResourcePolicyDisableProgress: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                cursor?: components["parameters"]["AgentResourceCursor"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                disableId: components["parameters"]["AgentResourcePolicyDisableId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢封鎖後的逐目標處置 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyDisableProgress"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    publishAgentResourcePolicy: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourcePolicyPublishRequest"];
-            };
-        };
-        responses: {
-            /** @description 重新驗證並發布不可變政策 revision */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    ETag: components["headers"]["AgentResourcePolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyRevision"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listAgentResourcePolicyRevisions: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                beforeRevision?: components["parameters"]["AgentResourceBeforeRevision"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢平台資源政策歷史 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyRevisionPage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getAgentResourcePolicyRevision: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                revision: components["parameters"]["AgentResourceRevision"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢固定政策版 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    ETag: components["headers"]["AgentResourcePolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourcePolicyRevision"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    publishPlatformAgentResource: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PublishAgentResourceRequest"];
-            };
-        };
-        responses: {
-            /** @description 從當前草稿發布不可變版本 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceVersion"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    applyPlatformAgentResourceUpgrade: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceUpgradeApplyRequest"];
-            };
-        };
-        responses: {
-            /** @description 依預覽與目標版號分別建立發布草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceUpgradeApplyResult"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    previewPlatformAgentResourceUpgrade: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceUpgradePreviewRequest"];
-            };
-        };
-        responses: {
-            /** @description 預覽各發布目標的引用升級與阻擋原因 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceUpgradePreview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getPlatformAgentResourceUsage: {
-        parameters: {
-            query?: {
-                revision?: components["parameters"]["AgentResourceUsageRevision"];
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                cursor?: components["parameters"]["AgentResourceCursor"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 查詢已發布配置中的固定引用 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceUsagePage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listPlatformAgentResourceVersions: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                beforeRevision?: components["parameters"]["AgentResourceBeforeRevision"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 依版號遞減查詢版本中繼資料 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceVersionPage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getPlatformAgentResourceVersion: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                revision: components["parameters"]["AgentResourceRevision"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取固定版本與經授權的內容 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceVersion"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getPlatformAgentResourceAttachment: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                revision: components["parameters"]["AgentResourceRevision"];
-                sha256: components["parameters"]["AgentResourceAttachmentDigest"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 在授權範圍內的原始附件位元組。 */
-            200: {
-                headers: {
-                    "Content-Length"?: number;
-                    "Cache-Control"?: "no-store";
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": string;
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    revokePlatformAgentResourceVersion: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                resourceId: components["parameters"]["AgentResourceId"];
-                revision: components["parameters"]["AgentResourceRevision"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceLifecycleRequest"];
-            };
-        };
-        responses: {
-            /** @description 緊急撤銷固定版本 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceVersion"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     listAuditEvents: {
         parameters: {
             query?: {
@@ -5212,37 +2962,20 @@ export interface operations {
     listCosts: {
         parameters: {
             query?: {
-                targetType?: components["parameters"]["OperationsTargetType"];
-                targetId?: components["parameters"]["OperationsTargetID"];
-                /** @description 比對實際執行的 Agent。成本依該筆收據或成功費的 attempt 比對。 */
-                effectiveAgentId?: components["parameters"]["OperationsEffectiveAgentID"];
-                executionKind?: components["parameters"]["OperationsExecutionKind"];
-                attemptId?: components["schemas"]["Identifier"];
-                requestId?: components["schemas"]["Identifier"];
-                routeKey?: components["schemas"]["Identifier"];
-                routeAttempt?: number;
-                priceVersion?: components["schemas"]["PositiveInteger"];
                 /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
                 projectId?: components["parameters"]["ProjectFilter"];
                 /** @description 限制在指定 Workspace。 */
                 workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
-                /** @description 依送件時的公司 Agent ID 精確篩選。省略取所有任務，空值只取未記錄 Agent 的任務。 */
+                /** @description 只列出由這個 Agent 執行的用量。 */
                 agentId?: components["parameters"]["AdminAgentFilter"];
                 taskId?: components["schemas"]["Identifier"];
-                /** @description unknown 選取無法歸入幣別的帳務資料。 */
-                currency?: components["schemas"]["CostCurrency"] | "unknown";
-                source?: components["schemas"]["CostSource"];
-                atBasis?: components["schemas"]["CostAtBasis"];
+                currency?: components["schemas"]["CostCurrency"];
                 /** @description RFC 3339 起點，包含邊界。 */
                 from?: components["parameters"]["AdminFrom"];
                 /** @description RFC 3339 終點，不包含邊界。 */
                 before?: components["parameters"]["AdminBefore"];
                 limit?: number;
                 offset?: number;
-                /** @description 精確篩選明細與彙總。 */
-                keyLineageId?: components["schemas"]["Identifier"];
-                /** @description totals 按 Key 譜系與幣別彙總。 */
-                groupBy?: "key_lineage";
             };
             header?: {
                 /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
@@ -5253,7 +2986,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 逐筆明細、按幣別彙總及目前週期的預算警示。 */
+            /** @description 逐筆明細、按幣別彙總及目前週期的預算。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
@@ -5262,40 +2995,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminCostPage"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getWorkbenchEffectivePermission: {
-        parameters: {
-            query: {
-                action: components["schemas"]["Identifier"];
-                workspaceId?: components["schemas"]["Identifier"];
-                projectId?: components["schemas"]["Identifier"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EffectivePermission"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -5444,221 +3143,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    getGlobalReleaseGovernance: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取全域配置治理。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseGovernance"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putGlobalReleaseGovernance: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutReleaseGovernanceRequest"];
-            };
-        };
-        responses: {
-            /** @description 設定全域配置治理。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseGovernance"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getReleaseInbox: {
-        parameters: {
-            query?: {
-                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
-                projectId?: components["parameters"]["ProjectFilter"];
-                /** @description 限制在指定 Workspace。 */
-                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
-                /** @description 只取計數時使用 counts，省略 limit 與 cursor。 */
-                view?: "counts";
-                limit?: number;
-                /** @description 沿用篩選並原樣帶入上一頁的 nextCursor。 */
-                cursor?: string;
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 授權範圍的集合計數與當頁待審草稿。 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseInbox"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    listWorkbenchRoleAssignments: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleAssignments"];
-                };
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putWorkbenchRoleAssignment: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                assignmentId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutRoleAssignment"];
-            };
-        };
-        responses: {
-            /** @description 成功。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleAssignment"];
-                };
-            };
-            /** @description 成功。 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleAssignment"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    revokeWorkbenchRoleAssignment: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                assignmentId: components["schemas"]["Identifier"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoleAssignmentRevocationReason"];
-            };
-        };
-        responses: {
-            /** @description 已撤銷。 */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     getAdminSession: {
         parameters: {
             query?: never;
@@ -5720,6 +3204,7 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["LoginBlocked"];
             500: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
@@ -5790,6 +3275,7 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["LoginBlocked"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
@@ -6035,7 +3521,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 含狀態的 Project。 */
+            /** @description 專案。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
@@ -6346,51 +3832,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    putProjectAgentResourceAttachment: {
-        parameters: {
-            query: {
-                expectedDraftVersion: components["parameters"]["AgentResourceExpectedDraftVersion"];
-            };
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                resourceId: components["parameters"]["AgentResourceId"];
-                sha256: components["parameters"]["AgentResourceAttachmentDigest"];
-            };
-            cookie?: never;
-        };
-        /** @description 原始附件，一檔最多 8,388,608 位元組。 */
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            /** @description 附件已核對並綁定於目前草稿。 */
-            204: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            413: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     publishProjectAgentResource: {
         parameters: {
             query?: never;
@@ -6434,98 +3875,10 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    applyProjectAgentResourceUpgrade: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceUpgradeApplyRequest"];
-            };
-        };
-        responses: {
-            /** @description 依預覽與目標版號分別建立發布草稿 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceUpgradeApplyResult"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    previewProjectAgentResourceUpgrade: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                resourceId: components["parameters"]["AgentResourceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentResourceUpgradePreviewRequest"];
-            };
-        };
-        responses: {
-            /** @description 預覽各發布目標的引用升級與阻擋原因 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentResourceUpgradePreview"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     getProjectAgentResourceUsage: {
         parameters: {
             query?: {
                 revision?: components["parameters"]["AgentResourceUsageRevision"];
-                limit?: components["parameters"]["AgentResourcePageLimit"];
-                cursor?: components["parameters"]["AgentResourceCursor"];
             };
             header?: {
                 /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
@@ -6542,7 +3895,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 查詢已發布配置中的固定引用 */
+            /** @description 掛載這個資源的 Agent。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
@@ -6642,47 +3995,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    getProjectAgentResourceAttachment: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                resourceId: components["parameters"]["AgentResourceId"];
-                revision: components["parameters"]["AgentResourceRevision"];
-                sha256: components["parameters"]["AgentResourceAttachmentDigest"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 在授權範圍內的原始附件位元組。 */
-            200: {
-                headers: {
-                    "Content-Length"?: number;
-                    "Cache-Control"?: "no-store";
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": string;
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     revokeProjectAgentResourceVersion: {
         parameters: {
             query?: never;
@@ -6706,7 +4018,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 緊急撤銷固定版本 */
+            /** @description 已撤銷的版本。 */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["CacheControl"];
@@ -7119,87 +4431,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    putConsumerKeyCostAlert: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                /** @description Workspace API Key 譜系 ID，輪替後不變。 */
-                lineage: components["parameters"]["Lineage"];
-                currency: components["parameters"]["ConsumerCostCurrency"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GovernanceCostAlert"];
-            };
-        };
-        responses: {
-            /** @description 設定譜系的成本警示門檻 */
-            200: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GovernanceCostAlert"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    deleteConsumerKeyCostAlert: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-                /** @description Workspace API Key 譜系 ID，輪替後不變。 */
-                lineage: components["parameters"]["Lineage"];
-                currency: components["parameters"]["ConsumerCostCurrency"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 移除譜系的成本警示門檻 */
-            204: {
-                headers: {
-                    "Cache-Control": components["headers"]["CacheControl"];
-                    "X-Content-Type-Options": components["headers"]["NoSniff"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     resumeWorkspaceKey: {
         parameters: {
             query?: never;
@@ -7321,80 +4552,6 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    getProjectReleaseGovernance: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 讀取 Project 配置治理。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseGovernance"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            500: components["responses"]["Problem"];
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
-    putProjectReleaseGovernance: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
-                Origin?: components["parameters"]["AdminOrigin"];
-            };
-            path: {
-                /** @description Workspace ID。 */
-                workspaceId: components["parameters"]["WorkspaceId"];
-                /** @description Workspace 內的 Project ID。 */
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutReleaseGovernanceRequest"];
-            };
-        };
-        responses: {
-            /** @description 設定 Project 配置治理。 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseGovernance"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            403: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
             500: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
@@ -7523,38 +4680,6 @@ export interface operations {
             "5XX": components["responses"]["Problem"];
         };
     };
-    loginOAuth: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    code: string;
-                    /** Format: uri */
-                    redirectUri: string;
-                    state: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    "Set-Cookie": components["headers"]["SessionCookie"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LoggedInSession"];
-                };
-            };
-            "4XX": components["responses"]["Problem"];
-            "5XX": components["responses"]["Problem"];
-        };
-    };
     revokeAllClientKeys: {
         parameters: {
             query?: never;
@@ -7599,7 +4724,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsumerEventSubscription"][];
+                    "application/json": {
+                        items: components["schemas"]["ConsumerEventSubscription"][];
+                    };
                 };
             };
             "4XX": components["responses"]["Problem"];
@@ -7624,7 +4751,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentGroup"][];
+                    "application/json": {
+                        items: components["schemas"]["AgentGroup"][];
+                    };
                 };
             };
             "4XX": components["responses"]["Problem"];
@@ -7648,7 +4777,7 @@ export interface operations {
         };
         responses: {
             /** @description Success */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7737,7 +4866,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReleaseReview"][];
+                    "application/json": {
+                        items: components["schemas"]["ReleaseReview"][];
+                    };
                 };
             };
             "4XX": components["responses"]["Problem"];
@@ -7761,7 +4892,7 @@ export interface operations {
         };
         responses: {
             /** @description Success */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8239,6 +5370,219 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listWorkspaceMembers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path: {
+                /** @description Workspace ID。 */
+                workspaceId: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 列出工作區成員。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMembers"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    putWorkspaceMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path: {
+                /** @description Workspace ID。 */
+                workspaceId: components["parameters"]["WorkspaceId"];
+                /** @description 管理者帳號 ID。 */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutWorkspaceMember"];
+            };
+        };
+        responses: {
+            /** @description 加入成員或調整角色。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMember"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    deleteWorkspaceMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path: {
+                /** @description Workspace ID。 */
+                workspaceId: components["parameters"]["WorkspaceId"];
+                /** @description 管理者帳號 ID。 */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 移除成員。 */
+            204: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listAdminUsers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 列出管理者帳號。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUsers"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    createAdminUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdminUserRequest"];
+            };
+        };
+        responses: {
+            /** @description 建立管理者帳號。 */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUser"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    updateAdminUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path: {
+                /** @description 管理者帳號 ID。 */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAdminUserRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新管理者帳號。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUser"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
         };

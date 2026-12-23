@@ -25,15 +25,16 @@ func TestDiscoveryAndSend(t *testing.T) {
 				w.WriteHeader(304)
 				return
 			}
-			json.NewEncoder(w).Encode(AgentPage{Items: []Agent{{"bot", "http://" + r.Host + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}}})
+			json.NewEncoder(w).Encode(AgentPage{Items: []Agent{{Alias: "bot", CardURL: "http://" + r.Host + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}}})
 		case "/gw/v1/projects/id/agents/bot/http/v1/message:send":
 			var body Object
-			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("A2A-Extensions") != ReceiptURI || json.NewDecoder(r.Body).Decode(&body) != nil || body["message"] == nil {
+			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI || json.NewDecoder(r.Body).Decode(&body) != nil || body["message"] == nil {
 				t.Error("invalid send")
 			}
 			ioBody := `{"task":{"id":"t"}}`
 			w.Write([]byte(ioBody))
 		default:
+			w.Header().Set("Retry-After", "7")
 			w.WriteHeader(403)
 			w.Write([]byte(`{"title":"Denied","detail":"scope","status":403}`))
 		}
@@ -55,7 +56,7 @@ func TestDiscoveryAndSend(t *testing.T) {
 	}
 	_, err = c.GetAgent(ctx, "slug", "other")
 	var p *ProblemDetail
-	if !errors.As(err, &p) || p.Status != 403 || p.Title != "Denied" || p.Detail != "scope" || p.Type != "about:blank" {
+	if !errors.As(err, &p) || p.Status != 403 || p.Title != "Denied" || p.Detail != "scope" || p.Type != "about:blank" || p.RetryAfter != 7*time.Second {
 		t.Fatal(err)
 	}
 }
@@ -74,11 +75,11 @@ func TestReceipt(t *testing.T) {
 	if !verify("t", "[]") || verify("other", "[]") || verify("t", "[ ]") {
 		t.Fatal("invalid task or digest check")
 	}
-	data.Receipt["nodeId"] = "other"
+	data.Receipt["agentId"] = "other"
 	if verify("t", "[]") {
 		t.Fatal("tampered claim")
 	}
-	data.Receipt["nodeId"] = "n"
+	data.Receipt["agentId"] = "n"
 	token := data.Receipt["jws"].(string)
 	data.Receipt["jws"] = token[:len(token)-8] + "AAAAAAAA"
 	if verify("t", "[]") {
@@ -89,7 +90,7 @@ func TestReceipt(t *testing.T) {
 func TestStreamMessage(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/gw/v1/projects/id/agents/bot/http/v1/message:stream" ||
-			r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("A2A-Extensions") != ReceiptURI ||
+			r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI ||
 			r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Accept") != "text/event-stream" || r.Header.Get("Content-Type") != "application/a2a+json" {
 			t.Error("invalid stream request")
 		}
@@ -106,7 +107,7 @@ func TestStreamMessage(t *testing.T) {
 	c := NewClient(s.URL+"/gw", "token")
 	c.HTTPClient = s.Client()
 	c.Timeout = 5 * time.Second
-	agent := Agent{"bot", s.URL + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}
+	agent := Agent{Alias: "bot", CardURL: s.URL + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}
 	ctx := context.Background()
 	stream, err := c.StreamMessage(ctx, agent, Object{"message": Object{}})
 	if err != nil {

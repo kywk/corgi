@@ -1,10 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"io"
@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/artifact"
@@ -27,6 +28,7 @@ import (
 	"github.com/whippet/corgi/internal/dataplane/mcp"
 	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/config"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/database"
@@ -43,7 +45,7 @@ import (
 )
 
 func main() {
-	slog.SetDefault(telemetry.NewLogger(os.Stderr))
+	slog.SetDefault(telemetry.NewLogger(os.Stderr, slog.LevelInfo))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -53,6 +55,7 @@ func main() {
 }
 
 type gateway struct {
+	cfg         config.Config
 	pool        *pgxpool.Pool
 	redis       r.UniversalClient
 	ids         *identity.Store
@@ -69,19 +72,19 @@ type gateway struct {
 	public      string
 }
 
-func env(name, fallback string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return fallback
-}
-
 func run(ctx context.Context, args []string) error {
-	c, seed, err := loadRuntimeConfig(args)
+	if len(args) > 0 && args[0] == "create-admin" {
+		return createAdmin(ctx, args[1:], os.Stdout)
+	}
+	c, err := loadRuntimeConfig(args)
 	if err != nil {
 		return err
 	}
-	g, dStore, cleanup, err := initGateway(ctx, c, seed)
+	slog.SetDefault(telemetry.NewLogger(os.Stderr, c.LogLevel))
+	for _, name := range config.Unknown(os.Environ()) {
+		slog.Warn("unknown environment variable, check the spelling", "name", name)
+	}
+	g, dStore, cleanup, err := initGateway(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -89,26 +92,26 @@ func run(ctx context.Context, args []string) error {
 	return runWorkers(ctx, c.Mode, g, dStore)
 }
 
-func loadRuntimeConfig(args []string) (config.Config, []byte, error) {
+func loadRuntimeConfig(args []string) (config.Config, error) {
 	c, err := config.Load(args)
 	if err != nil {
-		return c, nil, err
+		return c, err
 	}
-	if c.DatabaseURL == "" || len(c.RedisAddrs) == 0 || len(c.EncryptionKey) != 32 {
-		return c, nil, errors.New("GATEWAY_DATABASE_URL, GATEWAY_REDIS_ADDRS and GATEWAY_ENCRYPTION_KEY are required")
+	var missing []error
+	for name, present := range map[string]bool{
+		"GATEWAY_DATABASE_URL, or GATEWAY_DATABASE_HOST with NAME and USER,": c.Database.URL != "",
+		"GATEWAY_REDIS_ADDRS":    len(c.Redis.Addrs) > 0,
+		"GATEWAY_ENCRYPTION_KEY": len(c.EncryptionKey) == 32,
+		"GATEWAY_SIGNING_SEED":   len(c.SigningSeed) == ed25519.SeedSize,
+	} {
+		if !present {
+			missing = append(missing, errors.New(name+" is required"))
+		}
 	}
-	raw, err := config.Secret("GATEWAY_SIGNING_SEED")
-	if err != nil {
-		return c, nil, err
-	}
-	seed, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return c, nil, errors.New("GATEWAY_SIGNING_SEED must encode 32 bytes in base64")
-	}
-	return c, seed, nil
+	return c, errors.Join(missing...)
 }
 
-func initGateway(ctx context.Context, c config.Config, seed []byte) (gateway, dispatch.Store, func(), error) {
+func initGateway(ctx context.Context, c config.Config) (gateway, dispatch.Store, func(), error) {
 	var closers []func()
 	cleanup := func() {
 		for i := len(closers) - 1; i >= 0; i-- {
@@ -121,19 +124,19 @@ func initGateway(ctx context.Context, c config.Config, seed []byte) (gateway, di
 		defer cancel()
 		_ = provider.Shutdown(deadline)
 	})
-	pool, err := database.Open(ctx, c.DatabaseURL)
+	pool, err := database.Open(ctx, c.Database.URL, c.Database.Tune)
 	if err != nil {
 		cleanup()
 		return gateway{}, nil, nil, err
 	}
 	closers = append(closers, pool.Close)
-	client := redis.New(r.UniversalOptions{Addrs: c.RedisAddrs, MasterName: c.RedisMaster, Password: c.RedisPassword, SentinelPassword: c.SentinelPassword})
+	client := redis.New(c.Redis.UniversalOptions)
 	closers = append(closers, func() { _ = client.Close() })
 	if err = client.Ping(ctx).Err(); err != nil {
 		cleanup()
 		return gateway{}, nil, nil, err
 	}
-	g, dStore, err := buildGatewayStores(ctx, c, seed, pool, client, &closers)
+	g, dStore, err := buildGatewayStores(ctx, c, pool, client, &closers)
 	if err != nil {
 		cleanup()
 		return gateway{}, nil, nil, err
@@ -141,28 +144,38 @@ func initGateway(ctx context.Context, c config.Config, seed []byte) (gateway, di
 	return g, dStore, cleanup, nil
 }
 
-func buildGatewayStores(ctx context.Context, c config.Config, seed []byte, pool *pgxpool.Pool, client r.UniversalClient, closers *[]func()) (gateway, dispatch.Store, error) {
+func buildGatewayStores(ctx context.Context, c config.Config, pool *pgxpool.Pool, client r.UniversalClient, closers *[]func()) (gateway, dispatch.Store, error) {
 	bills, err := billing.New(pool, c.EncryptionKey)
 	if err != nil {
 		return gateway{}, nil, err
 	}
-	engine := &scheduler.Engine{DB: pool, Sessions: redis.Sessions{Client: client}, Key: ed25519.NewKeyFromSeed(seed), KeyID: env("GATEWAY_KEY_ID", "gateway"), TaskTimeout: 30 * time.Minute}
-	g := gateway{
-		pool: pool, redis: client, ids: identity.New(pool), catalog: catalog.Store{Pool: pool},
-		events: events.Store{Pool: pool}, secrets: c.EncryptionKey, keyRing: c.EncryptionKeys,
-		allowlist: c.UpstreamAllowlist, engine: engine, billing: bills, public: env("GATEWAY_PUBLIC_URL", "http://localhost:8080"),
+	keys := redis.Keys{Prefix: c.Redis.KeyPrefix}
+	engine := &scheduler.Engine{
+		DB: pool, Sessions: redis.Sessions{Client: client, Keys: keys},
+		Key: ed25519.NewKeyFromSeed(c.SigningSeed), KeyID: c.KeyID, TaskTimeout: c.Tasks.Timeout,
+		Mounts: executionMounts,
 	}
-	if err := openGatewayObjects(ctx, c.Mode, &g, closers); err != nil {
+	ids := identity.New(pool)
+	ids.SessionTTL = c.Admin.SessionTTL
+	g := gateway{
+		cfg: c, pool: pool, redis: client, ids: ids, catalog: catalog.Store{Pool: pool},
+		events: events.Store{Pool: pool, Timeout: c.Tasks.EventTimeout}, secrets: c.EncryptionKey, keyRing: c.EncryptionKeys,
+		allowlist: c.UpstreamAllowlist, engine: engine, billing: bills, public: c.HTTP.PublicURL,
+	}
+	if err := openGatewayObjects(ctx, &g, closers); err != nil {
 		return gateway{}, nil, err
 	}
-	hub, err := outbound.NewHub(outbound.HubConfig{Redis: client, Engine: engine, Catalog: g.catalog, Billing: bills, Objects: g.objects, DB: pool})
+	hub, err := outbound.NewHub(outbound.HubConfig{
+		Redis: client, Keys: keys, Engine: engine, Catalog: g.catalog, Billing: bills, Objects: g.objects, DB: pool,
+		SessionTTL: c.Tasks.SessionTTL, HeartbeatInterval: c.Tasks.Heartbeat, AttemptLease: c.Tasks.Lease, PollTimeout: c.Tasks.PollTimeout,
+	})
 	if err != nil {
 		return gateway{}, nil, err
 	}
 	dStore := dispatch.NewStore(pool)
 	dSvc, err := dispatch.NewService(dispatch.Config{
 		Store: dStore, Engine: engine, Outbound: hub, Billing: bills,
-		Direct: newDirectRunner(g.keyRing, g.allowlist), Redis: client, TaskTimeout: engine.TaskTimeout,
+		Direct: newDirectRunner(g.keyRing, g.allowlist, c.Tasks.UpstreamTimeout), Redis: client, Keys: keys, TaskTimeout: engine.TaskTimeout,
 	})
 	if err != nil {
 		return gateway{}, nil, err
@@ -172,18 +185,19 @@ func buildGatewayStores(ctx context.Context, c config.Config, seed []byte, pool 
 	return g, dStore, nil
 }
 
-func openGatewayObjects(ctx context.Context, mode config.Mode, g *gateway, closers *[]func()) error {
-	if mode != config.All && mode != config.DataPlane && mode != config.ControlPlane {
+// executionMounts connects the scheduler to the mounts of the reviewed version.
+func executionMounts(ctx context.Context, tx pgx.Tx, run scheduler.Execution) ([]mount.Resource, error) {
+	return catalog.PinnedMounts(ctx, tx, catalog.Member{
+		Scope: catalog.Scope{WorkspaceID: run.WorkspaceID, ProjectID: run.PublicationProjectID}, Alias: run.Alias, Revision: run.Revision, AgentID: run.AgentID,
+	})
+}
+
+func openGatewayObjects(ctx context.Context, g *gateway, closers *[]func()) error {
+	c := g.cfg.Storage
+	if g.cfg.Mode == config.Worker || c.Bucket == "" && c.Endpoint == "" && c.LocalDir == "" {
 		return nil
 	}
-	sc := artifact.StorageConfig{
-		Bucket: os.Getenv("GATEWAY_S3_BUCKET"), Endpoint: os.Getenv("GATEWAY_S3_ENDPOINT"),
-		Region: os.Getenv("GATEWAY_S3_REGION"), LocalDir: os.Getenv("GATEWAY_ARTIFACT_DIR"),
-		Development: os.Getenv("GATEWAY_DEVELOPMENT") == "true",
-	}
-	if sc.Bucket == "" && sc.Endpoint == "" && sc.LocalDir == "" {
-		return nil
-	}
+	sc := artifact.StorageConfig{Bucket: c.Bucket, Endpoint: c.Endpoint, Region: c.Region, LocalDir: c.LocalDir, Development: c.Development}
 	objs, err := artifact.OpenStorage(ctx, sc)
 	if err != nil {
 		return err
@@ -200,21 +214,22 @@ func runWorkers(ctx context.Context, mode config.Mode, g gateway, dStore dispatc
 	if err != nil {
 		return err
 	}
-	group, work := errgroup.WithContext(ctx)
-	if h != nil {
-		ln, err := net.Listen("tcp", env("GATEWAY_LISTEN", ":8080"))
-		if err != nil {
-			return err
-		}
-		group.Go(func() error { return serve(work, ln, h) })
+	ln, err := net.Listen("tcp", g.cfg.HTTP.Listen)
+	if err != nil {
+		return err
 	}
+	group, work := errgroup.WithContext(ctx)
+	group.Go(func() error { return serve(work, ln, h, g.cfg.HTTP) })
 	if mode == config.ControlPlane || mode == config.All || mode == config.Worker {
 		group.Go(func() error { return g.hub.Run(work) })
 	}
 	if mode == config.Worker || mode == config.All {
 		reaper := newExpiryReaper(g, dStore)
 		group.Go(func() error { return reaper.Run(work) })
-		group.Go(func() error { return g.events.Run(work, 8, g.secrets.resolve) })
+		group.Go(func() error { return g.events.Run(work, g.cfg.Tasks.EventWorkers, g.secrets.resolve) })
+		if checkCards := g.cfg.Tasks.CardCheck; checkCards > 0 {
+			group.Go(func() error { return g.watchCards(work, checkCards) })
+		}
 	}
 	slog.Info("gateway started", "mode", mode)
 	err = group.Wait()
@@ -243,15 +258,15 @@ func newExpiryReaper(g gateway, dStore dispatch.Store) scheduler.ExpiryReaper {
 	}
 }
 
-func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
-	server := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+func serve(ctx context.Context, ln net.Listener, h http.Handler, c config.HTTP) error {
+	server := &http.Server{Handler: h, ReadHeaderTimeout: c.ReadHeaderTimeout, IdleTimeout: c.IdleTimeout}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		deadline, cancel := context.WithTimeout(context.Background(), c.Stop)
 		defer cancel()
 		if err := server.Shutdown(deadline); err != nil {
 			_ = server.Close()
@@ -262,10 +277,8 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 }
 
 func (g gateway) handler(mode config.Mode) (http.Handler, error) {
-	if mode == config.Worker {
-		return nil, nil
-	}
 	mux := http.NewServeMux()
+	g.mountHealth(mux)
 	if mode == config.All || mode == config.ControlPlane {
 		if err := g.mountControlPlane(mux); err != nil {
 			return nil, err
@@ -279,6 +292,11 @@ func (g gateway) handler(mode config.Mode) (http.Handler, error) {
 	return wrapRequestContext(mux), nil
 }
 
+// writeTimeout has a fallback for a gateway assembled without configuration.
+func (g gateway) writeTimeout() time.Duration {
+	return cmp.Or(g.cfg.HTTP.WriteTimeout, 75*time.Second)
+}
+
 func (g gateway) mountControlPlane(mux *http.ServeMux) error {
 	c, err := g.control()
 	if err != nil {
@@ -289,17 +307,17 @@ func (g gateway) mountControlPlane(mux *http.ServeMux) error {
 		mux.HandleFunc("/v1/upstream/outbound/poll", g.hub.HandlePoll)
 		mux.HandleFunc("/v1/upstream/outbound/send", g.hub.HandleSend)
 	}
-	mux.Handle("/", httpkit.WriteDeadline(75*time.Second, cp.New(c)))
+	mux.Handle("/", httpkit.WriteDeadline(g.writeTimeout(), cp.New(c)))
 	return nil
 }
 
 func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 	d := a2a.Dispatcher{
 		Identity: g.ids, Catalog: g.catalog, Scheduler: g.engine, Billing: g.billing, Usage: g.billing,
-		KeyRing: g.keyRing, Allowlist: g.allowlist,
+		KeyRing: g.keyRing, Allowlist: g.allowlist, UpstreamTimeout: g.cfg.Tasks.UpstreamTimeout,
 		Open: func(_ context.Context, c a2a.Caller) (a2a.Repository, error) {
 			return store.Tasks{
-				Issue: g.secrets.issue, Pool: g.pool, Redis: g.redis, Caller: c,
+				Issue: g.secrets.issue, Pool: g.pool, Redis: g.redis, Keys: redis.Keys{Prefix: g.cfg.Redis.KeyPrefix}, Caller: c,
 				ReceiptKey: g.engine.Key.Public().(ed25519.PublicKey), ReceiptSigner: g.engine.Key,
 				KeyID: g.engine.KeyID, Objects: g.objects,
 			}, nil
@@ -327,7 +345,7 @@ func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 	if err != nil {
 		return err
 	}
-	a2a.Mount(mux, httpkit.WriteDeadline(75*time.Second, h))
+	a2a.Mount(mux, httpkit.WriteDeadline(g.writeTimeout(), h))
 	mux.Handle("/v1/projects/{projectId}/mcp", mcp.Handler(bind))
 	return nil
 }

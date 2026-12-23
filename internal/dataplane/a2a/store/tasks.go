@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"github.com/whippet/corgi/internal/platform/redis"
 	"strconv"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -27,6 +29,7 @@ type Tasks struct {
 	Objects         artifact.Objects
 	Pool            *pgxpool.Pool
 	Redis           r.UniversalClient
+	Keys            redis.Keys
 	a2a.Caller
 	ReceiptKey    ed25519.PublicKey
 	ReceiptSigner ed25519.PrivateKey
@@ -227,25 +230,8 @@ func (s Tasks) Evidence(ctx context.Context, t protocol.Task) (*scheduler.Receip
 	}
 	args := []any{s.WorkspaceID, s.ProjectID, t.ID, attempt}
 	const scope = `workspace_id=$1 AND project_id=$2 AND task_id=$3 AND attempt_id=$4`
-	rows, err := s.Pool.Query(ctx, `SELECT kind,resource_id,version FROM scheduler_task_resources JOIN catalog_resources USING(workspace_id,project_id,resource_id) WHERE `+scope+` ORDER BY resource_id`, args...)
+	snapshot, err := s.attemptResources(ctx, args)
 	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	snapshot := &a2a.Resources{Skills: []a2a.Revision{}, Harnesses: []a2a.Revision{}}
-	for rows.Next() {
-		var kind string
-		var rev a2a.Revision
-		if err := rows.Scan(&kind, &rev.ResourceID, &rev.Revision); err != nil {
-			return nil, nil, err
-		}
-		if kind == "skill" {
-			snapshot.Skills = append(snapshot.Skills, rev)
-		} else {
-			snapshot.Harnesses = append(snapshot.Harnesses, rev)
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
 	if t.Status != "succeeded" {
@@ -261,4 +247,36 @@ func (s Tasks) Evidence(ctx context.Context, t protocol.Task) (*scheduler.Receip
 		return nil, nil, crypto.ErrInvalidJWS
 	}
 	return &receipt, snapshot, nil
+}
+
+// attemptResources reads the record written when the attempt started, so later
+// changes to the Agent do not alter it.
+func (s Tasks) attemptResources(ctx context.Context, attempt []any) (*a2a.Resources, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT c.kind,u.resource_id,v.publication->>'slug',u.resource_version,u.sha256,u.confirmed_at IS NOT NULL
+ FROM scheduler_task_resources u
+ JOIN catalog_resources c ON (c.workspace_id,c.project_id,c.resource_id)=(u.workspace_id,u.resource_project_id,u.resource_id)
+ JOIN catalog_resource_versions v ON (v.workspace_id,v.project_id,v.resource_id,v.version)=(u.workspace_id,u.resource_project_id,u.resource_id,u.resource_version)
+ WHERE u.workspace_id=$1 AND u.project_id=$2 AND u.task_id=$3 AND u.attempt_id=$4 ORDER BY u.position`, attempt...)
+	if err != nil {
+		return nil, err
+	}
+	out := &a2a.Resources{Skills: []a2a.Revision{}, Harnesses: []a2a.Revision{}}
+	var kind string
+	var r a2a.Revision
+	_, err = pgx.ForEachRow(rows, []any{&kind, &r.ResourceID, &r.Slug, &r.Revision, &r.SHA256, &r.Confirmed}, func() error {
+		if kind == "skill" {
+			out.Skills = append(out.Skills, r)
+		} else {
+			out.Harnesses = append(out.Harnesses, r)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Mounts returns what a direct Agent must receive with a new message.
+func (s Tasks) Mounts(ctx context.Context, p a2a.Route, agentID string) ([]mount.Resource, error) {
+	return catalog.PinnedMounts(ctx, s.Pool, catalog.Member{
+		Scope: catalog.Scope{WorkspaceID: s.WorkspaceID, ProjectID: p.PublicationProjectID}, Alias: p.Alias, Revision: p.Revision, AgentID: agentID,
+	})
 }

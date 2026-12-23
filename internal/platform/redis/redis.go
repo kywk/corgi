@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -31,7 +32,7 @@ func Allow(ctx context.Context, client r.UniversalClient, key string, limit int,
 	if key == "" || limit <= 0 || window < time.Microsecond {
 		return false, errors.New("invalid rate limit")
 	}
-	n, err := slidingWindow.Run(ctx, client, []string{"rate:" + key}, window.Microseconds(), limit, rand.Text()).Int()
+	n, err := slidingWindow.Run(ctx, client, []string{key}, window.Microseconds(), limit, rand.Text()).Int()
 	return n == 1, err
 }
 
@@ -71,28 +72,38 @@ func Subscribe(ctx context.Context, client r.UniversalClient, channels ...string
 	return sub, nil
 }
 
-type Sessions struct{ Client r.UniversalClient }
+// Keys names everything Corgi stores or publishes. The prefix separates
+// deployments that share one Redis. It is also the hash tag, because scripts
+// that touch several keys must stay on one Cluster slot.
+type Keys struct{ Prefix string }
+
+func (k Keys) Of(name string) string { return "{" + cmp.Or(k.Prefix, "corgi") + "}:" + name }
+
+type Sessions struct {
+	Client r.UniversalClient
+	Keys   Keys
+}
 
 // Register also refreshes the heartbeat for a live session.
 func (s Sessions) Register(ctx context.Context, id, owner string, ttl time.Duration) error {
 	if id == "" || owner == "" || ttl < time.Millisecond {
 		return errors.New("invalid session registration")
 	}
-	return s.Client.Set(ctx, "session:"+id, owner, ttl).Err()
+	return s.Client.Set(ctx, s.Keys.Of("session:"+id), owner, ttl).Err()
 }
 
 // Owner returns redis.Nil for missing or expired sessions.
 func (s Sessions) Owner(ctx context.Context, id string) (string, error) {
-	return s.Client.Get(ctx, "session:"+id).Result()
+	return s.Client.Get(ctx, s.Keys.Of("session:"+id)).Result()
 }
 
 func (s Sessions) Wake(ctx context.Context, owner, id string) error {
-	return s.Client.Publish(ctx, "wake:"+owner, id).Err()
+	return s.Client.Publish(ctx, s.Keys.Of("wake:"+owner), id).Err()
 }
 
 // Subscribe waits for acknowledgement. Call Close on the returned subscription.
 func (s Sessions) Subscribe(ctx context.Context, owner string) (*r.PubSub, error) {
-	sub := s.Client.Subscribe(ctx, "wake:"+owner)
+	sub := s.Client.Subscribe(ctx, s.Keys.Of("wake:"+owner))
 	if _, err := sub.Receive(ctx); err != nil {
 		sub.Close()
 		return nil, err

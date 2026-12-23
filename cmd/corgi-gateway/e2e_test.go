@@ -65,7 +65,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	must(err)
 
 	for _, actor := range []string{"publisher", "reviewer"} {
-		must(ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""))
+		must(ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}))
 		must(ids.SetRole(ctx, actor, identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}))
 	}
 
@@ -93,7 +93,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	dStore := dispatch.NewStore(db)
 	dSvc, err := dispatch.NewService(dispatch.Config{
 		Store: dStore, Engine: engine, Outbound: hub, Billing: bills,
-		Direct: newDirectRunner(kr, allow), Redis: rdb, TaskTimeout: time.Hour,
+		Direct: newDirectRunner(kr, allow, 0), Redis: rdb, TaskTimeout: time.Hour,
 	})
 	must(err)
 	hub.OnDispatchRoster = dSvc.HandleRoster
@@ -103,17 +103,16 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	go func() { hubDone <- hub.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-hubDone })
 
-	t.Setenv("GATEWAY_ADMIN_USER", "publisher")
-	t.Setenv("GATEWAY_ADMIN_TOKEN", "pub-tok")
 	srv := httptest.NewUnstartedServer(nil)
 	g := gateway{
+		cfg:  config.Config{Admin: config.Admin{User: "publisher", Token: "pub-tok"}},
 		pool: db, redis: rdb, ids: ids, catalog: cat, engine: engine, billing: bills,
 		objects: objs, secrets: kr.ActiveKey(), keyRing: kr, allowlist: allow,
 		hub: hub, dispatchSvc: dSvc, public: "http://" + srv.Listener.Addr().String(),
 	}
 	h, err := g.handler(config.All)
 	must(err)
-	srv.Config.Handler = h
+	srv.Config.Handler = checked(t, h)
 	srv.Start()
 	defer srv.Close()
 
@@ -177,7 +176,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 
 	for _, targetID := range []string{dirAg["id"].(string), mgrID, wrkID} {
 		rev := adminCall(pubCookie, pubCSRF, "POST", "/v1/admin/workspaces/w/projects/proj-1/reviews",
-			`{"targetType":"upstreamAgent","targetId":"`+targetID+`","revision":1,"action":"publish","reason":"go"}`, 200)
+			`{"targetType":"upstreamAgent","targetId":"`+targetID+`","revision":1,"action":"publish","reason":"go"}`, 201)
 		adminCall(revCookie, revCSRF, "POST", "/v1/admin/workspaces/w/projects/proj-1/reviews/"+rev["reviewId"].(string)+"/approve", `{"reason":"approved"}`, 200)
 	}
 

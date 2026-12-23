@@ -4,13 +4,13 @@
 
 ## 管理員準備
 
-以[單一 OpenAPI 3.1](../../contracts/openapi-v1.json) 核對欄位與權限。以下管理路徑相對於 `/v1/admin/workspaces/{workspaceId}`。使用有權限的管理工作階段，寫入帶相同 Origin 與登入取得的 `X-CSRF-Token`。先核對[部署已接線的操作](../../internal/controlplane/README.md)，若操作尚未提供，使用已備妥的測試 Workspace、Project 和授權資料。
+以[單一 OpenAPI 3.1](../../contracts/openapi-v1.json) 核對欄位與權限。以下管理路徑相對於 `/v1/admin/workspaces/{workspaceId}`。使用有權限的管理工作階段，寫入帶相同 Origin 與登入取得的 `X-CSRF-Token`。新環境的第一位管理者依[部署說明](../../deploy/README.md#3-啟動-gateway)建立。
 
-1. 需要新的 Workspace 時，由任一 Workspace 的 superadmin 以 `POST /v1/admin/workspaces` 建立。建立者是唯一成員，發布需要另一位管理者覆核，請維運人員先把第二位管理者加入。封存 Workspace 前要先封存所有 Project。
+1. 需要新的 Workspace 時，由任一 Workspace 的 superadmin 以 `POST /v1/admin/workspaces` 建立。建立者是唯一成員。發布需要另一位管理者覆核，先由 superadmin 以 `POST /v1/admin/users` 建立帳號，再以 `PUT /members/{userId}` 指定角色。封存 Workspace 前要先封存所有 Project。
 2. 在 Workspace 的 `/projects` 建立 Project，保存正式 ID 與 slug。確定目標專案已啟用。
 3. 在 `/projects/{projectId}/upstream-agents` 下設定 **Upstream Agent**（`direct` 或 `outbound`，角色為 `worker` 或 `manager`），或在 `/projects/{projectId}/groups` 建立 **Agent Group**。
    - **Outbound Agent**：核發獨立憑證（`.../credentials`），並依[上游整合指南](upstream-agent-integration.md)以 `corgi-bridge` 連線註冊能力與容量。
-   - **Direct Agent**：設定標準 A2A v1.0 端點與上游認證（`none` / `bearer` / `api_key_header` / `oauth2_client_credentials`），可用 `/upstream-agents/probe` 探測 AgentCard；若位於受信任內網，須納入部署的 `GATEWAY_UPSTREAM_ALLOWLIST`。
+   - **Direct Agent**：設定標準 A2A v1.0 端點與上游認證（`none` / `bearer` / `api_key_header` / `oauth2_client_credentials`），可用 `/upstream-agents/probe` 探測 AgentCard。以 `cardUrl` 建立的 Agent 發布後會[定期比對 Card](../../contracts/remote-agents.md#agent-card-比對)；若位於受信任內網，須納入部署的 `GATEWAY_UPSTREAM_ALLOWLIST`。
 4. [設定專案內的發布](agent-publication.md) alias、輸入輸出契約、資源版本與任務預算。由另一位具權限的人員在 `/projects/{projectId}/reviews` 核對發布版本並核准。確認目標已啟用。
 5. 在 `/access-clients` [建立服務身分](consumer-registration.md)，於 `/api-keys` 核發僅授權必要專案的金鑰。將秘密交給後端，保留金鑰識別與輪替責任人。管理員、Upstream Agent 與消費端憑證分開保管。
 

@@ -60,7 +60,7 @@ func updateStop(ctx context.Context, tx pgx.Tx, a scheduler.AgentKey, r stopRepo
  WHERE e.workspace_id=$1 AND e.project_id=$2 AND e.task_id=$3 AND e.event_type='execution.stop'
  AND (x.workspace_id,x.project_id,x.task_id)=(e.workspace_id,e.project_id,e.task_id)
  AND x.publication_project_id=$4 AND x.agent_id=$5 AND x.attempt_id=$6 AND x.finished_at IS NOT NULL
- AND e.payload->>'attemptId'=$6 AND e.payload->>'nodeId'=$5
+ AND e.payload->>'attemptId'=$6 AND e.payload->>'agentId'=$5
  AND (e.payload->>'canceledAtMs')::bigint <= $7
  AND coalesce($8,$7) <= floor(extract(epoch from clock_timestamp())*1000)::bigint
  AND coalesce((e.payload->>'stoppedAtMs')::bigint,$7)=$7

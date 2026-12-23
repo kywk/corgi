@@ -1,11 +1,12 @@
 import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
 import { RawJson } from '../details';
+import { CardCheckResult } from './CardCheck';
 import type { UpstreamAgentDetail, UpstreamCrewMember } from './helpers';
 
 const crewColumns: Column<UpstreamCrewMember>[] = [
   { key: 'name', label: '成員', render: (member) => member.name },
-  { key: 'skills', label: '技能', render: (member) => member.skills.join('、') || '—' },
+  { key: 'skills', label: '宣告技能', render: (member) => member.skills.join('、') || '—' },
   { key: 'model', label: '模型', render: (member) => member.modelProfile ?? '—' },
   { key: 'slots', label: '可用槽位', numeric: true, render: (member) => `${member.availableSlots} / ${member.maxSlots}` },
 ];
@@ -29,8 +30,16 @@ export function AgentRuntimeTab({ detail }: { detail: UpstreamAgentDetail }) {
           <dt>最近連線</dt>
           <dd>{detail.connectionMode === 'direct' ? '直連模式，呼叫時才連線' : <Time value={detail.lastSeenAt} ago />}</dd>
         </div>
+        {detail.cardUrl && (
+          <div>
+            <dt>Agent Card</dt>
+            <dd>
+              <CardCheckResult check={detail.cardCheck} />
+            </dd>
+          </div>
+        )}
         <div>
-          <dt>技能</dt>
+          <dt>宣告技能</dt>
           <dd>
             {runtime.skills?.length ? (
               <ul className="tags">

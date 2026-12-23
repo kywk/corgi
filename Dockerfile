@@ -38,4 +38,4 @@ WORKDIR /app
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/corgi-gateway"]
-CMD ["--mode=all"]
+# GATEWAY_MODE selects the role, so the image sets no default argument.

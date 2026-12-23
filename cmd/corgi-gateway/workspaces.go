@@ -6,11 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	cp "github.com/whippet/corgi/internal/controlplane"
-	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -108,9 +107,11 @@ func (g gateway) changeWorkspace(ctx context.Context, c cp.Command, id string, c
 		if w, err = change(tx); err != nil {
 			return err
 		}
-		return governance.AppendAuditTx(ctx, tx, governance.AuditLog{
-			AuditID: uuid.NewString(), WorkspaceID: id, Actor: c.Actor, Action: c.Operation, Subject: id, Details: c.Body,
-		})
+		var details map[string]any
+		if err = json.Unmarshal(c.Body, &details); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: id, Subject: id, Details: details})
 	})
 	return toWorkspaceDTO(w), err
 }
@@ -123,7 +124,7 @@ func (g gateway) authorizeMember(ctx context.Context, c cp.Command) (decided boo
 	case "listWorkspaces", "listEventSubscriptions",
 		"rotateConsumerEventSecret", "listConsumerEventDeliveries", "redeliverConsumerEvent":
 		return true, nil // These queries filter by authenticated membership.
-	case "createWorkspace":
+	case "createWorkspace", "listAdminUsers", "createAdminUser", "updateAdminUser":
 		return true, g.ids.RequireSuperadmin(ctx, c.Actor)
 	case "getWorkspace":
 		return true, g.ids.RequireWorkspaceRole(ctx, c.Actor, workspace, "workspace admin", "superadmin")

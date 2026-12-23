@@ -15,6 +15,7 @@ import (
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/protocol"
@@ -69,7 +70,9 @@ type Route struct {
 	Remote                    *registry.Interface
 	RemoteMember              *TargetMember
 	RemoteTask, RemoteContext string
-	Amount, Currency          string
+	// Mounts go with the next message to RemoteMember. Nil when none is sent.
+	Mounts           []mount.Resource
+	Amount, Currency string
 }
 
 // Repository is scoped by Open to the canonical project, client and tenant.
@@ -83,6 +86,8 @@ type Repository interface {
 	Push(context.Context, string, string, string, protocol.PushConfig) ([]protocol.PushConfig, error)
 	Evidence(context.Context, protocol.Task) (*scheduler.Receipt, *Resources, error)
 	RecordRemote(context.Context, Route, protocol.Message, sdk.SendMessageResult) (protocol.Task, error)
+	// Mounts returns mount.ErrRevoked when the Agent may not start new work.
+	Mounts(ctx context.Context, p Route, agentID string) ([]mount.Resource, error)
 }
 
 type Caller struct {
@@ -103,7 +108,9 @@ type Dispatcher struct {
 	Outbound       OutboundDispatcher
 	Events         TaskEventSubscriber
 	UpstreamClient *http.Client
-	Open           func(context.Context, Caller) (Repository, error)
+	// UpstreamTimeout limits a call that does not stream. Zero means 30 seconds.
+	UpstreamTimeout time.Duration
+	Open            func(context.Context, Caller) (Repository, error)
 }
 
 func (d Dispatcher) APIKey(workspace string) Bind {
@@ -260,7 +267,8 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		if prior.Status == "waiting_auth" {
 			op = "auth"
 		}
-	} else if err := s.selectMemberForNewTask(ctx, &p); err != nil {
+	}
+	if err := s.prepareMember(ctx, &p, m.TaskID == ""); err != nil {
 		return protocol.Task{}, err
 	}
 	if p.Remote != nil || m.TaskID != "" {

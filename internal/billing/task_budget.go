@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -143,7 +144,9 @@ func (s *Store) PutTaskBudget(ctx context.Context, in TaskBudgetInput) (TaskBudg
 			State: budgetState(in.Mode, in.LimitMicros, settledMicros, reservedMicros),
 			From:  from, Before: before,
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: in.WorkspaceID, ProjectID: projID, Subject: in.SubjectID,
+			Details: map[string]any{"scope": in.Scope, "period": in.Period, "currency": in.Currency, "mode": in.Mode,
+				"limitMicros": in.LimitMicros, "version": ver, "reason": in.Reason}})
 	})
 	return report, err
 }
@@ -171,7 +174,9 @@ func (s *Store) PutCostBudget(ctx context.Context, in CostBudgetInput) (CostBudg
 			Period: in.Period, Mode: in.Mode,
 			WarningMicros: in.WarningMicros, LimitMicros: in.LimitMicros, Version: ver,
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: in.WorkspaceID, ProjectID: in.ProjectID, Subject: in.ProjectID,
+			Details: map[string]any{"period": in.Period, "currency": in.Currency, "mode": in.Mode,
+				"warningMicros": in.WarningMicros, "limitMicros": in.LimitMicros, "version": ver}})
 	})
 	return out, err
 }

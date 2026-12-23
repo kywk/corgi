@@ -6,7 +6,8 @@ import { Modal } from './components/Modal';
 import { FieldList, RawJson } from './details';
 import { DataEndpoints } from './endpoints';
 import { label } from './labels';
-import { context, isDanger, rowTitle, type Action, type Page, type Related } from './pages';
+import { MountChanges, type MountChange } from './mount-changes';
+import { context, isDanger, relatedActions, rowTitle, type Action, type Page, type Related } from './pages';
 import { useResource } from './resources';
 
 function RelatedList({
@@ -31,13 +32,13 @@ function RelatedList({
           caption={related.title}
           columns={related.columns.map((key) => ({ key, label: label(key), render: (row: Fields) => renderCell(key, row) }))}
           rows={rows}
-          rowKey={(row) => String(row.grantId ?? row.id ?? row.revision)}
+          rowKey={(row) => [row.grantId ?? row.id ?? row.eventId ?? row.agentId, row.revision].join(':')}
           rowName={rowTitle}
           inline={
             related.row.length
               ? (row) =>
-                  related.row.map((action) => (
-                    <button key={action[0]} type="button" onClick={() => onAction(action, { ...values, ...row })}>
+                  relatedActions(related, row).map((action) => (
+                    <button key={action[0]} type="button" className={isDanger(action) ? 'danger' : undefined} onClick={() => onAction(action, { ...values, ...row })}>
                       {action[1]}
                     </button>
                   ))
@@ -85,17 +86,19 @@ export function RowDrawer({
             <DataEndpoints projectId={alias ? projectId : String(row.id)} alias={alias} />
           </section>
         )}
+        {Array.isArray(row.mounts) && <MountChanges changes={row.mounts as MountChange[]} />}
         <section>
           <h3>詳細資料</h3>
-          <FieldList value={row} skip={['name', 'draft']} />
+          <FieldList value={row} skip={['name', 'draft', 'mounts']} />
         </section>
-        {page.related && (
+        {page.related?.map((related) => (
           <RelatedList
-            related={page.related}
+            key={related.list}
+            related={related}
             values={{ ...context(page, { workspaceId, projectId }, row) }}
             onAction={(action, item) => onAction(action, item)}
           />
-        )}
+        ))}
         <RawJson value={row} />
       </div>
     </Modal>

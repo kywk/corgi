@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -69,9 +70,11 @@ func (s Store) Redeliver(ctx context.Context, refs []ProjectRef, id string) (Del
 	var out DeliveryRecord
 	err := database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var enabled bool
-		err := tx.QueryRow(ctx, `SELECT s.enabled FROM events_event_deliveries d
+		change := audit.Change{Subject: id}
+		var subscription string
+		err := tx.QueryRow(ctx, `SELECT s.enabled,s.workspace_id,s.project_id,s.subscription_id FROM events_event_deliveries d
  JOIN events_event_subscriptions s USING(workspace_id,project_id,subscription_id)`+inProjects+` WHERE d.delivery_id=$3 FOR UPDATE OF d`,
-			workspaces, projects, id).Scan(&enabled)
+			workspaces, projects, id).Scan(&enabled, &change.WorkspaceID, &change.ProjectID, &subscription)
 		if err != nil {
 			return err
 		}
@@ -83,8 +86,11 @@ func (s Store) Redeliver(ctx context.Context, refs []ProjectRef, id string) (Del
 		if err != nil {
 			return err
 		}
-		out, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[DeliveryRecord])
-		return err
+		if out, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[DeliveryRecord]); err != nil {
+			return err
+		}
+		change.Details = map[string]any{"subscriptionId": subscription, "eventId": out.EventID}
+		return audit.Record(ctx, tx, change)
 	})
 	return out, err
 }
@@ -92,10 +98,15 @@ func (s Store) Redeliver(ctx context.Context, refs []ProjectRef, id string) (Del
 // RotateSecret keeps the replaced key valid for signing during the overlap, so
 // receivers can switch without losing events.
 func (s Store) RotateSecret(ctx context.Context, sub EventSubscription, ref string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE events_event_subscriptions SET previous_secret_ref=secret_ref,secret_ref=$4,secret_rotated_at=now()
+	return database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE events_event_subscriptions SET previous_secret_ref=secret_ref,secret_ref=$4,secret_rotated_at=now()
  WHERE workspace_id=$1 AND project_id=$2 AND subscription_id=$3`, sub.WorkspaceID, sub.ProjectID, sub.ID, ref)
-	if err == nil && tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return sub.record(ctx, tx, map[string]any{})
+	})
 }

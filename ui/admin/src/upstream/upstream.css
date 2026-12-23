@@ -29,6 +29,15 @@ input[type='radio'] {
 .probe-result .raw {
   width: 100%;
 }
+.card-check {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.card-check p {
+  margin: 0;
+}
+.mounts,
 .settings,
 .runtime,
 .credentials {
@@ -38,6 +47,7 @@ input[type='radio'] {
 .settings {
   max-width: 560px;
 }
+.mounts > .primary,
 .settings > .primary,
 .review {
   justify-self: start;
@@ -74,7 +84,45 @@ input[type='radio'] {
   margin-right: auto;
   color: var(--warn);
 }
+.mounts > p {
+  margin: 0;
+}
+.mounts > ol {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mounts li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.mount-name small {
+  display: block;
+}
+.mount-actions {
+  display: flex;
+}
+.mount-add {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.mount-add > .field {
+  flex: 1;
+}
 @media (max-width: 560px) {
+  .mounts li {
+    grid-template-columns: 1fr auto;
+  }
+  .mount-name {
+    grid-column: 1 / -1;
+  }
+
   .probe {
     grid-template-columns: 1fr;
   }

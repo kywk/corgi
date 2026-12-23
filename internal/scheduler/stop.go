@@ -27,7 +27,7 @@ func captureCancel(ctx context.Context, tx pgx.Tx, t *Task) error {
 	// Prior attempts may still own resources. Never certify the entire task in that case.
 	_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_events(workspace_id,project_id,task_id,version,event_type,payload)
  SELECT t.workspace_id,t.project_id,t.task_id,t.version,'execution.stop',
- jsonb_build_object('taskId',t.task_id,'attemptId',$4::text,'nodeId',$5::text,
+ jsonb_build_object('taskId',t.task_id,'attemptId',$4::text,'agentId',$5::text,
  'canceledAtMs',floor(extract(epoch from t.updated_at)*1000)::bigint)
  FROM scheduler_tasks t WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.task_id=$3
  AND EXISTS (SELECT 1 FROM scheduler_task_events WHERE workspace_id=$1 AND project_id=$2

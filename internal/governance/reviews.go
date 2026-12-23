@@ -24,6 +24,7 @@ type ReleaseReview struct {
 	ReviewedBy  string        `json:"reviewedBy,omitempty"`
 	ReviewedAt  *time.Time    `json:"reviewedAt,omitempty"`
 	Decision    string        `json:"decisionReason,omitempty"`
+	Alias       string        `json:"-"`
 }
 
 func (s Store) ListReviews(ctx context.Context, workspaceID, projectID string) ([]ReleaseReview, error) {
@@ -33,7 +34,7 @@ func (s Store) ListReviews(ctx context.Context, workspaceID, projectID string) (
 	rows, err := s.Pool.Query(ctx, `SELECT r.review_id,
  CASE WHEN t.agent_id IS NOT NULL THEN 'upstreamAgent' ELSE 'group' END,
  coalesce(t.agent_id,t.group_id),r.revision,r.action,r.reason,r.requested_by,r.status,
- r.created_at,coalesce(r.reviewed_by,''),r.reviewed_at,r.decision_reason
+ r.created_at,coalesce(r.reviewed_by,''),r.reviewed_at,r.decision_reason,r.alias
  FROM governance_publish_reviews r JOIN catalog_published_targets t USING(workspace_id,project_id,alias)
  WHERE r.workspace_id=$1 AND r.project_id=$2 ORDER BY r.created_at DESC,r.review_id DESC`, workspaceID, projectID)
 	if err != nil {
@@ -44,7 +45,7 @@ func (s Store) ListReviews(ctx context.Context, workspaceID, projectID string) (
 	for rows.Next() {
 		var item ReleaseReview
 		if err := rows.Scan(&item.ReviewID, &item.Request.TargetType, &item.Request.TargetID, &item.Request.Revision, &item.Request.Action, &item.Request.Reason, &item.RequestedBy, &item.Status,
-			&item.RequestedAt, &item.ReviewedBy, &item.ReviewedAt, &item.Decision); err != nil {
+			&item.RequestedAt, &item.ReviewedBy, &item.ReviewedAt, &item.Decision, &item.Alias); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

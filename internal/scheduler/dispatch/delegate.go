@@ -3,10 +3,12 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
@@ -303,6 +305,7 @@ func (s *Service) executeDirectChild(ctx context.Context, run childRun, req outb
 		Message:              req.Message,
 		Input:                att.Input,
 		Metadata:             req.Metadata,
+		Mounts:               att.Mounts,
 	})
 	workerKey := run.workerKey()
 	if err != nil {
@@ -318,6 +321,10 @@ func (s *Service) executeDirectChild(ctx context.Context, run childRun, req outb
 func (run childRun) completeDirectAttempt(ctx context.Context, s *Service, att scheduler.Attempt, resOut DirectDispatchResult) (bool, error) {
 	worker, child, res := run.worker, run.child, run.res
 	workerKey := run.workerKey()
+	loaded := scheduler.Execution{TaskKey: child.TaskKey, AgentID: worker.AgentID, AttemptID: att.AttemptID}
+	if err := s.engine.ConfirmLoaded(ctx, loaded, mount.Confirmed(resOut.Metadata)); err != nil {
+		slog.WarnContext(ctx, "resource load report was not recorded", "attemptId", att.AttemptID, "error", err)
+	}
 	targetStatus := resOut.Status
 	if targetStatus == "" {
 		targetStatus = scheduler.Completed

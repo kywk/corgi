@@ -260,10 +260,10 @@ func TestListCostsPaginationTotals(t *testing.T) {
 	if len(page.Entries) != 1 || page.NextOffset == nil || *page.NextOffset != 1 {
 		t.Fatalf("entries/nextOffset = %d / %v", len(page.Entries), page.NextOffset)
 	}
-	if len(page.Totals) != 2 || page.Totals[0].Currency != "EUR" || page.Totals[0].EstimatedCostMicros != "1250000" || page.Totals[0].ExternalAttempts != 1 {
+	if len(page.Totals) != 2 || page.Totals[0].Currency != "EUR" || page.Totals[0].EstimatedCostMicros != "1250000" || page.Totals[0].EntryCount != 1 {
 		t.Fatalf("EUR total = %+v", page.Totals)
 	}
-	if page.Totals[1].Currency != "USD" || page.Totals[1].EstimatedCostMicros != "750000" || page.Totals[1].InputTokens != "300" || page.Totals[1].OutputTokens != "125" || page.Totals[1].ExternalAttempts != 2 {
+	if page.Totals[1].Currency != "USD" || page.Totals[1].EstimatedCostMicros != "750000" || page.Totals[1].InputTokens != "300" || page.Totals[1].OutputTokens != "125" || page.Totals[1].EntryCount != 2 {
 		t.Fatalf("USD total = %+v", page.Totals[1])
 	}
 }

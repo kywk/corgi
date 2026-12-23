@@ -19,7 +19,11 @@ func (g gateway) accessAdminOperations() map[string]cp.Operation {
 		},
 		"putAccessClient": g.putAdminClient,
 		"revokeAllClientKeys": func(ctx context.Context, c cp.Command) (any, error) {
-			return nil, g.ids.RevokeClientKeys(ctx, identity.ClientRef{WorkspaceID: c.Path["workspaceId"], ClientID: c.Path["accessClient"]})
+			var body struct{ Reason string }
+			if json.Unmarshal(c.Body, &body) != nil {
+				return nil, identity.ErrInvalid
+			}
+			return nil, g.ids.RevokeClientKeys(ctx, identity.ClientRef{WorkspaceID: c.Path["workspaceId"], ClientID: c.Path["accessClient"]}, body.Reason)
 		},
 		"listWorkspaceKeys": func(ctx context.Context, c cp.Command) (any, error) {
 			out, err := g.ids.AdminKeys(ctx, c.Path["workspaceId"])

@@ -32,7 +32,7 @@ func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestOutboxDispatch(t *testing.T) {
 	d := delivery{Endpoint: "https://example.org", EventID: "evt", SecretRef: "new", PreviousRef: "old", Payload: []byte(`{"id":"evt"}`), Queued: time.Now()}
 	resolve := func(_ context.Context, _, _, ref string) ([]byte, error) { return []byte(ref), nil }
-	client := webhookClient()
+	client := webhookClient(0)
 	for _, tc := range []struct {
 		attempt, status int
 		want            result

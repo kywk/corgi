@@ -79,7 +79,7 @@ func (f *fixture) ListAvailableAgents(_ context.Context, a catalog.Access, id, b
 	if !a.Projects[id] || id != f.parent.ProjectID {
 		return nil, "", identity.ErrDenied
 	}
-	return []catalog.AvailableAgent{{Alias: "demo", AgentCardURL: base + "/card"}}, "", nil
+	return []catalog.AvailableAgent{{Alias: "demo", CardURL: base + "/card"}}, "", nil
 }
 func (f *fixture) Create(_ context.Context, who Caller, key, external, name string) (Child, bool, error) {
 	if key != "once" || who.WorkspaceID != "w" {
@@ -200,57 +200,9 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
-type grantSpy struct{ projects []string }
-
-func (s *grantSpy) ReplaceGrants(_ context.Context, _ identity.ClientRef, p []string) error {
-	s.projects = p
-	return nil
-}
-func (s *grantSpy) ReplaceKeyProjects(_ context.Context, _ identity.ClientRef, _ string, p []string) error {
-	s.projects = p
-	return nil
-}
-
-func TestGrantReplacement(t *testing.T) {
-	const pattern = "PATCH /v1/admin/workspaces/{workspaceId}/api-keys/{lineage}"
-	op := routes()[pattern]
-	for _, tc := range []struct {
-		body    string
-		code    int
-		replace bool
-	}{
-		{`{"revision":1}`, 200, false},
-		{`{"revision":1,"grants":[]}`, 200, true},
-		{`{"revision":1,"grants":null}`, 400, false},
-	} {
-		spy := new(grantSpy)
-		r := httptest.NewRequest("PATCH", "/v1/admin/workspaces/w/api-keys/key", strings.NewReader(tc.body))
-		r.SetPathValue("workspaceId", "w")
-		r.SetPathValue("lineage", "key")
-		r.Header.Set("Content-Type", "application/json")
-		in, err := op.input(r)
-		if tc.code == 400 {
-			if err != status(400) {
-				t.Fatal(err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd, err := op.command(in, "admin")
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = cmd.ReplaceProjects(r.Context(), spy, identity.ClientRef{WorkspaceID: "w", ClientID: "client"}, "key")
-		if err != nil || tc.replace != (spy.projects != nil) || len(spy.projects) != 0 {
-			t.Fatalf("%s %v %v", tc.body, err, spy.projects)
-		}
-	}
-}
 func TestSecureLogin(t *testing.T) {
 	const origin = "http://example.org"
-	h := New(Config{Admin: Admin{Sessions: identity.Admin{Origin: origin}, Login: func(context.Context, string, json.RawMessage) (identity.Session, string, error) {
+	h := New(Config{Admin: Admin{Sessions: identity.Admin{Origin: origin}, Token: func(string) (string, error) { return "admin", nil }, Start: func(context.Context, string) (identity.Session, string, error) {
 		return identity.Session{UserID: "admin", CSRF: "csrf"}, "opaque", nil
 	}}})
 	w := request(h, "POST", "/v1/admin/session", `{"adminToken":"abc"}`, "Origin", origin, "X-Forwarded-Proto", "https")
@@ -274,6 +226,7 @@ func TestSelfReviewRejected(t *testing.T) {
 type memUpstreamStore struct {
 	agents   map[string]catalog.UpstreamAgent
 	creds    map[string][]scheduler.AgentCredential
+	checks   map[string]catalog.CardCheck
 	conflict bool
 }
 
@@ -320,6 +273,12 @@ func (m *memUpstreamStore) UpdateUpstreamAgent(_ context.Context, u catalog.Upst
 	if u.Enabled != nil {
 		a.Enabled = *u.Enabled
 	}
+	if len(u.AgentCard) > 0 {
+		a.AgentCard = u.AgentCard
+	}
+	if u.CardURL != "" {
+		a.CardURL, a.FetchedCard = u.CardURL, u.FetchedCard
+	}
 	a.Version++
 	m.agents[u.AgentID] = a
 	return a, nil
@@ -336,6 +295,13 @@ func (m *memUpstreamStore) DeleteUpstreamAgent(_ context.Context, _ catalog.Scop
 }
 func (m *memUpstreamStore) Publications(context.Context, catalog.Scope, string) (map[string]catalog.Publication, error) {
 	return nil, nil
+}
+func (m *memUpstreamStore) AgentMounts(context.Context, catalog.Scope, string, int64) ([]catalog.AgentMount, error) {
+	return nil, nil
+}
+
+func (m *memUpstreamStore) CardChecks(context.Context, catalog.Scope, string) (map[string]catalog.CardCheck, error) {
+	return m.checks, nil
 }
 func (m *memUpstreamStore) SetAgentEnabled(_ context.Context, _ catalog.Scope, id string, on bool) error {
 	a := m.agents[id]
@@ -552,7 +518,7 @@ func (fakeGroupReviewBilling) ListReviews(context.Context, catalog.Scope) ([]Rel
 }
 func (fakeGroupReviewBilling) ListCosts(context.Context, string, url.Values) (any, error) {
 	now := time.Now().UTC()
-	return map[string]any{"entries": []any{}, "totals": []any{}, "budgets": []any{}, "byPriceVersion": []any{}, "from": now, "before": now.Add(time.Hour)}, nil
+	return map[string]any{"entries": []any{}, "totals": []any{}, "budgets": []any{}, "from": now, "before": now.Add(time.Hour)}, nil
 }
 func (fakeGroupReviewBilling) GetTaskBudget(context.Context, string, url.Values) (any, error) {
 	now := time.Now().UTC()

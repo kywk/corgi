@@ -42,7 +42,7 @@ func checkRecoveryExamples(t *testing.T, base, token string, want recoveredExecu
 			cmd.Dir = "../../examples/consumer-a2a"
 			cmd.Env = append(os.Environ(), "CORGI_URL="+base, "CORGI_TOKEN="+token, "CORGI_PROJECT=proj-1", "CORGI_ALIAS=mgr", "CORGI_RECOVER_MESSAGE_ID="+want.message)
 			if want.attempt != "" {
-				cmd.Env = append(cmd.Env, "CORGI_STOP_TASK="+want.task, "CORGI_STOP_ATTEMPT="+want.attempt, "CORGI_STOP_NODE="+want.node)
+				cmd.Env = append(cmd.Env, "CORGI_STOP_TASK="+want.task, "CORGI_STOP_ATTEMPT="+want.attempt, "CORGI_STOP_AGENT="+want.node)
 			}
 			out, err := cmd.Output()
 			if err != nil {

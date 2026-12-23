@@ -92,7 +92,7 @@ func parseBridgeFlags(sub string, args []string, errOut io.Writer) (bridgeOption
 	var o bridgeOptions
 	fs := flag.NewFlagSet("corgi-bridge "+sub, flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	fs.StringVar(&o.GatewayURL, "gateway-url", os.Getenv("CORGI_GATEWAY_URL"), "Gateway base URL")
+	fs.StringVar(&o.GatewayURL, "gateway-url", "", "Gateway base URL")
 	fs.StringVar(&o.TokenEnv, "token-env", "CORGI_AGENT_TOKEN", "Environment variable holding agent token")
 	fs.StringVar(&o.TokenFile, "token-file", "", "File path holding agent token")
 	fs.StringVar(&o.AgentCard, "agent-card", "", "Path to AgentCard JSON file")
@@ -105,15 +105,41 @@ func parseBridgeFlags(sub string, args []string, errOut io.Writer) (bridgeOption
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
+	if err := applyEnv(fs); err != nil {
+		return o, err
+	}
 	if err := validateOptions(sub, &o); err != nil {
 		return o, err
 	}
 	return o, nil
 }
 
+// bridgeEnv gives every flag an environment variable. A flag wins over it.
+var bridgeEnv = map[string]string{
+	"gateway-url": "CORGI_GATEWAY_URL", "token-file": "CORGI_AGENT_TOKEN_FILE", "agent-card": "CORGI_AGENT_CARD",
+	"role": "CORGI_AGENT_ROLE", "skills": "CORGI_AGENT_SKILLS", "model-profile": "CORGI_MODEL_PROFILE",
+	"max-slots": "CORGI_MAX_SLOTS", "name": "CORGI_AGENT_NAME", "target-url": "CORGI_TARGET_URL",
+}
+
+func applyEnv(fs *flag.FlagSet) error {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for name, env := range bridgeEnv {
+		value := os.Getenv(env)
+		// An explicit --token-env also outranks a token file from the environment.
+		if value == "" || given[name] || name == "token-file" && given["token-env"] {
+			continue
+		}
+		if fs.Set(name, value) != nil {
+			return fmt.Errorf("%s has an invalid value", env)
+		}
+	}
+	return nil
+}
+
 func validateOptions(sub string, o *bridgeOptions) error {
 	if strings.TrimSpace(o.GatewayURL) == "" {
-		return errors.New("--gateway-url is required")
+		return errors.New("set --gateway-url or CORGI_GATEWAY_URL")
 	}
 	o.Role = strings.ToLower(strings.TrimSpace(o.Role))
 	if o.Role == "" {
@@ -126,7 +152,7 @@ func validateOptions(sub string, o *bridgeOptions) error {
 		return errors.New("--max-slots must be >= 1")
 	}
 	if sub == "a2a-proxy" && strings.TrimSpace(o.TargetURL) == "" {
-		return errors.New("--target-url is required for a2a-proxy")
+		return errors.New("a2a-proxy needs --target-url or CORGI_TARGET_URL")
 	}
 	return nil
 }

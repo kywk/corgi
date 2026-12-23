@@ -53,8 +53,8 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 	if session == "" {
 		return Frame{}, false, nil
 	}
-	queue := queueKey(agent.WorkspaceID, agent.ProjectID, session)
-	sub, err := redis.Subscribe(ctx, h.redis, wakeChannel(agent.WorkspaceID, agent.ProjectID, agent.AgentID))
+	queue := h.keys.queue(agent.WorkspaceID, agent.ProjectID, session)
+	sub, err := redis.Subscribe(ctx, h.redis, h.keys.wake(agent.WorkspaceID, agent.ProjectID, agent.AgentID))
 	if err != nil {
 		return Frame{}, false, err
 	}
@@ -102,8 +102,8 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 }
 
 func (h *Hub) refreshLongPollTTL(ctx context.Context, agent scheduler.AgentKey) string {
-	sk := sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
-	rk := runtimeKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	sk := h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
+	rk := h.keys.runtime(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	val, err := h.redis.Get(ctx, sk).Result()
 	if err == nil && matchesSession(agent, "lp:"+agent.AgentID, val) {
 		_ = h.redis.Expire(ctx, sk, h.sessionTTL).Err()

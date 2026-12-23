@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -45,6 +46,14 @@ func TestConsoleActionsAreServed(t *testing.T) {
 		}
 	}
 	served, used := (gateway{}).buildAdminOps(), 0
+	for path, item := range contract.Paths {
+		for _, op := range item {
+			// The session endpoints are served by the admin handler itself.
+			if strings.HasPrefix(path, "/v1/admin/") && !strings.HasPrefix(path, "/v1/admin/session") && served[op.OperationID] == nil {
+				t.Errorf("the contract has %s but the Gateway has no handler", op.OperationID)
+			}
+		}
+	}
 	for _, m := range regexp.MustCompile(`'([a-z][A-Za-z0-9]+)'`).FindAllStringSubmatch(string(source), -1) {
 		if !known[m[1]] {
 			continue
@@ -109,7 +118,7 @@ func TestDirectRunnerReusesConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := newDirectRunner(nil, allow)
+	runner := newDirectRunner(nil, allow, 0)
 	defer runner.client.CloseIdleConnections()
 	for range 20 {
 		if _, err := runner.RunDirect(t.Context(), dispatch.DirectDispatchInput{

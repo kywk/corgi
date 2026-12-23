@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,9 @@ import (
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
 	remote "github.com/whippet/corgi/internal/connector/a2a"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 )
@@ -110,6 +113,31 @@ func (s *dispatch) checkSendLimit(ctx context.Context, isNewTask bool) error {
 	return err
 }
 
+// prepareMember chooses who receives the message and loads what goes with it.
+func (s *dispatch) prepareMember(ctx context.Context, p *Route, isNewTask bool) error {
+	if isNewTask {
+		if err := s.selectMemberForNewTask(ctx, p); err != nil {
+			return err
+		}
+	}
+	if p.Remote == nil || p.RemoteMember == nil || p.Mounts != nil {
+		return nil
+	}
+	return s.loadMounts(ctx, p, p.RemoteMember.AgentID)
+}
+
+func (s *dispatch) loadMounts(ctx context.Context, p *Route, agentID string) error {
+	list, err := s.repo.Mounts(ctx, *p, agentID)
+	if errors.Is(err, mount.ErrRevoked) {
+		return protocol.ErrDenied
+	}
+	if list == nil {
+		list = []mount.Resource{}
+	}
+	p.Mounts = list
+	return err
+}
+
 func (s *dispatch) selectMemberForNewTask(ctx context.Context, p *Route) error {
 	if len(p.Members) == 0 {
 		if p.GroupID != "" && p.Remote == nil {
@@ -122,11 +150,18 @@ func (s *dispatch) selectMemberForNewTask(ctx context.Context, p *Route) error {
 		m := p.Members[i]
 		switch m.ConnectionMode {
 		case "direct":
-			if m.Interface != nil {
-				p.Remote = m.Interface
-				p.RemoteMember = &m
-				return nil
+			if m.Interface == nil {
+				continue
 			}
+			err := s.loadMounts(ctx, p, m.AgentID)
+			if errors.Is(err, protocol.ErrDenied) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			p.Remote, p.RemoteMember = m.Interface, &m
+			return nil
 		case "outbound":
 			hasOutbound = true
 			if s.Outbound != nil {
@@ -176,7 +211,7 @@ func (s *dispatch) buildRemoteAuth(p Route) (remote.AuthConfig, string, error) {
 		if s.KeyRing == nil {
 			return remote.AuthConfig{}, "", protocol.ErrInvalid
 		}
-		aad := []byte("catalog_upstream_agents\x00" + s.WorkspaceID + "\x00" + m.ProjectID + "\x00" + m.AgentID + "\x00" + m.Endpoint)
+		aad := catalog.CredentialAAD(catalog.Scope{WorkspaceID: s.WorkspaceID, ProjectID: m.ProjectID}, m.AgentID, m.Endpoint)
 		secret, err := s.KeyRing.Open(m.CredentialRef, aad)
 		if err != nil {
 			return remote.AuthConfig{}, "", protocol.ErrDenied
@@ -195,7 +230,8 @@ func (s *dispatch) httpClient(streaming bool) *http.Client {
 		cp.Timeout = 0
 		return &cp
 	}
-	timeout := 30 * time.Second
+	limit := cmp.Or(s.UpstreamTimeout, 30*time.Second)
+	timeout := limit
 	if streaming {
 		timeout = 0
 	}
@@ -204,7 +240,7 @@ func (s *dispatch) httpClient(streaming bool) *http.Client {
 		Transport: &http.Transport{
 			DialContext:           s.Allowlist.DialContext,
 			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: limit,
 			IdleConnTimeout:       time.Minute,
 		},
 	}
@@ -222,6 +258,7 @@ func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op
 		ContextID: p.RemoteContext,
 		Input:     m.Input,
 		Parts:     partsFromContext(ctx),
+		Metadata:  mount.Attach(nil, p.Mounts),
 		AgentID:   agentID,
 		Auth:      authCfg,
 		Allowlist: s.Allowlist,
@@ -235,7 +272,7 @@ func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op
 		return protocol.Task{}, err
 	}
 	if task.Status == "succeeded" {
-		s.reconcileDirectUsage(ctx, task.ID, agentID, attemptID, extractResultMeta(result))
+		s.reconcileDirectUsage(ctx, task.ID, agentID, attemptID, ResultMeta(result))
 	}
 	return task, nil
 }
@@ -259,7 +296,8 @@ func (s *dispatch) reconcileDirectUsage(ctx context.Context, taskID, agentID, at
 	_ = s.Usage.RecordUsageLedger(ctx, billing.Task{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: taskID}, agentID, attemptID, *report)
 }
 
-func extractResultMeta(res sdk.SendMessageResult) map[string]any {
+// ResultMeta merges the metadata of a result with that of its status message.
+func ResultMeta(res sdk.SendMessageResult) map[string]any {
 	if res == nil {
 		return nil
 	}
@@ -335,7 +373,8 @@ func (s *dispatch) SendStream(ctx context.Context, m protocol.Message, attach at
 		if prior.Status == "waiting_auth" {
 			op = "auth"
 		}
-	} else if err := s.selectMemberForNewTask(ctx, &p); err != nil {
+	}
+	if err := s.prepareMember(ctx, &p, m.TaskID == ""); err != nil {
 		yield(nil, apiError(err))
 		return true
 	}
@@ -385,7 +424,7 @@ func (s *dispatch) runDirectStream(ctx context.Context, p Route, m protocol.Mess
 	}
 	req := remote.Request{
 		Operation: op, MessageID: m.MessageID, TaskID: p.RemoteTask, ContextID: p.RemoteContext,
-		Input: m.Input, Parts: partsFromContext(ctx), AgentID: agentID, Auth: authCfg, Allowlist: s.Allowlist,
+		Input: m.Input, Parts: partsFromContext(ctx), Metadata: mount.Attach(nil, p.Mounts), AgentID: agentID, Auth: authCfg, Allowlist: s.Allowlist,
 	}
 	upstreamStreaming := p.RemoteMember != nil && p.RemoteMember.Streaming
 	acc := &directStreamAcc{s: s, p: p, msg: m, agentID: agentID, attach: attach, meta: map[string]any{}, artifacts: map[sdk.ArtifactID]*sdk.Artifact{}}

@@ -1,5 +1,16 @@
-# 節點主動連線
+# Outbound Agent 的網路與代理設定
 
-節點信任 Gateway 的 TLS 憑證後，透過 HTTPS 主動呼叫控制面。代理須保留 Authorization、JSON 本文與路徑。按[節點契約](../../contracts/agent-nodes-v1.md)報到後每 10 秒送心跳，存活期限為 30 秒。控制面沒有掛載節點 WebSocket 或長輪詢 session 端點。
+Outbound Agent 由內網主動連到 Gateway，不需要對外開放連入埠。通常以 [corgi-bridge](upstream-agent-integration.md#4-corgi-bridge-與標準-skillmd) 建立連線。
 
-用[領件範例](../../examples/managed-node/README.md#領取任務)確認空佇列回 204，再送一筆任務，比對專案、別名與輸入。依工作耗時選擇租約，預設 180 秒。切換控制面副本後持續送心跳並在原租約內回報結果，依[故障驗收](../architecture/execution.md)確認過期提交會遭拒。
+| 端點 | 用途 |
+| --- | --- |
+| `GET /v1/upstream/outbound/connect` | WebSocket 長連線，優先使用 |
+| `POST /v1/upstream/outbound/poll` | 無法使用 WebSocket 時的長輪詢 |
+| `POST /v1/upstream/outbound/send` | 搭配長輪詢送出事件與回應 |
+
+三個端點都由 `control-plane` 與 `all` 模式提供，以 `Authorization: Bearer <Agent 憑證>` 驗證。帧格式見 [OpenAPI](../../contracts/openapi-v1.json)。
+
+- 代理須保留 `Authorization`，允許 WebSocket 升級，閒置逾時要長於長輪詢的等待時間。
+- 控制面有多個副本時不需要黏著連線。工作階段與槽位存放在共用的 Redis。
+- 斷線後重新連線即可續接。執行中的任務以 `attemptId` 核對，過期的回報會被拒絕，見[故障驗收](../architecture/execution.md)。
+- 停用 Agent 或撤銷憑證後，既有連線也無法再領取工作。

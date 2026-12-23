@@ -24,6 +24,7 @@ import (
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -151,6 +152,15 @@ type bridgeFakeEngine struct {
 	receipts    map[string]scheduler.Receipt
 	pausedParts map[string]json.RawMessage
 	signKey     ed25519.PrivateKey
+	mounts      []mount.Resource
+	loaded      []mount.Loaded
+}
+
+func (f *bridgeFakeEngine) ConfirmLoaded(_ context.Context, _ scheduler.Execution, loaded []mount.Loaded) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loaded = append(f.loaded, loaded...)
+	return nil
 }
 
 func newBridgeFakeEngine() *bridgeFakeEngine {
@@ -217,6 +227,7 @@ func (f *bridgeFakeEngine) StartAttempt(_ context.Context, k scheduler.TaskKey, 
 		AgentID:        agentID,
 		LeaseExpiresAt: time.Now().Add(lease),
 		Input:          f.inputs[k.TaskID],
+		Mounts:         f.mounts,
 	}
 	att.PublicationProjectID = pubProj
 	f.attempts[att.AttemptID] = att
@@ -258,7 +269,7 @@ func (f *bridgeFakeEngine) FinishAttempt(_ context.Context, agent scheduler.Agen
 	sum := sha256.Sum256(canon)
 	claims := scheduler.ReceiptClaims{
 		ReceiptID: rand.Text(), TaskID: t.TaskID, AttemptID: id,
-		NodeID: agent.AgentID, OutputSHA256: hex.EncodeToString(sum[:]),
+		AgentID: agent.AgentID, OutputSHA256: hex.EncodeToString(sum[:]),
 		IssuedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	b, _ := json.Marshal(claims)

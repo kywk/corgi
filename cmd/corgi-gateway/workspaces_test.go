@@ -28,6 +28,12 @@ func (c console) call(method, path, body string, want int) map[string]any {
 	return doAdminJSON(c.t, c.srv, c.origin, c.ck, c.csrf, method, path, body, want)
 }
 
+// raw returns a successful answer unparsed. Some lists have no envelope.
+func (c console) raw(method, path string) []byte {
+	c.t.Helper()
+	return sendAdmin(c.t, c.srv, c.origin, c.ck, c.csrf, method, path, "", 200)
+}
+
 // newConsoles signs in each administrator with the given role.
 func newConsoles(t *testing.T, roles map[string]identity.Assignment) (gateway, map[string]console) {
 	t.Helper()
@@ -48,7 +54,7 @@ func newConsoles(t *testing.T, roles map[string]identity.Assignment) (gateway, m
 	}
 	out := map[string]console{}
 	for actor, role := range roles {
-		if err := g.ids.CreateAdmin(t.Context(), identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""); err != nil {
+		if err := g.ids.CreateAdmin(t.Context(), identity.AdminUser{ID: actor, Login: actor, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := g.ids.SetRole(t.Context(), actor, role); err != nil {

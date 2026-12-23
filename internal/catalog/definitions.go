@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -63,51 +65,12 @@ func (s Store) CreateGroup(ctx context.Context, g AgentGroup) error {
 				return err
 			}
 		}
-		return ensureDraftTarget(ctx, tx, PublishedTarget{Scope: g.Scope, Alias: g.GroupID, GroupID: g.GroupID, Card: json.RawMessage(`{}`)})
-	})
-}
-
-func (s Store) SetGroupEnabled(ctx context.Context, q Scope, id string, on bool) error {
-	tag, err := s.Pool.Exec(ctx, "UPDATE catalog_agent_groups SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND group_id=$3", q.WorkspaceID, q.ProjectID, id, on)
-	return changed(tag.RowsAffected(), err)
-}
-
-func (s Store) CreateResource(ctx context.Context, r Resource) error {
-	return s.write(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO catalog_resources(workspace_id,project_id,resource_id,kind,name) VALUES($1,$2,$3,$4,$5)", r.WorkspaceID, r.ProjectID, r.ResourceID, r.Kind, r.Name)
-		if err != nil {
+		if err = ensureDraftTarget(ctx, tx, PublishedTarget{Scope: g.Scope, Alias: g.GroupID, GroupID: g.GroupID, Card: json.RawMessage(`{}`)}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO catalog_resource_versions(workspace_id,project_id,resource_id,object_key,sha256) VALUES($1,$2,$3,$4,$5)", r.WorkspaceID, r.ProjectID, r.ResourceID, r.ObjectKey, r.SHA256)
-		return err
+		members := slices.SortedFunc(maps.Keys(g.Priorities), func(a, b string) int { return g.Priorities[a] - g.Priorities[b] })
+		return recordGroup(ctx, tx, g.Scope, GroupInfo{ID: g.GroupID, Revision: 1, Name: g.Name, AgentIDs: members})
 	})
-}
-
-func (s Store) SetResourcePolicy(ctx context.Context, p ResourcePolicy) error {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO catalog_resource_policies(workspace_id,project_id,resource_id,enabled,inheritable)
- SELECT workspace_id,project_id,$3,$4,$5 FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND parent_project_id IS NULL AND external_project_id IS NULL AND archived_at IS NULL
- ON CONFLICT(workspace_id,project_id,resource_id) DO UPDATE SET enabled=excluded.enabled,inheritable=excluded.inheritable,version=catalog_resource_policies.version+1`, p.WorkspaceID, p.ProjectID, p.ResourceID, p.Enabled, p.Inheritable)
-	return changed(tag.RowsAffected(), err)
-}
-
-const policySQL = lineageSQL + `
-SELECT r.workspace_id,r.project_id,r.resource_id,r.enabled,r.inheritable,r.version FROM lineage l
-JOIN catalog_projects owner ON owner.workspace_id=l.workspace_id AND owner.project_id=coalesce(l.parent_project_id,l.project_id)
-JOIN catalog_resource_policies r ON r.workspace_id=owner.workspace_id AND r.project_id=owner.project_id
-WHERE EXISTS (SELECT FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL) AND owner.archived_at IS NULL AND r.resource_id=$3 AND (l.external_project_id IS NULL OR (l.parent_project_id IS NOT NULL AND r.inheritable))`
-
-func (s Store) Policy(ctx context.Context, q Scope, id string) (ResourcePolicy, error) {
-	var p ResourcePolicy
-	err := s.Pool.QueryRow(ctx, policySQL, q.WorkspaceID, q.ProjectID, id).Scan(&p.WorkspaceID, &p.ProjectID, &p.ResourceID, &p.Enabled, &p.Inheritable, &p.Version)
-	return p, err
-}
-
-func (s Store) BindResource(ctx context.Context, b AgentResource) error {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO catalog_agent_resources(workspace_id,project_id,resource_id,agent_id,version)
- SELECT $1,$2,$3,$4,$5 FROM (`+policySQL+`) policy WHERE policy.enabled
- AND EXISTS (SELECT FROM catalog_resources WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND archive IS NULL FOR SHARE)
- ON CONFLICT(workspace_id,project_id,agent_id,resource_id) DO UPDATE SET version=excluded.version`, b.WorkspaceID, b.ProjectID, b.ResourceID, b.AgentID, b.Version)
-	return changed(tag.RowsAffected(), err)
 }
 
 // ensureDraftTarget reserves the alias. An alias already used by another Agent

@@ -111,8 +111,22 @@ func (r reviewRepo) ListReviews(ctx context.Context, q catalog.Scope) ([]cp.Rele
 	if err != nil {
 		return nil, err
 	}
+	asked := []catalog.Snapshot{}
+	for _, it := range items {
+		if it.Status == "pending" { // Afterwards the comparison means nothing.
+			asked = append(asked, catalog.Snapshot{Alias: it.Alias, Revision: it.Request.Revision})
+		}
+	}
+	mounts, err := r.cat.MountChanges(ctx, q, asked)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]cp.ReleaseReviewDTO, 0, len(items))
 	for _, it := range items {
+		var changes []catalog.MountChange
+		if it.Status == "pending" {
+			changes = mounts[catalog.Snapshot{Alias: it.Alias, Revision: it.Request.Revision}]
+		}
 		out = append(out, cp.ReleaseReviewDTO{
 			ReviewID: it.ReviewID,
 			Request: cp.ReviewRequestDTO{
@@ -128,6 +142,7 @@ func (r reviewRepo) ListReviews(ctx context.Context, q catalog.Scope) ([]cp.Rele
 			ReviewedBy:  it.ReviewedBy,
 			ReviewedAt:  utc(it.ReviewedAt),
 			Decision:    it.Decision,
+			Mounts:      changes,
 		})
 	}
 	return out, nil
@@ -238,7 +253,7 @@ func (r costBudgetRepo) resolveWorkspaces(ctx context.Context, actor, ws string)
 func parseCostFilter(wsIDs []string, q url.Values) (billing.CostFilter, error) {
 	f := billing.CostFilter{
 		WorkspaceIDs: wsIDs, ProjectID: q.Get("projectId"), TaskID: q.Get("taskId"),
-		AgentID: q.Get("agentId"), Currency: q.Get("currency"), Source: q.Get("source"),
+		AgentID: q.Get("agentId"), Currency: q.Get("currency"),
 	}
 	if v := q.Get("from"); v != "" {
 		t, err := time.Parse(time.RFC3339, v)

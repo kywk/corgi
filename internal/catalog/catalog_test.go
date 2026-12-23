@@ -40,7 +40,7 @@ func TestDirectory(t *testing.T) {
 	}
 	const root = "/v1/projects/p/agents/a"
 	v := list[0]
-	if v.AgentCardURL != root+"/.well-known/agent-card.json" || v.A2AHTTPURL != root+"/http" || v.A2AJSONRPCURL != root+"/a2a" || v.MCPURL != "/v1/projects/p/mcp" {
+	if v.CardURL != root+"/.well-known/agent-card.json" || v.A2AHTTPURL != root+"/http" || v.A2AJSONRPCURL != root+"/a2a" || v.MCPURL != "/v1/projects/p/mcp" {
 		t.Fatal(v)
 	}
 	_, same, err := directory("", a, []candidate{first, b})
@@ -167,10 +167,10 @@ func TestUpstreamAgentLifecycleAndDiscovery(t *testing.T) {
 	}
 
 	// Approve targets for discovery kind check.
-	if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: "u1", Login: "u1", Enabled: true}, ""); err != nil {
+	if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: "u1", Login: "u1", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: "u2", Login: "u2", Enabled: true}, ""); err != nil {
+	if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: "u2", Login: "u2", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, pub := range []struct {

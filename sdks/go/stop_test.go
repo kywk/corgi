@@ -3,7 +3,7 @@ package corgi
 import "testing"
 
 func TestConfirmedStop(t *testing.T) {
-	e := map[string]any{"taskId": "t", "attemptId": "a", "nodeId": "n", "canceledAtMs": 1.0}
+	e := map[string]any{"taskId": "t", "attemptId": "a", "agentId": "n", "canceledAtMs": 1.0}
 	task := Object{"id": "t", "status": map[string]any{"state": "TASK_STATE_CANCELED"}, "metadata": map[string]any{StopURI: e}}
 	check := func() bool { return ConfirmedStop(task, "t", "a", "n") }
 	if check() {

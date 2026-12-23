@@ -5,7 +5,7 @@ import { CopyButton } from './components/feedback';
 import { formatDate, formatMicros, formatRelative, isTimestamp, term } from './format';
 import { label } from './labels';
 
-const identifiers = /(?:^id|Id|accessClient|alias|slug|maskedKey|url|Sha256)$/;
+const identifiers = /(?:^id|Id|accessClient|alias|slug|maskedKey|url|Sha256|directorySubject)$/;
 const resolvable = new Set(['projectId', 'workspaceId', 'parentProjectId', 'targetId', 'accessClient', 'agentId', 'sourceWorkspaceId']);
 
 const unlimitedAtZero = new Set(['rateLimitRps', 'maxConcurrency']);

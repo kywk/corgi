@@ -17,7 +17,7 @@
 ## 第一次設定
 
 1. 把 [site.env.example](site.env.example) 複製到 Git 忽略的 `local/<環境>/site.env`，填入實際值。這個檔案不放密碼。
-2. 新站台把 [compose.example.yml](compose.example.yml) 複製到部署主機的 `SITE_DIR/compose.yml`，再把機密檔放進 `SITE_DIR/secrets/`。容器以 UID 65532 執行，需要能讀取機密檔，並能寫入成果目錄。
+2. 新站台把 [compose.example.yml](compose.example.yml) 複製到部署主機的 `SITE_DIR/compose.yml`，再以 [gateway.env.example](../gateway.env.example) 建立 `SITE_DIR/gateway.env`，並把機密檔放進 `SITE_DIR/secrets/`。容器名稱、埠號與網路名稱可在 `SITE_DIR/.env` 以 `CORGI_CONTAINER`、`CORGI_PORT`、`CORGI_INGRESS_NETWORK`、`CORGI_DATA_NETWORK` 指定。容器以 UID 65532 執行，需要能讀取機密檔，並能寫入成果目錄。
 3. 新站台的資料庫依[部署 Corgi](../README.md#2-準備資料庫)建立。
 
 本腳本只更新**已經在執行且狀態正常**的站台。新站台的第一次啟動請在主機上執行 `docker compose up -d --wait`。
@@ -53,12 +53,24 @@ deploy/container/update-site.sh "$site" status 1a2b3c4d
 
 ## 資料表有變更時
 
-`check` 會列出兩個 `schema` 數值。相同就能直接部署。不同時有兩種做法：
+`check` 會列出兩個 `schema` 數值，格式是「版本:校驗碼」。相同就能直接部署。
 
-- **重建資料庫**：專案的預設做法。資料會全部清除，所有 Key、憑證和 ID 都要重新建立。
+**目標版本多了新的版本檔**（例如現行是 `1:…`，目標是 `1:…,2:…`）時，先備份資料庫，再執行遷移，最後照常部署：
+
+```sh
+FLYWAY_URL=jdbc:postgresql://db.example.invalid:5432/corgi FLYWAY_USER=corgi FLYWAY_PASSWORD="$PASSWORD" scripts/flyway.sh migrate validate
+```
+
+遷移不需要停機，因為新的版本檔都讓上一版 Gateway 照常運作。需要退回時，直接退回映像即可。
+
+### RC1 之前建立的站台
+
+`1:` 後面的校驗碼不同，代表資料庫是在 `1.0.0-rc.1` 凍結 V1 之前建立的。有兩種做法：
+
+- **重建資料庫**：資料會全部清除，所有 Key、憑證和 ID 都要重新建立。
 - **保留資料**：為這個站台寫一次性的轉換 SQL。
 
-專案只維護空庫用的 [V1 基線](../../db/README.md)，不收錄轉換 SQL。請把轉換 SQL 放在 `local/<環境>/`，再設定 `MIGRATE_SQL` 與 `ROLLBACK_SQL`。兩份 SQL 都要符合以下條件：
+專案不收錄轉換 SQL。請把轉換 SQL 放在 `local/<環境>/`，再設定 `MIGRATE_SQL` 與 `ROLLBACK_SQL`。兩份 SQL 都要符合以下條件：
 
 1. 整份包在一個交易內，中途失敗時不留下部分變更。
 2. 開頭先確認 `flyway_schema_history` 的校驗碼是預期的舊值，不符就中止。

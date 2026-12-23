@@ -9,7 +9,7 @@ class StopTest {
         var task = new ObjectMapper().createObjectNode().put("id", "t");
         task.putObject("status").put("state", "TASK_STATE_CANCELED");
         var e = task.putObject("metadata").putObject(Stop.URI)
-                .put("taskId", "t").put("attemptId", "a").put("nodeId", "n").put("canceledAtMs", 1);
+                .put("taskId", "t").put("attemptId", "a").put("agentId", "n").put("canceledAtMs", 1);
         assertFalse(Stop.confirmed(task, "t", "a", "n"));
         e.put("stoppedAtMs", 3);
         assertFalse(Stop.confirmed(task, "t", "a", "n"));

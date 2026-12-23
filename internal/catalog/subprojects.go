@@ -219,7 +219,10 @@ func (s SubprojectStore) Create(ctx context.Context, c SubprojectCaller, key, ex
 		if err == pgx.ErrNoRows || err == nil && (result.Name != name || result.ExternalProjectID != external) {
 			return ErrConflict
 		}
-		return err
+		if err != nil || !created {
+			return err
+		}
+		return recordChild(ctx, tx, result, "")
 	})
 	return result, created, err
 }
@@ -228,22 +231,30 @@ func (s SubprojectStore) Rename(ctx context.Context, c SubprojectCaller, id stri
 	if strings.TrimSpace(name) == "" {
 		return Subproject{}, ErrInvalid
 	}
-	return s.update(ctx, c, id, v, name, false)
+	return s.update(ctx, c, id, ChildChange{Revision: v, Name: name})
 }
 
-func (s SubprojectStore) Archive(ctx context.Context, c SubprojectCaller, id string, v int64, _ string) (Subproject, error) {
-	return s.update(ctx, c, id, v, "", true)
+func (s SubprojectStore) Archive(ctx context.Context, c SubprojectCaller, id string, v int64, reason string) (Subproject, error) {
+	return s.update(ctx, c, id, ChildChange{Revision: v, Reason: reason, Archive: true})
 }
 
-func (s SubprojectStore) update(ctx context.Context, c SubprojectCaller, id string, v int64, name string, archive bool) (Subproject, error) {
-	x, err := scanVisibleChild(s.Pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
+func (s SubprojectStore) update(ctx context.Context, c SubprojectCaller, id string, u ChildChange) (Subproject, error) {
+	var x Subproject
+	err := database.WithTx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var err error
+		x, err = scanVisibleChild(tx.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,name=CASE WHEN $6 THEN name ELSE $7 END,
  enabled=enabled AND NOT $6, archived_at=CASE WHEN $6 THEN now() END
  FROM identity_effective_grants g
  WHERE child.workspace_id=$1 AND child.parent_project_id=$2 AND child.project_id=$4 AND child.version=$5 AND child.archived_at IS NULL
  AND g.workspace_id=$1 AND g.client_id=$3 AND g.project_id=$4 AND CASE WHEN $6 THEN g.can_archive ELSE g.can_rename END
- RETURNING `+childFields+",g.can_rename,g.can_archive", c.WorkspaceID, c.ProjectID, c.ClientID, id, v, archive, name), c)
-	if err == pgx.ErrNoRows {
-		return x, ErrConflict
-	}
+ RETURNING `+childFields+",g.can_rename,g.can_archive", c.WorkspaceID, c.ProjectID, c.ClientID, id, u.Revision, u.Archive, u.Name), c)
+		if err == pgx.ErrNoRows {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		return recordChild(ctx, tx, x, u.Reason)
+	})
 	return x, err
 }

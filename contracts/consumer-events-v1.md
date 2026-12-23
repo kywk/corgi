@@ -1,64 +1,48 @@
-# Corgi 消費端事件 v1
+# 事件通知 v1
 
-本契約定義消費端治理與預算事件的信封與目錄。管理路由使用 [HTTP v1](http-v1.md#消費端治理管理路由) 的身分、作用域與錯誤格式。機器可讀定義及合成案例見 [OpenAPI](openapi-v1.json) 和[契約 fixture](fixtures/consumer-governance/README.md)。
+Corgi 以 Webhook 通知專案內的狀態變更。管理操作與欄位定義見 [OpenAPI](openapi-v1.json) 的 event-subscriptions。A2A 推播設定使用相同的投遞與簽章機制，但只收到指定任務的事件。
 
 ## 信封
 
-Gateway 以 JSON POST 投遞事件，`Content-Type` 為 `application/json`。時間使用 UTC RFC 3339。事件 ID 唯一，同一事件的重試及重送沿用原 ID、`occurred_at`、信封及資料。
+以 JSON POST 投遞，時間為 UTC RFC 3339。同一事件的重試與重送沿用原本的 `id` 與內容。
 
 ```json
 {
-  "id": "evt-suspension",
-  "type": "key.suspended",
+  "id": "evt1",
+  "type": "publication.changed",
   "version": 1,
-  "occurred_at": "2026-12-08T00:00:00Z",
-  "workspace_id": "reports",
-  "subject": {"kind": "key", "id": "key-sample", "lineage_id": "key-sample-root"},
-  "data": {"reason_code": "idle"}
+  "occurredAt": "2026-12-23T00:00:00Z",
+  "workspaceId": "reports",
+  "projectId": "prj_1",
+  "subject": {"alias": "summary"},
+  "data": {"revision": 3, "enabled": true}
 }
 ```
 
-`workspace_id` 與 `project_id` 標示事件所屬範圍；Workspace 層級的 Key 生命週期、申請及複核事件省略 `project_id`。專案預算、`key.cost_warning` 及專案狀態事件保留 `project_id`。`subject.kind` 與 `subject.id` 識別事件主體，有譜系時附上 `subject.lineage_id`。接收端依 `type` 和 `version` 解讀 `data`。信封及資料只含治理中繼資料。
+接收端依 `type` 與 `version` 解讀 `subject` 和 `data`，並忽略不認得的欄位。日後可能新增事件類型，只會送給有訂閱的接收端。內容只含識別碼與狀態，不含任務輸入、成果或憑證。
 
 ## 事件目錄
 
-| 事件 | 觸發 | `data` |
-| --- | --- | --- |
-| `budget.warning` | Project 預算進入警示，每週期一次 | `currency`、`period_start`、`estimated_micros`、`limit_micros` |
-| `budget.exhausted` | Project 預算進入硬上限，每週期一次 | `currency`、`period_start`、`estimated_micros`、`limit_micros` |
-| `key.cost_warning` | 譜系成本超過軟性門檻，每週期一次 | `currency`、`period_start`、`estimated_micros`、`warning_micros` |
-| `key.expiring` | Key 到期前 30、7、1 天 | `expires_at` |
-| `key.idle` | 達閒置通知門檻 | `last_used_at`（可為 `null`）、`suspend_at` |
-| `key.suspended` | 暫停 Key | `reason_code` |
-| `key.resumed` | 恢復 Key | `reason_code` |
-| `key.revoked` | 撤銷 Key | `reason_code` |
-| `key.rotation_completed` | 重疊期到期並撤銷舊 Key | `successor_key_id` |
-| `key.leaked` | 外洩通報命中 | `source` |
-| `key.pending_approval` | 申請單建立 | `request_id`、`status:pending` |
-| `key.request_decided` | 申請單核准、駁回或失效 | `request_id`、`status`（`approved`、`rejected`、`expired`） |
-| `key.handover_pending` | 離職或手動標記待交接 | `previous_owner_actor_id`、`due_at` |
-| `review.due` | 複核到期提醒 | `review_id`、`due_at` |
-| `review.overdue` | 複核逾期 | `review_id`、`due_at` |
-| `project.status_changed` | Project 狀態變更 | `status`、`reason` |
+| 類型 | 觸發 | `subject` | `data` |
+| --- | --- | --- | --- |
+| `task.updated` | 任務狀態改變 | `taskId`、`topic` | `status`，值與 A2A 狀態相同 |
+| `publication.changed` | 發布目標經覆核後上線、換版或停用 | `alias` | `revision`、`enabled` |
 
-幣別採三碼大寫，`*_micros` 是十進位非負整數字串。
+`topic` 供 A2A 推播內部比對，接收端不需要使用。
 
 ## 訂閱與投遞管理
 
-所有方法的路徑以 `/v1/admin` 開頭，需要 `event.subscription.write`。
+| 方法與路徑 | 說明 |
+| --- | --- |
+| `PUT /v1/admin/event-subscriptions/{id}` | 送出 `workspaceId`、`projectId`、`url`、`eventTypes`、`enabled`。首次建立時回傳一次性 `secret` |
+| `GET /v1/admin/event-subscriptions` | 列出有權管理的訂閱 |
+| `POST /v1/admin/event-subscriptions/{id}/rotate-secret` | 回傳新的一次性 `secret` |
+| `GET /v1/admin/event-subscriptions/{id}/deliveries` | 最近 200 筆投遞，由新到舊 |
+| `POST /v1/admin/event-deliveries/{id}/redeliver` | 重新排入投遞 |
 
-| 方法與後綴 | 請求 | 成功回應 |
-| --- | --- | --- |
-| PUT `/event-subscriptions/{id}` | `url`、`event_types`、`enabled`、選用 `workspace_id` 與 `project_id` | 200 EventSubscription。首次建立時另附一次性 `secret` |
-| POST `/event-subscriptions/{id}/rotate-secret` | | 200，含一次性 `secret` |
-| GET `/event-subscriptions/{id}/deliveries` | | 200 `{deliveries:[EventDelivery]}`，最近 200 筆 |
-| POST `/event-deliveries/{id}/redeliver` | | 202 EventDelivery，重新排入投遞 |
+每筆訂閱屬於一個專案。訂閱網址必須是 HTTPS，不能指向內部網路。輪替金鑰、查詢與重送只用 ID 指定對象，訂閱 ID 在多個專案重複時回 409。
 
-EventSubscription 包含 `id`、`url`、`event_types`、`workspace_id`、`project_id`、`enabled`。範圍欄位未指定時，請求可省略或填入 `null`，回應使用 `null`。指定 `project_id` 時須同時提供 `workspace_id`。只指定 Workspace 時，匹配該 Workspace 本身及其下所有 Project 的事件。兩個欄位都未指定時使用全域範圍。管理訂閱與投遞需要所選範圍的有效授權。
-
-訂閱網址必須使用 HTTPS。隔離測試可依 Gateway 設定開放 HTTP loopback。
-
-投遞紀錄由新到舊列出最近 200 筆。EventDelivery 包含 `id`、`eventId`、`status`、`attempts`、`lastStatus`、`nextAttemptAt`。`status` 為 `pending`、`delivered` 或 `dead`。`lastStatus` 為最近一次收到的 HTTP 狀態，尚未收到回應時為 `null`。`nextAttemptAt` 只對待投遞紀錄有值。輪替金鑰、查詢紀錄與重送只用 ID 指定對象，因此訂閱 ID 不可在多個 Project 重複，否則回 409。
+投遞的 `status` 為 `pending`、`delivered` 或 `dead`。`lastStatus` 是最近一次收到的 HTTP 狀態，尚未收到回應時為 `null`。
 
 ## 簽章與驗證
 

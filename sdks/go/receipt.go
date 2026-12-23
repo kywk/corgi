@@ -60,7 +60,7 @@ func VerifyReceipt(receipt Object, jwks JWKS, taskID string, output []byte) bool
 		if json.Unmarshal(decode(parts[1]), &claims) != nil {
 			return false
 		}
-		for _, field := range []string{"receiptId", "taskId", "attemptId", "nodeId", "issuedAt", "outputSha256"} {
+		for _, field := range []string{"receiptId", "taskId", "attemptId", "agentId", "issuedAt", "outputSha256"} {
 			v, _ := claims[field].(string)
 			if v == "" || v != receipt[field] {
 				return false

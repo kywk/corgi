@@ -27,8 +27,8 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 
 type contextHandler struct{ slog.Handler }
 
-func NewLogger(out io.Writer) *slog.Logger {
-	return slog.New(contextHandler{slog.NewJSONHandler(out, nil)})
+func NewLogger(out io.Writer, level slog.Leveler) *slog.Logger {
+	return slog.New(contextHandler{slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})})
 }
 func (h contextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return contextHandler{h.Handler.WithAttrs(attrs)}

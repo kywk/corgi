@@ -44,12 +44,12 @@ func (s Store) Publications(ctx context.Context, q Scope, alias string) (map[str
 }
 
 // targetMembers lists what target t would serve if it were published now.
-const targetMembers = `SELECT a.agent_id,a.endpoint,a.agent_card,a.version,coalesce(gm.priority,0) AS priority
+const targetMembers = `SELECT a.agent_id,a.endpoint,a.agent_card,a.card_url,a.fetched_card,` + mountList + ` AS mounts,a.version,coalesce(gm.priority,0) AS priority
  FROM catalog_upstream_agents a LEFT JOIN catalog_agent_group_members gm
  ON (gm.workspace_id,gm.project_id,gm.agent_id,gm.group_id)=(a.workspace_id,a.project_id,a.agent_id,t.group_id)
  WHERE a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND (a.agent_id=t.agent_id OR gm.group_id IS NOT NULL)`
 
-const pinnedMembers = `SELECT m.agent_id,a.endpoint,a.agent_card,m.priority
+const pinnedMembers = `SELECT m.agent_id,a.endpoint,a.agent_card,a.card_url,a.fetched_card,` + mountList + ` AS mounts,m.priority
  FROM catalog_publication_members m JOIN catalog_upstream_agent_versions a
  ON (a.workspace_id,a.project_id,a.agent_id,a.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
  WHERE (m.workspace_id,m.project_id,m.alias,m.revision)=(t.workspace_id,t.project_id,t.alias,latest.revision)`
@@ -75,8 +75,8 @@ func publicationStates(ctx context.Context, tx pgx.Tx, q Scope, agentID, groupID
 	rows, err := tx.Query(ctx, `SELECT t.alias,latest.agent_card,
  NOT t.enabled AND NOT EXISTS(SELECT FROM governance_publish_reviews r
   WHERE (r.workspace_id,r.project_id,r.alias)=(t.workspace_id,t.project_id,t.alias) AND r.revision>=t.version AND r.status IN ('pending','approved')),
- EXISTS((SELECT agent_id,endpoint,agent_card,priority FROM (`+targetMembers+`) next EXCEPT `+pinnedMembers+`)
-  UNION ALL (`+pinnedMembers+` EXCEPT SELECT agent_id,endpoint,agent_card,priority FROM (`+targetMembers+`) next))
+ EXISTS((SELECT agent_id,endpoint,agent_card,card_url,fetched_card,mounts,priority FROM (`+targetMembers+`) next EXCEPT `+pinnedMembers+`)
+  UNION ALL (`+pinnedMembers+` EXCEPT SELECT agent_id,endpoint,agent_card,card_url,fetched_card,mounts,priority FROM (`+targetMembers+`) next))
  FROM catalog_published_targets t CROSS JOIN LATERAL (
   SELECT v.revision,v.agent_card FROM catalog_publication_versions v
   WHERE (v.workspace_id,v.project_id,v.alias)=(t.workspace_id,t.project_id,t.alias) ORDER BY v.revision DESC LIMIT 1) latest
