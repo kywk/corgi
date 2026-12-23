@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -25,18 +26,6 @@ type Project struct {
 	Version                                                           int64
 	ArchivedAt                                                        *time.Time
 	CreatedAt                                                         time.Time
-}
-
-type ProjectSummary struct {
-	WorkspaceID    string     `json:"workspaceId"`
-	ID             string     `json:"id"`
-	Slug           string     `json:"slug"`
-	Name           string     `json:"name"`
-	Status         string     `json:"status,omitempty"`
-	RateLimitRPS   *int       `json:"rateLimitRps,omitempty"`
-	MaxConcurrency *int       `json:"maxConcurrency,omitempty"`
-	CreatedAt      *time.Time `json:"createdAt,omitempty"`
-	Version        int64      `json:"version,omitempty"`
 }
 
 type ProjectUpdate struct {
@@ -72,15 +61,6 @@ func (p Project) Status() string {
 		return "suspended"
 	}
 	return "active"
-}
-
-func (p Project) Summary() ProjectSummary {
-	created := p.CreatedAt.UTC()
-	return ProjectSummary{
-		WorkspaceID: p.WorkspaceID, ID: p.ProjectID, Slug: p.Slug, Name: p.Name,
-		Status: p.Status(), RateLimitRPS: p.RateLimitRPS, MaxConcurrency: p.MaxConcurrency,
-		CreatedAt: &created, Version: p.Version,
-	}
 }
 
 func normalizeLimit(v *int) (*int, error) {
@@ -142,7 +122,20 @@ func (s Store) CreateProject(ctx context.Context, p Project) error {
 	if p.ParentProjectID != "" || p.ExternalProjectID != "" || p.ArchivedAt != nil {
 		return ErrInvalid
 	}
-	return s.write(ctx, func(tx pgx.Tx) error { return insertProject(ctx, tx, p) })
+	return s.write(ctx, func(tx pgx.Tx) error {
+		if err := insertProject(ctx, tx, p); err != nil {
+			return err
+		}
+		return recordProject(ctx, tx, p, "")
+	})
+}
+
+func recordProject(ctx context.Context, tx pgx.Tx, p Project, reason string) error {
+	details := map[string]any{"name": p.Name, "slug": p.Slug, "enabled": p.Enabled, "rateLimitRps": p.RateLimitRPS, "maxConcurrency": p.MaxConcurrency}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: p.WorkspaceID, ProjectID: p.ProjectID, Subject: p.ProjectID, Details: details})
 }
 
 const projectColumns = "workspace_id,project_id,coalesce(parent_project_id,''),coalesce(external_project_id,''),slug,name,rate_limit_rps,max_concurrency,enabled,version,archived_at,created_at"
@@ -153,7 +146,8 @@ func scanProject(row pgx.Row) (Project, error) {
 	return p, err
 }
 
-func (s Store) ListProjects(ctx context.Context, workspaceID string, menuOnly bool) ([]ProjectSummary, error) {
+// ListProjects returns every project of a workspace except subprojects.
+func (s Store) ListProjects(ctx context.Context, workspaceID string) ([]Project, error) {
 	if strings.TrimSpace(workspaceID) == "" {
 		return nil, ErrInvalid
 	}
@@ -162,20 +156,7 @@ func (s Store) ListProjects(ctx context.Context, workspaceID string, menuOnly bo
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []ProjectSummary{}
-	for rows.Next() {
-		p, err := scanProject(rows)
-		if err != nil {
-			return nil, err
-		}
-		if menuOnly {
-			out = append(out, ProjectSummary{WorkspaceID: p.WorkspaceID, ID: p.ProjectID, Slug: p.Slug, Name: p.Name})
-		} else {
-			out = append(out, p.Summary())
-		}
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Project, error) { return scanProject(row) })
 }
 
 func applyProjectUpdate(ctx context.Context, tx pgx.Tx, cur *Project, u ProjectUpdate) error {
@@ -241,7 +222,10 @@ func (s Store) UpdateProject(ctx context.Context, u ProjectUpdate) (Project, err
  SET name=$3,slug=$4,rate_limit_rps=$5,max_concurrency=$6,enabled=$7,version=version+1
  WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL RETURNING `+projectColumns,
 			u.WorkspaceID, u.ProjectID, cur.Name, cur.Slug, cur.RateLimitRPS, cur.MaxConcurrency, cur.Enabled))
-		return err
+		if err != nil {
+			return err
+		}
+		return recordProject(ctx, tx, updated, "")
 	})
 	return updated, err
 }
@@ -266,27 +250,16 @@ func (s Store) ArchiveProject(ctx context.Context, q Scope, reason string) (Proj
 			return err
 		}
 		out, err = scanProject(tx.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2", q.WorkspaceID, q.ProjectID))
-		return err
+		if err != nil {
+			return err
+		}
+		return recordProject(ctx, tx, out, reason)
 	})
 	return out, err
 }
 
-// Walk completed transfers back to the original child. Never copy policy rows.
-const lineageSQL = `WITH RECURSIVE lineage AS (
- SELECT workspace_id,project_id,parent_project_id,external_project_id FROM catalog_projects WHERE workspace_id=$1 AND project_id=$2
- UNION
- SELECT p.workspace_id,p.project_id,p.parent_project_id,p.external_project_id FROM lineage l
- JOIN catalog_project_transfers t ON t.transfer_id=l.project_id AND t.destination_workspace_id=l.workspace_id AND t.status='completed'
- JOIN catalog_projects p ON p.workspace_id=t.workspace_id AND p.project_id=t.project_id WHERE l.external_project_id IS NOT NULL
-)
-`
-
 func (s Store) Project(ctx context.Context, w, ref string) (Project, error) {
-	p, err := scanProject(s.Pool.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND (project_id=$2 OR slug=$2)", w, ref))
-	if err == nil && p.ExternalProjectID != "" && p.ParentProjectID == "" {
-		err = s.Pool.QueryRow(ctx, lineageSQL+"SELECT workspace_id,parent_project_id FROM lineage WHERE parent_project_id IS NOT NULL", w, p.ProjectID).Scan(&p.ParentWorkspaceID, &p.ParentProjectID)
-	}
-	return p, err
+	return scanProject(s.Pool.QueryRow(ctx, "SELECT "+projectColumns+" FROM catalog_projects WHERE workspace_id=$1 AND (project_id=$2 OR slug=$2)", w, ref))
 }
 
 func lockProject(ctx context.Context, tx pgx.Tx, q Scope) (Project, error) {
@@ -298,50 +271,10 @@ func (s Store) SetProjectEnabled(ctx context.Context, q Scope, enabled bool) err
 	return changed(tag.RowsAffected(), err)
 }
 
+// archive refuses while the project still has active children.
 func archive(ctx context.Context, tx pgx.Tx, q Scope) error {
 	tag, err := tx.Exec(ctx, `UPDATE catalog_projects SET enabled=false,archived_at=now(),version=version+1
  WHERE workspace_id=$1 AND project_id=$2 AND archived_at IS NULL AND NOT EXISTS
- (WITH RECURSIVE children AS (
- SELECT workspace_id,project_id,archived_at FROM catalog_projects WHERE workspace_id=$1 AND parent_project_id=$2
- UNION
- SELECT p.workspace_id,p.project_id,p.archived_at FROM children c
- JOIN catalog_project_transfers t ON t.workspace_id=c.workspace_id AND t.project_id=c.project_id AND t.status='completed'
- JOIN catalog_projects p ON p.workspace_id=t.destination_workspace_id AND p.project_id=t.transfer_id
- ) SELECT FROM children WHERE archived_at IS NULL)`, q.WorkspaceID, q.ProjectID)
+ (SELECT FROM catalog_projects WHERE workspace_id=$1 AND parent_project_id=$2 AND archived_at IS NULL)`, q.WorkspaceID, q.ProjectID)
 	return changed(tag.RowsAffected(), err)
-}
-
-func (s Store) Archive(ctx context.Context, q Scope) error {
-	return s.write(ctx, func(tx pgx.Tx) error {
-		if _, err := lockProject(ctx, tx, q); err != nil {
-			return err
-		}
-		return archive(ctx, tx, q)
-	})
-}
-
-// Transfer requires prior authorization in both workspaces. V1 has no destination
-// project FK, so the transfer ID doubles as the new project ID. History and
-// credentials stay at the source. A transferred child retains its policy origin.
-func (s Store) Transfer(ctx context.Context, src, dst Scope, actor string) error {
-	if src.WorkspaceID == dst.WorkspaceID || strings.TrimSpace(actor) == "" {
-		return ErrInvalid
-	}
-	return s.write(ctx, func(tx pgx.Tx) error {
-		p, err := lockProject(ctx, tx, src)
-		if err != nil {
-			return err
-		}
-		if err = archive(ctx, tx, src); err != nil {
-			return err
-		}
-		p.Scope = dst
-		p.Enabled = false
-		p.ParentProjectID = ""
-		if err = insertProject(ctx, tx, p); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO catalog_project_transfers(transfer_id,workspace_id,project_id,destination_workspace_id,requested_by,status) VALUES($1,$2,$3,$4,$5,'completed')`, dst.ProjectID, src.WorkspaceID, src.ProjectID, dst.WorkspaceID, actor)
-		return err
-	})
 }

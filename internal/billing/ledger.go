@@ -20,7 +20,6 @@ type CostFilter struct {
 	TaskID       string
 	AgentID      string
 	Currency     string
-	Source       string
 	From         time.Time
 	Before       time.Time
 	Limit        int
@@ -29,47 +28,35 @@ type CostFilter struct {
 
 // CostPage matches the AdminCostPage wire contract.
 type CostPage struct {
-	Entries        []CostPageEntry   `json:"entries"`
-	Totals         []CostPageTotal   `json:"totals"`
-	Budgets        []CostBudgetAlert `json:"budgets"`
-	ByPriceVersion []any             `json:"byPriceVersion"`
-	From           time.Time         `json:"from"`
-	Before         time.Time         `json:"before"`
-	NextOffset     *int              `json:"nextOffset,omitempty"`
+	Entries    []CostPageEntry   `json:"entries"`
+	Totals     []CostPageTotal   `json:"totals"`
+	Budgets    []CostBudgetAlert `json:"budgets"`
+	From       time.Time         `json:"from"`
+	Before     time.Time         `json:"before"`
+	NextOffset *int              `json:"nextOffset,omitempty"`
 }
 
 // CostPageEntry matches the AdminCostEntry wire contract.
 type CostPageEntry struct {
-	Source              string    `json:"source"`
 	At                  time.Time `json:"at"`
-	AtBasis             string    `json:"atBasis"`
-	ProjectID           string    `json:"projectId"`
 	WorkspaceID         string    `json:"workspaceId"`
+	ProjectID           string    `json:"projectId"`
 	TaskID              string    `json:"taskId"`
 	AttemptID           string    `json:"attemptId,omitempty"`
 	AgentID             string    `json:"agentId,omitempty"`
-	State               string    `json:"state"`
-	ReasonCode          string    `json:"reasonCode"`
 	Currency            string    `json:"currency"`
-	TaskFeeMinor        string    `json:"taskFeeMinor"`
 	InputTokens         string    `json:"inputTokens"`
 	OutputTokens        string    `json:"outputTokens"`
 	EstimatedCostMicros string    `json:"estimatedCostMicros"`
-	HeldMicros          string    `json:"heldMicros"`
-	KeyID               *string   `json:"keyId"`
-	KeyLineageID        *string   `json:"keyLineageId"`
 }
 
 // CostPageTotal matches the AdminCostTotal wire contract.
 type CostPageTotal struct {
-	Currency                string `json:"currency"`
-	SuccessfulTaskFeesMinor string `json:"successfulTaskFeesMinor"`
-	InputTokens             string `json:"inputTokens"`
-	OutputTokens            string `json:"outputTokens"`
-	EstimatedCostMicros     string `json:"estimatedCostMicros"`
-	HeldMicros              string `json:"heldMicros"`
-	IncompleteUsageAttempts int64  `json:"incompleteUsageAttempts"`
-	ExternalAttempts        int64  `json:"externalAttempts"`
+	Currency            string `json:"currency"`
+	EntryCount          int64  `json:"entryCount"`
+	InputTokens         string `json:"inputTokens"`
+	OutputTokens        string `json:"outputTokens"`
+	EstimatedCostMicros string `json:"estimatedCostMicros"`
 }
 
 // ListCosts returns paginated cost ledger entries and full-period totals across filtered workspaces.
@@ -89,19 +76,18 @@ func (s *Store) ListCosts(ctx context.Context, f CostFilter) (CostPage, error) {
 	}
 	page := CostPage{
 		Entries: []CostPageEntry{}, Totals: []CostPageTotal{},
-		Budgets: []CostBudgetAlert{}, ByPriceVersion: []any{},
-		From: from, Before: before,
+		Budgets: []CostBudgetAlert{},
+		From:    from, Before: before,
 	}
 	if len(f.WorkspaceIDs) == 0 {
 		return page, nil
 	}
-	dbSource := mapWireSource(f.Source)
 	err := database.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		entries, nextOffset, err := queryCostEntries(ctx, tx, f, dbSource, from, before, limit)
+		entries, nextOffset, err := queryCostEntries(ctx, tx, f, from, before, limit)
 		if err != nil {
 			return err
 		}
-		totals, err := queryCostTotals(ctx, tx, f, dbSource, from, before)
+		totals, err := queryCostTotals(ctx, tx, f, from, before)
 		if err != nil {
 			return err
 		}
@@ -115,15 +101,15 @@ func (s *Store) ListCosts(ctx context.Context, f CostFilter) (CostPage, error) {
 	return page, err
 }
 
-func queryCostEntries(ctx context.Context, tx pgx.Tx, f CostFilter, dbSource string, from, before time.Time, limit int) ([]CostPageEntry, *int, error) {
+func queryCostEntries(ctx context.Context, tx pgx.Tx, f CostFilter, from, before time.Time, limit int) ([]CostPageEntry, *int, error) {
 	rows, err := tx.Query(ctx, `SELECT workspace_id,project_id,task_id,attempt_id,coalesce(agent_id,''),
- coalesce(input_tokens,0),coalesce(output_tokens,0),amount::text,currency,source,created_at
+ coalesce(input_tokens,0),coalesce(output_tokens,0),amount::text,currency,created_at
  FROM billing_cost_ledger
  WHERE workspace_id=ANY($1::text[]) AND ($2='' OR project_id=$2) AND ($3='' OR task_id=$3)
- AND ($4='' OR currency=$4) AND ($5='' OR agent_id=$5) AND ($6='' OR source=$6)
- AND created_at>=$7 AND created_at<$8
- ORDER BY created_at DESC,entry_id DESC LIMIT $9 OFFSET $10`,
-		f.WorkspaceIDs, f.ProjectID, f.TaskID, f.Currency, f.AgentID, dbSource, from, before, limit+1, f.Offset)
+ AND ($4='' OR currency=$4) AND ($5='' OR agent_id=$5)
+ AND created_at>=$6 AND created_at<$7
+ ORDER BY created_at DESC,entry_id DESC LIMIT $8 OFFSET $9`,
+		f.WorkspaceIDs, f.ProjectID, f.TaskID, f.Currency, f.AgentID, from, before, limit+1, f.Offset)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,22 +117,16 @@ func queryCostEntries(ctx context.Context, tx pgx.Tx, f CostFilter, dbSource str
 
 	entries := []CostPageEntry{}
 	for rows.Next() {
-		var ws, proj, tid, att, ag, amt, cur, src string
+		var ws, proj, tid, att, ag, amt, cur string
 		var inTok, outTok int64
 		var at time.Time
-		if err := rows.Scan(&ws, &proj, &tid, &att, &ag, &inTok, &outTok, &amt, &cur, &src, &at); err != nil {
+		if err := rows.Scan(&ws, &proj, &tid, &att, &ag, &inTok, &outTok, &amt, &cur, &at); err != nil {
 			return nil, nil, err
 		}
-		wireSrc := "external"
-		if src == "manual" {
-			wireSrc = "remote"
-		}
 		entries = append(entries, CostPageEntry{
-			Source: wireSrc, At: at.UTC(), AtBasis: "charged", ProjectID: proj, WorkspaceID: ws,
-			TaskID: tid, AttemptID: att, AgentID: ag, State: "settled", ReasonCode: src,
-			Currency: cur, TaskFeeMinor: "0",
+			At: at.UTC(), WorkspaceID: ws, ProjectID: proj, TaskID: tid, AttemptID: att, AgentID: ag, Currency: cur,
 			InputTokens: strconv.FormatInt(inTok, 10), OutputTokens: strconv.FormatInt(outTok, 10),
-			EstimatedCostMicros: decimalToMicros(amt).String(), HeldMicros: "0",
+			EstimatedCostMicros: decimalToMicros(amt).String(),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -161,15 +141,15 @@ func queryCostEntries(ctx context.Context, tx pgx.Tx, f CostFilter, dbSource str
 	return entries, nextOffset, nil
 }
 
-func queryCostTotals(ctx context.Context, tx pgx.Tx, f CostFilter, dbSource string, from, before time.Time) ([]CostPageTotal, error) {
+func queryCostTotals(ctx context.Context, tx pgx.Tx, f CostFilter, from, before time.Time) ([]CostPageTotal, error) {
 	rows, err := tx.Query(ctx, `SELECT currency,coalesce(sum(input_tokens),0)::bigint,
  coalesce(sum(output_tokens),0)::bigint,coalesce(sum(amount),0)::text,count(*)::bigint
  FROM billing_cost_ledger
  WHERE workspace_id=ANY($1::text[]) AND ($2='' OR project_id=$2) AND ($3='' OR task_id=$3)
- AND ($4='' OR currency=$4) AND ($5='' OR agent_id=$5) AND ($6='' OR source=$6)
- AND created_at>=$7 AND created_at<$8
+ AND ($4='' OR currency=$4) AND ($5='' OR agent_id=$5)
+ AND created_at>=$6 AND created_at<$7
  GROUP BY currency ORDER BY currency`,
-		f.WorkspaceIDs, f.ProjectID, f.TaskID, f.Currency, f.AgentID, dbSource, from, before)
+		f.WorkspaceIDs, f.ProjectID, f.TaskID, f.Currency, f.AgentID, from, before)
 	if err != nil {
 		return nil, err
 	}
@@ -183,24 +163,12 @@ func queryCostTotals(ctx context.Context, tx pgx.Tx, f CostFilter, dbSource stri
 			return nil, err
 		}
 		totals = append(totals, CostPageTotal{
-			Currency: cur, SuccessfulTaskFeesMinor: "0",
+			Currency: cur, EntryCount: cnt,
 			InputTokens: strconv.FormatInt(inTok, 10), OutputTokens: strconv.FormatInt(outTok, 10),
-			EstimatedCostMicros: decimalToMicros(amtSum).String(), HeldMicros: "0",
-			IncompleteUsageAttempts: 0, ExternalAttempts: cnt,
+			EstimatedCostMicros: decimalToMicros(amtSum).String(),
 		})
 	}
 	return totals, rows.Err()
-}
-
-func mapWireSource(s string) string {
-	switch s {
-	case "external":
-		return "usage_ext"
-	case "remote":
-		return "manual"
-	default:
-		return s
-	}
 }
 
 func normalizeCostWindow(from, before time.Time) (time.Time, time.Time) {

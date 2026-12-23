@@ -3,13 +3,16 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+// Open checks the schema version before returning. tune adjusts the pool.
+func Open(ctx context.Context, dsn string, tune ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -18,6 +21,9 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	cfg.MaxConnLifetimeJitter = 2 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
+	for _, fn := range tune {
+		fn(cfg)
+	}
 	// Transaction pooling cannot rely on prepared statements surviving across transactions.
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -31,16 +37,27 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// SchemaVersion is the newest migration that this program relies on.
+const SchemaVersion = 1
+
+// CheckVersion refuses a schema that is older than the program. A newer schema
+// is accepted, because every migration after V1 keeps the previous release
+// working. This allows rolling upgrades and a return to the old image.
 func CheckVersion(ctx context.Context, pool *pgxpool.Pool) error {
-	var valid bool
-	err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE version = '1' AND success) = 1
- AND count(*) FILTER (WHERE NOT success OR version <> '1') = 0
- FROM flyway_schema_history`).Scan(&valid)
+	var applied, failed int
+	err := pool.QueryRow(ctx, `SELECT coalesce(max(version::int) FILTER (WHERE success),0), count(*) FILTER (WHERE NOT success)
+ FROM flyway_schema_history WHERE version IS NOT NULL`).Scan(&applied, &failed)
 	if err != nil {
 		return err
 	}
-	if !valid {
-		return errors.New("expected successful Flyway V1 baseline")
+	if failed > 0 {
+		return errors.New("a Flyway migration failed, repair the schema first")
+	}
+	if applied < SchemaVersion {
+		return fmt.Errorf("the schema is at V%d but this version needs V%d, run Flyway first", applied, SchemaVersion)
+	}
+	if applied > SchemaVersion {
+		slog.Warn("the schema is newer than this version", "schema", applied, "expected", SchemaVersion)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/whippet/corgi/internal/platform/httpkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"github.com/whippet/corgi/internal/platform/httpkit"
 )
 
 const testCard = `{
@@ -87,6 +87,10 @@ func TestDiscover(t *testing.T) {
 	next, err := remote.evaluate([]byte(changed), &approved)
 	if err != nil || !slices.Equal(next.Changes, []string{"capabilities", "outputSchema"}) || next.Candidate.Digest == approved.Digest || !approved.Streaming {
 		t.Fatalf("diff: %+v, %v", next, err)
+	}
+	broken, err := remote.evaluate([]byte(`{"name":"other"}`), &approved)
+	if !errors.Is(err, ErrInvalidCard) || broken.Candidate.Digest == "" || !slices.Contains(broken.Changes, "supportedInterfaces") {
+		t.Fatalf("replaced card: %+v, %v", broken, err)
 	}
 }
 

@@ -192,7 +192,7 @@ func TestStaleDisconnectCompareAndDeleteSafety(t *testing.T) {
 	if err != nil || !strings.HasPrefix(sessVal, "lp:"+agent.AgentID+":") {
 		t.Fatalf("expected lp session intact after stale ws unregister, sess=%q err=%v", sessVal, err)
 	}
-	ttl, err := hub.redis.PTTL(t.Context(), runtimeKey("ws", "proj", "agt-1")).Result()
+	ttl, err := hub.redis.PTTL(t.Context(), hub.keys.runtime("ws", "proj", "agt-1")).Result()
 	if err != nil || ttl <= 0 {
 		t.Fatalf("expected positive TTL preserved after ClaimSlot, ttl=%v err=%v", ttl, err)
 	}
@@ -409,11 +409,11 @@ func TestRuntimeStatesBatch(t *testing.T) {
 	hub, _, _, _ := setupTestHub(t, time.Second, time.Second)
 	ctx := t.Context()
 	set := func(id, session, runtime string) {
-		if err := hub.redis.Set(ctx, sessionKey("ws", "p", id), session, 0).Err(); err != nil {
+		if err := hub.redis.Set(ctx, hub.keys.session("ws", "p", id), session, 0).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if runtime != "" {
-			if err := hub.redis.Set(ctx, runtimeKey("ws", "p", id), runtime, 0).Err(); err != nil {
+			if err := hub.redis.Set(ctx, hub.keys.runtime("ws", "p", id), runtime, 0).Err(); err != nil {
 				t.Fatal(err)
 			}
 		}

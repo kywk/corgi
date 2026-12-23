@@ -34,7 +34,7 @@ func newAdminTestServer(t *testing.T, g gateway, actor string) (*httptest.Server
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Config.Handler = h
+	srv.Config.Handler = checked(t, h)
 	srv.Start()
 	t.Cleanup(srv.Close)
 	sess, tok, err := g.ids.StartSession(t.Context(), actor)
@@ -45,6 +45,15 @@ func newAdminTestServer(t *testing.T, g gateway, actor string) (*httptest.Server
 }
 
 func doAdminJSON(t *testing.T, srv *httptest.Server, origin string, ck *http.Cookie, csrf, method, path, body string, want int) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if b := sendAdmin(t, srv, origin, ck, csrf, method, path, body, want); len(b) > 0 {
+		_ = json.Unmarshal(b, &out)
+	}
+	return out
+}
+
+func sendAdmin(t *testing.T, srv *httptest.Server, origin string, ck *http.Cookie, csrf, method, path, body string, want int) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -67,11 +76,7 @@ func doAdminJSON(t *testing.T, srv *httptest.Server, origin string, ck *http.Coo
 	if resp.StatusCode != want {
 		t.Fatalf("%s %s got %d want %d: %s", method, path, resp.StatusCode, want, b)
 	}
-	var out map[string]any
-	if len(b) > 0 {
-		_ = json.Unmarshal(b, &out)
-	}
-	return out
+	return b
 }
 
 func TestProjectOperationsAndAuthorization(t *testing.T) {
@@ -85,10 +90,10 @@ func TestProjectOperationsAndAuthorization(t *testing.T) {
 	ids, cat := identity.New(db), catalog.Store{Pool: db}
 	for _, err := range []error{
 		ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "WS", Enabled: true}),
-		ids.CreateAdmin(ctx, identity.AdminUser{ID: "ws-admin", Login: "ws-admin", Enabled: true}, ""),
-		ids.CreateAdmin(ctx, identity.AdminUser{ID: "proj-admin", Login: "proj-admin", Enabled: true}, ""),
+		ids.CreateAdmin(ctx, identity.AdminUser{ID: "ws-admin", Login: "ws-admin", Enabled: true}),
+		ids.CreateAdmin(ctx, identity.AdminUser{ID: "proj-admin", Login: "proj-admin", Enabled: true}),
 		ids.SetRole(ctx, "ws-admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}),
-		ids.SetRole(ctx, "proj-admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "project admin"}),
+		ids.SetRole(ctx, "proj-admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "member"}),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -124,19 +129,36 @@ func TestProjectOperationsAndAuthorization(t *testing.T) {
 		t.Fatalf("unexpected updated project: %+v", upd)
 	}
 
+	if limits := upd["limits"].(map[string]any); limits["maxConcurrency"].(float64) != 4 || limits["rateLimitRps"].(float64) != 25 {
+		t.Fatalf("a rename changed the limits: %+v", limits)
+	}
+	upd = doAdminJSON(t, srv, origin, wsCK, wsCSRF, "PATCH", "/v1/admin/workspaces/w/projects/"+pid, `{"limits":{"maxConcurrency":0}}`, 200)
+	if limits := upd["limits"].(map[string]any); limits["maxConcurrency"].(float64) != 0 || limits["rateLimitRps"].(float64) != 25 {
+		t.Fatalf("limits = %+v", limits)
+	}
+
+	other := doAdminJSON(t, srv, origin, wsCK, wsCSRF, "POST", "/v1/admin/workspaces/w/projects", `{"name":"Beta"}`, 201)["id"].(string)
+	if err := ids.SetRole(ctx, "proj-admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w", ProjectID: pid}, Role: "project admin"}); err != nil {
+		t.Fatal(err)
+	}
 	paSess, paTok, err := ids.StartSession(ctx, "proj-admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	paCK := &http.Cookie{Name: identity.SessionCookie, Value: paTok, Path: "/v1/admin"}
-	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "GET", "/v1/admin/workspaces/w/projects?projectId="+pid, "", 200)
+	own := doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "GET", "/v1/admin/workspaces/w/projects", "", 200)["projects"].([]any)
+	if len(own) != 1 || own[0].(map[string]any)["id"] != pid {
+		t.Fatalf("a project admin sees %+v", own)
+	}
+	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "GET", "/v1/admin/workspaces/w/projects/"+pid, "", 200)
+	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "GET", "/v1/admin/workspaces/w/projects/"+other, "", 403)
 	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "POST", "/v1/admin/workspaces/w/projects", `{"name":"Denied"}`, 403)
 	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "PATCH", "/v1/admin/workspaces/w/projects/"+pid, `{"name":"Denied"}`, 403)
 	doAdminJSON(t, srv, origin, paCK, paSess.CSRF, "PUT", "/v1/admin/workspaces/w/projects/"+pid+"/status", `{"status":"archived","reason":"nope"}`, 403)
 
 	arch := doAdminJSON(t, srv, origin, wsCK, wsCSRF, "PUT", "/v1/admin/workspaces/w/projects/"+pid+"/status",
 		`{"status":"archived","reason":"retired"}`, 200)
-	if arch["status"] != "archived" || arch["statusReason"] != "retired" || arch["statusChangedAt"] == nil {
+	if arch["status"] != "archived" || arch["statusChangedAt"] == nil {
 		t.Fatalf("unexpected archived project: %+v", arch)
 	}
 }
@@ -165,7 +187,7 @@ func TestDirectRunnerOperationAndStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := newDirectRunner(nil, allow)
+	runner := newDirectRunner(nil, allow, 0)
 	agent := dispatch.WorkerRecord{AgentID: "ag-1", Endpoint: srv.URL, AuthType: "none"}
 
 	cases := []struct {
@@ -211,7 +233,7 @@ func TestBillingAdaptersWireResponses(t *testing.T) {
 	for _, err := range []error{
 		ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "WS", Enabled: true}),
 		cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: pid}, Slug: "bill-proj", Name: "Bill", Enabled: true}),
-		ids.CreateAdmin(ctx, identity.AdminUser{ID: "admin", Login: "admin", Enabled: true}, ""),
+		ids.CreateAdmin(ctx, identity.AdminUser{ID: "admin", Login: "admin", Enabled: true}),
 		ids.SetRole(ctx, "admin", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}),
 		ids.PutClient(ctx, identity.AccessClient{WorkspaceID: "w", ClientID: "cli-1", Name: "Cli", Enabled: true}),
 		ids.ReplaceGrants(ctx, identity.ClientRef{WorkspaceID: "w", ClientID: "cli-1"}, []string{pid}),

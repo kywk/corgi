@@ -21,6 +21,7 @@ import (
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/mount"
 	signing "github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/protocol"
@@ -35,6 +36,8 @@ type seam3Repo struct {
 	receipt   *scheduler.Receipt
 	recorded  int
 	submitted int
+	mounts    []mount.Resource
+	mountErr  error
 }
 
 func (r *seam3Repo) Admit(context.Context, billing.Reservation, string) error { return nil }
@@ -66,6 +69,9 @@ func (r *seam3Repo) Push(context.Context, string, string, string, protocol.PushC
 }
 func (r *seam3Repo) Evidence(_ context.Context, _ protocol.Task) (*scheduler.Receipt, *Resources, error) {
 	return r.receipt, &Resources{Skills: []Revision{}, Harnesses: []Revision{}}, nil
+}
+func (r *seam3Repo) Mounts(context.Context, Route, string) ([]mount.Resource, error) {
+	return r.mounts, r.mountErr
 }
 func (r *seam3Repo) RecordRemote(ctx context.Context, p Route, m protocol.Message, res a2a.SendMessageResult) (protocol.Task, error) {
 	t, _, err := r.RecordRemoteAttempt(ctx, p, m, res)
@@ -355,7 +361,7 @@ func TestSeam3AgentGroupRoutingAndStreaming(t *testing.T) {
 	t.Run("direct real-time SSE forwarding with receipt and usage", func(t *testing.T) {
 		pub, key, _ := ed25519.GenerateKey(nil)
 		digest := sha256.Sum256([]byte(`{"z":1}`))
-		rcpt := scheduler.Receipt{ReceiptClaims: scheduler.ReceiptClaims{ReceiptID: "r1", TaskID: "local-task-1", AttemptID: "att-1", NodeID: "ag-direct", OutputSHA256: fmt.Sprintf("%x", digest)}}
+		rcpt := scheduler.Receipt{ReceiptClaims: scheduler.ReceiptClaims{ReceiptID: "r1", TaskID: "local-task-1", AttemptID: "att-1", AgentID: "ag-direct", OutputSHA256: fmt.Sprintf("%x", digest)}}
 		rawClaims, _ := json.Marshal(rcpt.ReceiptClaims)
 		rcpt.JWS, _ = signing.SignJWS(key, "kid", rawClaims)
 

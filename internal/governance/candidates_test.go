@@ -31,7 +31,7 @@ func newPublishing(t *testing.T) publishing {
 	p.must(ids.PutWorkspace(t.Context(), identity.Workspace{ID: "w", Name: "W", Enabled: true}))
 	p.must(p.cat.CreateProject(t.Context(), catalog.Project{Scope: p.q, Slug: "proj", Name: "Project", Enabled: true}))
 	for _, actor := range []string{"req", "rev"} {
-		p.must(ids.CreateAdmin(t.Context(), identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""))
+		p.must(ids.CreateAdmin(t.Context(), identity.AdminUser{ID: actor, Login: actor, Enabled: true}))
 	}
 	return p
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/events"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/protocol"
@@ -148,6 +149,10 @@ func (s Tasks) RecordRemoteAttempt(ctx context.Context, p a2a.Route, m protocol.
 			if err != nil {
 				return err
 			}
+			run := scheduler.Execution{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}, AgentID: agentID, AttemptID: attemptID}
+			if err := scheduler.ConfirmMounts(ctx, tx, run, mount.Confirmed(a2a.ResultMeta(result))); err != nil {
+				return err
+			}
 		}
 		if state == "completed" {
 			digestBytes, err := s.insertRemoteArtifacts(ctx, tx, id, outputs)
@@ -243,7 +248,14 @@ func (s Tasks) syncRemoteAttempt(ctx context.Context, tx pgx.Tx, p a2a.Route, ta
  (publication_project_id,workspace_id,project_id,task_id,attempt_id,agent_id,lease_expires_at,finished_at)
  VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '180 seconds',$7)`,
 			pubProj, s.WorkspaceID, s.ProjectID, taskID, attemptID, agentID, finished)
-		return attemptID, err
+		if err != nil {
+			return "", err
+		}
+		run := scheduler.Execution{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: taskID}, PublicationProjectID: pubProj, AgentID: agentID, AttemptID: attemptID}
+		if p.Mounts == nil { // Nothing was sent: the upstream continued by itself.
+			return attemptID, scheduler.CopyMounts(ctx, tx, run)
+		}
+		return attemptID, scheduler.RecordMounts(ctx, tx, run, p.Mounts)
 	}
 	if err != nil {
 		return "", err
@@ -356,7 +368,7 @@ func (s Tasks) insertRemoteReceipt(ctx context.Context, tx pgx.Tx, taskID, attem
 		ReceiptID:    rand.Text(),
 		TaskID:       taskID,
 		AttemptID:    attemptID,
-		NodeID:       agentID,
+		AgentID:      agentID,
 		OutputSHA256: outHash,
 		IssuedAt:     time.Now().UTC().Truncate(time.Microsecond),
 	}

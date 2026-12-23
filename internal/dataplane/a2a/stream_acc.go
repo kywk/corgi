@@ -3,8 +3,10 @@ package a2a
 import (
 	"context"
 	"maps"
+	"slices"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/protocol"
 )
 
@@ -31,7 +33,7 @@ func (a *directStreamAcc) handle(ctx context.Context, ev sdk.Event, yield func(s
 	if info.ContextID != "" {
 		a.upstreamCtx = info.ContextID
 	}
-	maps.Copy(a.meta, ev.Meta())
+	a.observe(ev)
 
 	switch v := ev.(type) {
 	case *sdk.Message:
@@ -47,8 +49,47 @@ func (a *directStreamAcc) handle(ctx context.Context, ev sdk.Event, yield func(s
 	}
 }
 
+// observe keeps the metadata for the final record. Reports of loaded resources
+// may be spread over several events. Mount metadata is then removed, because an
+// upstream may echo the message with its content and consumers must not see it.
+func (a *directStreamAcc) observe(ev sdk.Event) {
+	parts := []map[string]any{ev.Meta()}
+	switch v := ev.(type) {
+	case *sdk.Task:
+		parts = append(parts, messageMeta(v.Status.Message))
+		mount.Hide(nil, v.Artifacts...)
+		for _, m := range v.History {
+			mount.Hide(m)
+		}
+	case *sdk.TaskStatusUpdateEvent:
+		parts = append(parts, messageMeta(v.Status.Message))
+	case *sdk.TaskArtifactUpdateEvent:
+		mount.Hide(nil, v.Artifact)
+	}
+	loaded := mount.Confirmed(a.meta)
+	for _, meta := range parts {
+		for _, l := range mount.Confirmed(meta) {
+			if !slices.Contains(loaded, l) {
+				loaded = append(loaded, l)
+			}
+		}
+		delete(meta, mount.URI)
+		maps.Copy(a.meta, meta)
+	}
+	a.meta = mount.Report(a.meta, loaded)
+}
+
+func messageMeta(m *sdk.Message) map[string]any {
+	if m == nil {
+		return nil
+	}
+	return m.Metadata
+}
+
 func (a *directStreamAcc) handleMessage(ctx context.Context, m *sdk.Message, yield func(sdk.Event, error) bool) bool {
-	t, err := a.persist(ctx, m)
+	record := *m
+	record.Metadata = a.meta
+	t, err := a.persist(ctx, &record)
 	if err != nil {
 		yield(nil, apiError(err))
 		return false
@@ -174,7 +215,7 @@ func (a *directStreamAcc) ensureWorking(ctx context.Context) (protocol.Task, err
 	if ctxID == "" {
 		ctxID = "stream"
 	}
-	return a.persist(ctx, &sdk.Task{ID: taskID, ContextID: ctxID, Status: sdk.TaskStatus{State: sdk.TaskStateWorking}})
+	return a.persist(ctx, &sdk.Task{ID: taskID, ContextID: ctxID, Status: sdk.TaskStatus{State: sdk.TaskStateWorking}, Metadata: a.meta})
 }
 
 func (a *directStreamAcc) persist(ctx context.Context, res sdk.SendMessageResult) (protocol.Task, error) {

@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,7 +28,7 @@ func (g gateway) subprojectAdminOperations() map[string]cp.Operation {
 }
 
 func (g gateway) listAdminSubprojects(ctx context.Context, c cp.Command) (any, error) {
-	o, err := g.catalog.AdminSubprojects(ctx, adminProjectScope(c), strings.Fields(os.Getenv("GATEWAY_SUBPROJECT_CREATORS")))
+	o, err := g.catalog.AdminSubprojects(ctx, adminProjectScope(c), g.cfg.SubprojectCreators)
 	if err != nil {
 		return nil, err
 	}

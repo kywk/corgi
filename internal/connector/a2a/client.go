@@ -28,6 +28,7 @@ type Request struct {
 	TaskID, ContextID                string
 	Input                            json.RawMessage
 	Parts                            a2a.ContentParts
+	Metadata                         map[string]any
 	AgentID                          string
 	Auth                             AuthConfig
 	Allowlist                        httpkit.UpstreamAllowlist
@@ -85,7 +86,7 @@ func (r Request) buildSendMessage() (*a2a.Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &a2a.Message{ID: r.MessageID, TaskID: id, ContextID: r.ContextID, Role: a2a.MessageRoleUser, Parts: parts}, nil
+	return &a2a.Message{ID: r.MessageID, TaskID: id, ContextID: r.ContextID, Role: a2a.MessageRoleUser, Parts: parts, Metadata: r.Metadata}, nil
 }
 
 func (r Request) messageParts() (a2a.ContentParts, error) {

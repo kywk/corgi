@@ -15,7 +15,6 @@ CREATE TABLE identity_workspaces (
 CREATE TABLE identity_admin_users (
     user_id text NOT NULL,
     login text NOT NULL,
-    password_hash text,
     enabled boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id),
@@ -40,14 +39,14 @@ CREATE TABLE identity_external_identities (
     user_id text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (issuer, subject),
+    UNIQUE (user_id, issuer),
     FOREIGN KEY (user_id) REFERENCES identity_admin_users (user_id)
 );
-CREATE INDEX ON identity_external_identities (user_id);
 
 CREATE TABLE identity_workspace_members (
     workspace_id text NOT NULL,
     user_id text NOT NULL,
-    role text NOT NULL,
+    role text NOT NULL CHECK (role IN ('superadmin', 'workspace admin', 'audit', 'member')),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, user_id),
     FOREIGN KEY (workspace_id) REFERENCES identity_workspaces (workspace_id),
@@ -92,17 +91,6 @@ CREATE TABLE identity_api_keys (
     UNIQUE (key_id),
     FOREIGN KEY (workspace_id, client_id) REFERENCES identity_access_clients (workspace_id, client_id)
 );
-
-CREATE TABLE identity_oauth_bindings (
-    issuer text NOT NULL,
-    subject text NOT NULL,
-    workspace_id text NOT NULL,
-    client_id text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (issuer, subject),
-    FOREIGN KEY (workspace_id, client_id) REFERENCES identity_access_clients (workspace_id, client_id)
-);
-CREATE INDEX ON identity_oauth_bindings (workspace_id, client_id);
 
 -- section: catalog
 
@@ -179,7 +167,7 @@ CREATE TABLE identity_project_roles (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     user_id text NOT NULL,
-    role text NOT NULL,
+    role text NOT NULL CHECK (role = 'project admin'),
     PRIMARY KEY (workspace_id, project_id, user_id),
     FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES identity_workspace_members (workspace_id, user_id)
@@ -187,24 +175,6 @@ CREATE TABLE identity_project_roles (
 CREATE INDEX ON identity_project_roles (workspace_id, user_id);
 
 -- section: catalog
-
-CREATE TABLE catalog_project_transfers (
-    transfer_id text NOT NULL,
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    destination_workspace_id text NOT NULL,
-    requested_by text NOT NULL,
-    status text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (transfer_id),
-    CHECK (destination_workspace_id <> workspace_id),
-    FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id),
-    FOREIGN KEY (destination_workspace_id) REFERENCES identity_workspaces (workspace_id),
-    FOREIGN KEY (requested_by) REFERENCES identity_admin_users (user_id)
-);
-CREATE INDEX ON catalog_project_transfers (workspace_id, project_id);
-CREATE INDEX ON catalog_project_transfers (destination_workspace_id);
-CREATE INDEX ON catalog_project_transfers (requested_by);
 
 CREATE TABLE catalog_upstream_agents (
     workspace_id text NOT NULL,
@@ -221,6 +191,9 @@ CREATE TABLE catalog_upstream_agents (
     credential_ref text,
     capacity integer NOT NULL DEFAULT 1 CHECK (capacity > 0),
     agent_card jsonb NOT NULL DEFAULT '{}'::jsonb,
+    -- 上游公布 Card 的網址與讀到的原文。原文以 text 保存，避免 jsonb 正規化數字後誤判為變更。
+    card_url text NOT NULL DEFAULT '',
+    fetched_card text NOT NULL DEFAULT '',
     runtime_meta jsonb NOT NULL DEFAULT '{}'::jsonb,
     enabled boolean NOT NULL DEFAULT true,
     last_seen_at timestamptz,
@@ -243,12 +216,30 @@ CREATE TABLE catalog_upstream_agent_versions (
     role text NOT NULL CHECK (role IN ('manager', 'worker')),
     endpoint text NOT NULL DEFAULT '',
     agent_card jsonb NOT NULL DEFAULT '{}'::jsonb,
+    -- 上游公布 Card 的網址與讀到的原文。原文以 text 保存，避免 jsonb 正規化數字後誤判為變更。
+    card_url text NOT NULL DEFAULT '',
+    fetched_card text NOT NULL DEFAULT '',
     runtime_meta jsonb NOT NULL DEFAULT '{}'::jsonb,
-    approved_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, agent_id, version),
     FOREIGN KEY (workspace_id, project_id, agent_id)
         REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id)
+);
+
+-- 每個直連 Agent 一筆，記錄最近一次以上游現況比對已核准版本的結果。
+CREATE TABLE catalog_upstream_card_checks (
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    agent_id text NOT NULL,
+    agent_version bigint NOT NULL,
+    checked_at timestamptz,
+    next_check_at timestamptz NOT NULL,
+    digest text NOT NULL DEFAULT '',
+    changes text[] NOT NULL DEFAULT '{}',
+    failure text NOT NULL DEFAULT '',
+    PRIMARY KEY (workspace_id, project_id, agent_id),
+    FOREIGN KEY (workspace_id, project_id, agent_id, agent_version)
+        REFERENCES catalog_upstream_agent_versions (workspace_id, project_id, agent_id, version)
 );
 
 CREATE TABLE catalog_agent_capabilities (
@@ -285,65 +276,61 @@ CREATE TABLE catalog_agent_group_members (
 );
 CREATE INDEX ON catalog_agent_group_members (workspace_id, project_id, agent_id);
 
+-- Skill 與 Harness。草稿可反覆修改，發布後存成不可變的版本。
 CREATE TABLE catalog_resources (
-    slug text,
-    description text NOT NULL DEFAULT '',
-    draft jsonb,
-    archive jsonb,
-    create_key text,
-    create_digest text,
-    create_result jsonb,
-    archive_key text,
-    draft_version bigint NOT NULL DEFAULT 1 CHECK (draft_version > 0),
-    UNIQUE (workspace_id, project_id, create_key),
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     resource_id text NOT NULL,
-    kind text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('skill', 'harness')),
+    slug text NOT NULL,
     name text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    draft jsonb,
+    draft_version bigint NOT NULL DEFAULT 1 CHECK (draft_version > 0),
+    archive jsonb,
+    archive_key text,
+    create_key text NOT NULL,
+    create_digest text NOT NULL,
+    create_result jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, resource_id),
-    CHECK (kind IN ('skill', 'harness')),
+    UNIQUE (workspace_id, project_id, create_key),
     FOREIGN KEY (workspace_id, project_id) REFERENCES catalog_projects (workspace_id, project_id)
 );
 
+-- revocation 有值代表永久停用。掛載這個版本的 Agent 不再開始新的執行。
 CREATE TABLE catalog_resource_versions (
-    publication jsonb,
-    publish_key text,
-    UNIQUE (workspace_id, project_id, resource_id, publish_key),
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     resource_id text NOT NULL,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    object_key text NOT NULL,
+    version bigint NOT NULL CHECK (version > 0),
     sha256 text NOT NULL,
+    publication jsonb NOT NULL,
+    publish_key text NOT NULL,
+    revocation jsonb,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, project_id, resource_id, version),
+    UNIQUE (workspace_id, project_id, resource_id, publish_key),
     FOREIGN KEY (workspace_id, project_id, resource_id) REFERENCES catalog_resources (workspace_id, project_id, resource_id)
 );
 
-CREATE TABLE catalog_agent_resources (
+-- 掛載隸屬 Agent 版本，因此跟著版本送審，核准後才生效。
+CREATE TABLE catalog_agent_version_resources (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     agent_id text NOT NULL,
+    agent_version bigint NOT NULL,
+    position integer NOT NULL CHECK (position BETWEEN 1 AND 16),
     resource_id text NOT NULL,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    PRIMARY KEY (workspace_id, project_id, agent_id, resource_id),
-    FOREIGN KEY (workspace_id, project_id, agent_id) REFERENCES catalog_upstream_agents (workspace_id, project_id, agent_id),
-    FOREIGN KEY (workspace_id, project_id, resource_id, version) REFERENCES catalog_resource_versions (workspace_id, project_id, resource_id, version)
+    resource_version bigint NOT NULL,
+    PRIMARY KEY (workspace_id, project_id, agent_id, agent_version, resource_id),
+    UNIQUE (workspace_id, project_id, agent_id, agent_version, position),
+    FOREIGN KEY (workspace_id, project_id, agent_id, agent_version)
+        REFERENCES catalog_upstream_agent_versions (workspace_id, project_id, agent_id, version),
+    FOREIGN KEY (workspace_id, project_id, resource_id, resource_version)
+        REFERENCES catalog_resource_versions (workspace_id, project_id, resource_id, version)
 );
-CREATE INDEX ON catalog_agent_resources (workspace_id, project_id, resource_id, version);
-
-CREATE TABLE catalog_resource_policies (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
-    resource_id text NOT NULL,
-    enabled boolean NOT NULL DEFAULT true,
-    inheritable boolean NOT NULL DEFAULT false,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    PRIMARY KEY (workspace_id, project_id, resource_id),
-    FOREIGN KEY (workspace_id, project_id, resource_id) REFERENCES catalog_resources (workspace_id, project_id, resource_id)
-);
+CREATE INDEX ON catalog_agent_version_resources (workspace_id, project_id, resource_id, resource_version);
 
 CREATE TABLE catalog_published_targets (
     workspace_id text NOT NULL,
@@ -420,6 +407,7 @@ CREATE TABLE governance_audit_logs (
     audit_id text NOT NULL,
     workspace_id text NOT NULL,
     project_id text,
+    actor_kind text NOT NULL DEFAULT 'human' CHECK (actor_kind IN ('human', 'consumer', 'system')),
     actor text NOT NULL,
     action text NOT NULL,
     subject text NOT NULL,
@@ -612,18 +600,29 @@ CREATE TABLE scheduler_execution_receipts (
 );
 CREATE INDEX ON scheduler_execution_receipts (workspace_id, project_id, task_id, attempt_id, agent_id);
 
+-- 每次執行實際指派的 Skill 與 Harness，與執行紀錄在同一個交易寫入。
+-- confirmed_at 有值代表執行端回報已載入相同內容。
 CREATE TABLE scheduler_task_resources (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
     task_id text NOT NULL,
     attempt_id text NOT NULL,
+    position integer NOT NULL CHECK (position BETWEEN 1 AND 16),
+    -- 資源所屬的專案。子專案的任務使用上層專案的資源，因此可能與 project_id 不同。
+    resource_project_id text NOT NULL,
     resource_id text NOT NULL,
-    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    resource_version bigint NOT NULL,
+    sha256 text NOT NULL,
+    agent_id text NOT NULL,
+    assigned_at timestamptz NOT NULL DEFAULT now(),
+    confirmed_at timestamptz,
     PRIMARY KEY (workspace_id, project_id, task_id, attempt_id, resource_id),
-    FOREIGN KEY (workspace_id, project_id, task_id, attempt_id) REFERENCES scheduler_task_attempts (workspace_id, project_id, task_id, attempt_id),
-    FOREIGN KEY (workspace_id, project_id, resource_id, version) REFERENCES catalog_resource_versions (workspace_id, project_id, resource_id, version)
+    FOREIGN KEY (workspace_id, project_id, task_id, attempt_id, agent_id) REFERENCES scheduler_task_attempts (workspace_id, project_id, task_id, attempt_id, agent_id),
+    FOREIGN KEY (workspace_id, resource_project_id, resource_id, resource_version) REFERENCES catalog_resource_versions (workspace_id, project_id, resource_id, version)
 );
-CREATE INDEX ON scheduler_task_resources (workspace_id, project_id, resource_id, version);
+-- 管理台查詢各 Agent 最近一次指派與載入確認的時間。
+CREATE INDEX scheduler_task_resources_assigned_idx ON scheduler_task_resources (workspace_id, resource_project_id, resource_id, resource_version, agent_id, assigned_at);
+CREATE INDEX scheduler_task_resources_confirmed_idx ON scheduler_task_resources (workspace_id, resource_project_id, resource_id, resource_version, agent_id, confirmed_at) WHERE confirmed_at IS NOT NULL;
 
 CREATE TABLE scheduler_task_events (
     workspace_id text NOT NULL,

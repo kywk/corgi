@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/events"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/platform/redis"
 )
@@ -22,6 +23,9 @@ type Engine struct {
 	Key         ed25519.PrivateKey
 	KeyID       string
 	TaskTimeout time.Duration
+	// Mounts returns the resources that the Agent must receive for this task. It
+	// runs in the transaction that starts the attempt and may refuse the start.
+	Mounts func(context.Context, pgx.Tx, Execution) ([]mount.Resource, error)
 }
 
 var (
@@ -69,6 +73,7 @@ type Attempt struct {
 	AttemptID, AgentID string
 	LeaseExpiresAt     time.Time
 	Input              json.RawMessage
+	Mounts             []mount.Resource
 }
 
 // WakeOne is a minimal stub in Wave 0/1; Wave 2 wires Outbound Hub wakeups.
@@ -120,10 +125,18 @@ func (e *Engine) startAttempt(ctx context.Context, tx pgx.Tx, k TaskKey, pubProj
 		pubProjectID = a.PublicationProjectID
 	}
 	a.AttemptID, a.AgentID = rand.Text(), agentID
-	return tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
+	err = tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
  (workspace_id,project_id,task_id,attempt_id,agent_id,publication_project_id,lease_expires_at)
  VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
 		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, agentID, lease.Microseconds(), pubProjectID).Scan(&a.LeaseExpiresAt)
+	if err != nil || e.Mounts == nil {
+		return err
+	}
+	run := Execution{TaskKey: a.TaskKey, PublicationProjectID: pubProjectID, Alias: a.Alias, Revision: a.Revision, AgentID: agentID, AttemptID: a.AttemptID}
+	if a.Mounts, err = e.Mounts(ctx, tx, run); err != nil {
+		return err
+	}
+	return RecordMounts(ctx, tx, run, a.Mounts)
 }
 
 func (e *Engine) transaction(ctx context.Context, fn func(pgx.Tx) error) error {

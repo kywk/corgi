@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/mount"
+	"github.com/whippet/corgi/internal/platform/audit"
 )
 
 type UpstreamAgent struct {
@@ -20,10 +22,16 @@ type UpstreamAgent struct {
 	CredentialRef  string
 	Capacity       int
 	AgentCard      json.RawMessage
-	RuntimeMeta    json.RawMessage
-	Enabled        bool
-	LastSeenAt     *time.Time
-	Version        int64
+	// CardURL is where a direct Agent publishes its card, and FetchedCard what it
+	// served there when this version was recorded. AgentCard may name another
+	// endpoint. Both are empty when the card was not read from the Agent.
+	CardURL, FetchedCard string
+	RuntimeMeta          json.RawMessage
+	Enabled              bool
+	LastSeenAt           *time.Time
+	Version              int64
+	// Mounts are written with a version. Reads leave them empty: see AgentMounts.
+	Mounts []mount.Ref
 }
 
 type UpstreamAgentUpdate struct {
@@ -38,10 +46,20 @@ type UpstreamAgentUpdate struct {
 	ClearCredentialRef bool
 	Capacity           *int
 	AgentCard          json.RawMessage
-	Enabled            *bool
+	// A non-empty CardURL replaces the card source together with FetchedCard.
+	CardURL, FetchedCard string
+	Enabled              *bool
+	// Mounts replaces the whole list. Nil keeps it.
+	Mounts *[]mount.Ref
 }
 
-const upstreamColumns = `workspace_id,project_id,agent_id,alias,name,connection_mode,role,endpoint,auth_type,auth_config,coalesce(credential_ref,''),capacity,agent_card,runtime_meta,enabled,last_seen_at,version`
+const upstreamColumns = `workspace_id,project_id,agent_id,alias,name,connection_mode,role,endpoint,auth_type,auth_config,coalesce(credential_ref,''),capacity,agent_card,card_url,fetched_card,runtime_meta,enabled,last_seen_at,version`
+
+// CredentialAAD binds a sealed upstream credential to the Agent and endpoint it
+// was entered for.
+func CredentialAAD(q Scope, agentID, endpoint string) []byte {
+	return []byte("catalog_upstream_agents\x00" + q.WorkspaceID + "\x00" + q.ProjectID + "\x00" + agentID + "\x00" + endpoint)
+}
 
 func validAuthType(t string) bool {
 	return t == "none" || t == "bearer" || t == "api_key_header" || t == "oauth2_client_credentials"
@@ -95,7 +113,7 @@ func scanUpstreamAgent(row pgx.Row) (UpstreamAgent, error) {
 	err := row.Scan(
 		&a.WorkspaceID, &a.ProjectID, &a.AgentID, &a.Alias, &a.Name,
 		&a.ConnectionMode, &a.Role, &a.Endpoint, &a.AuthType, &a.AuthConfig,
-		&a.CredentialRef, &a.Capacity, &a.AgentCard, &a.RuntimeMeta,
+		&a.CredentialRef, &a.Capacity, &a.AgentCard, &a.CardURL, &a.FetchedCard, &a.RuntimeMeta,
 		&a.Enabled, &a.LastSeenAt, &a.Version,
 	)
 	return a, err
@@ -107,19 +125,22 @@ func (s Store) CreateUpstreamAgent(ctx context.Context, a UpstreamAgent) error {
 	if err := normalizeUpstream(&a); err != nil {
 		return err
 	}
+	if err := checkMountSupport(a); err != nil {
+		return err
+	}
 	return s.write(ctx, func(tx pgx.Tx) error {
+		if err := checkMounts(ctx, tx, a, nil); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO catalog_upstream_agents
- (workspace_id,project_id,agent_id,alias,name,connection_mode,role,endpoint,auth_type,auth_config,credential_ref,capacity,agent_card,runtime_meta)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,''),$12,$13,$14)`,
-			a.WorkspaceID, a.ProjectID, a.AgentID, a.Alias, a.Name, a.ConnectionMode, a.Role, a.Endpoint, a.AuthType, a.AuthConfig, a.CredentialRef, a.Capacity, a.AgentCard, a.RuntimeMeta)
+ (workspace_id,project_id,agent_id,alias,name,connection_mode,role,endpoint,auth_type,auth_config,credential_ref,capacity,agent_card,runtime_meta,card_url,fetched_card)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,''),$12,$13,$14,$15,$16)`,
+			a.WorkspaceID, a.ProjectID, a.AgentID, a.Alias, a.Name, a.ConnectionMode, a.Role, a.Endpoint, a.AuthType, a.AuthConfig, a.CredentialRef, a.Capacity, a.AgentCard, a.RuntimeMeta, a.CardURL, a.FetchedCard)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO catalog_upstream_agent_versions
- (workspace_id,project_id,agent_id,version,connection_mode,role,endpoint,agent_card,runtime_meta)
- VALUES($1,$2,$3,1,$4,$5,$6,$7,$8)`,
-			a.WorkspaceID, a.ProjectID, a.AgentID, a.ConnectionMode, a.Role, a.Endpoint, a.AgentCard, a.RuntimeMeta)
-		if err != nil {
+		a.Version = 1
+		if err = insertAgentVersion(ctx, tx, a); err != nil {
 			return err
 		}
 		for k, v := range a.Capabilities {
@@ -127,8 +148,36 @@ func (s Store) CreateUpstreamAgent(ctx context.Context, a UpstreamAgent) error {
 				return err
 			}
 		}
-		return ensureDraftTarget(ctx, tx, PublishedTarget{Scope: a.Scope, Alias: a.Alias, AgentID: a.AgentID, Card: a.AgentCard})
+		if err = ensureDraftTarget(ctx, tx, PublishedTarget{Scope: a.Scope, Alias: a.Alias, AgentID: a.AgentID, Card: a.AgentCard}); err != nil {
+			return err
+		}
+		a.Enabled = true
+		return recordAgent(ctx, tx, a)
 	})
+}
+
+// insertAgentVersion snapshots the Agent together with its mounts.
+func insertAgentVersion(ctx context.Context, tx pgx.Tx, a UpstreamAgent) error {
+	_, err := tx.Exec(ctx, `INSERT INTO catalog_upstream_agent_versions
+ (workspace_id,project_id,agent_id,version,connection_mode,role,endpoint,agent_card,runtime_meta,card_url,fetched_card)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		a.WorkspaceID, a.ProjectID, a.AgentID, a.Version, a.ConnectionMode, a.Role, a.Endpoint, a.AgentCard, a.RuntimeMeta, a.CardURL, a.FetchedCard)
+	if err != nil {
+		return err
+	}
+	return insertMounts(ctx, tx, a)
+}
+
+// recordAgent reports whether a credential is stored, never its value.
+func recordAgent(ctx context.Context, tx pgx.Tx, a UpstreamAgent) error {
+	details := map[string]any{
+		"agentId": a.AgentID, "name": a.Name, "connectionMode": a.ConnectionMode, "role": a.Role, "endpoint": a.Endpoint, "cardUrl": a.CardURL,
+		"authType": a.AuthType, "credentialConfigured": a.CredentialRef != "", "capacity": a.Capacity, "enabled": a.Enabled, "revision": a.Version,
+	}
+	if a.Mounts != nil {
+		details["resources"] = a.Mounts
+	}
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID, Subject: a.Alias, Details: details})
 }
 
 func (s Store) GetUpstreamAgent(ctx context.Context, q Scope, agentID string) (UpstreamAgent, error) {
@@ -219,6 +268,9 @@ func applyUpstreamUpdate(cur *UpstreamAgent, u UpstreamAgentUpdate) error {
 		}
 		cur.AgentCard = u.AgentCard
 	}
+	if u.CardURL != "" {
+		cur.CardURL, cur.FetchedCard = u.CardURL, u.FetchedCard
+	}
 	if u.Enabled != nil {
 		cur.Enabled = *u.Enabled
 	}
@@ -243,25 +295,25 @@ func (s Store) UpdateUpstreamAgent(ctx context.Context, u UpstreamAgentUpdate) (
 		if err := applyUpstreamUpdate(&cur, u); err != nil {
 			return err
 		}
+		if err := updateMounts(ctx, tx, &cur, u.Mounts); err != nil {
+			return err
+		}
 		nextVer := cur.Version + 1
-		tag, err := tx.Exec(ctx, `UPDATE catalog_upstream_agents SET name=$4,endpoint=$5,auth_type=$6,auth_config=$7,credential_ref=nullif($8,''),capacity=$9,agent_card=$10,enabled=$11,version=$12
+		tag, err := tx.Exec(ctx, `UPDATE catalog_upstream_agents SET name=$4,endpoint=$5,auth_type=$6,auth_config=$7,credential_ref=nullif($8,''),capacity=$9,agent_card=$10,enabled=$11,version=$12,card_url=$14,fetched_card=$15
  WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 AND version=$13`,
-			u.WorkspaceID, u.ProjectID, u.AgentID, cur.Name, cur.Endpoint, cur.AuthType, cur.AuthConfig, cur.CredentialRef, cur.Capacity, cur.AgentCard, cur.Enabled, nextVer, u.ExpectedVersion)
+			u.WorkspaceID, u.ProjectID, u.AgentID, cur.Name, cur.Endpoint, cur.AuthType, cur.AuthConfig, cur.CredentialRef, cur.Capacity, cur.AgentCard, cur.Enabled, nextVer, u.ExpectedVersion, cur.CardURL, cur.FetchedCard)
 		if err := changed(tag.RowsAffected(), err); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO catalog_upstream_agent_versions
- (workspace_id,project_id,agent_id,version,connection_mode,role,endpoint,agent_card,runtime_meta)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			u.WorkspaceID, u.ProjectID, u.AgentID, nextVer, cur.ConnectionMode, cur.Role, cur.Endpoint, cur.AgentCard, cur.RuntimeMeta); err != nil {
+		cur.Version = nextVer
+		if err := insertAgentVersion(ctx, tx, cur); err != nil {
 			return err
 		}
-		cur.Version = nextVer
 		if err := refreshAgentPublications(ctx, tx, cur); err != nil {
 			return err
 		}
 		updated = cur
-		return nil
+		return recordAgent(ctx, tx, cur)
 	})
 	return updated, err
 }
@@ -289,7 +341,10 @@ func (s Store) DeleteUpstreamAgent(ctx context.Context, q Scope, agentID string)
 		if conflict {
 			return ErrConflict
 		}
-		return purgeUpstreamAgent(ctx, tx, q, agentID)
+		if err := purgeUpstreamAgent(ctx, tx, q, agentID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, Subject: alias, Details: map[string]any{"agentId": agentID}})
 	})
 }
 
@@ -300,7 +355,7 @@ func purgeUpstreamAgent(ctx context.Context, tx pgx.Tx, q Scope, agentID string)
 		`DELETE FROM catalog_publication_versions v USING catalog_published_targets t WHERE v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.alias=t.alias AND t.workspace_id=$1 AND t.project_id=$2 AND t.agent_id=$3`,
 		`DELETE FROM catalog_published_targets WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
 		`DELETE FROM catalog_agent_capabilities WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
-		`DELETE FROM catalog_agent_resources WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
+		`DELETE FROM catalog_agent_version_resources WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
 		`DELETE FROM scheduler_agent_credentials WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
 		`DELETE FROM catalog_upstream_agent_versions WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
 		`DELETE FROM catalog_upstream_agents WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`,
@@ -341,6 +396,11 @@ func (s Store) UpdateAgentRuntime(ctx context.Context, q Scope, agentID string, 
 }
 
 func (s Store) SetAgentEnabled(ctx context.Context, q Scope, id string, on bool) error {
-	tag, err := s.Pool.Exec(ctx, "UPDATE catalog_upstream_agents SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3", q.WorkspaceID, q.ProjectID, id, on)
-	return changed(tag.RowsAffected(), err)
+	return s.write(ctx, func(tx pgx.Tx) error {
+		a, err := scanUpstreamAgent(tx.QueryRow(ctx, "UPDATE catalog_upstream_agents SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 RETURNING "+upstreamColumns, q.WorkspaceID, q.ProjectID, id, on))
+		if err != nil {
+			return err
+		}
+		return recordAgent(ctx, tx, a)
+	})
 }

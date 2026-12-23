@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/whippet/corgi/internal/platform/redis"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
@@ -38,6 +40,7 @@ type SchedulerEngine interface {
 	Supplement(ctx context.Context, t scheduler.Task, parts json.RawMessage) (scheduler.Task, error)
 	Cancel(ctx context.Context, t scheduler.Task) (scheduler.Task, error)
 	Reject(ctx context.Context, t scheduler.Task) (scheduler.Task, error)
+	ConfirmLoaded(ctx context.Context, run scheduler.Execution, loaded []mount.Loaded) error
 }
 
 type OutboundHub interface {
@@ -67,6 +70,7 @@ type DirectDispatchInput struct {
 	Message              *a2a.Message
 	Input                json.RawMessage
 	Metadata             map[string]any
+	Mounts               []mount.Resource
 }
 
 type DirectDispatchResult struct {
@@ -90,6 +94,7 @@ type Config struct {
 	Billing      BillingService
 	Direct       DirectRunner
 	Redis        r.UniversalClient
+	Keys         redis.Keys
 	AttemptLease time.Duration
 	PollInterval time.Duration
 	TaskTimeout  time.Duration
@@ -102,6 +107,7 @@ type Service struct {
 	billing      BillingService
 	direct       DirectRunner
 	redis        r.UniversalClient
+	keys         redis.Keys
 	attemptLease time.Duration
 	pollInterval time.Duration
 	taskTimeout  time.Duration
@@ -130,6 +136,7 @@ func NewService(cfg Config) (*Service, error) {
 		billing:      cfg.Billing,
 		direct:       cfg.Direct,
 		redis:        cfg.Redis,
+		keys:         cfg.Keys,
 		attemptLease: lease,
 		pollInterval: poll,
 		taskTimeout:  timeout,

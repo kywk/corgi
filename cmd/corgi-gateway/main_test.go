@@ -42,16 +42,10 @@ func TestModes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == config.Worker {
-				if h != nil {
-					t.Fatal("worker exposes HTTP")
-				}
-				return
-			}
 			s := httptest.NewServer(h)
 			defer s.Close()
 			for path, status := range map[string]int{"/v1/.well-known/jwks.json": 200, "/v1/projects/p/mcp": 401, "/v1/projects/p/agents/a/a2a": 401} {
-				if mode == config.DataPlane && status == 200 || mode == config.ControlPlane && status == 401 {
+				if mode == config.Worker || mode == config.DataPlane && status == 200 || mode == config.ControlPlane && status == 401 {
 					status = 404
 				}
 				resp, err := s.Client().Get(s.URL + path)
@@ -118,7 +112,7 @@ func TestGracefulShutdown(t *testing.T) {
 			cancel()
 			time.Sleep(20 * time.Millisecond)
 			_, _ = io.WriteString(w, "drained")
-		}))
+		}), config.HTTP{Stop: 20 * time.Second})
 	}()
 	client := http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get("http://" + ln.Addr().String())
@@ -150,22 +144,22 @@ func TestV1Isolation(t *testing.T) {
 	}
 	ids, cat := identity.New(db), catalog.Store{Pool: db}
 	must(ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "Workspace", Enabled: true}))
-	must(cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}, Slug: "parent", Name: "Parent", Enabled: true}))
-	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: "parent", KeyID: "key", CanCreate: true}
+	must(cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: projectID}, Slug: "parent", Name: "Parent", Enabled: true}))
+	c := cp.Caller{ClientRef: identity.ClientRef{WorkspaceID: "w", ClientID: "creator"}, ProjectID: projectID, KeyID: "key", CanCreate: true}
 	must(ids.PutClient(ctx, identity.AccessClient{WorkspaceID: c.WorkspaceID, ClientID: c.ClientID, Name: "client", Enabled: true}))
-	must(ids.ReplaceGrants(ctx, c.ClientRef, []string{"parent"}))
-	token, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "key", Projects: []string{"parent"}})
+	must(ids.ReplaceGrants(ctx, c.ClientRef, []string{projectID}))
+	token, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "key", Projects: []string{projectID}})
 	must(err)
-	otherKey, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "other-key", Projects: []string{"parent"}})
+	otherKey, err := ids.IssueKey(ctx, identity.APIKey{ClientRef: c.ClientRef, KeyID: "other-key", Projects: []string{projectID}})
 	must(err)
-	q := catalog.Scope{WorkspaceID: "w", ProjectID: "parent"}
+	q := catalog.Scope{WorkspaceID: "w", ProjectID: projectID}
 	must(cat.CreateUpstreamAgent(ctx, catalog.UpstreamAgent{Agent: catalog.Agent{Scope: q, AgentID: "agent", Name: "agent"}, Alias: "demo", ConnectionMode: "outbound", Role: "worker"}))
 	must(cat.CreateTarget(ctx, catalog.PublishedTarget{Scope: q, Alias: "demo", AgentID: "agent", Card: []byte(`{"businessContractSchema":{"type":"object"}}`)}))
 	for _, actor := range []string{"publisher", "reviewer"} {
-		must(ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""))
+		must(ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}))
 	}
 	gov := governance.Store{Pool: db}
-	target := governance.Target{WorkspaceID: "w", ProjectID: "parent", Alias: "demo", Revision: 1}
+	target := governance.Target{WorkspaceID: "w", ProjectID: projectID, Alias: "demo", Revision: 1}
 	must(gov.Submit(ctx, target, "review", "publisher"))
 	must(gov.Review(ctx, target, governance.Decision{ID: "review", Actor: "reviewer", Approve: true}))
 	must(gov.Transition(ctx, target, "reviewer", governance.Enabled))
@@ -174,14 +168,12 @@ func TestV1Isolation(t *testing.T) {
 	engine := &scheduler.Engine{DB: db, Key: key, KeyID: "test", TaskTimeout: time.Hour}
 	must(ids.SetRole(ctx, "publisher", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}))
 	must(ids.PutWorkspace(ctx, identity.Workspace{ID: "hidden", Name: "Hidden", Enabled: true}))
-	t.Setenv("GATEWAY_ADMIN_USER", "publisher")
-	t.Setenv("GATEWAY_ADMIN_TOKEN", "test-bootstrap")
-	t.Setenv("GATEWAY_SUBPROJECT_CREATORS", "creator")
+	cfg := config.Config{Admin: config.Admin{User: "publisher", Token: "test-bootstrap"}, SubprojectCreators: []string{"creator"}}
 	srv := httptest.NewUnstartedServer(nil)
-	g := gateway{pool: db, ids: ids, catalog: cat, engine: engine, public: "http://" + srv.Listener.Addr().String()}
+	g := gateway{cfg: cfg, pool: db, ids: ids, catalog: cat, engine: engine, public: "http://" + srv.Listener.Addr().String()}
 	h, err := g.handler(config.All)
 	must(err)
-	srv.Config.Handler = h
+	srv.Config.Handler = checked(t, h)
 	srv.Start()
 	defer srv.Close()
 	srv.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -208,7 +200,7 @@ func TestV1Isolation(t *testing.T) {
 			t.Fatal(resp.Status, out)
 		}
 	})
-	for path, want := range map[string]int{"parent/agents": 200, "parent/agents/demo": 200, "parent/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
+	for path, want := range map[string]int{projectID + "/agents": 200, projectID + "/agents/demo": 200, projectID + "/agents/demo/.well-known/agent-card.json": 200, "other/agents/demo/.well-known/agent-card.json": 401} {
 		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/projects/"+path, nil)
 		must(err)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -219,18 +211,18 @@ func TestV1Isolation(t *testing.T) {
 			t.Fatalf("%s got %d want %d", path, resp.StatusCode, want)
 		}
 	}
-	repo := store.Tasks{Pool: db, Caller: a2a.Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "parent", ClientID: "creator"}}}
+	repo := store.Tasks{Pool: db, Caller: a2a.Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: projectID, ClientID: "creator"}}}
 	route, err := repo.Lookup(ctx, protocol.Target{Alias: "demo", Action: "invoke"})
 	must(err)
-	local, err := engine.Submit(ctx, scheduler.Task{TaskKey: scheduler.TaskKey{WorkspaceID: "w", ProjectID: "parent"}, Alias: "demo", ClientID: "creator", ContextID: "ctx", Revision: route.Revision}, []byte(`{}`), nil)
+	local, err := engine.Submit(ctx, scheduler.Task{TaskKey: scheduler.TaskKey{WorkspaceID: "w", ProjectID: projectID}, Alias: "demo", ClientID: "creator", ContextID: "ctx", Revision: route.Revision}, []byte(`{}`), nil)
 	must(err)
 	_, err = repo.Get(ctx, "demo", local.TaskID, false)
 	must(err)
 
-	_, err = db.Exec(ctx, `INSERT INTO scheduler_agent_credentials(workspace_id,project_id,agent_id,credential_id,token_hash,expires_at) VALUES('w','parent','agent','cred',$1,now()+interval '1 hour')`, fmt.Sprintf("%x", sha256.Sum256([]byte("agent-token"))))
+	_, err = db.Exec(ctx, `INSERT INTO scheduler_agent_credentials(workspace_id,project_id,agent_id,credential_id,token_hash,expires_at) VALUES('w','`+projectID+`','agent','cred',$1,now()+interval '1 hour')`, fmt.Sprintf("%x", sha256.Sum256([]byte("agent-token"))))
 	must(err)
 	agentKey, err := engine.AuthenticateAgent(ctx, "agent-token")
-	if err != nil || agentKey.WorkspaceID != "w" || agentKey.ProjectID != "parent" || agentKey.AgentID != "agent" || agentKey.Role != "worker" {
+	if err != nil || agentKey.WorkspaceID != "w" || agentKey.ProjectID != projectID || agentKey.AgentID != "agent" || agentKey.Role != "worker" {
 		t.Fatal(agentKey, err)
 	}
 	send := func(method, path, auth, body string, want int) []byte {
@@ -254,7 +246,7 @@ func TestV1Isolation(t *testing.T) {
 	}
 	complete := func(taskID, project string) {
 		t.Helper()
-		a, err := engine.StartAttempt(ctx, scheduler.TaskKey{WorkspaceID: "w", ProjectID: project, TaskID: taskID}, "parent", "agent", 180*time.Second)
+		a, err := engine.StartAttempt(ctx, scheduler.TaskKey{WorkspaceID: "w", ProjectID: project, TaskID: taskID}, projectID, "agent", 180*time.Second)
 		must(err)
 		output := json.RawMessage(`{"z":1e3,"answer":{"z":9007199254740993,"first":true}}`)
 		if _, _, err := engine.FinishAttempt(ctx, agentKey, a.AttemptID, a.Version+1, scheduler.Completed, output); !errors.Is(err, scheduler.ErrConflict) {
@@ -283,15 +275,19 @@ func TestV1Isolation(t *testing.T) {
 			t.Fatal(string(body))
 		}
 	}
-	complete(local.TaskID, "parent")
+	complete(local.TaskID, projectID)
 	client := corgi.NewClient(srv.URL, token)
 	const request = `{"externalProjectId":"ext","name":"Child"}`
 	var child struct{ ID, Status string }
-	must(json.Unmarshal(send("POST", "/v1/projects/parent/subprojects", token, request, 201), &child))
+	must(json.Unmarshal(send("POST", "/v1/projects/"+projectID+"/subprojects", token, request, 201), &child))
 	if child.Status != "AVAILABLE" || child.ID == "" {
 		t.Fatal(child)
 	}
 	id := child.ID
+	logs, err := gov.AuditLogs(ctx, "w", id, 10)
+	if err != nil || len(logs) != 1 || logs[0].Action != "createSubproject" || logs[0].ActorKind != governance.ActorConsumer || logs[0].Actor != "creator" {
+		t.Fatalf("audit = %+v, err=%v", logs, err)
+	}
 	agent, err := client.GetAgent(ctx, id, "demo")
 	must(err)
 	response, err := client.SendMessage(ctx, agent, corgi.Object{
@@ -305,7 +301,7 @@ func TestV1Isolation(t *testing.T) {
 	if _, err := ids.AuthenticateKey(ctx, identity.Scope{WorkspaceID: "w", ProjectID: id}, otherKey); !errors.Is(err, identity.ErrDenied) {
 		t.Fatal("unrelated key", err)
 	}
-	send("GET", "/v1/projects/parent/agents/demo/http/v1/tasks/"+taskID, token, "", 404)
+	send("GET", "/v1/projects/"+projectID+"/agents/demo/http/v1/tasks/"+taskID, token, "", 404)
 
 	result, err := repo.RecordRemote(ctx, route, protocol.Message{Alias: "demo", Input: []byte(`{}`)}, &sdk.Task{ID: "upstream", ContextID: "external", Status: sdk.TaskStatus{State: sdk.TaskStateWorking}})
 	must(err)

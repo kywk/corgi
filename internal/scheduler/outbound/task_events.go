@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler"
 )
 
@@ -34,6 +36,8 @@ func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, sess
 	if ev.TaskID == "" {
 		ev.TaskID = meta.TaskID
 	}
+	h.confirmMounts(ctx, meta, ev)
+	hideMounts(ev)
 	if ev.Status == nil {
 		if ev.Artifact != nil {
 			if !h.renewProgress(ctx, agent, meta, ev) {
@@ -59,6 +63,35 @@ func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, sess
 	return h.applyTaskState(ctx, agent, frame.CorrelationID, meta, ev, status)
 }
 
+type loadConfirmer interface {
+	ConfirmLoaded(context.Context, scheduler.Execution, []mount.Loaded) error
+}
+
+// confirmMounts runs before the state change, because a final event may carry
+// the report. A lost report leaves the record unconfirmed and the task alone.
+func (h *Hub) confirmMounts(ctx context.Context, meta attemptMeta, ev A2AEventPayload) {
+	engine, ok := h.engine.(loadConfirmer)
+	if !ok {
+		return
+	}
+	loaded := mount.Confirmed(ev.Metadata)
+	if len(loaded) == 0 && ev.Status != nil && ev.Status.Message != nil {
+		loaded = mount.Confirmed(ev.Status.Message.Metadata)
+	}
+	run := scheduler.Execution{TaskKey: scheduler.TaskKey{WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID}, AgentID: meta.AgentID, AttemptID: meta.AttemptID}
+	if err := engine.ConfirmLoaded(ctx, run, loaded); err != nil {
+		slog.WarnContext(ctx, "resource load report was not recorded", "attemptId", meta.AttemptID, "error", err)
+	}
+}
+
+func hideMounts(ev A2AEventPayload) {
+	delete(ev.Metadata, mount.URI)
+	mount.Hide(nil, append(ev.Artifacts, ev.Artifact)...)
+	if ev.Status != nil {
+		mount.Hide(ev.Status.Message)
+	}
+}
+
 type attemptRenewer interface {
 	RenewAttempt(context.Context, scheduler.AttemptRenewal) (time.Time, error)
 }
@@ -74,14 +107,14 @@ func (h *Hub) renewProgress(ctx context.Context, agent scheduler.AgentKey, meta 
 	}
 	// The metadata TTL tracks the lease plus one minute of reaper grace.
 	// Recheck the binding on every frame, but renew only in the latter half.
-	remaining, err := h.redis.PTTL(ctx, attemptMetaKey(meta.AttemptID)).Result()
+	remaining, err := h.redis.PTTL(ctx, h.keys.attempt(meta.AttemptID)).Result()
 	if err != nil || remaining <= time.Minute {
 		return false
 	}
 	if remaining > time.Minute+h.attemptLease/2 {
 		return true
 	}
-	current, err := h.redis.Get(ctx, sessionKey(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
+	current, err := h.redis.Get(ctx, h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID)).Result()
 	if err != nil || current != meta.Session {
 		return false
 	}
@@ -90,10 +123,10 @@ func (h *Hub) renewProgress(ctx context.Context, agent scheduler.AgentKey, meta 
 		return false
 	}
 	ttl := h.attemptLease + time.Minute
-	if ok, err := h.redis.Expire(ctx, attemptMetaKey(meta.AttemptID), ttl).Result(); err != nil || !ok {
+	if ok, err := h.redis.Expire(ctx, h.keys.attempt(meta.AttemptID), ttl).Result(); err != nil || !ok {
 		return false
 	}
-	return h.redis.Expire(ctx, attemptArtifactsKey(meta.AttemptID), ttl).Err() == nil
+	return h.redis.Expire(ctx, h.keys.artifacts(meta.AttemptID), ttl).Err() == nil
 }
 
 func (h *Hub) applyTaskState(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload, status scheduler.Status) Frame {
@@ -256,14 +289,14 @@ func (h *Hub) storeAttemptMeta(ctx context.Context, att scheduler.Attempt, pubPr
 	if err != nil {
 		return err
 	}
-	return h.redis.Set(ctx, attemptMetaKey(att.AttemptID), string(b), h.attemptLease+time.Minute).Err()
+	return h.redis.Set(ctx, h.keys.attempt(att.AttemptID), string(b), h.attemptLease+time.Minute).Err()
 }
 
 func (h *Hub) resolveAttemptMeta(ctx context.Context, agent scheduler.AgentKey, attemptID string, ev A2AEventPayload) (attemptMeta, error) {
 	if attemptID == "" {
 		return attemptMeta{}, ErrInvalidPayload
 	}
-	raw, err := h.redis.Get(ctx, attemptMetaKey(attemptID)).Bytes()
+	raw, err := h.redis.Get(ctx, h.keys.attempt(attemptID)).Bytes()
 	var meta attemptMeta
 	if err != nil || json.Unmarshal(raw, &meta) != nil || meta.Session == "" || meta.AttemptID != attemptID {
 		return attemptMeta{}, ErrInvalidPayload
@@ -279,7 +312,7 @@ func (h *Hub) bufferArtifact(ctx context.Context, attemptID string, art *a2a.Art
 	if err != nil {
 		return
 	}
-	k := attemptArtifactsKey(attemptID)
+	k := h.keys.artifacts(attemptID)
 	_ = h.redis.RPush(ctx, k, string(b)).Err()
 	_ = h.redis.Expire(ctx, k, h.attemptLease+time.Minute).Err()
 }
@@ -289,7 +322,7 @@ func (h *Hub) collectArtifacts(ctx context.Context, attemptID string, ev A2AEven
 	if len(ev.Artifacts) > 0 {
 		return ev.Artifacts
 	}
-	items, err := h.redis.LRange(ctx, attemptArtifactsKey(attemptID), 0, -1).Result()
+	items, err := h.redis.LRange(ctx, h.keys.artifacts(attemptID), 0, -1).Result()
 	if err == nil {
 		for _, item := range items {
 			var a a2a.Artifact

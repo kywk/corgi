@@ -1,21 +1,29 @@
 package identity
 
 import (
+	"strings"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/jackc/pgx/v5/pgconn"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Store mutation methods are for trusted provisioning and authorized callers.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// SessionTTL limits an admin login. Zero means 8 hours.
+	SessionTTL time.Duration
+}
 
-func New(pool *pgxpool.Pool) *Store { return &Store{pool} }
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 var (
 	ErrDenied  = errors.New("identity: access denied")
@@ -30,6 +38,11 @@ func checked(err error) error {
 }
 
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+// validID accepts names used as identifiers, including those of other systems.
+func validID(s string) bool {
+	return s != "" && strings.TrimSpace(s) == s && !strings.ContainsRune(s, 0)
+}
 
 func secret() string { return rand.Text() + rand.Text() }
 
@@ -88,12 +101,20 @@ func (s *Store) SetRole(ctx context.Context, user string, a Assignment) error {
 	if !validID(user) || !validID(a.WorkspaceID) || !validID(a.Role) {
 		return ErrInvalid
 	}
+	return setRole(ctx, s.pool, user, a)
+}
+
+type executor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func setRole(ctx context.Context, db executor, user string, a Assignment) error {
 	if a.ProjectID == "" {
-		_, err := s.pool.Exec(ctx, `INSERT INTO identity_workspace_members(workspace_id,user_id,role) VALUES($1,$2,$3)
+		_, err := db.Exec(ctx, `INSERT INTO identity_workspace_members(workspace_id,user_id,role) VALUES($1,$2,$3)
  ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=excluded.role`, a.WorkspaceID, user, a.Role)
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO identity_project_roles(workspace_id,project_id,user_id,role) VALUES($1,$2,$3,$4)
+	_, err := db.Exec(ctx, `INSERT INTO identity_project_roles(workspace_id,project_id,user_id,role) VALUES($1,$2,$3,$4)
  ON CONFLICT(workspace_id,project_id,user_id) DO UPDATE SET role=excluded.role`, a.WorkspaceID, a.ProjectID, user, a.Role)
 	return err
 }

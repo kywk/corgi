@@ -37,7 +37,7 @@ func newAccessFixture(t *testing.T) accessFixture {
 	ids := identity.New(db)
 	for _, err := range []error{
 		ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "W", Enabled: true}),
-		ids.CreateAdmin(ctx, identity.AdminUser{ID: "alice", Login: "alice", Enabled: true}, ""),
+		ids.CreateAdmin(ctx, identity.AdminUser{ID: "alice", Login: "alice", Enabled: true}),
 		ids.SetRole(ctx, "alice", identity.Assignment{Scope: identity.Scope{WorkspaceID: "w"}, Role: "workspace admin"}),
 	} {
 		if err != nil {

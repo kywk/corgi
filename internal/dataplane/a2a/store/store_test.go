@@ -112,7 +112,7 @@ func TestStoreDirectGroupReceiptAndLimitsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, actor := range []string{"pub", "rev"} {
-		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""); err != nil {
+		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -231,7 +231,7 @@ func openDirectStoreTest(t *testing.T) (*pgxpool.Pool, Tasks, a2a.Route) {
 		t.Fatal(err)
 	}
 	for _, actor := range []string{"pub", "rev"} {
-		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""); err != nil {
+		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

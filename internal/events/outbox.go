@@ -11,12 +11,12 @@ import (
 )
 
 type Event struct {
-	WorkspaceID string          `json:"workspace_id"`
-	ProjectID   string          `json:"project_id"`
+	WorkspaceID string          `json:"workspaceId"`
+	ProjectID   string          `json:"projectId"`
 	ID          string          `json:"id"`
 	Type        string          `json:"type"`
 	Version     int             `json:"version"`
-	OccurredAt  time.Time       `json:"occurred_at"`
+	OccurredAt  time.Time       `json:"occurredAt"`
 	Subject     json.RawMessage `json:"subject"`
 	Data        json.RawMessage `json:"data"`
 }

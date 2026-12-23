@@ -4,7 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestCookieOriginCSRF(t *testing.T) {
 	} {
 		r := httptest.NewRequest(http.MethodPost, tc.url, nil)
 		r.Header.Set("X-Forwarded-Proto", tc.proto)
-		c := a.cookie(r, "x", time.Now())
+		c := a.Cookie(r, "x", time.Now())
 		if c.Secure != tc.secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/v1/admin" {
 			t.Errorf("cookie: %v", c)
 		}
@@ -68,31 +69,22 @@ func TestCookieOriginCSRF(t *testing.T) {
 	}
 }
 
-func TestRotateAndWithdraw(t *testing.T) {
-	now := time.Now()
-	exp := now.Add(time.Hour)
-	old := APIKey{ClientRef: ClientRef{"w", "c"}, KeyID: "old", ExpiresAt: &exp, Projects: []string{"p", "q"}}
-	sibling := old
-	sibling.KeyID = "sibling"
-	next, err := old.rotate("new", now)
-	if err != nil || old.RevokedAt == nil || next.KeyID != "new" || next.RevokedAt != nil || next.ClientRef != old.ClientRef || !next.ExpiresAt.Equal(exp) || !slices.Equal(next.Projects, old.Projects) {
-		t.Fatalf("rotation: %+v %v", next, err)
+// The key format is public: secret scanners rely on it. See
+// docs/guides/consumer-key-governance.md.
+func TestKeyChecksum(t *testing.T) {
+	if got := checksum(strings.Repeat("A", 43)); got != "0DofJ8" {
+		t.Errorf("checksum = %q", got)
 	}
-	if _, err = old.rotate("again", now); err != ErrDenied {
-		t.Fatal("reused revoked key")
-	}
-	if err = next.replace(nil, now); err != ErrInvalid || len(next.Projects) != 2 {
-		t.Fatal("missing list changed grants")
-	}
-	if err = next.replace([]string{}, now); err != nil || len(next.Projects) != 0 || len(sibling.Projects) != 2 || sibling.RevokedAt != nil {
-		t.Fatal("withdrawal affected sibling or retained access")
-	}
-	empty, err := next.rotate("third", now)
-	if err != nil || len(empty.Projects) != 0 {
-		t.Fatal("rotation restored access")
-	}
-	if _, err = sibling.rotate("fourth", exp); err != ErrDenied {
-		t.Fatal("rotated expired key")
+	format := regexp.MustCompile(`^corgi_(live|test)_([A-Za-z0-9_-]{43})_([0-9A-Za-z]{6})$`)
+	for _, production := range []bool{true, false} {
+		key := newToken(production)
+		m := format.FindStringSubmatch(key.value)
+		if m == nil || len(key.value) != 61 || (m[1] == "live") != production {
+			t.Fatalf("key of %d characters does not match the format", len(key.value))
+		}
+		if checksum(m[2]) != m[3] || key.mask != "corgi_"+m[1]+"_…"+m[3] {
+			t.Errorf("checksum %q, mask %q", m[3], key.mask)
+		}
 	}
 }
 
@@ -148,7 +140,7 @@ func TestAdminQueriesDB(t *testing.T) {
 	if err := store.PutWorkspace(ctx, Workspace{ID: "w2", Name: "WS Off", Enabled: false}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateAdmin(ctx, AdminUser{ID: "u1", Login: "alice", Enabled: true}, ""); err != nil {
+	if err := store.CreateAdmin(ctx, AdminUser{ID: "u1", Login: "alice", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetRole(ctx, "u1", Assignment{Scope: Scope{WorkspaceID: "w1"}, Role: "workspace admin"}); err != nil {

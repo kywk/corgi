@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -34,9 +34,11 @@ type DualReview struct {
 }
 
 type AuditLog struct {
-	AuditID, WorkspaceID, ProjectID, Actor, Action, Subject string
-	Details                                                 json.RawMessage
-	CreatedAt                                               time.Time
+	AuditID, WorkspaceID, ProjectID string
+	// ActorKind defaults to ActorHuman when a record is appended.
+	ActorKind, Actor, Action, Subject string
+	Details                           json.RawMessage
+	CreatedAt                         time.Time
 }
 
 type State string
@@ -198,6 +200,9 @@ func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 		if _, err = tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4,version=$5 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, nextEnabled, t.Revision); err != nil {
 			return err
 		}
+		if err = events.PublicationChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, nextEnabled); err != nil {
+			return err
+		}
 		pubAction := "publication.enabled"
 		if !nextEnabled {
 			pubAction = "publication.disabled"
@@ -236,6 +241,11 @@ func (s Store) Transition(ctx context.Context, t Target, actor string, next Stat
 		if err != nil {
 			return err
 		}
+		if on := next == Enabled; on != now.Enabled {
+			if err = events.PublicationChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, on); err != nil {
+				return err
+			}
+		}
 		return record(ctx, tx, t, actor, "publication."+string(next), "")
 	})
 }
@@ -244,35 +254,4 @@ func record(ctx context.Context, tx pgx.Tx, t Target, actor, action, id string) 
 	_, err := tx.Exec(ctx, `INSERT INTO governance_audit_logs(audit_id,workspace_id,project_id,actor,action,subject,details)
  VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,jsonb_build_object('revision',$6::bigint,'reviewId',$7::text))`, t.WorkspaceID, t.ProjectID, actor, action, t.Alias, t.Revision, id)
 	return err
-}
-
-func (s Store) AppendAudit(ctx context.Context, a AuditLog) error {
-	return appendAudit(ctx, s.Pool, a)
-}
-func AppendAuditTx(ctx context.Context, tx pgx.Tx, a AuditLog) error { return appendAudit(ctx, tx, a) }
-func appendAudit(ctx context.Context, db interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}, a AuditLog) error {
-	if !named(a.Actor) || !named(a.Action) || !named(a.AuditID) || strings.HasPrefix(a.Action, "publication.") || strings.HasPrefix(a.Action, "review.") {
-		return ErrTransition
-	}
-	_, err := db.Exec(ctx, `INSERT INTO governance_audit_logs(audit_id,workspace_id,project_id,actor,action,subject,details) VALUES($1,$2,nullif($3,''),$4,$5,$6,$7)`, a.AuditID, a.WorkspaceID, a.ProjectID, a.Actor, a.Action, a.Subject, a.Details)
-	return err
-}
-
-// AuditLogs returns only workspace-level entries when project is empty.
-func (s Store) AuditLogs(ctx context.Context, w, project string, limit int) ([]AuditLog, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 100
-	}
-	// IS NOT DISTINCT FROM would hide project_id from the index.
-	scope, args := "project_id IS NULL", []any{w, limit}
-	if project != "" {
-		scope, args = "project_id=$3", append(args, project)
-	}
-	rows, err := s.Pool.Query(ctx, `SELECT audit_id,workspace_id,coalesce(project_id,''),actor,action,subject,details,created_at FROM governance_audit_logs WHERE workspace_id=$1 AND `+scope+` ORDER BY created_at DESC,audit_id DESC LIMIT $2`, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[AuditLog])
 }

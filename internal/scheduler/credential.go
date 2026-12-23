@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -73,16 +74,28 @@ func (e *Engine) IssueAgentCredential(ctx context.Context, k AgentKey, credentia
 		AgentID:      k.AgentID,
 		CredentialID: credentialID,
 	}
-	err = e.DB.QueryRow(ctx, `INSERT INTO scheduler_agent_credentials
+	err = database.WithTx(ctx, e.DB, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO scheduler_agent_credentials
  (workspace_id,project_id,agent_id,credential_id,token_hash,expires_at)
  SELECT $1,$2,$3,$4,$5,$6 FROM catalog_upstream_agents
  WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3
  RETURNING created_at,expires_at`,
-		k.WorkspaceID, k.ProjectID, k.AgentID, credentialID, hashAgentToken(token), exp).Scan(&cred.CreatedAt, &cred.ExpiresAt)
+			k.WorkspaceID, k.ProjectID, k.AgentID, credentialID, hashAgentToken(token), exp).Scan(&cred.CreatedAt, &cred.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		return k.record(ctx, tx, credentialID, map[string]any{"expiresAt": cred.ExpiresAt.UTC()})
+	})
 	if err != nil {
 		return AgentCredential{}, "", err
 	}
 	return cred, token, nil
+}
+
+// record names the credential, never its token.
+func (k AgentKey) record(ctx context.Context, tx pgx.Tx, credentialID string, details map[string]any) error {
+	details["agentId"] = k.AgentID
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: k.WorkspaceID, ProjectID: k.ProjectID, Subject: credentialID, Details: details})
 }
 
 func (e *Engine) ListAgentCredentials(ctx context.Context, k AgentKey) ([]AgentCredential, error) {
@@ -144,10 +157,13 @@ func (e *Engine) RotateAgentCredential(ctx context.Context, k AgentKey, oldCrede
 			k.WorkspaceID, k.ProjectID, k.AgentID, oldCredentialID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO scheduler_agent_credentials
+		if err := tx.QueryRow(ctx, `INSERT INTO scheduler_agent_credentials
  (workspace_id,project_id,agent_id,credential_id,token_hash,expires_at)
  VALUES ($1,$2,$3,$4,$5,$6) RETURNING created_at,expires_at`,
-			k.WorkspaceID, k.ProjectID, k.AgentID, newCredentialID, hashAgentToken(token), exp).Scan(&cred.CreatedAt, &cred.ExpiresAt)
+			k.WorkspaceID, k.ProjectID, k.AgentID, newCredentialID, hashAgentToken(token), exp).Scan(&cred.CreatedAt, &cred.ExpiresAt); err != nil {
+			return err
+		}
+		return k.record(ctx, tx, newCredentialID, map[string]any{"expiresAt": cred.ExpiresAt.UTC(), "replacedCredentialId": oldCredentialID})
 	})
 	if err != nil {
 		return AgentCredential{}, "", err
@@ -172,7 +188,10 @@ func (e *Engine) RevokeAgentCredential(ctx context.Context, k AgentKey, credenti
 		_, err := tx.Exec(ctx, `UPDATE scheduler_agent_credentials SET revoked_at=clock_timestamp()
  WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 AND credential_id=$4 AND revoked_at IS NULL`,
 			k.WorkspaceID, k.ProjectID, k.AgentID, credentialID)
-		return err
+		if err != nil {
+			return err
+		}
+		return k.record(ctx, tx, credentialID, map[string]any{})
 	})
 }
 

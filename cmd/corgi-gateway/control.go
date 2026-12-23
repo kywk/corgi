@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -10,7 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +21,10 @@ import (
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/governance"
 	"github.com/whippet/corgi/internal/identity"
-	"github.com/whippet/corgi/internal/platform/config"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
+	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/registry"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
@@ -64,65 +66,42 @@ func (g gateway) control() (cp.Config, error) {
 		return c, identity.ErrInvalid
 	}
 	c.PublicURL = g.public
-	c.AdminDir = os.Getenv("GATEWAY_ADMIN_DIR")
-	c.AdminBasePath = env("GATEWAY_ADMIN_BASE_PATH", "/admin")
+	admin := g.cfg.Admin
+	c.AdminDir, c.AdminBasePath = admin.Dir, cmp.Or(admin.BasePath, "/admin")
+	c.Console = cp.Console{PublicURL: g.public, TokenLogin: admin.Token != "" && admin.User != "", AccountLogin: admin.LDAP.URL != ""}
 	c.PublicKey = g.engine.Key.Public().(ed25519.PublicKey)
 	c.KeyID = g.engine.KeyID
 	c.Directory = g.catalog
-	creators := strings.Fields(os.Getenv("GATEWAY_SUBPROJECT_CREATORS"))
 	c.Consumer = cp.KeyConsumer(g.ids, g.catalog, g.ids.KeyWorkspace, func(_ context.Context, key identity.APIKey, _ string) (map[string]bool, bool, error) {
-		for _, id := range creators {
-			if id == key.ClientID {
-				return nil, true, nil
-			}
-		}
-		return nil, false, nil
+		return nil, slices.Contains(g.cfg.SubprojectCreators, key.ClientID), nil
 	})
 	c.Subprojects = children{store: g.catalog.Subprojects()}
 	c.Outbound = g.outboundHandler()
-	if err := g.configureAdminAuth(&c, u); err != nil {
-		return c, err
-	}
+	g.configureAdminAuth(&c, u)
 	c.Admin.Operations = g.buildAdminOps()
 	c.Admin.Authorize = g.authorize
+	c.Admin.SessionView = g.sessionView
 	return c, nil
 }
 
-func (g gateway) configureAdminAuth(c *cp.Config, u *url.URL) error {
+func (g gateway) configureAdminAuth(c *cp.Config, u *url.URL) {
 	c.Admin.Sessions = identity.Admin{Store: g.ids, Origin: u.Scheme + "://" + u.Host}
-	if endpoint := os.Getenv("GATEWAY_LDAP_URL"); endpoint != "" {
-		pw, err := config.Secret("GATEWAY_LDAP_PASSWORD")
-		if err != nil {
-			return err
-		}
-		c.Admin.Sessions.Directory = &identity.Directory{
-			URL: endpoint, BaseDN: os.Getenv("GATEWAY_LDAP_BASE_DN"),
-			BindDN: os.Getenv("GATEWAY_LDAP_BIND_DN"), BindPassword: pw,
-		}
+	if l := g.cfg.Admin.LDAP; l.URL != "" {
+		c.Admin.Sessions.Directory = &identity.Directory{URL: l.URL, BaseDN: l.BaseDN, BindDN: l.BindDN, BindPassword: l.Password, UserAttribute: l.UserAttribute, Roots: l.Roots}
 	}
-	token, err := config.Secret("GATEWAY_ADMIN_TOKEN")
-	if err != nil {
-		return err
-	}
-	user := os.Getenv("GATEWAY_ADMIN_USER")
-	c.Admin.Bootstrap = func(_ context.Context, t string) (identity.Session, error) {
+	user, token := g.cfg.Admin.User, g.cfg.Admin.Token
+	c.Admin.Token = func(t string) (string, error) {
 		if user == "" || token == "" || subtle.ConstantTimeCompare([]byte(t), []byte(token)) != 1 {
-			return identity.Session{}, identity.ErrDenied
+			return "", identity.ErrDenied
 		}
-		return identity.Session{UserID: user}, nil
+		return user, nil
 	}
-	c.Admin.Login = func(ctx context.Context, op string, b json.RawMessage) (identity.Session, string, error) {
-		var req struct{ AdminToken string }
-		if op != "loginAdminSession" || json.Unmarshal(b, &req) != nil {
-			return identity.Session{}, "", identity.ErrDenied
+	if limits := g.cfg.Admin.Login; g.redis != nil && limits.Window > 0 {
+		c.Admin.Limits = &cp.LoginLimits{
+			Attempts: redis.Attempts{Client: g.redis, Keys: redis.Keys{Prefix: g.cfg.Redis.KeyPrefix}, Window: limits.Window},
+			Account:  limits.AccountLimit, Source: limits.SourceLimit, Proxies: g.cfg.HTTP.TrustedProxies,
 		}
-		s, err := c.Admin.Bootstrap(ctx, req.AdminToken)
-		if err != nil {
-			return s, "", err
-		}
-		return g.ids.StartSession(ctx, s.UserID)
 	}
-	return nil
 }
 
 func (g gateway) buildAdminOps() map[string]cp.Operation {
@@ -130,17 +109,20 @@ func (g gateway) buildAdminOps() map[string]cp.Operation {
 	ops := cp.CatalogOperations(g.catalog)
 	maps.Copy(ops, g.projectOperations())
 	maps.Copy(ops, g.workspaceOperations())
+	maps.Copy(ops, g.memberOperations())
 	ops["listAuditEvents"] = cp.AuditEvents(gov)
 	review := cp.ReviewDecision(gov, g.review)
 	ops["approveReleaseReview"] = review
 	ops["rejectReleaseReview"] = review
 	maps.Copy(ops, cp.SubscriptionOperations(cp.SubscriptionConfig{Store: g.events, Scopes: g.scopes, Issue: g.secrets.issue}))
 	maps.Copy(ops, cp.UpstreamOperations(cp.UpstreamConfig{
-		Catalog:     g.catalog,
-		Credentials: g.engine,
-		KeyRing:     g.keyRing,
-		Allowlist:   g.allowlist,
-		Runtime:     g.runtimeReader(),
+		Catalog:       g.catalog,
+		Credentials:   g.engine,
+		KeyRing:       g.keyRing,
+		Allowlist:     g.allowlist,
+		Runtime:       g.runtimeReader(),
+		Activity:      g.engine.MountActivities,
+		CredentialTTL: g.cfg.Tasks.CredentialTTL,
 	}))
 	maps.Copy(ops, cp.GroupOperations(groupRepo{cat: g.catalog}))
 	maps.Copy(ops, cp.ReviewOperations(gov, reviewRepo{cat: g.catalog, gov: gov}))
@@ -158,11 +140,8 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 	scope := identity.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
 	roles := []string{"workspace admin", "superadmin"}
 	switch c.Operation {
-	case "listProjects":
-		if pid := c.Query.Get("projectId"); pid != "" {
-			scope.ProjectID = pid
-		}
-		roles = append(roles, "project admin")
+	case "listProjects": // Members see only the projects they manage.
+		roles = append(roles, identity.RoleAudit, identity.RoleMember)
 	case "updateProject", "putConsumerProjectStatus":
 		if scope.ProjectID == "" {
 			return identity.ErrDenied
@@ -181,7 +160,8 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		if json.Unmarshal(c.Body, &scope) != nil || scope.ProjectID == "" {
 			return identity.ErrDenied
 		}
-	case "updateWorkspace", "createProject", "getTaskBudget", "putTaskBudget",
+	case "listWorkspaceMembers", "putWorkspaceMember", "deleteWorkspaceMember",
+		"updateWorkspace", "createProject", "getTaskBudget", "putTaskBudget",
 		"listAccessClients", "putAccessClient", "revokeAllClientKeys",
 		"listWorkspaceKeys", "issueWorkspaceKey", "getWorkspaceKey",
 		"updateGovernedWorkspaceKey", "rotateWorkspaceKey", "suspendWorkspaceKey",
@@ -195,6 +175,7 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 		"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget",
 		"listAdminSubprojects", "adminRenameSubproject", "adminArchiveSubproject",
 		"listSubprojectAccess", "createSubprojectAccess", "updateSubprojectAccess", "updateSubprojectPolicy",
+		"getProject", "getProjectAgentResource", "getProjectAgentResourceUsage", "revokeProjectAgentResourceVersion",
 		"listProjectAgentResources", "createProjectAgentResource", "getProjectAgentResourceDraft",
 		"putProjectAgentResourceDraft", "publishProjectAgentResource",
 		"listProjectAgentResourceVersions", "getProjectAgentResourceVersion", "archiveProjectAgentResource":
@@ -252,9 +233,9 @@ type directRunner struct {
 
 // newDirectRunner shares one connection pool across dispatches. The allowlist
 // is fixed at startup and is enforced whenever a connection is dialed.
-func newDirectRunner(keys *crypto.KeyRing, allow httpkit.UpstreamAllowlist) directRunner {
+func newDirectRunner(keys *crypto.KeyRing, allow httpkit.UpstreamAllowlist, timeout time.Duration) directRunner {
 	return directRunner{keyRing: keys, allowlist: allow, client: &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: cmp.Or(timeout, 30*time.Second),
 		Transport: &http.Transport{
 			DialContext: allow.DialContext, TLSHandshakeTimeout: 10 * time.Second,
 			MaxIdleConns: 256, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second,
@@ -303,7 +284,7 @@ func (r directRunner) resolveDirectAuth(req dispatch.DirectDispatchInput) (conne
 	}
 	authCfg.Type = req.Agent.AuthType
 	if req.Agent.CredentialRef != "" && r.keyRing != nil {
-		aad := []byte("catalog_upstream_agents\x00" + req.WorkspaceID + "\x00" + req.PublicationProjectID + "\x00" + req.Agent.AgentID + "\x00" + req.Agent.Endpoint)
+		aad := catalog.CredentialAAD(catalog.Scope{WorkspaceID: req.WorkspaceID, ProjectID: req.PublicationProjectID}, req.Agent.AgentID, req.Agent.Endpoint)
 		secret, err := r.keyRing.Open(req.Agent.CredentialRef, aad)
 		if err != nil {
 			return connector.AuthConfig{}, err
@@ -323,7 +304,7 @@ func buildDirectExchangeReq(req dispatch.DirectDispatchInput, authCfg connector.
 		parts = req.Message.Parts
 	}
 	exReq := connector.Request{
-		Operation: op, MessageID: req.AttemptID, Input: req.Input, Parts: parts,
+		Operation: op, MessageID: req.AttemptID, Input: req.Input, Parts: parts, Metadata: mount.Attach(nil, req.Mounts),
 		AgentID: req.Agent.AgentID, Auth: authCfg, Allowlist: allowlist,
 	}
 	if op != "send" {

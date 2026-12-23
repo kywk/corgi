@@ -36,12 +36,8 @@ func TestProjectLifecycleAndSubprojects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	menu, err := cat.ListProjects(ctx, "w", true)
-	if err != nil || len(menu) != 2 || menu[0].Status != "" || menu[0].CreatedAt != nil || menu[0].Slug != "proj-one" {
-		t.Fatalf("menu ListProjects: %+v err=%v", menu, err)
-	}
-	full, err := cat.ListProjects(ctx, "w", false)
-	if err != nil || len(full) != 2 || full[0].Status != "active" || full[1].Status != "suspended" || *full[0].RateLimitRPS != 50 || *full[0].MaxConcurrency != 10 || full[0].Version != 1 || full[0].CreatedAt == nil {
+	full, err := cat.ListProjects(ctx, "w")
+	if err != nil || len(full) != 2 || full[0].Status() != "active" || full[1].Status() != "suspended" || *full[0].RateLimitRPS != 50 || *full[0].MaxConcurrency != 10 || full[0].Version != 1 || full[0].CreatedAt.IsZero() {
 		t.Fatalf("full ListProjects: %+v err=%v", full, err)
 	}
 

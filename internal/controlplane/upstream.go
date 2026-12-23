@@ -5,11 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/whippet/corgi/internal/catalog"
 	connector "github.com/whippet/corgi/internal/connector/a2a"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/registry"
@@ -34,7 +34,13 @@ type UpstreamCatalog interface {
 	DeleteUpstreamAgent(context.Context, catalog.Scope, string) error
 	SetAgentEnabled(context.Context, catalog.Scope, string, bool) error
 	Publications(context.Context, catalog.Scope, string) (map[string]catalog.Publication, error)
+	CardChecks(context.Context, catalog.Scope, string) (map[string]catalog.CardCheck, error)
+	AgentMounts(context.Context, catalog.Scope, string, int64) ([]catalog.AgentMount, error)
 }
+
+// MountActivityReader reports when an Agent last received and confirmed versions.
+type MountActivityReader func(context.Context, scheduler.AgentKey, []mount.Ref) (map[mount.Ref]scheduler.MountActivity, error)
+
 type AgentCredentialStore interface {
 	ListAgentCredentials(context.Context, scheduler.AgentKey) ([]scheduler.AgentCredential, error)
 	IssueAgentCredential(context.Context, scheduler.AgentKey, string, time.Time) (scheduler.AgentCredential, string, error)
@@ -47,7 +53,10 @@ type UpstreamConfig struct {
 	KeyRing     *crypto.KeyRing
 	Allowlist   httpkit.UpstreamAllowlist
 	Runtime     RuntimeReader
+	Activity    MountActivityReader
 	ProbeClient *http.Client
+	// CredentialTTL applies when a request names no expiry. Zero means one year.
+	CredentialTTL time.Duration
 }
 type optionalNullableString struct {
 	Set   bool
@@ -90,9 +99,6 @@ type upstreamHandler struct{ cfg UpstreamConfig }
 func agentScope(c Command) catalog.Scope {
 	return catalog.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
 }
-func upstreamAAD(q catalog.Scope, agentID, ep string) []byte {
-	return []byte("catalog_upstream_agents\x00" + q.WorkspaceID + "\x00" + q.ProjectID + "\x00" + agentID + "\x00" + ep)
-}
 func (h upstreamHandler) list(ctx context.Context, c Command) (any, error) {
 	agents, err := h.cfg.Catalog.ListUpstreamAgents(ctx, agentScope(c))
 	if err != nil {
@@ -102,11 +108,16 @@ func (h upstreamHandler) list(ctx context.Context, c Command) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	checks, err := h.cfg.Catalog.CardChecks(ctx, agentScope(c), "")
+	if err != nil {
+		return nil, err
+	}
 	live := h.runtimes(ctx, agentScope(c), agents...)
 	items := make([]map[string]any, 0, len(agents))
 	for _, a := range agents {
 		out, _ := summaryAndRuntime(a, live)
 		addPublication(out, a, published)
+		addCardCheck(out, checks[a.AgentID])
 		items = append(items, out)
 	}
 	return map[string]any{"items": items}, nil
@@ -124,6 +135,7 @@ type createUpstreamReq struct {
 	AuthConfig                                                                 json.RawMessage
 	Capacity                                                                   int
 	Enabled                                                                    *bool
+	Resources                                                                  []mount.Ref
 }
 
 func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
@@ -132,10 +144,11 @@ func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
 		return nil, status(400)
 	}
 	q, agentID := agentScope(c), rand.Text()
-	ep, card, err := h.resolveInitialCard(ctx, req)
+	card, err := h.resolveInitialCard(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	ep := card.Endpoint
 	authType, authCfg := strOr(nil, req.AuthType, "none"), nonEmptyJSON(req.AuthConfig, "{}")
 	if err := h.validateAuthInput(authType, authCfg, req.Credential); err != nil {
 		return nil, err
@@ -145,7 +158,7 @@ func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
 		if h.cfg.KeyRing == nil {
 			return nil, status(500)
 		}
-		if credRef, err = h.cfg.KeyRing.Seal([]byte(req.Credential), upstreamAAD(q, agentID, ep)); err != nil {
+		if credRef, err = h.cfg.KeyRing.Seal([]byte(req.Credential), catalog.CredentialAAD(q, agentID, ep)); err != nil {
 			return nil, err
 		}
 	}
@@ -153,7 +166,7 @@ func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
 		Agent: catalog.Agent{Scope: q, AgentID: agentID, Name: req.Name}, Alias: req.Alias,
 		ConnectionMode: req.ConnectionMode, Role: req.Role, Endpoint: ep, AuthType: authType,
 		AuthConfig: authCfg, CredentialRef: credRef, Capacity: max(req.Capacity, 1),
-		AgentCard: card, RuntimeMeta: json.RawMessage(`{}`), Enabled: true, Version: 1,
+		AgentCard: card.Card, CardURL: card.URL, FetchedCard: card.Fetched, RuntimeMeta: json.RawMessage(`{}`), Enabled: true, Version: 1, Mounts: req.Resources,
 	}
 	if err := h.cfg.Catalog.CreateUpstreamAgent(ctx, a); err != nil {
 		return nil, err
@@ -165,25 +178,6 @@ func (h upstreamHandler) create(ctx context.Context, c Command) (any, error) {
 		a.Enabled = false
 	}
 	return h.toDetail(ctx, a)
-}
-func (h upstreamHandler) resolveInitialCard(ctx context.Context, req createUpstreamReq) (string, json.RawMessage, error) {
-	if req.ConnectionMode == "outbound" {
-		return req.Endpoint, json.RawMessage(`{}`), nil
-	}
-	if req.CardURL != "" {
-		res := h.runProbe(ctx, probeReq{CardURL: req.CardURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, Credential: req.Credential})
-		ep, _ := res["endpoint"].(string)
-		ep = strOr(nil, req.Endpoint, ep)
-		if valid, _ := res["valid"].(bool); !valid || !registry.ValidEndpointURL(ep, h.cfg.Allowlist) {
-			return "", nil, status(400)
-		}
-		return ep, res["agentCard"].(json.RawMessage), nil
-	}
-	if strings.TrimSpace(req.Endpoint) == "" || !registry.ValidEndpointURL(req.Endpoint, h.cfg.Allowlist) {
-		return "", nil, status(400)
-	}
-	card, _ := json.Marshal(map[string]any{"name": req.Name, "version": "1.0.0", "supportedInterfaces": []map[string]string{{"url": req.Endpoint, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}}})
-	return req.Endpoint, card, nil
 }
 func (h upstreamHandler) validateAuthInput(authType string, authCfgRaw json.RawMessage, secret string) error {
 	var cfg connector.AuthConfig
@@ -205,15 +199,19 @@ func (h upstreamHandler) validateAuthInput(authType string, authCfgRaw json.RawM
 	}
 	return nil
 }
+
+type updateUpstreamReq struct {
+	Name, Endpoint, CardURL, AuthType *string
+	AuthConfig                        json.RawMessage
+	Credential                        optionalNullableString
+	Capacity                          *int
+	Enabled                           *bool
+	ExpectedRevision                  int64
+	Resources                         *[]mount.Ref
+}
+
 func (h upstreamHandler) update(ctx context.Context, c Command) (any, error) {
-	var req struct {
-		Name, Endpoint, AuthType *string
-		AuthConfig               json.RawMessage
-		Credential               optionalNullableString
-		Capacity                 *int
-		Enabled                  *bool
-		ExpectedRevision         int64
-	}
+	var req updateUpstreamReq
 	if json.Unmarshal(c.Body, &req) != nil || req.ExpectedRevision < 1 {
 		return nil, status(400)
 	}
@@ -233,12 +231,12 @@ func (h upstreamHandler) update(ctx context.Context, c Command) (any, error) {
 	if err := h.validateAuthInput(strOr(req.AuthType, cur.AuthType, cur.AuthType), nonEmptyJSON(req.AuthConfig, string(cur.AuthConfig)), secret); err != nil {
 		return nil, err
 	}
-	upd := catalog.UpstreamAgentUpdate{Scope: q, AgentID: agentID, ExpectedVersion: req.ExpectedRevision, Name: req.Name, Endpoint: req.Endpoint, AuthType: req.AuthType, AuthConfig: req.AuthConfig, Capacity: req.Capacity, Enabled: req.Enabled}
+	upd := catalog.UpstreamAgentUpdate{Scope: q, AgentID: agentID, ExpectedVersion: req.ExpectedRevision, Name: req.Name, Endpoint: req.Endpoint, AuthType: req.AuthType, AuthConfig: req.AuthConfig, Capacity: req.Capacity, Enabled: req.Enabled, Mounts: req.Resources}
 	if err := h.applyUpdateCredential(q, cur, targetEP, req.Credential, &upd); err != nil {
 		return nil, err
 	}
-	if cur.ConnectionMode == "direct" && req.Endpoint != nil && *req.Endpoint != cur.Endpoint {
-		upd.AgentCard = rewriteCardEndpoint(cur.AgentCard, cur.Endpoint, targetEP)
+	if err := h.applyUpdateCard(ctx, cur, targetEP, req, &upd); err != nil {
+		return nil, err
 	}
 	updated, err := h.cfg.Catalog.UpdateUpstreamAgent(ctx, upd)
 	if err != nil {
@@ -262,75 +260,18 @@ func (h upstreamHandler) applyUpdateCredential(q catalog.Scope, cur catalog.Upst
 		plain = []byte(*cred.Value)
 	} else {
 		var err error
-		if plain, err = h.cfg.KeyRing.Open(cur.CredentialRef, upstreamAAD(q, cur.AgentID, cur.Endpoint)); err != nil {
+		if plain, err = h.cfg.KeyRing.Open(cur.CredentialRef, catalog.CredentialAAD(q, cur.AgentID, cur.Endpoint)); err != nil {
 			return status(500)
 		}
 	}
-	sealed, err := h.cfg.KeyRing.Seal(plain, upstreamAAD(q, cur.AgentID, targetEP))
+	sealed, err := h.cfg.KeyRing.Seal(plain, catalog.CredentialAAD(q, cur.AgentID, targetEP))
 	if err == nil {
 		upd.CredentialRef = &sealed
 	}
 	return err
 }
-func rewriteCardEndpoint(cardRaw json.RawMessage, oldEP, newEP string) json.RawMessage {
-	var doc map[string]any
-	if len(cardRaw) == 0 || json.Unmarshal(cardRaw, &doc) != nil || doc == nil {
-		return nil
-	}
-	ifaces, _ := doc["supportedInterfaces"].([]any)
-	var changed bool
-	for _, raw := range ifaces {
-		if m, ok := raw.(map[string]any); ok && m["url"] == oldEP {
-			m["url"], changed = newEP, true
-		}
-	}
-	if !changed {
-		return nil
-	}
-	out, _ := json.Marshal(doc)
-	return out
-}
 func (h upstreamHandler) delete(ctx context.Context, c Command) (any, error) {
 	return nil, h.cfg.Catalog.DeleteUpstreamAgent(ctx, agentScope(c), c.Path["agentId"])
-}
-
-type probeReq struct {
-	CardURL, AuthType, Credential string
-	AuthConfig                    json.RawMessage
-}
-
-func (h upstreamHandler) probe(ctx context.Context, c Command) (any, error) {
-	var req probeReq
-	if json.Unmarshal(c.Body, &req) != nil || strings.TrimSpace(req.CardURL) == "" {
-		return nil, status(400)
-	}
-	return h.runProbe(ctx, req), nil
-}
-func (h upstreamHandler) runProbe(ctx context.Context, req probeReq) map[string]any {
-	fail := func(err error) map[string]any {
-		return map[string]any{"valid": false, "endpoint": "", "agentCard": json.RawMessage(`{}`), "interfaces": []string{}, "extensions": []string{}, "error": err.Error()}
-	}
-	var authCfg connector.AuthConfig
-	if len(req.AuthConfig) > 0 && json.Unmarshal(req.AuthConfig, &authCfg) != nil {
-		return fail(connector.ErrInvalidAuth)
-	}
-	authCfg.Type, authCfg.Secret = req.AuthType, req.Credential
-	client, err := authCfg.WrapClient("probe", h.cfg.ProbeClient, h.cfg.Allowlist, nil)
-	if err != nil {
-		return fail(err)
-	}
-	disc, err := (registry.Remote{CardURL: req.CardURL, Allowlist: h.cfg.Allowlist, Timeout: 10 * time.Second}).Discover(ctx, client, nil)
-	if err != nil {
-		return fail(err)
-	}
-	ifaces, exts := make([]string, 0, len(disc.Candidate.Interfaces)), disc.Candidate.Extensions
-	for _, i := range disc.Candidate.Interfaces {
-		ifaces = append(ifaces, i.Binding+" "+i.URL)
-	}
-	if exts == nil {
-		exts = []string{}
-	}
-	return map[string]any{"valid": true, "endpoint": disc.Candidate.Interfaces[0].URL, "agentCard": nonEmptyJSON(disc.Candidate.Card, "{}"), "interfaces": ifaces, "extensions": exts, "error": nil}
 }
 
 // runtimes looks up all outbound Agents at once. Agents that cannot be read
@@ -366,6 +307,10 @@ func (h upstreamHandler) toDetail(ctx context.Context, a catalog.UpstreamAgent) 
 	if err != nil {
 		return nil, err
 	}
+	checks, err := h.cfg.Catalog.CardChecks(ctx, a.Scope, a.AgentID)
+	if err != nil {
+		return nil, err
+	}
 	out, rt := summaryAndRuntime(a, h.runtimes(ctx, a.Scope, a))
 	rtMeta := nonEmptyJSON(a.RuntimeMeta, "{}")
 	if rt != nil {
@@ -373,8 +318,46 @@ func (h upstreamHandler) toDetail(ctx context.Context, a catalog.UpstreamAgent) 
 	}
 	out["endpoint"], out["authType"], out["authConfig"] = a.Endpoint, strOr(nil, a.AuthType, "none"), nonEmptyJSON(a.AuthConfig, "{}")
 	out["credentialConfigured"], out["agentCard"], out["runtimeMeta"] = a.CredentialRef != "", nonEmptyJSON(a.AgentCard, "{}"), rtMeta
+	if a.CardURL != "" {
+		out["cardUrl"] = a.CardURL
+	}
 	addPublication(out, a, published)
-	return out, nil
+	addCardCheck(out, checks[a.AgentID])
+	out["resources"], err = h.mounts(ctx, a)
+	return out, err
+}
+
+type agentMountDTO struct {
+	catalog.AgentMount
+	Assigned  *time.Time `json:"lastAssignedAt"`
+	Confirmed *time.Time `json:"lastConfirmedAt"`
+}
+
+func (h upstreamHandler) mounts(ctx context.Context, a catalog.UpstreamAgent) ([]agentMountDTO, error) {
+	list, err := h.cfg.Catalog.AgentMounts(ctx, a.Scope, a.AgentID, a.Version)
+	if err != nil {
+		return nil, err
+	}
+	out, refs := make([]agentMountDTO, len(list)), make([]mount.Ref, len(list))
+	for i, m := range list {
+		out[i].AgentMount, refs[i] = m, m.Ref
+	}
+	if len(list) == 0 || h.cfg.Activity == nil {
+		return out, nil
+	}
+	seen, err := h.cfg.Activity(ctx, scheduler.AgentKey{WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID, AgentID: a.AgentID}, refs)
+	for i, ref := range refs {
+		out[i].Assigned, out[i].Confirmed = utcTime(seen[ref].Assigned), utcTime(seen[ref].Confirmed)
+	}
+	return out, err
+}
+
+func utcTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.UTC()
+	return &v
 }
 func summaryAndRuntime(a catalog.UpstreamAgent, live map[string]RuntimeSnapshot) (map[string]any, *RuntimeSnapshot) {
 	var lastSeen *time.Time

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/audit"
 )
 
 type GroupDraft struct {
@@ -120,9 +121,14 @@ func (s Store) UpdateGroup(ctx context.Context, q Scope, id string, expectedRev 
 			return err
 		}
 		out = GroupInfo{ID: id, Revision: nextVer, Enabled: enabled, Alias: id, Name: draft.Name, AgentIDs: append([]string(nil), draft.AgentIDs...)}
-		return nil
+		return recordGroup(ctx, tx, q, out)
 	})
 	return out, err
+}
+
+func recordGroup(ctx context.Context, tx pgx.Tx, q Scope, g GroupInfo) error {
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, Subject: g.ID,
+		Details: map[string]any{"name": g.Name, "agentIds": g.AgentIDs, "revision": g.Revision}})
 }
 
 func (s Store) ResolveTargetAlias(ctx context.Context, q Scope, targetType, targetID string) (string, error) {

@@ -63,7 +63,7 @@ func (cfg SubscriptionConfig) list(ctx context.Context, c Command) (any, error) 
 			out = append(out, subscription(s))
 		}
 	}
-	return out, err
+	return map[string]any{"items": out}, err
 }
 
 func (cfg SubscriptionConfig) put(ctx context.Context, c Command) (any, error) {

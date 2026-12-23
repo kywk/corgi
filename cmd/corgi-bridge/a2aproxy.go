@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -171,7 +172,11 @@ func (p *A2AProxy) buildMessage(req outbound.A2ARequestPayload) *a2a.Message {
 	if req.Message != nil && req.Message.ID != "" {
 		msgID = req.Message.ID
 	}
-	msg := &a2a.Message{ID: msgID, Role: a2a.MessageRoleUser, Parts: parts, Metadata: req.Metadata}
+	msg := &a2a.Message{ID: msgID, Role: a2a.MessageRoleUser, Parts: parts, Metadata: map[string]any{}}
+	if req.Message != nil {
+		maps.Copy(msg.Metadata, req.Message.Metadata)
+	}
+	maps.Copy(msg.Metadata, req.Metadata)
 	p.mu.Lock()
 	ref, hasRef := p.remoteTasks[req.TaskID]
 	p.mu.Unlock()

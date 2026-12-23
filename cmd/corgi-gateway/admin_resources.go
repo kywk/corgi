@@ -41,6 +41,17 @@ func (g gateway) resourceAdminOperations() map[string]cp.Operation {
 		"listProjectAgentResourceVersions": g.listResourceVersions,
 		"getProjectAgentResourceVersion":   g.getResourceVersion,
 		"archiveProjectAgentResource":      resourceOperation(g.catalog.ArchiveResource),
+		"getProjectAgentResource":          resourceOperation(g.catalog.AdminResource),
+		"getProjectAgentResourceUsage":     g.getResourceUsage,
+		"revokeProjectAgentResourceVersion": func(ctx context.Context, c cp.Command) (any, error) {
+			revision, err := parseRevision(c.Path["revision"])
+			if err != nil {
+				return nil, err
+			}
+			return resourceOperation(func(ctx context.Context, in catalog.ResourceCommand) (catalog.ResourceVersion, error) {
+				return g.catalog.RevokeResourceVersion(ctx, in, revision)
+			})(ctx, c)
+		},
 	}
 }
 
@@ -75,11 +86,31 @@ func (g gateway) listResourceVersions(ctx context.Context, c cp.Command) (any, e
 }
 
 func (g gateway) getResourceVersion(ctx context.Context, c cp.Command) (any, error) {
-	revision, err := strconv.ParseInt(c.Path["revision"], 10, 64)
-	if err != nil || revision < 1 {
-		return nil, catalog.ErrInvalid
+	revision, err := parseRevision(c.Path["revision"])
+	if err != nil {
+		return nil, err
 	}
 	return g.catalog.ResourceVersion(ctx, catalog.ResourceCommand{Scope: adminProjectScope(c), ResourceID: c.Path["resourceId"]}, revision)
+}
+
+func parseRevision(value string) (int64, error) {
+	revision, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || revision < 1 {
+		return 0, catalog.ErrInvalid
+	}
+	return revision, nil
+}
+
+func (g gateway) getResourceUsage(ctx context.Context, c cp.Command) (any, error) {
+	var revision int64
+	if c.Query.Has("revision") {
+		var err error
+		if revision, err = parseRevision(c.Query.Get("revision")); err != nil {
+			return nil, err
+		}
+	}
+	items, err := g.catalog.ResourceUsages(ctx, catalog.ResourceCommand{Scope: adminProjectScope(c), ResourceID: c.Path["resourceId"]}, revision)
+	return map[string]any{"items": items}, err
 }
 
 func resourceFilter(q url.Values) (catalog.ResourceFilter, error) {

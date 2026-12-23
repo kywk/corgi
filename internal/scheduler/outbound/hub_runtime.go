@@ -30,7 +30,7 @@ func (h *Hub) RuntimeStates(ctx context.Context, ws, proj string, agentIDs []str
 	// A pipeline, unlike MGET, also works when the keys span cluster slots.
 	_, _ = h.redis.Pipelined(ctx, func(p r.Pipeliner) error {
 		for i, id := range agentIDs {
-			cmds[i] = pair{p.Get(ctx, sessionKey(ws, proj, id)), p.Get(ctx, runtimeKey(ws, proj, id))}
+			cmds[i] = pair{p.Get(ctx, h.keys.session(ws, proj, id)), p.Get(ctx, h.keys.runtime(ws, proj, id))}
 		}
 		return nil
 	})

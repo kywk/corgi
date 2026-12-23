@@ -63,7 +63,7 @@ func TestAdminReadsAreCompressed(t *testing.T) {
 	op := routes()["GET /v1/admin/audit"]
 	events := []any{}
 	for i := range 100 {
-		events = append(events, map[string]any{"id": fmt.Sprintf("3f0c%04d-aaaa", i), "at": "2026-01-01T00:00:00Z", "action": "review.submitted", "outcome": "success", "subject": "agent"})
+		events = append(events, map[string]any{"id": fmt.Sprintf("3f0c%04d-aaaa", i), "at": "2026-01-01T00:00:00Z", "action": "review.submitted", "outcome": "success", "subject": "agent", "workspaceId": "w", "actor": map[string]any{"kind": "human", "id": "root"}})
 	}
 	a := Admin{
 		Authorize:  func(context.Context, Command) error { return nil },
@@ -109,6 +109,14 @@ func (c listOnlyCatalog) ListUpstreamAgents(context.Context, catalog.Scope) ([]c
 
 func (c listOnlyCatalog) Publications(context.Context, catalog.Scope, string) (map[string]catalog.Publication, error) {
 	return map[string]catalog.Publication{"alias-1": {Revision: 3, Live: true}}, nil
+}
+
+func (c listOnlyCatalog) AgentMounts(context.Context, catalog.Scope, string, int64) ([]catalog.AgentMount, error) {
+	return nil, nil
+}
+
+func (c listOnlyCatalog) CardChecks(context.Context, catalog.Scope, string) (map[string]catalog.CardCheck, error) {
+	return nil, nil
 }
 
 func TestUpstreamListReadsRuntimeOnce(t *testing.T) {

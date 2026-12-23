@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -55,7 +56,7 @@ func (s pgTaskStore) ResolveOutboundCandidates(ctx context.Context, key schedule
  JOIN catalog_upstream_agents a
    ON (a.workspace_id, a.project_id, a.agent_id) = (m.workspace_id, m.project_id, m.agent_id)
  WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.task_id=$3
-   AND t.status='submitted' AND a.connection_mode='outbound' AND a.enabled
+   AND t.status='submitted' AND a.connection_mode='outbound' AND a.enabled AND `+catalog.UnrevokedMember+`
  ORDER BY m.priority, m.agent_id`,
 		key.WorkspaceID, key.ProjectID, key.TaskID)
 	if err != nil {
@@ -79,7 +80,7 @@ func (s pgTaskStore) FindPendingTaskForAgent(ctx context.Context, agent schedule
  FROM scheduler_tasks t
  JOIN catalog_publication_members m
    ON (m.workspace_id, m.project_id, m.alias, m.revision) = (t.workspace_id, t.publication_project_id, t.alias, t.revision)
- WHERE t.workspace_id=$1 AND t.publication_project_id=$2 AND m.agent_id=$3 AND t.status='submitted'
+ WHERE t.workspace_id=$1 AND t.publication_project_id=$2 AND m.agent_id=$3 AND t.status='submitted' AND `+catalog.UnrevokedMember+`
    AND NOT EXISTS (
      SELECT 1 FROM scheduler_task_requirements r
      WHERE r.workspace_id=t.workspace_id AND r.project_id=t.project_id AND r.task_id=t.task_id

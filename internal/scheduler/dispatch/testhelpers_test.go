@@ -154,7 +154,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	for _, actor := range []string{"pub", "rev"} {
-		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""); err != nil {
+		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

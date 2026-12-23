@@ -135,7 +135,7 @@ func (f *fakeEngine) FinishAttempt(_ context.Context, agent scheduler.AgentKey, 
 		ReceiptID:    rand.Text(),
 		TaskID:       t.TaskID,
 		AttemptID:    id,
-		NodeID:       agent.AgentID,
+		AgentID:      agent.AgentID,
 		OutputSHA256: hex.EncodeToString(sum[:]),
 		IssuedAt:     time.Now().UTC().Truncate(time.Microsecond),
 	}

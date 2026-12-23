@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -143,54 +144,16 @@ func AuditEvents(store governance.Store) Operation {
 		logs, err := store.AuditLogs(ctx, w, p, limit)
 		items := make([]any, 0, len(logs))
 		for _, l := range logs {
-			row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt.UTC(), "action": l.Action, "subject": l.Subject, "outcome": "success", "actor": map[string]string{"kind": "human", "id": l.Actor}}
+			row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt.UTC(), "action": l.Action, "subject": l.Subject, "outcome": "success", "actor": map[string]string{"kind": l.ActorKind, "id": l.Actor}}
 			if l.ProjectID != "" {
 				row["projectId"] = l.ProjectID
+			}
+			if len(l.Details) > 0 {
+				row["details"] = l.Details
 			}
 			items = append(items, row)
 		}
 		return map[string]any{"events": items}, err
-	}
-}
-
-// GrantWriter is implemented by identity.Store. Scope metadata (including
-// alias and action restrictions) must be checked by the policy service.
-type GrantWriter interface {
-	ReplaceGrants(context.Context, identity.ClientRef, []string) error
-	ReplaceKeyProjects(context.Context, identity.ClientRef, string, []string) error
-}
-
-// ReplaceProjects synchronizes identity scopes after resolving the lineage
-// and checking the requested revision. Never infer a client from a key ID.
-func (c Command) ReplaceProjects(ctx context.Context, store GrantWriter, client identity.ClientRef, keyID string) error {
-	if client.WorkspaceID == "" || client.WorkspaceID != c.Path["workspaceId"] || client.ClientID == "" {
-		return identity.ErrDenied
-	}
-	projects := make([]string, 0, len(c.Grants))
-	for _, g := range c.Grants {
-		if g.Enabled {
-			projects = append(projects, g.ProjectID)
-		}
-	}
-	switch c.Operation {
-	case "putAccessClient":
-		if client.ClientID != c.Path["accessClient"] || keyID != "" {
-			return identity.ErrDenied
-		}
-		if c.Grants == nil {
-			return identity.ErrInvalid
-		}
-		return store.ReplaceGrants(ctx, client, projects)
-	case "updateGovernedWorkspaceKey":
-		if keyID == "" {
-			return identity.ErrInvalid
-		}
-		if c.Grants == nil {
-			return nil
-		}
-		return store.ReplaceKeyProjects(ctx, client, keyID, projects)
-	default:
-		return identity.ErrInvalid
 	}
 }
 
@@ -205,7 +168,7 @@ func credentialOperations(cfg UpstreamConfig) map[string]Operation {
 	}
 	issueOrRotate := func(rotate bool) Operation {
 		return wrap(func(ctx context.Context, c Command) (any, error) {
-			exp := time.Now().UTC().Add(365 * 24 * time.Hour)
+			exp := time.Now().UTC().Add(cmp.Or(cfg.CredentialTTL, 365*24*time.Hour))
 			if len(c.Body) > 0 {
 				var req struct{ ExpiresAt *time.Time }
 				if json.Unmarshal(c.Body, &req) != nil {
@@ -293,6 +256,8 @@ type ReleaseReviewDTO struct {
 	ReviewedBy  string           `json:"reviewedBy,omitempty"`
 	ReviewedAt  *time.Time       `json:"reviewedAt,omitempty"`
 	Decision    string           `json:"decisionReason,omitempty"`
+	// Mounts lists the members whose Skills or Harnesses the review concerns.
+	Mounts []catalog.MountChange `json:"mounts,omitempty"`
 }
 type ReviewRepository interface {
 	ResolveTargetAlias(context.Context, catalog.Scope, string, string) (string, error)
@@ -312,7 +277,7 @@ func GroupOperations(store GroupStore) map[string]Operation {
 			if err == nil && items == nil {
 				items = []AgentGroupDTO{}
 			}
-			return items, err
+			return map[string]any{"items": items}, err
 		},
 		"getAgentGroup": func(ctx context.Context, c Command) (any, error) {
 			return store.GetGroup(ctx, agentScope(c), c.Path["groupId"])
@@ -350,7 +315,7 @@ func ReviewOperations(gov governance.Store, repo ReviewRepository) map[string]Op
 			if err == nil && items == nil {
 				items = []ReleaseReviewDTO{}
 			}
-			return items, err
+			return map[string]any{"items": items}, err
 		},
 	}
 }

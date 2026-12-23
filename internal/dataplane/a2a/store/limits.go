@@ -70,7 +70,7 @@ func (s Tasks) checkRPS(ctx context.Context, c a2a.Caller, projRPS, keyRPS int) 
 		return nil
 	}
 	if projRPS > 0 {
-		ok, err := redis.Allow(ctx, s.Redis, "task-rps:proj:"+c.WorkspaceID+":"+c.ProjectID, projRPS, time.Second)
+		ok, err := redis.Allow(ctx, s.Redis, s.Keys.Of("rate:task-rps:proj:"+c.WorkspaceID+":"+c.ProjectID), projRPS, time.Second)
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func (s Tasks) checkRPS(ctx context.Context, c a2a.Caller, projRPS, keyRPS int) 
 		}
 	}
 	if keyRPS > 0 && c.KeyID != "" {
-		ok, err := redis.Allow(ctx, s.Redis, "task-rps:key:"+c.WorkspaceID+":"+c.KeyID, keyRPS, time.Second)
+		ok, err := redis.Allow(ctx, s.Redis, s.Keys.Of("rate:task-rps:key:"+c.WorkspaceID+":"+c.KeyID), keyRPS, time.Second)
 		if err != nil {
 			return err
 		}

@@ -3,13 +3,13 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/audit"
 	"github.com/whippet/corgi/internal/platform/database"
 )
 
@@ -61,7 +61,11 @@ func (s *Store) PutAdminClient(ctx context.Context, w string, c AdminClient, rev
 		if tag.RowsAffected() == 0 {
 			return ErrAccessRevision
 		}
-		return saveClient(ctx, tx, w, c)
+		if err = saveClient(ctx, tx, w, c); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: w, Subject: c.ID,
+			Details: map[string]any{"name": c.Name, "enabled": c.Enabled, "grants": c.Grants}})
 	})
 }
 
@@ -96,7 +100,7 @@ func saveClient(ctx context.Context, tx pgx.Tx, w string, c AdminClient) error {
 	return err
 }
 
-func (s *Store) RevokeClientKeys(ctx context.Context, c ClientRef) error {
+func (s *Store) RevokeClientKeys(ctx context.Context, c ClientRef, reason string) error {
 	return database.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE identity_workspaces SET key_revision=key_revision+1 WHERE workspace_id=$1`, c.WorkspaceID)
 		if err != nil {
@@ -107,8 +111,12 @@ func (s *Store) RevokeClientKeys(ctx context.Context, c ClientRef) error {
 		if err != nil {
 			return checked(err)
 		}
-		_, err = tx.Exec(ctx, `UPDATE identity_api_keys SET revoked_at=now() WHERE workspace_id=$1 AND client_id=$2 AND revoked_at IS NULL`, c.WorkspaceID, c.ClientID)
-		return err
+		tag, err := tx.Exec(ctx, `UPDATE identity_api_keys SET revoked_at=now() WHERE workspace_id=$1 AND client_id=$2 AND revoked_at IS NULL`, c.WorkspaceID, c.ClientID)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: c.WorkspaceID, Subject: c.ClientID,
+			Details: map[string]any{"revokedKeys": tag.RowsAffected(), "reason": reason}})
 	})
 }
 
@@ -130,7 +138,6 @@ type AdminKey struct {
 	Description *string      `json:"description"`
 	Status      string       `json:"status"`
 	Suspension  *string      `json:"suspendedReason"`
-	Handover    string       `json:"handoverState"`
 	Rate        int          `json:"rateLimitRps"`
 	Concurrency int          `json:"maxConcurrency"`
 	Revision    int64        `json:"revision"`
@@ -143,7 +150,7 @@ const keySelect = `SELECT k.workspace_id,k.key_id,k.client_id,coalesce(k.key_nam
  k.environment,coalesce(k.owner_id,'unassigned'),coalesce(k.owning_team,'unassigned'),k.description,
  CASE WHEN k.revoked_at IS NOT NULL OR k.revoke_after<=now() THEN 'revoked'
  WHEN k.expires_at<=now() THEN 'expired' WHEN k.suspended_reason IS NOT NULL THEN 'suspended' ELSE 'active' END,
- k.suspended_reason,'none',coalesce(k.rate_limit_rps,0),coalesce(k.max_concurrency,0),w.key_revision,
+ k.suspended_reason,coalesce(k.rate_limit_rps,0),coalesce(k.max_concurrency,0),w.key_revision,
  (SELECT ` + grantProjection + ` FROM identity_api_key_projects g WHERE g.workspace_id=k.workspace_id AND g.client_id=k.client_id AND g.key_id=k.key_id),
  coalesce(k.masked_key,'corgi_live_…000000')
  FROM identity_api_keys k JOIN identity_workspaces w USING(workspace_id)
@@ -229,12 +236,31 @@ func (s *Store) ChangeKey(ctx context.Context, q KeyChange) (AdminKey, string, e
 			return err
 		}
 		k, err = readAdminKey(ctx, tx, k.WorkspaceID, k.Lineage)
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, q.change(k))
 	})
 	if err != nil {
 		return AdminKey{}, "", err
 	}
 	return k, token, nil
+}
+
+// change never includes the token, which is returned to the caller only once.
+func (q KeyChange) change(k AdminKey) audit.Change {
+	details := map[string]any{
+		"keyId": k.ID, "accessClient": k.Client, "name": k.Name, "status": k.Status, "environment": k.Environment,
+		"owner": k.Owner, "owningTeam": k.Team, "expiresAt": k.Expires, "rateLimitRps": k.Rate, "maxConcurrency": k.Concurrency,
+		"grants": k.Grants,
+	}
+	if q.Reason != "" {
+		details["reason"] = q.Reason
+	}
+	if q.Action == "rotate" {
+		details["overlapDays"] = q.OverlapDays
+	}
+	return audit.Change{WorkspaceID: k.WorkspaceID, Subject: k.Lineage, Details: details}
 }
 
 func (k *AdminKey) ensureClient(ctx context.Context, tx pgx.Tx) error {
@@ -321,17 +347,10 @@ func (q KeyChange) persist(ctx context.Context, tx pgx.Tx, k *AdminKey) (string,
 }
 
 func (k *AdminKey) issue(ctx context.Context, tx pgx.Tx) (string, error) {
-	prefix := "corgi_test_"
-	if k.Environment == "prod" {
-		prefix = "corgi_live_"
-	}
-	raw := make([]byte, 32)
-	rand.Read(raw)
-	suffix := rand.Text()[:6]
-	token := prefix + base64.RawURLEncoding.EncodeToString(raw) + "_" + suffix
+	token := newToken(k.Environment == "prod")
 	_, err := tx.Exec(ctx, `INSERT INTO identity_api_keys(workspace_id,client_id,key_id,key_hash,expires_at,lineage_id,supersedes_key_id,masked_key)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, k.WorkspaceID, k.Client, k.ID, digest(token), k.Expires, k.Lineage, k.Previous, prefix+"…"+suffix)
-	return token, err
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, k.WorkspaceID, k.Client, k.ID, digest(token.value), k.Expires, k.Lineage, k.Previous, token.mask)
+	return token.value, err
 }
 
 func (k *AdminKey) saveGrants(ctx context.Context, tx pgx.Tx) error {

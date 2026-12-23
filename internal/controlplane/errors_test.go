@@ -27,8 +27,8 @@ func TestContractMismatchNamesFieldWithoutValue(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	err := issue.respond(w, []map[string]any{{"id": map[string]string{"token": "one-time-secret"}}})
-	if err == nil || strings.Contains(err.Error(), "one-time-secret") || !strings.Contains(err.Error(), "/0") {
+	err := issue.respond(w, map[string]any{"items": []map[string]any{{"id": map[string]string{"token": "one-time-secret"}}}})
+	if err == nil || strings.Contains(err.Error(), "one-time-secret") || !strings.Contains(err.Error(), "/items/0") {
 		t.Fatal(err)
 	}
 	if w.Body.Len() != 0 {

@@ -20,7 +20,7 @@ type ReceiptClaims struct {
 	ReceiptID    string    `json:"receiptId"`
 	TaskID       string    `json:"taskId"`
 	AttemptID    string    `json:"attemptId"`
-	NodeID       string    `json:"nodeId"`
+	AgentID      string    `json:"agentId"`
 	OutputSHA256 string    `json:"outputSha256"`
 	IssuedAt     time.Time `json:"issuedAt"`
 }
@@ -158,6 +158,6 @@ func (e *Engine) recordCompletion(ctx context.Context, tx pgx.Tx, t Task, a Atte
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO scheduler_execution_receipts
  (receipt_id,workspace_id,project_id,task_id,attempt_id,agent_id,output_sha256,issued_at,jws)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, r.ReceiptID, t.WorkspaceID, t.ProjectID, r.TaskID, r.AttemptID, r.NodeID, r.OutputSHA256, r.IssuedAt, r.JWS)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, r.ReceiptID, t.WorkspaceID, t.ProjectID, r.TaskID, r.AttemptID, r.AgentID, r.OutputSHA256, r.IssuedAt, r.JWS)
 	return r, err
 }

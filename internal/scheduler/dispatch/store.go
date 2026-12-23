@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/scheduler"
 )
 
@@ -153,6 +154,9 @@ func (s pgStore) ListWorkersInScopes(ctx context.Context, workspaceID string, pr
  ) pv ON true
  WHERE a.workspace_id = $1 AND a.project_id = ANY($2::text[]) AND a.role = 'worker' AND a.enabled
    AND p.enabled AND p.archived_at IS NULL
+   AND NOT EXISTS (SELECT FROM catalog_publication_members m
+     WHERE (m.workspace_id, m.project_id, m.agent_id) = (a.workspace_id, a.project_id, a.agent_id)
+       AND m.alias = coalesce(pt.alias, a.alias) AND m.revision = pv.revision AND NOT `+catalog.UnrevokedMember+`)
  ORDER BY a.agent_id ASC`, workspaceID, projectIDs)
 	if err != nil {
 		return nil, err
@@ -304,7 +308,7 @@ func (s pgStore) loadReceipt(ctx context.Context, key scheduler.TaskKey) *schedu
  FROM scheduler_execution_receipts
  WHERE workspace_id = $1 AND project_id = $2 AND task_id = $3
  ORDER BY issued_at DESC LIMIT 1`, key.WorkspaceID, key.ProjectID, key.TaskID).
-		Scan(&r.ReceiptID, &r.TaskID, &r.AttemptID, &r.NodeID, &r.OutputSHA256, &r.IssuedAt, &r.JWS)
+		Scan(&r.ReceiptID, &r.TaskID, &r.AttemptID, &r.AgentID, &r.OutputSHA256, &r.IssuedAt, &r.JWS)
 	if err != nil {
 		return nil
 	}

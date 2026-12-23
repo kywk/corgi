@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/platform/audit"
 )
 
 type AdminChild struct {
@@ -65,14 +66,30 @@ func (s Store) ChangeChild(ctx context.Context, q Scope, c ChildChange) (Subproj
 	if c.Archive && strings.TrimSpace(c.Reason) == "" || !c.Archive && strings.TrimSpace(c.Name) == "" {
 		return Subproject{}, ErrInvalid
 	}
-	x, err := scanSubproject(s.Pool.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,
+	var x Subproject
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		var err error
+		x, err = scanSubproject(tx.QueryRow(ctx, `UPDATE catalog_projects child SET version=version+1,
  name=CASE WHEN $4 THEN name ELSE $5 END,enabled=enabled AND NOT $4,archived_at=CASE WHEN $4 THEN now() END
  WHERE workspace_id=$1 AND project_id=$2 AND parent_project_id IS NOT NULL AND archived_at IS NULL AND version=$3
  RETURNING `+childFields, q.WorkspaceID, q.ProjectID, c.Revision, c.Archive, c.Name), SubprojectCaller{})
-	if err == pgx.ErrNoRows {
-		return x, ErrConflict
-	}
+		if err == pgx.ErrNoRows {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		return recordChild(ctx, tx, x, c.Reason)
+	})
 	return x, err
+}
+
+func recordChild(ctx context.Context, tx pgx.Tx, x Subproject, reason string) error {
+	details := map[string]any{"name": x.Name, "parentProjectId": x.ParentProjectID, "externalProjectId": x.ExternalProjectID, "revision": x.Version}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	return audit.Record(ctx, tx, audit.Change{WorkspaceID: x.WorkspaceID, ProjectID: x.ProjectID, Subject: x.ProjectID, Details: details})
 }
 
 type ChildPolicy struct {
@@ -150,7 +167,12 @@ func (s Store) ChangeChildAccess(ctx context.Context, q Scope, c GrantChange) (i
 		if err == pgx.ErrNoRows {
 			return ErrConflict
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Change{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, Subject: result.ClientID,
+			Details: map[string]any{"grantId": result.ID, "independent": result.Independent, "denied": result.Denied,
+				"rename": result.Rename, "archive": result.Archive, "revision": result.Revision, "reason": c.Reason}})
 	})
 	return result, err
 }

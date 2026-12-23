@@ -65,7 +65,7 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, actor := range []string{"req", "rev"} {
-		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}, ""); err != nil {
+		if err := ids.CreateAdmin(ctx, identity.AdminUser{ID: actor, Login: actor, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,5 +180,26 @@ func TestPublishEnableDisableDualReview(t *testing.T) {
 	}
 	if err := gov.Submit(ctx, target2, "rev-again", "req"); !errors.Is(err, ErrTransition) {
 		t.Fatalf("expected ErrTransition on stale revision, got %v", err)
+	}
+}
+
+func TestPublicationEvents(t *testing.T) {
+	p := newPublishing(t)
+	p.direct("a", "https://a.example")
+	p.decide("a", 1, ActionPublish)
+	p.must(p.gov.SubmitAction(t.Context(), p.target("a", 1), Submission{ID: "no", Actor: "req", Action: ActionDisable}))
+	p.must(p.gov.Review(t.Context(), p.target("a", 1), Decision{ID: "no", Actor: "rev"})) // A rejection changes nothing.
+	next := p.edit(catalog.UpstreamAgentUpdate{AgentID: "a", AgentCard: json.RawMessage(`{"name":"a","version":"2"}`)})
+	p.decide("a", next, ActionPublish)
+	p.decide("a", next, ActionDisable)
+	p.must(p.gov.Transition(t.Context(), p.target("a", next), "rev", Enabled))
+	p.must(p.gov.Transition(t.Context(), p.target("a", next), "rev", Enabled)) // Already enabled.
+	rows, err := p.cat.Pool.Query(t.Context(), `SELECT concat_ws(' ',event_type,payload->'subject'->>'alias',payload->'data'->>'revision',payload->'data'->>'enabled') FROM events_event_outbox ORDER BY payload->>'occurredAt'`)
+	p.must(err)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	p.must(err)
+	want := []string{"publication.changed a 1 true", "publication.changed a 2 true", "publication.changed a 2 false", "publication.changed a 2 true"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events = %q", got)
 	}
 }

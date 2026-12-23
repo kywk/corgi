@@ -2,6 +2,7 @@ package events
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -18,9 +19,9 @@ import (
 // ResolveSecret returns the active signing key for a project-scoped reference.
 type ResolveSecret func(ctx context.Context, workspace, project, ref string) ([]byte, error)
 
-func webhookClient() *http.Client {
+func webhookClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout:       10 * time.Second,
+		Timeout:       cmp.Or(timeout, 10*time.Second),
 		Transport:     &http.Transport{DialContext: httpkit.SafeDialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -32,7 +33,7 @@ func (s Store) Run(ctx context.Context, workers int, resolve ResolveSecret) erro
 	if workers < 1 || resolve == nil {
 		return errors.New("workers and secret resolver required")
 	}
-	client := webhookClient()
+	client := webhookClient(s.Timeout)
 	defer client.CloseIdleConnections()
 	for {
 		jobs, err := s.claim(ctx, workers)
@@ -89,7 +90,7 @@ func dispatch(ctx context.Context, client *http.Client, resolve ResolveSecret, d
 
 // Return only sanitized failure codes. URLs and resolver errors may contain secrets.
 func post(ctx context.Context, client *http.Client, resolve ResolveSecret, d delivery) result {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(client.Timeout, 10*time.Second))
 	defer cancel()
 	if _, err := address(d.Endpoint); err != nil {
 		return result{failure: "invalid endpoint"}

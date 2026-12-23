@@ -1,10 +1,12 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,14 +14,9 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/whippet/corgi/internal/platform/httpkit"
-	"golang.org/x/crypto/bcrypt"
+	"github.com/jackc/pgx/v5"
+	"github.com/whippet/corgi/internal/platform/database"
 )
-
-type AdminUser struct {
-	ID, Login string
-	Enabled   bool
-}
 
 type Session struct {
 	UserID    string
@@ -29,35 +26,11 @@ type Session struct {
 
 const SessionCookie = "gateway_admin_session"
 
-func (s *Store) CreateAdmin(ctx context.Context, u AdminUser, password string) error {
-	if !validID(u.ID) || !validID(u.Login) {
-		return ErrInvalid
-	}
-	// A NULL hash permits external authentication only.
-	var hash *string
-	if password != "" {
-		b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-		h := string(b)
-		hash = &h
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO identity_admin_users(user_id,login,password_hash,enabled) VALUES($1,$2,$3,$4)`, u.ID, u.Login, hash, u.Enabled)
-	return err
-}
-
-func (s *Store) BindExternal(ctx context.Context, user, issuer, subject string) error {
-	if !validID(issuer) || !validID(subject) {
-		return ErrInvalid
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO identity_external_identities(issuer,subject,user_id) VALUES($1,$2,$3)`, issuer, subject, user)
-	return err
-}
-
 type Directory struct {
 	URL, BaseDN, BindDN, BindPassword string
-	Roots                             *x509.CertPool
+	// UserAttribute holds the login name. The default is uid.
+	UserAttribute string
+	Roots         *x509.CertPool
 }
 
 func (d Directory) authenticate(ctx context.Context, login, password string) (string, error) {
@@ -85,7 +58,7 @@ func (d Directory) authenticate(ctx context.Context, login, password string) (st
 			return "", err
 		}
 	}
-	req := ldap.NewSearchRequest(d.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 5, false, "(uid="+ldap.EscapeFilter(login)+")", []string{"1.1"}, nil)
+	req := ldap.NewSearchRequest(d.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 5, false, "("+cmp.Or(d.UserAttribute, "uid")+"="+ldap.EscapeFilter(login)+")", []string{"1.1"}, nil)
 	result, err := conn.Search(req)
 	if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
 		return "", ErrDenied
@@ -120,44 +93,25 @@ func (a Admin) validOrigin(r *http.Request) bool {
 		a.Origin == u.Scheme+"://"+u.Host && len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == a.Origin
 }
 
-func (a Admin) cookie(r *http.Request, value string, expires time.Time) *http.Cookie {
+// Cookie carries a session token to the browser.
+func (a Admin) Cookie(r *http.Request, value string, expires time.Time) *http.Cookie {
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || strings.HasPrefix(a.Origin, "https://")
 	return &http.Cookie{Name: SessionCookie, Path: "/v1/admin", Value: value, HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, Expires: expires}
 }
 
-// Login requires a trusted choice of authentication backend. Return CSRF
-// in the login response and require it in X-CSRF-Token on subsequent writes.
-func (a Admin) Login(w http.ResponseWriter, r *http.Request, login, password string) (Session, error) {
-	if !a.validOrigin(r) || !validID(login) || password == "" {
-		return Session{}, ErrDenied
+// Verify checks the password against the company directory and returns the
+// administrator linked to the account.
+func (a Admin) Verify(ctx context.Context, login, password string) (string, error) {
+	if a.Directory == nil || !validID(login) || password == "" {
+		return "", ErrDenied
 	}
-	ctx := r.Context()
-	var user string
-	if a.Directory != nil {
-		dn, err := a.Directory.authenticate(ctx, login, password)
-		if err != nil {
-			return Session{}, err
-		}
-		err = a.Store.pool.QueryRow(ctx, `SELECT user_id FROM identity_external_identities WHERE issuer=$1 AND subject=$2`, a.Directory.URL, dn).Scan(&user)
-		if err != nil {
-			return Session{}, checked(err)
-		}
-	} else {
-		var hash string
-		err := a.Store.pool.QueryRow(ctx, `SELECT user_id,password_hash FROM identity_admin_users WHERE login=$1 AND enabled AND password_hash IS NOT NULL`, login).Scan(&user, &hash)
-		if err != nil {
-			return Session{}, checked(err)
-		}
-		if len(password) > 72 || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
-			return Session{}, ErrDenied
-		}
-	}
-	session, token, err := a.Store.StartSession(ctx, user)
+	dn, err := a.Directory.authenticate(ctx, login, password)
 	if err != nil {
-		return Session{}, err
+		return "", err
 	}
-	http.SetCookie(w, a.cookie(r, token, session.ExpiresAt))
-	return session, nil
+	var user string
+	err = a.Store.pool.QueryRow(ctx, `SELECT user_id FROM identity_external_identities WHERE issuer=$1 AND subject=$2`, a.Directory.URL, dn).Scan(&user)
+	return user, checked(err)
 }
 
 // Derive a separate CSRF token so a session refresh can restore it without
@@ -167,18 +121,40 @@ func sessionCSRF(token string) string { return digest("admin-csrf:" + token) }
 // StartSession exchanges an already authenticated user ID for an opaque cookie.
 func (s *Store) StartSession(ctx context.Context, user string) (Session, string, error) {
 	token := secret()
-	session := Session{user, sessionCSRF(token), time.Now().UTC().Add(8 * time.Hour)}
-	tag, err := s.pool.Exec(ctx, `INSERT INTO identity_admin_sessions(session_hash,user_id,csrf_hash,expires_at)
+	session := Session{user, sessionCSRF(token), time.Now().UTC().Add(cmp.Or(s.SessionTTL, 8*time.Hour))}
+	err := database.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO identity_admin_sessions(session_hash,user_id,csrf_hash,expires_at)
  SELECT $1,user_id,$2,$3 FROM identity_admin_users u WHERE user_id=$4 AND enabled
  AND EXISTS(SELECT 1 FROM identity_workspace_members m JOIN identity_workspaces w USING(workspace_id)
  WHERE m.user_id=u.user_id AND w.enabled)`, digest(token), digest(session.CSRF), session.ExpiresAt, user)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrDenied
+		}
+		return recordForMember(ctx, tx, user)
+	})
 	if err != nil {
 		return Session{}, "", err
 	}
-	if tag.RowsAffected() != 1 {
-		return Session{}, "", ErrDenied
-	}
 	return session, token, nil
+}
+
+// RecordBlockedLogin files the block under the workspaces of the account. An
+// unknown account has none.
+func (s *Store) RecordBlockedLogin(ctx context.Context, login string) error {
+	return database.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var user string
+		err := tx.QueryRow(ctx, "SELECT user_id FROM identity_admin_users WHERE lower(login)=lower($1) ORDER BY user_id LIMIT 1", login).Scan(&user)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return recordForMember(ctx, tx, user)
+	})
 }
 
 func validCSRF(r *http.Request, hash string) bool {
@@ -217,35 +193,26 @@ func (a Admin) Authenticate(r *http.Request) (Session, error) {
 	return session, nil
 }
 
+// Logout ends the session of a request that Authenticate accepted.
 func (a Admin) Logout(w http.ResponseWriter, r *http.Request) error {
-	if r.Method != http.MethodDelete {
+	c, err := r.Cookie(SessionCookie)
+	if err != nil {
 		return ErrDenied
 	}
-	if _, err := a.Authenticate(r); err != nil {
-		return err
-	}
-	c, _ := r.Cookie(SessionCookie)
-	_, err := a.Store.pool.Exec(r.Context(), "DELETE FROM identity_admin_sessions WHERE session_hash=$1", digest(c.Value))
+	ctx := r.Context()
+	err = database.WithTx(ctx, a.Store.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var user string
+		err := tx.QueryRow(ctx, "DELETE FROM identity_admin_sessions WHERE session_hash=$1 RETURNING user_id", digest(c.Value)).Scan(&user)
+		if err != nil {
+			return checked(err)
+		}
+		return recordForMember(ctx, tx, user)
+	})
 	if err != nil {
 		return err
 	}
-	expired := a.cookie(r, "", time.Unix(1, 0))
+	expired := a.Cookie(r, "", time.Unix(1, 0))
 	expired.MaxAge = -1
 	http.SetCookie(w, expired)
 	return nil
-}
-
-func (a Admin) RequireSession(next func(http.ResponseWriter, *http.Request, Session)) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		session, err := a.Authenticate(r)
-		if err != nil {
-			status := http.StatusForbidden
-			if err != ErrDenied {
-				status = http.StatusServiceUnavailable
-			}
-			httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: status})
-			return
-		}
-		next(w, r, session)
-	})
 }

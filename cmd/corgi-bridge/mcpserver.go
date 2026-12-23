@@ -10,6 +10,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
 
@@ -45,6 +46,13 @@ type WaitTaskOutput struct {
 	AttemptID    string     `json:"attemptId"`
 	Input        any        `json:"input,omitempty"`
 	Parts        []TaskPart `json:"parts,omitempty"`
+	// Resources holds the approved Harness and Skill texts, in reading order.
+	Resources []mount.Resource `json:"resources,omitempty"`
+}
+
+type delivery struct {
+	WaitTaskOutput
+	err error
 }
 
 type ReportProgressInput struct {
@@ -103,7 +111,7 @@ type DelegateTaskOutput struct {
 
 type MCPBridge struct {
 	tr       *Transport
-	incoming chan WaitTaskOutput
+	incoming chan delivery
 
 	mu     sync.Mutex
 	active map[string]activeTask
@@ -129,12 +137,12 @@ func RunMCP(ctx context.Context, tr *Transport) error {
 func NewMCPServer(tr *Transport) (*mcp.Server, *MCPBridge) {
 	b := &MCPBridge{
 		tr:       tr,
-		incoming: make(chan WaitTaskOutput, 64),
+		incoming: make(chan delivery, 64),
 		active:   map[string]activeTask{},
 	}
 	tr.setRequestHandler(b.handleRequest, true)
 
-	srv := mcp.NewServer(&mcp.Implementation{Name: "corgi-bridge", Version: "1.0.0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "corgi-bridge", Version: "1.0.0-rc.1"}, nil)
 	if tr.runtimeMeta.Role != "worker" && !b.isManager() {
 		return srv, b
 	}
@@ -184,7 +192,7 @@ func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPa
 	}
 	b.mu.Unlock()
 
-	delivery := WaitTaskOutput{
+	next := delivery{WaitTaskOutput: WaitTaskOutput{
 		WorkspaceID:  req.WorkspaceID,
 		ProjectID:    req.ProjectID,
 		AgentID:      req.AgentID,
@@ -195,14 +203,17 @@ func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPa
 		AttemptID:    req.AttemptID,
 		Input:        decodeRequestInput(req),
 		Parts:        convertMessageParts(req.Message),
+	}}
+	if req.Message != nil {
+		next.Resources, next.err = mount.Resources(req.Message.Metadata)
 	}
 	select {
-	case b.incoming <- delivery:
+	case b.incoming <- next:
 	default:
 		// A full queue must not block cancellation on the transport reader.
 		go func() {
 			select {
-			case b.incoming <- delivery:
+			case b.incoming <- next:
 			case <-ctx.Done():
 			}
 		}()
@@ -213,13 +224,40 @@ func (b *MCPBridge) waitTask(ctx context.Context, _ *mcp.CallToolRequest, _ Wait
 	for {
 		select {
 		case task := <-b.incoming:
-			if _, err := b.getActiveTask(task.TaskID, task.AttemptID); err == nil {
-				return nil, task, nil
+			att, err := b.getActiveTask(task.TaskID, task.AttemptID)
+			if err != nil {
+				continue
 			}
+			if task.err != nil { // Never hand unverified instructions to a model.
+				b.fail(ctx, att, task.err)
+				continue
+			}
+			b.confirm(ctx, att, task.Resources)
+			return nil, task.WaitTaskOutput, nil
 		case <-ctx.Done():
 			return nil, WaitTaskOutput{}, b.tr.SafeErr(ctx.Err())
 		}
 	}
+}
+
+func (b *MCPBridge) fail(ctx context.Context, att activeTask, cause error) {
+	defer b.finishLocalTask(att.TaskID, att.AttemptID)
+	_ = b.tr.SendEvent(ctx, att.AttemptID, outbound.A2AEventPayload{
+		TaskID: att.TaskID, ContextID: att.ContextID, AttemptID: att.AttemptID, Version: att.Version, Final: true,
+		Status: &outbound.EventStatus{State: "failed", Message: a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart(cause.Error()))},
+	})
+}
+
+// confirm reports what the host is about to read. The report is optional, so a
+// failure does not stop the task.
+func (b *MCPBridge) confirm(ctx context.Context, att activeTask, resources []mount.Resource) {
+	if len(resources) == 0 {
+		return
+	}
+	_ = b.tr.SendEvent(ctx, att.AttemptID, outbound.A2AEventPayload{
+		TaskID: att.TaskID, ContextID: att.ContextID, AttemptID: att.AttemptID, Version: att.Version,
+		Status: &outbound.EventStatus{State: "working"}, Metadata: mount.Report(nil, mount.Loading(resources)),
+	})
 }
 
 func (b *MCPBridge) reportProgress(ctx context.Context, _ *mcp.CallToolRequest, in ReportProgressInput) (*mcp.CallToolResult, ToolAckOutput, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/whippet/corgi/internal/catalog"
 	dpA2A "github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/identity"
+	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -323,7 +324,7 @@ func (m *memDispatchHarness) FinishAttempt(_ context.Context, agent scheduler.Ag
 	m.artifacts[t.TaskID] = []*a2a.Artifact{{ID: "art-1", Parts: a2a.ContentParts{a2a.NewDataPart(val)}}}
 	sum := sha256.Sum256(canon)
 	claims := scheduler.ReceiptClaims{
-		ReceiptID: rand.Text(), TaskID: t.TaskID, AttemptID: id, NodeID: agent.AgentID,
+		ReceiptID: rand.Text(), TaskID: t.TaskID, AttemptID: id, AgentID: agent.AgentID,
 		OutputSHA256: hex.EncodeToString(sum[:]), IssuedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	b, _ := json.Marshal(claims)
@@ -448,6 +449,12 @@ func (m *memDispatchHarness) Push(context.Context, string, string, string, proto
 }
 func (m *memDispatchHarness) Evidence(context.Context, protocol.Task) (*scheduler.Receipt, *dpA2A.Resources, error) {
 	return nil, nil, nil
+}
+func (m *memDispatchHarness) Mounts(context.Context, dpA2A.Route, string) ([]mount.Resource, error) {
+	return nil, nil
+}
+func (m *memDispatchHarness) ConfirmLoaded(context.Context, scheduler.Execution, []mount.Loaded) error {
+	return nil
 }
 func (m *memDispatchHarness) RecordRemote(context.Context, dpA2A.Route, protocol.Message, a2a.SendMessageResult) (protocol.Task, error) {
 	return protocol.Task{}, nil
