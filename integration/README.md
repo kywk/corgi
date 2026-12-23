@@ -13,7 +13,7 @@ bash integration/run.sh
 | 階段 | 根目錄指令 | 驗證範圍 |
 | --- | --- | --- |
 | 對外契約 | `go test -race ./contracts/...` | OpenAPI 3.1 版本、元件引用、控制面與探索路由的 operationId 和成功狀態碼。另以實際處理器驗證 A2A 1.0 名片的兩種傳輸與未公開目標拒絕，以及 MCP Streamable HTTP 協商與工具探索。 |
-| Go 服務 | `go test -race ./internal/... ./cmd/... ./runtime/...` | Gateway、協定、命令與執行環境 |
+| Go 服務 | `go test -race ./internal/... ./cmd/...` | Gateway、協定、命令與執行環境 |
 | Go SDK | `(cd sdks/go && go test -race ./...)` | 獨立 Go 模組 |
 | Java SDK | `(cd sdks/java && mvn -B test)` | Maven 測試 |
 | Node.js SDK | `(cd sdks/node && npm test)` | Node 內建測試 |
@@ -27,7 +27,7 @@ v2 仍使用 [openapi-v1.json](../contracts/openapi-v1.json)。測試比對 [控
 
 使用本機 Docker Unix socket，預設在 `~/workspace/tests/corgi/gateway-v1` 建立獨立子目錄，可用 `GATEWAY_TEST_ROOT` 選擇其他測試目錄。腳本確認兩個資料目錄都是本輪 bind mount，結束時停止容器並刪除子目錄。共享 Redis 案例會停止已受理但尚未回覆的 Gateway 子程序，由存活副本按原鍵查件，再測試同鍵重播、衝突及名額限制。另以連線故障驗證 PostgreSQL 與 Redis 中斷時的拒絕及恢復。測試範圍見 [W6 驗收紀錄](../docs/requirements/ai-performance/w6.md)。
 
-[跨語言互通](agent-gateway/interop/README.md)與[監控規則](monitoring/README.md)可獨立驗證。`testdata/` 保留範例與 UI 腳本仍引用的合成資料。
+[跨語言互通](agent-gateway/interop/README.md)可獨立驗證。
 
 ## 部署後的消費端驗收
 

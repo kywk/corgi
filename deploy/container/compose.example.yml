@@ -5,25 +5,25 @@ services:
   gateway:
     # update-site.sh 只改寫這一行。
     image: corgi:site-00000000
-    container_name: corgi-gateway
+    container_name: ${CORGI_CONTAINER:-corgi-gateway}
     pull_policy: never
-    command: ["--mode=all"]
+    # 其他設定放在同目錄的 gateway.env，項目見 deploy/gateway.env.example。
+    # 下方 environment 的值優先，只保留與容器內路徑有關的項目。
+    env_file:
+      - path: gateway.env
+        required: true
     environment:
-      GATEWAY_DATABASE_URL_FILE: /run/secrets/database-url
-      GATEWAY_REDIS_ADDRS: redis:6379
+      GATEWAY_LISTEN: ":${CORGI_PORT:-8080}"
+      GATEWAY_DATABASE_PASSWORD_FILE: /run/secrets/database-password
       GATEWAY_REDIS_PASSWORD_FILE: /run/secrets/redis-password
       GATEWAY_ENCRYPTION_KEY_FILE: /run/secrets/gateway-encryption-key
       GATEWAY_SIGNING_SEED_FILE: /run/secrets/gateway-signing-seed
       GATEWAY_ADMIN_TOKEN_FILE: /run/secrets/gateway-admin-token
-      GATEWAY_ADMIN_USER: admin@example.invalid
-      GATEWAY_KEY_ID: site-key-1
-      GATEWAY_PUBLIC_URL: https://gateway.example.invalid
-      GATEWAY_ADMIN_BASE_PATH: /admin
       # 單機可用本機目錄存成果。多實例改用 GATEWAY_S3_*。
       GATEWAY_DEVELOPMENT: "true"
       GATEWAY_ARTIFACT_DIR: /var/lib/corgi/artifacts
     volumes:
-      - ./secrets/database-url:/run/secrets/database-url:ro
+      - ./secrets/database-password:/run/secrets/database-password:ro
       - ./secrets/redis-password:/run/secrets/redis-password:ro
       - ./secrets/gateway-encryption-key:/run/secrets/gateway-encryption-key:ro
       - ./secrets/gateway-signing-seed:/run/secrets/gateway-signing-seed:ro
@@ -33,13 +33,15 @@ services:
     restart: unless-stopped
     stop_grace_period: 25s
     healthcheck:
-      test: [CMD, curl, -fsS, --max-time, "3", -o, /dev/null, http://127.0.0.1:8080/v1/.well-known/jwks.json]
+      test: [CMD, curl, -fsS, --max-time, "3", -o, /dev/null, http://127.0.0.1:${CORGI_PORT:-8080}/readyz]
       interval: 5s
       timeout: 4s
       retries: 12
       start_period: 5s
 networks:
   ingress:
+    name: ${CORGI_INGRESS_NETWORK:-ingress}
     external: true
   data:
+    name: ${CORGI_DATA_NETWORK:-data}
     external: true

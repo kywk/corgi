@@ -24,9 +24,9 @@ cleanup() {
 trap cleanup EXIT
 export POSTGRES_PASSWORD=$(openssl rand -hex 24)
 pg=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 \
-  --mount "type=bind,source=$work/docker/postgres,target=/var/lib/postgresql/data" postgres:17-alpine)
+  --mount "type=bind,source=$work/docker/postgres,target=/var/lib/postgresql/data" "${POSTGRES_IMAGE:-postgres:17-alpine}")
 cache=$(docker run --rm -d -p 127.0.0.1::6379 \
-  --mount "type=bind,source=$work/docker/redis,target=/data" redis:7-alpine)
+  --mount "type=bind,source=$work/docker/redis,target=/data" "${REDIS_IMAGE:-redis:7-alpine}")
 check_mount() {
   local actual
   actual=$(docker inspect --format '{{range .Mounts}}{{println .Type .Source .Destination}}{{end}}' "$1")

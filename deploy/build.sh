@@ -14,10 +14,9 @@ out=$(cd "$1" && pwd -P)
 mkdir "$out"/{bin,db,scripts,deploy}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-git archive "$rev" ui contracts/fixtures | tar -x -C "$tmp"
+git archive "$rev" ui | tar -x -C "$tmp"
 (
   cd "$tmp/ui"
-  unset VITE_ENTERPRISE_FIXTURES
   npm ci --no-audit --no-fund
   npm run build:ui
   npm run build -w @agent-gateway/admin

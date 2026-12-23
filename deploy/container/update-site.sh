@@ -14,15 +14,19 @@ cd "$(dirname "$config")"
 . "$config"
 : "${SSH_TARGET:?}" "${SITE_DIR:?}" "${SERVICE:?}" "${CONTAINER:?}" "${IMAGE_REPOSITORY:?}" "${DB_EXEC:?}" "${DB_NAME:?}" "${PUBLIC_URL:?}" "${WORK_DIR:?}"
 export SITE_PATCH=${SITE_PATCH:-} BUILD_ARGS=${BUILD_ARGS:-} PLATFORM=${PLATFORM:-linux/amd64} WORK_DIR
+DB_SCHEMA=${DB_SCHEMA:-public}
 image=$IMAGE_REPOSITORY:${IMAGE_TAG_PREFIX:-}${revision:0:8}
-checksum=$(git -C "$root" show "$revision:db/migrations/V1__baseline.sql" | python3 "$here/schema-checksum.py")
+# "1:<checksum>,2:<checksum>" for the migrations of this release, as Flyway records them.
+checksum=$(git -C "$root" ls-tree --name-only "$revision" db/migrations/ | sed -nE 's#^(db/migrations/V([0-9]+)__.+\.sql)$#\2 \1#p' | sort -n |
+  while read -r version file; do echo "$version:$(git -C "$root" show "$revision:$file" | python3 "$here/schema-checksum.py")"; done | paste -sd, -)
+[[ $checksum == 1:* ]] || fail "$revision has no Flyway baseline"
 remote() { ssh -q -oBatchMode=yes -oConnectTimeout=10 -oStrictHostKeyChecking=yes "$SSH_TARGET" "$@"; }
 
 # Upload the host script with its settings. Secrets stay on the host.
 stage() {
   local dir id=$1 name
   dir=$(mktemp -d "$WORK_DIR/release.XXXXXX")
-  for name in SITE_DIR SERVICE CONTAINER IMAGE_REPOSITORY DB_EXEC DB_NAME; do printf '%s=%q\n' "$name" "${!name}"; done > "$dir/release.env"
+  for name in SITE_DIR SERVICE CONTAINER IMAGE_REPOSITORY DB_EXEC DB_NAME DB_SCHEMA; do printf '%s=%q\n' "$name" "${!name}"; done > "$dir/release.env"
   printf '%s=%q\n' IMAGE "$image" IMAGE_ID "$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)" \
     SCHEMA_CHECKSUM "$checksum" ALLOW_ACTIVE_TASKS "${ALLOW_ACTIVE_TASKS:-}" >> "$dir/release.env"
   cp "$here/site-remote.sh" "$dir/"
@@ -69,7 +73,7 @@ case $command in
   rehearse)
     remote "$DB_EXEC pg_dump -Fc -d '$DB_NAME' < /dev/null" > "$WORK_DIR/site.dump"
     trap 'rm -f -- "$WORK_DIR/site.dump"' EXIT
-    MIGRATE_SQL=${MIGRATE_SQL:-} ROLLBACK_SQL=${ROLLBACK_SQL:-} DB_OWNER=${DB_OWNER:-$DB_NAME} "$here/rehearse-db.sh" "$revision" "$WORK_DIR/site.dump" ;;
+    MIGRATE_SQL=${MIGRATE_SQL:-} ROLLBACK_SQL=${ROLLBACK_SQL:-} DB_OWNER=${DB_OWNER:-$DB_NAME} DB_SCHEMA=$DB_SCHEMA "$here/rehearse-db.sh" "$revision" "$WORK_DIR/site.dump" ;;
   deploy)
     build; upload
     id=$(date -u +%Y%m%dT%H%M%SZ)-${revision:0:8}

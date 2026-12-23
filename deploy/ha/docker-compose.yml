@@ -8,14 +8,16 @@ x-gateway: &gateway
   <<: *corgi-image
   command: ["--mode=all"]
   environment:
-    GATEWAY_DATABASE_URL: postgres://corgi:${HA_POSTGRES_PASSWORD:?set HA_POSTGRES_PASSWORD}@postgres:5432/corgi?sslmode=disable
+    GATEWAY_DATABASE_URL: postgres://${HA_DB_USER:-corgi}:${HA_POSTGRES_PASSWORD:?set HA_POSTGRES_PASSWORD}@postgres:5432/${HA_DB_NAME:-corgi}?sslmode=disable
     GATEWAY_REDIS_ADDRS: redis:6379
     GATEWAY_REDIS_PASSWORD: ${HA_REDIS_PASSWORD:?set HA_REDIS_PASSWORD}
     GATEWAY_ENCRYPTION_KEY: ${HA_ENCRYPTION_KEY:?set HA_ENCRYPTION_KEY}
     GATEWAY_SIGNING_SEED: ${HA_SIGNING_SEED:?set HA_SIGNING_SEED}
     GATEWAY_PUBLIC_URL: http://127.0.0.1:${HA_HTTP_PORT:-18080}
-    GATEWAY_S3_BUCKET: corgi-artifacts
-    GATEWAY_S3_REGION: us-east-1
+    # 只有同一個私有網路中的 Nginx 會連到 Gateway。
+    GATEWAY_TRUSTED_PROXIES: 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+    GATEWAY_S3_BUCKET: ${HA_S3_BUCKET:-corgi-artifacts}
+    GATEWAY_S3_REGION: ${HA_S3_REGION:-us-east-1}
     GATEWAY_S3_ENDPOINT: https://minio:9000
     AWS_ACCESS_KEY_ID: ${HA_MINIO_ACCESS_KEY:?set HA_MINIO_ACCESS_KEY}
     AWS_SECRET_ACCESS_KEY: ${HA_MINIO_SECRET_KEY:?set HA_MINIO_SECRET_KEY}
@@ -33,7 +35,7 @@ x-gateway: &gateway
     minio-init:
       condition: service_completed_successfully
   healthcheck:
-    test: [CMD, curl, -fsS, --max-time, "2", http://127.0.0.1:8080/v1/.well-known/jwks.json]
+    test: [CMD, curl, -fsS, --max-time, "2", http://127.0.0.1:8080/readyz]
     interval: 2s
     timeout: 3s
     retries: 30
@@ -46,28 +48,28 @@ x-minio-client: &minio-client
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${HA_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
     environment:
-      POSTGRES_DB: corgi
-      POSTGRES_USER: corgi
+      POSTGRES_DB: ${HA_DB_NAME:-corgi}
+      POSTGRES_USER: ${HA_DB_USER:-corgi}
       POSTGRES_PASSWORD: ${HA_POSTGRES_PASSWORD:?set HA_POSTGRES_PASSWORD}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - ${HA_POSTGRES_DATA:-postgres-data}:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD, pg_isready, -h, 127.0.0.1, -U, corgi, -d, corgi]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, "${HA_DB_USER:-corgi}", -d, "${HA_DB_NAME:-corgi}"]
       interval: 2s
       timeout: 3s
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    image: ${HA_REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
     command: [redis-server, --appendonly, "yes", --requirepass, "${HA_REDIS_PASSWORD:?set HA_REDIS_PASSWORD}"]
     environment:
       REDISCLI_AUTH: ${HA_REDIS_PASSWORD:?set HA_REDIS_PASSWORD}
     volumes:
-      - redis-data:/data
+      - ${HA_REDIS_DATA:-redis-data}:/data
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 2s
@@ -75,13 +77,13 @@ services:
       retries: 30
 
   flyway:
-    image: flyway/flyway:13.13.0
+    image: ${FLYWAY_IMAGE:-flyway/flyway:13.13.0}
     entrypoint: [bash, /repo/scripts/flyway.sh]
     command: [migrate, validate, -ignoreMigrationPatterns=]
     working_dir: /repo
     environment:
-      FLYWAY_URL: jdbc:postgresql://postgres:5432/corgi?sslmode=disable
-      FLYWAY_USER: corgi
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/${HA_DB_NAME:-corgi}?sslmode=disable
+      FLYWAY_USER: ${HA_DB_USER:-corgi}
       FLYWAY_PASSWORD: ${HA_POSTGRES_PASSWORD:?set HA_POSTGRES_PASSWORD}
       FLYWAY_CLEAN_DISABLED: "true"
     volumes:
@@ -110,11 +112,11 @@ services:
         chmod 644 /certs/public.crt /ca/minio.crt
     network_mode: none
     volumes:
-      - minio-certs:/certs
-      - minio-ca:/ca
+      - ${HA_MINIO_CERTS:-minio-certs}:/certs
+      - ${HA_MINIO_CA:-minio-ca}:/ca
 
   minio:
-    image: quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z
+    image: ${HA_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z}
     restart: unless-stopped
     command: [server, /data, --certs-dir, /certs, --console-address, ":9001"]
     environment:
@@ -122,9 +124,9 @@ services:
       MINIO_ROOT_USER: ${HA_MINIO_ACCESS_KEY:?set HA_MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${HA_MINIO_SECRET_KEY:?set HA_MINIO_SECRET_KEY}
     volumes:
-      - minio-data:/data
-      - minio-certs:/certs:ro
-      - minio-ca:/ca:ro
+      - ${HA_MINIO_DATA:-minio-data}:/data
+      - ${HA_MINIO_CERTS:-minio-certs}:/certs:ro
+      - ${HA_MINIO_CA:-minio-ca}:/ca:ro
     depends_on:
       minio-tls:
         condition: service_completed_successfully
@@ -135,12 +137,12 @@ services:
       retries: 30
 
   minio-init:
-    image: quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z
+    image: ${HA_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z}
     entrypoint: [mc]
-    command: [mb, --ignore-existing, local/corgi-artifacts]
+    command: [mb, --ignore-existing, "local/${HA_S3_BUCKET:-corgi-artifacts}"]
     environment: *minio-client
     volumes:
-      - minio-ca:/ca:ro
+      - ${HA_MINIO_CA:-minio-ca}:/ca:ro
     depends_on:
       minio:
         condition: service_healthy
@@ -155,7 +157,7 @@ services:
     <<: *gateway
 
   nginx:
-    image: nginx:stable-alpine
+    image: ${HA_NGINX_IMAGE:-nginx:stable-alpine}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${HA_HTTP_PORT:-18080}:8080"
@@ -181,6 +183,7 @@ networks:
     internal: true
   ingress: {}
 
+# 以 HA_POSTGRES_DATA、HA_REDIS_DATA、HA_MINIO_DATA、HA_MINIO_CERTS、HA_MINIO_CA 指定絕對路徑時，改用該目錄。
 volumes:
   postgres-data:
   redis-data:

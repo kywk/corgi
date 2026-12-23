@@ -8,7 +8,7 @@
 deploy/ha/verify-ha.sh
 ```
 
-腳本以獨立的 Compose project、隔離後端網路、資料卷及隨機憑證啟動兩個 `--mode=all` Gateway。優先使用下表的回環連接埠，若已占用則選用其他空閒埠。驗證空 PostgreSQL 的 Flyway V1 migrate/validate、既有庫 validate、MinIO 私有 bucket 與 HTTPS 入口、兩條 HTTP 路徑的 upstream 及 JWKS 公鑰一致性。停止第一個 Gateway 後，兩條路徑都必須繼續由第二個 Gateway 回應。結束時執行 `docker compose down -v`，並檢查本次 project 的容器、網路、資料卷皆已移除。
+腳本以獨立的 Compose project、隔離後端網路、暫時的資料目錄（預設在 `~/workspace/tests/corgi/ha`，可用 `GATEWAY_TEST_ROOT` 更換）及隨機憑證啟動兩個 `--mode=all` Gateway。優先使用下表的回環連接埠，若已占用則選用其他空閒埠。驗證空 PostgreSQL 的 Flyway migrate/validate、既有庫 validate、MinIO 私有 bucket 與 HTTPS 入口、兩條 HTTP 路徑的 upstream 及 JWKS 公鑰一致性。停止第一個 Gateway 後，兩條路徑都必須繼續由第二個 Gateway 回應。結束時執行 `docker compose down -v`，並檢查本次 project 的容器、網路、資料卷皆已移除。
 
 ## 持續運行的本機叢集
 
@@ -33,6 +33,14 @@ docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml b
 docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml up -d --wait
 ```
 
+同一個檔案也可以指定下列選填項目，`verify-ha.sh` 使用相同的變數。
+
+| 變數 | 預設值 |
+| --- | --- |
+| `HA_DB_NAME`、`HA_DB_USER` | `corgi` |
+| `HA_S3_BUCKET`、`HA_S3_REGION` | `corgi-artifacts`、`us-east-1` |
+| `HA_POSTGRES_IMAGE`、`HA_REDIS_IMAGE`、`HA_MINIO_IMAGE`、`HA_NGINX_IMAGE`、`FLYWAY_IMAGE` | 見 [docker-compose.yml](docker-compose.yml) |
+
 Flyway 完成 migrate 與 validate 後才啟動 Gateway。MinIO TLS 服務建立供本機使用的自簽憑證與獨立信任資料卷，MinIO 初始化服務透過 HTTPS 建立 `corgi-artifacts` bucket。後端容器位於 internal network。Nginx 同時連接入口網路，負責 HTTP 負載平衡及 PostgreSQL、Redis、MinIO 的本機 TCP 轉送。
 
 | 服務 | 預設本機端點 | 環境檔可指定的連接埠 |
@@ -42,11 +50,11 @@ Flyway 完成 migrate 與 validate 後才啟動 Gateway。MinIO TLS 服務建立
 | Redis 7 | `127.0.0.1:16379` | `HA_REDIS_PORT` |
 | MinIO | `https://127.0.0.1:19000` | `HA_MINIO_PORT` |
 
-Gateway 目前提供 `/v1/.well-known/jwks.json` 作為控制面探測端點。Nginx 將 `/healthz` 轉送到相同的 JWKS 端點，回傳實際的 Gateway HTTP 狀態及 JSON。`X-Corgi-Upstream` 標頭供本機驗收確認回應實例。管理 UI 位於 `/admin/`。此拓樸驗證 Gateway 層的 HA，PostgreSQL、Redis 與 MinIO 各有一個本機服務實例。
+Gateway 以 `/healthz` 回報程序存活，以 `/readyz` 回報 PostgreSQL 與 Redis 是否可用。Nginx 直接轉送兩個端點。`X-Corgi-Upstream` 標頭供本機驗收確認回應實例。管理 UI 位於 `/admin/`。此拓樸驗證 Gateway 層的 HA，PostgreSQL、Redis 與 MinIO 各有一個本機服務實例。
 
 當 Gateway 容器重新建立且 IP 位址改變時，待兩個實例就緒後執行 `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml exec nginx nginx -s reload`，更新負載平衡的 upstream 位址。
 
-使用 `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml down` 停止持續部署並保留資料卷。一次性驗收透過獨立 project 自動移除其資料卷。
+使用 `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml down` 停止持續部署並保留資料卷。一次性驗收結束時會移除其容器與資料目錄。若要把資料放在指定目錄，以絕對路徑設定 `HA_POSTGRES_DATA`、`HA_REDIS_DATA`、`HA_MINIO_DATA`、`HA_MINIO_CERTS`、`HA_MINIO_CA`。
 
 ## 單一映像檔
 

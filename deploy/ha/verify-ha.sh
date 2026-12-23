@@ -58,7 +58,14 @@ if "${docker_cmd[@]}" image inspect "$image" >/dev/null 2>&1; then
   fail 'Verification image already exists'
 fi
 
-work=$(mktemp -d)
+root=${GATEWAY_TEST_ROOT:-"$HOME/workspace/tests/corgi/ha"}
+mkdir -p "$root"
+work=$(mktemp -d "$(cd "$root" && pwd -P)/ha.XXXXXXXX")
+# Service users differ from the host user, so the data directories are open inside a private parent.
+mkdir -p -m 0777 "$work"/docker/{postgres,redis,minio,minio-certs,minio-ca}
+chmod 0777 "$work"/docker/*
+export HA_POSTGRES_DATA=$work/docker/postgres HA_REDIS_DATA=$work/docker/redis HA_MINIO_DATA=$work/docker/minio
+export HA_MINIO_CERTS=$work/docker/minio-certs HA_MINIO_CA=$work/docker/minio-ca
 cleanup() {
   local result=$?
   trap - EXIT INT TERM
@@ -90,17 +97,18 @@ echo "HA verification project: $project (LB: $base)"
 [[ $("${docker_cmd[@]}" network inspect "${project}_default" --format '{{.Internal}}') == true ]] \
   || fail 'HA network is not isolated'
 
-query() { "${compose[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U corgi -d corgi -c "$1"; }
+query() { "${compose[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U "${HA_DB_USER:-corgi}" -d "${HA_DB_NAME:-corgi}" -c "$1"; }
 empty=$(query "SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')")
 [[ $empty == t ]] || fail 'Expected an empty PostgreSQL database'
 
 "${compose[@]}" up -d --wait --wait-timeout 180
 "${compose[@]}" logs --no-color flyway
-version=$(query "SELECT version FROM public.flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
-[[ $version == 1 ]] || fail "Expected Flyway V1, found $version"
+version=$(query "SELECT version FROM public.flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1")
+expected=$(ls "$here/../../db/migrations" | sed -nE 's/^V([0-9]+)__.*/\1/p' | sort -n | tail -1)
+[[ $version == "$expected" ]] || fail "Expected Flyway V$expected, found V$version"
 "${compose[@]}" run --rm --no-deps flyway validate -ignoreMigrationPatterns=
-"${compose[@]}" exec -T minio mc stat local/corgi-artifacts
-echo 'PASS: Flyway V1 empty DB migrate/validate and existing DB validate'
+"${compose[@]}" exec -T minio mc stat "local/${HA_S3_BUCKET:-corgi-artifacts}"
+echo 'PASS: Flyway empty DB migrate/validate and existing DB validate'
 "${compose[@]}" exec -T minio cat /certs/public.crt > "$work/minio.crt"
 curl -q --noproxy '*' -fsS --max-time 10 --cacert "$work/minio.crt" \
   "https://127.0.0.1:$HA_MINIO_PORT/minio/health/ready"
@@ -150,12 +158,16 @@ probe() {
   status=$(curl -q --noproxy '*' -fsS --connect-timeout 3 --max-time 10 \
     -D "$work/headers" -o "$work/body" -w '%{http_code}' "$base$1") || return 1
   [[ $status == 200 ]] || return 1
-  cmp -s "$work/body" "$work/gateway-1.json" || return 1
+  if [[ $1 == "$jwks" ]]; then
+    cmp -s "$work/body" "$work/gateway-1.json" || return 1
+  else
+    grep -q '"status":"ok"' "$work/body" || return 1
+  fi
   awk 'tolower($1) == "x-corgi-upstream:" { sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print }' "$work/headers"
 }
 
-# Nginx 的 /healthz 將請求轉送至實際 Gateway JWKS；兩條路徑都需命中雙實例。
-for path in /healthz "$jwks"; do
+# 兩條路徑都需命中雙實例。
+for path in /readyz "$jwks"; do
   seen_first=0
   seen_second=0
   for attempt in {1..8}; do
@@ -171,7 +183,7 @@ for path in /healthz "$jwks"; do
 done
 
 "${compose[@]}" stop gateway-1
-for path in /healthz "$jwks"; do
+for path in /readyz "$jwks"; do
   for attempt in {1..8}; do
     backend=$(probe "$path") || fail "Failover probe $attempt failed: $path"
     # 發生連線重試時，Nginx 會依序列出嘗試過的 upstream。
