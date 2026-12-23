@@ -58,8 +58,8 @@ function Task({
 }
 
 function ReviewTask({ scope, actor }: { scope: Scope; actor: string }) {
-  const { data, loading, error } = useResource<Fields[]>('listReleaseReviews', { ...scope });
-  const items = data?.filter((item) => item.status === 'pending' && item.requestedBy !== actor) ?? [];
+  const { data, loading, error } = useResource<{ items: Fields[] }>('listReleaseReviews', { ...scope });
+  const items = data?.items.filter((item) => item.status === 'pending' && item.requestedBy !== actor) ?? [];
   return (
     <Task title="待我覆核" page="reviews" filter="decision=mine" {...{ scope, items, loading, error }} clear="沒有等待你決定的申請。">
       {(item) => {

@@ -33,7 +33,7 @@ export function resourceKindForTarget(targetType?: string): ResourceKind | undef
 
 interface Source {
   list: Operation;
-  collection?: string;
+  collection: string;
   menu?: boolean;
   scope: 'none' | 'workspace' | 'project';
   option: (row: Fields) => ResourceOption;
@@ -58,7 +58,7 @@ const sources: Record<ResourceKind, Source> = {
     scope: 'project',
     option: (row) => named(row, `${row.alias} · ${term(row.status)}`),
   },
-  groups: { list: 'listAgentGroups', scope: 'project', option: (row) => named(row, row.alias) },
+  groups: { list: 'listAgentGroups', collection: 'items', scope: 'project', option: (row) => named(row, row.alias) },
 };
 
 const needs = { none: '', workspace: '請先選擇工作區', project: '請先選擇工作區與專案' };
@@ -69,7 +69,7 @@ function useOptions(kind: ResourceKind, workspaceId: string, projectId: string, 
     source.scope === 'none' || (workspaceId !== '' && (source.scope === 'workspace' || projectId !== ''));
   const values = skip || !ready ? null : { workspaceId, projectId, view: source.menu ? 'menu' : undefined };
   const { data, error, loading, reload } = useResource<Fields>(source.list, values);
-  const rows = (source.collection ? data?.[source.collection] : data) as Fields[] | undefined;
+  const rows = data?.[source.collection] as Fields[] | undefined;
   const hint = error ? '選項載入失敗' : !ready ? needs[source.scope] : loading ? '載入選項中…' : '請選擇';
   return { hint, error, reload, options: rows?.map(source.option) ?? [] };
 }

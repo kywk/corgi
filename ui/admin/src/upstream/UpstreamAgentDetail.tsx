@@ -10,18 +10,22 @@ import { reviewAction } from '../pages';
 import { useResource, useResources } from '../resources';
 import { leaveAfter, useUnsavedChanges } from '../unsaved-changes';
 import { AgentCredentialsTab } from './AgentCredentialsTab';
+import { AgentMountsTab } from './AgentMountsTab';
 import { AgentRuntimeTab } from './AgentRuntimeTab';
 import { AgentSettingsTab } from './AgentSettingsTab';
 import type { AgentPath } from './auth-fields';
+import { CardBadge } from './CardCheck';
 import type { UpstreamAgentDetail as Detail } from './helpers';
 
-export type DetailTab = 'runtime' | 'settings' | 'credentials';
+export type DetailTab = 'runtime' | 'mounts' | 'settings' | 'credentials';
 
 function Summary({ detail }: { detail: Detail }) {
   return (
     <>
       <Badge value={detail.status} />
       {renderCell('published', detail as unknown as Fields)}
+      <CardBadge agent={detail} />
+      {detail.resources.some((mount) => mount.status === 'revoked') && <Badge tone="bad">掛載了已撤銷的版本</Badge>}
       {!detail.enabled && <Badge tone="warn">暫停派工</Badge>}
       <span>
         {term(detail.connectionMode)}，{term(detail.role)}，第 {detail.revision} 版
@@ -63,6 +67,7 @@ function usePending(onClose: () => void) {
 
 const tabsFor = (detail: Detail): { id: DetailTab; title: string }[] => [
   { id: 'runtime', title: '執行狀態' },
+  { id: 'mounts', title: '技能與 Harness' },
   { id: 'settings', title: '設定' },
   ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: '憑證與接入' }] : []),
 ];
@@ -98,6 +103,9 @@ export function UpstreamAgentDetail({
             <DataEndpoints projectId={path.projectId} alias={detail.alias} />
             <Tabs label="Agent 詳情" tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
               {tab === 'runtime' && <AgentRuntimeTab detail={detail} />}
+              {tab === 'mounts' && (
+                <AgentMountsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
+              )}
               {tab === 'settings' && (
                 <AgentSettingsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
               )}

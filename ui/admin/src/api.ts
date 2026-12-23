@@ -49,7 +49,8 @@ export function message(error: unknown) {
 export function loginMessage(error: unknown) {
   if (!(error instanceof ApiError)) return message(error);
   const { status } = error.problem;
-  if (status === 401 || status === 403) return '帳號或憑證不正確，請再確認一次。';
+  if (status === 401 || status === 403) return '帳號、密碼或管理權杖不正確，請再確認一次。';
+  if (status === 429) return error.problem.detail ?? '登入失敗次數過多，請稍後再試。';
   if (status === 503) return '這個環境尚未啟用此登入方式，請改用其他方式。';
   return message(error);
 }

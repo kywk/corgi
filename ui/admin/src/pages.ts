@@ -1,4 +1,4 @@
-import type { Fields, Operation } from './api';
+import type { Fields, Operation, Session } from './api';
 import type { NavIconName } from './brand';
 
 export type Action = [Operation, string];
@@ -11,6 +11,7 @@ export interface Related {
   row: Action[];
   empty: string;
 }
+export type Role = Session['assignments'][number]['role'];
 export interface Page {
   slug: string;
   title: string;
@@ -21,13 +22,15 @@ export interface Page {
   icon: NavIconName;
   scope: 'global' | 'workspace' | 'project' | 'filter';
   list: Operation;
-  collection?: string;
+  collection: string;
   /** 第一欄是可開啟詳情的名稱。 */
   columns: string[];
   actions: Action[];
   row: Action[];
   target?: 'upstreamAgent' | 'group';
-  related?: Related;
+  related?: Related[];
+  /** 只有這些角色看得到這一頁。實際權限仍由 Gateway 驗證。 */
+  roles?: Role[];
   keywords?: string;
   /** 清單內容的名稱，與頁名不同時使用。 */
   noun?: string;
@@ -85,14 +88,16 @@ export const pages: Page[] = [
       ['createSubprojectAccess', '新增授權'],
       ['adminArchiveSubproject', '封存'],
     ],
-    related: {
-      title: '用戶端授權',
-      list: 'listSubprojectAccess',
-      collection: 'grants',
-      columns: ['accessClient', 'independent', 'denied', 'rename', 'archive'],
-      row: [['updateSubprojectAccess', '調整授權']],
-      empty: '沒有另外設定授權，目前沿用母專案的授權。',
-    },
+    related: [
+      {
+        title: '用戶端授權',
+        list: 'listSubprojectAccess',
+        collection: 'grants',
+        columns: ['accessClient', 'independent', 'denied', 'rename', 'archive'],
+        row: [['updateSubprojectAccess', '調整授權']],
+        empty: '沒有另外設定授權，目前沿用母專案的授權。',
+      },
+    ],
   },
   {
     slug: 'clients',
@@ -155,6 +160,7 @@ export const pages: Page[] = [
     icon: 'company-agents',
     scope: 'project',
     list: 'listAgentGroups',
+    collection: 'items',
     target: 'group',
     columns: ['name', 'alias', 'agentIds', 'revision', 'published'],
     empty: '把多個上游 Agent 組成群組，用戶端以同一個別名呼叫。',
@@ -163,30 +169,42 @@ export const pages: Page[] = [
     row: [['updateAgentGroup', '編輯'], review],
   },
   {
-    slug: 'skills',
-    title: '技能',
+    slug: 'resources',
+    title: '技能與 Harness',
+    hint: '技能說明能力，Harness 規定執行方式。發布後，到上游 Agent 掛載指定的版本。',
     limit: 200,
     icon: 'agent-resources',
     scope: 'project',
     list: 'listProjectAgentResources',
     collection: 'resources',
-    columns: ['name', 'slug', 'latestRevision', 'status', 'createdAt'],
-    empty: '新增技能並發布後，Agent 就能在執行時取得內容。',
-    keywords: 'skill',
-    actions: [['createProjectAgentResource', '新增技能']],
+    columns: ['name', 'kind', 'slug', 'latestRevision', 'status', 'createdAt'],
+    empty: '新增並發布後，就能掛載到上游 Agent，派工時一併送出。',
+    keywords: 'skill harness 技能 規則 掛載',
+    filters: [{ key: 'kind', title: '類型', options: { skill: '技能', harness: 'Harness' } }],
+    actions: [['createProjectAgentResource', '新增技能或 Harness']],
     row: [
       ['putProjectAgentResourceDraft', '編輯草稿'],
       ['publishProjectAgentResource', '發布草稿'],
       ['archiveProjectAgentResource', '封存'],
     ],
-    related: {
-      title: '已發布版本',
-      list: 'listProjectAgentResourceVersions',
-      collection: 'versions',
-      columns: ['revision', 'name', 'publishedBy', 'publishedAt'],
-      row: [],
-      empty: '尚未發布任何版本。',
-    },
+    related: [
+      {
+        title: '使用中的 Agent',
+        list: 'getProjectAgentResourceUsage',
+        collection: 'items',
+        columns: ['agentName', 'revision', 'serving', 'current'],
+        row: [],
+        empty: '還沒有 Agent 掛載。',
+      },
+      {
+        title: '已發布版本',
+        list: 'listProjectAgentResourceVersions',
+        collection: 'versions',
+        columns: ['revision', 'status', 'publishedBy', 'publishedAt'],
+        row: [['revokeProjectAgentResourceVersion', '撤銷']],
+        empty: '尚未發布任何版本。',
+      },
+    ],
   },
   {
     slug: 'reviews',
@@ -196,6 +214,7 @@ export const pages: Page[] = [
     icon: 'release-inbox',
     scope: 'project',
     list: 'listReleaseReviews',
+    collection: 'items',
     columns: ['request', 'requestedBy', 'requestedAt', 'status'],
     empty: '從上游 Agent 或群組送交覆核後，申請會出現在這裡。',
     keywords: 'review 發布 核准',
@@ -225,7 +244,7 @@ export const pages: Page[] = [
     scope: 'filter',
     list: 'listCosts',
     collection: 'entries',
-    columns: ['taskId', 'at', 'state', 'source', 'estimatedCostMicros'],
+    columns: ['taskId', 'at', 'agentId', 'estimatedCostMicros'],
     empty: '這段期間沒有費用紀錄。任務執行後，費用會列在這裡。',
     keywords: 'cost 費用 用量',
     actions: [],
@@ -238,19 +257,50 @@ export const pages: Page[] = [
     icon: 'event-subscriptions',
     scope: 'global',
     list: 'listEventSubscriptions',
+    collection: 'items',
     columns: ['url', 'eventTypes', 'workspaceId', 'projectId', 'enabled'],
-    empty: '新增訂閱後，Gateway 會把 Key、預算與覆核事件送到指定網址。',
+    empty: '新增訂閱後，Gateway 會把任務狀態與發布變更送到指定網址。',
     keywords: 'webhook event',
     actions: [['putConsumerEventSubscription', '新增訂閱']],
     row: [['putConsumerEventSubscription', '編輯'], ['rotateConsumerEventSecret', '輪替簽章金鑰']],
-    related: {
-      title: '最近的投遞',
-      list: 'listConsumerEventDeliveries',
-      collection: 'deliveries',
-      columns: ['eventId', 'status', 'attempts', 'lastStatus', 'nextAttemptAt'],
-      row: [['redeliverConsumerEvent', '重新投遞']],
-      empty: '還沒有事件送到這個訂閱。',
-    },
+    related: [
+      {
+        title: '最近的投遞',
+        list: 'listConsumerEventDeliveries',
+        collection: 'deliveries',
+        columns: ['eventId', 'status', 'attempts', 'lastStatus', 'nextAttemptAt'],
+        row: [['redeliverConsumerEvent', '重新投遞']],
+        empty: '還沒有事件送到這個訂閱。',
+      },
+    ],
+  },
+  {
+    slug: 'members',
+    title: '成員',
+    icon: 'access',
+    scope: 'workspace',
+    roles: ['superadmin', 'workspace admin'],
+    list: 'listWorkspaceMembers',
+    collection: 'members',
+    columns: ['login', 'role', 'projects', 'enabled'],
+    empty: '加入成員並指定角色後，對方就能管理這個工作區。',
+    keywords: 'member 角色 權限 role',
+    actions: [['putWorkspaceMember', '加入成員']],
+    row: [['putWorkspaceMember', '調整角色'], ['deleteWorkspaceMember', '移除']],
+  },
+  {
+    slug: 'users',
+    title: '管理者帳號',
+    icon: 'lock',
+    scope: 'global',
+    roles: ['superadmin'],
+    list: 'listAdminUsers',
+    collection: 'users',
+    columns: ['login', 'id', 'directorySubject', 'enabled', 'createdAt'],
+    empty: '建立帳號後，再到各工作區的「成員」指定角色。',
+    keywords: 'user 使用者 LDAP 登入',
+    actions: [['createAdminUser', '新增帳號']],
+    row: [['updateAdminUser', '編輯']],
   },
   {
     slug: 'audit',
@@ -262,20 +312,24 @@ export const pages: Page[] = [
     list: 'listAuditEvents',
     collection: 'events',
     columns: ['action', 'subject', 'actor', 'outcome', 'at'],
-    empty: '這個範圍還沒有稽核事件。送審、覆核與政策變更都會留下紀錄。',
+    empty: '這個範圍還沒有稽核事件。管理變更、送審與覆核都會留下紀錄。',
     keywords: 'audit log',
     actions: [],
     row: [],
   },
 ];
 
+/** 依登入者的角色列出看得到的頁面。 */
+export const pagesFor = ({ assignments }: Pick<Session, 'assignments'>) =>
+  pages.filter(({ roles }) => !roles || assignments.some(({ role }) => roles.includes(role)));
+
 export const pageOf = (list: Operation, slug?: string) =>
   pages.find((page) => page.list === list && (!slug || page.slug === slug))!;
 
 /** 每筆資料的識別碼，用於網址定位與 React key。 */
 export function rowId(page: Page, row: Fields): string {
-  const key = { clients: 'accessClient', keys: 'lineageId', skills: 'resourceId', reviews: 'reviewId' }[page.slug];
-  return String(row[key ?? 'id'] ?? `${row.taskId}:${row.attemptId ?? ''}:${row.source}`);
+  const key = { clients: 'accessClient', keys: 'lineageId', resources: 'resourceId', reviews: 'reviewId', members: 'userId' }[page.slug];
+  return String(row[key ?? 'id'] ?? `${row.taskId}:${row.attemptId ?? ''}:${row.at}`);
 }
 
 const archived = (row: Fields) => row.status === 'archived';
@@ -300,7 +354,8 @@ export function context(page: Page, scope: Fields, row: Fields): Fields {
     });
   if (page.list === 'listWorkspaceKeys') values.lineage = row.lineageId;
   if (page.list === 'listProjectAgentResources')
-    Object.assign(values, { kind: 'skill', baseRevision: row.latestRevision ?? 0 });
+    values.baseRevision = row.latestRevision ?? 0;
+  if (page.slug === 'users') values.userId = row.id;
   return values;
 }
 
@@ -314,7 +369,10 @@ const offeredWhen: Partial<Record<Operation, (row: Fields) => boolean>> = {
   rotateWorkspaceKey: (row) => row.status === 'active',
   suspendWorkspaceKey: (row) => row.status === 'active',
   resumeWorkspaceKey: (row) => row.status === 'suspended',
+  revokeProjectAgentResourceVersion: (row) => row.status === 'published',
 };
+const offered = (actions: Action[], row: Fields) => actions.filter(([id]) => offeredWhen[id]?.(row) ?? true);
+export const relatedActions = ({ row: actions }: Related, row: Fields) => offered(actions, row);
 const closed = new Set(['archived', 'ARCHIVED', 'revoked']);
 
 /** 只列出這筆資料此刻做得到的動作。實際權限仍由 Gateway 驗證。 */
@@ -324,18 +382,20 @@ export function availableActions(page: Page, row: Fields, actor: string): Action
   // 只有管理角色拿得到工作區狀態，其他人沒有可用的動作。
   if (page.list === 'listWorkspaces' && (archived(row) || !row.status)) return row.status ? [['putWorkspaceStatus', '恢復']] : [];
   if (closed.has(String(row.status))) return [];
-  const offered = page.row.filter(([id]) => offeredWhen[id]?.(row) ?? true);
-  return page.target ? offered.map((action) => (action === review ? reviewAction(row) : action)) : offered;
+  // 不能調整自己的角色。
+  if (page.slug === 'members' && row.userId === actor) return [];
+  const actions = offered(page.row, row);
+  return page.target ? actions.map((action) => (action === review ? reviewAction(row) : action)) : actions;
 }
 
 /** 對話框、抽屜與選單標示單筆資料時使用的名稱。 */
 export const rowTitle = (row: Fields) => {
   const request = row.request as Fields | undefined;
-  return String(row.name ?? request?.targetId ?? row.accessClient ?? row.url ?? row.taskId ?? row.subject ?? row.id);
+  return String(row.name ?? row.login ?? request?.targetId ?? row.accessClient ?? row.url ?? row.taskId ?? row.subject ?? row.id);
 };
 
 const dangerous = new Set([
   'putConsumerProjectStatus', 'adminArchiveSubproject', 'revokeAllClientKeys', 'revokeWorkspaceKey',
-  'archiveProjectAgentResource', 'deleteUpstreamAgent',
+  'archiveProjectAgentResource', 'revokeProjectAgentResourceVersion', 'deleteUpstreamAgent', 'deleteWorkspaceMember',
 ]);
 export const isDanger = ([id]: Action) => dangerous.has(id);

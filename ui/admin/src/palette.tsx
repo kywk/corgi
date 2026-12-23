@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type RefObject } from 'react';
 import { Modal } from './components/Modal';
-import { pages } from './pages';
+import type { Page } from './pages';
 import { navigate, pageLink, type Route } from './router';
 
 interface Entry {
@@ -14,7 +14,7 @@ const limit = 12;
 
 type Project = { id: string; name: string };
 
-function entriesFor(route: Route, projects: Project[]): Entry[] {
+function entriesFor(pages: Page[], route: Route, projects: Project[]): Entry[] {
   return [
     ...pages.map((page) => ({
       id: page.slug,
@@ -73,10 +73,12 @@ function Results({
 }
 
 export default function Palette({
+  pages,
   route,
   projects,
   onClose,
 }: {
+  pages: Page[];
   route: Route;
   projects: Project[];
   onClose: () => void;
@@ -85,7 +87,7 @@ export default function Palette({
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const base = useId();
-  const matches = search(entriesFor(route, projects), query);
+  const matches = search(entriesFor(pages, route, projects), query);
   const current = Math.min(active, matches.length - 1);
 
   function choose(entry?: Entry) {

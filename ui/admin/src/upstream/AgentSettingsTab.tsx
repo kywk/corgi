@@ -17,6 +17,7 @@ interface Draft {
   enabled: boolean;
   capacity: number;
   cardUrl: string;
+  reread: boolean;
 }
 const draftOf = (detail: UpstreamAgentDetail): Draft => ({
   name: detail.name,
@@ -26,7 +27,8 @@ const draftOf = (detail: UpstreamAgentDetail): Draft => ({
   clear: false,
   enabled: detail.enabled,
   capacity: detail.capacity,
-  cardUrl: defaultCard(detail.endpoint),
+  cardUrl: detail.cardUrl ?? defaultCard(detail.endpoint),
+  reread: false,
 });
 interface SectionProps {
   draft: Draft;
@@ -65,7 +67,14 @@ function DirectSection({
       </Labelled>
       <AuthFields value={draft.auth} onChange={(auth) => set({ auth })} />
       {draft.auth.authType !== 'none' && <CredentialField {...{ draft, set, configured }} />}
-      <CardProbe {...{ client, path }} auth={draft.auth} credential={draft.credential} cardUrl={draft.cardUrl} onCardUrl={(cardUrl) => set({ cardUrl })} onResult={onProbe} />
+      <CardProbe {...{ client, path }} auth={draft.auth} credential={draft.credential} cardUrl={draft.cardUrl} onCardUrl={(cardUrl) => set({ cardUrl, reread: !!cardUrl.trim() })} onResult={onProbe} />
+      <label className="check">
+        <input type="checkbox" disabled={!draft.cardUrl.trim()} checked={draft.reread} onChange={(e) => set({ reread: e.target.checked })} />
+        <span>
+          儲存時重新讀取 Agent Card
+          <small>讀到的內容會存成新版本，通過覆核後才提供給用戶端。{draft.auth.authType !== 'none' && 'Card 需要認證時，請重新輸入上游憑證。'}</small>
+        </span>
+      </label>
     </>
   );
 }
@@ -93,10 +102,11 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
     if (busy) return;
     setBusy(true);
     setError('');
-    const { name, endpoint, auth, capacity, enabled, clear, credential } = draft;
+    const { name, endpoint, auth, capacity, enabled, clear, credential, cardUrl, reread } = draft;
     const body = {
       name: name.trim(),
       endpoint: endpoint.trim(),
+      cardUrl: reread ? cardUrl.trim() : undefined,
       authType: auth.authType,
       authConfig: authConfig(auth),
       capacity,
@@ -106,7 +116,7 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
     };
     try {
       const updated = await client.call('updateUpstreamAgent', { path: { ...path, agentId: detail.id }, body });
-      set({ credential: '', clear: false });
+      set({ credential: '', clear: false, reread: false });
       mark(false);
       toast(`已儲存設定，目前是第 ${updated.revision} 版`);
       onSaved(updated);

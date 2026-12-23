@@ -83,10 +83,8 @@ test('parseForm handles nullable boolean, integer and explicit clear on updateUp
   patchProjectData.set('workspaceId', 'ws_1');
   patchProjectData.set('projectId', 'prj_1');
   patchProjectData.set('body.slug.clear', 'on');
-  patchProjectData.set('body.background.clear', 'on');
   assert.deepEqual(parseForm('updateProject', patchProjectData).body, {
     slug: null,
-    background: null,
   });
 
   // Unchecked ["boolean", "null"] with empty selection omits enabled; non-nullable credential clear emits "".

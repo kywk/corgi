@@ -339,3 +339,10 @@ time + .badge {
 .budget-line + .budget-line {
   margin-top: 4px;
 }
+.mount-changes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

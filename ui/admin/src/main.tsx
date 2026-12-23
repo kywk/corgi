@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, createClient, message, type Session } from './api';
+import { DeploymentContext, loadDeployment, unknownDeployment } from './deployment';
 import { SkeletonRows } from './components/feedback';
 import { Login } from './login';
 import { ResourcesContext, createResources } from './resources';
@@ -12,6 +13,7 @@ import './styles/overlay.css';
 
 function App() {
   const [session, setSession] = useState<Session | null>();
+  const [deployment, setDeployment] = useState(unknownDeployment);
   const [notice, setNotice] = useState('');
   const { client, resources, end } = useMemo(() => {
     const end = () => {
@@ -23,13 +25,14 @@ function App() {
     return { client, resources, end };
   }, []);
   useEffect(() => {
+    const settings = loadDeployment().then(setDeployment);
     client
       .call('getAdminSession', {})
-      .then(setSession)
       .catch((err) => {
         if (!(err instanceof ApiError && err.problem.status === 401)) setNotice(message(err));
-        setSession(null);
-      });
+        return null;
+      })
+      .then((found) => settings.then(() => setSession(found)));
   }, [client]);
 
   if (session === undefined)
@@ -40,19 +43,23 @@ function App() {
     );
   if (session === null)
     return (
-      <Login
-        client={client}
-        notice={notice}
-        login={(value) => {
-          setNotice('');
-          setSession(value);
-        }}
-      />
+      <DeploymentContext value={deployment}>
+        <Login
+          client={client}
+          notice={notice}
+          login={(value) => {
+            setNotice('');
+            setSession(value);
+          }}
+        />
+      </DeploymentContext>
     );
   return (
-    <ResourcesContext value={resources}>
-      <Shell session={session} client={client} logout={end} />
-    </ResourcesContext>
+    <DeploymentContext value={deployment}>
+      <ResourcesContext value={resources}>
+        <Shell session={session} client={client} logout={end} />
+      </ResourcesContext>
+    </DeploymentContext>
   );
 }
 

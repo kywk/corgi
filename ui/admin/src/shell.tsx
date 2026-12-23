@@ -1,10 +1,10 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import type { Client, Session } from './api';
 import { CorgiMark, NavIcon } from './brand';
 import { Empty, ErrorNotice, SkeletonRows, Toast } from './components/feedback';
 import { deferred, whenIdle } from './deferred';
 import { Overview } from './overview';
-import { pages, type Page } from './pages';
+import { pagesFor, type Page } from './pages';
 import Palette from './palette';
 import { Editor, ResourcePage } from './resource-page';
 import { pageLink, useRoute, type Route } from './router';
@@ -13,7 +13,7 @@ import { Account, Topbar } from './topbar';
 
 const UpstreamAgentsPage = deferred(() => import('./upstream/UpstreamAgentsPage'));
 
-function Sidebar({ route, page, open, onNavigate }: { route: Route; page?: Page; open: boolean; onNavigate: () => void }) {
+function Sidebar({ route, pages, page, open, onNavigate }: { route: Route; pages: Page[]; page?: Page; open: boolean; onNavigate: () => void }) {
   return (
     <aside id="sidebar" className={open ? 'open' : undefined}>
       <a className="brand" href={pageLink('', route)} onClick={onNavigate}>
@@ -93,6 +93,7 @@ export function Shell({ session, client, logout }: { session: Session; client: C
   const scope = useScope(route);
   const [menu, setMenu] = useState(false);
   const [searching, setSearching] = useState(false);
+  const pages = useMemo(() => pagesFor(session), [session]);
   const page = pages.find((item) => item.slug === route.page);
   const title = page?.title ?? '總覽';
   useEffect(
@@ -113,7 +114,7 @@ export function Shell({ session, client, logout }: { session: Session; client: C
       <a className="skip" href="#main" onClick={focusMain}>
         跳到主要內容
       </a>
-      <Sidebar route={route} page={page} open={menu} onNavigate={() => setMenu(false)} />
+      <Sidebar route={route} pages={pages} page={page} open={menu} onNavigate={() => setMenu(false)} />
       <div className="content">
         <Topbar
           scope={scope}
@@ -127,7 +128,7 @@ export function Shell({ session, client, logout }: { session: Session; client: C
         </main>
       </div>
       {searching && (
-        <Palette route={{ ...route, projectId: scope.projectId }} projects={scope.projects} onClose={() => setSearching(false)} />
+        <Palette pages={pages} route={{ ...route, projectId: scope.projectId }} projects={scope.projects} onClose={() => setSearching(false)} />
       )}
       <Toast />
     </div>

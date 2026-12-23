@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createClient } from '../api';
 import { AgentCredentialsTab } from './AgentCredentialsTab';
+import { AgentMountsTab, moved } from './AgentMountsTab';
+import { AgentRuntimeTab } from './AgentRuntimeTab';
+import { CardBadge } from './CardCheck';
 import { UpstreamAgentDetail } from './UpstreamAgentDetail';
 import UpstreamAgentsPage from './UpstreamAgentsPage';
 import { pages } from '../pages';
@@ -12,6 +15,7 @@ import {
   buildMcpConfigSnippet,
   buildSkillSnippet,
   credentialState,
+  type AgentMount,
   type UpstreamAgentDetail as DetailType,
 } from './helpers';
 
@@ -63,6 +67,21 @@ test('helpers format credential states and corgi-bridge snippets', () => {
   assert.match(skill, /corgi_delegate_task/);
 });
 
+const mount = (slug: string, change: Partial<AgentMount>): AgentMount => ({
+  resourceId: `res_${slug}`,
+  kind: 'skill',
+  slug,
+  name: slug,
+  revision: 2,
+  sha256: 'a'.repeat(64),
+  latestRevision: 2,
+  status: 'published',
+  archived: false,
+  lastAssignedAt: '2026-12-21T05:00:00Z',
+  lastConfirmedAt: '2026-12-21T05:01:00Z',
+  ...change,
+});
+
 const sampleAgent: DetailType = {
   id: 'agt_1',
   alias: 'foreman',
@@ -85,6 +104,10 @@ const sampleAgent: DetailType = {
   credentialConfigured: false,
   agentCard: {},
   runtimeMeta: { role: 'manager', skills: ['plan', 'review'], maxSlots: 4, availableSlots: 3 },
+  resources: [
+    mount('style', { kind: 'harness', latestRevision: 3 }),
+    mount('summary', { status: 'revoked', lastConfirmedAt: null }),
+  ],
 };
 
 test('upstream pages render from cached data without exposing stored credentials', async () => {
@@ -109,7 +132,8 @@ test('upstream pages render from cached data without exposing stored credentials
   const detail = render(
     <UpstreamAgentDetail client={client} path={path} agentId="agt_1" onClose={() => {}} onRequestReview={() => {}} />,
   );
-  for (const tab of ['執行狀態', '設定', '憑證與接入']) assert.ok(detail.includes(tab), tab);
+  assert.match(detail, /掛載了已撤銷的版本/);
+  for (const tab of ['執行狀態', '技能與 Harness', '設定', '憑證與接入']) assert.ok(detail.includes(tab), tab);
   assert.match(detail, /agents\/foreman\/\.well-known\/agent-card\.json/);
 
   const credentials = render(
@@ -118,4 +142,39 @@ test('upstream pages render from cached data without exposing stored credentials
   assert.match(credentials, /核發新憑證/);
   for (const way of [/corgi-bridge mcp/, /corgi-bridge a2a-proxy/, /SKILL\.md/]) assert.match(credentials, way);
   assert.match(credentials, /&lt;|YOUR|corgi_agt/);
+});
+
+test('a changed Agent Card is reported with the fields that differ', () => {
+  const direct: DetailType = {
+    ...sampleAgent,
+    connectionMode: 'direct',
+    cardUrl: 'https://agent.example/card',
+    cardCheck: { status: 'drifted', revision: 1, checkedAt: '2026-12-21T05:59:00Z', changes: ['skills', 'url'], error: 'unreachable' },
+  };
+  const drifted = renderToStaticMarkup(<AgentRuntimeTab detail={direct} />);
+  assert.match(drifted, /與核准的第 1 版不同/);
+  assert.match(drifted, /skills、url/);
+  assert.match(drifted, /連不上上游/);
+  assert.match(renderToStaticMarkup(<CardBadge agent={direct} />), /Card 與核准版本不同/);
+
+  const failed: DetailType = { ...direct, cardCheck: { ...direct.cardCheck!, status: 'failed', changes: [] } };
+  assert.equal(renderToStaticMarkup(<CardBadge agent={failed} />), '');
+  assert.match(renderToStaticMarkup(<AgentRuntimeTab detail={{ ...direct, cardCheck: undefined }} />), /尚未比對/);
+  assert.doesNotMatch(renderToStaticMarkup(<AgentRuntimeTab detail={sampleAgent} />), /尚未比對/);
+});
+
+test('mounts are listed in the order they are sent, with their load status', () => {
+  const client = createClient(() => {});
+  const html = renderToStaticMarkup(
+    <ResourcesContext value={createResources(client)}>
+      <AgentMountsTab client={client} path={{ workspaceId: 'ws', projectId: 'prj' }} detail={sampleAgent} onSaved={() => {}} onDirty={() => {}} />
+    </ResourcesContext>,
+  );
+  assert.ok(html.indexOf('style的版本') < html.indexOf('summary的版本'));
+  assert.match(html, /已撤銷/);
+  assert.match(html, /最近確認載入/);
+  assert.match(html, /<option value="2" selected="">第 2 版（最新）/);
+  assert.match(html, /<button type="button" class="primary" disabled="">儲存掛載/);
+  assert.deepEqual(moved(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
+  assert.deepEqual(moved(['a', 'b', 'c'], 0, 1), ['b', 'a', 'c']);
 });

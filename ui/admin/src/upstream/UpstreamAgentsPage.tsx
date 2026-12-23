@@ -11,6 +11,7 @@ import { Editor, type PageProps } from '../resource-page';
 import { useResource, useResources } from '../resources';
 import { clearFilters, navigate, useFilters, useRoute } from '../router';
 import type { AgentPath } from './auth-fields';
+import { CardBadge } from './CardCheck';
 import { CreateUpstreamModal } from './CreateUpstreamModal';
 import type { UpstreamAgentSummary } from './helpers';
 import { UpstreamAgentDetail, type DetailTab } from './UpstreamAgentDetail';
@@ -32,6 +33,10 @@ function agentColumns(names: string[]): Column<UpstreamAgentSummary>[] {
         <>
           {agent.name}
           <small>{agent.alias}</small>
+        </>
+      ) : key === 'published' ? (
+        <>
+          {renderCell(key, fields(agent))} <CardBadge agent={agent} />
         </>
       ) : (
         renderCell(key, fields(agent))
@@ -76,6 +81,7 @@ function AgentTable({ page, agents, actions }: { page: Page; agents: UpstreamAge
       onOpen={(agent) => actions.open(agent.id)}
       menu={(agent) => [
         { label: '設定', onSelect: () => actions.open(agent.id, 'settings') },
+        { label: '技能與 Harness', onSelect: () => actions.open(agent.id, 'mounts') },
         ...(agent.connectionMode === 'outbound' ? [{ label: '憑證與接入', onSelect: () => actions.open(agent.id, 'credentials') }] : []),
         { label: reviewAction(agent)[1], onSelect: () => actions.review(agent) },
         { label: '刪除', danger: true, onSelect: () => actions.remove(agent) },

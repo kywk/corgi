@@ -143,51 +143,6 @@ export const routes = {
     "method": "GET",
     "parameters": [
       {
-        "name": "targetType",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "targetId",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "effectiveAgentId",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "executionKind",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "attemptId",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "requestId",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "routeKey",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "routeAttempt",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "priceVersion",
-        "required": false,
-        "location": "query"
-      },
-      {
         "name": "projectId",
         "required": false,
         "location": "query"
@@ -213,16 +168,6 @@ export const routes = {
         "location": "query"
       },
       {
-        "name": "source",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "atBasis",
-        "required": false,
-        "location": "query"
-      },
-      {
         "name": "from",
         "required": false,
         "location": "query"
@@ -239,16 +184,6 @@ export const routes = {
       },
       {
         "name": "offset",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "keyLineageId",
-        "required": false,
-        "location": "query"
-      },
-      {
-        "name": "groupBy",
         "required": false,
         "location": "query"
       }
@@ -534,6 +469,32 @@ export const routes = {
       }
     ]
   },
+  "getProjectAgentResourceUsage": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/usage",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "resourceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "revision",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
   "listProjectAgentResourceVersions": {
     "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/versions",
     "method": "GET",
@@ -568,6 +529,32 @@ export const routes = {
   "getProjectAgentResourceVersion": {
     "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/versions/{revision}",
     "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "resourceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "revision",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "revokeProjectAgentResourceVersion": {
+    "path": "/v1/admin/workspaces/{workspaceId}/projects/{projectId}/agent-resources/{resourceId}/versions/{revision}/revoke",
+    "method": "POST",
     "parameters": [
       {
         "name": "workspaceId",
@@ -1179,6 +1166,70 @@ export const routes = {
       },
       {
         "name": "credentialId",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "listWorkspaceMembers": {
+    "path": "/v1/admin/workspaces/{workspaceId}/members",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "putWorkspaceMember": {
+    "path": "/v1/admin/workspaces/{workspaceId}/members/{userId}",
+    "method": "PUT",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "userId",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "deleteWorkspaceMember": {
+    "path": "/v1/admin/workspaces/{workspaceId}/members/{userId}",
+    "method": "DELETE",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "userId",
+        "required": true,
+        "location": "path"
+      }
+    ]
+  },
+  "listAdminUsers": {
+    "path": "/v1/admin/users",
+    "method": "GET",
+    "parameters": []
+  },
+  "createAdminUser": {
+    "path": "/v1/admin/users",
+    "method": "POST",
+    "parameters": []
+  },
+  "updateAdminUser": {
+    "path": "/v1/admin/users/{userId}",
+    "method": "PATCH",
+    "parameters": [
+      {
+        "name": "userId",
         "required": true,
         "location": "path"
       }

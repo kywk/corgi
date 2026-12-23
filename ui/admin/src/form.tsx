@@ -41,7 +41,7 @@ function resourceKind(leaf: string, ctx: FormContext): ResourceKind | undefined 
 }
 
 const isSecret = (leaf: string, s: Schema) => !!s.writeOnly || leaf === 'credential';
-const isLongText = (leaf: string) => ['textBody', 'background', 'reason', 'description'].includes(leaf);
+const isLongText = (leaf: string) => ['textBody', 'reason', 'description'].includes(leaf);
 
 /** ISO 時間轉成 datetime-local 需要的本地時間。 */
 function localDateTime(iso: unknown): string {

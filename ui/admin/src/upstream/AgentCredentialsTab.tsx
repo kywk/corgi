@@ -4,7 +4,7 @@ import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, Confirm, CopyButton, CopyLine, ErrorNotice, SkeletonRows, toast } from '../components/feedback';
 import { Tabs } from '../components/Tabs';
-import { gatewayUrl } from '../endpoints';
+import { useGatewayUrl } from '../deployment';
 import { Labelled } from '../form-controls';
 import { millisecondsPerDay } from '../keys/key-lifecycle';
 import { useResource, useResources } from '../resources';
@@ -34,7 +34,7 @@ const columns: Column<UpstreamAgentCredential>[] = [
 
 function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string }) {
   const [kind, setKind] = useState<Snippet>('mcp');
-  const options = { gatewayUrl: gatewayUrl(), role: agent.role, name: agent.name, token };
+  const options = { gatewayUrl: useGatewayUrl(), role: agent.role, name: agent.name, token };
   const text = { mcp: buildMcpConfigSnippet, proxy: buildA2AProxySnippet, skill: () => buildSkillSnippet(agent.role) }[kind](options);
   return (
     <section>
