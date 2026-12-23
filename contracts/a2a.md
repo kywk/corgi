@@ -85,21 +85,41 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
       "receiptId": "receipt1",
       "taskId": "task1",
       "attemptId": "attempt1",
-      "nodeId": "node1",
+      "agentId": "node1",
       "outputSha256": "<sha256>",
       "issuedAt": "2026-12-01T08:00:00Z",
       "jws": "<compact-jws>"
     },
     "https://corgi.internal/ext/resources/v1": {
-      "skills": [{"resourceId": "summary", "revision": 3}],
-      "harnesses": [{"resourceId": "format", "revision": 7}]
+      "skills": [{"resourceId": "res_2", "slug": "summary", "revision": 3, "sha256": "<sha256>", "confirmed": true}],
+      "harnesses": [{"resourceId": "res_1", "slug": "format", "revision": 7, "sha256": "<sha256>", "confirmed": false}]
     }
   }
 }
 ```
 
 - **執行回條**。消費端從受信任的 Gateway 取得 `GET /v1/.well-known/jwks.json`，以 `kid` 選擇公鑰，離線驗證 JWS。核對簽署內容、任務識別碼與實際輸出摘要。缺少回條或驗證失敗時，不得標記為已驗證。
-- **生效資源版本快照**。記錄該次執行實際載入的 Skill 與 Harness 固定版本。日後查核沿用這份快照，即使資源已發布新版也不替換。
+- **任務資源紀錄**。列出最近一次執行交給 Agent 的 Skill 與 Harness 固定版本。`confirmed` 為 true 代表執行端取得全文，自行計算的摘要與紀錄相同，並聲明用於該次執行。false 代表執行端沒有回報，不影響任務結果。紀錄不含內容，也沒有離線簽章。資源日後發布新版時，紀錄不變。
+
+## 送給執行端的資源 resource-mount/v1
+
+Agent 發布版本掛有 Skill 或 Harness 時，Gateway 在送出的 A2A Message `metadata` 以 `https://corgi.internal/ext/resource-mount/v1` 為鍵帶入全文。首次送件、補件、重派與委派都會帶入。Outbound 節點從 `a2a.request` 的 `message.metadata` 讀取。Direct Agent 須在 Agent Card 的 `capabilities.extensions` 宣告這個 URI，才能設定掛載。
+
+```json
+{
+  "resources": [{
+    "kind": "harness", "resourceId": "res_1", "revision": 7, "slug": "format", "name": "輸出格式",
+    "sha256": "<text 的 SHA-256>", "contentFormat": "text/plain", "text": "<全文>", "requiredTools": []
+  }]
+}
+```
+
+- 陣列順序就是讀取順序。`kind` 為 `harness` 或 `skill`。`requiredTools` 列出內容需要的工具名稱，由執行端自行核對。
+- 一個 Agent 版本最多 16 份，全文合計最多 262,144 位元組。沒有掛載時不帶這個鍵。
+- 使用前以 UTF-8 位元組計算 `text` 的 SHA-256 並與 `sha256` 比對。不符時回報任務失敗，不要使用內容。
+- 執行端以同一個鍵回報已載入的版本。Outbound 放在事件的 `metadata`，Direct 放在 Task、Message 或串流事件的 `metadata`：`{"loaded": [{"resourceId": "res_1", "revision": 7, "sha256": "<自行計算的值>"}]}`。
+- 回報為選用，可分多次送出。只有與該次執行紀錄相符的項目會標記為已確認，其餘忽略。執行結束後的回報無效。
+- 回傳的 Task、Message 與成果若含有這個鍵，Gateway 會移除後才交給消費端。
 
 ## 離線驗證執行回條
 
@@ -123,6 +143,6 @@ Gateway 盡力將 operation=cancel 送往原工作階段。可信 Outbound 監�
 {"frameType":"execution.stop","correlationId":"a","payload":{"projectId":"consumer","taskId":"t","attemptId":"a","stoppedAtMs":1790000000000,"releasedAtMs":1790000000100}}
 ```
 
-GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/stop/v1"] 由 Gateway 提供 taskId、attemptId、nodeId（已認證 Agent）、canceledAtMs，收到可信回報才增加 stoppedAtMs、releasedAtMs。僅對取消時仍有唯一一次執行的本地 Outbound 任務提供。查無、拒權、非取消終態、識別不符、缺時間、順序錯誤或多次嘗試一律待確認。信任邊界為受信 Gateway 連線及受管節點對其程序與槽位的觀測，無離線簽章。Direct、遠端及未實作回報的節點無法確認。消費端另核對外部副作用與子任務。
+GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/stop/v1"] 由 Gateway 提供 taskId、attemptId、agentId（已認證 Agent）、canceledAtMs，收到可信回報才增加 stoppedAtMs、releasedAtMs。僅對取消時仍有唯一一次執行的本地 Outbound 任務提供。查無、拒權、非取消終態、識別不符、缺時間、順序錯誤或多次嘗試一律待確認。信任邊界為受信 Gateway 連線及受管節點對其程序與槽位的觀測，無離線簽章。Direct、遠端及未實作回報的節點無法確認。消費端另核對外部副作用與子任務。
 
 每次寫入 execution.stop 均重新核對本次連線的原憑證、節點身分與啟用範圍。撤銷、輪替或到期後，舊 WebSocket 即使仍連線也不能新增或補齊觀測。既有證據保留，缺項仍待確認。同一節點可用有效憑證重新連線、註冊並重送原始觀測。

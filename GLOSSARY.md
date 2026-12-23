@@ -27,7 +27,7 @@ _Avoid_: 私有端點擴充
 **Project** 在所屬 **Workspace** 內唯一的選填可變識別名稱，供 **Consumer** 探索時指定專案。
 
 **Parent Project**（母專案）:
-決定 **Subproject** 所沿用的 **Published Target**、Skill 政策與共用的預算上限的 **Project**。
+決定 **Subproject** 所沿用的 **Published Target** 與共用預算上限的 **Project**。
 
 **Subproject**（子專案）:
 沿用 **Parent Project** 的目標與政策、獨立管理帳務與配額的 **Project**，透過 **External Project ID** 與外部業務租戶對應。建立用 API Key 自動納入子案範圍，執行沿用發布來源的節點資格。**Subproject** 不能再成為 **Parent Project**。
@@ -67,6 +67,9 @@ _Avoid_: Provider、模型供應商、託管節點
 暴露可由 Corgi 主動連入之標準 **A2A v1.0** 端點的 **Upstream Agent**。
 _Avoid_: Remote Agent
 
+**Agent Card Drift**（Card 漂移）:
+**Direct Agent** 目前公布的 Agent Card 與通過 **Dual Review** 的版本不同。只提醒管理者重新覆核，不影響派工。
+
 **Outbound Agent**（外連型 Agent）:
 位於內網或本機環境、持 Corgi 核發之憑證主動建立反向連線並透過標準 **A2A v1.0**（或 **Corgi Bridge** 的 MCP／Skill）接受調度的 **Upstream Agent**，可擔任 **AI Manager** 或 **Worker Agent**。
 _Avoid_: Managed Agent、Node、mcp_manager
@@ -79,6 +82,20 @@ _Avoid_: Managed Agent、Node、mcp_manager
 
 **Corgi Bridge**（外連橋接器）:
 供開源 Agent 框架（如 OpenCode、Pi、Hermes、Freehand）或防火牆後原生 A2A 服務使用的輕量橋接工具，負責維護 Token 反向連線並將標準 **A2A v1.0** 轉換為標準 MCP Tools／Skill。
+
+**Skill**（技能）:
+由 **Project** 管理、有固定版本的純文字能力說明，掛載後隨任務交給 **Upstream Agent** 使用。
+_Avoid_: 用同一個詞指 Agent 自行宣告的能力標籤，該標籤稱為「宣告技能」
+
+**Harness**（執行規範）:
+由 **Project** 管理、有固定版本的純文字規則與流程，掛載後約束 **Upstream Agent** 的執行方式。
+
+**Resource Mount**（掛載）:
+將 **Skill** 或 **Harness** 的某個版本指派給 **Upstream Agent** 的設定，隨 Agent 版本經 **Dual Review** 後生效。
+_Avoid_: 綁定、注入
+
+**Resource Revocation**（資源撤銷）:
+永久停用 **Skill** 或 **Harness** 的某個版本。使用該版本的 **Published Target** 暫停服務，直到改用其他版本。與只阻止新增使用的封存不同。
 
 **Agent Group**（代理群組）:
 由同一 **Project** 內具備相同業務契約的多個 **Upstream Agent** 組成，依路由策略選派執行者，對外呈現為單一 **Published Target**（並預留未來擴充為 Agent Team／Workflow）。
@@ -96,6 +113,10 @@ _Avoid_: Managed Agent、Node、mcp_manager
 
 **Attempt**（執行嘗試）:
 Corgi 排程器將 **Task** 指派給特定 **Upstream Agent** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
+
+**Load Confirmation**（載入確認）:
+執行端聲明已取得該次 **Attempt** 的 **Skill** 與 **Harness** 全文，且摘要與派工紀錄相符。不代表模型遵守了內容。
+_Avoid_: 已生效、已套用
 
 **Project Policy Wait**（專案政策等待時間）:
 **Task** 因 **Project** 明訂的執行限制而無法開始或繼續的時間。限制解除後至實際派工的間隔歸入系統開銷。

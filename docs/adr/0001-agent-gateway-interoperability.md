@@ -6,4 +6,4 @@
 
 - 各入口共用授權、任務生命週期、排程、計費與稽核。Group 的成員選擇與備援由 Gateway 負責。
 - 以官方規格為契約依據，優先評估現成 SDK。允許重整與標準重複的消費端 HTTP API，保留企業治理能力，暫緩新增下游 OpenAI 相容 API。
-- 本決策描述目標架構。現行 [A2A 契約](../../contracts/a2a.md) 仍限單一 Agent，[Worker MCP](../../contracts/worker-mcp-v1.md) 用於執行端領件。
+- 本決策描述目標架構。現行 [A2A 契約](../../contracts/a2a.md) 仍限單一 Agent，Worker MCP（後由 [corgi-bridge](0018-upstream-a2a-extensions-and-mcp-bridge.md) 取代） 用於執行端領件。

@@ -1,6 +1,6 @@
 # 上游 Agent 標準化：系統架構與核心流程圖
 
-本文件搭配 [規格書](spec.md) 與 [實作計畫](plan.md)，定義 Corgi 收斂為純粹 Agent Gateway 後的整體拓撲、協定邊界、工頭／工班調度流程與任務狀態機。
+本文件搭配 [規格書](spec.md) 與 [實作計畫](../../history/plans/upstream-a2a-standardization.md)，定義 Corgi 收斂為純粹 Agent Gateway 後的整體拓撲、協定邊界、工頭／工班調度流程與任務狀態機。
 
 ---
 
