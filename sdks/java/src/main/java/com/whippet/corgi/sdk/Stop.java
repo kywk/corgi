@@ -7,12 +7,12 @@ public final class Stop {
 
     private Stop() {}
 
-    public static boolean confirmed(JsonNode task, String taskId, String attemptId, String nodeId) {
+    public static boolean confirmed(JsonNode task, String taskId, String attemptId, String agentId) {
         if (task == null || !"TASK_STATE_CANCELED".equals(task.path("status").path("state").textValue()))
             return false;
         JsonNode e = task.path("metadata").path(URI);
         if (!matches(task, "id", taskId) || !matches(e, "taskId", taskId)
-                || !matches(e, "attemptId", attemptId) || !matches(e, "nodeId", nodeId)) return false;
+                || !matches(e, "attemptId", attemptId) || !matches(e, "agentId", agentId)) return false;
         long previous = 0;
         for (String key : new String[]{"canceledAtMs", "stoppedAtMs", "releasedAtMs"}) {
             JsonNode time = e.path(key);

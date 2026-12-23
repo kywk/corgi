@@ -31,7 +31,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if id, check := os.LookupEnv("CORGI_STOP_TASK"); check && !corgi.ConfirmedStop(task, id, required("CORGI_STOP_ATTEMPT"), required("CORGI_STOP_NODE")) {
+		if id, check := os.LookupEnv("CORGI_STOP_TASK"); check && !corgi.ConfirmedStop(task, id, required("CORGI_STOP_ATTEMPT"), required("CORGI_STOP_AGENT")) {
 			log.Fatal("stop unconfirmed")
 		}
 		if err = json.NewEncoder(os.Stdout).Encode(task); err != nil {

@@ -23,7 +23,7 @@ class ClientTest {
                         && "application/a2a+json".equals(headers.getFirst("Content-Type"))
                         && "text/event-stream".equals(headers.getFirst("Accept"))
                         && "1.0".equals(headers.getFirst("A2A-Version"))
-                        && Receipt.URI.equals(headers.getFirst("A2A-Extensions"))
+                        && (Receipt.URI + ", " + Resources.URI).equals(headers.getFirst("A2A-Extensions"))
                         && JSON.readTree(exchange.getRequestBody()).has("message");
                 String body = ok ? ": ping\r\n\r\nevent: task\r\ndata: {\r\ndata:\"task\":{\"id\":\"a\"}}\r\n\r\n"
                         + "data: {\"task\":{\"id\":\"b\"}}\n\n" : "{\"title\":\"Denied\"}";
@@ -76,11 +76,12 @@ class ClientTest {
                         && "POST".equals(exchange.getRequestMethod())
                         && "application/a2a+json".equals(headers.getFirst("Content-Type"))
                         && "1.0".equals(headers.getFirst("A2A-Version"))
-                        && Receipt.URI.equals(headers.getFirst("A2A-Extensions"))
+                        && (Receipt.URI + ", " + Resources.URI).equals(headers.getFirst("A2A-Extensions"))
                         && JSON.readTree(exchange.getRequestBody()).at("/message/messageId").asText().equals("m")) {
                     body = "{\"task\":{\"id\":\"t\"}}";
                 } else {
                     status = 403;
+                    exchange.getResponseHeaders().set("Retry-After", "7");
                     body = "{\"title\":\"Denied\",\"status\":403,\"detail\":\"scope\"}";
                 }
                 exchange.sendResponseHeaders(status, body.getBytes(UTF_8).length);
@@ -103,6 +104,7 @@ class ClientTest {
             assertEquals("Denied", error.title);
             assertEquals("scope", error.detail);
             assertEquals("about:blank", error.type);
+            assertEquals(java.time.Duration.ofSeconds(7), error.retryAfter);
         } finally {
             server.stop(0);
         }
@@ -118,7 +120,7 @@ class ClientTest {
         assertTrue(Receipt.verifyReceipt(receipt, keys, "t", output));
         assertFalse(Receipt.verifyReceipt(receipt, keys, "other", output));
         assertFalse(Receipt.verifyReceipt(receipt, keys, "t", "[ ]".getBytes(UTF_8)));
-        assertFalse(Receipt.verifyReceipt(receipt.deepCopy().put("nodeId", "other"), keys, "t", output));
+        assertFalse(Receipt.verifyReceipt(receipt.deepCopy().put("agentId", "other"), keys, "t", output));
         String token = receipt.get("jws").asText();
         receipt.put("jws", token.substring(0, token.length() - 8) + "AAAAAAAA");
         assertFalse(Receipt.verifyReceipt(receipt, keys, "t", output));

@@ -44,7 +44,7 @@ public final class Receipt {
                 verifier.update((parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII));
                 if (!verifier.verify(decode(parts[2]))) return false;
                 var claims = JSON.readTree(decode(parts[1]));
-                for (String field : new String[]{"receiptId","taskId","attemptId","nodeId","issuedAt","outputSha256"}) {
+                for (String field : new String[]{"receiptId","taskId","attemptId","agentId","issuedAt","outputSha256"}) {
                     var v = claims.path(field);
                     if (!v.isTextual() || v.asText().isEmpty() || !v.equals(receipt.get(field))) return false;
                 }

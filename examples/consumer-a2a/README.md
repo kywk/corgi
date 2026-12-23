@@ -15,7 +15,7 @@
 從本目錄選一種執行。請先將 TMPDIR 指向已建立的測試目錄。Go 模組使用工作樹內的 SDK，Node.js 直接匯入同一份原始碼庫中的 ESM。
 
 ```sh
-# Go 1.23+
+# Go 1.26+
 go build -o "$TMPDIR/consumer-a2a" .
 go run .
 
@@ -29,4 +29,4 @@ java -cp "../../sdks/java/target/classes:$(cat ../../sdks/java/target/classpath.
 
 若回傳 task，請以 task.id 呼叫同一個 Agent 的 GetTask。範例只展示送件，未自動等待完成。改用 SSE 時參考[StreamMessage 與 HTTP 逾時選項](../../docs/guides/consumer-integration.md#三語-sdk-串流)。完成後保留原始 data 供[離線驗簽](../../contracts/a2a.md#離線驗證執行回條)。
 
-三語範例在查回模式可額外核對停止證據。設定 CORGI_RECOVER_MESSAGE_ID 及原任務的 CORGI_STOP_TASK、CORGI_STOP_ATTEMPT、CORGI_STOP_NODE，再執行原範例。缺證或識別不符時以失敗結束，保留待確認，禁止重送。
+三語範例在查回模式可額外核對停止證據。設定 CORGI_RECOVER_MESSAGE_ID 及原任務的 CORGI_STOP_TASK、CORGI_STOP_ATTEMPT、CORGI_STOP_AGENT，再執行原範例。缺證或識別不符時以失敗結束，保留待確認，禁止重送。

@@ -48,7 +48,7 @@ func TestRecovery(t *testing.T) {
 	}))
 	defer server.Close()
 	c := NewClient(server.URL, "token")
-	a := Agent{"a", server.URL + base + "/.well-known/agent-card.json"}
+	a := Agent{Alias: "a", CardURL: server.URL + base + "/.well-known/agent-card.json"}
 	ctx := context.Background()
 	stream, err := c.SubscribeToTask(ctx, a, "t")
 	if err != nil {

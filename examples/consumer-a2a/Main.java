@@ -18,7 +18,7 @@ public class Main {
         if (key != null) {
             var task = client.getTaskByMessageId(agent, key);
             String id = System.getenv("CORGI_STOP_TASK");
-            if (id != null && !Stop.confirmed(task, id, required("CORGI_STOP_ATTEMPT"), required("CORGI_STOP_NODE")))
+            if (id != null && !Stop.confirmed(task, id, required("CORGI_STOP_ATTEMPT"), required("CORGI_STOP_AGENT")))
                 throw new IllegalStateException("stop unconfirmed");
             System.out.println(task);
             return;

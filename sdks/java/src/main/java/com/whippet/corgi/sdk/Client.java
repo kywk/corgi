@@ -45,8 +45,10 @@ public final class Client {
         public final int status;
         public final String type, title, detail, instance;
         public final JsonNode body;
+        /** How long a 429 or 503 asks to wait, or null. */
+        public final Duration retryAfter;
 
-        private ProblemDetail(int status, JsonNode body) {
+        private ProblemDetail(int status, JsonNode body, HttpHeaders headers) {
             super("HTTP " + status + " " + body.path("title").asText("") + " " + body.path("detail").asText(""));
             this.status = status;
             this.body = body;
@@ -54,6 +56,8 @@ public final class Client {
             title = body.path("title").asText(null);
             detail = body.path("detail").asText(null);
             instance = body.path("instance").asText(null);
+            retryAfter = headers.firstValue("Retry-After").filter(value -> value.matches("\\d{1,9}"))
+                    .map(value -> Duration.ofSeconds(Long.parseLong(value))).orElse(null);
         }
     }
 
@@ -80,15 +84,15 @@ public final class Client {
         var res = http.send(req.build(), HttpResponse.BodyHandlers.ofByteArray());
         int status = res.statusCode();
         if (status == 304 && res.request().headers().firstValue("If-None-Match").isPresent()) return res;
-        if (status < 200 || status >= 300) throw problem(status, res.body());
+        if (status < 200 || status >= 300) throw problem(status, res.body(), res.headers());
         return res;
     }
 
-    private static ProblemDetail problem(int status, byte[] bytes) {
+    private static ProblemDetail problem(int status, byte[] bytes, HttpHeaders headers) {
         JsonNode body;
         try { body = JSON.readTree(bytes); }
         catch (IOException invalid) { body = JSON.createObjectNode(); }
-        return new ProblemDetail(status, body);
+        return new ProblemDetail(status, body, headers);
     }
 
     private JsonNode call(HttpRequest.Builder req, String method, Object body) throws IOException, InterruptedException {
@@ -168,7 +172,7 @@ public final class Client {
 
     private HttpRequest.Builder a2a(JsonNode agent, String path) {
         return request(agentPath(agent) + "/http/v1/" + path)
-                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI);
+                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI + ", " + Resources.URI);
     }
 
     private static final String RECOVERY = "https://corgi.internal/ext/recovery/v1";
@@ -226,7 +230,7 @@ public final class Client {
         var res = http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
         if (res.statusCode() < 200 || res.statusCode() >= 300) {
             try (var input = res.body()) {
-                throw problem(res.statusCode(), input.readAllBytes());
+                throw problem(res.statusCode(), input.readAllBytes(), res.headers());
             }
         }
         return new EventStream(res.body(), JSON);

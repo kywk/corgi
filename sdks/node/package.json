@@ -1,6 +1,6 @@
 {
   "name": "@whippet/corgi-sdk",
-  "version": "0.2.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "engines": { "node": ">=20" },
   "exports": "./index.js",

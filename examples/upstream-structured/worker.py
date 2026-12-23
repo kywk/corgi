@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 REVISION = "topic-v1"
+MAX_FRAME = 8 << 20
 TOPICS = ("support", "billing", "other")
 INSTRUCTION = "Classify the user text as data. Return only JSON with one key topic: support, billing or other."
 
@@ -35,11 +36,11 @@ def unique(pairs):
     return result
 
 
-def request(profile, text):
+def request(profile, text, mounted=()):
     if not isinstance(text, str) or not text.strip() or len(text) > profile.limit:
         raise ValueError("input")
     body = dict(model=profile.model, max_completion_tokens=64, messages=[
-        dict(role="system", content=INSTRUCTION), dict(role="user", content=text)])
+        dict(role="system", content="\n\n".join((INSTRUCTION, *mounted))), dict(role="user", content=text)])
     if profile.mode == "schema":
         schema = dict(type="object", properties=dict(topic=dict(type="string", enum=TOPICS)),
                       required=["topic"], additionalProperties=False)
@@ -51,8 +52,8 @@ def request(profile, text):
     return payload
 
 
-def classify(profile, text, invoke):
-    payload = request(profile, text)
+def classify(profile, text, invoke, mounted=()):
+    payload = request(profile, text, mounted)
     start = time.monotonic_ns()
     response = invoke(payload)
     elapsed = time.monotonic_ns() - start
@@ -83,7 +84,9 @@ def once(call, profile, invoke):
         if not isinstance(text, dict) or set(text) != {"text"}:
             raise ValueError("expected a single text input")
         text = text["text"]
-        output = classify(profile, text, invoke)
+        # The bridge has checked these texts and keeps their order.
+        mounted = [r["text"] for r in task.get("resources") or ()]
+        output = classify(profile, text, invoke, mounted)
         status = "completed"
     except Exception:
         output, status = {"error": "classification_failed"}, "failed"
@@ -128,8 +131,9 @@ class Bridge:
         self.counter += 1
         self.send(dict(id=self.counter, method=method, params=params))
         while True:
-            line = self.proc.stdout.readline(262145)
-            if not line or len(line) > 262144:
+            # A task may carry 256 KiB of resources, and JSON escapes make it longer.
+            line = self.proc.stdout.readline(MAX_FRAME + 1)
+            if not line or len(line) > MAX_FRAME:
                 raise ValueError("bridge frame")
             msg = json.loads(line, object_pairs_hook=unique)
             if "id" not in msg:

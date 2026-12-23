@@ -49,10 +49,29 @@ class HostTest(unittest.TestCase):
             self.assertEqual(result["status"], status)
             self.assertEqual(result["taskId"], "synthetic")
 
+    def test_mounted_resources_reach_the_model_and_count_toward_the_limit(self):
+        sent = []
+
+        def call(method, args):
+            if method == "corgi_wait_task":
+                return {"taskId": "t", "attemptId": "a", "input": {"text": "測試"},
+                        "resources": [{"text": "規則"}, {"text": "方法"}]}
+            return args
+
+        def invoke(body):
+            sent.append(json.loads(body)["messages"])
+            return {"model": "model-v1", "choices": [{"finish_reason": "stop", "message": {"content": '{"topic":"other"}'}}]}
+
+        self.assertEqual(worker.once(call, self.profile, invoke)["status"], "completed")
+        self.assertEqual(sent[0][0]["content"], worker.INSTRUCTION + "\n\n規則\n\n方法")
+        self.assertEqual(sent[0][1]["content"], "測試")
+        with self.assertRaises(ValueError):
+            worker.request(self.profile, "測試", ["x" * self.profile.limit])
+
     def test_scope_before_product_code_and_attempt_fencing(self):
         import dispatch
         scope = dict(workspaceId="w", projectId="p", agentId="a", alias="demo")
-        task = dict(scope, taskId="t", attemptId="current", input={"text": "ask"})
+        task = dict(scope, taskId="t", attemptId="current", input={"text": "ask"}, resources=[{"text": "規則"}])
 
         def call(tool, args):
             if tool == "corgi_wait_task":
@@ -63,10 +82,10 @@ class HostTest(unittest.TestCase):
             return args
 
         def invoke(data, running):
-            return dict(active=running(), project=data["project_id"])
+            return dict(active=running(), project=data["project_id"], resources=data["resources"])
 
         result = dispatch.process(call, scope, invoke)
-        self.assertEqual(result["output"], dict(active=True, project="p"))
+        self.assertEqual(result["output"], dict(active=True, project="p", resources=[{"text": "規則"}]))
         for key in scope:
             denied = dispatch.process(call, dict(scope, **{key: "other"}), invoke)
             self.assertEqual(denied["status"], "failed")
