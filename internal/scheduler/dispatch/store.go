@@ -317,8 +317,7 @@ func (s pgStore) loadReceipt(ctx context.Context, key scheduler.TaskKey) *schedu
 
 func (s pgStore) loadUsage(ctx context.Context, key scheduler.TaskKey) *billing.UsageReport {
 	var u billing.UsageReport
-	err := s.pool.QueryRow(ctx, `SELECT coalesce(model_profile, ''), coalesce(input_tokens, 0),
- coalesce(output_tokens, 0), amount::text, currency
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(model_profile, ''), input_tokens, output_tokens, amount::text, currency
  FROM billing_cost_ledger
  WHERE workspace_id = $1 AND project_id = $2 AND task_id = $3
  ORDER BY created_at DESC LIMIT 1`, key.WorkspaceID, key.ProjectID, key.TaskID).

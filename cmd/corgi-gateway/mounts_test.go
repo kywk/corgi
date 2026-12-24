@@ -138,6 +138,11 @@ func (f *mountFixture) publish(kind, id string) {
 
 func (f *mountFixture) consumer(method, path, body string, want int) []byte {
 	f.t.Helper()
+	return f.consumerWith(method, path, body, a2a.ResourcesURI, want)
+}
+
+func (f *mountFixture) consumerWith(method, path, body, extensions string, want int) []byte {
+	f.t.Helper()
 	req, err := http.NewRequestWithContext(f.t.Context(), method, f.srv.URL+"/v1/projects/"+path, strings.NewReader(body))
 	if err != nil {
 		f.t.Fatal(err)
@@ -145,7 +150,7 @@ func (f *mountFixture) consumer(method, path, body string, want int) []byte {
 	req.Header.Set("Authorization", "Bearer "+f.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "once")
-	req.Header.Set("A2A-Extensions", a2a.ResourcesURI)
+	req.Header.Set("A2A-Extensions", extensions)
 	resp, err := f.srv.Client().Do(req)
 	if err != nil {
 		f.t.Fatal(err)
@@ -268,6 +273,22 @@ func (w worker) event(p outbound.A2ARequestPayload, state string, metadata map[s
 	w.read(outbound.FrameAck)
 }
 
+// delegate asks for a child task on the target Agent.
+func (w worker) delegate(parent, target string) {
+	w.f.t.Helper()
+	w.write(outbound.FrameA2ARequest, "to-"+target, outbound.A2ARequestPayload{Operation: "send", ParentTaskID: parent, Input: json.RawMessage(`{}`),
+		Metadata: map[string]any{dispatch.ManagerDispatchExtURI: map[string]any{"parentTaskId": parent, "targetAgentId": target}}})
+}
+
+func (w worker) child() string {
+	w.f.t.Helper()
+	var out dispatch.DispatchResponse
+	if err := json.Unmarshal(w.read(outbound.FrameA2AResponse).Payload, &out); err != nil || out.Status != "completed" {
+		w.f.t.Fatalf("delegation = %+v, %v", out, err)
+	}
+	return out.ChildTaskID
+}
+
 func texts(list []mount.Resource) string {
 	var out []string
 	for _, r := range list {
@@ -384,17 +405,7 @@ func TestDelegatedMounts(t *testing.T) {
 	if texts(got) != rulesText {
 		t.Fatalf("the manager received %+v", got)
 	}
-	delegate := func(target string) {
-		manager.write(outbound.FrameA2ARequest, "to-"+target, outbound.A2ARequestPayload{Operation: "send", ParentTaskID: p.TaskID, Input: json.RawMessage(`{}`),
-			Metadata: map[string]any{dispatch.ManagerDispatchExtURI: map[string]any{"parentTaskId": p.TaskID, "targetAgentId": target}}})
-	}
-	child := func() string {
-		var out dispatch.DispatchResponse
-		if err := json.Unmarshal(manager.read(outbound.FrameA2AResponse).Payload, &out); err != nil || out.Status != "completed" {
-			t.Fatalf("delegation = %+v, %v", out, err)
-		}
-		return out.ChildTaskID
-	}
+	delegate, child := func(target string) { t.Helper(); manager.delegate(p.TaskID, target) }, manager.child
 	delegate(node)
 	work, got := w.request()
 	if texts(got) != skillText {
@@ -422,20 +433,22 @@ func TestDelegatedMounts(t *testing.T) {
 type mountUpstream struct {
 	*httptest.Server
 	a2asrv.RequestHandler
-	mu   sync.Mutex
-	got  []mount.Resource
-	ask  bool
-	last *sdk.Message
+	handler a2asrv.RequestHandler
+	mu      sync.Mutex
+	got     []mount.Resource
+	ask     bool
+	last    *sdk.Message
 }
 
 func newMountUpstream(t *testing.T) *mountUpstream {
 	u := &mountUpstream{}
+	u.handler = u
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/card" {
 			_, _ = fmt.Fprintf(w, `{"name":"R","version":"1","capabilities":{"streaming":true,"extensions":[{"uri":%q}]},"supportedInterfaces":[{"url":%q,"protocolBinding":"HTTP+JSON","protocolVersion":"1.0"}]}`, mount.URI, u.URL)
 			return
 		}
-		a2asrv.NewRESTHandler(u).ServeHTTP(w, r)
+		a2asrv.NewRESTHandler(u.handler).ServeHTTP(w, r)
 	}))
 	t.Cleanup(u.Close)
 	return u

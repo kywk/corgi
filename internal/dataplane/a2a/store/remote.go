@@ -24,11 +24,11 @@ import (
 
 func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
 	rows, err := s.Pool.Query(ctx, `SELECT a.project_id,a.agent_id,a.connection_mode,a.role,a.endpoint,a.auth_type,a.auth_config,
- coalesce(a.credential_ref,''),a.capacity,coalesce(v.agent_card,a.agent_card),coalesce(v.version,a.version)
+ coalesce(a.credential_ref,''),a.capacity,coalesce(v.agent_card,a.agent_card),coalesce(v.version,a.version),a.enabled
  FROM catalog_publication_members m
  JOIN catalog_upstream_agents a USING(workspace_id,project_id,agent_id)
  LEFT JOIN catalog_upstream_agent_versions v ON (v.workspace_id,v.project_id,v.agent_id,v.version)=(m.workspace_id,m.project_id,m.agent_id,m.agent_version)
- WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4 AND a.enabled
+ WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.alias=$3 AND m.revision=$4
  ORDER BY m.priority,a.agent_id`,
 		s.WorkspaceID, p.PublicationProjectID, p.Alias, p.Revision)
 	if err != nil {
@@ -37,10 +37,19 @@ func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
 	defer rows.Close()
 
 	var members []a2a.TargetMember
+	pinned, outbound := 0, 0
 	for rows.Next() {
 		var m a2a.TargetMember
-		if err := rows.Scan(&m.ProjectID, &m.AgentID, &m.ConnectionMode, &m.Role, &m.Endpoint, &m.AuthType, &m.AuthConfig, &m.CredentialRef, &m.Capacity, &m.AgentCard, &m.Version); err != nil {
+		var enabled bool
+		if err := rows.Scan(&m.ProjectID, &m.AgentID, &m.ConnectionMode, &m.Role, &m.Endpoint, &m.AuthType, &m.AuthConfig, &m.CredentialRef, &m.Capacity, &m.AgentCard, &m.Version, &enabled); err != nil {
 			return err
+		}
+		pinned++
+		if m.ConnectionMode == "outbound" {
+			outbound++
+		}
+		if !enabled {
+			continue // Members holds only those that may receive work.
 		}
 		if m.ConnectionMode == "direct" {
 			var card sdk.AgentCard
@@ -55,7 +64,7 @@ func (s Tasks) remote(ctx context.Context, p *a2a.Route, id string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	p.Members = members
+	p.Members, p.PinnedOutbound = members, pinned > 0 && outbound == pinned
 	if len(members) == 1 && members[0].ConnectionMode == "direct" {
 		if members[0].Interface == nil {
 			return protocol.ErrDenied
@@ -164,6 +173,8 @@ func (s Tasks) RecordRemoteAttempt(ctx context.Context, p a2a.Route, m protocol.
 					return err
 				}
 			}
+			run := scheduler.Execution{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}, AgentID: agentID, AttemptID: attemptID}
+			recordRemoteUsage(ctx, tx, run, result)
 		}
 		return events.TaskChanged(ctx, tx, s.WorkspaceID, s.ProjectID, id, state)
 	})

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/artifact"
@@ -30,6 +31,7 @@ const (
 type SchedulerEngine interface {
 	StartAttempt(ctx context.Context, k scheduler.TaskKey, pubProjectID, agentID string, lease time.Duration) (scheduler.Attempt, error)
 	FinishAttempt(ctx context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error)
+	CompleteAttempt(ctx context.Context, agent scheduler.AgentKey, done scheduler.Completion) (scheduler.Task, *scheduler.Receipt, error)
 	PauseForInput(ctx context.Context, agent scheduler.AgentKey, attemptID string, version int64, parts json.RawMessage) (scheduler.Task, error)
 	AuthenticateAgent(ctx context.Context, token string) (scheduler.AgentKey, error)
 }
@@ -39,7 +41,7 @@ type CatalogUpdater interface {
 }
 
 type BillingRecorder interface {
-	RecordUsageLedger(ctx context.Context, t billing.Task, agentID, attemptID string, report billing.UsageReport) error
+	RecordUsage(ctx context.Context, tx pgx.Tx, t billing.Task, agentID, attemptID string, report billing.UsageReport)
 }
 
 type DispatchRosterHandler func(ctx context.Context, agent scheduler.AgentKey, req RosterQueryPayload) (RosterResponsePayload, error)

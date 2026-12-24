@@ -21,6 +21,7 @@ type handler struct {
 	signer      *a2acrypto.Signer
 	extensions  map[string]bool
 	evidence    Evidence
+	usage       Usage
 }
 
 var _ a2asrv.RequestHandler = handler{}
@@ -32,7 +33,7 @@ func card(p protocol.Publication, url string) *a2a.AgentCard {
 			a2a.NewAgentInterface(url+"/http/v1", a2a.TransportProtocolHTTPJSON),
 			a2a.NewAgentInterface(url+"/a2a", a2a.TransportProtocolJSONRPC),
 		},
-		Capabilities:         a2a.AgentCapabilities{ExtendedAgentCard: true, Extensions: []a2a.AgentExtension{{URI: ReceiptURI}, {URI: ResourcesURI}}, Streaming: p.Streaming, PushNotifications: p.Push},
+		Capabilities:         a2a.AgentCapabilities{ExtendedAgentCard: true, Extensions: []a2a.AgentExtension{{URI: ReceiptURI}, {URI: ResourcesURI}, {URI: UsageURI}}, Streaming: p.Streaming, PushNotifications: p.Push},
 		DefaultInputModes:    []string{"application/json", "text/plain", "application/octet-stream"},
 		DefaultOutputModes:   []string{"application/json", "text/plain", "application/octet-stream"},
 		Skills:               []a2a.AgentSkill{{ID: p.Alias, Name: p.Alias, Description: p.Capability, Tags: []string{p.Capability}}},

@@ -4,21 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/whippet/corgi/internal/platform/database"
 )
 
 const UsageExtURI = "https://corgi.internal/ext/usage/v1"
 
 // UsageReport carries optional upstream token and cost summaries from the usage/v1 extension.
+// A nil token count was not reported, which differs from a reported zero.
 type UsageReport struct {
 	ModelProfile  string `json:"modelProfile,omitempty"`
-	InputTokens   int64  `json:"inputTokens,omitempty"`
-	OutputTokens  int64  `json:"outputTokens,omitempty"`
+	InputTokens   *int64 `json:"inputTokens,omitempty"`
+	OutputTokens  *int64 `json:"outputTokens,omitempty"`
 	EstimatedCost string `json:"estimatedCost"`
 	Currency      string `json:"currency"`
 }
@@ -83,7 +83,7 @@ func ParseUsageExtension(metadata map[string]any) (*UsageReport, bool, error) {
 }
 
 func validateUsageReport(r UsageReport) error {
-	if r.InputTokens < 0 || r.OutputTokens < 0 {
+	if r.InputTokens != nil && *r.InputTokens < 0 || r.OutputTokens != nil && *r.OutputTokens < 0 {
 		return fmt.Errorf("%w: negative token count", ErrInvalid)
 	}
 	if !decimal.MatchString(r.EstimatedCost) {
@@ -95,40 +95,27 @@ func validateUsageReport(r UsageReport) error {
 	return nil
 }
 
-// RecordUsageLedger idempotently records an upstream usage/v1 summary into billing_cost_ledger.
-func (s *Store) RecordUsageLedger(ctx context.Context, t Task, agentID, attemptID string, report UsageReport) error {
-	if s == nil || s.pool == nil || t.WorkspaceID == "" || t.ProjectID == "" || t.TaskID == "" {
-		return ErrInvalid
+// RecordUsage idempotently records a usage/v1 summary in the transaction that
+// completes the task, so whoever sees the task completed can read it. It runs
+// in a savepoint: a failed write is logged and never undoes the completion.
+func RecordUsage(ctx context.Context, tx pgx.Tx, t Task, agentID, attemptID string, report UsageReport) {
+	err := validateUsageReport(report)
+	if err == nil {
+		err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			return insertUsageLedger(ctx, tx, t, agentID, attemptID, report)
+		})
 	}
-	if err := validateUsageReport(report); err != nil {
-		return err
+	if err != nil {
+		slog.WarnContext(ctx, "reported usage was not recorded", "taskId", t.TaskID, "attemptId", attemptID, "error", err)
 	}
-	return insertUsageLedger(ctx, s.pool, t, agentID, attemptID, report)
 }
 
-// ReconcileUsage settles an open reservation (when present) and idempotently records usage/v1.
-func (s *Store) ReconcileUsage(ctx context.Context, r Reservation, agentID, attemptID string, report UsageReport) error {
-	if s == nil || s.pool == nil || r.WorkspaceID == "" || r.ProjectID == "" || r.TaskID == "" {
-		return ErrInvalid
-	}
-	if err := validateUsageReport(report); err != nil {
-		return err
-	}
-	return database.WithTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		if r.ID != "" {
-			if err := settleTx(ctx, tx, r, report.EstimatedCost); err != nil {
-				return err
-			}
-		}
-		return insertUsageLedger(ctx, tx, r.Task, agentID, attemptID, report)
-	})
+// RecordUsage is the package function of the same name.
+func (s *Store) RecordUsage(ctx context.Context, tx pgx.Tx, t Task, agentID, attemptID string, report UsageReport) {
+	RecordUsage(ctx, tx, t, agentID, attemptID, report)
 }
 
-type execer interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}
-
-func insertUsageLedger(ctx context.Context, db execer, t Task, agentID, attemptID string, r UsageReport) error {
+func insertUsageLedger(ctx context.Context, db pgx.Tx, t Task, agentID, attemptID string, r UsageReport) error {
 	_, err := db.Exec(ctx, `INSERT INTO billing_cost_ledger
  (entry_id,workspace_id,project_id,task_id,attempt_id,agent_id,model_profile,input_tokens,output_tokens,amount,currency,source)
  VALUES ($1,$2,$3,$4,$5,nullif($6,''),nullif($7,''),$8,$9,$10::text::numeric,$11,'usage_ext')

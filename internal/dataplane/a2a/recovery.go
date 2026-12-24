@@ -30,28 +30,38 @@ func localOutbound(p Route) bool {
 }
 
 func (s *dispatch) lookupInitial(ctx context.Context, alias, id string) (protocol.Task, bool, error) {
-	p, err := s.Resolve(ctx, protocol.Target{Alias: alias, Action: "read"})
+	repo, ok := s.repo.(initialReader)
+	if !ok || !s.Key.Allows("read", alias) {
+		return protocol.Task{}, false, s.recoverable(ctx, protocol.Target{Alias: alias, Action: "read"})
+	}
+	t, found, err := repo.LookupInitial(ctx, alias, id)
 	if err != nil {
 		return protocol.Task{}, false, err
 	}
-	if !p.Recovery {
-		return protocol.Task{}, false, protocol.ErrDenied
-	}
-	t, found, err := s.repo.(initialReader).LookupInitial(ctx, alias, id)
-	if err != nil || !found {
-		return protocol.Task{}, false, err
+	if !found {
+		// Unknown is an answer about this target, so it must still resolve.
+		return protocol.Task{}, false, s.recoverable(ctx, protocol.Target{Alias: alias, Action: "read"})
 	}
 	if t.ID == "" || t.Alias != alias {
 		return protocol.Task{}, false, protocol.ErrDenied
 	}
-	original, err := s.route(ctx, protocol.Target{Alias: alias, Action: "read", TaskID: t.ID})
-	if err != nil {
+	if err := s.recoverable(ctx, protocol.Target{Alias: alias, Action: "read", TaskID: t.ID}); err != nil {
 		return protocol.Task{}, false, err
 	}
-	if !localOutbound(original) {
-		return protocol.Task{}, false, protocol.ErrDenied
-	}
 	return t, true, nil
+}
+
+// recoverable accepts only local Outbound. With a TaskID it judges the revision
+// that the task was created with, even when its members are disabled by now.
+func (s *dispatch) recoverable(ctx context.Context, q protocol.Target) error {
+	p, err := s.route(ctx, q)
+	if err != nil {
+		return err
+	}
+	if _, ok := s.repo.(initialReader); !ok || !localOutbound(p) && !(p.PinnedOutbound && p.RemoteTask == "") {
+		return protocol.ErrDenied
+	}
+	return nil
 }
 
 type initialLookup func(context.Context, string, string) (protocol.Task, bool, error)

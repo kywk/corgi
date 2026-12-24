@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/identity"
@@ -108,6 +109,14 @@ func (f *fakeEngine) PauseForInput(ctx context.Context, agent scheduler.AgentKey
 	return t, err
 }
 
+func (f *fakeEngine) CompleteAttempt(ctx context.Context, agent scheduler.AgentKey, done scheduler.Completion) (scheduler.Task, *scheduler.Receipt, error) {
+	t, receipt, err := f.FinishAttempt(ctx, agent, done.AttemptID, done.Version, scheduler.Completed, done.Output)
+	if err == nil && done.Record != nil {
+		done.Record(ctx, nil)
+	}
+	return t, receipt, err
+}
+
 func (f *fakeEngine) FinishAttempt(_ context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -199,9 +208,8 @@ type fakeBilling struct {
 	records []billing.UsageReport
 }
 
-func (b *fakeBilling) RecordUsageLedger(_ context.Context, _ billing.Task, _, _ string, r billing.UsageReport) error {
+func (b *fakeBilling) RecordUsage(_ context.Context, _ pgx.Tx, _ billing.Task, _, _ string, r billing.UsageReport) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.records = append(b.records, r)
-	return nil
 }

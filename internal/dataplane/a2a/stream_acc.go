@@ -14,7 +14,6 @@ type directStreamAcc struct {
 	s             *dispatch
 	p             Route
 	msg           protocol.Message
-	agentID       string
 	attach        attachFunc
 	local         protocol.Task
 	initialized   bool
@@ -224,15 +223,12 @@ func (a *directStreamAcc) persist(ctx context.Context, res sdk.SendMessageResult
 		msg.TaskID = a.local.ID
 		msg.ContextID = a.local.ContextID
 	}
-	local, attemptID, err := a.s.recordRemote(ctx, a.p, msg, res)
+	local, err := a.s.recordRemote(ctx, a.p, msg, res)
 	if err != nil {
 		return protocol.Task{}, err
 	}
 	a.local = local
 	a.initialized = true
-	if local.Status == "succeeded" {
-		a.s.reconcileDirectUsage(ctx, local.ID, a.agentID, attemptID, a.meta)
-	}
 	return local, nil
 }
 

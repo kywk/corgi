@@ -11,7 +11,6 @@ import (
 	"time"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	remote "github.com/whippet/corgi/internal/connector/a2a"
 	"github.com/whippet/corgi/internal/mount"
@@ -36,11 +35,6 @@ func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
 type RateLimiter interface {
 	CheckSendLimit(ctx context.Context, c Caller, isNewTask bool) error
-}
-
-type UsageReconciler interface {
-	ReconcileUsage(ctx context.Context, r billing.Reservation, agentID, attemptID string, report billing.UsageReport) error
-	RecordUsageLedger(ctx context.Context, t billing.Task, agentID, attemptID string, report billing.UsageReport) error
 }
 
 type OutboundDispatcher interface {
@@ -267,33 +261,15 @@ func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op
 	if err != nil {
 		return protocol.Task{}, err
 	}
-	task, attemptID, err := s.recordRemote(ctx, p, m, result)
-	if err != nil {
-		return protocol.Task{}, err
-	}
-	if task.Status == "succeeded" {
-		s.reconcileDirectUsage(ctx, task.ID, agentID, attemptID, ResultMeta(result))
-	}
-	return task, nil
+	return s.recordRemote(ctx, p, m, result)
 }
 
-func (s *dispatch) recordRemote(ctx context.Context, p Route, m protocol.Message, res sdk.SendMessageResult) (protocol.Task, string, error) {
+func (s *dispatch) recordRemote(ctx context.Context, p Route, m protocol.Message, res sdk.SendMessageResult) (protocol.Task, error) {
 	if rec, ok := s.repo.(RemoteAttemptRecorder); ok {
-		return rec.RecordRemoteAttempt(ctx, p, m, res)
+		t, _, err := rec.RecordRemoteAttempt(ctx, p, m, res)
+		return t, err
 	}
-	t, err := s.repo.RecordRemote(ctx, p, m, res)
-	return t, "", err
-}
-
-func (s *dispatch) reconcileDirectUsage(ctx context.Context, taskID, agentID, attemptID string, meta map[string]any) {
-	if s.Usage == nil || len(meta) == 0 {
-		return
-	}
-	report, ok, err := billing.ParseUsageExtension(meta)
-	if err != nil || !ok || report == nil {
-		return
-	}
-	_ = s.Usage.RecordUsageLedger(ctx, billing.Task{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: taskID}, agentID, attemptID, *report)
+	return s.repo.RecordRemote(ctx, p, m, res)
 }
 
 // ResultMeta merges the metadata of a result with that of its status message.
@@ -427,7 +403,7 @@ func (s *dispatch) runDirectStream(ctx context.Context, p Route, m protocol.Mess
 		Input: m.Input, Parts: partsFromContext(ctx), Metadata: mount.Attach(nil, p.Mounts), AgentID: agentID, Auth: authCfg, Allowlist: s.Allowlist,
 	}
 	upstreamStreaming := p.RemoteMember != nil && p.RemoteMember.Streaming
-	acc := &directStreamAcc{s: s, p: p, msg: m, agentID: agentID, attach: attach, meta: map[string]any{}, artifacts: map[sdk.ArtifactID]*sdk.Artifact{}}
+	acc := &directStreamAcc{s: s, p: p, msg: m, attach: attach, meta: map[string]any{}, artifacts: map[sdk.ArtifactID]*sdk.Artifact{}}
 	if m.TaskID != "" {
 		acc.local = protocol.Task{ID: m.TaskID, ContextID: m.ContextID, Alias: p.Alias, Status: "running"}
 	}

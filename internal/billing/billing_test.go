@@ -3,9 +3,12 @@ package billing
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/testdb"
@@ -64,7 +67,7 @@ func TestParseUsageExtension(t *testing.T) {
 				},
 			},
 			wantOK: true,
-			want:   &UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: 1200, OutputTokens: 450, EstimatedCost: "0.0125", Currency: "USD"},
+			want:   &UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: new(int64(1200)), OutputTokens: new(int64(450)), EstimatedCost: "0.0125", Currency: "USD"},
 		},
 		{
 			name:     "valid minimal zero cost",
@@ -100,7 +103,7 @@ func TestParseUsageExtension(t *testing.T) {
 			if tc.want == nil && got != nil {
 				t.Fatalf("got = %+v, want nil", got)
 			}
-			if tc.want != nil && (got == nil || *got != *tc.want) {
+			if tc.want != nil && !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -171,35 +174,16 @@ func TestUsageLedgerAndBudgetDB(t *testing.T) {
 	task1 := Task{WorkspaceID: "w", ProjectID: "p1", TaskID: "task-1"}
 	task2 := Task{WorkspaceID: "w", ProjectID: "p2", TaskID: "task-2"}
 
-	// RecordUsageLedger idempotency on same (task_id, attempt_id, source) vs distinct attempt_id.
-	rep1 := UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: 100, OutputTokens: 50, EstimatedCost: "0.25", Currency: "USD"}
-	if err := store.RecordUsageLedger(ctx, task1, "a1", "att-1", rep1); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RecordUsageLedger(ctx, task1, "a1", "att-1", rep1); err != nil {
-		t.Fatal(err)
-	}
-	rep2 := UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: 200, OutputTokens: 75, EstimatedCost: "0.50", Currency: "USD"}
-	if err := store.RecordUsageLedger(ctx, task1, "a1", "att-2", rep2); err != nil {
-		t.Fatal(err)
-	}
-	rep3 := UsageReport{ModelProfile: "gpt-5", InputTokens: 300, OutputTokens: 100, EstimatedCost: "1.25", Currency: "EUR"}
-	if err := store.RecordUsageLedger(ctx, task2, "a2", "att-1", rep3); err != nil {
-		t.Fatal(err)
-	}
+	// RecordUsage idempotency on same (task_id, attempt_id, source) vs distinct attempt_id.
+	rep1 := UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: new(int64(100)), OutputTokens: new(int64(50)), EstimatedCost: "0.25", Currency: "USD"}
+	recordUsage(t, db, task1, "a1", "att-1", rep1)
+	recordUsage(t, db, task1, "a1", "att-1", rep1)
+	rep2 := UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: new(int64(200)), OutputTokens: new(int64(75)), EstimatedCost: "0.50", Currency: "USD"}
+	recordUsage(t, db, task1, "a1", "att-2", rep2)
+	rep3 := UsageReport{ModelProfile: "gpt-5", InputTokens: new(int64(300)), OutputTokens: new(int64(100)), EstimatedCost: "1.25", Currency: "EUR"}
+	recordUsage(t, db, task2, "a2", "att-1", rep3)
 
-	// ReconcileUsage settles open reservation and records ledger; rejects released reservation.
-	res, err := store.Reserve(ctx, task1, "k1", "1.0", "USD", now.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repRec := UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: 10, OutputTokens: 20, EstimatedCost: "0.40", Currency: "USD"}
-	if err := store.ReconcileUsage(ctx, res, "a1", "att-3", repRec); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReconcileUsage(ctx, res, "a1", "att-3", repRec); err != nil {
-		t.Fatal(err)
-	}
+	recordUsage(t, db, task1, "a1", "att-3", UsageReport{ModelProfile: "claude-sonnet-4", InputTokens: new(int64(10)), OutputTokens: new(int64(20)), EstimatedCost: "0.40", Currency: "USD"})
 	relRes, err := store.Reserve(ctx, task1, "k1", "1.0", "USD", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -207,8 +191,8 @@ func TestUsageLedgerAndBudgetDB(t *testing.T) {
 	if err := store.Release(ctx, relRes); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReconcileUsage(ctx, relRes, "a1", "att-4", repRec); !errors.Is(err, ErrReservation) {
-		t.Fatalf("ReconcileUsage after Release = %v, want ErrReservation", err)
+	if err := store.Settle(ctx, relRes, "0.40"); !errors.Is(err, ErrReservation) {
+		t.Fatalf("Settle after Release = %v, want ErrReservation", err)
 	}
 
 	// ListCostLedger filtering and pagination.
@@ -249,9 +233,9 @@ func TestListCostsPaginationTotals(t *testing.T) {
 	store, _ := New(db, make([]byte, 32))
 	task1 := Task{WorkspaceID: "w", ProjectID: "p1", TaskID: "task-1"}
 	task2 := Task{WorkspaceID: "w", ProjectID: "p2", TaskID: "task-2"}
-	_ = store.RecordUsageLedger(ctx, task1, "a1", "att-1", UsageReport{InputTokens: 100, OutputTokens: 50, EstimatedCost: "0.25", Currency: "USD"})
-	_ = store.RecordUsageLedger(ctx, task1, "a1", "att-2", UsageReport{InputTokens: 200, OutputTokens: 75, EstimatedCost: "0.50", Currency: "USD"})
-	_ = store.RecordUsageLedger(ctx, task2, "a2", "att-1", UsageReport{InputTokens: 300, OutputTokens: 100, EstimatedCost: "1.25", Currency: "EUR"})
+	recordUsage(t, db, task1, "a1", "att-1", UsageReport{InputTokens: new(int64(100)), OutputTokens: new(int64(50)), EstimatedCost: "0.25", Currency: "USD"})
+	recordUsage(t, db, task1, "a1", "att-2", UsageReport{InputTokens: new(int64(200)), OutputTokens: new(int64(75)), EstimatedCost: "0.50", Currency: "USD"})
+	recordUsage(t, db, task2, "a2", "att-1", UsageReport{InputTokens: new(int64(300)), OutputTokens: new(int64(100)), EstimatedCost: "1.25", Currency: "EUR"})
 
 	page, err := store.ListCosts(ctx, CostFilter{WorkspaceIDs: []string{"w"}, Limit: 1, Offset: 0})
 	if err != nil {
@@ -332,5 +316,49 @@ func TestTaskAndCostBudgetDB(t *testing.T) {
 		Period: "day", Mode: "hard", WarningMicros: "600", LimitMicros: "2000",
 	}); !errors.Is(err, ErrReservation) {
 		t.Fatalf("stale PutCostBudget err = %v, want ErrReservation", err)
+	}
+}
+
+func recordUsage(t *testing.T, db *pgxpool.Pool, task Task, agentID, attemptID string, report UsageReport) {
+	t.Helper()
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+		RecordUsage(t.Context(), tx, task, agentID, attemptID, report)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// PostgreSQL rejects these entries. The surrounding transaction must survive.
+func TestRecordUsageKeepsTheTransaction(t *testing.T) {
+	ctx := t.Context()
+	db, err := database.Open(ctx, testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedBillingFixture(t, ctx, db)
+	task := Task{WorkspaceID: "w", ProjectID: "p1", TaskID: "task-1"}
+	for name, report := range map[string]UsageReport{
+		"nul byte": {ModelProfile: "a\x00b", EstimatedCost: "1", Currency: "USD"},
+		"overflow": {EstimatedCost: strings.Repeat("9", 140000), Currency: "USD"},
+		"invalid":  {EstimatedCost: "-1", Currency: "USD"},
+	} {
+		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE scheduler_tasks SET version=version+1 WHERE task_id='task-1'`); err != nil {
+				return err
+			}
+			RecordUsage(ctx, tx, task, "a1", name, report)
+			return nil
+		}); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	recordUsage(t, db, task, "a1", "zero", UsageReport{InputTokens: new(int64(0)), EstimatedCost: "0", Currency: "USD"})
+	var version int64
+	var input, output *int64
+	if err := db.QueryRow(ctx, `SELECT t.version,u.input_tokens,u.output_tokens FROM scheduler_tasks t JOIN billing_cost_ledger u USING(workspace_id,project_id,task_id) WHERE t.task_id='task-1'`).
+		Scan(&version, &input, &output); err != nil || version != 4 || input == nil || *input != 0 || output != nil {
+		t.Fatal(version, input, output, err)
 	}
 }

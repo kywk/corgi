@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	dpA2A "github.com/whippet/corgi/internal/dataplane/a2a"
@@ -296,6 +297,14 @@ func (m *memDispatchHarness) PauseForInput(ctx context.Context, agent scheduler.
 	return t, err
 }
 
+func (m *memDispatchHarness) CompleteAttempt(ctx context.Context, agent scheduler.AgentKey, done scheduler.Completion) (scheduler.Task, *scheduler.Receipt, error) {
+	t, receipt, err := m.FinishAttempt(ctx, agent, done.AttemptID, done.Version, scheduler.Completed, done.Output)
+	if err == nil && done.Record != nil {
+		done.Record(ctx, nil)
+	}
+	return t, receipt, err
+}
+
 func (m *memDispatchHarness) FinishAttempt(_ context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -419,13 +428,7 @@ func (m *memDispatchHarness) Settle(_ context.Context, r billing.Reservation, am
 	m.settled[r.ID] = amount
 	return nil
 }
-func (m *memDispatchHarness) ReconcileUsage(_ context.Context, r billing.Reservation, _ string, _ string, rep billing.UsageReport) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r.ID != "" {
-		m.settled[r.ID] = rep.EstimatedCost
-	}
-	return nil
+func (m *memDispatchHarness) RecordUsage(context.Context, pgx.Tx, billing.Task, string, string, billing.UsageReport) {
 }
 
 func (m *memDispatchHarness) ListAvailableAgents(_ context.Context, _ catalog.Access, _, _ string) ([]catalog.AvailableAgent, string, error) {
@@ -449,6 +452,9 @@ func (m *memDispatchHarness) Push(context.Context, string, string, string, proto
 }
 func (m *memDispatchHarness) Evidence(context.Context, protocol.Task) (*scheduler.Receipt, *dpA2A.Resources, error) {
 	return nil, nil, nil
+}
+func (m *memDispatchHarness) Usage(context.Context, protocol.Task) (*dpA2A.TaskUsage, error) {
+	return nil, nil
 }
 func (m *memDispatchHarness) Mounts(context.Context, dpA2A.Route, string) ([]mount.Resource, error) {
 	return nil, nil

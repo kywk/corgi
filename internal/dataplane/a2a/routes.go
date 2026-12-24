@@ -44,6 +44,19 @@ func (h handler) attach(ctx context.Context, t protocol.Task, out *a2a.Task) err
 	if len(h.extensions) == 0 {
 		return nil
 	}
+	out.Metadata = map[string]any{}
+	if h.extensions[ReceiptURI] || h.extensions[ResourcesURI] {
+		if err := h.attachEvidence(ctx, t, out); err != nil {
+			return err
+		}
+	}
+	if h.extensions[UsageURI] {
+		return h.attachUsage(ctx, t, out)
+	}
+	return nil
+}
+
+func (h handler) attachEvidence(ctx context.Context, t protocol.Task, out *a2a.Task) error {
 	if h.evidence == nil {
 		return protocol.ErrMissing
 	}
@@ -51,7 +64,6 @@ func (h handler) attach(ctx context.Context, t protocol.Task, out *a2a.Task) err
 	if err != nil {
 		return err
 	}
-	out.Metadata = map[string]any{}
 	if h.extensions[ReceiptURI] && receipt != nil {
 		if receipt.TaskID != t.ID || receipt.JWS == "" {
 			return protocol.ErrInvalid
@@ -71,6 +83,7 @@ type Session struct {
 	ProjectID string
 	Service   protocol.TargetService
 	Evidence  Evidence
+	Usage     Usage
 }
 type Bind func(*http.Request, string) (Session, error)
 
@@ -130,7 +143,7 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			return
 		}
 		base := strings.TrimRight(publicBase, "/") + "/v1/projects/" + url.PathEscape(session.ProjectID) + "/agents/" + url.PathEscape(alias)
-		h := handler{checkRead: session.checkRead, service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, extensions: map[string]bool{}}
+		h := handler{checkRead: session.checkRead, service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, usage: session.Usage, extensions: map[string]bool{}}
 		recoveryCount := 0
 		for _, header := range r.Header.Values("A2A-Extensions") {
 			for _, uri := range strings.Split(header, ",") {
@@ -138,7 +151,7 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 				if uri == RecoveryURI {
 					recoveryCount++
 				}
-				if (uri == ReceiptURI || uri == ResourcesURI) && !h.extensions[uri] {
+				if (uri == ReceiptURI || uri == ResourcesURI || uri == UsageURI) && !h.extensions[uri] {
 					h.extensions[uri] = true
 					w.Header().Add("A2A-Extensions", uri)
 				}
