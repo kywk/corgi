@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"iter"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
+)
+
+// accUpstream is a Direct Agent that reports usage and counts every call.
+type accUpstream struct {
+	*httptest.Server
+	a2asrv.RequestHandler
+	mu         sync.Mutex
+	report     map[string]any
+	state      sdk.TaskState
+	wholeTask  bool
+	callsTotal int
+}
+
+func newAccUpstream(t *testing.T) *accUpstream {
+	u := &accUpstream{state: sdk.TaskStateCompleted}
+	rest := a2asrv.NewRESTHandler(u)
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/card" {
+			_, _ = fmt.Fprintf(w, `{"name":"R","version":"1","capabilities":{"streaming":true},"supportedInterfaces":[{"url":%q,"protocolBinding":"HTTP+JSON","protocolVersion":"1.0"}]}`, u.URL)
+			return
+		}
+		u.mu.Lock()
+		u.callsTotal++
+		u.mu.Unlock()
+		rest.ServeHTTP(w, r)
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func (u *accUpstream) set(report map[string]any) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.report = report
+}
+
+func (u *accUpstream) finalTask(on bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.wholeTask = on
+}
+
+func (u *accUpstream) answer(state sdk.TaskState) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.state = state
+}
+
+func (u *accUpstream) calls() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.callsTotal
+}
+
+// usage returns a fresh copy for each place that carries it.
+func (u *accUpstream) usage() map[string]any {
+	if u.report == nil {
+		return nil
+	}
+	return map[string]any{accUsage: maps.Clone(u.report)}
+}
+
+func (u *accUpstream) task(state sdk.TaskState) *sdk.Task {
+	t := &sdk.Task{ID: "up", ContextID: "up-context", Status: sdk.TaskStatus{State: state}, Metadata: u.usage()}
+	if state == sdk.TaskStateCompleted {
+		t.Artifacts = []*sdk.Artifact{{ID: "a", Parts: sdk.ContentParts{sdk.NewDataPart(map[string]any{"ok": true})}, Metadata: u.usage()}}
+	}
+	return t
+}
+
+func (u *accUpstream) message() *sdk.Message {
+	m := sdk.NewMessage(sdk.MessageRoleAgent, sdk.NewTextPart("note"))
+	m.Metadata = u.usage()
+	return m
+}
+
+func (u *accUpstream) SendMessage(context.Context, *sdk.SendMessageRequest) (sdk.SendMessageResult, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.task(u.state), nil
+}
+
+func (u *accUpstream) GetTask(context.Context, *sdk.GetTaskRequest) (*sdk.Task, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.task(u.state), nil
+}
+
+func (u *accUpstream) events() []sdk.Event {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	start := u.task(sdk.TaskStateWorking)
+	start.Status.Message = u.message()
+	art := &sdk.TaskArtifactUpdateEvent{TaskID: "up", ContextID: "up-context", LastChunk: true, Metadata: u.usage(),
+		Artifact: &sdk.Artifact{ID: "a", Parts: sdk.ContentParts{sdk.NewDataPart(map[string]any{"ok": true})}, Metadata: u.usage()}}
+	progress := &sdk.TaskStatusUpdateEvent{TaskID: "up", ContextID: "up-context", Metadata: u.usage(),
+		Status: sdk.TaskStatus{State: sdk.TaskStateWorking, Message: u.message()}}
+	var last sdk.Event = &sdk.TaskStatusUpdateEvent{TaskID: "up", ContextID: "up-context", Metadata: u.usage(),
+		Status: sdk.TaskStatus{State: sdk.TaskStateCompleted, Message: u.message()}}
+	if u.wholeTask {
+		last = u.task(sdk.TaskStateCompleted)
+	}
+	return []sdk.Event{start, art, progress, last}
+}
+
+func (u *accUpstream) SendStreamingMessage(context.Context, *sdk.SendMessageRequest) iter.Seq2[sdk.Event, error] {
+	return func(yield func(sdk.Event, error) bool) {
+		for _, ev := range u.events() {
+			if !yield(ev, nil) {
+				return
+			}
+		}
+	}
+}
