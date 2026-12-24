@@ -4,7 +4,7 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 
 ## 1.0.0-rc.1（尚未發布）
 
-第一個凍結的版本。三語 SDK、Gateway 與 `corgi-bridge` 使用同一個版本號。SDK 需要 Go 1.26、Node.js 20 或 Java 17 以上。
+第一個凍結的版本。三語 SDK、Gateway 與 `corgi-bridge` 使用同一個版本號，Go SDK 的模組標籤另計。SDK 需要 Go 1.26、Node.js 20 或 Java 17 以上。
 
 ### 新增
 
@@ -37,6 +37,7 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 - **管理 API**：建立群組、送審與子專案授權改回 201。群組、覆核與事件訂閱清單改為 `{"items": […]}`。移除沒有實作的操作。
 - **管理台**：`VITE_ADMIN_TOKEN_LOGIN` 與 `VITE_GATEWAY_PUBLIC_URL` 不再使用，改由 Gateway 在執行時提供。
 - **Go SDK**：最低版本由 1.23 提高到 1.26，與官方 `a2a-go` v2.9.0 一致。
+- **Go SDK 模組路徑**：由 `github.com/whippet/corgi/sdks/go` 改為 `github.com/kywk/corgi/sdks/go`，與實際儲存庫相同，可直接以 `go get` 取得。使用舊路徑的程式要改匯入路徑，並移除原有的來源映射。套件名稱、型別與行為不變。Go 模組以 `sdks/go/v…` 標籤發布，第一版為 `v0.1.0`。
 
 ### 已知限制
 

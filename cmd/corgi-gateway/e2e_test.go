@@ -16,6 +16,7 @@ import (
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/coder/websocket"
+	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
@@ -30,7 +31,6 @@ import (
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 	"github.com/whippet/corgi/internal/testdb"
-	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 func TestGatewaySeam2And3E2E(t *testing.T) {

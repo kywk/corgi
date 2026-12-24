@@ -1,3 +1,3 @@
-module github.com/whippet/corgi/sdks/go
+module github.com/kywk/corgi/sdks/go
 
 go 1.26.0

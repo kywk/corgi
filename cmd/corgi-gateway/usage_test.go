@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
-	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 // reported leaves the output tokens out and reports zero input tokens.

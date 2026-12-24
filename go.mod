@@ -15,10 +15,10 @@ require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/kywk/corgi/sdks/go v0.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
-	github.com/whippet/corgi/sdks/go v0.0.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
@@ -63,4 +63,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/whippet/corgi/sdks/go => ./sdks/go
+replace github.com/kywk/corgi/sdks/go => ./sdks/go

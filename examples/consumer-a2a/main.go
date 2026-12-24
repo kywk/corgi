@@ -8,7 +8,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/whippet/corgi/sdks/go"
+	"github.com/kywk/corgi/sdks/go"
 )
 
 func required(key string) string {

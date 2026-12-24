@@ -6,8 +6,14 @@
 
 本地重播仍檢查授權與速率，取回原任務不占第二個併發名額。遇到 429 時，等待 `ProblemDetail.RetryAfter` 後再查原鍵。
 
+以 Go 模組取得，版本以 `sdks/go/v…` 標籤發布，與 Gateway 的版本號分開。
+
+```sh
+go get github.com/kywk/corgi/sdks/go@v0.1.0
+```
+
 ```go
-import "github.com/whippet/corgi/sdks/go"
+import "github.com/kywk/corgi/sdks/go"
 
 // ctx 是 context.Context，token 由呼叫端提供。
 client := corgi.NewClient("https://gateway.example.invalid/gw", token)

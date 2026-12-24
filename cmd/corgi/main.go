@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	corgi "github.com/whippet/corgi/sdks/go"
+	corgi "github.com/kywk/corgi/sdks/go"
 )
 
 const usage = `用法（環境變數 CORGI_ENDPOINT、CORGI_API_KEY）

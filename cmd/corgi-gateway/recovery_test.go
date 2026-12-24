@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	corgi "github.com/whippet/corgi/sdks/go"
+	corgi "github.com/kywk/corgi/sdks/go"
 )
 
 func checkRecovery(t *testing.T, client *corgi.Client, agent corgi.Agent, want string) {

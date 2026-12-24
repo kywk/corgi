@@ -16,6 +16,7 @@ import (
 	"time"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/catalog"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
@@ -27,7 +28,6 @@ import (
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/testdb"
-	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 func TestModes(t *testing.T) {

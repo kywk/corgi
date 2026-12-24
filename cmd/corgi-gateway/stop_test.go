@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
-	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 type stopAuth struct {

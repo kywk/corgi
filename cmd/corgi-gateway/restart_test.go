@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/identity"
 	"github.com/whippet/corgi/internal/platform/config"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/scheduler"
-	corgi "github.com/whippet/corgi/sdks/go"
 )
 
 type restartFixture struct {
