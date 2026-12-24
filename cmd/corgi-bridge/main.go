@@ -18,6 +18,7 @@ import (
 )
 
 type bridgeOptions struct {
+	Supervised   bool
 	GatewayURL   string
 	TokenEnv     string
 	TokenFile    string
@@ -92,6 +93,7 @@ func parseBridgeFlags(sub string, args []string, errOut io.Writer) (bridgeOption
 	var o bridgeOptions
 	fs := flag.NewFlagSet("corgi-bridge "+sub, flag.ContinueOnError)
 	fs.SetOutput(errOut)
+	fs.BoolVar(&o.Supervised, "supervised", false, "Enable claim and stop tools for a trusted MCP process supervisor")
 	fs.StringVar(&o.GatewayURL, "gateway-url", "", "Gateway base URL")
 	fs.StringVar(&o.TokenEnv, "token-env", "CORGI_AGENT_TOKEN", "Environment variable holding agent token")
 	fs.StringVar(&o.TokenFile, "token-file", "", "File path holding agent token")
@@ -116,6 +118,7 @@ func parseBridgeFlags(sub string, args []string, errOut io.Writer) (bridgeOption
 
 // bridgeEnv gives every flag an environment variable. A flag wins over it.
 var bridgeEnv = map[string]string{
+	"supervised":  "CORGI_SUPERVISED",
 	"gateway-url": "CORGI_GATEWAY_URL", "token-file": "CORGI_AGENT_TOKEN_FILE", "agent-card": "CORGI_AGENT_CARD",
 	"role": "CORGI_AGENT_ROLE", "skills": "CORGI_AGENT_SKILLS", "model-profile": "CORGI_MODEL_PROFILE",
 	"max-slots": "CORGI_MAX_SLOTS", "name": "CORGI_AGENT_NAME", "target-url": "CORGI_TARGET_URL",
@@ -150,6 +153,9 @@ func validateOptions(sub string, o *bridgeOptions) error {
 	}
 	if o.MaxSlots < 1 {
 		return errors.New("--max-slots must be >= 1")
+	}
+	if o.Supervised && sub != "mcp" {
+		return errors.New("--supervised requires mcp")
 	}
 	if sub == "a2a-proxy" && strings.TrimSpace(o.TargetURL) == "" {
 		return errors.New("a2a-proxy needs --target-url or CORGI_TARGET_URL")
@@ -192,6 +198,7 @@ func buildTransportConfig(o bridgeOptions, sub string) (TransportConfig, error) 
 		return TransportConfig{}, redactError(err, tok)
 	}
 	return TransportConfig{
+		Supervised:  o.Supervised,
 		GatewayURL:  o.GatewayURL,
 		Token:       tok,
 		AgentCard:   cardBytes,

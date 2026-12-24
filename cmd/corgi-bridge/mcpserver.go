@@ -17,6 +17,10 @@ import (
 const managerDispatchExtURI = "https://corgi.internal/ext/manager-dispatch/v1"
 
 type activeTask struct {
+	ProjectID    string
+	Claimed      bool
+	Canceled     bool
+	Stop         *stopObservation
 	TaskID       string
 	ContextID    string
 	ParentTaskID string
@@ -163,6 +167,10 @@ func NewMCPServer(tr *Transport) (*mcp.Server, *MCPBridge) {
 		Description: "Finish an active task with completed or failed status, output, and optional usage/v1 metrics",
 	}, b.completeTask)
 
+	if tr.supervised {
+		mcp.AddTool(srv, &mcp.Tool{Name: "corgi_check_cancel", Description: "Check for a Gateway cancellation of this exact execution"}, b.checkCancel)
+		mcp.AddTool(srv, &mcp.Tool{Name: "corgi_report_stopped", Description: "Trusted supervisor only. Report observed process group exit after cancellation"}, b.reportStopped)
+	}
 	if b.isManager() {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "corgi_list_workers",
@@ -178,12 +186,17 @@ func NewMCPServer(tr *Transport) (*mcp.Server, *MCPBridge) {
 
 func (b *MCPBridge) handleRequest(ctx context.Context, req outbound.A2ARequestPayload) {
 	if req.Operation == "cancel" {
-		b.finishLocalTask(req.TaskID, req.AttemptID)
+		b.cancelExecution(req)
 		return
 	}
 	b.mu.Lock()
+	if old, ok := b.active[req.TaskID]; ok && (old.Claimed || old.Canceled || old.AttemptID == req.AttemptID) {
+		b.mu.Unlock()
+		return
+	}
 	b.tr.AcquireSlot(req.TaskID)
 	b.active[req.TaskID] = activeTask{
+		ProjectID:    req.ProjectID,
 		TaskID:       req.TaskID,
 		ContextID:    req.ContextID,
 		ParentTaskID: req.ParentTaskID,
@@ -232,7 +245,13 @@ func (b *MCPBridge) waitTask(ctx context.Context, _ *mcp.CallToolRequest, _ Wait
 				b.fail(ctx, att, task.err)
 				continue
 			}
+			if err = b.claim(ctx, att); err != nil {
+				return nil, WaitTaskOutput{}, b.tr.SafeErr(err)
+			}
 			b.confirm(ctx, att, task.Resources)
+			if _, err = b.getActiveTask(att.TaskID, att.AttemptID); err != nil {
+				return nil, WaitTaskOutput{}, err
+			}
 			return nil, task.WaitTaskOutput, nil
 		case <-ctx.Done():
 			return nil, WaitTaskOutput{}, b.tr.SafeErr(ctx.Err())
@@ -241,11 +260,13 @@ func (b *MCPBridge) waitTask(ctx context.Context, _ *mcp.CallToolRequest, _ Wait
 }
 
 func (b *MCPBridge) fail(ctx context.Context, att activeTask, cause error) {
-	defer b.finishLocalTask(att.TaskID, att.AttemptID)
-	_ = b.tr.SendEvent(ctx, att.AttemptID, outbound.A2AEventPayload{
+	err := b.tr.SendEvent(ctx, att.AttemptID, outbound.A2AEventPayload{
 		TaskID: att.TaskID, ContextID: att.ContextID, AttemptID: att.AttemptID, Version: att.Version, Final: true,
 		Status: &outbound.EventStatus{State: "failed", Message: a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart(cause.Error()))},
 	})
+	if err == nil {
+		b.finishLocalTask(att.TaskID, att.AttemptID)
+	}
 }
 
 // confirm reports what the host is about to read. The report is optional, so a
@@ -429,7 +450,7 @@ func (b *MCPBridge) getActiveTask(taskID, attemptID string) (activeTask, error) 
 	b.mu.Lock()
 	att, ok := b.active[taskID]
 	b.mu.Unlock()
-	if !ok {
+	if !ok || att.Canceled {
 		return activeTask{}, fmt.Errorf("unknown or inactive task %q", taskID)
 	}
 	if att.AttemptID != attemptID {
@@ -441,7 +462,7 @@ func (b *MCPBridge) getActiveTask(taskID, attemptID string) (activeTask, error) 
 func (b *MCPBridge) finishLocalTask(taskID, attemptID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if attemptID == "" || b.active[taskID].AttemptID != attemptID {
+	if attemptID == "" || b.active[taskID].AttemptID != attemptID || b.active[taskID].Canceled {
 		return
 	}
 	delete(b.active, taskID)

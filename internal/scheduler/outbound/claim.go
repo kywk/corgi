@@ -30,13 +30,15 @@ func (h *Hub) handleClaim(ctx context.Context, a scheduler.AgentKey, session str
 	if err != nil || m.Session != session || m.ProjectID != c.ProjectID || m.TaskID != c.TaskID {
 		return reject
 	}
+	store, ok := h.tasks.(claimRecorder)
+	if !ok {
+		return reject
+	}
 	if err = h.hold(ctx, a, m, "claim"); err != nil {
 		return reject
 	}
-	if store, ok := h.tasks.(claimRecorder); ok {
-		if err = store.recordClaim(ctx, a, m); err != nil {
-			return reject
-		}
+	if err = store.recordClaim(ctx, a, m); err != nil {
+		return reject
 	}
 	return ackFrame(f.CorrelationID, AckPayload{Status: "claimed", TaskID: m.TaskID, AttemptID: m.AttemptID})
 }

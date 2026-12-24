@@ -6026,7 +6026,7 @@
           "Outbound Runtime"
         ],
         "operationId": "sendOutboundFrame",
-        "summary": "Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster）",
+        "summary": "Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster、execution.claim、execution.stop）",
         "security": [
           {
             "UpstreamAgentBearer": []
@@ -10315,6 +10315,8 @@
               "a2a.event",
               "a2a.response",
               "dispatch.roster",
+              "execution.claim",
+              "execution.stop",
               "ack",
               "error"
             ]

@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/whippet/corgi/internal/scheduler"
 )
+
+func (f *fakeEngine) recordClaim(context.Context, scheduler.AgentKey, attemptMeta) error { return nil }
 
 func TestHoldSurvivesLostCancelAndHeartbeat(t *testing.T) {
 	ctx := t.Context()
@@ -31,14 +34,7 @@ func TestHoldSurvivesLostCancelAndHeartbeat(t *testing.T) {
 	if err = h.storeAttemptMeta(ctx, att, "pub", "gw:old"); err != nil {
 		t.Fatal(err)
 	}
-	ref := ExecutionRef{att.ProjectID, att.TaskID, att.AttemptID}
-	payload, _ := json.Marshal(Claim{ref, att.Version})
-	if h.ProcessFrame(ctx, a, "gw:old", Frame{FrameType: FrameClaim, Payload: payload}).FrameType != FrameAck {
-		t.Fatal("claim")
-	}
-	if h.ReleaseAttempt(ctx, task.TaskKey, a, att.AttemptID) == nil {
-		t.Fatal("expiry released claimed attempt")
-	}
+	ref := claimHeld(t, h, a, att)
 	if err = h.UnregisterSession(ctx, a, "gw:old"); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +50,11 @@ func TestHoldSurvivesLostCancelAndHeartbeat(t *testing.T) {
 		}
 		probe(false)
 	}
+	// An unrelated failed dispatch cannot refund a held slot.
+	if _, err = h.releaseSlot(ctx, a, attemptMeta{Session: "gw:new"}); err != nil {
+		t.Fatal(err)
+	}
+	probe(false)
 	r := stopReport{ProjectID: ref.ProjectID, TaskID: ref.TaskID, AttemptID: ref.AttemptID}
 	if err = h.releaseStopped(ctx, a, r); err != nil {
 		t.Fatal(err)
@@ -63,4 +64,18 @@ func TestHoldSurvivesLostCancelAndHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe(false)
+}
+
+func claimHeld(t *testing.T, h *Hub, a scheduler.AgentKey, att scheduler.Attempt) ExecutionRef {
+	t.Helper()
+	ctx := t.Context()
+	ref := ExecutionRef{att.ProjectID, att.TaskID, att.AttemptID}
+	payload, _ := json.Marshal(Claim{ref, att.Version})
+	if h.ProcessFrame(ctx, a, "gw:old", Frame{FrameType: FrameClaim, Payload: payload}).FrameType != FrameAck {
+		t.Fatal("claim")
+	}
+	if h.ReleaseAttempt(ctx, att.TaskKey, a, att.AttemptID) == nil {
+		t.Fatal("expiry released claimed attempt")
+	}
+	return ref
 }

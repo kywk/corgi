@@ -155,6 +155,8 @@ type RosterResponsePayload struct {
 }
 
 type AckPayload struct {
+	StoppedAtMs         int64          `json:"stoppedAtMs,omitempty"`
+	ReleasedAtMs        int64          `json:"releasedAtMs,omitempty"`
 	Cancellations       []ExecutionRef `json:"cancellations,omitempty"`
 	SessionID           string         `json:"sessionId,omitempty"`
 	InstanceID          string         `json:"instanceId,omitempty"`

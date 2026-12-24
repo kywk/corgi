@@ -335,7 +335,7 @@
 "issueUpstreamAgentCredential": {"$ref": "#/$defs/CredentialLifetime"},
 "response_rotateUpstreamAgentCredential": {"$ref": "#/$defs/IssuedUpstreamAgentCredential"},
 "rotateUpstreamAgentCredential": {"$ref": "#/$defs/CredentialLifetime"},
-"OutboundFrame": {"type": "object", "additionalProperties": false, "required": ["frameType"], "properties": {"frameType": {"type": "string", "enum": ["register", "heartbeat", "a2a.request", "a2a.event", "a2a.response", "dispatch.roster", "ack", "error"]}, "correlationId": {"type": "string"}, "payload": {}}},
+"OutboundFrame": {"type": "object", "additionalProperties": false, "required": ["frameType"], "properties": {"frameType": {"type": "string", "enum": ["register", "heartbeat", "a2a.request", "a2a.event", "a2a.response", "dispatch.roster", "execution.claim", "execution.stop", "ack", "error"]}, "correlationId": {"type": "string"}, "payload": {}}},
 "response_pollOutboundAgent": {"$ref": "#/$defs/OutboundFrame"},
 "response_sendOutboundFrame": {"$ref": "#/$defs/OutboundFrame"},
 "sendOutboundFrame": {"$ref": "#/$defs/OutboundFrame"},

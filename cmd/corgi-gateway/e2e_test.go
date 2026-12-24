@@ -414,8 +414,10 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 			}
 		},
 	}
-	execution := (stopFixture{client, mgrTarget, mgrID, sendWS, readWS, lpPost, auth}).check(t)
+	fixture := stopFixture{client, mgrTarget, mgrID, sendWS, readWS, lpPost, auth}
+	execution := fixture.check(t)
 	checkRecoveryExamples(t, srv.URL, apiKey, execution)
+	t.Run("supervised", func(t *testing.T) { fixture.supervised(t, srv.URL) })
 	srv.Close()
 	f.TaskID = mTaskID
 	f.run(t)

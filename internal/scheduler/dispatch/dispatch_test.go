@@ -426,8 +426,8 @@ func TestCancelCascadeAcrossDataplaneA2A(t *testing.T) {
 		t.Fatalf("unexpected cancel request: %+v ok=%v", cancelReq, ok)
 	}
 	st, _, _ := env.hub.RuntimeState(ctx, "ws", "p1", "w-out1")
-	if st.AvailableSlots != 1 {
-		t.Fatalf("expected slot released back to 1, got %d", st.AvailableSlots)
+	if st.AvailableSlots != 0 {
+		t.Fatalf("canceled worker must retain capacity until stop, got %d", st.AvailableSlots)
 	}
 	env.direct.mu.Lock()
 	dirCanceled := len(env.direct.canceled)

@@ -137,7 +137,7 @@ end
 return sess`)
 
 	releaseSlotScript = redis.NewScript(`
-if KEYS[3] then
+if KEYS[5] then
   if ARGV[4] == '0' and redis.call('HEXISTS',KEYS[5],ARGV[3]) == 1 then return -1 end
   if redis.call('GET', KEYS[3]) ~= ARGV[2] then return 0 end
   redis.call('DEL', KEYS[3], KEYS[4])
@@ -150,7 +150,7 @@ local rt = cjson.decode(raw)
 if not rt then return 0 end
 local cur = tonumber(rt['availableSlots']) or 0
 local maxS = tonumber(rt['maxSlots']) or 1
-if KEYS[5] then maxS = maxS-redis.call('HLEN',KEYS[5]) end
+maxS = math.max(0,maxS-redis.call('HLEN',KEYS[5] or KEYS[3]))
 if cur >= maxS then return cur end
 cur = cur + 1
 rt['availableSlots'] = cur
@@ -333,6 +333,8 @@ func (h *Hub) returnCapacity(ctx context.Context, agent scheduler.AgentKey, meta
 		}
 		keys = append(keys, h.keys.attempt(meta.AttemptID), h.keys.artifacts(meta.AttemptID), h.keys.holds(agent))
 		args = append(args, string(raw), meta.AttemptID, finished)
+	} else {
+		keys = append(keys, h.keys.holds(agent))
 	}
 	n, err := redis.EvalScript(ctx, h.redis, releaseSlotScript, keys, args...).Int()
 	if n < 0 {

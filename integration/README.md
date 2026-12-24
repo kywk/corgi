@@ -75,3 +75,5 @@ Gateway 測試用受管 Agent 完成補件，核對首次與補件的兩個鍵�
 [執行端驗證](performance/README.md)包括角色與代次、結構化輸出及降級、CP 和 Laddi 的本地單件接線、逐件與預熱比較。Gateway 與模型可用合成資料獨立測量。實際切換仍需雙副本驗收。
 
 Gateway 的 TestGatewaySeam2And3E2E 另驗證 Outbound 取消後的 stop/v1。測試在合成子程序仍回應、已退出但槽位仍上鎖、槽位已可重取三階段，交叉核對 GetTask 與 messageId 查回，並檢查錯誤任務、過早時間與重送。
+
+`integration/gateway-v1.sh` 會建置 Bridge 並執行 `TestGatewaySeam2And3E2E/supervised`。單獨重驗時將 `CORGI_TEST_BRIDGE_BINARY` 設為測試目錄內的 Bridge 執行檔絕對路徑，沿用隔離 PostgreSQL、Redis 與上述三語設定。確認派工本身沒有領件證明、真實 stdio 宿主收到取消、子程序仍存活時 ClaimSlot 失敗、退出後取得完整 stop/v1 且只能重取一次。另以 `TestHoldSurvivesLostCancelAndHeartbeat` 驗證重連補送及心跳上限。這些案例未驗證實站宿主的程序群組清理。

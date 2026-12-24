@@ -209,3 +209,5 @@ GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/sto
 Gateway 依原派工、登入節點、專案、版本與有效租約核對，將首次領件時間寫入 outbound.dispatch。取得對應 taskId、attemptId 及 status=claimed 的 ACK 才能執行。單次嘗試的 GetTask 與 messageId 查回在 metadata 的 `https://corgi.internal/ext/claim/v1` 提供 taskId、attemptId、agentId、claimedAtMs。此紀錄證明受管宿主已領件，無法證明模型已啟動。派工投遞 ACK、進度及 stop 都不會建立領件。
 
 取消沿用 a2a.request 的 cancel。register 和 heartbeat 的 ACK 可附 cancellations 陣列，每筆為 projectId、taskId、attemptId，供相同節點重連或漏收後補查。重複通知須冪等處理。已領件的容量跨連線保留，取消、逾時、退出單項回報與心跳都不能歸還。原代次的 execution.stop 含有效退出與本地釋放時間後，Gateway 才歸還一次。收到 release_pending 時重送原值。未支援停止回報的節點取消後需要人工對帳。
+
+execution.stop 的 recorded ACK 會回傳 taskId、attemptId 與本次提交的 stoppedAtMs。若本次有附 releasedAtMs，ACK 也會回傳該值。監督模式逐欄核對，避免同一個 correlationId 的舊 ACK 被當成第二階段成功。

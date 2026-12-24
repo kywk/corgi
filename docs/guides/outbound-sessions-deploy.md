@@ -14,3 +14,5 @@ Outbound Agent 由內網主動連到 Gateway，不需要對外開放連入埠。
 - 控制面有多個副本時不需要黏著連線。工作階段與槽位存放在共用的 Redis。
 - 斷線後重新連線即可續接。執行中的任務以 `attemptId` 核對，過期的回報會被拒絕，見[故障驗收](../architecture/execution.md)。
 - 停用 Agent 或撤銷憑證後，既有連線也無法再領取工作。
+
+受管宿主的 [取消與退出流程](upstream-agent-integration.md#受管宿主的取消與退出) 需要所有副本使用相同版本及共用 Redis。先排空舊版正在執行的工作。請保護 Redis 的持久資料並避免淘汰保留紀錄。若 Redis 資料遺失，停止派工，逐一核對 PostgreSQL 領件、停止紀錄及宿主程序，再恢復服務。重連只補送原代次的取消，無法重建已終止 Bridge 行程的狀態。

@@ -123,6 +123,7 @@ func (t *Transport) sendRegister(ctx context.Context) error {
 	}
 	var ack outbound.AckPayload
 	if len(reply.Payload) > 0 && json.Unmarshal(reply.Payload, &ack) == nil {
+		t.replayCancellations(ctx, ack)
 		if ack.HeartbeatIntervalMs > 0 {
 			t.hbNanos.Store(int64(time.Duration(ack.HeartbeatIntervalMs) * time.Millisecond))
 		}
@@ -179,11 +180,27 @@ func (t *Transport) sendHeartbeat(ctx context.Context) error {
 	}
 	hCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	_, err = t.SendAndWait(hCtx, outbound.Frame{
+	reply, err := t.SendAndWait(hCtx, outbound.Frame{
 		FrameType: outbound.FrameHeartbeat,
 		Payload:   payload,
 	})
+	var ack outbound.AckPayload
+	if err == nil && reply.FrameType == outbound.FrameAck && json.Unmarshal(reply.Payload, &ack) == nil {
+		t.replayCancellations(ctx, ack)
+	}
 	return err
+}
+
+func (t *Transport) replayCancellations(ctx context.Context, ack outbound.AckPayload) {
+	t.reqMu.RLock()
+	fn, inline := t.onRequest, t.inlineRequest
+	t.reqMu.RUnlock()
+	if !inline || fn == nil {
+		return
+	}
+	for _, c := range ack.Cancellations {
+		fn(ctx, outbound.A2ARequestPayload{Operation: "cancel", ProjectID: c.ProjectID, TaskID: c.TaskID, AttemptID: c.AttemptID})
+	}
 }
 
 func (t *Transport) SendEvent(ctx context.Context, corrID string, ev outbound.A2AEventPayload) error {
@@ -194,12 +211,23 @@ func (t *Transport) SendEvent(ctx context.Context, corrID string, ev outbound.A2
 	if corrID == "" {
 		corrID = ev.AttemptID
 	}
-	_, err = t.SendAndWait(ctx, outbound.Frame{
+	reply, err := t.SendAndWait(ctx, outbound.Frame{
 		FrameType:     outbound.FrameA2AEvent,
 		CorrelationID: corrID,
 		Payload:       payload,
 	})
-	return err
+	if err != nil || !ev.Final || ev.Status == nil {
+		return err
+	}
+	// A delivery ACK for a cancel may use the same correlation ID. Only a
+	// confirmed terminal transition permits local cleanup.
+	var ack outbound.AckPayload
+	state, ok := outbound.NormalizeTaskState(ev.Status.State)
+	if !ok || reply.FrameType != outbound.FrameAck || json.Unmarshal(reply.Payload, &ack) != nil ||
+		ack.AttemptID != ev.AttemptID || ack.TaskID != ev.TaskID || ack.Status != string(state) {
+		return fmt.Errorf("unconfirmed final event")
+	}
+	return nil
 }
 
 func (t *Transport) RequestRoster(ctx context.Context, q outbound.RosterQueryPayload) (outbound.RosterResponsePayload, error) {

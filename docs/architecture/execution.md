@@ -13,8 +13,8 @@
 - **PostgreSQL HA（Patroni、PgBouncer）**：保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系（`parent_task_id`）、Attempt 租約與 `billing_cost_ledger`。排程採短交易並由背景 `worker`（`ExpiryReaper`）回收過期租約、釋放 Outbound 槽位與未結算預留，從交易式 outbox 投遞 Webhook 事件，並定期比對 Direct Agent 的 Agent Card。比對以資料庫列認領，多個 `worker` 不會重複讀取同一份 Card。
 - **Redis HA**：供跨副本限流（任務級 `rateLimitRps`）、即時事件推播與 Outbound Hub 狀態協調。Sentinel 部署另設 `GATEWAY_REDIS_MASTER`，視需要注入 `GATEWAY_REDIS_PASSWORD`、`GATEWAY_REDIS_SENTINEL_PASSWORD`。所有 `control-plane`、`data-plane` 與 `all` 副本使用同一 MinIO 叢集與 bucket。
   - **Session 與槽位鍵**：`session:agent:<ws>:<proj>:<agent>`（記錄 `<instanceID>:<sessionID>`，TTL 30 秒）與 `runtime:agent:<ws>:<proj>:<agent>`（`agent-runtime/v1` 快照與 `availableSlots`/`maxSlots`，TTL 30 秒）。
-  - **跨實例通道**：`outbound:cmd:<instanceID>`（下發 `a2a.request`／取消）、`outbound:ack:<attemptID>`（2 秒未確認投遞即釋放槽位並重置任務）、`task:events:<taskID>`（跨副本即時推播 SSE 更新給 Data Plane）。
-  - **原子 Lua 腳本**：`HUB_CLAIM_SLOT` 原子檢查連線與扣減 `availableSlots`；`HUB_RELEASE_SLOT` 於完成、進入 `input-required` 或租約回收時安全歸還槽位；`HUB_UNREGISTER_SESSION` 採 Compare-and-Delete，避免舊連線關閉時誤刪剛重連的新 Session。
+  - **跨實例通道**：`outbound:cmd:<instanceID>`（下發 `a2a.request`／取消）、`outbound:ack:<attemptID>`（2 秒未確認投遞且尚無領件保留時才釋放槽位並重置任務）、`task:events:<taskID>`（跨副本即時推播 SSE 更新給 Data Plane）。
+  - **原子 Lua 腳本**：`HUB_CLAIM_SLOT` 原子檢查連線與扣減 `availableSlots`；`HUB_RELEASE_SLOT` 於完成、進入 `input-required` 或未領件的租約回收時歸還槽位；`HUB_UNREGISTER_SESSION` 採 Compare-and-Delete，避免舊連線關閉時誤刪剛重連的新 Session。
 
 ## 首次送件、執行租約與事件恢復
 
@@ -55,3 +55,5 @@ Gateway 訂閱中斷後退避重連並以持久狀態補查。事件只負責通
 ## Outbound 任務歸屬
 
 `a2a.request` 由排程器在信封頂層加入任務的 workspaceId、projectId、實際領件 agentId 與 alias。Bridge 按接收順序處理派工及取消，領件時跳過失效代次，回報與釋放槽位須比對當次 attemptId。Gateway 仍負責最終租約與授權判定。詳見[接入契約](../guides/upstream-agent-integration.md)。
+
+受管節點領件後，Redis 以發布專案、Agent 及 attemptId 保留容量，不隨 Session 或租約到期。註冊與心跳可用數上限為 maxSlots 扣除保留數。取消將原嘗試轉成待停止，並阻擋遲到交件。Gateway 先驗證及保存節點的退出與本地釋放觀測，再以 Lua 核對代次並移除保留。若 Redis 寫入失敗，節點須重送原始觀測。stop/v1 證明本地釋放，實際派工容量另由 ClaimSlot 驗證。

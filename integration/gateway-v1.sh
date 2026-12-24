@@ -45,6 +45,8 @@ docker exec "$pg" createdb -U postgres baseline
 export FLYWAY_URL="jdbc:postgresql://$addr/baseline?sslmode=disable" FLYWAY_USER=postgres FLYWAY_PASSWORD="$POSTGRES_PASSWORD"
 bash scripts/flyway.sh migrate validate
 export GATEWAY_TEST_TEMPLATE_DATABASE=baseline
+export CORGI_TEST_BRIDGE_BINARY="$work/corgi-bridge"
+go build -o "$CORGI_TEST_BRIDGE_BINARY" ./cmd/corgi-bridge
 # The process-loss case needs shared Redis. Other packages keep independent fixtures.
 GATEWAY_TEST_REDIS_ADDR="$GATEWAY_REDIS_ADDRS" go test -race -count=1 -timeout 2m -v \
   -run '^(TestGatewaySeam2And3E2E|TestAdmissionDependencyOutage)$' ./cmd/corgi-gateway ./internal/dataplane/a2a/store

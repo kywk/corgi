@@ -27,6 +27,7 @@ const (
 )
 
 type TransportConfig struct {
+	Supervised        bool
 	GatewayURL        string
 	Token             string
 	AgentCard         json.RawMessage
@@ -38,6 +39,7 @@ type TransportConfig struct {
 }
 
 type Transport struct {
+	supervised  bool
 	token       string
 	wsURL       string
 	pollURL     string
@@ -88,6 +90,7 @@ func NewTransport(cfg TransportConfig) (*Transport, error) {
 		hb = defaultHeartbeatInterval
 	}
 	t := &Transport{
+		supervised:  cfg.Supervised,
 		token:       cfg.Token,
 		wsURL:       wsURL,
 		pollURL:     pollURL,
@@ -309,6 +312,10 @@ func (t *Transport) SendAndWait(ctx context.Context, frame outbound.Frame) (outb
 	}
 	ch := make(chan outbound.Frame, 1)
 	t.pendingMu.Lock()
+	if t.pending[frame.CorrelationID] != nil {
+		t.pendingMu.Unlock()
+		return outbound.Frame{}, errors.New("request already in progress")
+	}
 	t.pending[frame.CorrelationID] = ch
 	t.pendingMu.Unlock()
 	defer func() {

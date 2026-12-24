@@ -39,9 +39,16 @@ func TestMCPAttemptLifecycle(t *testing.T) {
 	}
 	send("send", "old")
 	send("cancel", "old")
-	if tr.AvailableSlots() != 1 {
-		t.Fatal("cancel did not release slot")
+	b.finishLocalTask("task", "old")
+	if tr.AvailableSlots() != 0 {
+		t.Fatal("cancel released before exit")
 	}
+	if _, err := b.getActiveTask("task", "old"); err == nil {
+		t.Fatal("canceled execution still active")
+	}
+	tr = &Transport{activeTasks: make(map[string]struct{})}
+	tr.runtimeMeta.MaxSlots = 1
+	_, b = NewMCPServer(tr)
 	send("send", "replaced")
 	send("send", "new")
 	send("cancel", "old")

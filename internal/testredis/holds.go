@@ -73,6 +73,12 @@ func (s ExecutionScripts) adjust(key, holds string, delta int) int {
 }
 
 func (s ExecutionScripts) guarded(k, v []string) string {
+	if len(k) == 3 && len(s.Lists[k[2]]) > 0 {
+		if s.Get(k[1]) != v[0] {
+			return ":0\r\n"
+		}
+		return fmt.Sprintf(":%d\r\n", s.adjust(k[0], k[2], 1))
+	}
 	if len(k) == 5 && v[3] == "0" {
 		for _, entry := range s.Lists[k[4]] {
 			if strings.HasPrefix(entry, v[2]+"\n") {

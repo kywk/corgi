@@ -218,3 +218,14 @@ Corgi Agent Gateway (配額 / 雙人覆核 / Execution Receipt)
 ### Outbound 取消
 
 監督程序保存領件的 projectId、taskId 與 attemptId。收到相同嘗試的 cancel 後停止執行，等待子程序退出，再依 [execution.stop](../../contracts/a2a.md#outbound-停止查證-stopv1) 回報。另行驗證本機槽位可重取後才附釋放時間。保留觀測紀錄至收到 recorded，斷線重連可用同一節點身分重送原值。維持節點與 Gateway 資料庫時鐘同步，取消前或資料庫當下之後的觀測會遭拒。未實作回報時消費端將持續待確認。
+
+### 受管宿主的取消與退出
+
+以 `corgi-bridge mcp --supervised` 或 `CORGI_SUPERVISED=true` 啟用。預設關閉。只讓受信的程序監督器持有 stdio，禁止把監督工具、節點憑證或 stdio 轉交模型。Gateway 信任受管節點的退出觀測，無法從遠端驗證 PID。請先升級所有 Gateway，再啟用監督模式。
+
+1. `corgi_wait_task` 會先取得 [execution.claim](../../contracts/a2a.md#outbound-領件與取消補送) 確認。核對完整範圍後才啟動工作，保存 projectId、taskId、attemptId。失敗時不執行。
+2. 執行中定期以這三個欄位呼叫 `corgi_check_cancel`，核對回傳三欄與 `canceled`。true 代表 Bridge 已收到 Gateway 的原代次取消。false 僅表示尚未收到。進度失敗、斷線、逾時或代次不符須停止本地工作並查核，均不能當作可信取消或退出。
+3. 收到取消後停止整個程序群組，等待主程序及所有子程序退出，確認沒有殘留工作。以同三欄加上首次確認退出的 UTC 整數毫秒 `stoppedAtMs` 呼叫 `corgi_report_stopped`。無法確認退出時禁止呼叫。取消後禁止改送完成或補件。
+4. Bridge 先送退出觀測，收到 Gateway 核對時間的 recorded 才歸還本地容量，再以相同退出時間及本地 `releasedAtMs` 補報。工具成功時回傳三欄、canceled=true 和 releasedAtMs。由消費端另查 GetTask 核對。連線恢復後可在同一個 Bridge 行程以原值重試。若行程已消失或結果不明，須查件、人工對帳，禁止推算時間、重派或從其他代次補證。
+
+非監督模式仍拒絕已取消代次的進度、補件與完成，但不提供上述兩個工具。取消後缺少可信退出回報時，槽位持續保留。

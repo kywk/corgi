@@ -36,7 +36,8 @@ func (t *Transport) serveWS(parentCtx context.Context, conn *websocket.Conn) err
 	t.setWSOut(outCh)
 	defer func() {
 		t.setWSOut(nil)
-		close(outCh)
+		// Concurrent callers may still hold outCh. The writer exits on cancellation.
+		cancel()
 		_ = conn.CloseNow()
 	}()
 

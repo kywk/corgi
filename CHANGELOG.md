@@ -8,6 +8,8 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 
 ### 新增
 
+- Outbound 增加受管領件紀錄及取消補送。修正取消時提早歸還槽位。使用 [Bridge 監督模式](docs/guides/upstream-agent-integration.md#受管宿主的取消與退出) 回報退出與釋放，缺證時持續保留容量。
+
 - 專案管理者可為上游 Agent 掛載指定版本的技能與 Harness。Gateway 在派工時送出全文，並記錄每次執行使用的版本。見 [ADR-0020](docs/adr/0020-resource-mounts-belong-to-agent-version.md)。
 - 技能與 Harness 的版本可以撤銷，也能查詢哪些 Agent 正在使用。
 - 消費端可從目錄與 `resources/v1` 讀取使用的版本。三語 SDK 提供對應的方法。
