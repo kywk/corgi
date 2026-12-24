@@ -70,3 +70,44 @@ func TestRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoverTaskWithoutCard(t *testing.T) {
+	var echo, lookup, body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != "/v1/projects/p/agents/a/http/v1/tasks?pageSize=1" || r.Header.Get("A2A-Extensions") != recoveryURI || r.Header.Get("Corgi-Message-Id") != "5risP3g" {
+			t.Error("unexpected request", r.RequestURI, r.Header)
+		}
+		w.Header().Set("A2A-Extensions", echo)
+		w.Header().Set("Corgi-Lookup", lookup)
+		io.WriteString(w, body)
+	}))
+	defer server.Close()
+	c := NewClient(server.URL, "token")
+	c.CardKeys = &JWKS{}
+	a := Agent{Alias: "a", CardURL: server.URL + "/v1/projects/p/agents/a/.well-known/agent-card.json"}
+	const one, none = `{"tasks":[{"id":"t"}]}`, `{"tasks":[]}`
+	for _, tc := range []struct {
+		echo, lookup, body, id string
+		fail                   bool
+	}{
+		{recoveryURI, "found", one, "t", false},
+		{ReceiptURI + ", " + recoveryURI, "unknown", none, "", false},
+		{"", "", one, "", true},
+		{"", "unknown", none, "", true},
+		{recoveryURI, "unknown", one, "", true},
+		{recoveryURI, "found", none, "", true},
+		{recoveryURI, "", none, "", true},
+		{recoveryURI, "unknown", `{}`, "", true},
+	} {
+		echo, lookup, body = tc.echo, tc.lookup, tc.body
+		task, err := c.RecoverTask(context.Background(), a, "測?x")
+		if (err != nil) != tc.fail || tc.id == "" && task != nil || tc.id != "" && task["id"] != tc.id {
+			t.Errorf("%+v: %v %v", tc, task, err)
+		}
+	}
+	for _, id := range []string{"", "\xff"} {
+		if _, err := c.RecoverTask(context.Background(), a, id); err == nil {
+			t.Error("accepted an invalid message ID")
+		}
+	}
+}

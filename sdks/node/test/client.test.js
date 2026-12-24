@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { Client, ProblemDetail, verifyReceipt, receiptURI, resourcesURI } from '../index.js'
+import { Client, ProblemDetail, verifyReceipt, receiptURI, resourcesURI, usageURI } from '../index.js'
 
 test('Discovery ETag, A2A send and ProblemDetail', async t => {
   const server = createServer(async (req, res) => {
@@ -17,7 +17,7 @@ test('Discovery ETag, A2A send and ProblemDetail', async t => {
       assert.equal(req.method, 'POST')
       assert.equal(req.headers['content-type'], 'application/a2a+json')
       assert.equal(req.headers['a2a-version'], '1.0')
-      assert.equal(req.headers['a2a-extensions'], receiptURI + ', ' + resourcesURI)
+      assert.equal(req.headers['a2a-extensions'], receiptURI + ', ' + resourcesURI + ', ' + usageURI)
       let data = ''
       for await (const chunk of req) data += chunk
       assert.equal(JSON.parse(data).message.messageId, 'm')
@@ -57,7 +57,7 @@ test('streamMessage decodes split UTF-8 and SSE lines, and reports HTTP errors',
     assert.equal(url, base + '/v1/projects/id/agents/bot/http/v1/message:stream')
     assert.equal(init.method, 'POST')
     assert.equal(init.headers.Authorization, 'Bearer token')
-    assert.equal(init.headers['A2A-Extensions'], receiptURI + ', ' + resourcesURI)
+    assert.equal(init.headers['A2A-Extensions'], receiptURI + ', ' + resourcesURI + ', ' + usageURI)
     assert.equal(init.headers['A2A-Version'], '1.0')
     assert.equal(init.headers.Accept, 'text/event-stream')
     assert.ok(init.signal instanceof AbortSignal)

@@ -7,6 +7,7 @@ export { UnverifiedCardError, verifyCard } from './signature.js'
 
 export const receiptURI = 'https://corgi.internal/ext/receipt/v1'
 export const resourcesURI = 'https://corgi.internal/ext/resources/v1'
+export const usageURI = 'https://corgi.internal/ext/usage/v1'
 
 export class ProblemDetail extends Error {
   constructor(status, body, retryAfter) {
@@ -67,8 +68,12 @@ function query(params) {
   return q.size ? '?' + q : ''
 }
 
+function checkMessageId(id) {
+  if (typeof id !== 'string' || !id || !id.isWellFormed()) throw new TypeError('Invalid message ID')
+}
+
 const recoveryURI = 'https://corgi.internal/ext/recovery/v1'
-const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI + ', ' + resourcesURI }
+const a2aHeaders = { 'A2A-Version': '1.0', 'A2A-Extensions': receiptURI + ', ' + resourcesURI + ', ' + usageURI }
 
 export class Client {
   #base
@@ -151,17 +156,27 @@ export class Client {
       ext.params?.lookupByMessageId === true && ext.params.retention === 'taskLifetime')
   }
 
-  async #recoveryURL(agent, path) {
+  async getTaskByMessageId(agent, messageId) {
+    checkMessageId(messageId)
     const target = { alias: agent.alias, cardUrl: agent.cardUrl }
-    const url = this.#base + this.#a2aPath(target, path)
+    const url = this.#recoveryURL(target)
     if (!await this.supportsRecovery(target)) throw new Error('Recovery v1 unsupported')
-    return url
+    return this.#lookupMessage(url, messageId)
   }
 
-  async getTaskByMessageId(agent, messageId) {
-    if (typeof messageId !== 'string' || !messageId || !messageId.isWellFormed())
-      throw new TypeError('Invalid message ID')
-    const url = await this.#recoveryURL(agent, 'tasks?pageSize=1')
+  // Like getTaskByMessageId without reading the Agent Card, so it also works while
+  // the alias is paused and serves no card. It never verifies the card, even with
+  // the cardKeys option. Use it to reconcile messages sent to an Agent that you
+  // already know to support recovery/v1. A Gateway that does not echo the
+  // extension causes an error, never null.
+  async recoverTask(agent, messageId) {
+    checkMessageId(messageId)
+    return this.#lookupMessage(this.#recoveryURL(agent), messageId)
+  }
+
+  #recoveryURL(agent) { return this.#base + this.#a2aPath(agent, 'tasks?pageSize=1') }
+
+  async #lookupMessage(url, messageId) {
     const { data, headers } = await request(url, {
       ...this.#auth, ...a2aHeaders, 'A2A-Extensions': recoveryURI,
       'Corgi-Message-Id': Buffer.from(messageId).toString('base64url')
@@ -279,4 +294,18 @@ export function usedResources(task) {
   if (!Array.isArray(skills) || !Array.isArray(harnesses)) return null
   const read = item => ({ resourceId: item?.resourceId, slug: item?.slug, revision: item?.revision, sha256: item?.sha256, confirmed: item?.confirmed === true })
   return { skills: skills.map(read), harnesses: harnesses.map(read) }
+}
+
+// Reads what the Agent reported for the latest attempt. The Gateway does not verify
+// it, and the receipt does not cover it. Fields that the Agent did not report are
+// undefined. Returns null when the Task has no readable record, which does not mean
+// that the task was free.
+export function reportedUsage(task) {
+  const record = task?.metadata?.[usageURI]
+  const { attemptId, modelProfile, estimatedCost, currency } = record ?? {}
+  const inputTokens = record?.inputTokens ?? undefined
+  const outputTokens = record?.outputTokens ?? undefined
+  const readable = count => count === undefined || (Number.isSafeInteger(count) && count >= 0)
+  if (typeof estimatedCost !== 'string' || typeof currency !== 'string' || !readable(inputTokens) || !readable(outputTokens)) return null
+  return { attemptId, modelProfile, inputTokens, outputTokens, estimatedCost, currency }
 }

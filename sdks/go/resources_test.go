@@ -16,7 +16,7 @@ func TestResourcesAndUnknownFields(t *testing.T) {
 "resources":[{"kind":"skill","slug":"summary","name":"Summary","revision":3,"later":true}]}`)
 			return
 		}
-		if r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI {
+		if r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI+", "+UsageURI {
 			t.Error("missing extensions")
 		}
 		io.WriteString(w, `{"id":"t","later":1,"metadata":{"`+ResourcesURI+`":{"later":[],"harnesses":[],

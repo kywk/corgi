@@ -14,7 +14,7 @@ import (
 
 func a2aServer(t *testing.T, reply func(w http.ResponseWriter, call string)) (*Client, Agent) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI || r.Header.Get("Authorization") != "Bearer token" {
+		if r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI+", "+UsageURI || r.Header.Get("Authorization") != "Bearer token" {
 			t.Error("missing headers")
 		}
 		body, _ := io.ReadAll(r.Body)

@@ -53,3 +53,27 @@ test('known task subscription bypasses recovery discovery', async () => {
   for await (const event of client.subscribeToTask(agent, 't')) events.push(event)
   assert.deepEqual(events, [task])
 })
+
+test('recoverTask never reads the card and still requires a consistent answer', async () => {
+  let response
+  const client = new Client(base, 'token', { cardKeys: { keys: [] }, fetch: async (url, options) => {
+    assert.equal(url, path + 'http/v1/tasks?pageSize=1')
+    assert.equal(options.headers['A2A-Extensions'], uri)
+    assert.equal(options.headers['Corgi-Message-Id'], '5risP3g')
+    return response
+  } })
+  const recover = () => client.recoverTask(agent, '測?x')
+  response = Response.json({ tasks: [task] }, { headers: { ...echo, 'Corgi-Lookup': 'found' } })
+  assert.deepEqual(await recover(), task)
+  response = Response.json({ tasks: [] }, { headers: { ...echo, 'Corgi-Lookup': 'unknown' } })
+  assert.equal(await recover(), null)
+  for (const [tasks, headers] of [[[task], {}], [[], {}], [[], { 'Corgi-Lookup': 'unknown' }], [[task], echo],
+    [[], { ...echo, 'Corgi-Lookup': 'found' }], [[task], { ...echo, 'Corgi-Lookup': 'unknown' }]]) {
+    response = Response.json({ tasks }, { headers })
+    await assert.rejects(recover(), /recovery response/)
+  }
+  response = Response.json({ title: 'Not Found' }, { status: 404 })
+  await assert.rejects(recover(), { status: 404 })
+  for (const id of ['', undefined, '\ud800']) await assert.rejects(client.recoverTask(agent, id), TypeError)
+  await assert.rejects(client.recoverTask({ ...agent, cardUrl: 'https://other.test/' }, 'x'), /Untrusted/)
+})
