@@ -19,12 +19,15 @@ public final class Client {
 
     private final HttpClient http;
     private final Duration requestTimeout;
+    /** Null skips Agent Card verification. */
+    private final JsonNode cardKeys;
 
     public Client(String base, String token) {
         this(base, token, HTTP, Duration.ofSeconds(30));
     }
 
     public Client(String base, String token, HttpClient http, Duration requestTimeout) {
+        this.cardKeys = null;
         if (http.followRedirects() != HttpClient.Redirect.NEVER)
             throw new IllegalArgumentException("Redirects must be disabled");
         if (requestTimeout.isZero() || requestTimeout.isNegative())
@@ -38,6 +41,21 @@ public final class Client {
         this.base = base.replaceAll("/+$", "") + "/v1";
         this.token = token;
     }
+
+    private Client(Client other, JsonNode cardKeys) {
+        base = other.base;
+        token = other.token;
+        http = other.http;
+        requestTimeout = other.requestTimeout;
+        this.cardKeys = cardKeys;
+    }
+
+    /**
+     * Returns a Client whose getCard, supportsRecovery and getTaskByMessageId throw
+     * {@link UnverifiedCardException} unless one of these keys signed the Agent Card. An empty set
+     * rejects every card.
+     */
+    public Client withCardKeys(JsonNode jwks) { return new Client(this, jwks.deepCopy()); }
 
     public record AgentResult(JsonNode data, String etag, boolean notModified) {}
 
@@ -96,13 +114,22 @@ public final class Client {
     }
 
     private JsonNode call(HttpRequest.Builder req, String method, Object body) throws IOException, InterruptedException {
+        var res = exchange(req, method, body);
+        return res.statusCode() == 204 ? null : JSON.readTree(res.body());
+    }
+
+    private byte[] callRaw(HttpRequest.Builder req, String method, Object body) throws IOException, InterruptedException {
+        return StrictJson.requireValid(exchange(req, method, body).body());
+    }
+
+    private HttpResponse<byte[]> exchange(HttpRequest.Builder req, String method, Object body)
+            throws IOException, InterruptedException {
         if (body != null) {
             req.setHeader("Content-Type", req.build().headers().firstValue("A2A-Version").isPresent()
                     ? "application/a2a+json" : "application/json");
             req.method(method, HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)));
         }
-        var res = execute(req);
-        return res.statusCode() == 204 ? null : JSON.readTree(res.body());
+        return execute(req);
     }
 
     public AgentResult listAgents(String p, String etag) throws IOException, InterruptedException {
@@ -131,6 +158,10 @@ public final class Client {
         return call(request(children(p) + (query.isEmpty() ? "" : "?" + query)), "GET", null);
     }
 
+    /**
+     * Sends the request at most once. When the connection drops after sending, the outcome is
+     * unknown. Retry with the same key, or look the subproject up by externalProjectId first.
+     */
     public JsonNode createSubproject(String p, String externalProjectId, String name, String key)
             throws IOException, InterruptedException {
         if (key.isBlank()) throw new IllegalArgumentException("Missing Idempotency-Key");
@@ -177,8 +208,22 @@ public final class Client {
 
     private static final String RECOVERY = "https://corgi.internal/ext/recovery/v1";
 
+    private HttpRequest.Builder cardRequest(JsonNode agent) {
+        return request(agentPath(agent) + "/.well-known/agent-card.json");
+    }
+
+    /**
+     * Returns the exact bytes of the Agent Card. After {@link #withCardKeys}, throws
+     * {@link UnverifiedCardException} unless the card passes {@link Card#verify}.
+     */
+    public byte[] getCard(JsonNode agent) throws IOException, InterruptedException {
+        byte[] card = execute(cardRequest(agent)).body();
+        if (cardKeys != null && !Card.verify(card, cardKeys)) throw new UnverifiedCardException();
+        return StrictJson.requireValid(card);
+    }
+
     public boolean supportsRecovery(JsonNode agent) throws IOException, InterruptedException {
-        var card = call(request(agentPath(agent) + "/.well-known/agent-card.json"), "GET", null);
+        var card = cardKeys == null ? call(cardRequest(agent), "GET", null) : JSON.readTree(getCard(agent));
         if (card == null) return false;
         var extensions = card.at("/capabilities/extensions");
         if (!extensions.isArray()) return false;
@@ -246,5 +291,20 @@ public final class Client {
 
     public JsonNode cancelTask(JsonNode agent, String id) throws IOException, InterruptedException {
         return call(a2a(agent, "tasks/" + segment(id) + ":cancel"), "POST", Map.of());
+    }
+
+    /** Same request as sendMessage, returning the exact response bytes. */
+    public byte[] sendMessageRaw(JsonNode agent, Object body) throws IOException, InterruptedException {
+        return callRaw(a2a(agent, "message:send"), "POST", java.util.Objects.requireNonNull(body));
+    }
+
+    /** Same request as getTask, returning the exact response bytes. */
+    public byte[] getTaskRaw(JsonNode agent, String id) throws IOException, InterruptedException {
+        return callRaw(a2a(agent, "tasks/" + segment(id)), "GET", null);
+    }
+
+    /** Same request as cancelTask, returning the exact response bytes. */
+    public byte[] cancelTaskRaw(JsonNode agent, String id) throws IOException, InterruptedException {
+        return callRaw(a2a(agent, "tasks/" + segment(id) + ":cancel"), "POST", Map.of());
     }
 }

@@ -12,22 +12,36 @@ import java.util.ArrayList;
 
 /** Single-pass A2A event stream. Close with try-with-resources. */
 public final class EventStream implements Iterable<JsonNode>, AutoCloseable {
+    // SSE syntax is ASCII. Latin-1 keeps every byte of the UTF-8 content.
     private final BufferedReader input;
     private final ObjectReader json;
     private boolean first = true;
+    /** Read by the iterator but not returned yet. */
+    private byte[] unread;
 
     EventStream(InputStream body, ObjectMapper mapper) {
-        input = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+        input = new BufferedReader(new InputStreamReader(body, StandardCharsets.ISO_8859_1));
         json = mapper.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
-    private JsonNode readEvent() throws IOException {
+    /**
+     * Returns the original JSON bytes of the next event, or null at the end. Lines of a multi-line
+     * event are joined with a line feed. Shares its position with the iterator.
+     */
+    public byte[] nextRaw() throws IOException {
+        byte[] event = unread != null ? unread : readEvent();
+        unread = null;
+        return event == null ? null : StrictJson.requireValid(event);
+    }
+
+    private byte[] readEvent() throws IOException {
         var data = new ArrayList<String>();
         String line;
         while ((line = input.readLine()) != null) {
-            if (first && line.startsWith("\uFEFF")) line = line.substring(1);
+            if (first && line.startsWith("\u00EF\u00BB\u00BF")) line = line.substring(3);
             first = false;
-            if (line.isEmpty() && !data.isEmpty()) return json.readValue(String.join("\n", data));
+            if (line.isEmpty() && !data.isEmpty())
+                return String.join("\n", data).getBytes(StandardCharsets.ISO_8859_1);
             if (line.equals("data")) data.add("");
             if (line.startsWith("data:")) data.add(line.substring(line.startsWith("data: ") ? 6 : 5));
         }
@@ -39,10 +53,12 @@ public final class EventStream implements Iterable<JsonNode>, AutoCloseable {
         private boolean done;
 
         public boolean hasNext() {
-            if (!done && pending == null) {
+            if (!done && unread == null) {
                 try {
-                    pending = readEvent();
-                    done = pending == null;
+                    byte[] event = readEvent();
+                    done = event == null;
+                    if (!done) pending = json.readValue(new String(event, StandardCharsets.UTF_8));
+                    unread = event;
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
@@ -52,9 +68,8 @@ public final class EventStream implements Iterable<JsonNode>, AutoCloseable {
 
         public JsonNode next() {
             if (!hasNext()) throw new NoSuchElementException();
-            var result = pending;
-            pending = null;
-            return result;
+            unread = null;
+            return pending;
         }
     };
 

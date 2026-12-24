@@ -31,21 +31,12 @@ func decode(s string) []byte {
 	return b
 }
 
-// VerifyReceipt checks receipt/v1 against the exact original output bytes.
-func VerifyReceipt(receipt Object, jwks JWKS, taskID string, output []byte) bool {
-	token, _ := receipt["jws"].(string)
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	var h Object
-	if json.Unmarshal(decode(parts[0]), &h) != nil || h["alg"] != "EdDSA" {
-		return false
-	}
-	kid, _ := h["kid"].(string)
-	_, crit := h["crit"]
-	_, b64 := h["b64"]
-	if kid == "" || crit || b64 {
+// verifyJWS checks an Ed25519 signature with the key that the header names.
+func verifyJWS(header Object, input, signature string, jwks JWKS) bool {
+	kid, _ := header["kid"].(string)
+	_, crit := header["crit"]
+	_, b64 := header["b64"]
+	if header["alg"] != "EdDSA" || kid == "" || crit || b64 {
 		return false
 	}
 	for _, key := range jwks.Keys {
@@ -53,20 +44,30 @@ func VerifyReceipt(receipt Object, jwks JWKS, taskID string, output []byte) bool
 			continue
 		}
 		pub := decode(key.X)
-		if key.Kty != "OKP" || key.Crv != "Ed25519" || key.Alg != "" && key.Alg != "EdDSA" || key.Use != "" && key.Use != "sig" || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, []byte(parts[0]+"."+parts[1]), decode(parts[2])) {
+		if key.Kty != "OKP" || key.Crv != "Ed25519" || key.Alg != "" && key.Alg != "EdDSA" || key.Use != "" && key.Use != "sig" || len(pub) != ed25519.PublicKeySize {
 			return false
 		}
-		var claims Object
-		if json.Unmarshal(decode(parts[1]), &claims) != nil {
-			return false
-		}
-		for _, field := range []string{"receiptId", "taskId", "attemptId", "agentId", "issuedAt", "outputSha256"} {
-			v, _ := claims[field].(string)
-			if v == "" || v != receipt[field] {
-				return false
-			}
-		}
-		return claims["taskId"] == taskID && claims["outputSha256"] == fmt.Sprintf("%x", sha256.Sum256(output))
+		return ed25519.Verify(pub, []byte(input), decode(signature))
 	}
 	return false
+}
+
+// VerifyReceipt checks receipt/v1 against the exact original output bytes.
+func VerifyReceipt(receipt Object, jwks JWKS, taskID string, output []byte) bool {
+	token, _ := receipt["jws"].(string)
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	var h, claims Object
+	if json.Unmarshal(decode(parts[0]), &h) != nil || !verifyJWS(h, parts[0]+"."+parts[1], parts[2], jwks) || json.Unmarshal(decode(parts[1]), &claims) != nil {
+		return false
+	}
+	for _, field := range []string{"receiptId", "taskId", "attemptId", "agentId", "issuedAt", "outputSha256"} {
+		v, _ := claims[field].(string)
+		if v == "" || v != receipt[field] {
+			return false
+		}
+	}
+	return claims["taskId"] == taskID && claims["outputSha256"] == fmt.Sprintf("%x", sha256.Sum256(output))
 }

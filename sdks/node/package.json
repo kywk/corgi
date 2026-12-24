@@ -4,6 +4,6 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "exports": "./index.js",
-  "files": ["index.js"],
+  "files": ["index.js", "json.js", "signature.js"],
   "scripts": { "test": "node --test" }
 }

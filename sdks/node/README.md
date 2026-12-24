@@ -24,10 +24,36 @@ const { task } = await client.sendMessage(agent, {
 Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。
 
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
-- `getAgent(projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`agent.resources` 列出它使用的 Skill 與 Harness 版本。呼叫端負責驗證 Agent Card 簽章與支援的 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
+- `getAgent(projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`agent.resources` 列出它使用的 Skill 與 Harness 版本。呼叫端依[名片驗證](#名片驗證)核對 Agent Card 簽章，並確認支援 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
 - `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1 與 resources/v1，不自動輪詢。
 - `usedResources(task)` 從 Task 讀取最近一次執行使用的 Skill 與 Harness 版本、內容摘要，以及 Agent 是否回報載入。沒有紀錄時回傳 `null`。沒有回報載入不代表任務失敗。
-- 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
+- 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要，請用[原始位元組](#成果原始位元組)方法取得。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
+
+## 名片驗證
+
+預設不驗簽，未簽章的名片仍可使用。建立 Client 時指定選項 `cardKeys` 後，`getCard`、`supportsRecovery` 與 `getTaskByMessageId` 會先驗證當次取得的名片。
+
+- 驗證失敗時回報 `UnverifiedCardError`，不會當成「不支援」，也不會送出查件請求。沒有任何公鑰的集合會讓所有名片失敗。`undefined`（預設）維持原行為。
+- `client.getCard(agent)` 回傳名片原文（字串）。`verifyCard(raw, keys)` 以它離線驗證，回傳布林值。
+- 公鑰取自可信的 Gateway，例如 `fetchJWKS`，並由呼叫端保存與更新。SDK 忽略名片中的 `jku`，也不會自行下載公鑰。Gateway 輪替金鑰後，請更新公鑰再重試。
+
+支援的簽章格式與拒絕條件見[驗證名片簽章](../../contracts/a2a.md#驗證名片簽章)。
+
+## 成果原始位元組
+
+`sendMessageRaw`、`getTaskRaw`、`cancelTaskRaw` 送出的請求與原方法相同，回傳未經解析的回應（字串）。串流改用 `streamMessageRaw` 與 `subscribeToTaskRaw`，逐一產生事件的 JSON 字串。內容不是有效的 UTF-8 JSON 時報錯。原方法的回傳型別不變，超過 2^53 的整數會失去精度，驗證回條時請用這組方法。
+
+`outputData(raw)` 從 Task、`{"task": …}` 或 `{"artifactUpdate": …}` 依序取出各個 `artifacts[].parts[].data` 的原始內容，可直接用來驗證回條。沒有 `data` 時回傳空清單，內容不是 JSON 物件時報錯。
+
+```js
+const keys = await client.fetchJWKS()
+const raw = await client.getTaskRaw(agent, taskId)
+const receipt = JSON.parse(raw).metadata[receiptURI]
+const output = outputData(raw).find(data => verifyReceipt(receipt, keys, taskId, data))
+if (output === undefined) throw new Error('unverified output')
+```
+
+一張回條只涵蓋一個 `data` 值，範例因此找出相符的那一份。只採用通過驗證的內容。
 
 ## A2A SSE 串流
 
@@ -54,13 +80,14 @@ v1 之後的版本可能增加回應欄位與列舉值。SDK 會略過不認得�
 
 - `listSubprojects(p, filters)` 使用 一般物件 指定 externalProjectId、status、limit（預設 50，上限 100）與 cursor。
 - `createSubproject(p, externalProjectId, name, key)` 的 key 是必填 Idempotency-Key，重送同一請求時沿用。
+- `createSubproject` 每次呼叫最多送出一次。請求送出後連線中斷時以 `TypeError` 拒絕，此時結果未知。確認方式是以同一個 key 再呼叫一次，或先用 `listSubprojects` 依 externalProjectId 查回。Node.js 內建的 fetch 不會在斷線後重送 POST。自訂的 `fetch` 也應維持這項行為。
 - `getSubproject(p, id)` 讀取現況。用 `updateSubproject(p, id, name, revision)` 更名，或用 `archiveSubproject(p, id, reason, revision)` 永久封存。若收到 409，先重讀狀態與版號。
 
 管理端另用 `revokeAllClientKeys(base, session, workspace, client, reason)`。session 是具名管理員的 gateway_admin_session 值，client 是 Access Client ID。這會撤銷該工作區內此 Client 所有譜系的 API Key，成功回 204，沒有回應內容。子案封存不會呼叫這項操作。
 
 ## A2A recovery v1
 
-- `client.supportsRecovery(agent)` 讀取 Gateway 同來源的 Agent Card，檢查 `capabilities.extensions[]` 是否宣告 `https://corgi.internal/ext/recovery/v1`，且 params 的 `lookupByMessageId` 為 true、`retention` 為 `taskLifetime`。只有可證實為本地 outbound 的 Agent 才應宣告。SDK 檢查宣告，名片驗簽仍由呼叫端負責。
+- `client.supportsRecovery(agent)` 讀取 Gateway 同來源的 Agent Card，檢查 `capabilities.extensions[]` 是否宣告 `https://corgi.internal/ext/recovery/v1`，且 params 的 `lookupByMessageId` 為 true、`retention` 為 `taskLifetime`。只有可證實為本地 outbound 的 Agent 才應宣告。預設只檢查宣告。要一併驗簽，請啟用[名片驗證](#名片驗證)。
 - `client.getTaskByMessageId(agent, messageId)` 每次先查名片，未支援即報錯。傳入原始 messageId，SDK 以 UTF-8 無填充 base64url 寫入 `Corgi-Message-Id`，帶上擴充 URI 呼叫 `GET /v1/tasks?pageSize=1`。回應須在 `A2A-Extensions` 回顯 URI，且 `Corgi-Lookup` 為 found 搭配一筆 Task，或 unknown 搭配空陣列。前者回傳 Task，後者回傳 `null`。缺欄或不一致會報錯。查無、已刪除或結果未知都無法證明未受理，請勿自動重送。
 - 已知 Task ID 時，直接用 `client.subscribeToTask(agent, id)` 送出 `POST /v1/tasks/{id}:subscribe` 與空物件 `{}`，不查名片能力。串流格式與傳送訊息的 SSE 相同。前兩個方法回傳 Promise。Client 選項可傳 timeoutMs 與 signal，使用 for await...of 讀取事件，提前 break 可結束串流。
 

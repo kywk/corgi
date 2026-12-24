@@ -1,4 +1,9 @@
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash } from 'node:crypto'
+import { validJSON } from './json.js'
+import { UnverifiedCardError, decode, verifyCard, verifyJWS } from './signature.js'
+
+export { outputData } from './json.js'
+export { UnverifiedCardError, verifyCard } from './signature.js'
 
 export const receiptURI = 'https://corgi.internal/ext/receipt/v1'
 export const resourcesURI = 'https://corgi.internal/ext/resources/v1'
@@ -31,15 +36,20 @@ function root(base) {
   return u.href.replace(/\/+$/, '') + '/v1'
 }
 
-async function request(url, headers, method, body, { fetch = globalThis.fetch, timeoutMs = 30000, signal } = {}) {
+async function send(url, headers, method, body, { fetch = globalThis.fetch, timeoutMs = 30000, signal } = {}) {
   const response = await fetch(url, {
     method, redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     headers: { ...headers, ...(body && { 'Content-Type': headers['A2A-Version'] ? 'application/a2a+json' : 'application/json' }) },
     body: JSON.stringify(body)
   })
+  if (response.ok || (response.status === 304 && 'If-None-Match' in headers)) return response
+  throw new ProblemDetail(response.status, await response.json().catch(() => null), response.headers.get('retry-after'))
+}
+
+async function request(url, headers, method, body, options) {
+  const response = await send(url, headers, method, body, options)
   const etag = response.headers.get('etag')
-  if (response.status === 304 && 'If-None-Match' in headers) return { notModified: true, etag }
-  if (!response.ok) throw new ProblemDetail(response.status, await response.json().catch(() => null), response.headers.get('retry-after'))
+  if (response.status === 304) return { notModified: true, etag }
   if (headers.Accept === 'text/event-stream') return response.body
   return { ...(headers['Corgi-Message-Id'] && { headers: response.headers }), data: response.status === 204 ? undefined : await response.json(), etag, notModified: false }
 }
@@ -79,9 +89,16 @@ export class Client {
     return (await request(this.#base + path, { ...this.#auth, ...headers }, method, body, this.#options)).data
   }
 
+  async #callRaw(path, method = 'GET', body, headers) {
+    const response = await send(this.#base + path, { ...this.#auth, ...headers }, method, body, this.#options)
+    return response.arrayBuffer()
+  }
+
   getAgent(p, alias) { return this.#call(project(p) + '/agents/' + segment(alias)) }
   fetchJWKS() { return this.#call('/.well-known/jwks.json') }
   listSubprojects(p, filters = {}) { return this.#call(children(p) + query(filters)) }
+  // Sends the request at most once. When the connection drops after sending, the
+  // outcome is unknown. Retry with the same key, or look the subproject up first.
   createSubproject(p, externalProjectId, name, key) {
     if (!key?.trim()) throw new TypeError('Missing Idempotency-Key')
     return this.#call(children(p), 'POST', { externalProjectId, name }, { 'Idempotency-Key': key })
@@ -113,9 +130,22 @@ export class Client {
     return this.#call(this.#a2aPath(agent, path), method, body, a2aHeaders)
   }
 
+  #a2aRaw(agent, path, method, body) {
+    return this.#callRaw(this.#a2aPath(agent, path), method, body, a2aHeaders).then(validJSON)
+  }
+
+  // Returns the exact text of the Agent Card. With the cardKeys option, throws
+  // UnverifiedCardError unless the card passes verifyCard.
+  async getCard(agent) {
+    const bytes = await this.#callRaw(this.#agentPath(agent) + '/.well-known/agent-card.json')
+    const { cardKeys } = this.#options
+    if (cardKeys !== undefined && !verifyCard(bytes, cardKeys)) throw new UnverifiedCardError()
+    return validJSON(bytes)
+  }
+
   async supportsRecovery(agent) {
     const cardPath = this.#agentPath(agent) + '/.well-known/agent-card.json'
-    const card = await this.#call(cardPath)
+    const card = this.#options.cardKeys === undefined ? await this.#call(cardPath) : JSON.parse(await this.getCard(agent))
     const extensions = card?.capabilities?.extensions
     return Array.isArray(extensions) && extensions.some(ext => ext?.uri === recoveryURI &&
       ext.params?.lookupByMessageId === true && ext.params.retention === 'taskLifetime')
@@ -148,23 +178,43 @@ export class Client {
   }
 
   async *subscribeToTask(agent, id) {
-    const url = this.#base + this.#a2aPath(agent, 'tasks/' + segment(id) + ':subscribe')
-    yield* this.#stream(url, {})
+    for await (const event of this.#subscribe(agent, id)) yield JSON.parse(event.toString())
   }
 
   async *streamMessage(agent, body) {
-    yield* this.#stream(this.#base + this.#a2aPath(agent, 'message:stream'), body)
+    for await (const event of this.#streamMessage(agent, body)) yield JSON.parse(event.toString())
   }
 
+  // The Raw variants yield the exact JSON text of each event. Lines of a
+  // multi-line event are joined with "\n".
+  async *subscribeToTaskRaw(agent, id) {
+    for await (const event of this.#subscribe(agent, id)) yield validJSON(event)
+  }
+
+  async *streamMessageRaw(agent, body) {
+    for await (const event of this.#streamMessage(agent, body)) yield validJSON(event)
+  }
+
+  #subscribe(agent, id) {
+    return this.#stream(this.#base + this.#a2aPath(agent, 'tasks/' + segment(id) + ':subscribe'), {})
+  }
+
+  #streamMessage(agent, body) {
+    return this.#stream(this.#base + this.#a2aPath(agent, 'message:stream'), body)
+  }
+
+  // Yields the bytes of each event. SSE syntax is ASCII, so lines are split as
+  // Latin-1 and the UTF-8 content passes through unchanged.
   async *#stream(url, body) {
     const stream = await request(url, { ...this.#auth, ...a2aHeaders, Accept: 'text/event-stream' },
       'POST', body, this.#options)
     if (!stream) return
     let line = ''
     let skipLF = false
+    let first = true
     const data = []
-    for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
-      for (const char of chunk) {
+    for await (const chunk of stream) {
+      for (const char of Buffer.from(chunk).toString('latin1')) {
         if (skipLF) {
           skipLF = false
           if (char === '\n') continue
@@ -174,8 +224,10 @@ export class Client {
           continue
         }
         skipLF = char === '\r'
+        if (first && line.startsWith('\xEF\xBB\xBF')) line = line.slice(3)
+        first = false
         if (!line && data.length) {
-          yield JSON.parse(data.join('\n'))
+          yield Buffer.from(data.join('\n'), 'latin1')
           data.length = 0
         } else if (line === 'data' || line.startsWith('data:')) {
           data.push(line.slice(line.startsWith('data: ') ? 6 : 5))
@@ -188,12 +240,11 @@ export class Client {
   sendMessage(agent, body) { return this.#a2a(agent, 'message:send', 'POST', body) }
   getTask(agent, id) { return this.#a2a(agent, 'tasks/' + segment(id), 'GET') }
   cancelTask(agent, id) { return this.#a2a(agent, 'tasks/' + segment(id) + ':cancel', 'POST', {}) }
-}
 
-function decode(value) {
-  const bytes = Buffer.from(value, 'base64url')
-  if (bytes.toString('base64url') !== value) throw new Error('Invalid base64url')
-  return bytes
+  // Same requests as above, returning the exact response text.
+  sendMessageRaw(agent, body) { return this.#a2aRaw(agent, 'message:send', 'POST', body) }
+  getTaskRaw(agent, id) { return this.#a2aRaw(agent, 'tasks/' + segment(id), 'GET') }
+  cancelTaskRaw(agent, id) { return this.#a2aRaw(agent, 'tasks/' + segment(id) + ':cancel', 'POST', {}) }
 }
 
 export function verifyReceipt(receipt, jwks, taskId, output) {
@@ -201,13 +252,7 @@ export function verifyReceipt(receipt, jwks, taskId, output) {
     const parts = receipt.jws.split('.')
     if (parts.length !== 3) return false
     const [header, payload, signature] = parts
-    const h = JSON.parse(decode(header))
-    if (h.alg !== 'EdDSA' || typeof h.kid !== 'string' || !h.kid || 'crit' in h || 'b64' in h) return false
-    const key = jwks.keys.find(k => k.kid === h.kid)
-    if (key.kty !== 'OKP' || key.crv !== 'Ed25519' || decode(key.x).length !== 32 ||
-        (key.alg && key.alg !== h.alg) || (key.use && key.use !== 'sig')) return false
-    const pub = createPublicKey({ key: { kty: key.kty, crv: key.crv, x: key.x }, format: 'jwk' })
-    if (!verify(null, Buffer.from(header + '.' + payload), pub, decode(signature))) return false
+    if (!verifyJWS(JSON.parse(decode(header)), header + '.' + payload, signature, jwks)) return false
     const claims = JSON.parse(decode(payload))
     return claims.taskId === taskId && claims.outputSha256 === createHash('sha256').update(output).digest('hex') &&
       ['receiptId', 'taskId', 'attemptId', 'agentId', 'issuedAt', 'outputSha256'].every(

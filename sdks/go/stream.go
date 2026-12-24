@@ -60,6 +60,26 @@ func (s *EventStream) line() (string, error) {
 
 // Next returns io.EOF when the stream ends. Call Close even on early exit.
 func (s *EventStream) Next() (Object, error) {
+	data, err := s.data()
+	if err != nil {
+		return nil, err
+	}
+	var event Object
+	err = json.Unmarshal(data, &event)
+	return event, err
+}
+
+// NextRaw is Next returning the exact JSON of the event. Lines of a multi-line
+// event are joined with "\n".
+func (s *EventStream) NextRaw() (json.RawMessage, error) {
+	data, err := s.data()
+	if err != nil {
+		return nil, err
+	}
+	return validJSON(data)
+}
+
+func (s *EventStream) data() ([]byte, error) {
 	var data []string
 	for {
 		line, err := s.line()
@@ -71,9 +91,7 @@ func (s *EventStream) Next() (Object, error) {
 			s.first = false
 		}
 		if line == "" && len(data) > 0 {
-			var event Object
-			err := json.Unmarshal([]byte(strings.Join(data, "\n")), &event)
-			return event, err
+			return []byte(strings.Join(data, "\n")), nil
 		}
 		field, value, _ := strings.Cut(line, ":")
 		if field == "data" {

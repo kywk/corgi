@@ -61,6 +61,10 @@ type Client struct {
 	base, token string
 	HTTPClient  *http.Client
 	Timeout     time.Duration
+	// CardKeys makes GetCard, SupportsRecovery and GetTaskByMessageID return
+	// ErrUnverifiedCard unless one of these keys signed the Agent Card. Nil
+	// skips the check. An empty set rejects every card.
+	CardKeys *JWKS
 }
 
 func NewClient(base, token string) *Client {
@@ -109,6 +113,9 @@ func (c *Client) open(ctx context.Context, method, path string, body any, header
 			media = "application/a2a+json"
 		}
 		req.Header.Set("Content-Type", media)
+	}
+	if headers["Idempotency-Key"] != "" {
+		req = sendOnce(req)
 	}
 	var client http.Client
 	if c.HTTPClient != nil {
@@ -194,6 +201,9 @@ func (c *Client) ListSubprojects(ctx context.Context, p string, filters url.Valu
 	return c.call(ctx, "GET", path, nil, nil)
 }
 
+// CreateSubproject sends the request at most once. When the connection drops
+// after sending, it returns an error and the outcome is unknown. Retry with the
+// same key, or look the subproject up by externalProjectID first.
 func (c *Client) CreateSubproject(ctx context.Context, p, externalProjectID, name, key string) (Object, error) {
 	if strings.TrimSpace(key) == "" {
 		return nil, errors.New("missing Idempotency-Key")

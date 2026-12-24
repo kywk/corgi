@@ -1,0 +1,172 @@
+{
+  "cards": [
+    {
+      "name": "plain",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": true
+    },
+    {
+      "name": "unicode",
+      "card": " { \"name\" : \"甲\\u4e59 \\ud83d\\ude00\", \"\\uffee\":1, \"😀\":2, \"description\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0001\\u001f\\u007f\\u2028<&>é\",\n \"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]}, \"empty\":[{},[],\"\",null,true,false] ,\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"xaYC7qR6UdYEKty2S0tJLkf4CuSocsA3VATDU40u3ZR0x587vgW46waNBcQqpYzjtbDbkb6KClk1ii6VzQHWBw\"}]}",
+      "valid": true
+    },
+    {
+      "name": "numbers",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"n\":[0,-0,-0.0,1,1.0,-1.50,1E+2,1e20,1e21,1.5e300,0.1,1e-6,1e-7,123456789.125,\n9007199254740992,9007199254740993,1152921504606846976,123456789012345678901234567890,5e-324,1e-400,\n2.2250738585072014e-308,1.7976931348623157e308,5.6843418860808015e-14,2e-3,1e23,4.35,0.000001234],\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"5xmBvxYB5UgWQenfThykHj3slMfRHkA2mjs5PFpzsnoypoxLo_vi2nNZZHcLZ2Wxxpk3EvNzG3sF-TOFMkl-Cg\"}]}",
+      "valid": true
+    },
+    {
+      "name": "replacement character",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"\\ufffd\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"9d9_KQqOaFK6L0wEV0_581lgVXHcOQsFjRLLOyu-sVATvb9BkgYODg694w15ksTkcUTkHKaHgha7Ljh5ankxBw\"}]}",
+      "valid": true
+    },
+    {
+      "name": "jku is ignored",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImprdSI6Imh0dHBzOi8vYXR0YWNrZXIuZXhhbXBsZS5pbnZhbGlkL2p3a3MiLCJraWQiOiJjYXJkIiwidHlwIjoiSk9TRSJ9\",\"signature\":\"4ux76CVZ2cPjb-2m7RB-mkpexzvumk8YlvSwevHYOTdbv7r5qSIhm1sEi8o46tHI61TeLrjmsIl3vuUUMshCDg\"}]}",
+      "valid": true
+    },
+    {
+      "name": "second signature",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6InVua25vd24iLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"QagmhzocALZTlK9xSjkGbxPnxb3IJShA2UU8Kwn0AX0xdH_HAvy8LkGVGX5TtokFMnJv-Kig2MFe16YuXZeTDg\"},{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": true
+    },
+    {
+      "name": "control for hand-made headers",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQifQ\",\"signature\":\"fQIW4ZZDtno-ctfSwDbEAYdFlGlYe2SvwYGVTPTtzxRfo94ozQGMZy2afAJlIGEtzl08QqmTtZMmTXW8rKhwCA\"}]}",
+      "valid": true
+    },
+    {
+      "name": "tampered value",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bat\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "added field",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"x\":1,\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "tampered signature",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"AAAAAAAASEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "signature of another card",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"n\":[0,-0,-0.0,1,1.0,-1.50,1E+2,1e20,1e21,1.5e300,0.1,1e-6,1e-7,123456789.125,\n9007199254740992,9007199254740993,1152921504606846976,123456789012345678901234567890,5e-324,1e-400,\n2.2250738585072014e-308,1.7976931348623157e308,5.6843418860808015e-14,2e-3,1e23,4.35,0.000001234],\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "unknown kid",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6InVua25vd24iLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"QagmhzocALZTlK9xSjkGbxPnxb3IJShA2UU8Kwn0AX0xdH_HAvy8LkGVGX5TtokFMnJv-Kig2MFe16YuXZeTDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "kid of another key",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Im90aGVyIiwidHlwIjoiSk9TRSJ9\",\"signature\":\"bVZFDahcdGHHYJKIDBcgjnDYk9vFbbp2nfZuHa3bCrQlHG6aG4sOy_q-HYsIJzMYg86-G37XwwbQ1SUqmJIuDw\"}]}",
+      "valid": false
+    },
+    {
+      "name": "no signatures",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\"}",
+      "valid": false
+    },
+    {
+      "name": "empty signatures",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[]}",
+      "valid": false
+    },
+    {
+      "name": "signatures not a list",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":{}}",
+      "valid": false
+    },
+    {
+      "name": "crit",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImNyaXQiOlsiYjY0Il0sImtpZCI6ImNhcmQifQ\",\"signature\":\"dl9j4gpxithodr7BoSMlwVZUdmqnoEj6aQIsJ9TcJbHP-27JUF8qaotnXKzQ1q7vuZrTpjlD1I1YsoBgMj7bCg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "b64",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImI2NCI6dHJ1ZSwia2lkIjoiY2FyZCJ9\",\"signature\":\"n5DUS1V9I9ctVmUR9XI5dXqh2HjV7xEuyTLNHaTDNxQzZ1uuUa9gJqWarQm_2-qraf7z3uH3bElq-UrqAvtLDw\"}]}",
+      "valid": false
+    },
+    {
+      "name": "other alg",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJub25lIiwia2lkIjoiY2FyZCJ9\",\"signature\":\"NZUtrmddRuii8Iwo_NJx2DpMCaJzr4hJDl5RbqmASoWk3QkkWAHQUAzqV8AbEILDZ9LfbyFrKaKfBJI4Rm5VAQ\"}]}",
+      "valid": false
+    },
+    {
+      "name": "no kid",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSJ9\",\"signature\":\"7PeYCUco7aeG56sVBAjsZ3124_GOugeecqx2rC3JkrGKHNQWxHWBnqZ5rYmNDjP501xKGJMsCPUNDZPSMAV7Bw\"}]}",
+      "valid": false
+    },
+    {
+      "name": "duplicate header key",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJub25lIiwiYWxnIjoiRWREU0EiLCJraWQiOiJjYXJkIn0\",\"signature\":\"3aLNP3U7Eg-041D63OEJnPDeaUpi7hrWfuyGVoHJpS7OLvZJZIxJp9UYvGFcJEyfN8TxN9LeugtT8sU50xOtBg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "duplicate key",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"evil\",\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "nested duplicate key",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"x\":{\"a\":1,\"\\u0061\":2},\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"PHS-RQaPIcx-c1kcdm1um_scbWOMxXrqAZn_w7Gz0sUOcc-nODNbA7BrV_QVo5VWkoI_lk6ZBRkEGQ9gR6yCBQ\"}]}",
+      "valid": false
+    },
+    {
+      "name": "lone surrogate",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"\\ud800\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"9d9_KQqOaFK6L0wEV0_581lgVXHcOQsFjRLLOyu-sVATvb9BkgYODg694w15ksTkcUTkHKaHgha7Ljh5ankxBw\"}]}",
+      "valid": false
+    },
+    {
+      "name": "number out of range",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"n\":1e400,\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"2QV-oroC_V4RG1CMunab-YIdvFHaLMu7RljKc85-PCZCqhDnoMRGzHgbZnF0jk9e0zQNt3Mev9n8bE6n2G13Cg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "trailing content",
+      "card": "{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]} {}",
+      "valid": false
+    },
+    {
+      "name": "byte order mark",
+      "card": "﻿{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}",
+      "valid": false
+    },
+    {
+      "name": "not an object",
+      "card": "[{\"capabilities\":{\"extensions\":[{\"params\":{\"lookupByMessageId\":true,\"retention\":\"taskLifetime\"},\"uri\":\"https://corgi.internal/ext/recovery/v1\"}]},\"name\":\"bot\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"HLnI6yFGSEXdQe8sjnAgVOgvMZYM0WfWZS9FVQS_-vdyRwwrFX3XCJMp6DPRAL8phD_rniHwrY7eKlHntX_eDg\"}]}]",
+      "valid": false
+    },
+    {
+      "name": "empty",
+      "card": "",
+      "valid": false
+    }
+  ],
+  "jwks": {
+    "keys": [
+      {
+        "crv": "Ed25519",
+        "kid": "other",
+        "kty": "OKP",
+        "x": "yG0BrYsvtpSyL_YOPJ2eftkNtWBHcrdEUNQJE7mpy68"
+      },
+      {
+        "crv": "Ed25519",
+        "kid": "card",
+        "kty": "OKP",
+        "x": "p_bfr484uJuozmSbWU-R5NAf3Ff5yUk99DteUKmYc2c"
+      }
+    ]
+  },
+  "jwsParts": [
+    "eyJhbGciOiJFZERTQSIsImtpZCI6ImNhcmQifQ",
+    "eyJyZWNlaXB0SWQiOiJyIiwidGFza0lkIjoidCIsImF0dGVtcHRJZCI6ImEiLCJhZ2VudElkIjoibiIsIm91dHB1dFNoYTI1NiI6IjE1ODZiNGY4Nzk0ZTQ1ZTY3OTM2NjVkYWJkYjJhZDQzYWNlMjVlZTBkNDExMDM2NjE5ZWFlNGI5MDkxNWQ4OTciLCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDg6MDA6MDBaIn0",
+    "HE8gSCZsD5Yocx8DF_e_5kc_EP7EH3vPZaRa4iKc0YEhKJgXhzxhYtQ0cuZAcBP2CpaRH1DERh4dPqZjX4sYBQ"
+  ],
+  "output": "{ \"large\" : 9007199254740993, \"price\":1.00,\"sum\":1E+2 ,\"text\":\"甲\\u4e59 } ] \\\"\\\\\"}",
+  "task": "{\"id\":\"t\",\"status\":{\"state\":\"TASK_STATE_COMPLETED\"},\"artifacts\":[{\"artifactId\":\"o\",\"parts\":[{\"data\":{ \"large\" : 9007199254740993, \"price\":1.00,\"sum\":1E+2 ,\"text\":\"甲\\u4e59 } ] \\\"\\\\\"}}]}],\"metadata\":{\"https://corgi.internal/ext/receipt/v1\":{\"receiptId\":\"r\",\"taskId\":\"t\",\"attemptId\":\"a\",\"agentId\":\"n\",\"outputSha256\":\"1586b4f8794e45e6793665dabdb2ad43ace25ee0d411036619eae4b90915d897\",\"issuedAt\":\"2026-12-01T08:00:00Z\",\"jws\":\"JWS_PARTS\"}}}"
+}

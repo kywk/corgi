@@ -10,12 +10,10 @@ import (
 
 const recoveryURI = "https://corgi.internal/ext/recovery/v1"
 
+// SupportsRecovery reports whether the Agent Card declares recovery/v1. With
+// CardKeys set, an unverified card is ErrUnverifiedCard, not false.
 func (c *Client) SupportsRecovery(ctx context.Context, a Agent) (bool, error) {
-	if _, err := c.a2aPath(a, ""); err != nil {
-		return false, err
-	}
-	var card Object
-	_, err := c.request(ctx, "GET", strings.TrimPrefix(a.CardURL, c.base), nil, nil, &card)
+	card, err := c.cardObject(ctx, a)
 	if err != nil {
 		return false, err
 	}
