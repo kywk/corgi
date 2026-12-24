@@ -203,7 +203,7 @@ public final class Client {
 
     private HttpRequest.Builder a2a(JsonNode agent, String path) {
         return request(agentPath(agent) + "/http/v1/" + path)
-                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI + ", " + Resources.URI);
+                .header("A2A-Version", "1.0").header("A2A-Extensions", Receipt.URI + ", " + Resources.URI + ", " + Usage.URI);
     }
 
     private static final String RECOVERY = "https://corgi.internal/ext/recovery/v1";
@@ -237,13 +237,32 @@ public final class Client {
 
     /** Returns null when acceptance is unknown. */
     public JsonNode getTaskByMessageId(JsonNode agent, String messageId) throws IOException, InterruptedException {
-        if (messageId == null || messageId.isEmpty() || !StandardCharsets.UTF_8.newEncoder().canEncode(messageId))
-            throw new IllegalArgumentException("Invalid message ID");
+        requireMessageId(messageId);
         JsonNode target = agent.deepCopy();
         if (!supportsRecovery(target)) throw new IOException("Recovery v1 unsupported");
+        return lookupMessage(target, messageId);
+    }
+
+    /**
+     * Same as getTaskByMessageId without reading the Agent Card, so it also works while the alias is
+     * paused and serves no card. It never verifies the card, even after {@link #withCardKeys}. Use it
+     * to reconcile messages sent to an Agent that you already know to support recovery/v1. A Gateway
+     * that does not echo the extension causes an exception, never null.
+     */
+    public JsonNode recoverTask(JsonNode agent, String messageId) throws IOException, InterruptedException {
+        requireMessageId(messageId);
+        return lookupMessage(agent, messageId);
+    }
+
+    private static void requireMessageId(String id) {
+        if (id == null || id.isEmpty() || !StandardCharsets.UTF_8.newEncoder().canEncode(id))
+            throw new IllegalArgumentException("Invalid message ID");
+    }
+
+    private JsonNode lookupMessage(JsonNode agent, String messageId) throws IOException, InterruptedException {
         String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(messageId.getBytes(StandardCharsets.UTF_8));
-        var response = execute(a2a(target, "tasks?pageSize=1").setHeader("A2A-Extensions", RECOVERY)
+        var response = execute(a2a(agent, "tasks?pageSize=1").setHeader("A2A-Extensions", RECOVERY)
                 .header("Corgi-Message-Id", encoded));
         var headers = response.headers();
         boolean echoed = headers.allValues("A2A-Extensions").stream()

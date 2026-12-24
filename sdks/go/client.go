@@ -244,7 +244,7 @@ func (c *Client) a2aPath(a Agent, path string) (string, error) {
 }
 
 func a2aHeaders() map[string]string {
-	return map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI + ", " + ResourcesURI}
+	return map[string]string{"A2A-Version": "1.0", "A2A-Extensions": ReceiptURI + ", " + ResourcesURI + ", " + UsageURI}
 }
 
 func (c *Client) a2a(ctx context.Context, a Agent, method, path string, body Object) (Object, error) {

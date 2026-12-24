@@ -14,6 +14,7 @@ import (
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
 	"github.com/whippet/corgi/internal/identity"
@@ -266,8 +267,9 @@ func TestBillingAdaptersWireResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bills.ReconcileUsage(ctx, billing.Reservation{Task: billing.Task{WorkspaceID: "w", ProjectID: pid, TaskID: task.TaskID}}, "ag1", "a1", billing.UsageReport{
-		InputTokens: 10, OutputTokens: 20, EstimatedCost: "0.005", Currency: "USD",
+	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		bills.RecordUsage(ctx, tx, billing.Task{WorkspaceID: "w", ProjectID: pid, TaskID: task.TaskID}, "ag1", "a1", billing.UsageReport{EstimatedCost: "0.005", Currency: "USD"})
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +280,7 @@ func TestBillingAdaptersWireResponses(t *testing.T) {
 
 	costs := doAdminJSON(t, srv, origin, ck, csrf, "GET", "/v1/admin/costs", "", 200)
 	entries := costs["entries"].([]any)
-	if len(entries) != 1 || entries[0].(map[string]any)["estimatedCostMicros"] != "5000" {
+	if len(entries) != 1 || entries[0].(map[string]any)["estimatedCostMicros"] != "5000" || entries[0].(map[string]any)["inputTokens"] != "0" {
 		t.Fatalf("unexpected ListCosts response: %+v", costs)
 	}
 

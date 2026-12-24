@@ -25,8 +25,9 @@ Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟
 
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
 - `getAgent(projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`agent.resources` 列出它使用的 Skill 與 Harness 版本。呼叫端依[名片驗證](#名片驗證)核對 Agent Card 簽章，並確認支援 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
-- `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1 與 resources/v1，不自動輪詢。
+- `sendMessage(agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `getTask(agent, id)` 或 `cancelTask(agent, id)`。預設要求 receipt/v1、resources/v1 與 usage/v1，不自動輪詢。
 - `usedResources(task)` 從 Task 讀取最近一次執行使用的 Skill 與 Harness 版本、內容摘要，以及 Agent 是否回報載入。沒有紀錄時回傳 `null`。沒有回報載入不代表任務失敗。
+- `reportedUsage(task)` 從 Task 讀取最近一次執行的模型、Token 數與估計費用。數字由 Agent 自行回報，Gateway 不驗證，也不在回條的簽章範圍內。沒有回報的 Token 數為 `undefined`，與回報 0 不同。`estimatedCost` 是十進位字串。沒有紀錄、缺少費用或幣別，或 Token 數為負數或非整數時回傳 `null`，不代表免費。詳見[讀取任務用量](../../docs/guides/consumer-integration.md#讀取任務用量)。
 - 透過 `fetchJWKS()` 從可信 Gateway 取得公鑰。以 `receiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `verifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要，請用[原始位元組](#成果原始位元組)方法取得。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
 
 ## 名片驗證
@@ -57,7 +58,7 @@ if (output === undefined) throw new Error('unverified output')
 
 ## A2A SSE 串流
 
-`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0、receipt/v1 與 resources/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
+`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0、receipt/v1、resources/v1 與 usage/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
 
 第三個參數可指定 `timeoutMs`（預設 30000，涵蓋整段串流）及相容原生 Fetch API 的 `fetch`（預設 `globalThis.fetch`）。自訂函式需遵守 signal 和手動重新導向設定。開始迭代時才送出請求，非 2xx 拋出 `ProblemDetail`。提早 `break` 會取消讀取。
 
@@ -89,6 +90,7 @@ v1 之後的版本可能增加回應欄位與列舉值。SDK 會略過不認得�
 
 - `client.supportsRecovery(agent)` 讀取 Gateway 同來源的 Agent Card，檢查 `capabilities.extensions[]` 是否宣告 `https://corgi.internal/ext/recovery/v1`，且 params 的 `lookupByMessageId` 為 true、`retention` 為 `taskLifetime`。只有可證實為本地 outbound 的 Agent 才應宣告。預設只檢查宣告。要一併驗簽，請啟用[名片驗證](#名片驗證)。
 - `client.getTaskByMessageId(agent, messageId)` 每次先查名片，未支援即報錯。傳入原始 messageId，SDK 以 UTF-8 無填充 base64url 寫入 `Corgi-Message-Id`，帶上擴充 URI 呼叫 `GET /v1/tasks?pageSize=1`。回應須在 `A2A-Extensions` 回顯 URI，且 `Corgi-Lookup` 為 found 搭配一筆 Task，或 unknown 搭配空陣列。前者回傳 Task，後者回傳 `null`。缺欄或不一致會報錯。查無、已刪除或結果未知都無法證明未受理，請勿自動重送。
+- `client.recoverTask(agent, messageId)` 用於別名可能已暫停的對帳。它不讀取名片，直接送出相同的查件請求，並以相同規則核對回應。沒有回顯擴充時回報錯誤，`unknown` 回傳 `null`。請只對送件前已驗證名片並確認支援 recovery/v1 的 Agent 使用。它不驗證名片，指定 `cardKeys` 也一樣。適用狀態見[暫停時的查件](../../contracts/a2a.md#暫停時的查件)。
 - 已知 Task ID 時，直接用 `client.subscribeToTask(agent, id)` 送出 `POST /v1/tasks/{id}:subscribe` 與空物件 `{}`，不查名片能力。串流格式與傳送訊息的 SSE 相同。前兩個方法回傳 Promise。Client 選項可傳 timeoutMs 與 signal，使用 for await...of 讀取事件，提前 break 可結束串流。
 
 ### 取消後查證

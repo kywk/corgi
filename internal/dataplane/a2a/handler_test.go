@@ -117,7 +117,7 @@ func clients(t *testing.T, s *service) (*a2aclient.Client, *a2aclient.Client) {
 	}
 	v := a2acrypto.NewVerifier(a2acrypto.VerifierConfig{KeyResolver: a2acrypto.KeyResolverFunc(func(context.Context, string) (crypto.PublicKey, error) { return pub, nil })})
 	ext := card.Capabilities.Extensions
-	if len(ext) != 2 || ext[0].URI != ReceiptURI || ext[1].URI != ResourcesURI || len(card.Signatures) != 1 {
+	if len(ext) != 3 || ext[2].URI != UsageURI || ext[0].URI != ReceiptURI || ext[1].URI != ResourcesURI || len(card.Signatures) != 1 {
 		t.Fatal(card)
 	}
 	if err := v.Verify(t.Context(), w.Body.Bytes(), &card.Signatures[0]); err != nil {

@@ -28,7 +28,7 @@ func TestDiscoveryAndSend(t *testing.T) {
 			json.NewEncoder(w).Encode(AgentPage{Items: []Agent{{Alias: "bot", CardURL: "http://" + r.Host + "/gw/v1/projects/id/agents/bot/.well-known/agent-card.json"}}})
 		case "/gw/v1/projects/id/agents/bot/http/v1/message:send":
 			var body Object
-			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI || json.NewDecoder(r.Body).Decode(&body) != nil || body["message"] == nil {
+			if r.Method != "POST" || r.Header.Get("Content-Type") != "application/a2a+json" || r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI+", "+UsageURI || json.NewDecoder(r.Body).Decode(&body) != nil || body["message"] == nil {
 				t.Error("invalid send")
 			}
 			ioBody := `{"task":{"id":"t"}}`
@@ -90,7 +90,7 @@ func TestReceipt(t *testing.T) {
 func TestStreamMessage(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/gw/v1/projects/id/agents/bot/http/v1/message:stream" ||
-			r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI ||
+			r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("A2A-Extensions") != ReceiptURI+", "+ResourcesURI+", "+UsageURI ||
 			r.Header.Get("A2A-Version") != "1.0" || r.Header.Get("Accept") != "text/event-stream" || r.Header.Get("Content-Type") != "application/a2a+json" {
 			t.Error("invalid stream request")
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/jackc/pgx/v5"
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/mount"
@@ -36,6 +37,7 @@ type SchedulerEngine interface {
 	Submit(ctx context.Context, t scheduler.Task, parts json.RawMessage, requirements map[string]string) (scheduler.Task, error)
 	StartAttempt(ctx context.Context, k scheduler.TaskKey, pubProjectID, agentID string, lease time.Duration) (scheduler.Attempt, error)
 	FinishAttempt(ctx context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error)
+	CompleteAttempt(ctx context.Context, agent scheduler.AgentKey, done scheduler.Completion) (scheduler.Task, *scheduler.Receipt, error)
 	PauseForInput(ctx context.Context, agent scheduler.AgentKey, attemptID string, version int64, parts json.RawMessage) (scheduler.Task, error)
 	Supplement(ctx context.Context, t scheduler.Task, parts json.RawMessage) (scheduler.Task, error)
 	Cancel(ctx context.Context, t scheduler.Task) (scheduler.Task, error)
@@ -54,7 +56,7 @@ type BillingService interface {
 	Reserve(ctx context.Context, t billing.Task, keyID, amount, currency string, expires time.Time) (billing.Reservation, error)
 	Release(ctx context.Context, r billing.Reservation) error
 	Settle(ctx context.Context, r billing.Reservation, amount string) error
-	ReconcileUsage(ctx context.Context, r billing.Reservation, agentID, attemptID string, report billing.UsageReport) error
+	RecordUsage(ctx context.Context, tx pgx.Tx, t billing.Task, agentID, attemptID string, report billing.UsageReport)
 }
 
 type DirectDispatchInput struct {

@@ -84,6 +84,14 @@ Agent 完成任務時可於終態 `metadata` 附帶自我回報的用量摘要�
 }
 ```
 
+**回報的模型名稱、Token 數與費用會交給送出任務的消費端**，只要消費端啟用 `usage/v1`。不想讓消費端看到的內部名稱或成本，請勿放入。
+
+- `estimatedCost`（非負的十進位字串）與 `currency` 必填。其餘欄位沒有可靠計量時省略，請勿填 0，消費端會把 0 視為實際值。
+- 只有 `completed` 的執行會入帳。失敗、取消或等待補件時附帶的用量會忽略。
+- 格式無效或寫入帳本失敗時不記錄用量，任務仍會完成。
+- Outbound 放在 `a2a.event` 或成果的 `metadata`。Direct 放在 Task、Message、狀態訊息或串流事件的 `metadata`，放在成果中不會讀取。
+- 帳本與完成狀態在同一次交易寫入，完成後無法補報。
+
 ### 3.4 `https://corgi.internal/ext/resource-mount/v1`（掛載的 Skill 與 Harness）
 
 管理者在 Gateway 為每個 Agent 版本指定 Skill 與 Harness，經雙人覆核後生效。Gateway 派工時把全文與摘要放進訊息的 `metadata`，執行端不需要另外下載或查詢。欄位、大小上限與回報格式見[契約](../../contracts/a2a.md#送給執行端的資源-resource-mountv1)。

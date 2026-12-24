@@ -38,6 +38,7 @@ type seam3Repo struct {
 	submitted int
 	mounts    []mount.Resource
 	mountErr  error
+	usage     *billing.UsageReport
 }
 
 func (r *seam3Repo) Admit(context.Context, billing.Reservation, string) error { return nil }
@@ -70,6 +71,12 @@ func (r *seam3Repo) Push(context.Context, string, string, string, protocol.PushC
 func (r *seam3Repo) Evidence(_ context.Context, _ protocol.Task) (*scheduler.Receipt, *Resources, error) {
 	return r.receipt, &Resources{Skills: []Revision{}, Harnesses: []Revision{}}, nil
 }
+func (r *seam3Repo) Usage(_ context.Context, t protocol.Task) (*TaskUsage, error) {
+	if r.usage == nil || t.Status != "succeeded" {
+		return nil, nil
+	}
+	return &TaskUsage{AttemptID: "att-1", InputTokens: r.usage.InputTokens, EstimatedCost: r.usage.EstimatedCost, Currency: r.usage.Currency}, nil
+}
 func (r *seam3Repo) Mounts(context.Context, Route, string) ([]mount.Resource, error) {
 	return r.mounts, r.mountErr
 }
@@ -89,6 +96,7 @@ func (r *seam3Repo) RecordRemoteAttempt(_ context.Context, p Route, m protocol.M
 	if ctxID == "" {
 		ctxID = "local-ctx-1"
 	}
+	r.usage, _, _ = billing.ParseUsageExtension(ResultMeta(res))
 	status := "running"
 	var arts []artifact.Result
 	if t, ok := res.(*a2a.Task); ok {
@@ -132,23 +140,6 @@ type seam3Catalog struct{}
 
 func (seam3Catalog) ListAvailableAgents(context.Context, catalog.Access, string, string) ([]catalog.AvailableAgent, string, error) {
 	return []catalog.AvailableAgent{{Alias: "direct", Status: "available"}}, "", nil
-}
-
-type seam3Usage struct {
-	calls []billing.UsageReport
-	task  billing.Task
-	agent string
-}
-
-func (u *seam3Usage) ReconcileUsage(_ context.Context, _ billing.Reservation, _ string, _ string, r billing.UsageReport) error {
-	u.calls = append(u.calls, r)
-	return nil
-}
-func (u *seam3Usage) RecordUsageLedger(_ context.Context, t billing.Task, agentID, _ string, r billing.UsageReport) error {
-	u.task = t
-	u.agent = agentID
-	u.calls = append(u.calls, r)
-	return nil
 }
 
 type seam3Scheduler struct {
@@ -271,9 +262,8 @@ func TestSeam3KeyRingAuthUsageAndMultimodal(t *testing.T) {
 				Remote:               member.Interface,
 				RemoteMember:         &member,
 			}}
-			usage := &seam3Usage{}
 			d := Dispatcher{
-				Catalog: seam3Catalog{}, Usage: usage, KeyRing: kr, Allowlist: tc.allowlist,
+				Catalog: seam3Catalog{}, KeyRing: kr, Allowlist: tc.allowlist,
 				Open: func(context.Context, Caller) (Repository, error) { return repo, nil },
 			}
 			sess, err := d.Session(t.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "child-p", ClientID: "c"}})
@@ -304,8 +294,8 @@ func TestSeam3KeyRingAuthUsageAndMultimodal(t *testing.T) {
 			if len(mock.lastMsg.Parts) != 3 || mock.lastMsg.Parts[0].Text() != "summarize" {
 				t.Fatalf("multimodal parts not forwarded: %+v", mock.lastMsg.Parts)
 			}
-			if len(usage.calls) != 1 || usage.calls[0].EstimatedCost != "0.005" || usage.agent != "ag-1" || usage.task.ProjectID != "child-p" {
-				t.Fatalf("usage not reconciled: %+v task=%+v agent=%s", usage.calls, usage.task, usage.agent)
+			if repo.usage == nil || repo.usage.EstimatedCost != "0.005" {
+				t.Fatalf("usage not passed on for recording: %+v", repo.usage)
 			}
 		})
 	}
@@ -373,8 +363,7 @@ func TestSeam3AgentGroupRoutingAndStreaming(t *testing.T) {
 				Members:              []TargetMember{directMember}, Remote: directMember.Interface, RemoteMember: &directMember,
 			},
 		}
-		usage := &seam3Usage{}
-		d := Dispatcher{Catalog: seam3Catalog{}, Usage: usage, Allowlist: allowLoopback, Open: func(context.Context, Caller) (Repository, error) { return repo, nil }}
+		d := Dispatcher{Catalog: seam3Catalog{}, Allowlist: allowLoopback, Open: func(context.Context, Caller) (Repository, error) { return repo, nil }}
 		h, err := Handler(func(_ *http.Request, proj string) (Session, error) {
 			return d.Session(t.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: proj, ClientID: "c"}})
 		}, "https://example.invalid", "kid", key)
@@ -394,8 +383,8 @@ func TestSeam3AgentGroupRoutingAndStreaming(t *testing.T) {
 		if strings.Contains(body, "upstream-stream") || !strings.Contains(body, "local-task-1") || !strings.Contains(body, "TASK_STATE_COMPLETED") || !strings.Contains(body, rcpt.JWS) {
 			t.Fatalf("unexpected SSE output: %s", body)
 		}
-		if err := rcpt.Verify(pub, "kid", []byte(`{"z":1}`)); err != nil || len(usage.calls) != 1 || usage.calls[0].EstimatedCost != "0.02" {
-			t.Fatalf("receipt or usage check failed: err=%v usage=%+v", err, usage.calls)
+		if err := rcpt.Verify(pub, "kid", []byte(`{"z":1}`)); err != nil || repo.usage == nil || repo.usage.EstimatedCost != "0.02" {
+			t.Fatalf("receipt or usage check failed: err=%v usage=%+v", err, repo.usage)
 		}
 	})
 }

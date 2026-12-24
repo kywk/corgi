@@ -76,23 +76,51 @@ func (e *Engine) PauseForInput(ctx context.Context, agent AgentKey, attemptID st
 // FinishAttempt resolves ownership from the authenticated agent, never the body.
 // Finish rechecks the lease and task version inside the write transaction.
 func (e *Engine) FinishAttempt(ctx context.Context, agent AgentKey, id string, version int64, to Status, output json.RawMessage) (Task, *Receipt, error) {
-	var a Attempt
-	a.WorkspaceID, a.AgentID, a.AttemptID, a.Version = agent.WorkspaceID, agent.AgentID, id, version
-	err := e.DB.QueryRow(ctx, `SELECT project_id,task_id FROM scheduler_task_attempts
- WHERE workspace_id=$1 AND publication_project_id=$2 AND agent_id=$3 AND attempt_id=$4 AND finished_at IS NULL`,
-		agent.WorkspaceID, agent.ProjectID, agent.AgentID, id).Scan(&a.ProjectID, &a.TaskID)
-	if err == pgx.ErrNoRows {
-		return Task{}, nil, ErrConflict
-	}
+	a, err := e.ownedAttempt(ctx, agent, id, version)
 	if err != nil {
 		return Task{}, nil, err
 	}
 	return e.Finish(ctx, a, to, output)
 }
 
+// Completion is the final result of an attempt.
+type Completion struct {
+	AttemptID string
+	Version   int64
+	Output    json.RawMessage
+	// Record, when set, writes what must become visible together with the
+	// completed state. It cannot refuse the completion.
+	Record func(context.Context, pgx.Tx)
+}
+
+// CompleteAttempt is FinishAttempt for completed output.
+func (e *Engine) CompleteAttempt(ctx context.Context, agent AgentKey, c Completion) (Task, *Receipt, error) {
+	a, err := e.ownedAttempt(ctx, agent, c.AttemptID, c.Version)
+	if err != nil {
+		return Task{}, nil, err
+	}
+	return e.finish(ctx, a, Completed, c.Output, c.Record)
+}
+
+func (e *Engine) ownedAttempt(ctx context.Context, agent AgentKey, id string, version int64) (Attempt, error) {
+	var a Attempt
+	a.WorkspaceID, a.AgentID, a.AttemptID, a.Version = agent.WorkspaceID, agent.AgentID, id, version
+	err := e.DB.QueryRow(ctx, `SELECT project_id,task_id FROM scheduler_task_attempts
+ WHERE workspace_id=$1 AND publication_project_id=$2 AND agent_id=$3 AND attempt_id=$4 AND finished_at IS NULL`,
+		agent.WorkspaceID, agent.ProjectID, agent.AgentID, id).Scan(&a.ProjectID, &a.TaskID)
+	if err == pgx.ErrNoRows {
+		err = ErrConflict
+	}
+	return a, err
+}
+
 // Finish accepts completed output or an agent message for input-required,
 // failed, canceled or rejected. The digest covers the canonical artifact JSON.
 func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage) (Task, *Receipt, error) {
+	return e.finish(ctx, a, to, parts, nil)
+}
+
+func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage, record func(context.Context, pgx.Tx)) (Task, *Receipt, error) {
 	if to != Completed && to != InputRequired && to != Failed && to != Canceled && to != Rejected {
 		return Task{}, nil, ErrTransition
 	}
@@ -134,6 +162,9 @@ func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 			return err
 		}
 		receipt = &r
+		if record != nil {
+			record(ctx, tx)
+		}
 		return nil
 	})
 	if err != nil {

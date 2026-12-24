@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -178,11 +179,12 @@ func (h *Hub) completeAttempt(ctx context.Context, agent scheduler.AgentKey, cor
 	if err != nil {
 		return errorFrame(corrID, "artifact_error", err.Error())
 	}
-	_, receipt, err := h.engine.FinishAttempt(ctx, agent, meta.AttemptID, meta.Version, scheduler.Completed, outputJSON)
+	_, receipt, err := h.engine.CompleteAttempt(ctx, agent, scheduler.Completion{
+		AttemptID: meta.AttemptID, Version: meta.Version, Output: outputJSON, Record: h.usageRecord(meta, ev, artifacts),
+	})
 	if err != nil {
 		return errorFrame(corrID, "finish_failed", err.Error())
 	}
-	h.recordUsage(ctx, meta, agent.AgentID, ev, artifacts)
 	_, _ = h.releaseSlot(ctx, agent, meta)
 
 	eventMeta := map[string]any{}
@@ -252,9 +254,10 @@ func (h *Hub) storeRawArtifact(ctx context.Context, meta attemptMeta, raw []byte
 	}, rand.Text(), digest, digest, mediaType)
 }
 
-func (h *Hub) recordUsage(ctx context.Context, meta attemptMeta, agentID string, ev A2AEventPayload, artifacts []*a2a.Artifact) {
+// usageRecord returns nil without a valid report, which leaves no ledger entry.
+func (h *Hub) usageRecord(meta attemptMeta, ev A2AEventPayload, artifacts []*a2a.Artifact) func(context.Context, pgx.Tx) {
 	if h.billing == nil {
-		return
+		return nil
 	}
 	var md map[string]any
 	if len(ev.Metadata) > 0 && ev.Metadata[billing.UsageExtURI] != nil {
@@ -270,11 +273,12 @@ func (h *Hub) recordUsage(ctx context.Context, meta attemptMeta, agentID string,
 	}
 	report, ok, err := billing.ParseUsageExtension(md)
 	if !ok || err != nil {
-		return
+		return nil
 	}
-	_ = h.billing.RecordUsageLedger(ctx, billing.Task{
-		WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID,
-	}, agentID, meta.AttemptID, *report)
+	task := billing.Task{WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID}
+	return func(ctx context.Context, tx pgx.Tx) {
+		h.billing.RecordUsage(ctx, tx, task, meta.AgentID, meta.AttemptID, *report)
+	}
 }
 
 func newAttemptMeta(att scheduler.Attempt, pubProj, session string) attemptMeta {

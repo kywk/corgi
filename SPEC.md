@@ -42,11 +42,13 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 
 - **下游**：
   - `https://corgi.internal/ext/receipt/v1`：Direct 與 Outbound 任務完成後皆簽發 JWS 執行回條，payload 以 `agentId` 標示執行的 Agent。消費端須保留 `data` 成果的 canonical JSON 原始位元組供[離線驗簽](contracts/a2a.md#離線驗證執行回條)。
+  - `https://corgi.internal/ext/usage/v1`：消費端選用後，於 Task 附上最近一次執行的帳本紀錄。內容由 Agent 自行回報，Gateway 不驗證，也不在回條簽章範圍內。詳見[任務用量](contracts/a2a.md#任務用量-usagev1)。
+  - `https://corgi.internal/ext/recovery/v1`：以原訊息鍵查回本地 Outbound 任務，別名暫停時仍可使用。詳見[按訊息鍵查件](contracts/a2a.md#按訊息鍵查件)。
   - `https://corgi.internal/ext/resources/v1`：記錄本次執行載入的 Skill 與 Harness 版本快照。
 - **上游**（詳見 [ADR-0018](docs/adr/0018-upstream-a2a-extensions-and-mcp-bridge.md) 與[上游規格](docs/requirements/upstream-a2a-standardization/spec.md)）：
   - `https://corgi.internal/ext/agent-runtime/v1`：隨 Outbound `register`／`heartbeat` 同步至 Redis HA，宣告 `role`、`modelProfile`、`skills`、`maxSlots`、`availableSlots` 與本地 `crew[]`。
   - `https://corgi.internal/ext/manager-dispatch/v1`：讓 `AI Manager` 查詢同專案（含母案授權範圍）可用 Worker 花名冊（`dispatch.roster`），並帶入 `parentTaskId`、`targetAgentId`／`requiredSkills`／`preferredModel` 委派子任務（強制執行深層上限 `8` 與防循環檢查），維持 `parent_task_id` 譜系、`input-required` 釋放槽位等待補件，以及父任務取消時的級聯取消。
-  - `https://corgi.internal/ext/usage/v1`：選填附掛於終態 Task／Artifact `metadata`，由 Gateway 冪等記錄至 `billing_cost_ledger` 供任務級成本對帳。
+  - `https://corgi.internal/ext/usage/v1`：選填附掛於終態 Task／Artifact `metadata`，由 Gateway 與完成狀態在同一交易冪等記錄至 `billing_cost_ledger`，供任務級成本對帳並交付消費端。
 
 ## 工具鏈、開源框架整合與執行架構
 

@@ -23,7 +23,7 @@ class ClientTest {
                         && "application/a2a+json".equals(headers.getFirst("Content-Type"))
                         && "text/event-stream".equals(headers.getFirst("Accept"))
                         && "1.0".equals(headers.getFirst("A2A-Version"))
-                        && (Receipt.URI + ", " + Resources.URI).equals(headers.getFirst("A2A-Extensions"))
+                        && (Receipt.URI + ", " + Resources.URI + ", " + Usage.URI).equals(headers.getFirst("A2A-Extensions"))
                         && JSON.readTree(exchange.getRequestBody()).has("message");
                 String body = ok ? ": ping\r\n\r\nevent: task\r\ndata: {\r\ndata:\"task\":{\"id\":\"a\"}}\r\n\r\n"
                         + "data: {\"task\":{\"id\":\"b\"}}\n\n" : "{\"title\":\"Denied\"}";
@@ -76,7 +76,7 @@ class ClientTest {
                         && "POST".equals(exchange.getRequestMethod())
                         && "application/a2a+json".equals(headers.getFirst("Content-Type"))
                         && "1.0".equals(headers.getFirst("A2A-Version"))
-                        && (Receipt.URI + ", " + Resources.URI).equals(headers.getFirst("A2A-Extensions"))
+                        && (Receipt.URI + ", " + Resources.URI + ", " + Usage.URI).equals(headers.getFirst("A2A-Extensions"))
                         && JSON.readTree(exchange.getRequestBody()).at("/message/messageId").asText().equals("m")) {
                     body = "{\"task\":{\"id\":\"t\"}}";
                 } else {

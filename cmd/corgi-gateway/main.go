@@ -313,7 +313,7 @@ func (g gateway) mountControlPlane(mux *http.ServeMux) error {
 
 func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 	d := a2a.Dispatcher{
-		Identity: g.ids, Catalog: g.catalog, Scheduler: g.engine, Billing: g.billing, Usage: g.billing,
+		Identity: g.ids, Catalog: g.catalog, Scheduler: g.engine, Billing: g.billing,
 		KeyRing: g.keyRing, Allowlist: g.allowlist, UpstreamTimeout: g.cfg.Tasks.UpstreamTimeout,
 		Open: func(_ context.Context, c a2a.Caller) (a2a.Repository, error) {
 			return store.Tasks{

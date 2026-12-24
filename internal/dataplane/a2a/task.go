@@ -193,6 +193,7 @@ func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.L
 
 func (h handler) SendStreamingMessage(ctx context.Context, r *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
+		yield = h.recordedUsage(yield)
 		if r.Config == nil || r.Config.PushConfig == nil {
 			if ss, ok := h.service.(streamingService); ok {
 				msg, _, err := h.prepareSend(ctx, r, true)
@@ -239,7 +240,7 @@ func (h handler) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequ
 			yield(nil, a2a.ErrUnsupportedOperation)
 			return
 		}
-		yield = h.authorizedEvents(ctx, yield)
+		yield = h.authorizedEvents(ctx, h.recordedUsage(yield))
 		if ss, ok := h.service.(streamingService); ok {
 			if ss.SubscribeStream(ctx, h.alias, string(r.ID), h.attach, yield) {
 				return

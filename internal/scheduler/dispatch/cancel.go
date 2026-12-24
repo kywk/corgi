@@ -141,23 +141,21 @@ func (s *Service) finalizeReservation(ctx context.Context, snap ChildTaskSnapsho
 	}
 }
 
-func (s *Service) reconcileDirectUsage(ctx context.Context, child scheduler.Task, worker WorkerRecord, attemptID string, md map[string]any, res *billing.Reservation) {
-	if s.billing == nil {
+// settleDirectUsage settles the reservation of a completed child. The usage
+// itself was recorded together with the completion.
+func (s *Service) settleDirectUsage(ctx context.Context, worker WorkerRecord, report *billing.UsageReport, res *billing.Reservation) {
+	if s.billing == nil || res == nil {
 		return
 	}
-	if report, ok, err := billing.ParseUsageExtension(md); err == nil && ok && report != nil {
-		if res != nil {
-			_ = s.billing.ReconcileUsage(ctx, *res, worker.AgentID, attemptID, *report)
-			return
-		}
-		_ = s.billing.ReconcileUsage(ctx, billing.Reservation{Task: billing.Task{
-			WorkspaceID: child.WorkspaceID, ProjectID: child.ProjectID, TaskID: child.TaskID,
-		}}, worker.AgentID, attemptID, *report)
-		return
-	}
-	if res != nil && worker.Amount != "" {
+	if report != nil {
+		_ = s.billing.Settle(ctx, *res, report.EstimatedCost)
+	} else if worker.Amount != "" {
 		_ = s.billing.Settle(ctx, *res, worker.Amount)
 	}
+}
+
+func billingTask(t scheduler.Task) billing.Task {
+	return billing.Task{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID, TaskID: t.TaskID}
 }
 
 func (s *Service) abortUnstartedChild(ctx context.Context, child scheduler.Task, res *billing.Reservation) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/jackc/pgx/v5"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/scheduler"
@@ -337,14 +338,24 @@ func (run childRun) completeDirectAttempt(ctx context.Context, s *Service, att s
 		_, err := s.engine.PauseForInput(ctx, workerKey, att.AttemptID, att.Version, outJSON)
 		return false, err
 	}
-	if _, _, err := s.engine.FinishAttempt(ctx, workerKey, att.AttemptID, att.Version, targetStatus, outJSON); err != nil {
+	if targetStatus != scheduler.Completed {
+		if _, _, err := s.engine.FinishAttempt(ctx, workerKey, att.AttemptID, att.Version, targetStatus, outJSON); err != nil {
+			return false, err
+		}
+		s.releaseReservation(ctx, res)
+		return false, nil
+	}
+	done := scheduler.Completion{AttemptID: att.AttemptID, Version: att.Version, Output: outJSON}
+	report, _, _ := billing.ParseUsageExtension(resOut.Metadata)
+	if report != nil && s.billing != nil {
+		done.Record = func(ctx context.Context, tx pgx.Tx) {
+			s.billing.RecordUsage(ctx, tx, billingTask(child), worker.AgentID, att.AttemptID, *report)
+		}
+	}
+	if _, _, err := s.engine.CompleteAttempt(ctx, workerKey, done); err != nil {
 		return false, err
 	}
-	if targetStatus == scheduler.Completed {
-		s.reconcileDirectUsage(ctx, child, worker, att.AttemptID, resOut.Metadata, res)
-	} else {
-		s.releaseReservation(ctx, res)
-	}
+	s.settleDirectUsage(ctx, worker, report, res)
 	return false, nil
 }
 

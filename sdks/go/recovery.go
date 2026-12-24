@@ -42,12 +42,32 @@ func (c *Client) requireRecovery(ctx context.Context, a Agent) error {
 
 // GetTaskByMessageID returns nil, nil for an unknown outcome. Never infer rejection.
 func (c *Client) GetTaskByMessageID(ctx context.Context, a Agent, messageID string) (Object, error) {
-	if messageID == "" || !utf8.ValidString(messageID) {
-		return nil, errors.New("invalid message ID")
+	if !validMessageID(messageID) {
+		return nil, errInvalidMessageID
 	}
 	if err := c.requireRecovery(ctx, a); err != nil {
 		return nil, err
 	}
+	return c.lookupMessage(ctx, a, messageID)
+}
+
+// RecoverTask is GetTaskByMessageID without reading the Agent Card, so it also
+// works while the alias is paused and serves no card. It never verifies the card,
+// even with CardKeys set. Use it to reconcile messages sent to an Agent that you
+// already know to support recovery/v1. A Gateway that does not echo the
+// extension causes an error, never nil, nil.
+func (c *Client) RecoverTask(ctx context.Context, a Agent, messageID string) (Object, error) {
+	if !validMessageID(messageID) {
+		return nil, errInvalidMessageID
+	}
+	return c.lookupMessage(ctx, a, messageID)
+}
+
+var errInvalidMessageID = errors.New("invalid message ID")
+
+func validMessageID(id string) bool { return id != "" && utf8.ValidString(id) }
+
+func (c *Client) lookupMessage(ctx context.Context, a Agent, messageID string) (Object, error) {
 	path, err := c.a2aPath(a, "tasks?pageSize=1")
 	if err != nil {
 		return nil, err

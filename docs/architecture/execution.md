@@ -9,7 +9,7 @@
   - 分角色部署時：
     - `GET /v1/projects/{projectIdOrSlug}/agents`（含 `/{alias}`）、管理台 `/v1/admin/*`、`/v1/.well-known/jwks.json`、子專案佈建，以及 Outbound 反向連線 `/v1/upstream/outbound/{connect,poll,send}` 送往 **Control Plane**（`/v1/upstream/outbound/connect` 須支援 WebSocket `Upgrade` 並取消寫入逾時限制；`/poll` 長輪詢建議代理逾時高於 30 秒）。
     - `/{alias}/.well-known/agent-card.json`、`/http/*`、`/a2a` 與 `/v1/projects/{projectId}/mcp` 送往 **Data Plane**（允許 A2A SSE、關閉串流緩衝、調整代理閒置逾時）。
-  - Control Plane 模式同時掛載物件儲存、排程與帳務元件，以在 Outbound `a2a.event` 終態時寫入 MinIO 成果、簽發 `receipt/v1` JWS 與記錄 `usage/v1` 對帳。
+  - Control Plane 模式同時掛載物件儲存、排程與帳務元件，以在 Outbound `a2a.event` 終態時寫入 MinIO 成果、簽發 `receipt/v1` JWS 並在完成狀態的同一交易記錄 `usage/v1`。帳本寫入失敗時只放棄該筆用量，任務仍會完成。
 - **PostgreSQL HA（Patroni、PgBouncer）**：保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系（`parent_task_id`）、Attempt 租約與 `billing_cost_ledger`。排程採短交易並由背景 `worker`（`ExpiryReaper`）回收過期租約、釋放 Outbound 槽位與未結算預留，從交易式 outbox 投遞 Webhook 事件，並定期比對 Direct Agent 的 Agent Card。比對以資料庫列認領，多個 `worker` 不會重複讀取同一份 Card。
 - **Redis HA**：供跨副本限流（任務級 `rateLimitRps`）、即時事件推播與 Outbound Hub 狀態協調。Sentinel 部署另設 `GATEWAY_REDIS_MASTER`，視需要注入 `GATEWAY_REDIS_PASSWORD`、`GATEWAY_REDIS_SENTINEL_PASSWORD`。所有 `control-plane`、`data-plane` 與 `all` 副本使用同一 MinIO 叢集與 bucket。
   - **Session 與槽位鍵**：`session:agent:<ws>:<proj>:<agent>`（記錄 `<instanceID>:<sessionID>`，TTL 30 秒）與 `runtime:agent:<ws>:<proj>:<agent>`（`agent-runtime/v1` 快照與 `availableSlots`/`maxSlots`，TTL 30 秒）。

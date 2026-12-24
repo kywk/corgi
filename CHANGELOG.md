@@ -18,9 +18,13 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 - 請求不符規格時，400 的 `detail` 指出欄位。
 - 三語 SDK 可離線驗證 Agent Card 簽章，也可設定公鑰，在名片未通過驗證時停止查件。預設不檢查，行為不變。見[驗證名片與成果](docs/guides/consumer-integration.md#驗證名片與成果)。
 - 三語 SDK 可取得送件、查件、取消與串流的原始回應，並取出成果的原始位元組來驗證回條。原方法的回傳型別不變。
+- 消費端可用 `usage/v1` 讀取每件任務最近一次執行的模型、Token 數與估計費用，由 Agent 自行回報。三語 SDK 預設請求，並提供 `ReportedUsage`（Go）、`Usage.reported`（Java）與 `reportedUsage`（Node.js）。見[讀取任務用量](docs/guides/consumer-integration.md#讀取任務用量)。上游 Agent 回報的內容因此會交給任務的消費端。
+- 別名暫停、發布目標停用或發布新版本後，仍可用原訊息鍵查回已受理的任務。三語 SDK 新增 `RecoverTask`／`recoverTask`，不需要讀取名片。見[暫停時的查件](contracts/a2a.md#暫停時的查件)。
 
 ### 修正
 
+- 用量帳本改與任務完成狀態在同一交易寫入，不會再出現任務已完成但用量遺漏的空窗。帳本寫入失敗不影響任務完成。
+- 帳本區分沒有回報與回報為 0 的 Token 數。管理端的費用清單輸出不變。
 - Go SDK 的 `CreateSubproject` 在請求送出後斷線時不再自動重送，改為回傳錯誤。以同一個 `Idempotency-Key` 再呼叫一次，或先依 externalProjectId 查回。Java 與 Node.js 原本就不會重送。
 
 ### 從先前的開發版升級

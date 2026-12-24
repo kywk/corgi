@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/artifact"
@@ -244,6 +245,14 @@ func (f *bridgeFakeEngine) PauseForInput(ctx context.Context, agent scheduler.Ag
 	return t, err
 }
 
+func (f *bridgeFakeEngine) CompleteAttempt(ctx context.Context, agent scheduler.AgentKey, done scheduler.Completion) (scheduler.Task, *scheduler.Receipt, error) {
+	t, receipt, err := f.FinishAttempt(ctx, agent, done.AttemptID, done.Version, scheduler.Completed, done.Output)
+	if err == nil && done.Record != nil {
+		done.Record(ctx, nil)
+	}
+	return t, receipt, err
+}
+
 func (f *bridgeFakeEngine) FinishAttempt(_ context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -297,11 +306,10 @@ type bridgeFakeBilling struct {
 	records []billing.UsageReport
 }
 
-func (b *bridgeFakeBilling) RecordUsageLedger(_ context.Context, _ billing.Task, _, _ string, r billing.UsageReport) error {
+func (b *bridgeFakeBilling) RecordUsage(_ context.Context, _ pgx.Tx, _ billing.Task, _, _ string, r billing.UsageReport) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.records = append(b.records, r)
-	return nil
 }
 
 func openMemRedis(t *testing.T) (r.UniversalClient, *memRedisSrv) {

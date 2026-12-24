@@ -47,6 +47,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 - `https://corgi.internal/ext/receipt/v1` 為 SDK 預設請求的執行回條。從可信 Gateway 的 `GET /v1/.well-known/jwks.json` 取得公鑰，離線驗證 JWS、任務 ID 與原始輸出位元組的 SHA-256。JSON 成果取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，保留原始跳脫與數字格式。Gateway 會遞迴排序物件鍵並移除多餘空白，驗簽時不要重新序列化。
 - `https://corgi.internal/ext/resources/v1` 記錄最近一次執行交給 Agent 的 Skill 和 Harness 版本，每筆含 `resourceId`、`slug`、`revision`、`sha256` 與 `confirmed`。`confirmed` 為 false 只代表 Agent 沒有回報載入，不影響任務結果。SDK 預設請求這項紀錄，以 Go 的 `UsedResources`、Node.js 的 `usedResources` 或 Java 的 `Resources.used` 讀取。
+- `https://corgi.internal/ext/usage/v1` 是 Agent 自行回報的模型、Token 數與估計費用，SDK 預設請求。見[讀取任務用量](#讀取任務用量)。
 
 ### 驗證名片與成果
 
@@ -66,9 +67,27 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 驗證回條時，將 `data` 的原始內容直接傳給 `VerifyReceipt`／`verifyReceipt`。`GetTask` 等原方法會解析 JSON，數字可能改變（例如 `9007199254740993`、`1.00`），不適合用來驗證。格式與拒絕條件見[名片簽章](../../contracts/a2a.md#驗證名片簽章)與[執行回條](../../contracts/a2a.md#離線驗證執行回條)。
 
+### 讀取任務用量
+
+任務完成後，以下列方法讀取最近一次執行的用量。送件、查件與串流的 Task 都能傳入。串流的完成事件若為 `statusUpdate`，傳入該物件。
+
+| SDK | 方法 | 沒有回報的 Token 數 | 沒有可讀的紀錄 |
+| --- | --- | --- | --- |
+| Go | `corgi.ReportedUsage(task)` | `nil` | `nil` |
+| Java | `Usage.reported(task)` | `null` | `null` |
+| Node.js | `reportedUsage(task)` | `undefined` | `null` |
+
+- 數字由 Agent 自行回報，Gateway 不驗證，也不在回條的簽章範圍內。適合估算與對帳，不適合作為請款依據。
+- 0 是 Agent 回報的 0，與沒有回報不同。沒有紀錄也不代表免費，請當成未知處理。
+- `estimatedCost` 是十進位字串，以 `big.Rat`、`BigDecimal` 等十進位型別計算，並依 `currency` 分開加總。
+- 失敗、取消與拒絕的任務沒有用量。委派出去的子任務也不會加總到父任務。
+- Go 與 Node.js 解析 JSON 後以雙精度浮點數表示數字，Token 數超過 2^53−1 時視為沒有可讀的紀錄。
+
+欄位與完整規則見[任務用量](../../contracts/a2a.md#任務用量-usagev1)。
+
 ### 三語 SDK 串流
 
-將上面的完整請求作為 `body`，以探索取得的 `agent` 呼叫。三語 SDK 對 `{a2aHttpUrl}/v1/message:stream` 送出 POST，帶 Bearer、A2A 1.0、receipt/v1 和 resources/v1，接收 `text/event-stream`。每筆 SSE 的多行 data 以換行合併後解析為 JSON，略過心跳。
+將上面的完整請求作為 `body`，以探索取得的 `agent` 呼叫。三語 SDK 對 `{a2aHttpUrl}/v1/message:stream` 送出 POST，帶 Bearer、A2A 1.0、receipt/v1、resources/v1 和 usage/v1，接收 `text/event-stream`。每筆 SSE 的多行 data 以換行合併後解析為 JSON，略過心跳。
 
 | SDK | 自訂 HTTP 與逾時（預設 30 秒） | 讀取與釋放 |
 | --- | --- | --- |
@@ -102,9 +121,12 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 |---|---|---|
 | 預檢查件能力 | SupportsRecovery | supportsRecovery |
 | 只有訊息鍵 | GetTaskByMessageID | getTaskByMessageId |
+| 只有訊息鍵，別名可能已暫停 | RecoverTask | recoverTask |
 | 已知任務編號 | GetTask、SubscribeToTask | getTask、subscribeToTask |
 
 呼叫參數及錯誤處理見 [Go](../../sdks/go/README.md#a2a-recovery-v1)、[Java](../../sdks/java/README.md#a2a-recovery-v1)、[Node.js](../../sdks/node/README.md#a2a-recovery-v1) 與[可執行範例](../../examples/consumer-a2a/README.md)。查件時 SDK 自行讀取名片檢查宣告，毋須每次先呼叫 SupportsRecovery。名片簽章預設不檢查，啟用方式見[驗證名片與成果](#驗證名片與成果)。
+
+別名暫停時不提供名片，GetTaskByMessageID 會因此失敗。對帳程序改用 RecoverTask，它直接查件，以回應的回顯與內容確認結果。使用前須在送件時已驗證名片，並確認宣告 recovery/v1。RecoverTask 不驗證名片，設定名片公鑰也一樣。Gateway 沒有回顯擴充時回報錯誤，不會當成查無。適用狀態見[暫停時的查件](../../contracts/a2a.md#暫停時的查件)。
 
 查件結果為 nil 或 null 時保留待確認。[按訊息鍵查件](../../contracts/a2a.md#按訊息鍵查件)只傳回摘要，不能取代最終成果驗簽。斷線後先查原任務，尚未終止才開新訂閱。每個訂閱都應有取消與逾時，終止後關閉串流。成果下載遇儲存錯誤時重查原任務，不重送 Agent 請求。
 

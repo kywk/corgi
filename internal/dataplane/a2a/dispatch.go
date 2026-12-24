@@ -63,10 +63,13 @@ type TargetMember struct {
 type Route struct {
 	PublicationProjectID string
 	protocol.Publication
-	Revision                  int64
-	Requirements              map[string]string
-	GroupID                   string
-	Members                   []TargetMember
+	Revision     int64
+	Requirements map[string]string
+	GroupID      string
+	Members      []TargetMember
+	// PinnedOutbound means that every member of this revision is Outbound,
+	// including the disabled ones that Members leaves out.
+	PinnedOutbound            bool
 	Remote                    *registry.Interface
 	RemoteMember              *TargetMember
 	RemoteTask, RemoteContext string
@@ -85,6 +88,8 @@ type Repository interface {
 	List(context.Context, protocol.Query) (protocol.Page, error)
 	Push(context.Context, string, string, string, protocol.PushConfig) ([]protocol.PushConfig, error)
 	Evidence(context.Context, protocol.Task) (*scheduler.Receipt, *Resources, error)
+	// Usage returns nil when the latest attempt has no reported usage.
+	Usage(context.Context, protocol.Task) (*TaskUsage, error)
 	RecordRemote(context.Context, Route, protocol.Message, sdk.SendMessageResult) (protocol.Task, error)
 	// Mounts returns mount.ErrRevoked when the Agent may not start new work.
 	Mounts(ctx context.Context, p Route, agentID string) ([]mount.Resource, error)
@@ -101,7 +106,6 @@ type Dispatcher struct {
 	Catalog        Catalog
 	Scheduler      Scheduler
 	Billing        Billing
-	Usage          UsageReconciler
 	KeyRing        *crypto.KeyRing
 	Allowlist      httpkit.UpstreamAllowlist
 	RateLimiter    RateLimiter
@@ -151,7 +155,7 @@ func (d Dispatcher) Session(ctx context.Context, c Caller) (Session, error) {
 		return Session{}, err
 	}
 	s := &dispatch{Dispatcher: d, Caller: c, repo: repo}
-	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence, lookup: s.lookupInitial}, nil
+	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence, Usage: repo.Usage, lookup: s.lookupInitial}, nil
 }
 
 type dispatch struct {
