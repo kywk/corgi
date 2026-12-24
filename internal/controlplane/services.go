@@ -54,19 +54,19 @@ func KeyConsumer(store *identity.Store, directory Directory,
 		for _, grant := range key.Policies {
 			if grant != nil {
 				create = create && grant.CreateSubproject
-				aliases = restrictTargets(aliases, grant.Targets)
+				aliases = restrictTargets(aliases, grant)
 			}
 		}
 		return Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, nil
 	}
 }
 
-func restrictTargets(aliases map[string]bool, targets []string) map[string]bool {
-	if len(targets) == 0 {
+func restrictTargets(aliases map[string]bool, grant *identity.AdminGrant) map[string]bool {
+	if grant.AllTargets() {
 		return aliases
 	}
 	allowed := map[string]bool{}
-	for _, name := range targets {
+	for _, name := range grant.Targets {
 		if aliases == nil || aliases[name] {
 			allowed[name] = true
 		}

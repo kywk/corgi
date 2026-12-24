@@ -23,6 +23,12 @@ type AdminGrant struct {
 	CreateSubproject bool     `json:"createSubproject"`
 }
 
+// AllTargets reports whether the grant covers every alias in its project. A "*"
+// listed with other aliases is not a wildcard.
+func (g *AdminGrant) AllTargets() bool {
+	return len(g.Targets) == 0 || len(g.Targets) == 1 && g.Targets[0] == "*"
+}
+
 type AdminClient struct {
 	ID      string       `json:"accessClient"`
 	Name    string       `json:"name"`
@@ -390,7 +396,7 @@ func (k APIKey) Allows(action, alias string) bool {
 		if !g.Enabled || !slices.Contains(g.Actions, action) {
 			return false
 		}
-		if alias != "" && len(g.Targets) > 0 && !slices.Contains(g.Targets, alias) {
+		if alias != "" && !g.AllTargets() && !slices.Contains(g.Targets, alias) {
 			return false
 		}
 	}
