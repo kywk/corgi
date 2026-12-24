@@ -12,8 +12,12 @@ _Avoid_: 私有任務 API、原生訊息介面
 負責組織、**Project**、**Subproject**、**Published Target**、權限、預算、審核與消費端唯讀探索目錄的獨立 REST API 層。
 
 **A2A Extension**:
-遵循 A2A v1.0 規格、以 URI 命名空間附掛於 AgentCard、Task 或 Artifact `metadata` 的企業擴充資料；下游涵蓋 **Execution Receipt** 與資源快照，上游涵蓋執行期能力（`agent-runtime/v1`）、工頭調度（`manager-dispatch/v1`）與選填用量回報（`usage/v1`）。
+遵循 A2A v1.0 規格、以 URI 命名空間附掛於 AgentCard、Task 或 Artifact `metadata` 的企業擴充資料；下游涵蓋 **Execution Receipt**、資源快照與 **Reported Usage**，上游涵蓋執行期能力（`agent-runtime/v1`）、工頭調度（`manager-dispatch/v1`）與選填用量回報（`usage/v1`）。
 _Avoid_: 私有端點擴充
+
+**Reported Usage**（回報用量）:
+Agent 對單次完成的執行自行回報的模型、Token 數與估計費用。Gateway 記入帳本並交付消費端，但不驗證，也不在 **Execution Receipt** 的簽章範圍內。
+_Avoid_: 帳單、實際費用
 
 ## 組織與授權
 

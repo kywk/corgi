@@ -21,7 +21,7 @@ POST /v1/projects/project1/agents/summary/http/v1/message:send HTTP/1.1
 Host: gateway.example.invalid
 Authorization: Bearer <access_token>
 A2A-Version: 1.0
-A2A-Extensions: https://corgi.internal/ext/receipt/v1, https://corgi.internal/ext/resources/v1
+A2A-Extensions: https://corgi.internal/ext/receipt/v1, https://corgi.internal/ext/resources/v1, https://corgi.internal/ext/usage/v1
 Content-Type: application/a2a+json
 
 {"message":{"messageId":"notes-first","role":"ROLE_USER","parts":[{"data":{"text":"合成筆記"}}]},"configuration":{"returnImmediately":true}}
@@ -33,7 +33,7 @@ Content-Type: application/a2a+json
 
 ## 按訊息鍵查件
 
-`https://corgi.internal/ext/recovery/v1` 是既有 HTTP+JSON ListTasks 的選用擴充。僅當目前呼叫者可讀、發布目標確定全部採本地 Outbound 且支援依鍵查件，才在已簽章的 Agent Card 宣告此能力。
+`https://corgi.internal/ext/recovery/v1` 是既有 HTTP+JSON ListTasks 的選用擴充。僅當目前呼叫者可讀、發布目標確定全部採本地 Outbound 且支援依鍵查件，才在已簽章的 Agent Card 宣告此能力。別名暫停時名片不提供，查件仍可使用，見[暫停時的查件](#暫停時的查件)。
 
 ```json
 {"uri":"https://corgi.internal/ext/recovery/v1","params":{"lookupByMessageId":true,"retention":"taskLifetime"}}
@@ -57,6 +57,22 @@ Corgi-Message-Id: bW0tMQ
 
 名片未宣告、缺少回顯、結果矛盾或權限變動時不可採用回應。無論何種失敗，均不得把一般任務列表的第一筆當作原任務。已知 ID 時直接使用標準 GetTask 與 SubscribeToTask，不依賴本擴充。
 
+### 暫停時的查件
+
+呼叫者仍有 `read` 權限時，下列狀態都能以原訊息鍵查回已受理的任務，首次送件與補件的鍵皆適用：成員停用、群組停用、成員憑證撤銷、發布目標停用，或已發布新版本。是否為本地 Outbound 依任務建立時的發布版本判斷，與成員目前是否停用無關。執行於 Direct 的任務一律拒絕。
+
+| 情況 | 結果 |
+|---|---|
+| 查到任務 | `found` |
+| 沒查到，目標仍能解析（包含目錄顯示 `paused`）且為本地 Outbound | `unknown` 與空陣列 |
+| 沒查到，目標已不能解析，例如發布目標停用 | 與其他操作相同的錯誤 |
+
+只有查件放寬。暫停的別名仍不提供名片，也不接受新訊息或補件。憑證撤銷、失去 `read` 權限，或換成其他 Client、Tenant、Project 時，都查不到任務。
+
+此時無法從名片確認支援查件。送件前先驗證名片並記下是否宣告此能力，對帳時才直接查件。三語 SDK 以 `RecoverTask`（Go）或 `recoverTask`（Java、Node.js）執行，不讀取也不驗證名片。
+
+### 訊息鍵的範圍
+
 同一 Workspace、Project、Client、Tenant 內的首次送件與補件共用鍵空間。兩次操作應各有自己的鍵。同鍵須維持動作、別名、傳入的 contextId、目標 taskId 和資料內容相同，重複補件不重啟任務，內容衝突以 idempotency_conflict 識別。鍵隨任務刪除。遠端轉送不在此保證範圍內。
 
 本地首次送件先檢查授權與速率，再由操作鍵決定是否建立任務。只有新任務檢查併發名額，並在同一交易內寫入操作鍵與任務。額滿拒絕時兩者一併回滾。相同操作的重播仍適用速率限制。
@@ -70,7 +86,8 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
   "capabilities": {
     "extensions": [
       {"uri": "https://corgi.internal/ext/receipt/v1", "required": false},
-      {"uri": "https://corgi.internal/ext/resources/v1", "required": false}
+      {"uri": "https://corgi.internal/ext/resources/v1", "required": false},
+      {"uri": "https://corgi.internal/ext/usage/v1", "required": false}
     ]
   }
 }
@@ -93,6 +110,14 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
     "https://corgi.internal/ext/resources/v1": {
       "skills": [{"resourceId": "res_2", "slug": "summary", "revision": 3, "sha256": "<sha256>", "confirmed": true}],
       "harnesses": [{"resourceId": "res_1", "slug": "format", "revision": 7, "sha256": "<sha256>", "confirmed": false}]
+    },
+    "https://corgi.internal/ext/usage/v1": {
+      "attemptId": "attempt1",
+      "modelProfile": "model-a",
+      "inputTokens": 1200,
+      "outputTokens": 0,
+      "estimatedCost": "0.0125",
+      "currency": "USD"
     }
   }
 }
@@ -100,6 +125,19 @@ Agent Card 在 `capabilities.extensions` 宣告支援項目。消費端在 `A2A-
 
 - **執行回條**。消費端從受信任的 Gateway 取得 `GET /v1/.well-known/jwks.json`，以 `kid` 選擇公鑰，離線驗證 JWS。核對簽署內容、任務識別碼與實際輸出摘要。缺少回條或驗證失敗時，不得標記為已驗證。
 - **任務資源紀錄**。列出最近一次執行交給 Agent 的 Skill 與 Harness 固定版本。`confirmed` 為 true 代表執行端取得全文，自行計算的摘要與紀錄相同，並聲明用於該次執行。false 代表執行端沒有回報，不影響任務結果。紀錄不含內容，也沒有離線簽章。資源日後發布新版時，紀錄不變。
+- **任務用量**。最近一次執行由 Agent 自行回報的模型、Token 數與估計費用。詳見[任務用量](#任務用量-usagev1)。
+
+### 任務用量 usage/v1
+
+用量由 Agent 自行回報。Gateway 只檢查格式並記入帳本，不驗證數字是否正確，也不在執行回條的簽章範圍內。請勿當作帳單或不可否認的證據。
+
+- `estimatedCost` 是十進位字串，與 `currency` 一起提供。以十進位型別計算，避免轉成浮點數。
+- `modelProfile`、`inputTokens`、`outputTokens` 沒有回報時省略，回報 0 時顯示 0。
+- 沒有紀錄時整個鍵省略，這不代表免費。原因包含 Agent 沒有回報、回報格式無效、寫入帳本失敗，或任務不是 `TASK_STATE_COMPLETED`。失敗、取消與拒絕的任務不記錄用量。
+- 只看最近一次執行。它沒有紀錄時，不會改用較早一次的用量。委派出去的子任務各自記錄，不會加總到父任務。
+- 帳本與完成狀態在同一次交易寫入。讀到完成狀態時，用量已經確定。寫入帳本失敗不影響任務完成。
+- 送件、查件、列表、串流的完成事件與重新訂閱回傳相同內容，HTTP+JSON 與 JSON-RPC 皆同。按訊息鍵查件只協商 `recovery/v1`，取得任務 ID 後再查件即可讀取用量。
+- 啟用後，這個鍵只會是帳本的紀錄。上游在串流事件中夾帶的同名資料會先移除。沒有列出這個 URI 時，回應與先前相同。
 
 ## 驗證名片簽章
 
