@@ -197,3 +197,15 @@ Gateway 盡力將 operation=cancel 送往原工作階段。可信 Outbound 監�
 GetTask 和依 messageId 查回的 Task.metadata["https://corgi.internal/ext/stop/v1"] 由 Gateway 提供 taskId、attemptId、agentId（已認證 Agent）、canceledAtMs，收到可信回報才增加 stoppedAtMs、releasedAtMs。僅對取消時仍有唯一一次執行的本地 Outbound 任務提供。查無、拒權、非取消終態、識別不符、缺時間、順序錯誤或多次嘗試一律待確認。信任邊界為受信 Gateway 連線及受管節點對其程序與槽位的觀測，無離線簽章。Direct、遠端及未實作回報的節點無法確認。消費端另核對外部副作用與子任務。
 
 每次寫入 execution.stop 均重新核對本次連線的原憑證、節點身分與啟用範圍。撤銷、輪替或到期後，舊 WebSocket 即使仍連線也不能新增或補齊觀測。既有證據保留，缺項仍待確認。同一節點可用有效憑證重新連線、註冊並重送原始觀測。
+
+### Outbound 領件與取消補送
+
+受管宿主在啟動工作前，透過派工的連線送出領件。correlationId 使用獨立請求識別碼。範例中的 version 取自 a2a.request。
+
+```json
+{"frameType":"execution.claim","correlationId":"c","payload":{"projectId":"consumer","taskId":"t","attemptId":"a","version":2}}
+```
+
+Gateway 依原派工、登入節點、專案、版本與有效租約核對，將首次領件時間寫入 outbound.dispatch。取得對應 taskId、attemptId 及 status=claimed 的 ACK 才能執行。單次嘗試的 GetTask 與 messageId 查回在 metadata 的 `https://corgi.internal/ext/claim/v1` 提供 taskId、attemptId、agentId、claimedAtMs。此紀錄證明受管宿主已領件，無法證明模型已啟動。派工投遞 ACK、進度及 stop 都不會建立領件。
+
+取消沿用 a2a.request 的 cancel。register 和 heartbeat 的 ACK 可附 cancellations 陣列，每筆為 projectId、taskId、attemptId，供相同節點重連或漏收後補查。重複通知須冪等處理。已領件的容量跨連線保留，取消、逾時、退出單項回報與心跳都不能歸還。原代次的 execution.stop 含有效退出與本地釋放時間後，Gateway 才歸還一次。收到 release_pending 時重送原值。未支援停止回報的節點取消後需要人工對帳。

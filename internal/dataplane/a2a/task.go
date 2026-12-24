@@ -104,6 +104,12 @@ func (h handler) task(ctx context.Context, t protocol.Task) (*a2a.Task, error) {
 	if err := h.attach(ctx, t, out); err != nil {
 		return nil, a2a.ErrInternalError
 	}
+	if len(t.Claim) > 0 {
+		if out.Metadata == nil {
+			out.Metadata = map[string]any{}
+		}
+		out.Metadata["https://corgi.internal/ext/claim/v1"] = t.Claim
+	}
 	if state == a2a.TaskStateCanceled && len(t.Stop) > 0 {
 		if out.Metadata == nil {
 			out.Metadata = map[string]any{}

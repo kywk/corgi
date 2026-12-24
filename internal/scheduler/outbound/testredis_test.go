@@ -18,6 +18,7 @@ import (
 
 	r "github.com/redis/go-redis/v9"
 	"github.com/whippet/corgi/internal/platform/redis"
+	"github.com/whippet/corgi/internal/testredis"
 )
 
 func openTestRedis(t *testing.T) r.UniversalClient {
@@ -311,19 +312,23 @@ func (m *memRedis) execEval(conn net.Conn, cmd string, args []string) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	scripts := testredis.ExecutionScripts{
+		Get: func(k string) string { e, _ := m.getAlive(k); return e.val },
+		Put: func(k, v string, expiry time.Time) {
+			e := m.kv[k]
+			e.val = v
+			if !expiry.IsZero() {
+				e.expiresAt = expiry
+			}
+			m.kv[k] = e
+		},
+		Delete: func(k string) { delete(m.kv, k) }, Lists: m.lists,
+	}
+	if reply := scripts.Eval(src, keys, argv); reply != "" {
+		_, _ = conn.Write([]byte(reply))
+		return
+	}
 	switch {
-	case strings.Contains(src, "ARGV[4]"):
-		old, ok := m.getAlive(keys[0])
-		if argv[3] == "0" && (!ok || old.val != argv[0]) {
-			_, _ = conn.Write([]byte(":0\r\n"))
-			return
-		}
-		ms, _ := strconv.Atoi(argv[2])
-		expiry := time.Now().Add(time.Duration(ms) * time.Millisecond)
-		for i, key := range keys {
-			m.kv[key] = memEntry{val: argv[i], expiresAt: expiry}
-		}
-		_, _ = conn.Write([]byte(":1\r\n"))
 	case strings.Contains(src, "availableSlots") && strings.Contains(src, "- 1"):
 		sess, ok1 := m.getAlive(keys[0])
 		rtEntry, ok2 := m.getAlive(keys[1])
@@ -342,7 +347,7 @@ func (m *memRedis) execEval(conn net.Conn, cmd string, args []string) {
 		m.kv[keys[1]] = rtEntry
 		_, _ = fmt.Fprintf(conn, "$%d\r\n%s\r\n", len(sess.val), sess.val)
 	case strings.Contains(src, "availableSlots") && strings.Contains(src, "+ 1"):
-		if len(keys) == 4 {
+		if len(keys) == 5 {
 			stored, ok := m.getAlive(keys[2])
 			if !ok || stored.val != argv[1] {
 				_, _ = conn.Write([]byte(":0\r\n"))
@@ -350,6 +355,7 @@ func (m *memRedis) execEval(conn net.Conn, cmd string, args []string) {
 			}
 			delete(m.kv, keys[2])
 			delete(m.lists, keys[3])
+			scripts.Remove(keys[4], argv[2])
 		}
 		if current, ok := m.getAlive(keys[1]); !ok || current.val != argv[0] {
 			_, _ = conn.Write([]byte(":0\r\n"))

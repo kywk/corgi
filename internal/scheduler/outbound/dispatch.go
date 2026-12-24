@@ -158,7 +158,9 @@ func (h *Hub) dispatchFrameToSession(ctx context.Context, ws, proj, agentID, ses
 func (h *Hub) recoverFailedDispatch(ctx context.Context, att scheduler.Attempt, agent scheduler.AgentKey, meta attemptMeta) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_, _ = h.releaseSlot(cleanup, agent, meta)
+	if _, err := h.releaseSlot(cleanup, agent, meta); err != nil {
+		return
+	}
 	if h.tasks != nil {
 		_ = h.tasks.ResetAttemptToSubmitted(cleanup, att)
 	}
@@ -166,34 +168,35 @@ func (h *Hub) recoverFailedDispatch(ctx context.Context, att scheduler.Attempt, 
 
 // ReleaseAttempt returns a slot only for the original task, agent and session.
 func (h *Hub) ReleaseAttempt(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, id string) error {
-	_, err := h.takeAttempt(ctx, key, agent, id)
-	return err
-}
-
-func (h *Hub) takeAttempt(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, id string) (string, error) {
-	meta, err := h.resolveAttemptMeta(ctx, agent, id, A2AEventPayload{})
-	if err != nil {
-		return "", err
-	}
-	if key.WorkspaceID != meta.WorkspaceID || key.ProjectID != meta.ProjectID || key.TaskID != meta.TaskID {
-		return "", ErrUnauthorized
-	}
-	ok, err := h.releaseSlot(ctx, agent, meta)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", ErrUnavailable
-	}
-	return meta.Session, nil
-}
-
-// CancelTask consumes the slot and routes cancellation only to its original owner.
-func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, attemptID string) error {
-	session, err := h.takeAttempt(ctx, key, agent, attemptID)
+	meta, err := h.ownedAttempt(ctx, key, agent, id)
 	if err != nil {
 		return err
 	}
+	ok, err := h.releaseSlot(ctx, agent, meta)
+	if err == nil && !ok {
+		return ErrUnavailable
+	}
+	return err
+}
+
+func (h *Hub) ownedAttempt(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, id string) (attemptMeta, error) {
+	meta, err := h.resolveAttemptMeta(ctx, agent, id, A2AEventPayload{})
+	if err == nil && (key.WorkspaceID != meta.WorkspaceID || key.ProjectID != meta.ProjectID || key.TaskID != meta.TaskID) {
+		return attemptMeta{}, ErrUnauthorized
+	}
+	return meta, err
+}
+
+// CancelTask retains the slot and routes cancellation only to its original owner.
+func (h *Hub) CancelTask(ctx context.Context, key scheduler.TaskKey, agent scheduler.AgentKey, attemptID string) error {
+	meta, err := h.ownedAttempt(ctx, key, agent, attemptID)
+	if err != nil {
+		return err
+	}
+	if err = h.hold(ctx, agent, meta, "cancel"); err != nil {
+		return err
+	}
+	session := meta.Session
 	payload, err := json.Marshal(A2ARequestPayload{Operation: "cancel", ProjectID: key.ProjectID, TaskID: key.TaskID, AttemptID: attemptID})
 	if err != nil {
 		return err

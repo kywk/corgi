@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 )
 
 type stopAuth struct {
+	hub        *outbound.Hub
 	engine     *scheduler.Engine
 	credential string
 	reconnect  func(string)
@@ -43,6 +45,7 @@ func (f stopFixture) check(t *testing.T) recoveredExecution {
 	if json.Unmarshal(f.read().Payload, &claim) != nil || claim.TaskID != id {
 		t.Fatal("wrong claim")
 	}
+	f.claim(t, claim)
 	var slot sync.Mutex
 	slot.Lock()
 	worker := exec.CommandContext(ctx, "cat")
@@ -70,6 +73,7 @@ func (f stopFixture) check(t *testing.T) recoveredExecution {
 		t.Fatal("wrong cancel")
 	}
 	f.verify(t, notice, "pending")
+	f.capacity(t, false)
 	if _, err = io.WriteString(inputPipe, id); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +112,7 @@ func (f stopFixture) report(t *testing.T, notice outbound.A2ARequestPayload, slo
 	f.rejectRevoked(t, notice, submit)
 	submit(outbound.FrameAck)
 	f.verify(t, notice, "exited")
+	f.capacity(t, false)
 	slot.Unlock()
 	if !slot.TryLock() {
 		t.Fatal("slot unavailable")
@@ -116,7 +121,9 @@ func (f stopFixture) report(t *testing.T, notice outbound.A2ARequestPayload, slo
 	report["releasedAtMs"] = time.Now().UnixMilli()
 	f.rejectRotated(t, notice, submit)
 	submit(outbound.FrameAck)
+	f.capacity(t, true)
 	submit(outbound.FrameAck)
+	f.capacity(t, false)
 	report["stoppedAtMs"] = 1
 	submit(outbound.FrameError)
 	f.verify(t, notice, "released")
@@ -185,4 +192,53 @@ func (f stopFixture) rejectRotated(t *testing.T, n outbound.A2ARequestPayload, s
 		t.Fatal(err)
 	}
 	f.auth.reconnect(fresh)
+}
+
+func (f stopFixture) capacity(t *testing.T, want bool) {
+	t.Helper()
+	_, err := f.auth.hub.ClaimSlot(t.Context(), "w", "proj-1", f.node)
+	if want && err != nil || !want && !errors.Is(err, outbound.ErrUnavailable) {
+		t.Fatalf("claimable want %v, err %v", want, err)
+	}
+}
+
+func (f stopFixture) claim(t *testing.T, n outbound.A2ARequestPayload) {
+	t.Helper()
+	read := func() map[string]any {
+		task, err := f.client.GetTask(t.Context(), f.agent, n.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		md, _ := task["metadata"].(map[string]any)
+		if md[corgi.StopURI] != nil {
+			t.Fatal("stop before cancellation")
+		}
+		claim, _ := md["https://corgi.internal/ext/claim/v1"].(map[string]any)
+		return claim
+	}
+	if read() != nil {
+		t.Fatal("delivery alone certified a claim")
+	}
+	c := outbound.Claim{ExecutionRef: outbound.ExecutionRef{ProjectID: n.ProjectID, TaskID: n.TaskID, AttemptID: n.AttemptID}, Version: n.Version}
+	var first any
+	for _, version := range []int64{n.Version + 1, n.Version, n.Version} {
+		c.Version = version
+		raw, _ := json.Marshal(c)
+		f.send(outbound.Frame{FrameType: outbound.FrameClaim, CorrelationID: "claim", Payload: raw})
+		reply := f.read()
+		if version != n.Version {
+			if reply.FrameType != outbound.FrameError || read() != nil {
+				t.Fatal("wrong generation accepted")
+			}
+			continue
+		}
+		claim := read()
+		if reply.FrameType != outbound.FrameAck || claim["attemptId"] != n.AttemptID || claim["taskId"] != n.TaskID || claim["agentId"] != f.node || claim["claimedAtMs"] == nil {
+			t.Fatalf("missing claim %v, %s", claim, reply.Payload)
+		}
+		if first != nil && first != claim["claimedAtMs"] {
+			t.Fatal("claim changed on retry")
+		}
+		first = claim["claimedAtMs"]
+	}
 }

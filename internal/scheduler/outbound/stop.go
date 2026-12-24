@@ -36,7 +36,10 @@ func (h *Hub) handleStop(ctx context.Context, agent scheduler.AgentKey, f Frame)
 	if err := store.recordStop(ctx, agent, r); err != nil {
 		return errorFrame(f.CorrelationID, "stop_rejected", "unconfirmed observation")
 	}
-	return ackFrame(f.CorrelationID, AckPayload{Status: "recorded"})
+	if r.Released != nil && h.releaseStopped(ctx, agent, r) != nil {
+		return errorFrame(f.CorrelationID, "release_pending", "retry original report")
+	}
+	return ackFrame(f.CorrelationID, AckPayload{Status: "recorded", TaskID: r.TaskID, AttemptID: r.AttemptID})
 }
 
 // The row lock taken by UPDATE serializes retries. A late exit-only observation

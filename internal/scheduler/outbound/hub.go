@@ -138,8 +138,10 @@ return sess`)
 
 	releaseSlotScript = redis.NewScript(`
 if KEYS[3] then
+  if ARGV[4] == '0' and redis.call('HEXISTS',KEYS[5],ARGV[3]) == 1 then return -1 end
   if redis.call('GET', KEYS[3]) ~= ARGV[2] then return 0 end
   redis.call('DEL', KEYS[3], KEYS[4])
+  redis.call('HDEL',KEYS[5],ARGV[3])
 end
 if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
 local raw = redis.call('GET', KEYS[1])
@@ -148,6 +150,7 @@ local rt = cjson.decode(raw)
 if not rt then return 0 end
 local cur = tonumber(rt['availableSlots']) or 0
 local maxS = tonumber(rt['maxSlots']) or 1
+if KEYS[5] then maxS = maxS-redis.call('HLEN',KEYS[5]) end
 if cur >= maxS then return cur end
 cur = cur + 1
 rt['availableSlots'] = cur
@@ -313,6 +316,10 @@ func (h *Hub) ClaimSlot(ctx context.Context, ws, proj, agentID string) (string, 
 // Consume the exact attempt record once, even if its session has disconnected.
 // Only a failed claim before metadata was stored can omit the attempt.
 func (h *Hub) releaseSlot(ctx context.Context, agent scheduler.AgentKey, meta attemptMeta) (bool, error) {
+	return h.returnCapacity(ctx, agent, meta, false)
+}
+
+func (h *Hub) returnCapacity(ctx context.Context, agent scheduler.AgentKey, meta attemptMeta, finished bool) (bool, error) {
 	ws, proj, id := agent.WorkspaceID, agent.ProjectID, agent.AgentID
 	if meta.Session == "" || ws == "" || proj == "" || id == "" {
 		return false, ErrInvalidPayload
@@ -324,10 +331,13 @@ func (h *Hub) releaseSlot(ctx context.Context, agent scheduler.AgentKey, meta at
 		if err != nil {
 			return false, err
 		}
-		keys = append(keys, h.keys.attempt(meta.AttemptID), h.keys.artifacts(meta.AttemptID))
-		args = append(args, string(raw))
+		keys = append(keys, h.keys.attempt(meta.AttemptID), h.keys.artifacts(meta.AttemptID), h.keys.holds(agent))
+		args = append(args, string(raw), meta.AttemptID, finished)
 	}
 	n, err := redis.EvalScript(ctx, h.redis, releaseSlotScript, keys, args...).Int()
+	if n < 0 {
+		return false, scheduler.ErrConflict
+	}
 	return n > 0, err
 }
 

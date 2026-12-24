@@ -246,7 +246,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		"name": "mgr", "version": "1.0.0",
 		"capabilities": map[string]any{"extensions": []map[string]any{{
 			"uri":    outbound.AgentRuntimeExtURI,
-			"params": map[string]any{"role": "manager", "modelProfile": "opus", "maxSlots": 2, "availableSlots": 2},
+			"params": map[string]any{"role": "manager", "modelProfile": "opus", "maxSlots": 1, "availableSlots": 1},
 		}}},
 	})
 	sendWS(outbound.Frame{FrameType: outbound.FrameRegister, CorrelationID: "reg-m", Payload: mgrCard})
@@ -402,7 +402,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 		t.Fatalf("expected 3 cost ledger entries (direct+worker+manager), got %+v", costs)
 	}
 	auth := stopAuth{
-		engine: engine, credential: mgrCred["credential"].(map[string]any)["credentialId"].(string),
+		hub: hub, engine: engine, credential: mgrCred["credential"].(map[string]any)["credentialId"].(string),
 		reconnect: func(token string) {
 			conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
 			must(err)

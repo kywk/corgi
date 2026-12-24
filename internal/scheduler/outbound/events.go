@@ -26,6 +26,8 @@ func (h *Hub) ProcessFrame(ctx context.Context, agent scheduler.AgentKey, sessio
 		sessionVal = current
 	}
 	switch frame.FrameType {
+	case FrameClaim:
+		return h.handleClaim(ctx, agent, sessionVal, frame)
 	case FrameStop:
 		return h.handleStop(ctx, agent, frame)
 	case FrameHeartbeat:
@@ -76,10 +78,12 @@ func (h *Hub) handleRegister(ctx context.Context, agent scheduler.AgentKey, sess
 	if sessionVal == "lp:"+agent.AgentID {
 		owner += ":" + rand.Text()
 	}
-	if err := h.saveSessionAndRuntime(ctx, agent, owner, state, true); err != nil {
+	pending, err := h.saveSessionAndRuntime(ctx, agent, owner, &state, true)
+	if err != nil {
 		return errorFrame(frame.CorrelationID, "redis_error", err.Error())
 	}
 	if h.catalog != nil {
+		reg.RuntimeMeta.AvailableSlots = state.AvailableSlots
 		metaJSON, _ := json.Marshal(reg.RuntimeMeta)
 		scope := catalog.Scope{WorkspaceID: agent.WorkspaceID, ProjectID: agent.ProjectID}
 		if err := h.catalog.UpdateAgentRuntime(ctx, scope, agent.AgentID, reg.AgentCard, metaJSON, now); err != nil {
@@ -92,6 +96,7 @@ func (h *Hub) handleRegister(ctx context.Context, agent scheduler.AgentKey, sess
 	_, sessID, _ := strings.Cut(sessionVal, ":")
 	return ackFrame(frame.CorrelationID, AckPayload{
 		SessionID:           sessID,
+		Cancellations:       pending,
 		InstanceID:          h.instanceID,
 		HeartbeatIntervalMs: h.heartbeatInterval.Milliseconds(),
 		Status:              "registered",
@@ -107,7 +112,8 @@ func (h *Hub) handleHeartbeat(ctx context.Context, agent scheduler.AgentKey, ses
 	if err != nil {
 		return errorFrame(frame.CorrelationID, "invalid_heartbeat", err.Error())
 	}
-	if err := h.saveSessionAndRuntime(ctx, agent, sessionVal, state, false); err != nil {
+	pending, err := h.saveSessionAndRuntime(ctx, agent, sessionVal, &state, false)
+	if err != nil {
 		if errors.Is(err, ErrUnauthorized) {
 			return errorFrame(frame.CorrelationID, "forbidden", "inactive session")
 		}
@@ -126,7 +132,7 @@ func (h *Hub) handleHeartbeat(ctx context.Context, agent scheduler.AgentKey, ses
 	if state.AvailableSlots > 0 {
 		h.wakeAgentBestEffort(agent)
 	}
-	return ackFrame(frame.CorrelationID, AckPayload{Status: "ok"})
+	return ackFrame(frame.CorrelationID, AckPayload{Status: "ok", Cancellations: pending})
 }
 
 func (h *Hub) mergeRuntimeState(ctx context.Context, agent scheduler.AgentKey, hb HeartbeatPayload) (RuntimeState, error) {
@@ -160,26 +166,48 @@ func (h *Hub) mergeRuntimeState(ctx context.Context, agent scheduler.AgentKey, h
 }
 
 var saveSessionScript = redis.NewScript(`
-if ARGV[4] == '0' and redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+if ARGV[4] == '0' and redis.call('GET', KEYS[1]) ~= ARGV[1] then return '' end
+local rt = cjson.decode(ARGV[2])
+local limit = math.max(0,rt.maxSlots-redis.call('HLEN',KEYS[3]))
+if rt.availableSlots > limit then
+ rt.availableSlots = limit
+ ARGV[2] = cjson.encode(rt)
+end
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
 redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-return 1`)
+local reply = tostring(rt.availableSlots)
+for _,v in ipairs(redis.call('HVALS',KEYS[3])) do
+ if v ~= '' then reply = reply .. '\n' .. v end
+end
+return reply`)
 
-func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKey, sessionVal string, state RuntimeState, register bool) error {
+func (h *Hub) saveSessionAndRuntime(ctx context.Context, agent scheduler.AgentKey, sessionVal string, state *RuntimeState, register bool) ([]ExecutionRef, error) {
 	raw, err := json.Marshal(state)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sk := h.keys.session(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
 	rk := h.keys.runtime(agent.WorkspaceID, agent.ProjectID, agent.AgentID)
-	saved, err := redis.EvalScript(ctx, h.redis, saveSessionScript, []string{sk, rk}, sessionVal, string(raw), h.sessionTTL.Milliseconds(), register).Int()
+	saved, err := redis.EvalScript(ctx, h.redis, saveSessionScript, []string{sk, rk, h.keys.holds(agent)}, sessionVal, string(raw), h.sessionTTL.Milliseconds(), register).Text()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if saved != 1 {
-		return ErrUnauthorized
+	if saved == "" {
+		return nil, ErrUnauthorized
 	}
-	return nil
+	parts := strings.Split(saved, "\n")
+	if json.Unmarshal([]byte(parts[0]), &state.AvailableSlots) != nil {
+		return nil, ErrInvalidPayload
+	}
+	var pending []ExecutionRef
+	for _, v := range parts[1:] {
+		var ref ExecutionRef
+		if json.Unmarshal([]byte(v), &ref) != nil {
+			return nil, ErrInvalidPayload
+		}
+		pending = append(pending, ref)
+	}
+	return pending, nil
 }
 
 func (h *Hub) handleA2AResponse(ctx context.Context, agent scheduler.AgentKey, sessionVal string, frame Frame) Frame {

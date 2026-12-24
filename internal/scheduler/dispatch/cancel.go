@@ -16,7 +16,7 @@ import (
 )
 
 // CancelChildren iteratively cancels all non-terminal descendant tasks of parentTaskID,
-// forwards cancel signals to assigned workers, and releases slots and budget reservations.
+// forwards cancel signals to assigned workers, and releases budget reservations.
 func (s *Service) CancelChildren(ctx context.Context, workspaceID, projectID, parentTaskID string) error {
 	if workspaceID == "" || projectID == "" || parentTaskID == "" {
 		return nil

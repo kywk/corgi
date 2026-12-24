@@ -237,8 +237,8 @@ func TestDispatchEngineUnitInvariants(t *testing.T) {
 		t.Fatal("expected budget reservation released on cancel cascade")
 	}
 	st, _, _ = hub.RuntimeState(ctx, "ws", "parent", "w-fast")
-	if st.AvailableSlots != 3 {
-		t.Fatalf("expected outbound slot released back to 3 on cancel cascade, got %d", st.AvailableSlots)
+	if st.AvailableSlots != 2 {
+		t.Fatalf("expected canceled execution to retain its slot, got %d", st.AvailableSlots)
 	}
 	direct.mu.Lock()
 	dirCancelCount := len(direct.canceled)

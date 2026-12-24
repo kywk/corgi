@@ -69,7 +69,11 @@ func TestAttemptReleaseOwnership(t *testing.T) {
 				wg.Go(func() { release(task.TaskKey) })
 			}
 			wg.Wait()
-			check(1)
+			if cancel {
+				check(0)
+			} else {
+				check(1)
+			}
 		})
 	}
 }

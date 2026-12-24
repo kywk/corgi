@@ -36,7 +36,7 @@ type Frame struct {
 
 func ValidFrameType(ft string) bool {
 	switch ft {
-	case FrameStop, FrameRegister, FrameHeartbeat, FrameA2ARequest, FrameA2AEvent,
+	case FrameClaim, FrameStop, FrameRegister, FrameHeartbeat, FrameA2ARequest, FrameA2AEvent,
 		FrameA2AResponse, FrameDispatchRoster, FrameAck, FrameError:
 		return true
 	default:
@@ -155,12 +155,13 @@ type RosterResponsePayload struct {
 }
 
 type AckPayload struct {
-	SessionID           string `json:"sessionId,omitempty"`
-	InstanceID          string `json:"instanceId,omitempty"`
-	HeartbeatIntervalMs int64  `json:"heartbeatIntervalMs,omitempty"`
-	AttemptID           string `json:"attemptId,omitempty"`
-	TaskID              string `json:"taskId,omitempty"`
-	Status              string `json:"status,omitempty"`
+	Cancellations       []ExecutionRef `json:"cancellations,omitempty"`
+	SessionID           string         `json:"sessionId,omitempty"`
+	InstanceID          string         `json:"instanceId,omitempty"`
+	HeartbeatIntervalMs int64          `json:"heartbeatIntervalMs,omitempty"`
+	AttemptID           string         `json:"attemptId,omitempty"`
+	TaskID              string         `json:"taskId,omitempty"`
+	Status              string         `json:"status,omitempty"`
 }
 
 type ErrorPayload struct {

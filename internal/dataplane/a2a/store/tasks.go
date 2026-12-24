@@ -76,8 +76,8 @@ func scan(row pgx.Row) (protocol.Task, error) {
 func (s Tasks) Get(ctx context.Context, alias, id string, results bool) (protocol.Task, error) {
 	args := s.args(alias, id)
 	t, err := scan(s.Pool.QueryRow(ctx, `SELECT `+fields+` FROM scheduler_tasks t WHERE `+owner+` AND t.alias=$5 AND t.task_id=$6`, args...))
-	if err == nil && results && t.Status == "cancelled" {
-		err = s.loadStop(ctx, &t)
+	if err == nil && results {
+		err = s.loadExecution(ctx, &t)
 	}
 	if err != nil || !results || t.Status != "succeeded" {
 		return t, err

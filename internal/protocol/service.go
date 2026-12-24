@@ -34,7 +34,7 @@ type Message struct {
 	Input                               json.RawMessage
 }
 type Task struct {
-	Stop                                 json.RawMessage `json:"-"`
+	Claim, Stop                          json.RawMessage `json:"-"`
 	ID, ContextID, Alias, Status, Reason string
 	CreatedAt, UpdatedAt                 time.Time
 	Version                              int64

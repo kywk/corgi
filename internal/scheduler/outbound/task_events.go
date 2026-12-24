@@ -152,7 +152,7 @@ func (h *Hub) applyTaskState(ctx context.Context, agent scheduler.AgentKey, corr
 	if _, _, err := h.engine.FinishAttempt(ctx, agent, meta.AttemptID, meta.Version, status, parts); err != nil {
 		return errorFrame(corrID, "finish_failed", err.Error())
 	}
-	_, _ = h.releaseSlot(ctx, agent, meta)
+	_, _ = h.returnCapacity(ctx, agent, meta, true)
 	_ = h.publishTaskEvent(ctx, TaskEvent{
 		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
 		Status: string(status), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
@@ -165,7 +165,7 @@ func (h *Hub) pauseAttempt(ctx context.Context, agent scheduler.AgentKey, corrID
 	if _, err := h.engine.PauseForInput(ctx, agent, meta.AttemptID, meta.Version, parts); err != nil {
 		return errorFrame(corrID, "pause_failed", err.Error())
 	}
-	_, _ = h.releaseSlot(ctx, agent, meta)
+	_, _ = h.returnCapacity(ctx, agent, meta, true)
 	_ = h.publishTaskEvent(ctx, TaskEvent{
 		TaskID: meta.TaskID, ContextID: ev.ContextID, AttemptID: meta.AttemptID,
 		Status: string(scheduler.InputRequired), Final: true, Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
@@ -185,7 +185,7 @@ func (h *Hub) completeAttempt(ctx context.Context, agent scheduler.AgentKey, cor
 	if err != nil {
 		return errorFrame(corrID, "finish_failed", err.Error())
 	}
-	_, _ = h.releaseSlot(ctx, agent, meta)
+	_, _ = h.returnCapacity(ctx, agent, meta, true)
 
 	eventMeta := map[string]any{}
 	maps.Copy(eventMeta, ev.Metadata)

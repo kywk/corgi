@@ -137,3 +137,5 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 ### 取消後查證退出與釋放
 
 保留原始 taskId，以 GetTask 查回。若取消回應遺失，也可用支援復原的原 messageId 查回。從可信 Gateway 回傳的 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1) 保存 attemptId、agentId 與取消時間，對照既有執行紀錄。三語 SDK 的判定函式只接受取消終態、三個識別碼吻合，且取消、程序退出、槽位釋放時間依序成立且不在未來的 Task。原有呼叫與逾時預設不變。缺證、時鐘偏差、查詢錯誤或判定為 false 時保留待確認，禁止重派。重新查詢或人工對帳，勿自行補值。
+
+對受管 Outbound，先從 GetTask 或 messageId 查回的 `metadata["https://corgi.internal/ext/claim/v1"]` 讀取 Gateway 領件紀錄。核對原站、任務與執行節點，獨立保存 taskId、attemptId、agentId 及 claimedAtMs，再以三語 SDK 既有停止判定函式核對 stop/v1。不得從待驗 stop 反填預期代次。缺少領件、多次嘗試、領件晚於取消或未能確認釋放時，保留待查。

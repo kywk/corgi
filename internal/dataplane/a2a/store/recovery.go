@@ -18,14 +18,18 @@ func (s Tasks) LookupInitial(ctx context.Context, alias, messageID string) (prot
 	if errors.Is(err, protocol.ErrMissing) {
 		return protocol.Task{}, false, nil
 	}
-	if err == nil && t.Status == "cancelled" {
-		err = s.loadStop(ctx, &t)
+	if err == nil {
+		err = s.loadExecution(ctx, &t)
 	}
 	return t, err == nil, err
 }
 
-func (s Tasks) loadStop(ctx context.Context, t *protocol.Task) error {
+func (s Tasks) loadExecution(ctx context.Context, t *protocol.Task) error {
 	return s.Pool.QueryRow(ctx, `SELECT (SELECT e.payload FROM scheduler_tasks t
  JOIN scheduler_task_events e USING(workspace_id,project_id,task_id,version)
- WHERE `+owner+` AND t.task_id=$5 AND t.status='canceled' AND e.event_type='execution.stop')`, s.args(t.ID)...).Scan(&t.Stop)
+ WHERE `+owner+` AND t.task_id=$5 AND t.status='canceled' AND e.event_type='execution.stop'),
+ (SELECT e.payload->'claim' FROM scheduler_tasks t JOIN scheduler_task_events e USING(workspace_id,project_id,task_id)
+ WHERE `+owner+` AND t.task_id=$5 AND e.event_type='outbound.dispatch' AND e.payload ? 'claim'
+ AND (SELECT count(*) FROM scheduler_task_attempts x WHERE
+ (x.workspace_id,x.project_id,x.task_id)=(t.workspace_id,t.project_id,t.task_id))=1)`, s.args(t.ID)...).Scan(&t.Stop, &t.Claim)
 }
