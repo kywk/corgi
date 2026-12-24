@@ -22,6 +22,7 @@ type accUpstream struct {
 	report     map[string]any
 	state      sdk.TaskState
 	wholeTask  bool
+	asMessage  bool
 	callsTotal int
 }
 
@@ -91,7 +92,16 @@ func (u *accUpstream) message() *sdk.Message {
 func (u *accUpstream) SendMessage(context.Context, *sdk.SendMessageRequest) (sdk.SendMessageResult, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.asMessage {
+		return u.message(), nil
+	}
 	return u.task(u.state), nil
+}
+
+func (u *accUpstream) answerWithMessage() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.asMessage = true
 }
 
 func (u *accUpstream) GetTask(context.Context, *sdk.GetTaskRequest) (*sdk.Task, error) {

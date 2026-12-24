@@ -37,6 +37,8 @@ test('acceptance: reportedUsage tells unreported from zero', () => {
   for (const field of ['modelProfile', 'inputTokens', 'outputTokens']) assert.equal(bare[field], undefined, field)
   assert.equal(bare.estimatedCost, '0')
   const cost = { estimatedCost: '1', currency: 'USD' }
+  assert.deepEqual({ ...read({ ...cost, attemptId: 'x', inputTokens: null, outputTokens: 3 }) },
+    { ...cost, attemptId: 'x', modelProfile: undefined, inputTokens: undefined, outputTokens: 3 })
   for (const usage of [undefined, null, 'x', {}, { currency: 'USD' }, { estimatedCost: '1' },
     { ...cost, estimatedCost: 1 }, { ...cost, currency: 2 }, { ...cost, estimatedCost: null },
     { ...cost, inputTokens: -1 }, { ...cost, outputTokens: -1 }, { ...cost, inputTokens: 1.5 },

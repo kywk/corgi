@@ -90,6 +90,10 @@ func TestAcceptanceReportedUsage(t *testing.T) {
 	if bare == nil || bare.InputTokens != nil || bare.OutputTokens != nil || bare.ModelProfile != "" || bare.EstimatedCost != "0" {
 		t.Fatalf("%+v", bare)
 	}
+	null := ReportedUsage(accTask(t, `{"attemptId":"x","estimatedCost":"1","currency":"USD","inputTokens":null,"outputTokens":3}`))
+	if null == nil || null.InputTokens != nil || null.OutputTokens == nil || *null.OutputTokens != 3 || null.AttemptID != "x" || null.EstimatedCost != "1" {
+		t.Fatalf("a null token count: %+v", null)
+	}
 	for _, usage := range []string{
 		`null`, `"x"`, `[]`, `{}`,
 		`{"currency":"USD"}`, `{"estimatedCost":"1"}`,

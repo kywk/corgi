@@ -223,6 +223,11 @@ func TestAcceptanceUsageOwnershipAndAttempts(t *testing.T) { // A2
 	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
  SELECT 'manual',workspace_id,project_id,task_id,attempt_id,999,'XXX','manual' FROM billing_cost_ledger WHERE task_id=$1`, id)
 	f.wantUsage(f.get("node", id, accUsage), accContent())
+	// Without a report, a row from another source is not usage.
+	bare := f.reported(w, "bare", nil)
+	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
+ SELECT 'manual-bare',workspace_id,project_id,task_id,attempt_id,999,'XXX','manual' FROM scheduler_task_attempts WHERE task_id=$1`, bare)
+	f.wantUsage(f.get("node", bare, accUsage), nil)
 
 	other := f.key("ac_other", "other-key")
 	res := f.do(accReq{method: "GET", path: "agents/node/http/v1/tasks/" + id, key: other, ext: accUsage})

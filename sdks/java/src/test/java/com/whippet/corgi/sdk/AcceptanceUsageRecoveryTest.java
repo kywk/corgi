@@ -100,6 +100,8 @@ class AcceptanceUsageRecoveryTest {
         assertNull(bare.inputTokens());
         assertNull(bare.outputTokens());
         assertEquals("0", bare.estimatedCost());
+        assertEquals(new Usage("x", null, null, 3L, "1", "USD"), read(
+                "{\"attemptId\":\"x\",\"estimatedCost\":\"1\",\"currency\":\"USD\",\"inputTokens\":null,\"outputTokens\":3}"));
         for (String usage : new String[] {"null", "\"x\"", "[]", "{}",
                 "{\"currency\":\"USD\"}", "{\"estimatedCost\":\"1\"}",
                 "{\"estimatedCost\":1,\"currency\":\"USD\"}", "{\"estimatedCost\":\"1\",\"currency\":2}",

@@ -14,22 +14,26 @@ import (
 	"github.com/whippet/corgi/internal/protocol"
 )
 
-// tenantServer is the data plane with a tenant taken from a test header. API
-// keys carry none, so only an OAuth front end would set it in a deployment.
-func (f acc) tenantServer() *httptest.Server {
-	f.t.Helper()
+// session is what an authenticated caller gets, with a chosen tenant. API keys
+// carry none, so only an OAuth front end would set it in a deployment.
+func (f acc) session(ctx context.Context, project, token, tenant string) (a2a.Session, error) {
 	d := a2a.Dispatcher{Identity: f.g.ids, Catalog: f.g.catalog, Scheduler: f.g.engine,
 		Open: func(_ context.Context, c a2a.Caller) (a2a.Repository, error) {
 			return store.Tasks{Pool: f.g.pool, Redis: f.g.redis, Caller: c, Objects: f.g.objects}, nil
 		}}
+	k, err := f.g.ids.AuthenticateKey(ctx, identity.Scope{WorkspaceID: "w", ProjectID: project}, token)
+	if err != nil {
+		return a2a.Session{}, protocol.ErrAuth
+	}
+	return d.Session(ctx, a2a.Caller{Key: k, KeyID: k.KeyID, Tenant: tenant,
+		ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: project, ClientID: k.ClientID}})
+}
+
+func (f acc) tenantServer() *httptest.Server {
+	f.t.Helper()
 	bind := func(r *http.Request, project string) (a2a.Session, error) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		k, err := f.g.ids.AuthenticateKey(r.Context(), identity.Scope{WorkspaceID: "w", ProjectID: project}, token)
-		if err != nil {
-			return a2a.Session{}, protocol.ErrAuth
-		}
-		return d.Session(r.Context(), a2a.Caller{Key: k, KeyID: k.KeyID, Tenant: r.Header.Get("Test-Tenant"),
-			ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: project, ClientID: k.ClientID}})
+		return f.session(r.Context(), project, token, r.Header.Get("Test-Tenant"))
 	}
 	h, err := a2a.Handler(bind, f.g.public, f.g.engine.KeyID, f.g.engine.Key)
 	if err != nil {
@@ -72,4 +76,36 @@ func TestAcceptanceTenantIsolation(t *testing.T) { // A2, B5
 	check()
 	f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, node)
 	check()
+}
+
+// The ledger reader has its own ownership check, the same one as Evidence, and
+// does not rely on the caller having loaded the task first.
+func TestAcceptanceUsageReaderChecksOwnership(t *testing.T) { // A2
+	f := newAcc(t)
+	_, w := f.outbound("node", "worker")
+	task := protocol.Task{ID: f.reported(w, "m1", accFullUsage())}
+	if err := f.g.pool.QueryRow(t.Context(), `SELECT version FROM scheduler_tasks WHERE task_id=$1`, task.ID).Scan(&task.Version); err != nil {
+		t.Fatal(err)
+	}
+	read := func(token, tenant string) *a2a.TaskUsage {
+		t.Helper()
+		s, err := f.session(t.Context(), projectID, token, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := s.Usage(t.Context(), task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	if u := read(f.apiKey, ""); u == nil || u.EstimatedCost != "0.0125" {
+		t.Fatalf("the owner: %+v", u)
+	}
+	if u := read(f.key("ac_other", "other-key"), ""); u != nil {
+		t.Fatalf("another client: %+v", u)
+	}
+	if u := read(f.apiKey, "other"); u != nil {
+		t.Fatalf("another tenant: %+v", u)
+	}
 }

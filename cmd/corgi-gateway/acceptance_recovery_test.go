@@ -157,6 +157,7 @@ func TestAcceptanceRecoveryAfterNewVersion(t *testing.T) { // B1, B2
 	f.refused(accReq{}, "team", "never-sent", 403)
 	f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, remote)
 	f.recoverable("team", id, "k")
+	f.unknown(accReq{}, "team", "never-sent")
 	f.usageAfterLookup("team", id, "k")
 }
 
@@ -176,8 +177,7 @@ func TestAcceptanceRecoveryDirectStaysRefused(t *testing.T) { // B2, B4
 	before := up.calls()
 	// Disabled members stay invisible to dispatch, reads, cancel and resume.
 	f.refused(accReq{}, "remote", "d-first", 403)
-	f.refused(accReq{}, "mixed", "m-first", 403)
-	f.refused(accReq{}, "mixed", "never-sent", 403) // the published version has a Direct member
+	f.refused(accReq{}, "remote", "never-sent", 403)
 	id := direct["id"].(string)
 	f.do(accReq{method: "GET", path: "agents/remote/http/v1/tasks/" + id})
 	for _, r := range []accReq{
