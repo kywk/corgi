@@ -16,7 +16,7 @@ import (
 
 // session is what an authenticated caller gets, with a chosen tenant. API keys
 // carry none, so only an OAuth front end would set it in a deployment.
-func (f acc) session(ctx context.Context, project, token, tenant string) (a2a.Session, error) {
+func (f consumerFixture) session(ctx context.Context, project, token, tenant string) (a2a.Session, error) {
 	d := a2a.Dispatcher{Identity: f.g.ids, Catalog: f.g.catalog, Scheduler: f.g.engine,
 		Open: func(_ context.Context, c a2a.Caller) (a2a.Repository, error) {
 			return store.Tasks{Pool: f.g.pool, Redis: f.g.redis, Caller: c, Objects: f.g.objects}, nil
@@ -29,7 +29,7 @@ func (f acc) session(ctx context.Context, project, token, tenant string) (a2a.Se
 		ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: project, ClientID: k.ClientID}})
 }
 
-func (f acc) tenantServer() *httptest.Server {
+func (f consumerFixture) tenantServer() *httptest.Server {
 	f.t.Helper()
 	bind := func(r *http.Request, project string) (a2a.Session, error) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -46,28 +46,28 @@ func (f acc) tenantServer() *httptest.Server {
 	return srv
 }
 
-func TestAcceptanceTenantIsolation(t *testing.T) { // A2, B5
-	f := newAcc(t)
+func TestTenantIsolation(t *testing.T) {
+	f := newConsumerFixture(t)
 	node, w := f.outbound("node", "worker")
 	id := f.pairedTask("node", "k", w)
 	other := f.withT(t)
 	other.srv = f.tenantServer()
-	g := acc{other}
-	as := func(tenant string) accReq {
-		return accReq{header: map[string]string{"Test-Tenant": tenant}}
+	g := consumerFixture{other}
+	as := func(tenant string) consumerRequest {
+		return consumerRequest{header: map[string]string{"Test-Tenant": tenant}}
 	}
 	check := func() {
 		t.Helper()
 		for _, path := range []string{"agents/node/http/v1/tasks/" + id, "agents/node/http/v1/tasks"} {
 			r := as("other")
-			r.method, r.path, r.ext = "GET", path, accUsage
+			r.method, r.path, r.ext = "GET", path, usageURI
 			if res := g.do(r); res.status == 200 && (strings.Contains(string(res.body), id) || strings.Contains(string(res.body), "0.0125")) {
 				t.Fatalf("another tenant read %s: %s", path, res.body)
 			}
 		}
 		for _, key := range []string{"k-first", "k-reply"} {
-			res := g.do(accReq{method: "GET", path: "agents/node/http/v1/tasks?pageSize=1", ext: accRecovery + "," + accUsage,
-				header: map[string]string{"Test-Tenant": "other", "Corgi-Message-Id": accEncode(key)}})
+			res := g.do(consumerRequest{method: "GET", path: "agents/node/http/v1/tasks?pageSize=1", ext: recoveryURI + "," + usageURI,
+				header: map[string]string{"Test-Tenant": "other", "Corgi-Message-Id": encodeMessageID(key)}})
 			if strings.Contains(string(res.body), id) || res.header.Get("Corgi-Lookup") == "found" {
 				t.Fatalf("another tenant recovered %s: %s", key, res.body)
 			}
@@ -80,16 +80,16 @@ func TestAcceptanceTenantIsolation(t *testing.T) { // A2, B5
 
 // The ledger reader has its own ownership check, the same one as Evidence, and
 // does not rely on the caller having loaded the task first.
-func TestAcceptanceUsageReaderChecksOwnership(t *testing.T) { // A2
-	f := newAcc(t)
+func TestUsageReaderChecksOwnership(t *testing.T) {
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
-	task := protocol.Task{ID: f.reported(w, "m1", accFullUsage())}
+	task := protocol.Task{ID: f.reported(w, "m1", fullReport())}
 	if err := f.g.pool.QueryRow(t.Context(), `SELECT version FROM scheduler_tasks WHERE task_id=$1`, task.ID).Scan(&task.Version); err != nil {
 		t.Fatal(err)
 	}
-	read := func(token, tenant string) *a2a.TaskUsage {
+	read := func(project, token, tenant string) *a2a.TaskUsage {
 		t.Helper()
-		s, err := f.session(t.Context(), projectID, token, tenant)
+		s, err := f.session(t.Context(), project, token, tenant)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,13 +99,21 @@ func TestAcceptanceUsageReaderChecksOwnership(t *testing.T) { // A2
 		}
 		return u
 	}
-	if u := read(f.apiKey, ""); u == nil || u.EstimatedCost != "0.0125" {
+	res := f.do(consumerRequest{method: "POST", path: "subprojects", body: `{"externalProjectId":"ext","name":"Child"}`, header: map[string]string{"Idempotency-Key": "child"}})
+	child, _ := res.json201(t)["id"].(string)
+	if res.status != 201 || child == "" {
+		t.Fatalf("child: %d %s", res.status, res.body)
+	}
+	if u := read(projectID, f.apiKey, ""); u == nil || u.EstimatedCost != "0.0125" {
 		t.Fatalf("the owner: %+v", u)
 	}
-	if u := read(f.key("ac_other", "other-key"), ""); u != nil {
+	if u := read(projectID, f.key("ac_other", "other-key"), ""); u != nil {
 		t.Fatalf("another client: %+v", u)
 	}
-	if u := read(f.apiKey, "other"); u != nil {
+	if u := read(child, f.apiKey, ""); u != nil {
+		t.Fatalf("another project: %+v", u)
+	}
+	if u := read(projectID, f.apiKey, "other"); u != nil {
 		t.Fatalf("another tenant: %+v", u)
 	}
 }

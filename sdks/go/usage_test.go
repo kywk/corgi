@@ -22,6 +22,10 @@ func TestReportedUsage(t *testing.T) {
 	if used.AttemptID != "a" || used.ModelProfile != "m" || used.EstimatedCost != "0.010" || used.Currency != "USD" {
 		t.Fatalf("usage = %+v", used)
 	}
+	null := ReportedUsage(usageTask(t, `{"inputTokens":null,"outputTokens":3,"estimatedCost":"1","currency":"USD"}`))
+	if null == nil || null.InputTokens != nil || null.OutputTokens == nil || *null.OutputTokens != 3 {
+		t.Fatalf("a null token count: %+v", null)
+	}
 	if ReportedUsage(nil) != nil || ReportedUsage(Object{}) != nil {
 		t.Fatal("read a record from nothing")
 	}

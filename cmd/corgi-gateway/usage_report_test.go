@@ -9,19 +9,19 @@ import (
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
 
-func accFullUsage() map[string]any {
+func fullReport() map[string]any {
 	return map[string]any{"modelProfile": "sonnet", "inputTokens": 50, "outputTokens": 20, "estimatedCost": "0.0125", "currency": "USD",
 		"attemptId": "forged-attempt", "leak": "UPSTREAM-RAW"}
 }
 
-func accMetadata(task map[string]any, uri string) (map[string]any, bool) {
+func extensionMetadata(task map[string]any, uri string) (map[string]any, bool) {
 	md, _ := task["metadata"].(map[string]any)
 	value, present := md[uri]
 	out, _ := value.(map[string]any)
 	return out, present
 }
 
-func (f acc) attempt(taskID string) (id string) {
+func (f consumerFixture) attempt(taskID string) (id string) {
 	f.t.Helper()
 	err := f.g.pool.QueryRow(f.t.Context(), `SELECT attempt_id FROM scheduler_task_attempts WHERE task_id=$1 ORDER BY created_at DESC,attempt_id LIMIT 1`, taskID).Scan(&id)
 	if err != nil {
@@ -32,9 +32,9 @@ func (f acc) attempt(taskID string) (id string) {
 
 // wantUsage compares the delivered object with the ledger content, key by key,
 // so that an omitted field is told apart from a zero.
-func (f acc) wantUsage(task map[string]any, want map[string]any) {
+func (f consumerFixture) wantUsage(task map[string]any, want map[string]any) {
 	f.t.Helper()
-	got, present := accMetadata(task, accUsage)
+	got, present := extensionMetadata(task, usageURI)
 	if want == nil {
 		if present {
 			f.t.Fatalf("usage must be omitted: %+v", got)
@@ -48,7 +48,7 @@ func (f acc) wantUsage(task map[string]any, want map[string]any) {
 }
 
 // reported is one outbound task that completed with the given report.
-func (f acc) reported(w worker, messageID string, usage any) string {
+func (f consumerFixture) reported(w worker, messageID string, usage any) string {
 	f.t.Helper()
 	task := f.send("node", messageID, "")
 	p, _ := w.request()
@@ -56,54 +56,54 @@ func (f acc) reported(w worker, messageID string, usage any) string {
 	return task["id"].(string)
 }
 
-func accContent() map[string]any {
+func ledgerContent() map[string]any {
 	return map[string]any{"modelProfile": "sonnet", "inputTokens": 50.0, "outputTokens": 20.0, "estimatedCost": "0.0125", "currency": "USD"}
 }
 
-func TestAcceptanceUsageNegotiation(t *testing.T) { // A1, A2, A4
-	f := newAcc(t)
+func TestUsageNegotiation(t *testing.T) {
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
-	id := f.reported(w, "m1", accFullUsage())
+	id := f.reported(w, "m1", fullReport())
 	path := "agents/node/http/v1/tasks/" + id
 
-	plain := f.do(accReq{method: "GET", path: path})
+	plain := f.do(consumerRequest{method: "GET", path: path})
 	f.wantUsage(plain.json(t), nil)
-	if plain.echoes(accUsage) != 0 || strings.Contains(string(plain.body), "usage") {
+	if plain.echoes(usageURI) != 0 || strings.Contains(string(plain.body), "usage") {
 		t.Fatalf("not negotiated: %v %s", plain.header, plain.body)
 	}
 	// Without a ledger table only a caller that negotiated usage may notice.
-	f.exec(`ALTER TABLE billing_cost_ledger RENAME TO acceptance_hidden`)
-	if res := f.do(accReq{method: "GET", path: path, ext: accReceipt}); res.status != 200 {
+	f.exec(`ALTER TABLE billing_cost_ledger RENAME TO hidden_ledger`)
+	if res := f.do(consumerRequest{method: "GET", path: path, ext: receiptURI}); res.status != 200 {
 		t.Fatalf("the ledger was read without negotiation: %d %s", res.status, res.body)
 	}
-	if res := f.do(accReq{method: "GET", path: "agents/node/http/v1/tasks", ext: accReceipt}); res.status != 200 {
+	if res := f.do(consumerRequest{method: "GET", path: "agents/node/http/v1/tasks", ext: receiptURI}); res.status != 200 {
 		t.Fatalf("list read the ledger without negotiation: %d %s", res.status, res.body)
 	}
-	f.exec(`ALTER TABLE acceptance_hidden RENAME TO billing_cost_ledger`)
+	f.exec(`ALTER TABLE hidden_ledger RENAME TO billing_cost_ledger`)
 
-	for _, ext := range []string{accUsage, accReceipt + ", " + accUsage + "," + accUsage} {
-		res := f.do(accReq{method: "GET", path: path, ext: ext})
-		if res.echoes(accUsage) != 1 || strings.Contains(string(res.body), "UPSTREAM-RAW") || strings.Contains(string(res.body), "forged-attempt") {
+	for _, ext := range []string{usageURI, receiptURI + ", " + usageURI + "," + usageURI} {
+		res := f.do(consumerRequest{method: "GET", path: path, ext: ext})
+		if res.echoes(usageURI) != 1 || strings.Contains(string(res.body), "UPSTREAM-RAW") || strings.Contains(string(res.body), "forged-attempt") {
 			t.Fatalf("negotiated %q: %v %s", ext, res.header, res.body)
 		}
-		f.wantUsage(res.json(t), accContent())
+		f.wantUsage(res.json(t), ledgerContent())
 	}
 	none := f.reported(w, "m2", nil)
-	res := f.do(accReq{method: "GET", path: "agents/node/http/v1/tasks/" + none, ext: accUsage})
-	if res.echoes(accUsage) != 1 || res.json(t)["status"].(map[string]any)["state"] != "TASK_STATE_COMPLETED" {
+	res := f.do(consumerRequest{method: "GET", path: "agents/node/http/v1/tasks/" + none, ext: usageURI})
+	if res.echoes(usageURI) != 1 || res.json(t)["status"].(map[string]any)["state"] != "TASK_STATE_COMPLETED" {
 		t.Fatalf("task without a record: %v %s", res.header, res.body)
 	}
 	f.wantUsage(res.json(t), nil)
 }
 
-func TestAcceptanceUsageCard(t *testing.T) { // A1
-	f := newAcc(t)
+func TestUsageCard(t *testing.T) {
+	f := newConsumerFixture(t)
 	f.outbound("node", "worker")
 	for _, path := range []string{".well-known/agent-card.json", "http/v1/card"} {
-		card := f.do(accReq{method: "GET", path: "agents/node/" + path}).json(t)
+		card := f.do(consumerRequest{method: "GET", path: "agents/node/" + path}).json(t)
 		declared := 0
 		for _, item := range card["capabilities"].(map[string]any)["extensions"].([]any) {
-			if ext := item.(map[string]any); ext["uri"] == accUsage {
+			if ext := item.(map[string]any); ext["uri"] == usageURI {
 				declared++
 				if ext["required"] == true {
 					t.Fatal("usage must stay optional")
@@ -116,8 +116,8 @@ func TestAcceptanceUsageCard(t *testing.T) { // A1
 	}
 }
 
-func TestAcceptanceUsageUnreportedIsNotZero(t *testing.T) { // A2, A3, A4
-	f := newAcc(t)
+func TestUsageUnreportedIsNotZero(t *testing.T) {
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
 	cases := []struct {
 		name         string
@@ -134,9 +134,9 @@ func TestAcceptanceUsageUnreportedIsNotZero(t *testing.T) { // A2, A3, A4
 	ids := map[string]string{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g := acc{f.withT(t)}
+			g := consumerFixture{f.withT(t)}
 			ids[c.name] = g.reported(w, c.name, c.report)
-			g.wantUsage(g.get("node", ids[c.name], accUsage), c.want)
+			g.wantUsage(g.get("node", ids[c.name], usageURI), c.want)
 		})
 	}
 	null := `SELECT count(*) FROM billing_cost_ledger WHERE task_id=$1 AND input_tokens IS NULL AND output_tokens IS NULL`
@@ -157,8 +157,8 @@ func TestAcceptanceUsageUnreportedIsNotZero(t *testing.T) { // A2, A3, A4
 	}
 }
 
-func TestAcceptanceUsageInvalidReports(t *testing.T) { // A5 last sentence, A7
-	f := newAcc(t)
+func TestUsageInvalidReports(t *testing.T) {
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
 	for name, report := range map[string]any{
 		"negative":    map[string]any{"inputTokens": -1, "estimatedCost": "1", "currency": "USD"},
@@ -170,7 +170,7 @@ func TestAcceptanceUsageInvalidReports(t *testing.T) { // A5 last sentence, A7
 		"not-object":  "lots",
 	} {
 		id := f.reported(w, name, report)
-		task := f.get("node", id, accUsage)
+		task := f.get("node", id, usageURI)
 		if state := task["status"].(map[string]any)["state"]; state != "TASK_STATE_COMPLETED" {
 			t.Fatalf("%s: %s", name, state)
 		}
@@ -182,19 +182,19 @@ func TestAcceptanceUsageInvalidReports(t *testing.T) { // A5 last sentence, A7
 	for _, state := range []string{"failed", "canceled"} {
 		task := f.send("node", state, "")
 		p, _ := w.request()
-		w.emit(p, outbound.A2AEventPayload{Status: &outbound.EventStatus{State: state}, Metadata: map[string]any{accUsage: accFullUsage()}})
+		w.emit(p, outbound.A2AEventPayload{Status: &outbound.EventStatus{State: state}, Metadata: map[string]any{usageURI: fullReport()}})
 		id := task["id"].(string)
-		f.wantUsage(f.get("node", id, accUsage), nil)
+		f.wantUsage(f.get("node", id, usageURI), nil)
 		if n := f.count(`SELECT count(*) FROM billing_cost_ledger WHERE task_id=$1`, id); n != 0 {
 			t.Fatalf("%s entered the ledger", state)
 		}
 	}
 }
 
-func TestAcceptanceUsageReportLocations(t *testing.T) { // A2: status message and artifact metadata
-	f := newAcc(t)
+func TestUsageReportLocations(t *testing.T) { // status message and artifact metadata
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
-	usage := `{"` + accUsage + `":{"estimatedCost":"0.25","currency":"USD","leak":"UPSTREAM-RAW"}}`
+	usage := `{"` + usageURI + `":{"estimatedCost":"0.25","currency":"USD","leak":"UPSTREAM-RAW"}}`
 	for name, ev := range map[string]string{
 		"message":  `{"status":{"state":"completed","message":{"messageId":"r","role":"ROLE_AGENT","parts":[{"text":"ok"}],"metadata":` + usage + `}}}`,
 		"artifact": `{"status":{"state":"completed"},"artifacts":[{"artifactId":"a","parts":[{"data":{"ok":1}}],"metadata":` + usage + `}]}`,
@@ -206,7 +206,7 @@ func TestAcceptanceUsageReportLocations(t *testing.T) { // A2: status message an
 			t.Fatal(err)
 		}
 		w.emit(p, event)
-		got := f.get("node", task["id"].(string), accUsage)
+		got := f.get("node", task["id"].(string), usageURI)
 		f.wantUsage(got, map[string]any{"estimatedCost": "0.25", "currency": "USD"})
 		if raw, _ := json.Marshal(got); strings.Contains(string(raw), "UPSTREAM-RAW") {
 			t.Fatalf("%s: raw upstream value delivered: %s", name, raw)
@@ -214,27 +214,27 @@ func TestAcceptanceUsageReportLocations(t *testing.T) { // A2: status message an
 	}
 }
 
-func TestAcceptanceUsageOwnershipAndAttempts(t *testing.T) { // A2
-	f := newAcc(t)
+func TestUsageOwnershipAndAttempts(t *testing.T) {
+	f := newConsumerFixture(t)
 	_, w := f.outbound("node", "worker")
-	id := f.reported(w, "m1", accFullUsage())
+	id := f.reported(w, "m1", fullReport())
 
 	// Rows from another source never replace the report.
 	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
  SELECT 'manual',workspace_id,project_id,task_id,attempt_id,999,'XXX','manual' FROM billing_cost_ledger WHERE task_id=$1`, id)
-	f.wantUsage(f.get("node", id, accUsage), accContent())
+	f.wantUsage(f.get("node", id, usageURI), ledgerContent())
 	// Without a report, a row from another source is not usage.
 	bare := f.reported(w, "bare", nil)
 	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
  SELECT 'manual-bare',workspace_id,project_id,task_id,attempt_id,999,'XXX','manual' FROM scheduler_task_attempts WHERE task_id=$1`, bare)
-	f.wantUsage(f.get("node", bare, accUsage), nil)
+	f.wantUsage(f.get("node", bare, usageURI), nil)
 
 	other := f.key("ac_other", "other-key")
-	res := f.do(accReq{method: "GET", path: "agents/node/http/v1/tasks/" + id, key: other, ext: accUsage})
+	res := f.do(consumerRequest{method: "GET", path: "agents/node/http/v1/tasks/" + id, key: other, ext: usageURI})
 	if res.status == 200 || strings.Contains(string(res.body), "0.0125") {
 		t.Fatalf("another client: %d %s", res.status, res.body)
 	}
-	list := f.do(accReq{method: "GET", path: "agents/node/http/v1/tasks", key: other, ext: accUsage}).json(t)
+	list := f.do(consumerRequest{method: "GET", path: "agents/node/http/v1/tasks", key: other, ext: usageURI}).json(t)
 	if tasks, _ := list["tasks"].([]any); len(tasks) != 0 {
 		t.Fatalf("another client lists %+v", tasks)
 	}
@@ -245,10 +245,10 @@ func TestAcceptanceUsageOwnershipAndAttempts(t *testing.T) { // A2
 	w.emit(first, outbound.A2AEventPayload{Status: &outbound.EventStatus{State: "input-required"}})
 	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
  VALUES('old','w',$1,$2,$3,7,'USD','usage_ext')`, projectID, first.TaskID, first.AttemptID)
-	f.do(accReq{method: "POST", path: "agents/node/http/v1/message:send", body: accMessage("m2-reply", accReply(q))}).json(t)
+	f.do(consumerRequest{method: "POST", path: "agents/node/http/v1/message:send", body: sendBody("m2-reply", replyFields(q))}).json(t)
 	second, _ := w.request()
 	w.complete(second, nil)
-	f.wantUsage(f.get("node", q["id"].(string), accUsage), nil)
+	f.wantUsage(f.get("node", q["id"].(string), usageURI), nil)
 
 	// With its own record the latest attempt wins.
 	q = f.send("node", "m3", "")
@@ -256,8 +256,8 @@ func TestAcceptanceUsageOwnershipAndAttempts(t *testing.T) { // A2
 	w.emit(first, outbound.A2AEventPayload{Status: &outbound.EventStatus{State: "input-required"}})
 	f.exec(`INSERT INTO billing_cost_ledger(entry_id,workspace_id,project_id,task_id,attempt_id,amount,currency,source)
  VALUES('old3','w',$1,$2,$3,7,'USD','usage_ext')`, projectID, first.TaskID, first.AttemptID)
-	f.do(accReq{method: "POST", path: "agents/node/http/v1/message:send", body: accMessage("m3-reply", accReply(q))}).json(t)
+	f.do(consumerRequest{method: "POST", path: "agents/node/http/v1/message:send", body: sendBody("m3-reply", replyFields(q))}).json(t)
 	second, _ = w.request()
-	w.complete(second, accFullUsage())
-	f.wantUsage(f.get("node", q["id"].(string), accUsage), accContent())
+	w.complete(second, fullReport())
+	f.wantUsage(f.get("node", q["id"].(string), usageURI), ledgerContent())
 }

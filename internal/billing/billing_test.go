@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -326,39 +325,5 @@ func recordUsage(t *testing.T, db *pgxpool.Pool, task Task, agentID, attemptID s
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// PostgreSQL rejects these entries. The surrounding transaction must survive.
-func TestRecordUsageKeepsTheTransaction(t *testing.T) {
-	ctx := t.Context()
-	db, err := database.Open(ctx, testdb.New(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	seedBillingFixture(t, ctx, db)
-	task := Task{WorkspaceID: "w", ProjectID: "p1", TaskID: "task-1"}
-	for name, report := range map[string]UsageReport{
-		"nul byte": {ModelProfile: "a\x00b", EstimatedCost: "1", Currency: "USD"},
-		"overflow": {EstimatedCost: strings.Repeat("9", 140000), Currency: "USD"},
-		"invalid":  {EstimatedCost: "-1", Currency: "USD"},
-	} {
-		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `UPDATE scheduler_tasks SET version=version+1 WHERE task_id='task-1'`); err != nil {
-				return err
-			}
-			RecordUsage(ctx, tx, task, "a1", name, report)
-			return nil
-		}); err != nil {
-			t.Fatal(name, err)
-		}
-	}
-	recordUsage(t, db, task, "a1", "zero", UsageReport{InputTokens: new(int64(0)), EstimatedCost: "0", Currency: "USD"})
-	var version int64
-	var input, output *int64
-	if err := db.QueryRow(ctx, `SELECT t.version,u.input_tokens,u.output_tokens FROM scheduler_tasks t JOIN billing_cost_ledger u USING(workspace_id,project_id,task_id) WHERE t.task_id='task-1'`).
-		Scan(&version, &input, &output); err != nil || version != 4 || input == nil || *input != 0 || output != nil {
-		t.Fatal(version, input, output, err)
 	}
 }

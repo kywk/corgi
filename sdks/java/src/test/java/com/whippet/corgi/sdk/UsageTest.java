@@ -17,6 +17,11 @@ class UsageTest {
                 {"attemptId":"a","modelProfile":"m","inputTokens":0,"estimatedCost":"0.010","currency":"USD","later":1}""")));
     }
 
+    @Test void nullTokenCountIsNotReported() throws Exception {
+        assertEquals(new Usage(null, null, null, 3L, "1", "USD"), Usage.reported(task("""
+                {"inputTokens":null,"outputTokens":3,"estimatedCost":"1","currency":"USD"}""")));
+    }
+
     @Test void unreadable() throws Exception {
         assertNull(Usage.reported(null));
         assertNull(Usage.reported(new ObjectMapper().readTree("{}")));

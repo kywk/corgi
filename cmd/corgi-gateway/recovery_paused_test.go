@@ -4,24 +4,24 @@ import (
 	"strings"
 	"testing"
 
-	corgi "github.com/whippet/corgi/sdks/go"
+	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
 
 // pairedTask creates a task with an initial key and a supplement key.
-func (f acc) pairedTask(alias, prefix string, w worker) string {
+func (f consumerFixture) pairedTask(alias, prefix string, w worker) string {
 	f.t.Helper()
 	task := f.send(alias, prefix+"-first", "")
 	p, _ := w.request()
-	w.emit(p, accInputRequired())
-	f.do(accReq{method: "POST", path: "agents/" + alias + "/http/v1/message:send", body: accMessage(prefix+"-reply", accReply(task))}).json(f.t)
+	w.emit(p, inputRequired())
+	f.do(consumerRequest{method: "POST", path: "agents/" + alias + "/http/v1/message:send", body: sendBody(prefix+"-reply", replyFields(task))}).json(f.t)
 	p, _ = w.request()
-	w.complete(p, accFullUsage())
+	w.complete(p, fullReport())
 	return task["id"].(string)
 }
 
-func (f acc) status(alias string) string {
+func (f consumerFixture) status(alias string) string {
 	f.t.Helper()
-	for _, item := range f.do(accReq{method: "GET", path: "agents"}).json(f.t)["items"].([]any) {
+	for _, item := range f.do(consumerRequest{method: "GET", path: "agents"}).json(f.t)["items"].([]any) {
 		if a := item.(map[string]any); a["alias"] == alias {
 			return a["status"].(string)
 		}
@@ -30,14 +30,14 @@ func (f acc) status(alias string) string {
 }
 
 // stillClosed requires that only reading by task or message key works.
-func (f acc) stillClosed(alias, taskID string) {
+func (f consumerFixture) stillClosed(alias, taskID string) {
 	f.t.Helper()
 	base := "agents/" + alias + "/"
-	for _, r := range []accReq{
+	for _, r := range []consumerRequest{
 		{method: "GET", path: base + ".well-known/agent-card.json"},
 		{method: "GET", path: base + "http/v1/card"},
-		{method: "POST", path: base + "http/v1/message:send", body: accMessage("closed", "")},
-		{method: "POST", path: base + "http/v1/message:stream", body: accMessage("closed-stream", "")},
+		{method: "POST", path: base + "http/v1/message:send", body: sendBody("closed", "")},
+		{method: "POST", path: base + "http/v1/message:stream", body: sendBody("closed-stream", "")},
 	} {
 		// A refused stream may answer 200 with a single error event.
 		res := f.do(r)
@@ -45,7 +45,7 @@ func (f acc) stillClosed(alias, taskID string) {
 			f.t.Errorf("paused %s %s answered %s", r.method, r.path, res.body)
 		}
 	}
-	if res := f.do(accReq{method: "GET", path: base + ".well-known/agent-card.json"}); res.status != 404 {
+	if res := f.do(consumerRequest{method: "GET", path: base + ".well-known/agent-card.json"}); res.status != 404 {
 		f.t.Errorf("paused card: %d %s", res.status, res.body)
 	}
 	if n := f.count(`SELECT count(*) FROM scheduler_task_idempotency WHERE idempotency_key LIKE 'closed%'`); n != 0 {
@@ -53,7 +53,7 @@ func (f acc) stillClosed(alias, taskID string) {
 	}
 }
 
-func (f acc) recoverable(alias, taskID, prefix string) {
+func (f consumerFixture) recoverable(alias, taskID, prefix string) {
 	f.t.Helper()
 	for _, key := range []string{prefix + "-first", prefix + "-reply"} {
 		if task := f.found(alias, key, taskID); task["artifacts"] != nil {
@@ -63,28 +63,28 @@ func (f acc) recoverable(alias, taskID, prefix string) {
 }
 
 // usageAfterLookup is checked last, after the rules that existed before.
-func (f acc) usageAfterLookup(alias, taskID, prefix string) {
+func (f consumerFixture) usageAfterLookup(alias, taskID, prefix string) {
 	f.t.Helper()
-	res := f.lookup(accReq{ext: accUsage}, alias, prefix+"-first")
-	if res.echoes(accUsage) != 1 || res.echoes(accRecovery) != 1 {
+	res := f.lookup(consumerRequest{ext: usageURI}, alias, prefix+"-first")
+	if res.echoes(usageURI) != 1 || res.echoes(recoveryURI) != 1 {
 		f.t.Fatalf("lookup with usage: %v %s", res.header, res.body)
 	}
-	f.wantUsage(f.get(alias, taskID, accUsage), accContent())
+	f.wantUsage(f.get(alias, taskID, usageURI), ledgerContent())
 }
 
-func TestAcceptanceRecoveryWhilePaused(t *testing.T) { // B1, B3, B4, B6
-	cases := map[string]func(acc, string, string){
-		"member disabled": func(f acc, node, _ string) {
+func TestRecoveryWhilePaused(t *testing.T) {
+	cases := map[string]func(consumerFixture, string, string){
+		"member disabled": func(f consumerFixture, node, _ string) {
 			f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, node)
 		},
-		"group disabled": func(f acc, _, group string) {
+		"group disabled": func(f consumerFixture, _, group string) {
 			f.exec(`UPDATE catalog_agent_groups SET enabled=false WHERE group_id=$1`, group)
 		},
 		"mount revoked": nil,
 	}
 	for name, pause := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newAcc(t)
+			f := newConsumerFixture(t)
 			alias, mounted, extra := "node", "", ""
 			if pause == nil {
 				mounted = f.resource("harness", "rules", rulesText)
@@ -106,26 +106,29 @@ func TestAcceptanceRecoveryWhilePaused(t *testing.T) { // B1, B3, B4, B6
 			if got := f.status(alias); got != "paused" {
 				t.Fatalf("directory status %s", got)
 			}
-			t.Run("still closed", func(t *testing.T) { // B4, B6
-				g := acc{f.withT(t)}
+			t.Run("still closed", func(t *testing.T) {
+				g := consumerFixture{f.withT(t)}
 				g.stillClosed(alias, id)
-				agent := corgi.Agent{Alias: alias, CardURL: f.srv.URL + "/v1/projects/" + projectID + "/agents/" + alias + "/.well-known/agent-card.json"}
-				if _, err := corgi.NewClient(f.srv.URL, f.apiKey).GetTaskByMessageID(t.Context(), agent, "k-first"); err == nil {
+				c, agent := g.sdk(alias)
+				if _, err := c.GetTaskByMessageID(t.Context(), agent, "k-first"); err == nil {
 					t.Fatal("the existing method must still depend on the card")
 				}
+				if task, err := c.RecoverTask(t.Context(), agent, "k-first"); err != nil || task["id"] != id {
+					t.Fatalf("RecoverTask: %v %v", task, err)
+				}
 			})
-			t.Run("lookup", func(t *testing.T) { // B1, B3
-				g := acc{f.withT(t)}
+			t.Run("lookup", func(t *testing.T) {
+				g := consumerFixture{f.withT(t)}
 				g.recoverable(alias, id, "k")
-				g.unknown(accReq{}, alias, "never-sent")
+				g.unknown(consumerRequest{}, alias, "never-sent")
 				g.usageAfterLookup(alias, id, "k")
 			})
 		})
 	}
 }
 
-func TestAcceptanceRecoveryTargetDisabled(t *testing.T) { // B1, B3
-	f := newAcc(t)
+func TestRecoveryTargetDisabled(t *testing.T) {
+	f := newConsumerFixture(t)
 	node, w := f.outbound("node", "worker")
 	id := f.pairedTask("node", "k", w)
 	review := f.author.call("POST", mountProject+"/reviews", `{"targetType":"upstreamAgent","targetId":"`+node+`","revision":1,"action":"disable","reason":"stop"}`, 201)
@@ -133,79 +136,79 @@ func TestAcceptanceRecoveryTargetDisabled(t *testing.T) { // B1, B3
 	f.stillClosed("node", id)
 	f.recoverable("node", id, "k")
 	// The target no longer resolves: never answer unknown.
-	f.refused(accReq{}, "node", "never-sent", 403, 404)
-	f.refused(accReq{}, "no-such-alias", "k-first", 403, 404)
+	f.refused(consumerRequest{}, "node", "never-sent", 403, 404)
+	f.refused(consumerRequest{}, "no-such-alias", "k-first", 403, 404)
 	f.usageAfterLookup("node", id, "k")
 }
 
-func TestAcceptanceRecoveryAfterNewVersion(t *testing.T) { // B1, B2
-	f := newAcc(t)
+func TestRecoveryAfterNewVersion(t *testing.T) {
+	f := newConsumerFixture(t)
 	node, w := f.outbound("node", "worker")
-	up := newAccUpstream(t)
+	up := newScriptedUpstream(t)
 	remote := f.direct("remote", up)
 	group := f.group("team", node)
 	id := f.pairedTask("team", "k", w)
 	republish := func(revision string, members ...string) {
 		f.author.call("PUT", mountProject+"/groups/"+group, `{"expectedRevision":`+revision+`,"draft":{"alias":"team","name":"v","agentIds":["`+strings.Join(members, `","`)+`"]}}`, 200)
 		live := f.author.call("GET", mountProject+"/groups/"+group, "", 200)["publishableRevision"].(float64)
-		review := f.author.call("POST", mountProject+"/reviews", `{"targetType":"group","targetId":"`+group+`","revision":`+accNumber(live)+`,"action":"publish","reason":"go"}`, 201)
+		review := f.author.call("POST", mountProject+"/reviews", `{"targetType":"group","targetId":"`+group+`","revision":`+wholeNumber(live)+`,"action":"publish","reason":"go"}`, 201)
 		f.reviewer.call("POST", mountProject+"/reviews/"+review["reviewId"].(string)+"/approve", `{"reason":"ok"}`, 200)
 	}
 	// The new version has a Direct member. The old task stays pinned to its own.
 	republish("1", node, remote)
 	f.recoverable("team", id, "k")
-	f.refused(accReq{}, "team", "never-sent", 403)
+	f.refused(consumerRequest{}, "team", "never-sent", 403)
 	f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, remote)
 	f.recoverable("team", id, "k")
-	f.unknown(accReq{}, "team", "never-sent")
+	f.unknown(consumerRequest{}, "team", "never-sent")
 	f.usageAfterLookup("team", id, "k")
 }
 
-func TestAcceptanceRecoveryDirectStaysRefused(t *testing.T) { // B2, B4
-	f := newAcc(t)
+func TestRecoveryDirectStaysRefused(t *testing.T) {
+	f := newConsumerFixture(t)
 	node, _ := f.outbound("node", "worker")
-	up := newAccUpstream(t)
+	up := newScriptedUpstream(t)
 	remote := f.direct("remote", up)
 	f.group("mixed", node, remote)
 	up.answer("TASK_STATE_INPUT_REQUIRED")
 	direct := f.send("remote", "d-first", "")
 	mixed := f.send("mixed", "m-first", "")
-	f.refused(accReq{}, "remote", "d-first", 403)
-	f.refused(accReq{}, "mixed", "m-first", 403)
+	f.refused(consumerRequest{}, "remote", "d-first", 403)
+	f.refused(consumerRequest{}, "mixed", "m-first", 403)
 
 	f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, remote)
 	before := up.calls()
 	// Disabled members stay invisible to dispatch, reads, cancel and resume.
-	f.refused(accReq{}, "remote", "d-first", 403)
-	f.refused(accReq{}, "remote", "never-sent", 403)
+	f.refused(consumerRequest{}, "remote", "d-first", 403)
+	f.refused(consumerRequest{}, "remote", "never-sent", 403)
 	id := direct["id"].(string)
-	f.do(accReq{method: "GET", path: "agents/remote/http/v1/tasks/" + id})
-	for _, r := range []accReq{
-		{path: "agents/remote/http/v1/message:send", body: accMessage("d-reply", accReply(direct))},
-		{path: "agents/remote/http/v1/message:send", body: accMessage("d-new", "")},
+	f.do(consumerRequest{method: "GET", path: "agents/remote/http/v1/tasks/" + id})
+	for _, r := range []consumerRequest{
+		{path: "agents/remote/http/v1/message:send", body: sendBody("d-reply", replyFields(direct))},
+		{path: "agents/remote/http/v1/message:send", body: sendBody("d-new", "")},
 	} {
 		r.method = "POST"
 		if res := f.do(r); res.status == 200 {
 			t.Errorf("a disabled Direct Agent accepted %s: %s", r.body, res.body)
 		}
 	}
-	f.do(accReq{method: "POST", path: "agents/remote/http/v1/tasks/" + id + ":cancel", body: `{}`})
-	f.do(accReq{method: "POST", path: "agents/mixed/http/v1/tasks/" + mixed["id"].(string) + ":cancel", body: `{}`})
-	f.do(accReq{method: "POST", path: "agents/mixed/http/v1/message:send", body: accMessage("m-second", "")})
+	f.do(consumerRequest{method: "POST", path: "agents/remote/http/v1/tasks/" + id + ":cancel", body: `{}`})
+	f.do(consumerRequest{method: "POST", path: "agents/mixed/http/v1/tasks/" + mixed["id"].(string) + ":cancel", body: `{}`})
+	f.do(consumerRequest{method: "POST", path: "agents/mixed/http/v1/message:send", body: sendBody("m-second", "")})
 	if after := up.calls(); after != before {
 		t.Fatalf("a disabled Direct Agent was called %d times", after-before)
 	}
 }
 
-func TestAcceptanceRecoveryIsolation(t *testing.T) { // B5
-	f := newAcc(t)
+func TestRecoveryIsolation(t *testing.T) {
+	f := newConsumerFixture(t)
 	node, w := f.outbound("node", "worker")
 	id := f.pairedTask("node", "k", w)
 	other := f.key("ac_other", "other-key")
 	sibling := f.key("ac_client", "second-key")
 	noRead := f.key("ac_client", "write-only")
 	f.exec(`UPDATE identity_api_key_projects SET policy=jsonb_build_object('projectId',project_id,'enabled',true,'actions',jsonb_build_array('invoke','resume','discover','cancel'),'targets',jsonb_build_array()) WHERE key_id='write-only'`)
-	res := f.do(accReq{method: "POST", path: "subprojects", body: `{"externalProjectId":"ext","name":"Child"}`, header: map[string]string{"Idempotency-Key": "child"}})
+	res := f.do(consumerRequest{method: "POST", path: "subprojects", body: `{"externalProjectId":"ext","name":"Child"}`, header: map[string]string{"Idempotency-Key": "child"}})
 	if res.status != 201 {
 		t.Fatalf("child: %d %s", res.status, res.body)
 	}
@@ -213,16 +216,16 @@ func TestAcceptanceRecoveryIsolation(t *testing.T) { // B5
 
 	check := func() {
 		t.Helper()
-		f.unknown(accReq{key: other}, "node", "k-first")
-		f.unknown(accReq{key: other}, "node", "k-reply")
-		f.unknown(accReq{project: child}, "node", "k-first")
+		f.unknown(consumerRequest{key: other}, "node", "k-first")
+		f.unknown(consumerRequest{key: other}, "node", "k-reply")
+		f.unknown(consumerRequest{project: child}, "node", "k-first")
 		for _, key := range []string{"k-first", "never-sent"} {
-			f.refused(accReq{key: noRead}, "node", key, 403)
-			f.refused(accReq{key: "gw_wrong"}, "node", key, 401, 403)
-			f.refused(accReq{key: other, project: child}, "node", key, 401, 403)
+			f.refused(consumerRequest{key: noRead}, "node", key, 403)
+			f.refused(consumerRequest{key: "gw_wrong"}, "node", key, 401, 403)
+			f.refused(consumerRequest{key: other, project: child}, "node", key, 401, 403)
 		}
 		f.found("node", "k-first", id)
-		if r := f.lookup(accReq{key: sibling}, "node", "k-first"); r.header.Get("Corgi-Lookup") != "found" {
+		if r := f.lookup(consumerRequest{key: sibling}, "node", "k-first"); r.header.Get("Corgi-Lookup") != "found" {
 			t.Fatalf("another key of the same client: %d %s", r.status, r.body)
 		}
 	}
@@ -231,13 +234,13 @@ func TestAcceptanceRecoveryIsolation(t *testing.T) { // B5
 	check()
 	f.exec(`UPDATE identity_api_keys SET revoked_at=now() WHERE key_id='second-key'`)
 	for _, key := range []string{"k-first", "never-sent"} {
-		f.refused(accReq{key: sibling}, "node", key, 401, 403)
+		f.refused(consumerRequest{key: sibling}, "node", key, 401, 403)
 	}
 }
 
 // The lookup waits on a table lock while the key is revoked. The second
 // authorization check must refuse the answer.
-func TestAcceptanceRecoveryRevokedDuringLookup(t *testing.T) { // B5
+func TestRecoveryRevokedDuringLookup(t *testing.T) {
 	for name, c := range map[string]struct {
 		key    string
 		paused bool
@@ -246,7 +249,7 @@ func TestAcceptanceRecoveryRevokedDuringLookup(t *testing.T) { // B5
 		"paused-found": {"k-first", true}, "paused-unknown": {"never-sent", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newAcc(t)
+			f := newConsumerFixture(t)
 			node, w := f.outbound("node", "worker")
 			f.pairedTask("node", "k", w)
 			if c.paused {
@@ -258,4 +261,59 @@ func TestAcceptanceRecoveryRevokedDuringLookup(t *testing.T) { // B5
 			}
 		})
 	}
+}
+
+// A group of one Outbound and one Direct member. Without a connected node the
+// Direct member executes, afterwards the Outbound one does.
+func TestRecoveryMixedGroup(t *testing.T) {
+	for name, message := range map[string]bool{"direct answers a task": false, "direct answers a message": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newConsumerFixture(t)
+			node := f.agent(`{"alias":"node","name":"node","connectionMode":"outbound","role":"worker"}`)
+			f.publish("upstreamAgent", node)
+			up := newScriptedUpstream(t)
+			if message {
+				up.answerWithMessage()
+			}
+			remote := f.direct("remote", up)
+			f.group("mixed", node, remote)
+
+			f.send("mixed", "by-direct", "")
+			if up.calls() != 1 {
+				t.Fatalf("the Direct member was not used: %d calls", up.calls())
+			}
+			w := f.connect(node, "worker")
+			w.read(outbound.FrameAck)
+			id := f.send("mixed", "by-outbound", "")["id"].(string)
+			p, _ := w.request()
+			w.complete(p, nil)
+			if up.calls() != 1 || p.TaskID != id {
+				t.Fatalf("the Outbound member was not used: %d calls", up.calls())
+			}
+			// While both are enabled the group is not local Outbound.
+			for _, key := range []string{"by-direct", "by-outbound", "never-sent"} {
+				f.refused(consumerRequest{}, "mixed", key, 403)
+			}
+			f.exec(`UPDATE catalog_upstream_agents SET enabled=false WHERE agent_id=$1`, remote)
+			f.found("mixed", "by-outbound", id)
+			f.unknown(consumerRequest{}, "mixed", "never-sent")
+			// Direct tasks record no message key, so their outcome stays undecided.
+			f.unknown(consumerRequest{}, "mixed", "by-direct")
+		})
+	}
+}
+
+func TestRecoveryAfterCredentialRevoked(t *testing.T) {
+	f := newConsumerFixture(t)
+	node, w := f.outbound("node", "worker")
+	done := f.pairedTask("node", "k", w)
+	pending := f.send("node", "pending", "")["id"].(string)
+	w.request()
+	f.exec(`UPDATE scheduler_agent_credentials SET revoked_at=now() WHERE agent_id=$1`, node)
+	if n := f.count(`SELECT count(*) FROM scheduler_agent_credentials WHERE agent_id=$1 AND revoked_at IS NULL`, node); n != 0 {
+		t.Fatalf("%d credentials are still valid", n)
+	}
+	f.recoverable("node", done, "k")
+	f.found("node", "pending", pending)
+	f.unknown(consumerRequest{}, "node", "never-sent")
 }

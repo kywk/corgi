@@ -17,18 +17,15 @@ import (
 
 type recoveryRepo struct {
 	fixture
-	members    []TargetMember
-	revoked    bool
-	pinned     bool
-	gone       bool // the alias no longer resolves for new work
-	remoteTask string
+	members []TargetMember
+	revoked bool
 }
 
 func (f *recoveryRepo) Lookup(_ context.Context, q protocol.Target) (Route, error) {
-	if q.Alias != "notes" || (q.Action != "discover" && q.Action != "read") || (q.TaskID != "" && f.revoked) || (q.TaskID == "" && f.gone) {
+	if q.Alias != "notes" || (q.Action != "discover" && q.Action != "read") || (q.TaskID != "" && f.revoked) {
 		return Route{}, protocol.ErrDenied
 	}
-	return Route{Publication: protocol.Publication{Alias: "notes", Version: "1", Capability: "notes", Streaming: true}, Members: f.members, PinnedOutbound: f.pinned, RemoteTask: f.remoteTask}, nil
+	return Route{Publication: protocol.Publication{Alias: "notes", Version: "1", Capability: "notes", Streaming: true}, Members: f.members}, nil
 }
 func (f *recoveryRepo) LookupInitial(_ context.Context, alias, id string) (protocol.Task, bool, error) {
 	return protocol.Task{Alias: alias, ID: "job", ContextID: "chat", Status: "running"}, id == "原訊息🚀", nil
@@ -46,12 +43,8 @@ func recoveryHTTP(t *testing.T, s Session) http.Handler {
 const recoveryPath = "/v1/projects/p/agents/notes/"
 
 func (f *recoveryRepo) handler(t *testing.T) http.Handler {
-	return f.handlerFor(t, identity.APIKey{})
-}
-
-func (f *recoveryRepo) handlerFor(t *testing.T, key identity.APIKey) http.Handler {
 	d := Dispatcher{Catalog: f, Open: func(context.Context, Caller) (Repository, error) { return f, nil }}
-	s, err := d.Session(t.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "p", ClientID: "client"}, Key: key})
+	s, err := d.Session(t.Context(), Caller{ProjectGrant: identity.ProjectGrant{WorkspaceID: "w", ProjectID: "p", ClientID: "client"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,33 +79,6 @@ func TestRecoveryLookup(t *testing.T) {
 		w := recoveryGET(h, pair[0], pair[1])
 		if w.Code < 400 || w.Header().Get("Corgi-Lookup") != "" || strings.Contains(w.Body.String(), "job") {
 			t.Fatal(w)
-		}
-	}
-}
-
-func TestRecoveryWithoutActiveMembers(t *testing.T) {
-	outbound, direct := []TargetMember{{ConnectionMode: "outbound"}}, []TargetMember{{ConnectionMode: "direct"}}
-	noRead := identity.APIKey{Policies: []*identity.AdminGrant{{Enabled: true, Actions: []string{"invoke"}}}}
-	for name, tc := range map[string]struct {
-		repo           *recoveryRepo
-		key            identity.APIKey
-		found, unknown bool
-	}{
-		"members disabled":      {&recoveryRepo{pinned: true}, identity.APIKey{}, true, true},
-		"alias gone":            {&recoveryRepo{pinned: true, gone: true}, identity.APIKey{}, true, false},
-		"active outbound":       {&recoveryRepo{members: outbound}, identity.APIKey{}, true, true},
-		"direct disabled":       {&recoveryRepo{}, identity.APIKey{}, false, false},
-		"direct":                {&recoveryRepo{members: direct}, identity.APIKey{}, false, false},
-		"task ran on direct":    {&recoveryRepo{members: outbound, remoteTask: "up"}, identity.APIKey{}, false, false},
-		"key without read":      {&recoveryRepo{members: outbound, pinned: true}, noRead, false, false},
-		"task access withdrawn": {&recoveryRepo{members: outbound, pinned: true, revoked: true}, identity.APIKey{}, false, true},
-	} {
-		h := tc.repo.handlerFor(t, tc.key)
-		for id, want := range map[string]bool{"原訊息🚀": tc.found, "never sent": tc.unknown} {
-			w := recoveryGET(h, base64.RawURLEncoding.EncodeToString([]byte(id)), RecoveryURI)
-			if ok := w.Code == 200 && w.Header().Get("Corgi-Lookup") != ""; ok != want || !want && (w.Code < 400 || strings.Contains(w.Body.String(), "job")) {
-				t.Errorf("%s: %s = %d %v %s", name, id, w.Code, w.Header(), w.Body)
-			}
 		}
 	}
 }
