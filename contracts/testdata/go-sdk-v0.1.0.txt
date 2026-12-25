@@ -1,0 +1,102 @@
+Agent.A2AHTTPURL string "json:\"a2aHttpUrl\"" embedded=false
+Agent.A2AJSONRPCURL string "json:\"a2aJsonRpcUrl\"" embedded=false
+Agent.Alias string "json:\"alias\"" embedded=false
+Agent.BusinessContractSchema encoding/json.RawMessage "json:\"businessContractSchema\"" embedded=false
+Agent.CardURL string "json:\"cardUrl\"" embedded=false
+Agent.Kind string "json:\"kind\"" embedded=false
+Agent.MCPURL string "json:\"mcpUrl\"" embedded=false
+Agent.Resources []github.com/kywk/corgi/sdks/go.AgentResource "json:\"resources\"" embedded=false
+Agent.Status string "json:\"status\"" embedded=false
+AgentPage.Items []github.com/kywk/corgi/sdks/go.Agent "json:\"items\"" embedded=false
+AgentPage.NextCursor string "json:\"nextCursor\"" embedded=false
+AgentResult.Data *github.com/kywk/corgi/sdks/go.AgentPage "" embedded=false
+AgentResult.ETag string "" embedded=false
+AgentResult.NotModified bool "" embedded=false
+Client.CardKeys *github.com/kywk/corgi/sdks/go.JWKS "" embedded=false
+Client.HTTPClient *net/http.Client "" embedded=false
+Client.Timeout time.Duration "" embedded=false
+JWK.Alg string "json:\"alg,omitempty\"" embedded=false
+JWK.Crv string "json:\"crv\"" embedded=false
+JWK.Kid string "json:\"kid\"" embedded=false
+JWK.Kty string "json:\"kty\"" embedded=false
+JWK.Use string "json:\"use,omitempty\"" embedded=false
+JWK.X string "json:\"x\"" embedded=false
+JWKS.Keys []github.com/kywk/corgi/sdks/go.JWK "json:\"keys\"" embedded=false
+ProblemDetail.Body github.com/kywk/corgi/sdks/go.Object "" embedded=false
+ProblemDetail.Detail string "" embedded=false
+ProblemDetail.Instance string "" embedded=false
+ProblemDetail.RetryAfter time.Duration "" embedded=false
+ProblemDetail.Status int "" embedded=false
+ProblemDetail.Title string "" embedded=false
+ProblemDetail.Type string "" embedded=false
+TaskResource.Confirmed bool "json:\"confirmed\"" embedded=false
+TaskResource.ResourceID string "json:\"resourceId\"" embedded=false
+TaskResource.Revision int64 "json:\"revision\"" embedded=false
+TaskResource.SHA256 string "json:\"sha256\"" embedded=false
+TaskResource.Slug string "json:\"slug\"" embedded=false
+TaskResources.Harnesses []github.com/kywk/corgi/sdks/go.TaskResource "json:\"harnesses\"" embedded=false
+TaskResources.Skills []github.com/kywk/corgi/sdks/go.TaskResource "json:\"skills\"" embedded=false
+TaskUsage.AttemptID string "" embedded=false
+TaskUsage.Currency string "" embedded=false
+TaskUsage.EstimatedCost string "" embedded=false
+TaskUsage.InputTokens *int64 "" embedded=false
+TaskUsage.ModelProfile string "" embedded=false
+TaskUsage.OutputTokens *int64 "" embedded=false
+comparable AgentResource
+comparable AgentResult
+comparable Client
+comparable EventStream
+comparable JWK
+comparable TaskResource
+comparable TaskUsage
+const github.com/kywk/corgi/sdks/go.ReceiptURI untyped string = "https://corgi.internal/ext/receipt/v1"
+const github.com/kywk/corgi/sdks/go.ResourcesURI untyped string = "https://corgi.internal/ext/resources/v1"
+const github.com/kywk/corgi/sdks/go.StopURI untyped string = "https://corgi.internal/ext/stop/v1"
+const github.com/kywk/corgi/sdks/go.UsageURI untyped string = "https://corgi.internal/ext/usage/v1"
+func ConfirmedStop(github.com/kywk/corgi/sdks/go.Object, string, string, string) bool
+func NewClient(string, string) *github.com/kywk/corgi/sdks/go.Client
+func OutputData([]byte) ([]encoding/json.RawMessage, error)
+func ReportedUsage(github.com/kywk/corgi/sdks/go.Object) *github.com/kywk/corgi/sdks/go.TaskUsage
+func RevokeAllClientKeys(context.Context, string, string, string, string, string) error
+func UsedResources(github.com/kywk/corgi/sdks/go.Object) *github.com/kywk/corgi/sdks/go.TaskResources
+func VerifyCard([]byte, github.com/kywk/corgi/sdks/go.JWKS) bool
+func VerifyReceipt(github.com/kywk/corgi/sdks/go.Object, github.com/kywk/corgi/sdks/go.JWKS, string, []byte) bool
+method (*github.com/kywk/corgi/sdks/go.Client) ArchiveSubproject(context.Context, string, string, string, int64) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) CancelTask(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) CancelTaskRaw(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (encoding/json.RawMessage, error)
+method (*github.com/kywk/corgi/sdks/go.Client) CreateSubproject(context.Context, string, string, string, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) FetchJWKS(context.Context) (github.com/kywk/corgi/sdks/go.JWKS, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetAgent(context.Context, string, string) (github.com/kywk/corgi/sdks/go.Agent, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetCard(context.Context, github.com/kywk/corgi/sdks/go.Agent) (encoding/json.RawMessage, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetSubproject(context.Context, string, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetTask(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetTaskByMessageID(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) GetTaskRaw(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (encoding/json.RawMessage, error)
+method (*github.com/kywk/corgi/sdks/go.Client) ListAgents(context.Context, string, string, ...string) (github.com/kywk/corgi/sdks/go.AgentResult, error)
+method (*github.com/kywk/corgi/sdks/go.Client) ListSubprojects(context.Context, string, net/url.Values) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) RecoverTask(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) SendMessage(context.Context, github.com/kywk/corgi/sdks/go.Agent, github.com/kywk/corgi/sdks/go.Object) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.Client) SendMessageRaw(context.Context, github.com/kywk/corgi/sdks/go.Agent, github.com/kywk/corgi/sdks/go.Object) (encoding/json.RawMessage, error)
+method (*github.com/kywk/corgi/sdks/go.Client) StreamMessage(context.Context, github.com/kywk/corgi/sdks/go.Agent, github.com/kywk/corgi/sdks/go.Object) (*github.com/kywk/corgi/sdks/go.EventStream, error)
+method (*github.com/kywk/corgi/sdks/go.Client) SubscribeToTask(context.Context, github.com/kywk/corgi/sdks/go.Agent, string) (*github.com/kywk/corgi/sdks/go.EventStream, error)
+method (*github.com/kywk/corgi/sdks/go.Client) SupportsRecovery(context.Context, github.com/kywk/corgi/sdks/go.Agent) (bool, error)
+method (*github.com/kywk/corgi/sdks/go.Client) UpdateSubproject(context.Context, string, string, string, int64) (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.EventStream) Close() error
+method (*github.com/kywk/corgi/sdks/go.EventStream) Next() (github.com/kywk/corgi/sdks/go.Object, error)
+method (*github.com/kywk/corgi/sdks/go.EventStream) NextRaw() (encoding/json.RawMessage, error)
+method (*github.com/kywk/corgi/sdks/go.ProblemDetail) Error() string
+package corgi
+struct Agent
+struct AgentPage
+struct AgentResult
+struct Client
+struct EventStream
+struct JWK
+struct JWKS
+struct ProblemDetail
+struct TaskResource
+struct TaskResources
+struct TaskUsage
+type AgentResource struct{Kind string "json:\"kind\""; Slug string "json:\"slug\""; Name string "json:\"name\""; Revision int64 "json:\"revision\""}
+type Object map[string]any
+var github.com/kywk/corgi/sdks/go.ErrUnverifiedCard error

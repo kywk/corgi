@@ -4,7 +4,7 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 
 ## 1.0.0-rc.1（尚未發布）
 
-第一個凍結的版本。三語 SDK、Gateway 與 `corgi-bridge` 使用同一個版本號，Go SDK 的模組標籤另計。SDK 需要 Go 1.26、Node.js 20 或 Java 17 以上。
+第一個凍結的版本。Java、Node.js SDK、Gateway 與 `corgi-bridge` 使用同一個版本號。Go SDK 獨立編號，以 v0.1.0 為相容基準，新增公開介面比對。呼叫方式、預設值與錯誤處理不變。SDK 需要 Go 1.26、Node.js 20 或 Java 17 以上。
 
 ### 新增
 

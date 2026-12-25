@@ -1,5 +1,7 @@
 # 從 REST 探索到標準呼叫
 
+三語 SDK 遵守 [v1 相容承諾](../adr/0021-freeze-v1-contract-at-rc1.md#sdk-版本與相容承諾)。Go 模組獨立編號，從 v0.1.0 起保留既有公開介面與行為。
+
 先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[上游 Agent](upstream-agent-integration.md)（Outbound 或 Direct）執行任務時會收到最新一次送出的輸入；Outbound Attempt 預設租約 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
 
 管理台核發的金鑰須同時符合 Access Client 與金鑰的專案授權。探索需要 `discover`，呼叫需要 `invoke`，指定目標時只能存取雙方均允許的發布別名。若憑證遭拒，請先確認金鑰是否暫停、過期或撤銷，再核對專案、動作與目標。三語 SDK 的 Bearer 呼叫方式不變。

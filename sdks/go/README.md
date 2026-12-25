@@ -1,5 +1,7 @@
 # Corgi Go SDK
 
+三語 SDK 遵守 [v1 相容承諾](../../docs/adr/0021-freeze-v1-contract-at-rc1.md#sdk-版本與相容承諾)。Go 模組獨立編號，從 v0.1.0 起保留既有公開介面與行為。
+
 需要 Go 1.26 以上，與官方 `github.com/a2aproject/a2a-go/v2` v2.9.0 的需求相同，兩者可在同一個模組使用。本套件只用標準函式庫。執行 `go test -race ./...`。
 
 範例的 messageID 由呼叫端為每個新操作產生並先保存。已知 task.id 時直接查件。只有已確認支援冪等的本地首次派工，才可在任務保留期間沿用原鍵與相同內容重送。異內容衝突應停止重試。詳見[首次送件與重送](../../docs/guides/consumer-integration.md#首次送件與重送)。
