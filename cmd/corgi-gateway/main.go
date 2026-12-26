@@ -73,6 +73,16 @@ type gateway struct {
 }
 
 func run(ctx context.Context, args []string) error {
+	// Parse the same environment as start, before tracing, storage or listeners.
+	if len(args) == 1 && args[0] == "check-config" {
+		if _, err := loadRuntimeConfig(nil); err != nil {
+			return errors.New("invalid Gateway configuration or unreadable configuration file")
+		}
+		if len(config.Unknown(os.Environ())) != 0 {
+			return errors.New("unknown GATEWAY_ variable")
+		}
+		return nil
+	}
 	if len(args) > 0 && args[0] == "create-admin" {
 		return createAdmin(ctx, args[1:], os.Stdout)
 	}

@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
-usage() { echo 'Usage: deploy/release.sh verify|init-db|check-db|start [--mode=MODE]|probe' >&2; exit 2; }
+usage() { echo 'Usage: deploy/release.sh verify|preflight|init-db|check-db|start [--mode=MODE]|probe' >&2; exit 2; }
 check_bundle() {
   [[ -s SHA256SUMS && -s REVISION && -s admin/index.html && -x scripts/flyway.sh && -s db/flyway.toml ]] || fail 'Incomplete release'
   local name
@@ -13,6 +13,38 @@ check_bundle() {
   done
   shasum -a 256 -c SHA256SUMS >/dev/null
   [[ $(cat REVISION) == "${CORGI_REVISION:?expected full Git SHA}" ]] || fail 'Unexpected revision'
+}
+preflight() {
+  [[ ${CORGI_REVISION:-} =~ ^[0-9a-f]{40}$ ]] || fail 'Expected full Git SHA'
+  [[ ${CORGI_MANIFEST_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail 'Expected trusted SHA256SUMS digest'
+  [[ -f SHA256SUMS && ! -L SHA256SUMS ]] || fail 'Missing regular manifest'
+  [[ $(shasum -a 256 SHA256SUMS) == "$CORGI_MANIFEST_SHA256  SHA256SUMS" ]] || fail 'Unexpected manifest'
+  # A stale file (notably an extra migration) is invisible to shasum -c.
+  python3 -I -B -S -c '
+import os, sys
+def abort(*_):
+    sys.exit("Unexpected release contents")
+with open("SHA256SUMS", encoding="utf-8") as manifest:
+    expected = {line.rstrip("\n")[66:] for line in manifest}
+actual = set()
+for root, dirs, files in os.walk(".", onerror=abort):
+    for name in dirs + files:
+        path = os.path.join(root, name)
+        if os.path.islink(path):
+            abort()
+    for name in files:
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            abort()
+        actual.add(os.path.relpath(path))
+if actual != expected | {"SHA256SUMS"}:
+    abort()
+'
+  [[ -s db/migrations/V1__baseline.sql ]] || fail 'Missing database baseline'
+  check_bundle
+  export GATEWAY_ADMIN_DIR="$PWD/admin"
+  bin/corgi-gateway check-config
+  echo 'Offline release and configuration checks passed'
 }
 db_env() {
   : "${PGHOST:?}" "${PGPORT:?}" "${PGDATABASE:?}" "${PGUSER:?}" "${FLYWAY_PASSWORD:?}"
@@ -31,6 +63,7 @@ check_db() {
 }
 [[ ${1:-} == start || $# == 1 ]] || usage
 case "${1:-}" in
+  preflight) preflight ;;
   verify) check_bundle ;;
   init-db|check-db)
     check_bundle

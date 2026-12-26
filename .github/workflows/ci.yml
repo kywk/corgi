@@ -61,6 +61,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: Offline release preflight
+        run: |
+          export TMPDIR="$HOME/workspace/tests/corgi/release"
+          mkdir -p "$TMPDIR"
+          bash deploy/test-preflight.sh
       - name: Flyway baseline
         run: scripts/flyway.sh migrate validate -ignoreMigrationPatterns=
       - name: Build commands
