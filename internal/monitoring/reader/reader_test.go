@@ -35,6 +35,13 @@ func TestRead(t *testing.T) {
  VALUES ('w','p','a','a','Alpha','outbound','manager'),('other','x','a','a','External','outbound','worker');
  INSERT INTO catalog_agent_groups(workspace_id,project_id,group_id,name) VALUES ('w','p','g','Group');
  INSERT INTO catalog_agent_group_members(workspace_id,project_id,group_id,agent_id) VALUES ('w','p','g','a');
+ INSERT INTO catalog_published_targets(workspace_id,project_id,alias,agent_id) VALUES ('w','p','alias','a');
+ INSERT INTO catalog_publication_versions(workspace_id,project_id,alias,revision,agent_card) VALUES ('w','p','alias',2,'{}');
+ INSERT INTO identity_access_clients(workspace_id,client_id,name) VALUES ('w','c','client');
+ INSERT INTO identity_project_grants(workspace_id,client_id,project_id) VALUES ('w','c','c');
+ INSERT INTO scheduler_contexts(workspace_id,project_id,client_id,tenant,context_id) VALUES ('w','c','c','t','ctx');
+ INSERT INTO scheduler_tasks(publication_project_id,workspace_id,project_id,task_id,client_id,tenant,context_id,alias,revision,status,created_at)
+ VALUES ('p','w','c','child','c','t','ctx','alias',2,'working',to_timestamp(3));
  INSERT INTO monitoring_task_facts(workspace_id,project_id,task_id,source_project_id,parent_task_id,
  target,revision,group_id,status,accepted_at,completed_at,outcome,reason,attribution,evidence)
  SELECT w,p,id,src,parent,'alias','2',CASE WHEN id<>'parent' THEN 'g' END,status,to_timestamp(atime),to_timestamp(ctime),'unknown','','',''
@@ -83,6 +90,17 @@ func TestRead(t *testing.T) {
 	r = read(q, c)
 	if len(r.Facts.Tasks) != 5 || len(r.Facts.Attempts) != 5 || r.Facts.Attempts[0].AttemptID != "open" {
 		t.Fatalf("active: %+v", r.Facts)
+	}
+	if !r.Facts.Tasks[1].Deadline.IsZero() {
+		t.Fatal("deadline without reaper timeout")
+	}
+	q.TaskTimeout = 77*time.Second + time.Nanosecond
+	current := m.Current(q.Range.End, time.Minute, nil, read(q, c).Facts)
+	if len(current.ActiveTasks) != 2 || !current.ActiveTasks[0].Deadline.IsZero() ||
+		!current.ActiveTasks[1].Deadline.Equal(time.Unix(80, 0)) ||
+		len(current.TimeoutRisk) != 1 || current.TimeoutRisk[0].TaskID != "child" ||
+		len(current.Running) != 0 || len(current.Dispatched) != 1 {
+		t.Fatalf("live evidence: %+v", current)
 	}
 	q.GroupID = "unrelated"
 	if r := read(q, w); len(r.Facts.Tasks)+len(r.Members)+len(r.Agents) != 0 {

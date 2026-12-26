@@ -40,9 +40,7 @@ const activeKeys = `
  SELECT task_id FROM monitoring_attempt_facts
  WHERE workspace_id=p.workspace_id AND project_id=p.project_id AND ended_at IS NULL AND dispatched_at < $3`
 
-const closeKeys = `
- ) k
-)` + factsSQL + `
+const windowFilter = `
 WHERE ($5='' OR t.source_project_id=$5) AND ($6='' OR t.group_id=$6)` + factOrder
 
 // Anchor all relatives to an existing, authorized root. A missing root must
@@ -57,10 +55,24 @@ const detailSQL = `WITH root AS (
  ON c.workspace_id=$1 AND c.project_id=$2 AND c.parent_task_id=r.task_id
 )` + factsSQL + factOrder
 
-const factsSQL = `
+const factsSQL = factColumns + "t.deadline" + factRows
+
+// Match ExpiryReaper's lifetime clock, including queueing and retries.
+// Only probe scheduler rows for active facts within the authorized keys.
+const liveDeadline = `coalesce(t.deadline, CASE WHEN t.completed_at IS NULL AND t.status IN ` + activeStatuses + ` THEN (
+ SELECT s.created_at + $7::bigint * interval '1 microsecond'
+ FROM scheduler_tasks s
+ WHERE (s.workspace_id,s.project_id,s.task_id,s.publication_project_id)
+     = (t.workspace_id,t.project_id,t.task_id,t.source_project_id)
+ AND s.status IN ('submitted','working','input-required')
+) END)`
+
+const factColumns = `
 SELECT t.workspace_id,t.project_id,t.task_id,t.source_project_id,coalesce(t.parent_task_id,''),
  t.target,t.revision,coalesce(t.group_id,''),t.accepted_at,t.completed_at,t.status NOT IN ` + activeStatuses + `,t.outcome,t.queue_ms,
- t.queued_at,t.deadline,greatest(t.updated_at,a.updated_at),
+ t.queued_at,`
+
+const factRows = `,greatest(t.updated_at,a.updated_at),
  coalesce(a.attempt_id,''),coalesce(a.agent_id,''),coalesce(a.agent_version,''),
  coalesce(a.skill_version,''),coalesce(a.harness_version,''),a.dispatched_at,a.started_at,a.ended_at,
  coalesce(a.outcome,''),coalesce(a.reason,''),coalesce(a.is_first,false),coalesce(a.retry,false),coalesce(a.reassigned,false)

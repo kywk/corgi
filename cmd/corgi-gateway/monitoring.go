@@ -104,10 +104,14 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 			return body, nil
 		}
 	}
-	data, err := reader.Read(ctx, g.pool, scopes, reader.Query{
+	query := reader.Query{
 		WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, SourceProjectID: q.SourceProjectID, GroupID: q.GroupID,
 		Range: q.Range, TaskID: taskID, Active: c.Operation == "getMonitoringLive" || c.Operation == "listMonitoringInsights",
-	})
+	}
+	if c.Operation == "getMonitoringLive" && g.engine != nil {
+		query.TaskTimeout = g.engine.TaskTimeout
+	}
+	data, err := reader.Read(ctx, g.pool, scopes, query)
 	if err != nil {
 		return nil, monitoringError(err)
 	}
@@ -130,7 +134,7 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 	}
 	if incomplete {
 		meta, ok := body["meta"].(report.Meta)
-		if ok && meta.MissingReason == "" {
+		if ok && (meta.MissingReason == "" || c.Operation == "getMonitoringLive") {
 			meta.MissingReason = "incomplete_capacity"
 			body["meta"] = meta
 		}

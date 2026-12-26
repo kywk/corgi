@@ -222,7 +222,11 @@ function MonitorContent({ page, scope }: MonitorProps) {
         {!live && !history && window.from && <Status result={summary} />}
         {stats && d && (
           <>
-            <Totals {...stats} live={liveData?.live} />
+            <Totals
+              {...stats}
+              live={liveData?.live}
+              incompleteCapacity={liveData?.meta.missingReason === 'incomplete_capacity'}
+            />
             {!overview && (
               <Comparison
                 rows={d.rows}
