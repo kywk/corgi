@@ -4,7 +4,8 @@ import { Sidebar, useNavigation } from './sidebar';
 import { Empty, ErrorNotice, SkeletonRows, Toast } from './components/feedback';
 import { deferred, whenIdle } from './deferred';
 import { Overview } from './overview';
-import { pagesFor, type Page } from './pages';
+import { pagesFor, type NavigationPage, type Page } from './pages';
+import { Monitoring } from './monitoring/Monitoring';
 import Palette from './palette';
 import { Editor, ResourcePage } from './resource-page';
 import { pageLink, useRoute } from './router';
@@ -25,11 +26,12 @@ function usePaletteShortcut(open: () => void) {
   }, [open]);
 }
 
-function PageContent({ page, scope, client, actor }: { page?: Page; scope: ActiveScope; client: Client; actor: string }) {
+function PageContent({ page, scope, client, actor }: { page?: NavigationPage; scope: ActiveScope; client: Client; actor: string }) {
   if (scope.error !== undefined && !scope.ready) return <ErrorNotice error={scope.error} retry={scope.retry} />;
   if (!scope.ready) return <section className="panel"><SkeletonRows /></section>;
   const { workspaceId, projectId } = scope;
   if (!page) return <Overview scope={{ workspaceId, projectId }} actor={actor} />;
+  if (!('list' in page)) return <Monitoring key={JSON.stringify([page.slug, workspaceId, projectId])} page={page} scope={{ workspaceId, projectId }} />;
   if (page.scope !== 'global' && !workspaceId) return <Empty title="沒有可用的工作區">請聯絡平台管理員，將你的帳號加入工作區。</Empty>;
   if (page.scope === 'project' && !projectId) return <ChooseProject page={page} any={scope.projects.length > 0} />;
   const props = { page, client, actor, scope: { workspaceId, projectId } };
@@ -65,11 +67,12 @@ function focusMain(event: React.MouseEvent) {
 
 export function Shell({ session, client, logout }: { session: Session; client: Client; logout: () => void }) {
   const route = useRoute();
-  const scope = useScope(route);
   const navigation = useNavigation();
   const [searching, setSearching] = useState(false);
   const pages = useMemo(() => pagesFor(session), [session]);
   const page = pages.find((item) => item.slug === route.page);
+  const monitoring = !route.page || (page && !('list' in page));
+  const scope = useScope(route, monitoring && session.assignments.some(({ role }) => role === 'superadmin'));
   const title = page?.title ?? '總覽';
   useEffect(
     () =>

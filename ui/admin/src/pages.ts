@@ -319,9 +319,19 @@ export const pages: Page[] = [
   },
 ];
 
+const monitors = [
+  { slug: 'monitor-live', title: '即時監控', icon: 'tasks', keywords: '槽位 佇列 排隊' },
+  { slug: 'agent-performance', title: 'Agent 效能', icon: 'nodes', keywords: '上游 發布目標 成功率 改派' },
+  { slug: 'project-usage', title: '專案使用分析', icon: 'costs', keywords: '呼叫量 容量 熱力圖' },
+  { slug: 'task-history', title: '任務歷程', icon: 'audit', keywords: '重試 失敗 派工 嘗試' },
+] as const;
+export type MonitorPage = typeof monitors[number];
+export type NavigationPage = Page | (MonitorPage & { section?: string });
+
 /** 依登入者的角色列出看得到的頁面。 */
 export const pagesFor = ({ assignments }: Pick<Session, 'assignments'>) =>
-  pages.filter(({ roles }) => !roles || assignments.some(({ role }) => roles.includes(role)));
+  pages.filter(({ roles }) => !roles || assignments.some(({ role }) => roles.includes(role)))
+    .flatMap<NavigationPage>((page) => page.slug === 'costs' ? [page, ...monitors] : [page]);
 
 /** 每筆資料的識別碼，用於網址定位與 React key。 */
 export function rowId(page: Page, row: Fields): string {

@@ -1,3 +1,4 @@
+import { Monitoring } from './monitoring/Monitoring';
 import type { ReactNode } from 'react';
 import type { Fields, KeyEntry } from './api';
 import { Named, NamesContext, Time } from './cells';
@@ -148,6 +149,7 @@ export function Overview({ scope, actor }: { scope: Scope; actor: string }) {
       <div className="heading">
         <h1>總覽</h1>
       </div>
+      <Monitoring key={JSON.stringify(scope)} scope={scope} />
       <section className="panel">
         <h2>需要處理</h2>
         {scope.workspaceId ? (

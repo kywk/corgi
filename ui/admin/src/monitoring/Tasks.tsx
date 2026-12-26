@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react';
+import { DataTable } from '../components/DataTable';
+import { Modal } from '../components/Modal';
+import { useReport } from './adapter';
+import { Applied, Export, Status } from './Common';
+import { clock, known, number, outcomes } from './format';
+import type { Attempt, Query, TaskKey, TaskRecord } from './types';
+
+export const taskKey = ({ taskId, projectId, workspaceId }: TaskKey) =>
+  new URLSearchParams({ workspaceId, projectId, taskId }).toString();
+export type Open = (key: TaskKey) => void;
+const result = (v: string) => outcomes[v] ?? (v || '未知');
+const step = (a: Attempt) => (a.reassigned ? '改派' : a.retry ? '重試' : a.first ? '首次派工' : '派工');
+function duration(start: string, end: string) {
+  return known(start) && known(end) ? number(Date.parse(end) - Date.parse(start), ' ms') : '未知';
+}
+export function TaskDrawer({ id, open, close }: { id: string; open: Open; close: () => void }) {
+  const values = Object.fromEntries(new URLSearchParams(id));
+  const report = useReport('detail', values);
+  const d = report.data;
+  const time = clock(d?.meta.timezone || 'Asia/Taipei');
+  const t = d?.task;
+  const link = (key: TaskKey) => (
+    <button className="link" key={taskKey(key)} onClick={() => open(key)}>
+      {key.taskId}
+    </button>
+  );
+  return (
+    <Modal variant="drawer" wide title={t?.taskId ?? '任務詳情'} subtitle={t?.projectId} onDismiss={close}>
+      <div className="modal-body mon">
+        <Status result={report} />
+        {d && t && (
+          <>
+            <h3>
+              {t.target} · {result(t.outcome)}
+            </h3>
+            <p>
+              發布來源 {t.sourceProjectId} · 版本 {t.revision || '未知'} · 受理 {time(t.acceptedAt)} · 完成{' '}
+              {time(t.completedAt)} · 總響應 {duration(t.acceptedAt, t.completedAt)} · 排隊 {number(t.queueMs, ' ms')}
+            </p>
+            <div className="mon-line">
+              {d.parent && <>父任務 {link(d.parent)}</>} 委派 {d.children.length} 筆 {d.children.map(link)}
+            </div>
+            <h3>派工順序 · {d.attempts.length} 次嘗試</h3>
+            {d.attempts
+              .toSorted((a, b) => Date.parse(a.dispatchedAt) - Date.parse(b.dispatchedAt))
+              .map((a, i) => (
+                <section className="task" key={a.attemptId}>
+                  <strong>
+                    {i + 1}. {step(a)} → {a.agent.agentId} · {result(a.outcome)} {a.reason}
+                  </strong>
+                  <code>{a.attemptId}</code>
+                  <p>
+                    派工 {time(a.dispatchedAt)}
+                    <br />
+                    開始 {time(a.startedAt)} → 結束 {time(a.endedAt)} · 執行 {duration(a.startedAt, a.endedAt)}
+                  </p>
+                  <p>
+                    Agent {a.versions?.agent || '未知'} · Skill {a.versions?.skill || '未知'} · Harness{' '}
+                    {a.versions?.harness || '未知'}
+                  </p>
+                </section>
+              ))}
+            <h3>執行時間軸</h3>
+            {d.timeline.length ? (
+              <ol>
+                {d.timeline.map((event, i) => (
+                  <li key={i}>
+                    {time(event.at)} · {event.kind} {event.attemptId} {event.reason}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p>無事件紀錄</p>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+export function TaskList({ query, open, onZone }: { query: Query; open: Open; onZone?: (zone: string) => void }) {
+  const [cursors, set] = useState<string[]>([]);
+  const report = useReport('tasks', { ...query, cursor: cursors.at(-1) ?? '', limit: '50' });
+  const d = report.data;
+  const time = clock(d?.meta.timezone || 'Asia/Taipei');
+  const zone = d?.meta.timezone;
+  useEffect(() => {
+    if (zone) onZone?.(zone);
+  }, [zone, onZone]);
+  const attempt = query.unit === 'attempt';
+  const key = (r: TaskRecord) => taskKey(r.task) + (attempt ? r.attempts[0]?.attemptId : '');
+  return (
+    <>
+      <Status result={report} />
+      {d && (
+        <>
+          <Applied meta={d.meta} />
+          {d.items.length ? (
+            <DataTable
+              caption="任務歷程"
+              rows={d.items}
+              rowName={(r) => r.task.taskId}
+              rowKey={key}
+              onOpen={(r) => open(r.task)}
+              columns={[
+                {
+                  key: 'task',
+                  label: '任務 / 專案',
+                  render: (r) => (
+                    <>
+                      {r.task.taskId}
+                      <small>{r.task.projectId}</small>
+                    </>
+                  ),
+                },
+                { key: 'target', label: '發布目標', render: (r) => r.task.target },
+                { key: 'outcome', label: '最終結果', render: (r) => result(r.task.outcome) },
+                {
+                  key: 'attempts',
+                  label: '嘗試與結果',
+                  render: (r) =>
+                    r.attempts.length
+                      ? r.attempts.map((a) => (
+                          <div key={a.attemptId}>
+                            {step(a)} · {a.agent.agentId} · {result(a.outcome)} {a.reason}
+                            <small> {a.attemptId}</small>
+                          </div>
+                        ))
+                      : '無嘗試',
+                },
+                {
+                  key: 'time',
+                  label: attempt ? '派工 / 結束' : '受理 / 完成',
+                  render: (r) =>
+                    attempt ? (
+                      r.attempts.map((a) => (
+                        <div key={a.attemptId}>
+                          {time(a.dispatchedAt)} → {time(a.endedAt)}
+                        </div>
+                      ))
+                    ) : (
+                      <>
+                        {time(r.task.acceptedAt)} → {time(r.task.completedAt)}
+                      </>
+                    ),
+                },
+              ]}
+            />
+          ) : (
+            <p>沒有符合條件的任務。</p>
+          )}
+          <div className="mon-line">
+            <Export query={query} options={['tasks']} />
+            {(cursors.length > 0 || d.nextCursor) && (
+              <>
+                <button disabled={!cursors.length} onClick={() => set(cursors.slice(0, -1))}>
+                  上一頁
+                </button>
+                第 {cursors.length + 1} 頁
+                <button disabled={!d.nextCursor} onClick={() => set([...cursors, d.nextCursor!])}>
+                  下一頁
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

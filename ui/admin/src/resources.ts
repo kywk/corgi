@@ -70,6 +70,7 @@ export function createResources(client: Client) {
   }
 
   return {
+    monitoring: client.monitoring,
     entry,
     /** 寫入後讓畫面上的清單立即重讀，其餘等下次開啟。 */
     invalidate() {

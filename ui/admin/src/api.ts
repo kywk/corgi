@@ -81,12 +81,15 @@ export function createClient(expired: () => void) {
   let generation = 0;
 
   async function execute(id: Operation, values: Fields, body?: unknown, signal?: AbortSignal) {
-    const { method } = routes[id];
+    return request(id, routes[id].method, endpoint(id, values), body, signal);
+  }
+
+  async function request(id: string, method: string, url: string, body?: unknown, signal?: AbortSignal) {
     const current = generation;
     const headers = new Headers();
     if (body !== undefined) headers.set('Content-Type', 'application/json');
     if (csrf && method !== 'GET') headers.set('X-CSRF-Token', csrf);
-    const response = await fetch(endpoint(id, values), {
+    const response = await fetch(url, {
       method,
       headers,
       signal,
@@ -133,6 +136,9 @@ export function createClient(expired: () => void) {
       Success<operations[K]['responses']>
     >;
   }
-  return { call, execute };
+  function monitoring(path: string, signal: AbortSignal, body?: unknown) {
+    return request('monitoring', body ? 'POST' : 'GET', '/v1/admin/monitoring/' + path, body, signal);
+  }
+  return { call, execute, monitoring };
 }
 export type Client = ReturnType<typeof createClient>;

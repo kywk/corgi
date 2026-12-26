@@ -50,9 +50,16 @@ WITH events AS (
     WHERE NOT EXISTS (SELECT FROM latest)
 ), save_task AS (
     INSERT INTO monitoring_task_facts AS f
-        (workspace_id,project_id,task_id,source_project_id,parent_task_id,target,revision,status,
+        (workspace_id,project_id,task_id,source_project_id,parent_task_id,target,revision,group_id,status,
          accepted_at,completed_at,queued_at,queue_ms,waiting_ms,outcome,reason,attribution,evidence)
-    SELECT $1,$2,$3,publication_project_id,parent_task_id,alias,revision::text,status,
+    SELECT $1,$2,$3,publication_project_id,parent_task_id,alias,revision::text,
+           -- The alias owner is fixed. Require the exact publication snapshot,
+           -- never infer a historical group from current agent membership.
+           (SELECT p.group_id FROM catalog_publication_versions v
+            JOIN catalog_published_targets p USING (workspace_id,project_id,alias)
+            WHERE (v.workspace_id,v.project_id,v.alias,v.revision)
+                = ($1,task.publication_project_id,task.alias,task.revision)),
+           status,
            accepted_at,completed_at,queued_at,
            CASE WHEN complete THEN coalesce(queue_ms,0) END,
            CASE WHEN complete THEN coalesce(waiting_ms,0) END,
@@ -60,7 +67,7 @@ WITH events AS (
     FROM task CROSS JOIN durations
     ON CONFLICT (workspace_id,project_id,task_id) DO UPDATE SET
         source_project_id=excluded.source_project_id, parent_task_id=excluded.parent_task_id,
-        target=excluded.target, revision=excluded.revision, status=excluded.status,
+        target=excluded.target, revision=excluded.revision, group_id=excluded.group_id, status=excluded.status,
         accepted_at=excluded.accepted_at, completed_at=excluded.completed_at,
         queued_at=excluded.queued_at, queue_ms=excluded.queue_ms, waiting_ms=excluded.waiting_ms,
         outcome=excluded.outcome, reason=excluded.reason, attribution=excluded.attribution,

@@ -1,0 +1,147 @@
+import { DataTable } from '../components/DataTable';
+import { basis, clock, levels, metrics, number, outcomes, percent, period, rate, sample, unit } from './format';
+import type { Distribution, Level, Summary, Live } from './types';
+
+export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string };
+export function Totals({ current, previous, level, zone, live }: Stats & { live?: Live }) {
+  const main = metrics(current, level);
+  const prior = previous && metrics(previous, level);
+  const slots = live?.agents;
+  const cells = [
+    [unit(level) + '數', number(main.count), prior && number(prior.count)],
+    [
+      level === 'service' ? '服務成功率' : '成功率',
+      rate(main.results.success),
+      prior && rate(prior.results.success),
+      sample(main.results.success),
+    ],
+    [
+      level === 'agent' ? '平均嘗試耗時' : '平均總響應',
+      number(main.duration.averageMs, ' ms'),
+      prior && number(prior.duration.averageMs, ' ms'),
+      sample(main.duration.coverage),
+    ],
+  ];
+  return (
+    <>
+      <div className="mon-grid">
+        {cells.map(([title, value, before, hint]) => (
+          <div key={title}>
+            {title}
+            <strong>{value}</strong>
+            {hint && <small>{hint}</small>}
+            {before && <small>前期 {before}</small>}
+          </div>
+        ))}
+        {live && (
+          <>
+            <div>
+              執行中<strong>{live.running.length} 筆</strong>
+            </div>
+            <div>
+              占用 / 總槽位
+              <strong>
+                {slots?.length
+                  ? slots.reduce((n, s) => n + s.occupied, 0) + ' / ' + slots.reduce((n, s) => n + s.slots, 0)
+                  : '資料不足'}
+              </strong>
+            </div>
+          </>
+        )}
+      </div>
+      <p className="faint">
+        {levels[level]} · {period(current.window, zone)} {zone}
+        {previous && (
+          <>
+            <br />
+            前期 {period(previous.window, zone)}
+          </>
+        )}
+        <br />
+        {basis(level)} 成功率為成功數 / 有效樣本，耗時列出有效筆數 / 總筆數。
+      </p>
+    </>
+  );
+}
+
+function Durations({ summary: s }: { summary: Summary }) {
+  type Row = Distribution & { name: string };
+  const rows = [
+    { name: '總響應', ...s.response },
+    { name: '排隊', ...s.queue },
+    { name: '執行嘗試', ...s.attemptDuration },
+  ];
+  return (
+    <DataTable
+      caption="耗時分布（毫秒）"
+      rows={rows}
+      rowKey={(r) => r.name}
+      rowName={(r) => r.name}
+      columns={[
+        { key: 'name', label: '耗時（ms）', render: (r) => r.name },
+        ...(['averageMs', 'p50Ms', 'p95Ms', 'p99Ms', 'totalMs'] as const).map((key, i) => ({
+          key,
+          label: ['平均', 'P50', 'P95', 'P99', '累計'][i],
+          numeric: true,
+          render: (r: Row) => (r.coverage.numerator ? number(r[key]) : '無資料'),
+        })),
+        {
+          key: 'coverage',
+          label: '涵蓋率',
+          render: (r) => (
+            <>
+              {rate(r.coverage)} · {sample(r.coverage)}
+            </>
+          ),
+        },
+      ]}
+    />
+  );
+}
+export function Breakdown({ current: s, level, zone }: Stats) {
+  const results = s[level],
+    c = s.capacity;
+  const rates = [results.failure, s.retryRate, s.reassignmentRate, s.firstSuccessRate, results.coverage];
+  return (
+    <>
+      <h3>計數與結果</h3>
+      <p>
+        外部呼叫 {number(s.externalCalls)} · 內部委派 {number(s.delegations)} · 執行嘗試 {number(s.attempts)} · 每小時完成{' '}
+        {number(s.completedPerHour)} 筆
+      </p>
+      <div className="mon-grid">
+        {rates.map((r, i) => (
+          <div key={i}>
+            {['失敗率', '重試率', '改派率', '首次成功率', '結果涵蓋率'][i]}
+            <strong>{rate(r)}</strong>
+            <small>{sample(r)}</small>
+          </div>
+        ))}
+      </div>
+      <p>
+        {Object.entries(results.outcomes ?? {})
+          .map(([key, n]) => (outcomes[key] ?? key) + ' ' + n)
+          .join(' · ')}{' '}
+        · 連續失敗 {s.consecutiveFailures} 次
+      </p>
+      <h3>耗時分布</h3>
+      <Durations summary={s} />
+      <h3>執行容量</h3>
+      {c.missingReason || c.busyRate == null ? (
+        <p>資料不足 {c.missingReason}</p>
+      ) : (
+        <p>
+          時間加權忙碌率 {percent(c.busyRate)}（占用 {number(c.occupiedSlotSeconds)} / {number(c.slotSeconds)} 槽秒）·
+          尖峰並行 {c.peakConcurrency} · 平均閒置 {number(c.averageIdleSeconds, ' 秒')} · 飽和{' '}
+          {number(c.saturatedSeconds, ' 秒')} / {c.saturationPeriods} 次 · 最長高負載{' '}
+          {number(c.longestHighLoadSeconds, ' 秒')}
+        </p>
+      )}
+      {Object.entries(s.completeSince ?? {}).map(([metric, date]) => (
+        <small key={metric}>
+          {metric} 完整資料自 {clock(zone)(date)}
+        </small>
+      ))}
+    </>
+  );
+}

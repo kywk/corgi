@@ -1,0 +1,117 @@
+.mon {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.panel.mon {
+  padding: 20px;
+}
+.panel.mon > :is(h2, p, .alert) {
+  margin: 0;
+}
+.mon-line {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.mon-line > * {
+  max-width: 100%;
+}
+.mon-line label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.mon label.mon-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+}
+.mon summary {
+  color: var(--action);
+  font-weight: 600;
+  padding: 8px 0;
+  min-height: 40px;
+}
+.mon details[open] > .mon-line {
+  padding-block: 8px;
+}
+.mon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  gap: 8px;
+}
+.mon-grid > div {
+  padding: 12px;
+  background: var(--ground);
+  color: var(--ink-soft);
+  border-radius: var(--radius-sm);
+}
+.mon-grid strong {
+  display: block;
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 28px;
+  margin: 4px 0;
+}
+.mon-grid small,
+.mon td small {
+  display: block;
+  color: var(--ink-soft);
+}
+.mon-chart {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.mon-chart strong {
+  grid-column: 1/-1;
+}
+.mon-chart svg {
+  display: block;
+  width: 100%;
+  height: 80px;
+  margin-top: 8px;
+  border-block: 1px solid var(--line);
+  background: var(--ground);
+}
+.mon-heat {
+  overflow: auto;
+  max-height: 320px;
+}
+.mon-heat :is(th, td) {
+  min-width: 40px;
+  padding: 4px;
+  text-align: center;
+  white-space: nowrap;
+}
+.mon-heat th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+.mon .link {
+  min-height: 36px;
+}
+@media (max-width: 640px) {
+  .panel.mon {
+    padding: 16px;
+  }
+  .mon-line > label,
+  .mon-line > details {
+    width: 100%;
+  }
+  .mon-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (pointer: coarse) {
+  .mon .link {
+    min-height: 44px;
+  }
+}
