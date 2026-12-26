@@ -308,11 +308,10 @@ func (s *Service) executeDirectChild(ctx context.Context, run childRun, req outb
 		Metadata:             req.Metadata,
 		Mounts:               att.Mounts,
 	})
-	workerKey := run.workerKey()
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, _, _ = s.engine.FinishAttempt(cleanup, workerKey, att.AttemptID, att.Version, scheduler.Failed, json.RawMessage(`{}`))
+		_ = s.engine.FailDispatch(cleanup, att)
 		s.releaseReservation(cleanup, res)
 		return false, err
 	}

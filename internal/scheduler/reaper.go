@@ -14,6 +14,7 @@ type ReapedTask struct {
 	AttemptID            string
 	AgentID              string
 	Status               Status
+	previous             Status
 }
 
 // ExpiryReaper runs in a background worker only. TaskTimeout covers the
@@ -37,7 +38,7 @@ func batchSize(n int) int {
 // A renewal can commit between the snapshot and the task lock without
 // changing task version. Lock and recheck the latest attempt before requeue.
 const reapSQL = `WITH due AS MATERIALIZED (
- SELECT t.task_id,t.version,t.created_at<=now()-$1::bigint * interval '1 microsecond' AS timed_out
+ SELECT t.task_id,t.version,t.status AS previous,t.created_at<=now()-$1::bigint * interval '1 microsecond' AS timed_out
  FROM scheduler_tasks t
  WHERE t.status IN ('submitted','working','input-required')
  AND (t.created_at<=now()-$1::bigint * interval '1 microsecond'
@@ -52,13 +53,13 @@ const reapSQL = `WITH due AS MATERIALIZED (
  SELECT 1 FROM scheduler_task_attempts a WHERE a.task_id=d.task_id
  AND a.workspace_id=t.workspace_id AND a.project_id=t.project_id
  AND a.finished_at IS NULL AND a.lease_expires_at<=now() FOR UPDATE OF a))
- RETURNING t.workspace_id,t.project_id,t.task_id,t.publication_project_id,t.status
+ RETURNING t.workspace_id,t.project_id,t.task_id,t.publication_project_id,t.status,d.previous
 ), closed AS (
  UPDATE scheduler_task_attempts a SET finished_at=now() FROM changed c
  WHERE a.workspace_id=c.workspace_id AND a.project_id=c.project_id AND a.task_id=c.task_id AND a.finished_at IS NULL
  RETURNING a.workspace_id,a.project_id,a.task_id,a.attempt_id,a.agent_id
 )
-SELECT c.workspace_id,c.project_id,c.task_id,c.publication_project_id,coalesce(cl.attempt_id,''),coalesce(cl.agent_id,''),c.status
+SELECT c.workspace_id,c.project_id,c.task_id,c.publication_project_id,coalesce(cl.attempt_id,''),coalesce(cl.agent_id,''),c.status,c.previous
 FROM changed c LEFT JOIN closed cl USING(workspace_id,project_id,task_id)`
 
 func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
@@ -77,13 +78,27 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReapedTask, error) {
 		var c ReapedTask
-		err := row.Scan(&c.WorkspaceID, &c.ProjectID, &c.TaskID, &c.PublicationProjectID, &c.AttemptID, &c.AgentID, &c.Status)
+		err := row.Scan(&c.WorkspaceID, &c.ProjectID, &c.TaskID, &c.PublicationProjectID, &c.AttemptID, &c.AgentID, &c.Status, &c.previous)
 		return c, err
 	})
 	if err != nil {
 		return 0, err
 	}
 	for _, c := range changes {
+		o := observation{"terminal", "execution_timeout", "execution_timeout", "deadline"}
+		switch {
+		case c.Status == Submitted:
+			o = observation{"retry", "lease_expired", "unknown", "reaper"}
+		case c.previous == Submitted:
+			o = observation{"terminal", "queue_timeout", "queue_timeout", "deadline"}
+		case c.previous == InputRequired:
+			o = observation{"terminal", "input_timeout", "waiting", "deadline"}
+		case c.AttemptID == "":
+			o = observation{"terminal", "deadline", "unknown", "deadline"}
+		}
+		if err = o.write(ctx, tx, c.TaskKey, c.AttemptID); err != nil {
+			return 0, err
+		}
 		if err = events.TaskChanged(ctx, tx, c.WorkspaceID, c.ProjectID, c.TaskID, string(c.Status)); err != nil {
 			return 0, err
 		}

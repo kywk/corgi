@@ -26,6 +26,9 @@ type fakeTx struct {
 }
 
 func (f *fakeTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if sql == observeSQL {
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
 	if strings.Contains(sql, "INSERT INTO events_event_outbox") {
 		if !f.updated || f.notified || args[0] != "w" || args[1] != "p" || args[3] != "task.updated" || !strings.Contains(args[4].(string), `"taskId":"next"`) {
 			f.t.Fatal(sql, args)
@@ -164,11 +167,6 @@ func TestReaperBatch(t *testing.T) {
 			t.Fatal(n, got)
 		}
 	}
-	for _, fragment := range []string{"LIMIT $2 FOR UPDATE OF t SKIP LOCKED", "a.lease_expires_at<=now()", "WHEN d.timed_out THEN 'failed' ELSE 'submitted'", "finished_at=now()", "t.version=d.version", "a.agent_id"} {
-		if !strings.Contains(reapSQL, fragment) {
-			t.Fatal(fragment)
-		}
-	}
 }
 
 func TestCredentialHelpers(t *testing.T) {
@@ -304,5 +302,64 @@ func TestCredentialsParentLineageAndReaper(t *testing.T) {
 	n, err := reaper.RunBatch(ctx)
 	if err != nil || n != 1 || len(reaped) != 1 || reaped[0].TaskID != child.TaskID || reaped[0].AgentID != "agt" || reaped[0].AttemptID != att2.AttemptID || reaped[0].Status != Submitted {
 		t.Fatalf("RunBatch: n=%d reaped=%+v err=%v", n, reaped, err)
+	}
+}
+
+func TestMonitoringDeadlineAndAtomicRetry(t *testing.T) {
+	ctx := t.Context()
+	e := newTestEngine(t)
+	submit := func(id string) Task {
+		task, err := e.Submit(ctx, Task{TaskKey: TaskKey{"w", "p", id}, ClientID: "cli", ContextID: "ctx", Alias: "demo", Revision: 1}, []byte(`{}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	start := func(id string) Attempt {
+		task := submit(id)
+		a, err := e.StartAttempt(ctx, task.TaskKey, "p", "agt", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	exec := func(sql string) {
+		if _, err := e.DB.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit("queued")
+	start("running")
+	paused := start("paused")
+	if _, _, err := e.Finish(ctx, paused, InputRequired, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE scheduler_tasks SET created_at=now()-interval '2 hours'`)
+	if n, err := (ExpiryReaper{Engine: e}).RunBatch(ctx); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+
+	a := start("failed")
+	exec(`ALTER TABLE monitoring_events ADD CONSTRAINT block_terminal CHECK (event_kind<>'terminal') NOT VALID`)
+	if _, _, err := e.Finish(ctx, a, Failed, []byte(`{}`)); err == nil {
+		t.Fatal("committed without event")
+	}
+	exec(`ALTER TABLE monitoring_events DROP CONSTRAINT block_terminal`)
+	if _, _, err := e.Finish(ctx, a, Failed, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.FailDispatch(ctx, start("transport")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Cancel(ctx, start("cancel").Task); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	err := e.DB.QueryRow(ctx, `SELECT string_agg(task_id||'='||attribution,',' ORDER BY task_id)
+ FROM monitoring_events WHERE event_kind='terminal' AND started_at IS NULL AND
+ ((task_id IN ('queued','paused') AND attempt_id IS NULL) OR
+ (agent_version=1 AND agent_id='agt' AND finished_at>=dispatched_at))`).Scan(&got)
+	if err != nil || got != "cancel=canceled,failed=agent_failure,paused=waiting,queued=queue_timeout,running=execution_timeout,transport=gateway" {
+		t.Fatal(got, err)
 	}
 }

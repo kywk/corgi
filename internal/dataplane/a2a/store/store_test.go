@@ -262,11 +262,14 @@ func TestRecordRemoteResumeWorkingFromInterruptedDB(t *testing.T) {
 		name         string
 		initialState sdk.TaskState
 		wantInitial  string
+		wantAttempts int
 	}{
-		{name: "input-required", initialState: sdk.TaskStateInputRequired, wantInitial: "waiting_input"},
-		{name: "auth-required", initialState: sdk.TaskStateAuthRequired, wantInitial: "waiting_auth"},
+		{name: "input-required", initialState: sdk.TaskStateInputRequired, wantInitial: "waiting_input", wantAttempts: 2},
+		{name: "auth-required", initialState: sdk.TaskStateAuthRequired, wantInitial: "waiting_auth", wantAttempts: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			sent := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
+			route.RemoteDispatch = &sent
 			upID := sdk.TaskID("up-" + tc.name)
 			msg := protocol.Message{Alias: "d1", MessageID: "m-" + tc.name, Input: json.RawMessage(`{}`)}
 			interrupted, err := s.RecordRemote(ctx, route, msg, &sdk.Task{
@@ -276,6 +279,7 @@ func TestRecordRemoteResumeWorkingFromInterruptedDB(t *testing.T) {
 				t.Fatalf("initial RecordRemote failed: task=%+v err=%v", interrupted, err)
 			}
 
+			route.RemoteDispatch = nil
 			resumeMsg := protocol.Message{Alias: "d1", TaskID: interrupted.ID, ContextID: interrupted.ContextID, MessageID: "m-resume-" + tc.name, Input: json.RawMessage(`{"answer":"ok"}`)}
 			resumed, err := s.RecordRemote(ctx, route, resumeMsg, &sdk.Task{
 				ID: upID, ContextID: "up-ctx", Status: sdk.TaskStatus{State: sdk.TaskStateWorking},
@@ -311,6 +315,13 @@ func TestRecordRemoteResumeWorkingFromInterruptedDB(t *testing.T) {
 				t.Fatalf("complete after resume failed: done=%+v err=%v", done, err)
 			}
 
+			var transitions, attempts int
+			var accepted time.Time
+			err = db.QueryRow(ctx, `SELECT count(*),count(DISTINCT attempt_id),max(accepted_at)
+ FROM monitoring_events WHERE task_id=$1`, interrupted.ID).Scan(&transitions, &attempts, &accepted)
+			if err != nil || transitions != 3 || attempts != tc.wantAttempts || !accepted.Equal(sent) {
+				t.Fatal(transitions, attempts, accepted, err)
+			}
 			if _, err := s.RecordRemote(ctx, route, resumeMsg, &sdk.Task{
 				ID: upID, ContextID: "up-ctx", Status: sdk.TaskStatus{State: sdk.TaskStateWorking},
 			}); !errors.Is(err, protocol.ErrState) {

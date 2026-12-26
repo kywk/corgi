@@ -176,6 +176,10 @@ func (s Tasks) RecordRemoteAttempt(ctx context.Context, p a2a.Route, m protocol.
 			run := scheduler.Execution{TaskKey: scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}, AgentID: agentID, AttemptID: attemptID}
 			recordRemoteUsage(ctx, tx, run, result)
 		}
+		key := scheduler.TaskKey{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, TaskID: id}
+		if err := scheduler.ObserveRemote(ctx, tx, key, attemptID, scheduler.Status(state)); err != nil {
+			return err
+		}
 		return events.TaskChanged(ctx, tx, s.WorkspaceID, s.ProjectID, id, state)
 	})
 	if err != nil {
@@ -256,9 +260,9 @@ func (s Tasks) syncRemoteAttempt(ctx context.Context, tx pgx.Tx, p a2a.Route, ta
 			finished = time.Now().UTC()
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO scheduler_task_attempts
- (publication_project_id,workspace_id,project_id,task_id,attempt_id,agent_id,lease_expires_at,finished_at)
- VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '180 seconds',$7)`,
-			pubProj, s.WorkspaceID, s.ProjectID, taskID, attemptID, agentID, finished)
+ (publication_project_id,workspace_id,project_id,task_id,attempt_id,agent_id,lease_expires_at,finished_at,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '180 seconds',$7,coalesce($8::timestamptz,now()))`,
+			pubProj, s.WorkspaceID, s.ProjectID, taskID, attemptID, agentID, finished, p.RemoteDispatch)
 		if err != nil {
 			return "", err
 		}

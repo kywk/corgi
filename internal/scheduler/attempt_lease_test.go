@@ -56,6 +56,13 @@ func TestAttemptLeaseFence(t *testing.T) {
 	r.Version = next.Version
 	checkAttemptFence(t, e, r)
 	checkAttemptRollback(t, e, next)
+	var history string
+	err = e.DB.QueryRow(ctx, `SELECT string_agg(event_kind||'='||attribution,',' ORDER BY source_seq)
+ FROM monitoring_events WHERE task_id=$1 AND finished_at IS NOT NULL AND
+ ((attempt_id=$2 AND reason='lease_expired') OR (attempt_id=$3 AND status='completed'))`, task.TaskID, a.AttemptID, next.AttemptID).Scan(&history)
+	if err != nil || history != "retry=unknown,terminal=success" {
+		t.Fatal(history, err)
+	}
 }
 
 func checkAttemptRollback(t *testing.T, e *Engine, a Attempt) {

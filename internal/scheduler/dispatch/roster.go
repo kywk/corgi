@@ -34,6 +34,7 @@ var (
 )
 
 type SchedulerEngine interface {
+	FailDispatch(context.Context, scheduler.Attempt) error
 	Submit(ctx context.Context, t scheduler.Task, parts json.RawMessage, requirements map[string]string) (scheduler.Task, error)
 	StartAttempt(ctx context.Context, k scheduler.TaskKey, pubProjectID, agentID string, lease time.Duration) (scheduler.Attempt, error)
 	FinishAttempt(ctx context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error)

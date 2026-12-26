@@ -257,6 +257,10 @@ func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op
 		Auth:      authCfg,
 		Allowlist: s.Allowlist,
 	}
+	if op == "send" || op == "input" || op == "auth" {
+		sent := time.Now().UTC()
+		p.RemoteDispatch = &sent
+	}
 	result, err := remote.Exchange(ctx, *p.Remote, s.httpClient(false), req)
 	if err != nil {
 		return protocol.Task{}, err
@@ -403,6 +407,8 @@ func (s *dispatch) runDirectStream(ctx context.Context, p Route, m protocol.Mess
 		Input: m.Input, Parts: partsFromContext(ctx), Metadata: mount.Attach(nil, p.Mounts), AgentID: agentID, Auth: authCfg, Allowlist: s.Allowlist,
 	}
 	upstreamStreaming := p.RemoteMember != nil && p.RemoteMember.Streaming
+	sent := time.Now().UTC()
+	p.RemoteDispatch = &sent
 	acc := &directStreamAcc{s: s, p: p, msg: m, attach: attach, meta: map[string]any{}, artifacts: map[sdk.ArtifactID]*sdk.Artifact{}}
 	if m.TaskID != "" {
 		acc.local = protocol.Task{ID: m.TaskID, ContextID: m.ContextID, Alias: p.Alias, Status: "running"}
