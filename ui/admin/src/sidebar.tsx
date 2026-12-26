@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message, type Client } from './api';
 import { CorgiMark, NavIcon } from './brand';
-import type { Page } from './pages';
+import type { NavigationPage as Page } from './pages';
 import { pageLink, type Route } from './router';
 
 const preference = 'corgi.sidebar';

@@ -55,7 +55,8 @@ export function Topbar({ scope, navigation, onSearch }: Props) {
         label="工作區"
         value={scope.workspaceId}
         options={scope.workspaces}
-        onChange={(workspaceId) => navigate({ workspaceId, projectId: '', ...cleared })}
+        all={scope.platform ? '全平台' : undefined}
+        onChange={(workspaceId) => navigate({ workspaceId: workspaceId || 'all', projectId: workspaceId ? '' : 'all', ...cleared })}
       />
       <ScopeSelect
         label="專案"

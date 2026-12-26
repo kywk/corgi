@@ -127,7 +127,8 @@ test('overview links resolve to pages and endpoints use the public gateway addre
   t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
   const html = renderToStaticMarkup(<Overview scope={scope} actor="first" />);
   assert.ok(html.includes('https://gateway.example/v1/projects/prj_main/mcp'));
-  for (const [, slug] of html.matchAll(/href="#([^"?]+)/g)) assert.ok(pages.some((page) => page.slug === slug), slug);
+  const visible = pagesFor({ assignments: [] });
+  for (const [, slug] of html.matchAll(/href="#([^"?]+)/g)) assert.ok(visible.some((page) => page.slug === slug), slug);
   const urls = renderToStaticMarkup(<DataEndpoints projectId="prj_main" alias="summary bot" />);
   assert.ok(urls.includes('/v1/projects/prj_main/agents/summary%20bot/.well-known/agent-card.json'));
   assert.ok(urls.includes('/v1/projects/prj_main/mcp'));

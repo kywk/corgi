@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { ResourceMonitor } from './monitoring/Monitoring';
 import type { Fields } from './api';
 import { renderCell } from './cells';
 import { DataTable } from './components/DataTable';
@@ -67,6 +69,7 @@ export function RowDrawer({
   onAction: (action: Action, row?: Fields) => void;
   onClose: () => void;
 }) {
+  const [monitoring, setMonitoring] = useState(false);
   const alias = page.target && typeof row.alias === 'string' ? row.alias : undefined;
   return (
     <Modal variant="drawer" title={rowTitle(row)} subtitle={page.title} onDismiss={onClose}>
@@ -91,6 +94,13 @@ export function RowDrawer({
           <h3>詳細資料</h3>
           <FieldList value={row} skip={['name', 'draft', 'mounts']} />
         </section>
+        {['projects', 'subprojects', 'groups'].includes(page.slug) && (
+          <details onToggle={(event) => setMonitoring(event.currentTarget.open)}>
+            <summary>執行效能與任務歷程</summary>
+            {monitoring && <ResourceMonitor scope={{ workspaceId, projectId: page.target ? projectId : String(row.id) }}
+              filter={page.target ? { groupId: String(row.id) } : {}} level={page.target ? 'target' : 'service'} />}
+          </details>
+        )}
         {page.related?.map((related) => (
           <RelatedList
             key={related.list}

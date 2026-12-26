@@ -1,3 +1,4 @@
+import { ResourceMonitor } from '../monitoring/Monitoring';
 import { useCallback, useState } from 'react';
 import type { Client, Fields } from '../api';
 import { Badge, ErrorNotice, SkeletonRows } from '../components/feedback';
@@ -17,7 +18,7 @@ import type { AgentPath } from './auth-fields';
 import { CardBadge } from './CardCheck';
 import type { UpstreamAgentDetail as Detail } from './helpers';
 
-export type DetailTab = 'runtime' | 'mounts' | 'settings' | 'credentials';
+export type DetailTab = 'runtime' | 'performance' | 'history' | 'mounts' | 'settings' | 'credentials';
 
 function Summary({ detail }: { detail: Detail }) {
   return (
@@ -67,6 +68,8 @@ function usePending(onClose: () => void) {
 
 const tabsFor = (detail: Detail): { id: DetailTab; title: string }[] => [
   { id: 'runtime', title: '執行狀態' },
+  { id: 'performance', title: '執行效能' },
+  { id: 'history', title: '任務歷程' },
   { id: 'mounts', title: '技能與 Harness' },
   { id: 'settings', title: '設定' },
   ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: '憑證與接入' }] : []),
@@ -103,6 +106,9 @@ export function UpstreamAgentDetail({
             <DataEndpoints projectId={path.projectId} alias={detail.alias} />
             <Tabs label="Agent 詳情" tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
               {tab === 'runtime' && <AgentRuntimeTab detail={detail} />}
+              {(tab === 'performance' || tab === 'history') && (
+                <ResourceMonitor scope={path} filter={{ agentId }} level="agent" history={tab === 'history'} />
+              )}
               {tab === 'mounts' && (
                 <AgentMountsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
               )}

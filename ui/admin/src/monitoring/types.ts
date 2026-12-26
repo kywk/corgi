@@ -1,0 +1,152 @@
+// 對應 monitoring 的統計值。比率為 0–1，無分母時保留 null。
+export type WindowRange = { start: string; end: string };
+export type Scope = { workspaceId: string; projectId: string };
+export type TaskKey = Scope & { taskId: string };
+export type AgentKey = { workspaceId: string; sourceProjectId: string; agentId: string };
+export type Task = TaskKey & {
+  parentTaskId?: string;
+  sourceProjectId: string;
+  target: string;
+  revision: string;
+  groupId?: string;
+  acceptedAt: string;
+  completedAt: string;
+  outcome: string;
+  queueMs: number | null;
+  queuedAt: string;
+  deadline: string;
+};
+export type Attempt = TaskKey & {
+  attemptId: string;
+  agent: AgentKey;
+  versions: { agent: string; skill: string; harness: string };
+  dispatchedAt: string;
+  startedAt: string;
+  endedAt: string;
+  outcome: string;
+  reason?: string;
+  first: boolean;
+  retry: boolean;
+  reassigned: boolean;
+};
+export type Rate = { numerator: number; denominator: number; value: number | null };
+export type Distribution = {
+  coverage: Rate;
+  totalMs: number;
+  averageMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+};
+type Results = { success: Rate; failure: Rate; coverage: Rate; outcomes: Record<string, number> };
+type Capacity = {
+  missingReason?: string;
+  slotSeconds: number;
+  occupiedSlotSeconds: number;
+  busyRate: number | null;
+  peakConcurrency: number;
+  averageIdleSeconds: number | null;
+  saturatedSeconds: number;
+  saturationPeriods: number;
+  longestHighLoadSeconds: number;
+};
+export type Summary = {
+  window: WindowRange;
+  externalCalls: number;
+  delegations: number;
+  attempts: number;
+  completed: number;
+  completedPerHour: number;
+  service: Results;
+  target: Results;
+  agent: Results;
+  retryRate: Rate;
+  reassignmentRate: Rate;
+  firstSuccessRate: Rate;
+  response: Distribution;
+  queue: Distribution;
+  attemptDuration: Distribution;
+  failureReasons: Record<string, number>;
+  consecutiveFailures: number;
+  capacity: Capacity;
+  completeSince?: Record<string, string>;
+  updatedAt: string;
+};
+export type Snapshot = {
+  agent: AgentKey;
+  connected: boolean;
+  dispatchable: boolean;
+  slots: number;
+  occupied: number;
+  utilization: number | null;
+};
+export type Live = {
+  at: string;
+  agents: Snapshot[];
+  queued: number;
+  longestWaitSeconds: number;
+  timeoutRisk: TaskKey[];
+  dispatched?: Attempt[];
+  running: Attempt[];
+  activeTasks: Task[];
+  recent: Summary[];
+};
+export type Insight = {
+  code: string;
+  severity: string;
+  metric: string;
+  window: WindowRange;
+  samples: number;
+  value: number;
+  threshold: number;
+  baseline?: WindowRange;
+  tasks: TaskKey[];
+};
+export type Level = 'service' | 'target' | 'agent';
+export type Row = {
+  key: string;
+  name: string;
+  current: Summary;
+  previous: Summary;
+  workspaceId?: string;
+  projectId?: string;
+  sourceProjectId?: string;
+  agentId?: string;
+  groupId?: string;
+  target?: string;
+};
+export type TaskRecord = { task: Task; attempts: Attempt[] };
+export type Meta = {
+  scope: Record<string, string>;
+  timezone: string;
+  window: WindowRange;
+  unit: string;
+  timeBasis: string;
+  updatedAt: string;
+  completeSince?: Record<string, string>;
+  missingReason?: string;
+};
+export type Responses = {
+  live: { live: Live };
+  summary: { current: Summary; previous: Summary; rows: Row[]; breakdowns?: Breakdown[] };
+  series: { rows: Row[]; daily?: HeatCell[]; weekly?: HeatCell[] };
+  tasks: { items: TaskRecord[]; nextCursor?: string };
+  detail: TaskRecord & {
+    parent?: TaskKey;
+    children: TaskKey[];
+    timeline: { at: string; kind: string; attemptId?: string; reason?: string }[];
+  };
+  insights: { items: Insight[] };
+  exports: { fileName: string; csv: string };
+};
+export type Query = Record<string, string>;
+export type HeatCell = { weekday?: number; hour: number; completed: number; hours: number; busyRate: number | null };
+export type Breakdown = {
+  agent: AgentKey;
+  projectId?: string;
+  target?: string;
+  revision?: string;
+  versions: Attempt['versions'];
+  current: Summary;
+  previous: Summary;
+};

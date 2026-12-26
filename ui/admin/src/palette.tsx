@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type RefObject } from 'react';
 import { Modal } from './components/Modal';
-import type { Page } from './pages';
+import type { NavigationPage as Page } from './pages';
 import { navigate, pageLink, type Route } from './router';
 
 interface Entry {
