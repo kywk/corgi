@@ -118,6 +118,24 @@ _Avoid_: 綁定、注入
 **Attempt**（執行嘗試）:
 Corgi 排程器將 **Task** 指派給特定 **Upstream Agent** 處理的單次執行紀錄與租約（Lease）。改派會產生新的 **Attempt**，仍歸屬原 **Task**。
 
+**External Invocation**（外部呼叫）:
+**Project** 透過 **Published Target** 受理 **Consumer** 委派的一筆根 **Task**。補件、重試、改派及內部委派都不增加外部呼叫次數。
+
+**Internal Delegation**（內部委派）:
+**AI Manager** 為執行既有 **Task** 而建立一筆子任務。每筆子任務有獨立的生命週期與 **Attempt**，並可沿父任務追溯至根任務。
+
+**Service Success Rate**（服務成功率）:
+從 **Consumer** 的角度衡量 **Published Target** 完成外部呼叫的比例。改派後成功仍算一次成功。
+
+**Agent Success Rate**（Agent 執行成功率）:
+**Upstream Agent** 成功的 **Attempt** 占成功與可歸因於該 Agent 的失敗嘗試總數的比例。
+
+**Task Response Time**（任務總響應時間）:
+從受理 **Task** 到進入終態的經過時間，包含排隊、執行、等待補件及重試。
+
+**Attempt Duration**（執行嘗試耗時）:
+從派工給 **Upstream Agent** 到該次 **Attempt** 結束的時間，包含交付工作的時間。若能確認執行端實際開始工作的時間，可另計實際執行耗時。
+
 **Load Confirmation**（載入確認）:
 執行端聲明已取得該次 **Attempt** 的 **Skill** 與 **Harness** 全文，且摘要與派工紀錄相符。不代表模型遵守了內容。
 _Avoid_: 已生效、已套用
