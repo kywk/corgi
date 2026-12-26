@@ -38,6 +38,7 @@ const (
 
 type TaskFact struct {
 	TaskKey
+	Inactive        bool      `json:"-"` // Status rules out live work even when completion time is unknown.
 	ParentTaskID    string    `json:"parentTaskId,omitempty"`
 	SourceProjectID string    `json:"sourceProjectId"`
 	Target          string    `json:"target"`

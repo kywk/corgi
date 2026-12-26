@@ -77,7 +77,15 @@ func Series(w Window, grain, zone string, f Facts) ([]Summary, error) {
 		case "hour":
 			end = day.Add((start.Sub(day)/time.Hour + 1) * time.Hour)
 		case "day":
-			end = day.AddDate(0, 0, 1)
+			end = time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, loc)
+			// A skipped midnight can normalize back into the current day.
+			// Advance to the transition instead of repeating the same bucket.
+			if end.Day() == start.Day() {
+				_, end = end.ZoneBounds()
+			}
+			if !end.After(start) {
+				return nil, errors.New("invalid monitoring day boundary")
+			}
 		default:
 			return nil, errors.New("invalid monitoring grain")
 		}

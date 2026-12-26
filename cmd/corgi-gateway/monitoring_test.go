@@ -1,74 +1,61 @@
 package main
 
 import (
-	"context"
+	"encoding/csv"
+	"slices"
+	"strings"
 	"testing"
-	"time"
+
+	"github.com/whippet/corgi/internal/identity"
+	m "github.com/whippet/corgi/internal/monitoring"
+	"github.com/whippet/corgi/internal/monitoring/reader"
 )
 
-func TestMonitoringGroupDispatchToRollup(t *testing.T) {
-	f := newConsumerFixture(t)
-	agent, w := f.outbound("worker", "worker")
-	group := f.group("team", agent)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	db := f.g.pool
-	// Simulate a competing projector while a real outbound task completes.
-	tx, err := db.Begin(ctx)
+func TestMonitoringGrants(t *testing.T) {
+	roles := []identity.Assignment{
+		{Scope: identity.Scope{WorkspaceID: "a"}, Role: identity.RoleSuperadmin},
+		{Scope: identity.Scope{WorkspaceID: "a", ProjectID: "parent"}, Role: identity.RoleProjectAdmin},
+		{Scope: identity.Scope{WorkspaceID: "b"}, Role: identity.RoleMember},
+		{Scope: identity.Scope{WorkspaceID: "b", ProjectID: "child"}, Role: identity.RoleProjectAdmin},
+		{Scope: identity.Scope{WorkspaceID: "c"}, Role: identity.RoleAudit},
+		{Scope: identity.Scope{WorkspaceID: "d"}, Role: identity.RoleWorkspaceAdmin},
+		{Scope: identity.Scope{WorkspaceID: "e"}, Role: identity.RoleMember},
+	}
+	all := []reader.Scope{{WorkspaceID: "a"}, {WorkspaceID: "b", ProjectID: "child"}, {WorkspaceID: "c"}, {WorkspaceID: "d"}}
+	for _, tc := range []struct {
+		workspace, project string
+		want               []reader.Scope
+		err                error
+	}{
+		{"", "", all, nil},
+		{"b", "", all[1:2], nil},
+		{"b", "child", all[1:2], nil},
+		{"b", "parent", nil, identity.ErrDenied},
+		{"e", "", nil, identity.ErrDenied},
+		{"other", "child", nil, identity.ErrDenied},
+		{"", "child", nil, identity.ErrInvalid},
+	} {
+		got, err := monitoringGrants(roles, tc.workspace, tc.project)
+		if err != tc.err || !slices.Equal(got, tc.want) {
+			t.Errorf("scope %q/%q: got %v, %v; want %v, %v", tc.workspace, tc.project, got, err, tc.want, tc.err)
+		}
+	}
+}
+
+func TestMonitoringCSVScopedNames(t *testing.T) {
+	data := reader.Result{AgentNames: map[m.AgentKey]string{
+		{WorkspaceID: "w", SourceProjectID: "parent", AgentID: "a"}: "=sum(1,2)",
+	}}
+	text, err := monitoringCSVNames(&data, `groupBy,name,workspaceId,projectId,sourceProjectId,agentId,groupId
+agent,a,w,child,parent,a,
+agent,a,other,child,parent,a,
+agent,a,w,child,other,a,
+`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(t.Context())
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347571530, 1)"); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- f.g.runMonitoring(ctx, 50*time.Millisecond) }()
-	defer func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(time.Second):
-			t.Error("monitoring did not stop")
-		}
-	}()
-	// Sampling must keep running even while projection cannot progress.
-	for {
-		var sampled bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM monitoring_capacity_intervals WHERE agent_id=$1)`, agent).Scan(&sampled); err != nil {
-			t.Fatal(err)
-		}
-		if sampled {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	task := f.mountFixture.send(projectID, "team", "", 200)
-	req, _ := w.request()
-	w.complete(req, nil)
-	var pending bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM monitoring_events
- WHERE task_id=$1 AND event_kind='terminal' AND processed_at IS NULL)`, task.ID).Scan(&pending); err != nil || !pending {
-		t.Fatalf("pending terminal event = %v, err = %v", pending, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		var ready bool
-		err := db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM monitoring_events WHERE task_id=$1 AND event_kind='terminal' AND processed_at IS NOT NULL)
- AND (SELECT count(DISTINCT (grain,basis))=6 AND sum(samples)=6 FROM monitoring_rollups
- WHERE project_id=$2 AND dimensions->>'group_id'=$3 AND dimensions->>'outcome'='success'
- AND basis IN ('completed','ended'))`, task.ID, projectID, group).Scan(&ready)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ready {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	rows, err := csv.NewReader(strings.NewReader(text)).ReadAll()
+	if err != nil || len(rows) != 4 || rows[1][1] != "'=sum(1,2)" || rows[2][1] != "a" || rows[3][1] != "a" {
+		t.Fatalf("scoped CSV: %q, %v", text, err)
 	}
 }

@@ -22,13 +22,6 @@ func number(v *float64) string {
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
 
-func timestamp(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.Format(time.RFC3339Nano)
-}
-
 // CSV quoting protects delimiters, but spreadsheets still evaluate formulas.
 func safeCell(s string) string {
 	trimmed := strings.TrimLeftFunc(s, func(r rune) bool {
@@ -42,6 +35,12 @@ func safeCell(s string) string {
 }
 
 func (q Query) csv(f m.Facts, meta Meta) (string, error) {
+	timestamp := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(q.now.Location()).Format(time.RFC3339Nano)
+	}
 	var out strings.Builder
 	w := csv.NewWriter(&out)
 	w.UseCRLF = true

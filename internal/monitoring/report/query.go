@@ -14,14 +14,14 @@ import (
 )
 
 const (
-	live     = "getMonitoringLive"
-	summary  = "getMonitoringSummary"
-	series   = "getMonitoringSeries"
-	tasks    = "listMonitoringTasks"
-	detail   = "getMonitoringTask"
-	insights = "listMonitoringInsights"
-	export   = "exportMonitoring"
-	zone     = "Asia/Taipei"
+	live        = "getMonitoringLive"
+	summary     = "getMonitoringSummary"
+	series      = "getMonitoringSeries"
+	tasks       = "listMonitoringTasks"
+	detail      = "getMonitoringTask"
+	insights    = "listMonitoringInsights"
+	export      = "exportMonitoring"
+	defaultZone = "Asia/Taipei"
 )
 
 var (
@@ -120,7 +120,20 @@ func Parse(operationID string, values url.Values, taskID, reportName string, now
 	} else if taskID != "" {
 		return Query{}, ErrInvalid
 	}
-	if !q.options(values) || !q.periods(now) {
+	if !q.options(values) {
+		return Query{}, ErrInvalid
+	}
+	q.now = now
+	return q.WithTimezone(defaultZone)
+}
+
+// WithTimezone recomputes the read range before facts are loaded.
+// An empty zone selects the default used by Parse.
+func (q Query) WithTimezone(zone string) (Query, error) {
+	if zone == "" {
+		zone = defaultZone
+	}
+	if zone == "Local" || !q.periods(zone) {
 		return Query{}, ErrInvalid
 	}
 	return q, nil
@@ -191,12 +204,12 @@ func (q *Query) options(values url.Values) bool {
 	return true
 }
 
-func (q *Query) periods(now time.Time) bool {
+func (q *Query) periods(zone string) bool {
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
 		return false
 	}
-	q.now = now.In(loc)
+	q.now = q.now.In(loc)
 	if q.op == detail {
 		return true
 	}
