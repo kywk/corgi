@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,35 @@ func readSecret(name, path string) (string, error) {
 // list accepts commas and whitespace as separators.
 func (e *reader) list(name string) []string {
 	return strings.FieldsFunc(e.text(name, ""), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
+}
+
+var workspaceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func (e *reader) workspaceTimezones() map[string]string {
+	const name = "GATEWAY_WORKSPACE_TIMEZONES"
+	entries := e.list(name)
+	zones := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		id, zone, ok := strings.Cut(entry, "=")
+		if !ok || !workspaceID.MatchString(id) || zones[id] != "" || zone == "" || zone == "Local" {
+			e.fail(name, "requires unique workspaceId=IANA/Zone entries")
+			return nil
+		}
+		if _, err := time.LoadLocation(zone); err != nil {
+			e.fail(name, "requires valid IANA time zones")
+			return nil
+		}
+		zones[id] = zone
+	}
+	return zones
+}
+
+// WorkspaceTimezone also supplies the default for platform-wide reports.
+func (c Config) WorkspaceTimezone(workspaceID string) string {
+	if zone := c.WorkspaceTimezones[workspaceID]; zone != "" {
+		return zone
+	}
+	return "Asia/Taipei"
 }
 
 // networks accepts CIDR ranges and single addresses.

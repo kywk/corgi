@@ -133,11 +133,11 @@ func (q Query) rows(f m.Facts) ([]Row, error) {
 			rows = append(rows, Row{g, m.Compare(q.Window, q.Previous, *b)})
 			continue
 		}
-		current, err := m.Series(q.Window, q.grain, zone, *b)
+		current, err := m.Series(q.Window, q.grain, q.now.Location().String(), *b)
 		if err != nil {
 			return nil, err
 		}
-		previous, err := m.Series(q.Previous, q.grain, zone, *b)
+		previous, err := m.Series(q.Previous, q.grain, q.now.Location().String(), *b)
 		if err != nil {
 			return nil, err
 		}

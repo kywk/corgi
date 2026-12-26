@@ -42,6 +42,7 @@ type Config struct {
 	UpstreamAllowlist httpkit.UpstreamAllowlist
 	// SubprojectCreators holds the access clients that may create child projects.
 	SubprojectCreators []string
+	WorkspaceTimezones map[string]string
 }
 
 type HTTP struct {
@@ -100,7 +101,8 @@ func Load(args []string) (Config, error) {
 
 func load(e *reader) Config {
 	c := Config{
-		Mode: Mode(e.text("GATEWAY_MODE", string(All))), Database: loadDatabase(e), Redis: loadRedis(e),
+		WorkspaceTimezones: e.workspaceTimezones(),
+		Mode:               Mode(e.text("GATEWAY_MODE", string(All))), Database: loadDatabase(e), Redis: loadRedis(e),
 		HTTP: loadHTTP(e), Admin: loadAdmin(e), Storage: loadStorage(e), Tasks: loadTasks(e),
 		KeyID: e.text("GATEWAY_KEY_ID", "gateway"), SubprojectCreators: e.list("GATEWAY_SUBPROJECT_CREATORS"),
 	}

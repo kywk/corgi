@@ -138,3 +138,16 @@ func TestUnknownVariables(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWorkspaceTimezones(t *testing.T) {
+	const name = "GATEWAY_WORKSPACE_TIMEZONES"
+	c, err := from(map[string]string{name: "w=America/New_York,w2=UTC"})
+	if err != nil || c.WorkspaceTimezone("w") != "America/New_York" || c.WorkspaceTimezone("w2") != "UTC" || c.WorkspaceTimezone("other") != "Asia/Taipei" {
+		t.Fatal(c.WorkspaceTimezones, err)
+	}
+	for _, value := range []string{"w=Local", "w=Invalid/Zone", "w=", "=UTC", "w=UTC,w=Asia/Taipei"} {
+		if _, err := from(map[string]string{name: value}); err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), value) {
+			t.Errorf("invalid mapping %q: %v", value, err)
+		}
+	}
+}

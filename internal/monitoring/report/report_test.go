@@ -175,3 +175,48 @@ func TestCSVFilteredAndEscaped(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceTimezone(t *testing.T) {
+	base := query(t, series, "granularity=day&workspaceId=w&projectId=p", "")
+	if _, err := base.WithTimezone("Invalid/Zone"); err != ErrInvalid {
+		t.Fatal(err)
+	}
+	q, err := base.WithTimezone("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := build(t, q, fixture())
+	meta := body["meta"].(Meta)
+	rows := body["rows"].([]Row)
+	if base.Window.Start.Location().String() != "Asia/Taipei" || meta.Timezone != "America/New_York" || meta.UpdatedAt.Hour() != 11 ||
+		len(rows) != 2 || rows[0].Current.Window.End.Hour() != 0 || rows[0].Previous.Window.End.Hour() != 0 || body["daily"].([]m.HeatCell)[12].Completed != 1 {
+		t.Fatalf("meta=%+v buckets=%d", meta, len(rows))
+	}
+	csvQuery, err := query(t, export, "timeBasis=completedAt", "tasks").WithTimezone("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := csv.NewReader(strings.NewReader(build(t, csvQuery, fixture())["csv"].(string))).ReadAll()
+	if err != nil || len(records) < 2 || records[1][0] != meta.Timezone || records[1][1] != "2026-12-25T11:00:00-05:00" || records[1][12] != "2026-12-25T10:00:00-05:00" {
+		t.Fatal(records, err)
+	}
+}
+
+func TestTimezoneRecomputesBaselineAcrossDST(t *testing.T) {
+	q, err := query(t, insights, "from=2026-03-10T04:00:00Z&before=2026-03-11T04:00:00Z", "").WithTimezone("America/New_York")
+	if err != nil || q.Range.Start.Format(time.RFC3339) != "2026-03-03T00:00:00-05:00" {
+		t.Fatal(q.Range, err)
+	}
+}
+
+func TestDayBucketsAcrossSkippedMidnight(t *testing.T) {
+	q, err := query(t, series, "granularity=day&from=2018-11-04T01:00:00Z&before=2018-11-04T05:00:00Z", "").WithTimezone("America/Sao_Paulo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := m.Facts{Tasks: []m.TaskFact{{TaskKey: m.TaskKey{ProjectID: "p"}, AcceptedAt: q.Window.Start}}}
+	rows := build(t, q, f)["rows"].([]Row)
+	if len(rows) != 2 || rows[1].Current.Window.Start.Format(time.RFC3339) != "2018-11-04T01:00:00-02:00" {
+		t.Fatal(len(rows))
+	}
+}

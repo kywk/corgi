@@ -162,9 +162,9 @@ func (q Query) taskDetail(f m.Facts, meta Meta) (map[string]any, error) {
 	}
 	add(t.CompletedAt, "completed", "", "")
 	slices.SortStableFunc(events, func(a, b Event) int { return a.At.Compare(b.At) })
-	meta.Window = m.Window{Start: t.AcceptedAt, End: q.now}
+	meta.Window = m.Window{Start: t.AcceptedAt.In(q.now.Location()), End: q.now}
 	if !t.CompletedAt.IsZero() {
-		meta.Window.End = t.CompletedAt.Add(time.Nanosecond)
+		meta.Window.End = t.CompletedAt.In(q.now.Location()).Add(time.Nanosecond)
 	}
 	body["timeline"], body["meta"] = events, meta
 	return body, nil

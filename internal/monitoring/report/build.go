@@ -1,6 +1,7 @@
 package report
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -27,10 +28,17 @@ func list[T any](v []T) []T {
 
 // Build consumes deduplicated, authorized inputs without modifying their slices.
 func (q Query) Build(f m.Facts, snapshots []m.Snapshot) (map[string]any, error) {
-	meta := Meta{Scope: q.scope, Timezone: zone, Window: q.Window, Unit: "mixed", TimeBasis: "mixed",
-		UpdatedAt: f.UpdatedAt, CompleteSince: f.CompleteSince}
+	meta := Meta{Scope: q.scope, Timezone: q.now.Location().String(), Window: q.Window, Unit: "mixed", TimeBasis: "mixed",
+		UpdatedAt: f.UpdatedAt, CompleteSince: maps.Clone(f.CompleteSince)}
+	for key, at := range meta.CompleteSince {
+		if !at.IsZero() {
+			meta.CompleteSince[key] = at.In(q.now.Location())
+		}
+	}
 	if meta.UpdatedAt.IsZero() {
 		meta.MissingReason = "unknown_update_time"
+	} else {
+		meta.UpdatedAt = meta.UpdatedAt.In(q.now.Location())
 	}
 	if q.op == detail {
 		return q.taskDetail(f, meta)
@@ -78,7 +86,7 @@ func (q Query) Build(f m.Facts, snapshots []m.Snapshot) (map[string]any, error) 
 				meta.MissingReason = c.Current.Capacity.MissingReason
 			}
 		} else {
-			hourly, err := m.Series(q.Window, "hour", zone, f)
+			hourly, err := m.Series(q.Window, "hour", meta.Timezone, f)
 			if err != nil {
 				return nil, err
 			}
