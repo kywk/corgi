@@ -82,6 +82,7 @@ func newAuditConsole(t *testing.T) (gateway, console) {
 
 func TestEveryAdminWriteIsAudited(t *testing.T) {
 	g, root := newAuditConsole(t)
+	root.call("POST", "/v1/admin/monitoring/exports?workspaceId=w&projectId="+accessProject, `{"report":"tasks"}`, 200)
 	secrets := append(writeAccess(root), writeCatalog(t, root)...)
 	secrets = append(secrets, writeEvents(t, g, root)...)
 
