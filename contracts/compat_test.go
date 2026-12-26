@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"testing"
 )
 
 // object is a JSON object of an OpenAPI document.
@@ -206,11 +207,12 @@ func subset(a, b []string) bool {
 
 func (c *comparison) types(at string, d direction, old, now object) {
 	a, b := strs(old["type"]), strs(now["type"])
-	if slices.Contains(b, "number") {
-		b = append(b, "integer")
-	}
 	if d == response {
 		a, b = b, a
+	}
+	// The accepting schema permits integers wherever it allows numbers.
+	if slices.Contains(b, "number") {
+		b = append(b, "integer")
 	}
 	// No type means any type.
 	if len(b) > 0 && (len(a) == 0 || !subset(a, b)) {
@@ -294,4 +296,24 @@ func clone(o object) object {
 		panic(err)
 	}
 	return out
+}
+
+func TestNumericTypeCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		dir      direction
+		old, now string
+		breaks   bool
+	}{
+		{response, "number", "number", false},
+		{response, "number", "integer", false},
+		{response, "integer", "number", true},
+		{request, "integer", "number", false},
+		{request, "number", "integer", true},
+	} {
+		var c comparison
+		c.types("value", tc.dir, object{"type": tc.old}, object{"type": tc.now})
+		if (len(c.problems) > 0) != tc.breaks {
+			t.Errorf("response=%t, %s to %s: want breaking=%t, got %v", tc.dir == response, tc.old, tc.now, tc.breaks, c.problems)
+		}
+	}
 }
