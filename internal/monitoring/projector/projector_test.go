@@ -110,4 +110,39 @@ func TestProjection(t *testing.T) {
  CASE attempt_id WHEN '1' THEN outcome='unknown' ELSE outcome='success' AND evidence='receipt'
  AND skill_version IS NOT DISTINCT FROM 's@7' AND harness_version IS NULL END)
  FROM monitoring_attempt_facts WHERE task_id='old'`)
+
+	// A new writer accepts a task, then an old writer finishes it and
+	// inserts another task behind the cursor without emitting events.
+	exec(`INSERT INTO scheduler_tasks (workspace_id,project_id,task_id,publication_project_id,client_id,tenant,
+ context_id,alias,revision,created_at)
+ VALUES ('w','p','mixed','source','c','tenant','ctx','target',1,'2026-01-01 UTC');
+ INSERT INTO monitoring_events (workspace_id,project_id,task_id,publication_project_id,alias,revision,
+ accepted_at,evidence,source_seq,event_kind,status,occurred_at,attribution,reason)
+ SELECT workspace_id,project_id,task_id,publication_project_id,alias,revision,created_at,'gateway',
+ version,'accepted',status,created_at,'none','accepted' FROM scheduler_tasks WHERE task_id='mixed'`)
+	drain(1)
+	var sweep legacySweep
+	poll := func(now time.Time, limit int) {
+		t.Helper()
+		if err := sweep.poll(ctx, db, limit, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll(start, 10)
+	exec(`UPDATE scheduler_tasks SET status='completed',version=2 WHERE task_id='mixed';
+ INSERT INTO scheduler_tasks (workspace_id,project_id,task_id,publication_project_id,client_id,tenant,
+ context_id,alias,revision) VALUES ('w','p','late','source','c','tenant','ctx','target',1)`)
+	poll(start.Add(time.Second), 1)
+	check(`SELECT count(*)=0 FROM monitoring_task_facts WHERE task_id='late'`)
+	poll(sweep.due, 1)
+	check(`SELECT status='submitted' FROM monitoring_task_facts WHERE task_id='late'`)
+	check(`SELECT status='submitted' FROM monitoring_task_facts WHERE task_id='mixed'`)
+	poll(sweep.due, 1)
+	const corrected = `SELECT status='completed' AND outcome='success' AND evidence='scheduler_status'
+ AND completed_at IS NULL AND queued_at IS NULL AND queue_ms IS NULL AND waiting_ms IS NULL
+ FROM monitoring_task_facts WHERE task_id='mixed'`
+	check(corrected)
+	exec(`UPDATE monitoring_events SET processed_at=NULL WHERE task_id='mixed'`)
+	drain(1)
+	check(corrected)
 }
