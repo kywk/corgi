@@ -234,6 +234,7 @@ func runWorkers(ctx context.Context, mode config.Mode, g gateway, dStore dispatc
 		group.Go(func() error { return g.hub.Run(work) })
 	}
 	if mode == config.Worker || mode == config.All {
+		group.Go(func() error { return g.runMonitoring(work, 5*time.Second) })
 		reaper := newExpiryReaper(g, dStore)
 		group.Go(func() error { return reaper.Run(work) })
 		group.Go(func() error { return g.events.Run(work, g.cfg.Tasks.EventWorkers, g.secrets.resolve) })
