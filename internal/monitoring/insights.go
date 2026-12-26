@@ -29,7 +29,7 @@ func Insights(w Window, f Facts, agent bool) []Insight {
 				slow = append(slow, t.TaskKey)
 			}
 		}
-		if t.CompletedAt.IsZero() && !t.QueuedAt.IsZero() && w.End.Sub(t.QueuedAt) > time.Minute {
+		if !t.Inactive && t.CompletedAt.IsZero() && !t.QueuedAt.IsZero() && w.End.Sub(t.QueuedAt) > time.Minute {
 			waiting = append(waiting, t.TaskKey)
 			longest = max(longest, w.End.Sub(t.QueuedAt).Seconds())
 		}

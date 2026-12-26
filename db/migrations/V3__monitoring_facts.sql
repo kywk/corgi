@@ -24,6 +24,9 @@ CREATE TABLE monitoring_task_facts (
     PRIMARY KEY (workspace_id, project_id, task_id)
 );
 CREATE INDEX ON monitoring_task_facts (workspace_id, project_id, accepted_at);
+CREATE INDEX monitoring_open_tasks ON monitoring_task_facts (workspace_id, project_id, accepted_at)
+    INCLUDE (task_id)
+    WHERE completed_at IS NULL AND status IN ('submitted','working','input-required','auth-required');
 CREATE INDEX ON monitoring_task_facts (workspace_id, project_id, completed_at)
     WHERE completed_at IS NOT NULL;
 CREATE INDEX ON monitoring_task_facts (workspace_id, project_id, parent_task_id)
@@ -53,6 +56,8 @@ CREATE TABLE monitoring_attempt_facts (
     PRIMARY KEY (workspace_id, project_id, task_id, attempt_id)
 );
 CREATE INDEX ON monitoring_attempt_facts (workspace_id, project_id, dispatched_at);
+CREATE INDEX monitoring_open_attempts ON monitoring_attempt_facts (workspace_id, project_id, dispatched_at)
+    INCLUDE (task_id) WHERE ended_at IS NULL;
 CREATE INDEX ON monitoring_attempt_facts (workspace_id, project_id, ended_at)
     WHERE ended_at IS NOT NULL;
 CREATE INDEX ON monitoring_attempt_facts (workspace_id, source_project_id, agent_id, ended_at);

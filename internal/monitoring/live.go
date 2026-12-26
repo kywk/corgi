@@ -16,7 +16,12 @@ func Current(at time.Time, riskLead time.Duration, snapshots []Snapshot, f Facts
 			a.Utilization = ratio(float64(a.Occupied), float64(a.Slots))
 		}
 	}
+	inactive := make(map[TaskKey]bool)
 	for _, t := range f.Tasks {
+		if t.Inactive {
+			inactive[t.TaskKey] = true
+			continue
+		}
 		if t.AcceptedAt.IsZero() || t.AcceptedAt.After(at) || !t.CompletedAt.IsZero() {
 			continue
 		}
@@ -30,7 +35,7 @@ func Current(at time.Time, riskLead time.Duration, snapshots []Snapshot, f Facts
 		}
 	}
 	for _, a := range f.Attempts {
-		if a.EndedAt.IsZero() && !a.DispatchedAt.IsZero() && !a.DispatchedAt.After(at) {
+		if a.EndedAt.IsZero() && !inactive[a.TaskKey] && !a.DispatchedAt.IsZero() && !a.DispatchedAt.After(at) {
 			a.Versions = a.Versions.Evidenced()
 			if !a.StartedAt.IsZero() && !a.StartedAt.After(at) {
 				l.Running = append(l.Running, a)

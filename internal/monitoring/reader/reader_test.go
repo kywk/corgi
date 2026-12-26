@@ -46,7 +46,7 @@ func TestRead(t *testing.T) {
  ('w','c','dispatch','p',null,'completed',1,30),
  ('w','c','accepted','p',null,'submitted',10,null),
  ('w','c','excluded','p',null,'submitted',20,null),
- ('w','p','root','p',null,'completed',10,11),
+ ('w','p','root','p',null,'completed',10,null),
  ('w','p','private','p','root','completed',10,11),
  ('other','x','root','x',null,'completed',10,11)
  ) v(w,p,id,src,parent,status,atime,ctime);
@@ -54,7 +54,9 @@ func TestRead(t *testing.T) {
  agent_id,agent_version,dispatched_at,ended_at,outcome,reason,attribution,evidence,is_first,retry,reassigned)
  SELECT 'w',p,id,'p',aid,'a','v1',to_timestamp(d),to_timestamp(e),'failure','timeout','','',d=1,d>1,d>1
  FROM (VALUES ('c','root','a1',1,2),('c','root','a2',3,10),('c','root','a3',21,29),
- ('c','dispatch','sent',10,29),('c','child','open',1,null),('p','root','private',10,11)) v(p,id,aid,d,e)`)
+ ('c','dispatch','sent',10,29),('c','child','open',1,null),('p','root','private',10,null)) v(p,id,aid,d,e);
+ UPDATE monitoring_task_facts SET queued_at=accepted_at, deadline=accepted_at
+ WHERE project_id='p' AND task_id='root'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +89,15 @@ func TestRead(t *testing.T) {
 		t.Fatalf("unrelated group: %+v", r)
 	}
 	q.GroupID = "g"
-	if r := read(q, p); len(r.Agents) != 0 || len(r.Facts.Tasks) != 2 {
+	r = read(q, p)
+	if len(r.Agents) != 0 || len(r.Facts.Tasks) != 2 {
 		t.Fatalf("partial grants: %+v", r)
+	}
+	// Recent acceptance is still counted, but missing end times cannot reopen terminal work.
+	live := m.Current(q.Range.End, time.Minute, nil, r.Facts)
+	if live.Recent[0].ExternalCalls != 1 || live.Recent[0].Completed != 1 ||
+		len(live.ActiveTasks)+live.Queued+len(live.TimeoutRisk)+len(live.Dispatched) != 0 {
+		t.Fatalf("terminal task: %+v", live)
 	}
 	k := m.AgentKey{WorkspaceID: "w", SourceProjectID: "p", AgentID: "a"}
 	for _, scopes := range [][]Scope{{w, p}, {c, p}} {
@@ -98,6 +107,16 @@ func TestRead(t *testing.T) {
 			len(r.Facts.Tasks) != 7 {
 			t.Fatalf("catalog: %+v", r)
 		}
+	}
+	// Selecting one child must not hide an ungranted sibling from the capacity check.
+	_, err = db.Exec(ctx, `INSERT INTO catalog_projects(workspace_id,project_id,slug,name,parent_project_id)
+ VALUES ('w','s','s','Sibling','p')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.WorkspaceID, q.ProjectID, q.SourceProjectID = "w", "c", "p"
+	if r := read(q, c, p); len(r.Agents) != 0 || len(r.Facts.Tasks) != 5 {
+		t.Fatalf("shared capacity: %+v", r)
 	}
 	r = read(Query{WorkspaceID: "w", ProjectID: "c", TaskID: "root"}, w)
 	if len(r.Facts.Tasks) != 3 || r.Facts.Tasks[0].TaskID != "child" || r.Facts.Tasks[1].TaskID != "parent" ||

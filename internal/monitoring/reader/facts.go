@@ -29,11 +29,13 @@ const windowKeys = `
  SELECT task_id FROM monitoring_attempt_facts
  WHERE workspace_id=p.workspace_id AND project_id=p.project_id AND ended_at >= $3 AND ended_at < $4`
 
+const activeStatuses = `('submitted','working','input-required','auth-required')`
+
 const activeKeys = `
  UNION
  SELECT task_id FROM monitoring_task_facts
  WHERE workspace_id=p.workspace_id AND project_id=p.project_id AND completed_at IS NULL
- AND status IN ('submitted','working','input-required','auth-required') AND accepted_at < $3
+ AND status IN ` + activeStatuses + ` AND accepted_at < $3
  UNION
  SELECT task_id FROM monitoring_attempt_facts
  WHERE workspace_id=p.workspace_id AND project_id=p.project_id AND ended_at IS NULL AND dispatched_at < $3`
@@ -57,7 +59,7 @@ const detailSQL = `WITH root AS (
 
 const factsSQL = `
 SELECT t.workspace_id,t.project_id,t.task_id,t.source_project_id,coalesce(t.parent_task_id,''),
- t.target,t.revision,coalesce(t.group_id,''),t.accepted_at,t.completed_at,t.outcome,t.queue_ms,
+ t.target,t.revision,coalesce(t.group_id,''),t.accepted_at,t.completed_at,t.status NOT IN ` + activeStatuses + `,t.outcome,t.queue_ms,
  t.queued_at,t.deadline,greatest(t.updated_at,a.updated_at),
  coalesce(a.attempt_id,''),coalesce(a.agent_id,''),coalesce(a.agent_version,''),
  coalesce(a.skill_version,''),coalesce(a.harness_version,''),a.dispatched_at,a.started_at,a.ended_at,
@@ -81,7 +83,7 @@ func (r *Result) loadFacts(ctx context.Context, tx pgx.Tx, sql string, args ...a
 		var completed, queued, deadline, dispatch, start, end pgtype.Timestamptz
 		var updated time.Time
 		if err := rows.Scan(&t.WorkspaceID, &t.ProjectID, &t.TaskID, &t.SourceProjectID, &t.ParentTaskID,
-			&t.Target, &t.Revision, &t.GroupID, &t.AcceptedAt, &completed, &t.Outcome, &t.QueueMS, &queued, &deadline, &updated,
+			&t.Target, &t.Revision, &t.GroupID, &t.AcceptedAt, &completed, &t.Inactive, &t.Outcome, &t.QueueMS, &queued, &deadline, &updated,
 			&a.AttemptID, &a.Agent.AgentID, &a.Versions.Agent, &a.Versions.Skill, &a.Versions.Harness,
 			&dispatch, &start, &end, &a.Outcome, &a.Reason, &a.First, &a.Retry, &a.Reassigned); err != nil {
 			return err
