@@ -70,14 +70,16 @@ func (c counts) results(agent bool) Results {
 	return Results{rate(c[Success], valid), rate(valid-c[Success], valid), rate(valid, total), c}
 }
 
-func endedAttempts(w Window, facts Facts) []AttemptFact {
-	var ended []AttemptFact
-	for _, a := range facts.Attempts {
+func endedAttempts(w Window, facts Facts) []*AttemptFact {
+	// Sort references only. The caller may reuse the original order for other windows.
+	var ended []*AttemptFact
+	for i := range facts.Attempts {
+		a := &facts.Attempts[i]
 		if w.contains(a.EndedAt) {
 			ended = append(ended, a)
 		}
 	}
-	slices.SortFunc(ended, func(a, b AttemptFact) int {
+	slices.SortFunc(ended, func(a, b *AttemptFact) int {
 		if c := a.EndedAt.Compare(b.EndedAt); c != 0 {
 			return c
 		}
@@ -89,10 +91,21 @@ func endedAttempts(w Window, facts Facts) []AttemptFact {
 // Summarize uses dispatches for retry and reassignment rates. First success
 // uses attributable first attempts ending in the window, even after rerouting.
 func Summarize(w Window, f Facts) Summary {
+	return summarize(w, f, endedAttempts(w, f))
+}
+
+func summarize(w Window, f Facts, ended []*AttemptFact) Summary {
 	s := Summary{TimeZone: w.Start.Location().String(), Window: w, UpdatedAt: f.UpdatedAt, CompleteSince: f.CompleteSince, FailureReasons: map[string]int{}}
-	service, target, agent, first := counts{}, counts{}, counts{}, counts{}
-	var response, queue, duration samples
-	for _, t := range f.Tasks {
+	s.summarizeTasks(w, f.Tasks)
+	s.summarizeAttempts(w, f.Attempts, ended)
+	s.Capacity = MeasureCapacity(w, f.Capacity)
+	return s
+}
+
+func (s *Summary) summarizeTasks(w Window, tasks []TaskFact) {
+	service, target := counts{}, counts{}
+	var response, queue samples
+	for _, t := range tasks {
 		external := t.ParentTaskID == ""
 		if w.contains(t.AcceptedAt) {
 			if external {
@@ -118,8 +131,14 @@ func Summarize(w Window, f Facts) Summary {
 	if hours := w.End.Sub(w.Start).Hours(); hours > 0 {
 		s.CompletedPerHour = float64(s.Completed) / hours
 	}
+	s.Service, s.Target = service.results(false), target.results(false)
+	s.Response, s.Queue = response.distribution(s.Completed), queue.distribution(s.Completed)
+}
+
+func (s *Summary) summarizeAttempts(w Window, attempts []AttemptFact, ended []*AttemptFact) {
 	var retries, moves int
-	for _, a := range f.Attempts {
+	for i := range attempts {
+		a := &attempts[i]
 		if !w.contains(a.DispatchedAt) {
 			continue
 		}
@@ -131,7 +150,10 @@ func Summarize(w Window, f Facts) Summary {
 			moves++
 		}
 	}
-	ended := endedAttempts(w, f)
+	s.RetryRate, s.ReassignmentRate = rate(retries, s.Attempts), rate(moves, s.Attempts)
+
+	agent, first := counts{}, counts{}
+	var duration samples
 	for _, a := range ended {
 		o := normalize(a.Outcome)
 		agent[o]++
@@ -151,13 +173,9 @@ func Summarize(w Window, f Facts) Summary {
 			s.FailureReasons[reason]++
 		}
 	}
-	s.Service, s.Target, s.Agent = service.results(false), target.results(false), agent.results(true)
-	s.RetryRate, s.ReassignmentRate = rate(retries, s.Attempts), rate(moves, s.Attempts)
+	s.Agent = agent.results(true)
 	s.FirstSuccessRate = first.results(true).Success
-	s.Response, s.Queue = response.distribution(s.Completed), queue.distribution(s.Completed)
 	s.AttemptDuration = duration.distribution(len(ended))
-	s.Capacity = MeasureCapacity(w, f.Capacity)
-	return s
 }
 
 // ByAgent compares identical windows without assigning a task's final outcome

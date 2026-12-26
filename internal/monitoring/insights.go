@@ -5,7 +5,8 @@ import "time"
 // Insights evaluates one scope. Use agent=true for an upstream agent and
 // false for external service quality. Supply the preceding seven days too.
 func Insights(w Window, f Facts, agent bool) []Insight {
-	s := Summarize(w, f)
+	ended := endedAttempts(w, f)
+	s := summarize(w, f, ended)
 	baseline := Window{w.Start.AddDate(0, 0, -7), w.Start}
 	b := Summarize(baseline, f)
 	r, d, bd := s.Service.Success, s.Response, b.Response
@@ -34,7 +35,7 @@ func Insights(w Window, f Facts, agent bool) []Insight {
 			longest = max(longest, w.End.Sub(t.QueuedAt).Seconds())
 		}
 	}
-	for _, a := range endedAttempts(w, f) {
+	for _, a := range ended {
 		if agentFailure(a.Outcome) {
 			streak = append(streak, a.TaskKey)
 			if agent {
