@@ -7614,6 +7614,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "observations",
           "slotSeconds",
           "occupiedSlotSeconds",
           "busyRate",
@@ -7624,6 +7625,9 @@
           "longestHighLoadSeconds"
         ],
         "properties": {
+          "observations": {
+            "type": "integer"
+          },
           "missingReason": {
             "type": "string"
           },
@@ -7671,6 +7675,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "timeZone",
           "window",
           "externalCalls",
           "delegations",
@@ -7692,6 +7697,9 @@
           "updatedAt"
         ],
         "properties": {
+          "timeZone": {
+            "type": "string"
+          },
           "window": {
             "$ref": "#/components/schemas/MonitoringWindow"
           },
@@ -7811,6 +7819,7 @@
           "queued",
           "longestWaitSeconds",
           "timeoutRisk",
+          "dispatched",
           "running",
           "activeTasks",
           "recent"
@@ -7836,6 +7845,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MonitoringTaskKey"
+            }
+          },
+          "dispatched": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringAttemptFact"
             }
           },
           "running": {
