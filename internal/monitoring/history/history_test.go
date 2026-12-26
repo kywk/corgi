@@ -102,7 +102,7 @@ func TestAuthorizedSeries(t *testing.T) {
 	current := m.Window{Start: start, End: start.Add(2 * time.Hour)}
 	previous := m.Window{Start: start.Add(-time.Hour), End: start}
 	type scope struct{ WorkspaceID, ProjectID string }
-	grants := []scope{{"w", "p"}, {"w", "p"}}
+	grants := []scope{{"w", ""}}
 	v := url.Values{"granularity": {"day"}}
 	query := func(want bool) map[string]any {
 		t.Helper()
@@ -116,15 +116,22 @@ func TestAuthorizedSeries(t *testing.T) {
 	if _, err := rollup.ProcessBatch(ctx, db, 1000); err != nil {
 		t.Fatal(err)
 	}
+	// A clean bucket still carries the last rebuild time of other projects.
+	grants = []scope{{"other", ""}, {"w", "p"}}
+	query(false)
+	v.Set("workspaceId", "w")
+	v.Set("projectId", "p")
+	query(false)
+	grants = []scope{{"w", ""}}
 	body := query(true)
 	rows := body["rows"].([]row)
 	splits := body["breakdowns"].([]m.Breakdown)
 	if len(rows) != 1 || rows[0].Previous.ExternalCalls != 1 || rows[0].Current.Completed != 1 ||
 		rows[0].Current.ConsecutiveFailures != 2 || len(splits) != 1 || splits[0].Current.ConsecutiveFailures != 2 ||
-		body["daily"].([]m.HeatCell)[0].BusyRate != nil {
-		t.Fatalf("unexpected restricted comparison %+v", body)
+		body["daily"].([]m.HeatCell)[0].BusyRate == nil {
+		t.Fatalf("unexpected single-project comparison %+v", body)
 	}
-	grants = []scope{{"w", ""}}
+	v.Del("projectId")
 	v.Set("granularity", "hour")
 	body = query(true)
 	heat := body["daily"].([]m.HeatCell)

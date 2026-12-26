@@ -241,6 +241,11 @@ func Series[S ~struct{ WorkspaceID, ProjectID string }](ctx context.Context, db 
 		if strings.TrimSpace(s.WorkspaceID) == "" || v.Get("workspaceId") != "" && v.Get("workspaceId") != s.WorkspaceID {
 			continue
 		}
+		// Dirty flags and rebuild timestamps cover the whole workspace.
+		// Even filtered rows would reveal when another project changed.
+		if s.ProjectID != "" {
+			return nil, false, nil
+		}
 		workspaces = append(workspaces, s.WorkspaceID)
 		projects = append(projects, s.ProjectID)
 	}
