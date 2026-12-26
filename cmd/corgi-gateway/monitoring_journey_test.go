@@ -138,14 +138,34 @@ func TestMonitoringJourney(t *testing.T) {
 	export := c.call("POST", base+"exports"+scope+window, report, 200)
 	data, _ := export["csv"].(string)
 	rows, err := csv.NewReader(strings.NewReader(data)).ReadAll()
-	if err != nil || len(rows) != 2 || !slices.Contains(rows[1], item.Task.TaskID) || strings.Contains(data, "private-task") {
-		t.Fatalf("unexpected task CSV: %v %q", err, data)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("expected CSV header and two attempts, got %d rows: %v", len(rows), err)
 	}
-	var count int
-	err = g.pool.QueryRow(ctx, `SELECT count(*) FROM governance_audit_logs WHERE workspace_id='w'
- AND project_id=$1 AND actor='reader' AND action='exportMonitoring'`, accessProject).Scan(&count)
-	if err != nil || count != 1 {
-		t.Fatalf("export audit count=%d: %v", count, err)
+	for i, want := range []struct{ attempt, agent, outcome, reason string }{
+		{"first", "alpha", "failure", "failed"},
+		{"second", "beta", "success", "completed"},
+	} {
+		for field, value := range map[string]string{
+			"unit": "task", "timeBasis": "acceptedAt", "workspaceId": "w",
+			"projectId": accessProject, "taskId": item.Task.TaskID, "taskOutcome": "success",
+			"attemptId": want.attempt, "sourceProjectId": accessProject, "agentId": want.agent,
+			"attemptOutcome": want.outcome, "reason": want.reason,
+		} {
+			col := slices.Index(rows[0], field)
+			if col < 0 {
+				t.Fatalf("missing CSV column %q", field)
+			}
+			if got := rows[i+1][col]; got != value {
+				t.Errorf("CSV attempt %d %s = %q, want %q", i+1, field, got, value)
+			}
+		}
+	}
+	var total, matched int
+	err = g.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
+ WHERE workspace_id='w' AND project_id=$1 AND actor_kind='human' AND actor='reader' AND subject='tasks')
+ FROM governance_audit_logs WHERE action='exportMonitoring'`, accessProject).Scan(&total, &matched)
+	if err != nil || total != 1 || matched != 1 {
+		t.Fatalf("export audits: total=%d matched=%d: %v", total, matched, err)
 	}
 
 	const denied = "?workspaceId=w&projectId=" + other
