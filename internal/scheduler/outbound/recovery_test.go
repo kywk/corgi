@@ -16,7 +16,7 @@ import (
 func TestReconnectDuringAckTimeout(t *testing.T) {
 	h, eng, _, _ := setupTestHub(t, 300*time.Millisecond, time.Second)
 	ctx := t.Context()
-	peer, err := NewHub(HubConfig{Redis: h.redis, Engine: eng, InstanceID: "gw-2"})
+	peer, err := NewHub(HubConfig{Redis: h.redis, Keys: h.keys.Keys, Engine: eng, InstanceID: "gw-2"})
 	if err != nil {
 		t.Fatal(err)
 	}

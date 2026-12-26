@@ -1,12 +1,26 @@
 package outbound
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/whippet/corgi/internal/scheduler"
 )
+
+func setupReleaseTest(t *testing.T) (*Hub, *fakeEngine, scheduler.AgentKey) {
+	t.Helper()
+	h, eng, _, _ := setupTestHub(t, time.Second, time.Second)
+	agent := scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "pub", AgentID: "w", Role: "worker"}
+	t.Cleanup(func() {
+		if err := h.redis.Del(context.Background(), h.keys.holds(agent)).Err(); err != nil {
+			t.Error(err)
+		}
+	})
+	return h, eng, agent
+}
 
 func TestAttemptReleaseOwnership(t *testing.T) {
 	for _, cancel := range []bool{false, true} {
@@ -16,8 +30,7 @@ func TestAttemptReleaseOwnership(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			h, eng, _, _ := setupTestHub(t, time.Second, time.Second)
-			agent := scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "pub", AgentID: "w", Role: "worker"}
+			h, eng, agent := setupReleaseTest(t)
 			task := eng.addTask("ws", "consumer", "task", "w", nil)
 			att, err := eng.StartAttempt(ctx, task.TaskKey, "pub", "w", time.Minute)
 			if err != nil {
@@ -79,9 +92,8 @@ func TestAttemptReleaseOwnership(t *testing.T) {
 }
 
 func TestLongPollReregisterDoesNotReleaseNewSlot(t *testing.T) {
-	h, eng, _, _ := setupTestHub(t, time.Second, time.Second)
+	h, eng, agent := setupReleaseTest(t)
 	ctx := t.Context()
-	agent := scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "pub", AgentID: "w", Role: "worker"}
 	register := func() string {
 		t.Helper()
 		reg := Frame{FrameType: FrameRegister, Payload: makeAgentCardPayload("worker", "worker", "fast", 1, 1, nil)}
@@ -104,8 +116,10 @@ func TestLongPollReregisterDoesNotReleaseNewSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	register()
-	_ = h.CancelTask(ctx, task.TaskKey, agent, att.AttemptID)
-	if _, err := h.ClaimSlot(ctx, "ws", "pub", "w"); err == nil {
-		t.Fatal("stale LP cancel freed new slot")
+	if err := h.CancelTask(ctx, task.TaskKey, agent, att.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ClaimSlot(ctx, "ws", "pub", "w"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("claim after stale LP cancel: got %v, want %v", err, ErrUnavailable)
 	}
 }
