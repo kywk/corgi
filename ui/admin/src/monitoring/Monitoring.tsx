@@ -5,7 +5,7 @@ import { formatRoute, navigate, useFilters, useRoute } from '../router';
 import { useReport } from './adapter';
 import { Export, ReportScope, Status } from './Common';
 import { Comparison, DistributionTable, narrow } from './Comparison';
-import { Filters } from './Filters';
+import { Filters, reportScope } from './Filters';
 import { Insights } from './Insights';
 import { Load } from './Live';
 import { Breakdown, Totals } from './Metrics';
@@ -83,6 +83,7 @@ function Detail({ query, level, open }: View) {
   const d = summary.data;
   const stats = d && {
     current: d.current,
+    completeSince: d.meta.completeSince,
     previous: query.compare === 'yes' ? d.previous : undefined,
     zone: d.meta.timezone,
     level,
@@ -163,7 +164,8 @@ function MonitorContent({ page, scope }: MonitorProps) {
   const groupBy = mode === 'agent-performance' ? values.groupBy || 'agent' : 'project';
   const level: Level = groupBy === 'project' ? 'service' : ['target', 'group'].includes(groupBy) ? 'target' : 'agent';
   const window = range(values, zone, now);
-  const query: Query = { ...values, ...scope, groupBy, ...window };
+  const { sourceOption, shared, filters } = reportScope(usage, scope, values);
+  const query: Query = { ...filters, groupBy, ...window };
   const summary = useReport('summary', live || history || !window.from ? null : query);
   const load = useReport('live', live || overview ? query : null, !paused);
   const d = summary.data;
@@ -193,6 +195,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
   const liveData = load.data;
   const stats = d && {
     current: d.current,
+    completeSince: d.meta.completeSince,
     previous: values.compare === 'yes' ? d.previous : undefined,
     zone: d.meta.timezone,
     level,
@@ -214,7 +217,10 @@ function MonitorContent({ page, scope }: MonitorProps) {
             <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>專案使用分析</a>
           </div>
         )}
-        <Filters key={JSON.stringify([now, values.period, values.groupBy])} {...{ mode, values, apply, zone }} />
+        <Filters
+          key={JSON.stringify([now, values.period, values.groupBy, shared])}
+          {...{ mode, values, apply, zone, sourceOption, shared }}
+        />
         {(live || overview) && <Status result={load} />}
         {live && liveData && <Load live={liveData.live} zone={liveData.meta.timezone} open={open} />}
         {!live && !window.from && <p role="alert">請確認起訖日期，迄日須在起日當天或之後。</p>}
@@ -222,6 +228,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
         {!live && !history && window.from && <Status result={summary} />}
         {stats && d && (
           <>
+            {shared && <h3>同發布來源的已授權專案合計 · 發布來源 {scope.projectId}</h3>}
             <Totals
               {...stats}
               live={liveData?.live}
@@ -229,6 +236,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
             />
             {!overview && (
               <Comparison
+                source={shared ? scope.projectId : undefined}
                 rows={d.rows}
                 {...{ query, level, show, selected }}
                 select={(keys) => set('selection', new URLSearchParams(keys.map((k) => ['key', k])).toString())}

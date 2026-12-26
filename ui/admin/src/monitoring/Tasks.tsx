@@ -11,8 +11,20 @@ export const taskKey = ({ taskId, projectId, workspaceId }: TaskKey) =>
 export type Open = (key: TaskKey) => void;
 const result = (v: string) => outcomes[v] ?? (v || '未知');
 const step = (a: Attempt) => (a.reassigned ? '改派' : a.retry ? '重試' : a.first ? '首次派工' : '派工');
+function elapsed(start: string, end: string) {
+  const ms = Date.parse(known(end)) - Date.parse(known(start));
+  return ms >= 0 ? ms : null;
+}
 function duration(start: string, end: string) {
-  return known(start) && known(end) ? number(Date.parse(end) - Date.parse(start), ' ms') : '未知';
+  const ms = elapsed(start, end);
+  return ms === null ? '未知' : number(ms, ' ms');
+}
+export function occupancy(attempts: Pick<Attempt, 'dispatchedAt' | 'endedAt'>[]) {
+  const valid = attempts.map((a) => elapsed(a.dispatchedAt, a.endedAt)).filter((ms) => ms !== null);
+  return {
+    count: valid.length,
+    seconds: valid.length ? valid.reduce((sum, ms) => sum + ms, 0) / 1000 : null,
+  };
 }
 export function TaskDrawer({ id, open, close }: { id: string; open: Open; close: () => void }) {
   const values = Object.fromEntries(new URLSearchParams(id));
@@ -20,6 +32,7 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
   const d = report.data;
   const time = clock(d?.meta.timezone || 'Asia/Taipei');
   const t = d?.task;
+  const occupied = occupancy(d?.attempts ?? []);
   const link = (key: TaskKey) => (
     <button className="link" key={taskKey(key)} onClick={() => open(key)}>
       {key.taskId}
@@ -42,6 +55,10 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
               {d.parent && <>父任務 {link(d.parent)}</>} 委派 {d.children.length} 筆 {d.children.map(link)}
             </div>
             <h3>派工順序 · {d.attempts.length} 次嘗試</h3>
+            <p>
+              累計占用 {occupied.seconds === null ? '未知' : occupied.seconds + ' 槽秒'} · 有效 {occupied.count} /{' '}
+              {d.attempts.length} 次（每次派工至結束計一槽，僅累計已知區間）
+            </p>
             {d.attempts
               .toSorted((a, b) => Date.parse(a.dispatchedAt) - Date.parse(b.dispatchedAt))
               .map((a, i) => (
@@ -51,9 +68,9 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
                   </strong>
                   <code>{a.attemptId}</code>
                   <p>
-                    派工 {time(a.dispatchedAt)}
+                    派工 {time(a.dispatchedAt)} → 結束 {time(a.endedAt)} · 派工至結束 {duration(a.dispatchedAt, a.endedAt)}
                     <br />
-                    開始 {time(a.startedAt)} → 結束 {time(a.endedAt)} · 執行 {duration(a.startedAt, a.endedAt)}
+                    開始 {time(a.startedAt)} · 實際執行 {duration(a.startedAt, a.endedAt)}
                   </p>
                   <p>
                     Agent {a.versions?.agent || '未知'} · Skill {a.versions?.skill || '未知'} · Harness{' '}

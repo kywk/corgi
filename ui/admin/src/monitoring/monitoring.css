@@ -115,3 +115,25 @@
     min-height: 44px;
   }
 }
+
+/* 卡片仍使用表頭的排序按鈕，保留排序方向與分頁狀態。 */
+@container (width < 640px) {
+  .mon-comparison + .table thead {
+    display: block;
+  }
+  .mon-comparison + .table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    background: var(--ground);
+  }
+  .mon-comparison + .table thead th {
+    display: flex;
+    align-items: center;
+    height: auto;
+    padding: 0 8px;
+    border: 0;
+  }
+  .mon-comparison + .table thead th:not(:has(.sort)) {
+    display: none;
+  }
+}

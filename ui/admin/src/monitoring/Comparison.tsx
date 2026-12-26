@@ -6,11 +6,12 @@ import type { Level, Row, Query, Breakdown } from './types';
 export function narrow(row: Row, query: Query) {
   const q = { ...query };
   for (const key of ['workspaceId', 'projectId', 'sourceProjectId', 'agentId', 'groupId', 'target'] as const)
-    if (row[key]) q[key] = row[key];
+    if (!q[key] && row[key]) q[key] = row[key];
   if (['agentVersion', 'skillVersion', 'harnessVersion'].includes(q.groupBy)) q[q.groupBy] = row.name;
   return q;
 }
 type Props = {
+  source?: string;
   rows: Row[];
   query: Query;
   level: Level;
@@ -18,7 +19,7 @@ type Props = {
   selected: string[];
   select: (keys: string[]) => void;
 };
-export function Comparison({ rows, query, level, show, selected, select }: Props) {
+export function Comparison({ source, rows, query, level, show, selected, select }: Props) {
   const project = level === 'service';
   const data = rows.map((row) => ({ ...row, ...metrics(row.current, level), prior: metrics(row.previous, level) }));
   const compare = (now: string | number, then: string | number) => (
@@ -29,7 +30,7 @@ export function Comparison({ rows, query, level, show, selected, select }: Props
   );
   return (
     <>
-      <h3>
+      <h3 className="mon-comparison">
         {project ? '專案分布' : groups[query.groupBy]} · {rows.length} 筆
       </h3>
       {data.length ? (
@@ -46,6 +47,7 @@ export function Comparison({ rows, query, level, show, selected, select }: Props
               sort: (r) => r.name,
               render: (r) => (
                 <>
+                  {source && (r.projectId ? (r.projectId === source ? '本案 · ' : '子案 · ') : '歸屬未知 · ')}
                   {r.name || '未知'}
                   <small>{r.sourceProjectId}</small>
                 </>

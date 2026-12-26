@@ -3,7 +3,7 @@ import { DataTable } from '../components/DataTable';
 import { basis, clock, levels, metrics, number, outcomes, percent, period, rate, sample, unit } from './format';
 import type { Distribution, Level, Summary, Live } from './types';
 
-export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string };
+export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string; completeSince?: Summary['completeSince'] };
 export function Totals({
   current, previous, level, zone, live, incompleteCapacity,
 }: Stats & { live?: Live; incompleteCapacity?: boolean }) {
@@ -99,7 +99,8 @@ function Durations({ summary: s }: { summary: Summary }) {
     />
   );
 }
-export function Breakdown({ current: s, level, zone }: Stats) {
+export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
+  const dates = Object.entries({ ...completeSince, ...s.completeSince });
   const results = s[level],
     c = s.capacity;
   const rates = [results.failure, s.retryRate, s.reassignmentRate, s.firstSuccessRate, results.coverage];
@@ -138,9 +139,10 @@ export function Breakdown({ current: s, level, zone }: Stats) {
           {number(c.longestHighLoadSeconds, ' 秒')}
         </p>
       )}
-      {Object.entries(s.completeSince ?? {}).map(([metric, date]) => (
+      {!dates.length && <small>完整資料起始日未知</small>}
+      {dates.map(([metric, date]) => (
         <small key={metric}>
-          {metric} 完整資料自 {clock(zone)(date)}
+          {metric} 完整資料起始日 {clock(zone)(date)}
         </small>
       ))}
     </>

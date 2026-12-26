@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { outcomes } from './format';
 import { presets } from './period';
-import type { Query } from './types';
+import type { Query, Scope } from './types';
 export const groups: Query = {
   agent: '上游 Agent',
   target: '發布目標',
@@ -20,8 +20,30 @@ const filters: Query = {
   skillVersion: 'Skill 版本',
   harnessVersion: 'Harness 版本',
 };
-type Props = { values: Query; apply: (v: Query) => void; mode: string; zone: string };
-export function Filters({ values, apply, mode, zone }: Props) {
+export function reportScope(usage: boolean, scope: Scope, values: Query) {
+  // 明確選擇只對當時的工作區與專案有效。
+  const sourceOption = usage && scope.workspaceId && scope.projectId
+    ? JSON.stringify([scope.workspaceId, scope.projectId])
+    : '';
+  const shared = !!sourceOption && values.usageScope === sourceOption;
+  const filters: Query = { ...values, ...scope };
+  if (shared) {
+    filters.sourceProjectId = scope.projectId;
+    delete filters.projectId;
+  }
+  return { sourceOption, shared, filters };
+}
+
+type Props = {
+  values: Query;
+  apply: (v: Query) => void;
+  mode: string;
+  zone: string;
+  sourceOption: string;
+  shared: boolean;
+};
+export function Filters({ values, apply, mode, zone, sourceOption, shared: applied }: Props) {
+  const [shared, setShared] = useState(applied);
   const [period, setPeriod] = useState(values.period || 'recent');
   const [attempt, setAttempt] = useState(values.unit === 'attempt');
   const history = mode === 'task-history',
@@ -45,6 +67,15 @@ export function Filters({ values, apply, mode, zone }: Props) {
         apply(next);
       }}
     >
+      {sourceOption && (
+        <label>
+          分析範圍
+          <select name="usageScope" value={shared ? sourceOption : ''} onChange={(e) => setShared(!!e.target.value)}>
+            <option value="">本案</option>
+            <option value={sourceOption}>同發布來源的已授權專案</option>
+          </select>
+        </label>
+      )}
       {mode === 'agent-performance' && (
         <label>
           比較對象
@@ -130,7 +161,7 @@ export function Filters({ values, apply, mode, zone }: Props) {
         <details open={Object.keys(fields).some((k) => values[k])}>
           <summary>篩選條件</summary>
           <div className="mon-line">
-            {Object.entries(fields).map(([name, title]) => (
+            {Object.entries(fields).filter(([key]) => !shared || key !== 'sourceProjectId').map(([name, title]) => (
               <label key={name}>
                 {title}
                 <input type="search" name={name} defaultValue={values[name]} />
