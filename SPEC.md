@@ -25,6 +25,12 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 - **稽核（`GET /v1/admin/audit`）**：工作區內的管理變更與消費端的子專案變更都與稽核寫在同一筆交易，稽核寫入失敗時變更一併取消。`actor.kind` 區分 `human`、`consumer` 與 `system`，`details` 為變更後的主要設定，不含憑證。設計取捨見 [ADR-0019](docs/adr/0019-borrow-from-agent-governance-toolkit.md)。
 - **Outbound 反向連線通道（`/v1/upstream/outbound/{connect,poll,send}`）**：採 `Authorization: Bearer <agent_token>` 認證，支援單連線多工 WebSocket（`connect`）與代理受限環境自動降級之 HTTP Long-Poll（`poll`／`send`），僅承載極薄信封（`frameType`、`correlationId`、`payload`）與標準 A2A／Extension 負載。
 
+### Agent 執行監控
+
+管理台透過 `/v1/admin/monitoring` 的六支 GET 查即時負載、摘要、趨勢、任務清單、單筆歷程與異常提示。POST 匯出 CSV 會重新授權並寫入稽核。專案看外部服務結果，發布目標看任務結果，上游看每次嘗試。改派成功仍保留前次失敗。提示只供查閱，維持既有路由、費用與 Agent 契約。
+
+Gateway 依工作區與使用專案授權，另查共用容量可見範圍。排程交易記錄事件，worker 或 all 非同步補登及彙總。先套用 Flyway 至 V5，再升 Gateway 與管理台。單區報表依工作區時區，跨區及未設定時採 Asia/Taipei。詳見[使用指南與權限](docs/requirements/agent-monitoring/spec.md)、[資料流與 API](docs/requirements/agent-monitoring/architecture.md)及[升級與回退](docs/requirements/agent-monitoring/plan.md)。
+
 ## 資料面與標準 A2A Extensions
 
 依[協定決策](docs/adr/0015-standard-data-plane-and-control-plane-split.md)，消費端從探索結果選用以下入口：
