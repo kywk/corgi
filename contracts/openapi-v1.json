@@ -61,6 +61,9 @@
     },
     {
       "name": "Users"
+    },
+    {
+      "name": "Monitoring"
     }
   ],
   "paths": {
@@ -6457,6 +6460,782 @@
           }
         }
       }
+    },
+    "/v1/admin/monitoring/live": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "查詢即時槽位、佇列與執行中任務",
+        "operationId": "getMonitoringLive",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢即時槽位、佇列與執行中任務",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringLiveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/monitoring/summary": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "比較整體與各組的當期和前期指標",
+        "operationId": "getMonitoringSummary",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousFrom"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSort"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "比較整體與各組的當期和前期指標",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "description": "依授權範圍篩選後查詢，預設近 24 小時。"
+      }
+    },
+    "/v1/admin/monitoring/series": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "依時間與分組查詢趨勢及容量分布",
+        "operationId": "getMonitoringSeries",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousFrom"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSort"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGranularity"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依時間與分組查詢趨勢及容量分布",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringSeriesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "description": "依授權範圍篩選後查詢，預設近 24 小時。"
+      }
+    },
+    "/v1/admin/monitoring/tasks": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "按任務或個別嘗試查詢歷程",
+        "operationId": "listMonitoringTasks",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTaskId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAttemptId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringOutcome"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringReason"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringUnit"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTimeBasis"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSort"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "沿用相同篩選與排序的穩定分頁游標。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按任務或個別嘗試查詢歷程",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringTaskPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "description": "依授權範圍篩選後查詢，預設近 24 小時。"
+      }
+    },
+    "/v1/admin/monitoring/tasks/{taskId}": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "查詢授權內的任務樹、派工與時間軸",
+        "operationId": "getMonitoringTask",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "in": "query",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢授權內的任務樹、派工與時間軸",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringTaskDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/admin/monitoring/insights": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "列出異常依據與可查閱的相關任務",
+        "operationId": "listMonitoringInsights",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出異常依據與可查閱的相關任務",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringInsightsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "description": "依授權範圍篩選後查詢，預設近 24 小時。"
+      }
+    },
+    "/v1/admin/monitoring/exports": {
+      "post": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "匯出監控報表",
+        "operationId": "exportMonitoring",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSourceProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTarget"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringType"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAgentVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSkillVersion"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringHarnessVersion"
+          },
+          {
+            "$ref": "#/components/parameters/AdminFrom"
+          },
+          {
+            "$ref": "#/components/parameters/AdminBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousFrom"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringPreviousBefore"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringSort"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringGranularity"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTaskId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringAttemptId"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringOutcome"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringReason"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringUnit"
+          },
+          {
+            "$ref": "#/components/parameters/MonitoringTimeBasis"
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "匯出監控報表",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringExportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "description": "依相同查詢條件匯出，預設近 24 小時。下載前重新授權並稽核，排除任務內容與敏感資料。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitoringExportRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6484,6 +7263,1058 @@
       }
     },
     "schemas": {
+      "MonitoringOutcome": {
+        "type": "string",
+        "enum": [
+          "success",
+          "failure",
+          "execution_timeout",
+          "attributed_offline",
+          "cancelled",
+          "gateway_error",
+          "awaiting_input",
+          "queue_timeout",
+          "unknown"
+        ]
+      },
+      "MonitoringWindow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MonitoringTaskKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "projectId",
+          "taskId"
+        ],
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringAgentKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "sourceProjectId",
+          "agentId"
+        ],
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "sourceProjectId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringTaskFact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "projectId",
+          "taskId",
+          "sourceProjectId",
+          "target",
+          "revision",
+          "acceptedAt",
+          "completedAt",
+          "outcome",
+          "queueMs",
+          "queuedAt",
+          "deadline"
+        ],
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "parentTaskId": {
+            "type": "string"
+          },
+          "sourceProjectId": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/MonitoringOutcome"
+          },
+          "queueMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MonitoringVersions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "skill",
+          "harness"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "skill": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringAttemptFact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "projectId",
+          "taskId",
+          "attemptId",
+          "agent",
+          "versions",
+          "dispatchedAt",
+          "startedAt",
+          "endedAt",
+          "outcome",
+          "first",
+          "retry",
+          "reassigned"
+        ],
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "attemptId": {
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/MonitoringAgentKey"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/MonitoringVersions"
+          },
+          "dispatchedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/MonitoringOutcome"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "first": {
+            "type": "boolean"
+          },
+          "retry": {
+            "type": "boolean"
+          },
+          "reassigned": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MonitoringRate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "numerator",
+          "denominator",
+          "value"
+        ],
+        "properties": {
+          "numerator": {
+            "type": "integer"
+          },
+          "denominator": {
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分子除以分母，分母為零時回傳 null。"
+          }
+        }
+      },
+      "MonitoringDistribution": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coverage",
+          "totalMs",
+          "averageMs",
+          "p50Ms",
+          "p95Ms",
+          "p99Ms"
+        ],
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "totalMs": {
+            "type": "number"
+          },
+          "averageMs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p50Ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p95Ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p99Ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MonitoringResults": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "success",
+          "failure",
+          "coverage",
+          "outcomes"
+        ],
+        "properties": {
+          "success": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "failure": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "outcomes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "MonitoringCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slotSeconds",
+          "occupiedSlotSeconds",
+          "busyRate",
+          "peakConcurrency",
+          "averageIdleSeconds",
+          "saturatedSeconds",
+          "saturationPeriods",
+          "longestHighLoadSeconds"
+        ],
+        "properties": {
+          "missingReason": {
+            "type": "string"
+          },
+          "slotSeconds": {
+            "type": "number"
+          },
+          "occupiedSlotSeconds": {
+            "type": "number"
+          },
+          "busyRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakConcurrency": {
+            "type": "integer"
+          },
+          "averageIdleSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saturatedSeconds": {
+            "type": "number"
+          },
+          "saturationPeriods": {
+            "type": "integer"
+          },
+          "longestHighLoadSeconds": {
+            "type": "number"
+          }
+        }
+      },
+      "MonitoringSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window",
+          "externalCalls",
+          "delegations",
+          "attempts",
+          "completed",
+          "completedPerHour",
+          "service",
+          "target",
+          "agent",
+          "retryRate",
+          "reassignmentRate",
+          "firstSuccessRate",
+          "response",
+          "queue",
+          "attemptDuration",
+          "failureReasons",
+          "consecutiveFailures",
+          "capacity",
+          "updatedAt"
+        ],
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/MonitoringWindow"
+          },
+          "externalCalls": {
+            "type": "integer"
+          },
+          "delegations": {
+            "type": "integer"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "completed": {
+            "type": "integer"
+          },
+          "completedPerHour": {
+            "type": "number"
+          },
+          "service": {
+            "$ref": "#/components/schemas/MonitoringResults"
+          },
+          "target": {
+            "$ref": "#/components/schemas/MonitoringResults"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/MonitoringResults"
+          },
+          "retryRate": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "reassignmentRate": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "firstSuccessRate": {
+            "$ref": "#/components/schemas/MonitoringRate"
+          },
+          "response": {
+            "$ref": "#/components/schemas/MonitoringDistribution"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/MonitoringDistribution"
+          },
+          "attemptDuration": {
+            "$ref": "#/components/schemas/MonitoringDistribution"
+          },
+          "failureReasons": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "consecutiveFailures": {
+            "type": "integer"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/MonitoringCapacity"
+          },
+          "completeSince": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "外部呼叫與委派依受理時間，嘗試依派工時間。服務與目標結果、響應與排隊依任務完成時間，Agent 結果與耗時依嘗試結束時間。容量按區間分攤。"
+      },
+      "MonitoringSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "connected",
+          "dispatchable",
+          "slots",
+          "occupied",
+          "utilization"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/MonitoringAgentKey"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "dispatchable": {
+            "type": "boolean"
+          },
+          "slots": {
+            "type": "integer"
+          },
+          "occupied": {
+            "type": "integer"
+          },
+          "utilization": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MonitoringLive": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "agents",
+          "queued",
+          "longestWaitSeconds",
+          "timeoutRisk",
+          "running",
+          "activeTasks",
+          "recent"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringSnapshot"
+            }
+          },
+          "queued": {
+            "type": "integer"
+          },
+          "longestWaitSeconds": {
+            "type": "number"
+          },
+          "timeoutRisk": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringTaskKey"
+            }
+          },
+          "running": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringAttemptFact"
+            }
+          },
+          "activeTasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringTaskFact"
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringSummary"
+            },
+            "description": "依序提供最近 5、15、60 分鐘的統計。"
+          }
+        }
+      },
+      "MonitoringInsight": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "metric",
+          "window",
+          "samples",
+          "value",
+          "threshold",
+          "tasks"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/MonitoringWindow"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "number"
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "baseline": {
+            "$ref": "#/components/schemas/MonitoringWindow"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringTaskKey"
+            }
+          }
+        }
+      },
+      "MonitoringHeatCell": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hour",
+          "completed",
+          "hours",
+          "busyRate"
+        ],
+        "properties": {
+          "weekday": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "hour": {
+            "type": "integer"
+          },
+          "completed": {
+            "type": "integer"
+          },
+          "hours": {
+            "type": "number"
+          },
+          "busyRate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MonitoringMeta": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "timezone",
+          "window",
+          "unit",
+          "timeBasis",
+          "updatedAt"
+        ],
+        "properties": {
+          "scope": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "實際套用的授權範圍與篩選條件。"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "工作區時區，預設 Asia/Taipei。"
+          },
+          "window": {
+            "$ref": "#/components/schemas/MonitoringWindow"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "timeBasis": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completeSince": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "missingReason": {
+            "type": "string"
+          }
+        },
+        "description": "跨統計單位或時間依據時，對應欄位使用 mixed。"
+      },
+      "MonitoringRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "name",
+          "current",
+          "previous"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          },
+          "workspaceId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "sourceProjectId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringTaskRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "attempts"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/MonitoringTaskFact"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringAttemptFact"
+            }
+          }
+        },
+        "description": "以嘗試為單位時，每列只列出該次嘗試，保留任務最終結果。"
+      },
+      "MonitoringEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "attemptId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringExportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "report"
+        ],
+        "properties": {
+          "report": {
+            "type": "string",
+            "enum": [
+              "agents",
+              "projects",
+              "series",
+              "tasks",
+              "failureReasons"
+            ]
+          }
+        }
+      },
+      "MonitoringLiveResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "live"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "live": {
+            "$ref": "#/components/schemas/MonitoringLive"
+          }
+        }
+      },
+      "MonitoringSummaryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "current",
+          "previous",
+          "rows"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "current": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringRow"
+            }
+          },
+          "breakdowns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringBreakdown"
+            }
+          }
+        }
+      },
+      "MonitoringSeriesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "rows"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringRow"
+            }
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringHeatCell"
+            }
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringHeatCell"
+            }
+          },
+          "breakdowns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringBreakdown"
+            }
+          }
+        }
+      },
+      "MonitoringTaskPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "items"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringTaskRecord"
+            }
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        }
+      },
+      "MonitoringTaskDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "task",
+          "attempts",
+          "children",
+          "timeline"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "task": {
+            "$ref": "#/components/schemas/MonitoringTaskFact"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringAttemptFact"
+            }
+          },
+          "parent": {
+            "$ref": "#/components/schemas/MonitoringTaskKey"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringTaskKey"
+            }
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringEvent"
+            }
+          }
+        }
+      },
+      "MonitoringInsightsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "items"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonitoringInsight"
+            }
+          }
+        }
+      },
+      "MonitoringExportResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "fileName",
+          "csv"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MonitoringMeta"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "csv": {
+            "type": "string",
+            "description": "UTF-8 CSV 原文，解碼 JSON 後直接下載。"
+          }
+        }
+      },
+      "MonitoringBreakdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "versions",
+          "current",
+          "previous"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/MonitoringAgentKey"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/MonitoringVersions"
+          },
+          "current": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/MonitoringSummary"
+          }
+        }
+      },
       "PublishedAgentPage": {
         "type": "object",
         "properties": {
@@ -10974,6 +12805,173 @@
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
+      },
+      "MonitoringSourceProjectId": {
+        "name": "sourceProjectId",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "MonitoringGroupId": {
+        "name": "groupId",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "MonitoringTarget": {
+        "name": "target",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MonitoringAgentId": {
+        "name": "agentId",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "MonitoringType": {
+        "name": "type",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        },
+        "description": "Agent 類型。"
+      },
+      "MonitoringAgentVersion": {
+        "name": "agentVersion",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MonitoringSkillVersion": {
+        "name": "skillVersion",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MonitoringHarnessVersion": {
+        "name": "harnessVersion",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MonitoringSort": {
+        "name": "sort",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        },
+        "description": "欄位名稱，前置 - 代表降冪。"
+      },
+      "MonitoringPreviousFrom": {
+        "name": "previousFrom",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "description": "與 previousBefore 成對指定，預設相鄰等長前期。"
+      },
+      "MonitoringPreviousBefore": {
+        "name": "previousBefore",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "description": "前期終點，不含邊界。"
+      },
+      "MonitoringGroupBy": {
+        "name": "groupBy",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "project",
+            "target",
+            "agent",
+            "group",
+            "agentVersion",
+            "skillVersion",
+            "harnessVersion"
+          ],
+          "default": "project"
+        }
+      },
+      "MonitoringGranularity": {
+        "name": "granularity",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "minute",
+            "hour",
+            "day"
+          ],
+          "default": "hour"
+        }
+      },
+      "MonitoringTaskId": {
+        "name": "taskId",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "MonitoringAttemptId": {
+        "name": "attemptId",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "MonitoringOutcome": {
+        "name": "outcome",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/MonitoringOutcome"
+        }
+      },
+      "MonitoringReason": {
+        "name": "reason",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MonitoringUnit": {
+        "name": "unit",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "task",
+            "attempt"
+          ],
+          "default": "task"
+        }
+      },
+      "MonitoringTimeBasis": {
+        "name": "timeBasis",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "acceptedAt",
+            "completedAt",
+            "dispatchedAt",
+            "endedAt"
+          ]
+        },
+        "description": "任務預設 acceptedAt，嘗試預設 dispatchedAt。結果下鑽各用 completedAt、endedAt。"
       }
     }
   }
