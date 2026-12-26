@@ -99,7 +99,7 @@ func (e *Engine) CompleteAttempt(ctx context.Context, agent AgentKey, c Completi
 	if err != nil {
 		return Task{}, nil, err
 	}
-	return e.finish(ctx, a, Completed, c.Output, c.Record)
+	return e.finish(ctx, a, Completed, c.Output, agentResult(Completed, "agent"), c.Record)
 }
 
 func (e *Engine) ownedAttempt(ctx context.Context, agent AgentKey, id string, version int64) (Attempt, error) {
@@ -117,10 +117,16 @@ func (e *Engine) ownedAttempt(ctx context.Context, agent AgentKey, id string, ve
 // Finish accepts completed output or an agent message for input-required,
 // failed, canceled or rejected. The digest covers the canonical artifact JSON.
 func (e *Engine) Finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage) (Task, *Receipt, error) {
-	return e.finish(ctx, a, to, parts, nil)
+	return e.finish(ctx, a, to, parts, agentResult(to, "agent"), nil)
 }
 
-func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage, record func(context.Context, pgx.Tx)) (Task, *Receipt, error) {
+// FailDispatch closes a direct call without attributing transport errors to the Agent.
+func (e *Engine) FailDispatch(ctx context.Context, a Attempt) error {
+	_, _, err := e.finish(ctx, a, Failed, json.RawMessage(`{}`), observation{"terminal", "delivery_failed", "gateway", "direct"}, nil)
+	return err
+}
+
+func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage, result observation, record func(context.Context, pgx.Tx)) (Task, *Receipt, error) {
 	if to != Completed && to != InputRequired && to != Failed && to != Canceled && to != Rejected {
 		return Task{}, nil, ErrTransition
 	}
@@ -152,6 +158,9 @@ func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 			return ErrConflict
 		}
 		if err != nil {
+			return err
+		}
+		if err = result.write(ctx, tx, t.TaskKey, a.AttemptID); err != nil {
 			return err
 		}
 		if to != Completed {

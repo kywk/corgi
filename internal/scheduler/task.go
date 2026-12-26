@@ -126,9 +126,13 @@ func (e *Engine) startAttempt(ctx context.Context, tx pgx.Tx, k TaskKey, pubProj
 	}
 	a.AttemptID, a.AgentID = rand.Text(), agentID
 	err = tx.QueryRow(ctx, `INSERT INTO scheduler_task_attempts
- (workspace_id,project_id,task_id,attempt_id,agent_id,publication_project_id,lease_expires_at)
- VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond') RETURNING lease_expires_at`,
+ (workspace_id,project_id,task_id,attempt_id,agent_id,publication_project_id,lease_expires_at,created_at)
+ VALUES ($1,$2,$3,$4,$5,$7,clock_timestamp()+$6::bigint * interval '1 microsecond',clock_timestamp()) RETURNING lease_expires_at`,
 		a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, agentID, lease.Microseconds(), pubProjectID).Scan(&a.LeaseExpiresAt)
+	if err != nil {
+		return err
+	}
+	err = (observation{"dispatched", "assigned", "none", "scheduler"}).write(ctx, tx, k, a.AttemptID)
 	if err != nil || e.Mounts == nil {
 		return err
 	}
@@ -197,6 +201,9 @@ func insertSubmittedTask(ctx context.Context, tx pgx.Tx, t Task, parts json.RawM
 		}
 	}
 	if err := message(ctx, tx, t.TaskKey, "user", parts); err != nil {
+		return err
+	}
+	if err := (observation{"accepted", "submitted", "none", "scheduler"}).write(ctx, tx, t.TaskKey, ""); err != nil {
 		return err
 	}
 	return events.TaskChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.TaskID, string(t.Status))
@@ -284,9 +291,20 @@ func changeTask(ctx context.Context, tx pgx.Tx, ref Task, to Status) (Task, erro
 			return Task{}, err
 		}
 	}
+	var id string
 	if active {
-		_, err = tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
- WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL`, t.WorkspaceID, t.ProjectID, t.TaskID)
+		err = tx.QueryRow(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
+ WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND finished_at IS NULL RETURNING attempt_id`, t.WorkspaceID, t.ProjectID, t.TaskID).Scan(&id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Task{}, err
+		}
 	}
-	return t, err
+	o := observation{"terminal", "rejected", "gateway", "scheduler"}
+	switch to {
+	case Submitted:
+		o = observation{"resumed", "supplement", "none", "scheduler"}
+	case Canceled:
+		o = observation{"terminal", "canceled", "canceled", "scheduler"}
+	}
+	return t, o.write(ctx, tx, t.TaskKey, id)
 }

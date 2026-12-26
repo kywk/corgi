@@ -43,8 +43,9 @@ const forms = {};
 for (const [path, item] of Object.entries(spec.paths)) {
   if (!path.startsWith('/v1/admin/')) continue;
   for (const [method, op] of Object.entries(item)) {
-    // 首屏只帶管理台用到的路由。新增操作後要重新產生。
-    if (!op.operationId || !source.includes(`'${op.operationId}'`)) continue;
+    // 監控路由整組登記，其餘只帶管理台已引用的操作。
+    const monitoring = path.startsWith('/v1/admin/monitoring/');
+    if (!op.operationId || (!monitoring && !source.includes(`'${op.operationId}'`))) continue;
     const parameters = [...(item.parameters ?? []), ...(op.parameters ?? [])]
       .map((p) => (p.$ref ? spec.components.parameters[p.$ref.split('/').pop()] : p))
       .filter((p) => p.in === 'path' || p.in === 'query');

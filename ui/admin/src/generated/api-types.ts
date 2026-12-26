@@ -1121,7 +1121,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster） */
+        /** Outbound Agent 上報通道 Frame（register、heartbeat、a2a.event、a2a.response、dispatch.roster、execution.claim、execution.stop） */
         post: operations["sendOutboundFrame"];
         delete?: never;
         options?: never;
@@ -1214,10 +1214,401 @@ export interface paths {
         patch: operations["updateAdminUser"];
         trace?: never;
     };
+    "/v1/admin/monitoring/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查詢即時槽位、佇列與執行中任務 */
+        get: operations["getMonitoringLive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 比較整體與各組的當期和前期指標
+         * @description 依授權範圍篩選後查詢，預設近 24 小時。
+         */
+        get: operations["getMonitoringSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 依時間與分組查詢趨勢及容量分布
+         * @description 依授權範圍篩選後查詢，預設近 24 小時。
+         */
+        get: operations["getMonitoringSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按任務或個別嘗試查詢歷程
+         * @description 依授權範圍篩選後查詢，預設近 24 小時。
+         */
+        get: operations["listMonitoringTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/tasks/{taskId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查詢授權內的任務樹、派工與時間軸 */
+        get: operations["getMonitoringTask"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出異常依據與可查閱的相關任務
+         * @description 依授權範圍篩選後查詢，預設近 24 小時。
+         */
+        get: operations["listMonitoringInsights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/monitoring/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 匯出監控報表
+         * @description 依相同查詢條件匯出，預設近 24 小時。下載前重新授權並稽核，排除任務內容與敏感資料。
+         */
+        post: operations["exportMonitoring"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        MonitoringOutcome: "success" | "failure" | "execution_timeout" | "attributed_offline" | "cancelled" | "gateway_error" | "awaiting_input" | "queue_timeout" | "unknown";
+        MonitoringWindow: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+        };
+        MonitoringTaskKey: {
+            workspaceId: string;
+            projectId: string;
+            taskId: string;
+        };
+        MonitoringAgentKey: {
+            workspaceId: string;
+            sourceProjectId: string;
+            agentId: string;
+        };
+        MonitoringTaskFact: {
+            workspaceId: string;
+            projectId: string;
+            taskId: string;
+            parentTaskId?: string;
+            sourceProjectId: string;
+            target: string;
+            revision: string;
+            groupId?: string;
+            /** Format: date-time */
+            acceptedAt: string;
+            /** Format: date-time */
+            completedAt: string;
+            outcome: components["schemas"]["MonitoringOutcome"];
+            queueMs: number | null;
+            /** Format: date-time */
+            queuedAt: string;
+            /** Format: date-time */
+            deadline: string;
+        };
+        MonitoringVersions: {
+            agent: string;
+            skill: string;
+            harness: string;
+        };
+        MonitoringAttemptFact: {
+            workspaceId: string;
+            projectId: string;
+            taskId: string;
+            attemptId: string;
+            agent: components["schemas"]["MonitoringAgentKey"];
+            versions: components["schemas"]["MonitoringVersions"];
+            /** Format: date-time */
+            dispatchedAt: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            endedAt: string;
+            outcome: components["schemas"]["MonitoringOutcome"];
+            reason?: string;
+            first: boolean;
+            retry: boolean;
+            reassigned: boolean;
+        };
+        MonitoringRate: {
+            numerator: number;
+            denominator: number;
+            /** @description 分子除以分母，分母為零時回傳 null。 */
+            value: number | null;
+        };
+        MonitoringDistribution: {
+            coverage: components["schemas"]["MonitoringRate"];
+            totalMs: number;
+            averageMs: number | null;
+            p50Ms: number | null;
+            p95Ms: number | null;
+            p99Ms: number | null;
+        };
+        MonitoringResults: {
+            success: components["schemas"]["MonitoringRate"];
+            failure: components["schemas"]["MonitoringRate"];
+            coverage: components["schemas"]["MonitoringRate"];
+            outcomes: {
+                [key: string]: number;
+            };
+        };
+        MonitoringCapacity: {
+            missingReason?: string;
+            slotSeconds: number;
+            occupiedSlotSeconds: number;
+            busyRate: number | null;
+            peakConcurrency: number;
+            averageIdleSeconds: number | null;
+            saturatedSeconds: number;
+            saturationPeriods: number;
+            longestHighLoadSeconds: number;
+        };
+        /** @description 外部呼叫與委派依受理時間，嘗試依派工時間。服務與目標結果、響應與排隊依任務完成時間，Agent 結果與耗時依嘗試結束時間。容量按區間分攤。 */
+        MonitoringSummary: {
+            window: components["schemas"]["MonitoringWindow"];
+            externalCalls: number;
+            delegations: number;
+            attempts: number;
+            completed: number;
+            completedPerHour: number;
+            service: components["schemas"]["MonitoringResults"];
+            target: components["schemas"]["MonitoringResults"];
+            agent: components["schemas"]["MonitoringResults"];
+            retryRate: components["schemas"]["MonitoringRate"];
+            reassignmentRate: components["schemas"]["MonitoringRate"];
+            firstSuccessRate: components["schemas"]["MonitoringRate"];
+            response: components["schemas"]["MonitoringDistribution"];
+            queue: components["schemas"]["MonitoringDistribution"];
+            attemptDuration: components["schemas"]["MonitoringDistribution"];
+            failureReasons: {
+                [key: string]: number;
+            };
+            consecutiveFailures: number;
+            capacity: components["schemas"]["MonitoringCapacity"];
+            completeSince?: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        MonitoringSnapshot: {
+            agent: components["schemas"]["MonitoringAgentKey"];
+            connected: boolean;
+            dispatchable: boolean;
+            slots: number;
+            occupied: number;
+            utilization: number | null;
+        };
+        MonitoringLive: {
+            /** Format: date-time */
+            at: string;
+            agents: components["schemas"]["MonitoringSnapshot"][];
+            queued: number;
+            longestWaitSeconds: number;
+            timeoutRisk: components["schemas"]["MonitoringTaskKey"][];
+            running: components["schemas"]["MonitoringAttemptFact"][];
+            activeTasks: components["schemas"]["MonitoringTaskFact"][];
+            /** @description 依序提供最近 5、15、60 分鐘的統計。 */
+            recent: components["schemas"]["MonitoringSummary"][];
+        };
+        MonitoringInsight: {
+            code: string;
+            severity: string;
+            metric: string;
+            window: components["schemas"]["MonitoringWindow"];
+            samples: number;
+            value: number;
+            threshold: number;
+            baseline?: components["schemas"]["MonitoringWindow"];
+            tasks: components["schemas"]["MonitoringTaskKey"][];
+        };
+        MonitoringHeatCell: {
+            weekday?: number;
+            hour: number;
+            completed: number;
+            hours: number;
+            busyRate: number | null;
+        };
+        /** @description 跨統計單位或時間依據時，對應欄位使用 mixed。 */
+        MonitoringMeta: {
+            /** @description 實際套用的授權範圍與篩選條件。 */
+            scope: {
+                [key: string]: string;
+            };
+            /** @description 工作區時區，預設 Asia/Taipei。 */
+            timezone: string;
+            window: components["schemas"]["MonitoringWindow"];
+            unit: string;
+            timeBasis: string;
+            /** Format: date-time */
+            updatedAt: string;
+            completeSince?: {
+                [key: string]: string;
+            };
+            missingReason?: string;
+        };
+        MonitoringRow: {
+            key: string;
+            name: string;
+            current: components["schemas"]["MonitoringSummary"];
+            previous: components["schemas"]["MonitoringSummary"];
+            workspaceId?: string;
+            projectId?: string;
+            sourceProjectId?: string;
+            agentId?: string;
+            groupId?: string;
+            target?: string;
+        };
+        /** @description 以嘗試為單位時，每列只列出該次嘗試，保留任務最終結果。 */
+        MonitoringTaskRecord: {
+            task: components["schemas"]["MonitoringTaskFact"];
+            attempts: components["schemas"]["MonitoringAttemptFact"][];
+        };
+        MonitoringEvent: {
+            /** Format: date-time */
+            at: string;
+            kind: string;
+            attemptId?: string;
+            reason?: string;
+        };
+        MonitoringExportRequest: {
+            /** @enum {string} */
+            report: "agents" | "projects" | "series" | "tasks" | "failureReasons";
+        };
+        MonitoringLiveResponse: {
+            meta: components["schemas"]["MonitoringMeta"];
+            live: components["schemas"]["MonitoringLive"];
+        };
+        MonitoringSummaryResponse: {
+            meta: components["schemas"]["MonitoringMeta"];
+            current: components["schemas"]["MonitoringSummary"];
+            previous: components["schemas"]["MonitoringSummary"];
+            rows: components["schemas"]["MonitoringRow"][];
+            breakdowns?: components["schemas"]["MonitoringBreakdown"][];
+        };
+        MonitoringSeriesResponse: {
+            meta: components["schemas"]["MonitoringMeta"];
+            rows: components["schemas"]["MonitoringRow"][];
+            daily?: components["schemas"]["MonitoringHeatCell"][];
+            weekly?: components["schemas"]["MonitoringHeatCell"][];
+            breakdowns?: components["schemas"]["MonitoringBreakdown"][];
+        };
+        MonitoringTaskPage: {
+            meta: components["schemas"]["MonitoringMeta"];
+            items: components["schemas"]["MonitoringTaskRecord"][];
+            nextCursor?: string;
+        };
+        MonitoringTaskDetail: {
+            meta: components["schemas"]["MonitoringMeta"];
+            task: components["schemas"]["MonitoringTaskFact"];
+            attempts: components["schemas"]["MonitoringAttemptFact"][];
+            parent?: components["schemas"]["MonitoringTaskKey"];
+            children: components["schemas"]["MonitoringTaskKey"][];
+            timeline: components["schemas"]["MonitoringEvent"][];
+        };
+        MonitoringInsightsResponse: {
+            meta: components["schemas"]["MonitoringMeta"];
+            items: components["schemas"]["MonitoringInsight"][];
+        };
+        MonitoringExportResponse: {
+            meta: components["schemas"]["MonitoringMeta"];
+            fileName: string;
+            /** @description UTF-8 CSV 原文，解碼 JSON 後直接下載。 */
+            csv: string;
+        };
+        MonitoringBreakdown: {
+            agent: components["schemas"]["MonitoringAgentKey"];
+            projectId?: string;
+            target?: string;
+            revision?: string;
+            versions: components["schemas"]["MonitoringVersions"];
+            current: components["schemas"]["MonitoringSummary"];
+            previous: components["schemas"]["MonitoringSummary"];
+        };
         PublishedAgentPage: {
             items: components["schemas"]["PublishedAgent"][];
             /** @description 還有下一頁時提供。目前一次回傳全部。 */
@@ -2235,7 +2626,7 @@ export interface components {
         };
         OutboundFrame: {
             /** @enum {string} */
-            frameType: "register" | "heartbeat" | "a2a.request" | "a2a.event" | "a2a.response" | "dispatch.roster" | "ack" | "error";
+            frameType: "register" | "heartbeat" | "a2a.request" | "a2a.event" | "a2a.response" | "dispatch.roster" | "execution.claim" | "execution.stop" | "ack" | "error";
             correlationId?: string;
             payload?: unknown;
         };
@@ -2395,6 +2786,30 @@ export interface components {
         Lineage: components["schemas"]["Identifier"];
         /** @description 管理者帳號 ID。 */
         UserId: components["schemas"]["Identifier"];
+        MonitoringSourceProjectId: components["schemas"]["Identifier"];
+        MonitoringGroupId: components["schemas"]["Identifier"];
+        MonitoringTarget: string;
+        MonitoringAgentId: components["schemas"]["Identifier"];
+        /** @description Agent 類型。 */
+        MonitoringType: string;
+        MonitoringAgentVersion: string;
+        MonitoringSkillVersion: string;
+        MonitoringHarnessVersion: string;
+        /** @description 欄位名稱，前置 - 代表降冪。 */
+        MonitoringSort: string;
+        /** @description 與 previousBefore 成對指定，預設相鄰等長前期。 */
+        MonitoringPreviousFrom: string;
+        /** @description 前期終點，不含邊界。 */
+        MonitoringPreviousBefore: string;
+        MonitoringGroupBy: "project" | "target" | "agent" | "group" | "agentVersion" | "skillVersion" | "harnessVersion";
+        MonitoringGranularity: "minute" | "hour" | "day";
+        MonitoringTaskId: components["schemas"]["Identifier"];
+        MonitoringAttemptId: components["schemas"]["Identifier"];
+        MonitoringOutcome: components["schemas"]["MonitoringOutcome"];
+        MonitoringReason: string;
+        MonitoringUnit: "task" | "attempt";
+        /** @description 任務預設 acceptedAt，嘗試預設 dispatchedAt。結果下鑽各用 completedAt、endedAt。 */
+        MonitoringTimeBasis: "acceptedAt" | "completedAt" | "dispatchedAt" | "endedAt";
     };
     requestBodies: never;
     headers: {
@@ -5583,6 +5998,386 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    getMonitoringLive: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查詢即時槽位、佇列與執行中任務 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringLiveResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    getMonitoringSummary: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+                /** @description RFC 3339 起點，包含邊界。 */
+                from?: components["parameters"]["AdminFrom"];
+                /** @description RFC 3339 終點，不包含邊界。 */
+                before?: components["parameters"]["AdminBefore"];
+                /** @description 與 previousBefore 成對指定，預設相鄰等長前期。 */
+                previousFrom?: components["parameters"]["MonitoringPreviousFrom"];
+                /** @description 前期終點，不含邊界。 */
+                previousBefore?: components["parameters"]["MonitoringPreviousBefore"];
+                groupBy?: components["parameters"]["MonitoringGroupBy"];
+                /** @description 欄位名稱，前置 - 代表降冪。 */
+                sort?: components["parameters"]["MonitoringSort"];
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 比較整體與各組的當期和前期指標 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSummaryResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    getMonitoringSeries: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+                /** @description RFC 3339 起點，包含邊界。 */
+                from?: components["parameters"]["AdminFrom"];
+                /** @description RFC 3339 終點，不包含邊界。 */
+                before?: components["parameters"]["AdminBefore"];
+                /** @description 與 previousBefore 成對指定，預設相鄰等長前期。 */
+                previousFrom?: components["parameters"]["MonitoringPreviousFrom"];
+                /** @description 前期終點，不含邊界。 */
+                previousBefore?: components["parameters"]["MonitoringPreviousBefore"];
+                groupBy?: components["parameters"]["MonitoringGroupBy"];
+                /** @description 欄位名稱，前置 - 代表降冪。 */
+                sort?: components["parameters"]["MonitoringSort"];
+                granularity?: components["parameters"]["MonitoringGranularity"];
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 依時間與分組查詢趨勢及容量分布 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSeriesResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listMonitoringTasks: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+                /** @description RFC 3339 起點，包含邊界。 */
+                from?: components["parameters"]["AdminFrom"];
+                /** @description RFC 3339 終點，不包含邊界。 */
+                before?: components["parameters"]["AdminBefore"];
+                taskId?: components["parameters"]["MonitoringTaskId"];
+                attemptId?: components["parameters"]["MonitoringAttemptId"];
+                outcome?: components["parameters"]["MonitoringOutcome"];
+                reason?: components["parameters"]["MonitoringReason"];
+                unit?: components["parameters"]["MonitoringUnit"];
+                /** @description 任務預設 acceptedAt，嘗試預設 dispatchedAt。結果下鑽各用 completedAt、endedAt。 */
+                timeBasis?: components["parameters"]["MonitoringTimeBasis"];
+                /** @description 欄位名稱，前置 - 代表降冪。 */
+                sort?: components["parameters"]["MonitoringSort"];
+                limit?: number;
+                /** @description 沿用相同篩選與排序的穩定分頁游標。 */
+                cursor?: string;
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按任務或個別嘗試查詢歷程 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringTaskPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    getMonitoringTask: {
+        parameters: {
+            query: {
+                workspaceId: components["schemas"]["Identifier"];
+                projectId: components["schemas"]["Identifier"];
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path: {
+                taskId: components["schemas"]["Identifier"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查詢授權內的任務樹、派工與時間軸 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringTaskDetail"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    listMonitoringInsights: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+                /** @description RFC 3339 起點，包含邊界。 */
+                from?: components["parameters"]["AdminFrom"];
+                /** @description RFC 3339 終點，不包含邊界。 */
+                before?: components["parameters"]["AdminBefore"];
+            };
+            header?: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 列出異常依據與可查閱的相關任務 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringInsightsResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+            "4XX": components["responses"]["Problem"];
+            "5XX": components["responses"]["Problem"];
+        };
+    };
+    exportMonitoring: {
+        parameters: {
+            query?: {
+                /** @description 限制在指定 Workspace。 */
+                workspaceId?: components["parameters"]["AdminWorkspaceFilter"];
+                /** @description 限制在指定 Project。須同時指定 workspaceId。空值同省略。 */
+                projectId?: components["parameters"]["ProjectFilter"];
+                sourceProjectId?: components["parameters"]["MonitoringSourceProjectId"];
+                groupId?: components["parameters"]["MonitoringGroupId"];
+                target?: components["parameters"]["MonitoringTarget"];
+                agentId?: components["parameters"]["MonitoringAgentId"];
+                /** @description Agent 類型。 */
+                type?: components["parameters"]["MonitoringType"];
+                agentVersion?: components["parameters"]["MonitoringAgentVersion"];
+                skillVersion?: components["parameters"]["MonitoringSkillVersion"];
+                harnessVersion?: components["parameters"]["MonitoringHarnessVersion"];
+                /** @description RFC 3339 起點，包含邊界。 */
+                from?: components["parameters"]["AdminFrom"];
+                /** @description RFC 3339 終點，不包含邊界。 */
+                before?: components["parameters"]["AdminBefore"];
+                /** @description 與 previousBefore 成對指定，預設相鄰等長前期。 */
+                previousFrom?: components["parameters"]["MonitoringPreviousFrom"];
+                /** @description 前期終點，不含邊界。 */
+                previousBefore?: components["parameters"]["MonitoringPreviousBefore"];
+                groupBy?: components["parameters"]["MonitoringGroupBy"];
+                /** @description 欄位名稱，前置 - 代表降冪。 */
+                sort?: components["parameters"]["MonitoringSort"];
+                granularity?: components["parameters"]["MonitoringGranularity"];
+                taskId?: components["parameters"]["MonitoringTaskId"];
+                attemptId?: components["parameters"]["MonitoringAttemptId"];
+                outcome?: components["parameters"]["MonitoringOutcome"];
+                reason?: components["parameters"]["MonitoringReason"];
+                unit?: components["parameters"]["MonitoringUnit"];
+                /** @description 任務預設 acceptedAt，嘗試預設 dispatchedAt。結果下鑽各用 completedAt、endedAt。 */
+                timeBasis?: components["parameters"]["MonitoringTimeBasis"];
+            };
+            header: {
+                /** @description 登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。 */
+                Origin?: components["parameters"]["AdminOrigin"];
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitoringExportRequest"];
+            };
+        };
+        responses: {
+            /** @description 匯出監控報表 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CacheControl"];
+                    "X-Content-Type-Options": components["headers"]["NoSniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringExportResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
             "4XX": components["responses"]["Problem"];
             "5XX": components["responses"]["Problem"];
         };

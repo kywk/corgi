@@ -38,7 +38,7 @@ func Open(ctx context.Context, dsn string, tune ...func(*pgxpool.Config)) (*pgxp
 }
 
 // SchemaVersion is the newest migration that this program relies on.
-const SchemaVersion = 1
+const SchemaVersion = 5
 
 // CheckVersion refuses a schema that is older than the program. A newer schema
 // is accepted, because every migration after V1 keeps the previous release

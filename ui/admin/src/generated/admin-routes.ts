@@ -1234,5 +1234,557 @@ export const routes = {
         "location": "path"
       }
     ]
+  },
+  "getMonitoringLive": {
+    "path": "/v1/admin/monitoring/live",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
+  "getMonitoringSummary": {
+    "path": "/v1/admin/monitoring/summary",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "before",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousFrom",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousBefore",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupBy",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sort",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
+  "getMonitoringSeries": {
+    "path": "/v1/admin/monitoring/series",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "before",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousFrom",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousBefore",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupBy",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sort",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "granularity",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
+  "listMonitoringTasks": {
+    "path": "/v1/admin/monitoring/tasks",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "before",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "taskId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "attemptId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "outcome",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "reason",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "unit",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "timeBasis",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sort",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "cursor",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
+  "getMonitoringTask": {
+    "path": "/v1/admin/monitoring/tasks/{taskId}",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "taskId",
+        "required": true,
+        "location": "path"
+      },
+      {
+        "name": "workspaceId",
+        "required": true,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": true,
+        "location": "query"
+      }
+    ]
+  },
+  "listMonitoringInsights": {
+    "path": "/v1/admin/monitoring/insights",
+    "method": "GET",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "before",
+        "required": false,
+        "location": "query"
+      }
+    ]
+  },
+  "exportMonitoring": {
+    "path": "/v1/admin/monitoring/exports",
+    "method": "POST",
+    "parameters": [
+      {
+        "name": "workspaceId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "projectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sourceProjectId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "agentVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "skillVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "harnessVersion",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "before",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousFrom",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "previousBefore",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "groupBy",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "sort",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "granularity",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "taskId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "attemptId",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "outcome",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "reason",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "unit",
+        "required": false,
+        "location": "query"
+      },
+      {
+        "name": "timeBasis",
+        "required": false,
+        "location": "query"
+      }
+    ]
   }
 } as const;

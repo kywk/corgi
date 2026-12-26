@@ -107,9 +107,14 @@ func (s pgTaskStore) ResetAttemptToSubmitted(ctx context.Context, att scheduler.
 		if tag.RowsAffected() != 1 {
 			return scheduler.ErrConflict
 		}
-		if _, err := tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
+		if closed, err := tx.Exec(ctx, `UPDATE scheduler_task_attempts SET finished_at=clock_timestamp()
  WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND attempt_id=$4 AND agent_id=$5 AND finished_at IS NULL`,
 			att.WorkspaceID, att.ProjectID, att.TaskID, att.AttemptID, att.AgentID); err != nil {
+			return err
+		} else if closed.RowsAffected() != 1 {
+			return scheduler.ErrConflict
+		}
+		if err := scheduler.ObserveDispatchReset(ctx, tx, att); err != nil {
 			return err
 		}
 		return events.TaskChanged(ctx, tx, att.WorkspaceID, att.ProjectID, att.TaskID, string(scheduler.Submitted))

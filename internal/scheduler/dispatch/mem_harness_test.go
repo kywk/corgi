@@ -305,6 +305,11 @@ func (m *memDispatchHarness) CompleteAttempt(ctx context.Context, agent schedule
 	return t, receipt, err
 }
 
+func (m *memDispatchHarness) FailDispatch(ctx context.Context, a scheduler.Attempt) error {
+	_, _, err := m.FinishAttempt(ctx, scheduler.AgentKey{WorkspaceID: a.WorkspaceID, ProjectID: a.PublicationProjectID, AgentID: a.AgentID}, a.AttemptID, a.Version, scheduler.Failed, json.RawMessage(`{}`))
+	return err
+}
+
 func (m *memDispatchHarness) FinishAttempt(_ context.Context, agent scheduler.AgentKey, id string, version int64, to scheduler.Status, output json.RawMessage) (scheduler.Task, *scheduler.Receipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

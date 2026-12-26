@@ -73,6 +73,7 @@ type Route struct {
 	Remote                    *registry.Interface
 	RemoteMember              *TargetMember
 	RemoteTask, RemoteContext string
+	RemoteDispatch            *time.Time
 	// Mounts go with the next message to RemoteMember. Nil when none is sent.
 	Mounts           []mount.Resource
 	Amount, Currency string
