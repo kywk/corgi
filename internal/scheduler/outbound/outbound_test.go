@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
+	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/scheduler"
 )
 
@@ -31,8 +33,10 @@ func setupTestHub(t *testing.T, ackTimeout, pollTimeout time.Duration) (*Hub, *f
 	t.Cleanup(func() { _ = objs.Close() })
 
 	hub, err := NewHub(HubConfig{
-		InstanceID:  "gw-1",
-		Redis:       rdb,
+		InstanceID: "gw-1",
+		Redis:      rdb,
+		// Cancellation holds survive sessions on a shared test Redis.
+		Keys:        redis.Keys{Prefix: "outbound-test-" + rand.Text()},
 		Engine:      eng,
 		Catalog:     cat,
 		Billing:     bill,
