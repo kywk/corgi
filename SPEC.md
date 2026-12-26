@@ -1,6 +1,6 @@
 # Corgi v2 系統規格
 
-v2 是架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。v1 契約與 Flyway V1 自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md)，之後只做相容的新增。
+開發主線為 `main`。v2 指架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。v1 契約與 Flyway V1 自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md)，之後只做相容的新增。
 
 Corgi 是**純粹的企業級 Agent Gateway**（方案 B）：負責多租戶授權、雙人覆核、標準 A2A v1.0／MCP 路由、排程與槽位治理、任務級配額／限流、執行回條簽章（`receipt/v1`）與選填用量對帳（`usage/v1`）。Gateway **不代理 LLM 請求、不保存 LLM API Key、也不維護模型目錄或費率表**；所有上游外部 Agent 皆自行直連企業既有 LLM Gateway 執行推理。
 

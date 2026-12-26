@@ -22,4 +22,4 @@
 | R13 | SDK：`sdks/`、`examples/consumer-*`、串接指南 | R07 | `agentId` 改名、讀取掛載與任務資源、忽略未知欄位的測試 | ✅ |
 | R14 | 管理台：`ui/admin` | R05、R10 | 掛載編輯、載入狀態、使用情形、撤銷、成員管理，附瀏覽器驗證 | ✅ |
 | R15 | 驗證：`integration/`、CI | R05–R14 | 整合測試、效能比對、契約相容檢查 | ✅ |
-| R16 | 定版：`contracts/baseline/`、`AGENTS.md`、版本號 | R15 | 凍結 V1 與契約，改寫開發規則，三語 SDK 版本一致 | ✅ |
+| R16 | 定版：`contracts/baseline/`、`AGENTS.md`、版本號 | R15 | 凍結 V1 與契約，改寫開發規則，Java、Node.js 與 Gateway 同版，Go SDK 獨立發版 | ✅ |

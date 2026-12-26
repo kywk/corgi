@@ -1,6 +1,8 @@
-# Corgi v2
+# Corgi
 
-Corgi 是可在地端高可用部署的**純粹企業級 Agent Gateway**（方案 B）。服務先以 Workspace API Key 探索專案內可用的 Agent，再以標準 **A2A v1.0** 委派任務，或讓 AI Agent 透過 **MCP Streamable HTTP** 呼叫工具；所有多租戶授權、雙人覆核發布、任務級配額、排程與 `Execution Receipt` 稽核集中在 Gateway，**不代理或保存 LLM API Key**（上游外部 Agent 自行直連企業既有 LLM Gateway）。
+Corgi 是可在地端高可用部署的企業級 Agent Gateway。服務先以 Workspace API Key 探索專案內可用的 Agent，再以標準 **A2A v1.0** 委派任務，或讓 AI Agent 透過 **MCP Streamable HTTP** 呼叫工具；所有多租戶授權、雙人覆核發布、任務級配額、排程與 `Execution Receipt` 稽核集中在 Gateway，**不代理或保存 LLM API Key**（上游外部 Agent 自行直連企業既有 LLM Gateway）。
+
+開發主線為 `main`。v2 是架構版本，REST 路徑沿用 `/v1`。Gateway 與各 SDK 的發布狀態見[變更紀錄](CHANGELOG.md)。
 
 | 需求 | 入口 |
 | --- | --- |
