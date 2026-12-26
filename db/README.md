@@ -10,7 +10,7 @@ scripts/flyway.sh validate
 ```
 
 - 有本機 `flyway` CLI 就用它，否則 `scripts/flyway.sh` 以固定版本的 `flyway/flyway` 容器映像執行（容器內的 `127.0.0.1`／`localhost` 自動改為 `host.docker.internal`）。
-- [V1](migrations/V1__baseline.sql) 是初始結構，依外鍵相依順序分段，自 `1.0.0-rc.1` 起凍結。後續調整新增 `V2__<說明>.sql`、`V3__<說明>.sql`。已發布版本檔的摘要列在 [migrations.sha256](../contracts/baseline/migrations.sha256)，內容有變動時測試會失敗。
+- [V1](migrations/V1__baseline.sql) 是初始結構，依外鍵相依順序分段，自 `1.0.0-rc.1` 起凍結。V2 至 V5 依序加入監控事件、事實、容量與彙總。後續調整新增下一個版本檔，同步更新 [SchemaVersion](../internal/platform/database/database.go)。已發布版本檔的摘要列在 [migrations.sha256](../contracts/baseline/migrations.sha256)，內容有變動時測試會失敗。
 - 新的版本檔要讓上一版 Gateway 照常運作，因此可以先 `migrate` 再逐一換版，也能直接退回舊映像。
 - Gateway 啟動時檢查 `flyway_schema_history`。資料庫版本比程式舊，或有失敗的遷移，就拒絕啟動。比程式新時記錄警告並繼續。
 - `1.0.0-rc.1` 之前建立的資料庫，V1 校驗碼不同，需要重建或[一次性轉換](../deploy/container/README.md#rc1-之前建立的站台)。

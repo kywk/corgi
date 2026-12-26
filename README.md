@@ -15,6 +15,12 @@ Corgi 是可在地端高可用部署的企業級 Agent Gateway。服務先以 Wo
 
 三語 SDK 支援 [A2A SSE 串流與自訂 HTTP 逾時](docs/guides/consumer-integration.md#三語-sdk-串流)。完成後可用 [receipt/v1 離線驗簽](contracts/a2a.md#離線驗證執行回條)。建立子案的 API Key 可立即探索母案已啟用且核准的目標，詳見[子案授權與隔離](docs/guides/subproject-consumer.md)。
 
+## 管理與監控
+
+[管理台建置及開發](ui/README.md)使用 Node.js 22.12 以上版本。以 Gateway 提供介面時，將 `GATEWAY_ADMIN_DIR` 指向建置後的 `ui/admin/dist`，預設入口為 `/admin/`。依[部署指南](deploy/README.md)建立第一位管理者，設定企業目錄或管理權杖登入。使用者可從總覽查看待覆核、即將到期的 Key、離線 Agent 和執行概況。
+
+[執行監控](docs/requirements/agent-monitoring/spec.md)提供即時負載、Agent 效能、專案使用分析與任務歷程。先遷移至 V5，並保留至少一個 `worker` 或 `all` 執行個體處理背景彙總。升級與資料完整性限制見[監控部署計畫](docs/requirements/agent-monitoring/plan.md)。
+
 ## 從空庫啟動
 
 準備 Go（版本見 [go.mod](go.mod)）、Flyway CLI 或 Docker、PostgreSQL、Redis 及 S3 相容儲存。資料庫從 [Flyway V1](db/migrations/V1__baseline.sql) 建立，後續版本以新的版本檔疊加，見[資料庫 schema](db/README.md)。`1.0.0-rc.1` 之前建立的資料庫需要重建，或做[一次性轉換](deploy/container/README.md#rc1-之前建立的站台)。各版變更見 [CHANGELOG](CHANGELOG.md)。
@@ -41,8 +47,8 @@ go run ./cmd/corgi-gateway --mode=all
 | `--mode=all`（預設） | 同時執行控制面、資料面與背景工作 |
 | `--mode=control-plane` | [單一 OpenAPI 3.1](contracts/openapi-v1.json) REST、管理台 UI、探索、佈建、上游 Agent 管理與 Outbound 反向連線通道（`/v1/upstream/outbound/*`） |
 | `--mode=data-plane` | Agent Card、A2A HTTP+JSON／JSON-RPC／SSE、專案 MCP |
-| `--mode=worker` | 執行 `ExpiryReaper`（回收逾時租約、釋放 Outbound 槽位與未結算預留）、投遞 Webhook 及比對 Direct Agent 的 Agent Card，不開 HTTP 監聽 |
+| `--mode=worker` | 執行 `ExpiryReaper`（回收逾時租約、釋放 Outbound 槽位與未結算預留）、投遞 Webhook、比對 Direct Agent 的 Agent Card 及處理監控事件與彙總，HTTP 僅提供 `/healthz` 和 `/readyz` |
 
 地端 HA 使用負載平衡器與多個 Gateway，共享 PostgreSQL HA、Redis HA、MinIO 叢集及一致的簽章與版本化加密設定。分角色部署時三種職責都要有執行個體。詳見[通用部署](deploy/README.md)與[路由及故障驗收](docs/architecture/execution.md)。
 
-[系統規格](SPEC.md) · [開發導覽](AGENTS.md) · [需求與計畫](docs/requirements/README.md)
+[系統規格](SPEC.md) · [管理台設計](DESIGN.md) · [開發導覽](AGENTS.md) · [需求與計畫](docs/requirements/README.md)

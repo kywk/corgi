@@ -1,6 +1,6 @@
 # 地端 HA 執行與驗收
 
-[四種啟動模式](../../README.md)共用同一份 [Flyway V1](../../db/migrations/V1__baseline.sql) 與密鑰設定。先在空庫 `migrate`、`validate`，再啟動服務。多副本必須使用一致的 `GATEWAY_PUBLIC_URL`、`GATEWAY_KEY_ID`、`GATEWAY_SIGNING_SEED`、版本化靜態加密金鑰（`GATEWAY_ENCRYPTION_KEYS` 或 `GATEWAY_ENCRYPTION_KEY`）與 `GATEWAY_UPSTREAM_ALLOWLIST`。
+[四種啟動模式](../../README.md)共用同一份 [Flyway 遷移序列](../../db/README.md) 與密鑰設定。先在空庫 `migrate`、`validate`，再啟動服務。多副本必須使用一致的 `GATEWAY_PUBLIC_URL`、`GATEWAY_KEY_ID`、`GATEWAY_SIGNING_SEED`、版本化靜態加密金鑰（`GATEWAY_ENCRYPTION_KEYS` 或 `GATEWAY_ENCRYPTION_KEY`）與 `GATEWAY_UPSTREAM_ALLOWLIST`。
 
 ## 路由與跨副本狀態
 

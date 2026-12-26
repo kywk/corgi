@@ -1,13 +1,13 @@
 # Corgi Gateway
 
-先以 `scripts/flyway.sh migrate validate` 建立 PostgreSQL V1。Gateway 只驗證版本，不執行 DDL。從專案根目錄執行 `go run ./cmd/corgi-gateway`。
+先以 `scripts/flyway.sh migrate validate` 將 PostgreSQL 遷移至[所需版本](../../internal/platform/database/database.go)（目前 V5）。Gateway 只驗證版本，不執行 DDL。從專案根目錄執行 `go run ./cmd/corgi-gateway`。
 
 | 模式 | 服務 |
 | --- | --- |
 | `all`（預設） | 控制面、資料面及背景工作 |
 | `control-plane` | 專案探索、JWKS、子專案、管理介面與 Outbound 連線 |
 | `data-plane` | 專案下的 A2A 與 MCP |
-| `worker` | 回收逾期任務、投遞事件、定期比對直連 Agent 的 Agent Card |
+| `worker` | 回收逾期任務、投遞事件、定期比對直連 Agent 的 Agent Card、處理監控事件與彙總 |
 
 以 `GATEWAY_MODE` 或 `--mode` 選擇，命令列優先。每種模式都提供 `/healthz` 與 `/readyz`。
 

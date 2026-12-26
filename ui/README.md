@@ -1,15 +1,17 @@
 # Corgi 前端
 
-前端工作區使用 Node.js 22.12 以上版本。管理台與獨立樣板 使用同一版 `@agent-gateway/ui`。
+前端工作區使用 Node.js 22.12 以上版本。管理台與獨立樣板使用同一版 `@agent-gateway/ui`。
 
 ## 管理台契約與驗證
 
 在 ui 目錄執行 npm ci，再執行 npm run generate:api、npm run build 和 npm test。
-[產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別、首屏路由與表單結構三份檔案，放在 admin/src/generated/。路由只收錄管理台原始碼引用的操作，契約調整或管理台新增操作後都要重新產生。
+[產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別、首屏路由與表單結構三份檔案，放在 admin/src/generated/。路由收錄監控端點及管理台原始碼引用的操作。契約調整或管理台新增操作後，重新產生並一併提交差異。CI 會重新產生三份檔案並檢查差異。
 
 登入後從頂列選取工作區與專案。在 Agent 或群組清單送交發布申請，由另一位管理者到「雙人覆核」確認。技能在技能頁儲存草稿後發布。
 
 建置時會為靜態檔預先產生 gzip 與 brotli 版本，由 Gateway 依瀏覽器支援的格式直接回傳。
+
+[版型與瀏覽器驗收](../DESIGN.md#驗收與聯動)使用建置後的管理台與合成資料。實際權限和登入另以 Gateway 驗證。
 
 ## 安裝與啟動
 
@@ -23,15 +25,15 @@ npm run dev:starter
 
 樣板預設位於 `http://127.0.0.1:5175`，使用本機示範資料。選取清單中的任務即可看排隊、執行與失敗，或從「新增任務」送出一筆示範工作。正式靜態產物位於 `starter/dist/`，可獨立部署。
 
-啟動 [Gateway 核心](../docs/history/http-v1.md)後，在另一個終端機執行管理台。
+啟動 [Gateway 核心](../README.md#從空庫啟動)後，在另一個終端機執行管理台。
 
 ```sh
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者也可展開「使用管理權杖或緊急登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Workspace API Key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者在啟用兩種方式時可選「使用管理權杖登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Workspace API Key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
-正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將網站根目錄的 `/v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
+正式環境建議由 Gateway 提供管理台，設定 `GATEWAY_ADMIN_DIR` 為 `admin/dist/` 的絕對路徑。管理台從相對路徑 `./config.json` 取得公開網址與登入方式。也可將 `admin/dist/` 掛入現有靜態站台，另提供同一份部署設定，並以同源代理將網站根目錄的 `/v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
 ## 在宿主使用 UI 套件
 

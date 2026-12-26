@@ -4,6 +4,20 @@
 
 Corgi 是**純粹的企業級 Agent Gateway**（方案 B）：負責多租戶授權、雙人覆核、標準 A2A v1.0／MCP 路由、排程與槽位治理、任務級配額／限流、執行回條簽章（`receipt/v1`）與選填用量對帳（`usage/v1`）。Gateway **不代理 LLM 請求、不保存 LLM API Key、也不維護模型目錄或費率表**；所有上游外部 Agent 皆自行直連企業既有 LLM Gateway 執行推理。
 
+## 重建範圍與驗收順序
+
+[管理台設計](DESIGN.md)定義版型、入口及互動，[工作台細節](ui/admin/DESIGN.md)定義逐頁驗收。以下流程串起服務與畫面。欄位、錯誤回應和必填條件依 [OpenAPI](contracts/openapi-v1.json)，資料面依 [A2A 與擴充](contracts/a2a.md)，儲存結構依 [Flyway 遷移序列](db/README.md)。歷史文件僅供追溯。
+
+| 階段 | 最小可驗收結果 |
+| --- | --- |
+| 啟動與登入 | 空庫遷移至 V5，建立第一位管理者。控制面提供部署設定與管理工作階段。以企業帳號或管理權杖登入後恢復可用的站內連結，未指定範圍時選第一個可用工作區與專案。 |
+| 授權 | 同區建立兩案、Access Client 和限單案的 Key。驗證探索、呼叫、讀取、續接與取消各自受授權限制。使用另一案 ID 不能取得原案任務。管理工作階段、消費端 Key 和上游 Token 分開驗證。 |
+| 發布 | 建立直連與外連 Agent，發布技能與 Harness 並固定掛載版本。Agent 或群組送審後，申請人不能自審。核准後以授權 Key 重新探索，停用後不得再以該發布發起新任務。[發布流程](docs/guides/agent-publication.md) |
+| 執行與補件 | 外連經註冊、心跳、派工與事件回報。補件釋放槽位，續接保留任務身分並換發 attemptId，拒絕舊嘗試回報。WebSocket 派工收件確認可能與事件共用 correlationId；單純的 ok 不能確認終態，須核對任務、嘗試與狀態。驗收取消、逾時、改派和斷線復原。[執行架構](docs/architecture/execution.md) |
+| 成果與觀測 | 完成後核對成果與簽署回條，選填用量須可追到帳本。以一次失敗後改派成功的案例核對外部服務、發布目標及各次嘗試。無有效分母時顯示缺資料，保留失敗原因與期間。 |
+
+管理台使用同源 `/v1/admin/`，一般資源依完整請求網址在工作階段記憶體內共用讀取。重新進頁距前次成功超過 5 秒時背景重讀；寫入成功後重讀使用中的清單，忽略較早請求的結果。一般更新失敗可保留同範圍舊值，401、403、404 清除該次讀取資料。工作階段失效或登出後清除快取。管理操作入口只輔助導覽，每次請求仍由 Gateway 授權。
+
 ## 授權與範圍邊界
 
 唯一範圍模型為 **Workspace ⊃ Project**。Workspace 管理 Access Client、API Key 與 Project 授權。Gateway 解析 Bearer API Key 後核對目標 Project、操作、發布別名與啟用狀態。別名在專案內解析，Upstream Agent（`direct`／`outbound`）與 Agent Group 都能成為發布目標。知道 URL 或 Task ID 不授予存取權。
@@ -12,7 +26,7 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 
 ## 控制面與上游管理
 
-[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，未接線的管理操作回 403。
+[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，授權拒絕回 403；[管理操作執行器](internal/controlplane/admin.go)通過授權後若找不到對應處理器，回 503。
 
 - **消費端唯讀探索**：`GET /v1/projects/{projectIdOrSlug}/agents` 取得授權目錄（支援 ETag／`If-None-Match`），追加 `/{alias}` 查單筆。`kind` 欄位維持下游零破壞映射：`outbound` 對應 `"managed"`、`direct` 對應 `"remote"`、群組維持 `"group"`。簽章公鑰由 `GET /v1/.well-known/jwks.json` 提供。
 - **子專案佈建**：以 `/v1/projects/{projectId}/subprojects` 列出或建立子專案。建立須帶 `Idempotency-Key`，更名與封存核對 `revision`。
@@ -28,6 +42,8 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 ### Agent 執行監控
 
 管理台透過 `/v1/admin/monitoring` 的六支 GET 查即時負載、摘要、趨勢、任務清單、單筆歷程與異常提示。POST 匯出 CSV 會重新授權並寫入稽核。專案看外部服務結果，發布目標看任務結果，上游看每次嘗試。改派成功仍保留前次失敗。提示只供查閱，維持既有路由、費用與 Agent 契約。
+
+統計期間含起點、不含終點。呼叫與委派依受理時間，完成數與回應時間依完成時間，嘗試數與改派率依派工時間，上游成功率與耗時依嘗試結束時間。跨界耗時保留全長，百分位取有效觀測值排序後的最近秩。連續失敗按結束時間、attemptId 依序計算，成功歸零，取消不增加失敗。容量觀測有缺口或重疊時不推估忙碌率。
 
 Gateway 依工作區與使用專案授權，另查共用容量可見範圍。排程交易記錄事件，worker 或 all 非同步補登及彙總。先套用 Flyway 至 V5，再升 Gateway 與管理台。單區報表依工作區時區，跨區及未設定時採 Asia/Taipei。詳見[使用指南與權限](docs/requirements/agent-monitoring/spec.md)、[資料流與 API](docs/requirements/agent-monitoring/architecture.md)及[升級與回退](docs/requirements/agent-monitoring/plan.md)。
 
@@ -59,7 +75,7 @@ Gateway 依工作區與使用專案授權，另查共用容量可見範圍。排
 ## 工具鏈、開源框架整合與執行架構
 
 - **執行檔**：
-  - [corgi-gateway](cmd/corgi-gateway/main.go)：支援 `all`、`control-plane`、`data-plane`、`worker` 四種模式；`control-plane` 模式同時初始化物件儲存、排程與帳務寫入以支援 Outbound 終態成果持久化與回條簽發。
+  - [corgi-gateway](cmd/corgi-gateway/main.go)：支援 `all`、`control-plane`、`data-plane`、`worker` 四種模式，均提供 `/healthz` 存活檢查與 `/readyz` 就緒檢查。`worker` 僅對外提供健康檢查。`control-plane` 模式同時初始化物件儲存、排程與帳務寫入以支援 Outbound 終態成果持久化與回條簽發。
   - [corgi-bridge](cmd/corgi-bridge/main.go)：單一輕量橋接工具，提供 `mcp`（stdio MCP Server，Token 嚴格隔離於 Bridge 行程內不暴露給 LLM）與 `a2a-proxy`（轉發至內網原生 A2A v1.0 端點）雙模式。
   - [corgi](cmd/corgi/README.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
 - **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.md)、[Pi](examples/upstream-pi/README.md)、[Hermes](examples/upstream-hermes/README.md)、[Freehand](examples/upstream-freehand/README.md) 可執行範例。
