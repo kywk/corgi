@@ -127,5 +127,10 @@ jobs:
       - name: UI tests
         working-directory: ui
         run: npm test
+      - name: Check generated admin API against OpenAPI
+        working-directory: ui
+        run: |
+          npm run generate:api
+          git diff --exit-code -- admin/src/generated
       - name: OpenAPI lint
         run: npx --yes @redocly/cli@1.34.25 lint --extends=spec contracts/openapi-v1.json

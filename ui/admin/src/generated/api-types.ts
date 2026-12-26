@@ -1437,6 +1437,7 @@ export interface components {
             };
         };
         MonitoringCapacity: {
+            observations: number;
             missingReason?: string;
             slotSeconds: number;
             occupiedSlotSeconds: number;
@@ -1449,6 +1450,7 @@ export interface components {
         };
         /** @description 外部呼叫與委派依受理時間，嘗試依派工時間。服務與目標結果、響應與排隊依任務完成時間，Agent 結果與耗時依嘗試結束時間。容量按區間分攤。 */
         MonitoringSummary: {
+            timeZone: string;
             window: components["schemas"]["MonitoringWindow"];
             externalCalls: number;
             delegations: number;
@@ -1490,6 +1492,7 @@ export interface components {
             queued: number;
             longestWaitSeconds: number;
             timeoutRisk: components["schemas"]["MonitoringTaskKey"][];
+            dispatched: components["schemas"]["MonitoringAttemptFact"][];
             running: components["schemas"]["MonitoringAttemptFact"][];
             activeTasks: components["schemas"]["MonitoringTaskFact"][];
             /** @description 依序提供最近 5、15、60 分鐘的統計。 */
