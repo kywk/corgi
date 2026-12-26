@@ -57,28 +57,42 @@ type Props = {
   logout: () => void;
 };
 
-function Account({ actor, client, logout }: Pick<Props, 'actor' | 'client' | 'logout'>) {
+function useLogout({ client, logout }: Pick<Props, 'client' | 'logout'>) {
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function leave() {
+    if (pending) return;
+    setPending(true);
+    setError('');
     try {
       await client.call('logoutAdminSession', {});
       logout();
     } catch (err) {
+      setPending(false);
       setError(message(err));
     }
   }
+  return { pending, error, leave };
+}
+
+type AccountProps = { actor: string; signOut: ReturnType<typeof useLogout> };
+
+function Account({ actor, signOut: { pending, error, leave } }: AccountProps) {
   return (
     <>
       <small>個人</small>
       <div className="identity"><NavIcon name="user" />{actor}</div>
       {error && <p role="alert" className="alert">{error}</p>}
-      <button type="button" className="danger" onClick={leave}><NavIcon name="logout" />登出</button>
+      <button type="button" className="danger" aria-disabled={pending} onClick={leave}>
+        <NavIcon name="logout" />{pending ? '登出中…' : '登出'}
+      </button>
     </>
   );
 }
 
-function More(props: Props) {
-  const { pages, route, navigation } = props;
+type MoreProps = Pick<Props, 'pages' | 'route' | 'navigation'> & AccountProps;
+
+function More({ pages, route, navigation, actor, signOut }: MoreProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -110,7 +124,7 @@ function More(props: Props) {
       {open && (
         <div className="utilities">
           <Shortcuts pages={pages} route={route} onSelect={() => { dismiss(); navigation.close(); }} />
-          <Account {...props} />
+          <Account actor={actor} signOut={signOut} />
         </div>
       )}
     </div>
@@ -158,6 +172,7 @@ function Links({ route, page, pages, navigation }: Props) {
 
 export function Sidebar(props: Props) {
   const { mobile, expanded, close } = props.navigation;
+  const signOut = useLogout(props);
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -174,7 +189,7 @@ export function Sidebar(props: Props) {
         {mobile && <button className="icon-button" aria-label="關閉導覽" onClick={close}><NavIcon name="close" /></button>}
       </div>
       <Links {...props} />
-      <More {...props} />
+      <More {...props} signOut={signOut} />
     </>
   );
   if (!mobile) return <aside id="sidebar">{body}</aside>;

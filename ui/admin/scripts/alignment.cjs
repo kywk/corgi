@@ -70,9 +70,17 @@ async function login(page) {
   assert.equal(duration, page.viewportSize().width === 1920 ? '0.18s' : '0s');
 }
 
+async function checkTouchTargets(page) {
+  for (const name of ['開啟導覽', '搜尋']) {
+    const { width, height } = await button(page, name).boundingBox();
+    assert.ok(width >= 44 && height >= 44, `${name} ${width}×${height}`);
+  }
+}
+
 async function navigation(page, width) {
   const sidebar = page.locator('#sidebar');
   const mobile = width <= 960;
+  if (width === 390) await checkTouchTargets(page);
   if (mobile) {
     await button(page, '開啟導覽').click();
     await capture(page, 'drawer');
@@ -113,6 +121,26 @@ async function navigation(page, width) {
   await sidebar.getByLabel('專案', { exact: true }).click();
 }
 
+async function failedLogout(page) {
+  const release = Promise.withResolvers();
+  const session = '**/v1/admin/session';
+  await page.route(session, async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 503, json: { status: 503 } });
+  }, { times: 1 });
+  const request = page.waitForRequest(session);
+  await button(page, '登出').click();
+  assert.equal((await request).method(), 'DELETE');
+  assert.ok(await button(page, '登出中…').isDisabled());
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.locator('#sidebar').waitFor({ state: 'hidden' });
+  release.resolve();
+  await button(page, '開啟導覽').click();
+  await button(page, '更多功能').click();
+  await page.getByRole('alert').filter({ hasText: 'HTTP 503' }).waitFor();
+}
+
 async function business(page, width) {
   const open = async () => {
     if (width <= 960) await button(page, '開啟導覽').click();
@@ -130,6 +158,7 @@ async function business(page, width) {
   await page.waitForURL(/project=qa/);
   await open();
   await button(page, '更多功能').click();
+  if (width === 390) await failedLogout(page);
   await button(page, '登出').click();
   await button(page, '使用管理權杖登入').click();
   await page.locator('[name=token]').fill('demo');
@@ -157,9 +186,12 @@ async function run(browser, [width, height]) {
     await page.locator('dialog[open]').waitFor();
     await capture(page, 'detail');
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Control+k');
-    await page.locator('.palette input').waitFor();
-    await page.keyboard.press('Escape');
+    if (width === 390) {
+      await button(page, '搜尋').tap();
+      await page.locator('.palette input').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.palette input').waitFor({ state: 'hidden' });
+    }
     await business(page, width);
     assert.deepEqual(errors, []);
     console.log(width, height, 'PASS');

@@ -174,5 +174,6 @@ kbd {
   .search-trigger span { position: absolute; clip-path: inset(50%); }
 }
 @media (pointer: coarse) {
+  .search-trigger { min-width: 44px; justify-content: center; }
   #sidebar :is(nav a, .more > button, .utilities a, .utilities button) { min-height: 44px; }
 }
