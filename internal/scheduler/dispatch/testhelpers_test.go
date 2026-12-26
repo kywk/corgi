@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +40,7 @@ import (
 type testEnv struct {
 	db     *pgxpool.Pool
 	rdb    r.UniversalClient
+	keys   redis.Keys
 	ids    *identity.Store
 	cat    catalog.Store
 	gov    governance.Store
@@ -83,6 +85,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 	t.Cleanup(db.Close)
 
 	rdb := openTestRedis(t)
+	keys := dispatchTestKeys()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +103,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 	cat := catalog.Store{Pool: db}
 	engine := &scheduler.Engine{
 		DB:          db,
-		Sessions:    redis.Sessions{Client: rdb},
+		Sessions:    redis.Sessions{Client: rdb, Keys: keys},
 		Key:         priv,
 		KeyID:       "k1",
 		TaskTimeout: 30 * time.Minute,
@@ -108,6 +111,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 	hub, err := outbound.NewHub(outbound.HubConfig{
 		InstanceID:  "gw-test",
 		Redis:       rdb,
+		Keys:        keys,
 		Engine:      engine,
 		Catalog:     cat,
 		Billing:     bill,
@@ -128,6 +132,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 		Billing:      bill,
 		Direct:       direct,
 		Redis:        rdb,
+		Keys:         keys,
 		AttemptLease: 60 * time.Second,
 		PollInterval: 30 * time.Millisecond,
 		TaskTimeout:  30 * time.Minute,
@@ -162,6 +167,7 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 	return &testEnv{
 		db:     db,
 		rdb:    rdb,
+		keys:   keys,
 		ids:    ids,
 		cat:    cat,
 		gov:    governance.Store{Pool: db},
@@ -299,6 +305,20 @@ func readNextWSRequest(ctx context.Context, read func() outbound.Frame) (outboun
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// Cancellation holds outlive sessions, including across repeated test runs.
+func dispatchTestKeys() redis.Keys {
+	return redis.Keys{Prefix: "dispatch-test-" + rand.Text()}
+}
+
+func cleanupCancelHold(t *testing.T, rdb r.UniversalClient, keys redis.Keys, project, agent string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := rdb.Del(context.Background(), keys.Of("outbound:holds:ws:"+project+":"+agent)).Err(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func openTestRedis(t *testing.T) r.UniversalClient {

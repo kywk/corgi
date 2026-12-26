@@ -22,6 +22,8 @@ func TestDispatchEngineUnitInvariants(t *testing.T) {
 	ctx, testCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer testCancel()
 	rdb := openTestRedis(t)
+	keys := dispatchTestKeys()
+	cleanupCancelHold(t, rdb, keys, "parent", "w-fast")
 	h := newMemHarness()
 	h.projects["parent"] = ""
 	h.projects["child"] = "parent"
@@ -44,14 +46,14 @@ func TestDispatchEngineUnitInvariants(t *testing.T) {
 	h.tokens["tok-child"] = scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "child", AgentID: "w-child", Role: "worker"}
 
 	hub, err := outbound.NewHub(outbound.HubConfig{
-		InstanceID: "gw-u", Redis: rdb, Engine: h, Tasks: h, SessionTTL: 30 * time.Second, AckTimeout: time.Second,
+		InstanceID: "gw-u", Redis: rdb, Keys: keys, Engine: h, Tasks: h, SessionTTL: 30 * time.Second, AckTimeout: time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	direct := &fakeDirectRunner{}
 	svc, err := dispatch.NewService(dispatch.Config{
-		Store: h, Engine: h, Outbound: hub, Billing: h, Direct: direct, Redis: rdb, PollInterval: 20 * time.Millisecond,
+		Store: h, Engine: h, Outbound: hub, Billing: h, Direct: direct, Redis: rdb, Keys: keys, PollInterval: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +212,9 @@ func TestDispatchEngineUnitInvariants(t *testing.T) {
 	outChild, _ := h.Submit(ctx, scheduler.Task{
 		TaskKey: scheduler.TaskKey{WorkspaceID: "ws", ProjectID: "child"}, ParentTaskID: parentTask.TaskID, ClientID: "cli", ContextID: "ctx-1", Alias: "w-fast", Revision: 1,
 	}, json.RawMessage(`{}`), nil)
-	_ = hub.DispatchTask(ctx, outChild.TaskKey, "parent", "w-fast")
+	if err := hub.DispatchTask(ctx, outChild.TaskKey, "parent", "w-fast"); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = readNextWSRequest(ctx, readFast) // consume initial request
 	resChild, _ := h.Reserve(ctx, billing.Task{WorkspaceID: "ws", ProjectID: "child", TaskID: outChild.TaskID}, "", "1.00", "USD", time.Now().Add(time.Hour))
 

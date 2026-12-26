@@ -347,6 +347,7 @@ func TestDirectExplicitInputRequiredAndCycleAndDepthGuards(t *testing.T) {
 
 func TestCancelCascadeAcrossDataplaneA2A(t *testing.T) {
 	env := setupDispatchEnv(t)
+	cleanupCancelHold(t, env.rdb, env.keys, "p1", "w-out1")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	env.createProjectAndGrant(t, "p1", "proj-1")
@@ -425,7 +426,10 @@ func TestCancelCascadeAcrossDataplaneA2A(t *testing.T) {
 	if !ok || cancelReq.Operation != "cancel" || cancelReq.TaskID != c1.TaskID {
 		t.Fatalf("unexpected cancel request: %+v ok=%v", cancelReq, ok)
 	}
-	st, _, _ := env.hub.RuntimeState(ctx, "ws", "p1", "w-out1")
+	st, online, err := env.hub.RuntimeState(ctx, "ws", "p1", "w-out1")
+	if err != nil || !online {
+		t.Fatalf("expected online worker after cancel: online=%v err=%v", online, err)
+	}
 	if st.AvailableSlots != 0 {
 		t.Fatalf("canceled worker must retain capacity until stop, got %d", st.AvailableSlots)
 	}
