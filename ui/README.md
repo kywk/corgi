@@ -1,6 +1,6 @@
 # Corgi 前端
 
-前端工作區使用 Node.js 22.12 以上版本。管理台、獨立樣板及 Whippet 使用同一版 `@agent-gateway/ui`。
+前端工作區使用 Node.js 22.12 以上版本。管理台與獨立樣板 使用同一版 `@agent-gateway/ui`。
 
 ## 管理台契約與驗證
 
@@ -50,15 +50,17 @@ import '@agent-gateway/ui/styles.css';
 
 ### 建置版本化套件
 
-從 `corgi/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、兩個使用端的版本號及此工作區的 lockfile。
+從 `corgi/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、使用端的版本號及此工作區的 lockfile。
 
 ```sh
-# 在獨立 Gateway 的 ui/ 目錄執行，消費端路徑依本機 checkout 設定
-whippet_web="$(cd ../../whippet/apps/web && pwd)"
-npm pack --workspace @agent-gateway/ui --pack-destination "$whippet_web/vendor"
-cd "$whippet_web"
+set -eu
+# 在隔離副本的 ui/ 目錄執行，CONSUMER_WEB 指向消費端的隔離副本
+web="$(cd "${CONSUMER_WEB:?請指定消費端前端目錄}" && pwd)" || exit 1
+mkdir -p "$web/vendor"
+npm pack --workspace @agent-gateway/ui --pack-destination "$web/vendor"
+cd "$web"
 npm install --save-exact ./vendor/agent-gateway-ui-0.1.0.tgz
 npm run build
 ```
 
-Whippet 的 Web 映像會從自己的 Docker build context 安裝該套件檔。套件的 React 執行環境由宿主提供。
+建置容器映像時，將套件檔納入消費端的 Docker build context。套件的 React 執行環境由宿主提供。

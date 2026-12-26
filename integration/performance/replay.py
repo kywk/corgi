@@ -7,6 +7,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+SERVICES = ("corgi", "consumer-a", "consumer-b", "consumer-c", "consumer-d")
 REQUIRED = frozenset("schema service version trace group outcome elapsedMs clockErrorMs spans".split())
 OPTIONAL = frozenset(("tokens", "repeatGets"))
 STAGES = tuple("model policy business test accept ready claim dispatch receipt commit paint".split())
@@ -41,7 +42,7 @@ def validate_spans(spans, elapsed):
 
 def validate_labels(row):
     require(type(row["schema"]) is int and row["schema"] == 1)
-    require(row["service"] in ("corgi", "whippet", "laddi", "cp", "cp-web"))
+    require(row["service"] in SERVICES)
     require(row["group"] in ("cold", "warm", "takeover", "fault"))
     require(row["outcome"] in OUTCOMES)
     require(re.fullmatch("[0-9a-f]{7,40}", row["version"]))

@@ -14,4 +14,4 @@ REQUEST_BYTES 預設 16384，上限 32768，計入序列化的指令、Schema �
 
 `python3 -B dispatch.py` 另需 AGENT_CARD、HOST_MODULE、EXPECTED_WORKSPACE_ID、EXPECTED_PROJECT_ID、EXPECTED_AGENT_ID、EXPECTED_ALIAS。使用獨立 Outbound Worker 名片。HOST_MODULE 只接受部署端核准的絕對 Python 檔案路徑，載入前先隔離 Bridge 憑證。包版本與模型路由由部署固定，使用前安裝各包相依套件。
 
-領件後逐一比對四個範圍欄位，通過後才把資料交給 `outbound(task, running)`。`task["resources"]` 是 Gateway 掛載的 Skill 與 Harness，由宿主決定如何套用。CP 使用 cowyao/agent/opencode/host.py，Laddi 使用 agent/host/worker.py。running 透過同代次進度回報核對工作。宿主回傳 JSON 物件，例外只交付固定失敗碼。失去回應時不重送終態。驗證流程見[跨產品測試](../../integration/performance/README.md)。
+領件後逐一比對四個範圍欄位，通過後才把資料交給 `outbound(task, running)`。`task["resources"]` 是 Gateway 掛載的 Skill 與 Harness，由宿主決定如何套用。running 透過同代次進度回報核對工作。宿主回傳 JSON 物件，例外只交付固定失敗碼。失去回應時不重送終態。驗證流程見[執行端驗證](../../integration/performance/README.md)。

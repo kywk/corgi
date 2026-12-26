@@ -20,6 +20,8 @@ python3 -B -m unittest discover -s "$src" -v
 
 ## 重播其他服務
 
+`replay.py` 與 `quality.py` 共用服務代號白名單。Gateway 使用 `corgi`，其餘服務使用 `consumer-a`、`consumer-b`、`consumer-c` 或 `consumer-d`。匯入舊報告前，將頂層 `service` 改成固定代號。不同服務不可共用代號，同一服務的基準與候選版須沿用相同代號。名稱對照保留在本機。
+
 每次僅匯入同一固定負載的合成離線紀錄。先排除預熱，另存版本、資料集、配置與替身條件供對照。可用 `python3 -B "$src/replay.py" < samples.jsonl`。每行須符合 v1，頂層與區段均採白名單。額外欄位、重複鍵、同服務版本重複 trace 或非法值整批拒收，結束碼 2，不回印內容。輸出不含 trace。來源須確保識別為合成值，時間為相對毫秒。
 
 - 按 service、version、group 分表。elapsedMs 涵蓋全部操作，elapsedByOutcomeMs 按結果拆列。完成率採 ok／總數，失敗率含 error 和 timeout，unknown 另計。單表可提供實際並發度、整批時間窗，吞吐採每秒成功數。repeatGets 由來源先排除首次載入和測試器，再依同範圍、資源、版本計數。缺筆或缺窗不推算每分鐘值。
@@ -42,17 +44,13 @@ python3 -B integration/performance/replay.py --concurrency 1 "$CORGI_REPLAY_DIR"
 
 ## 單件宿主與隔離
 
-先設定專用測試目錄 TMPDIR、Go 快取與 Python 虛擬環境。從根目錄執行，CP_ROOT 與 LADDI_ROOT 指向同批工作樹。需要 Python 3.11 以上及測試依賴 websockets 17、Laddi 的 agent/host/requirements.txt。
+從根目錄執行。使用專用的 TMPDIR、Go 快取與 Python 3.11 以上虛擬環境。
 
 ```sh
 go test -race ./cmd/corgi-bridge ./internal/scheduler/outbound -run 'TestMCP|TestWSMultiplexed|TestWSFallback'
-go build -o "$TMPDIR/corgi-bridge" ./cmd/corgi-bridge
 python3 -B -m unittest discover -s examples/upstream-structured
-python3 -B integration/performance/host_probe.py --bridge "$TMPDIR/corgi-bridge" --cp "$CP_ROOT" --laddi "$LADDI_ROOT"
 python3 -B integration/performance/lifecycle.py
 ```
-
-host_probe 使用實際 Bridge、stdio 與兩個產品的 outbound 函式，僅開 loopback 連線。Gateway 與 OpenCode 為替身。兩個產品各驗一次成功、一次跨專案拒絕且零推論。只使用受信任的同版程式碼。
 
 lifecycle 以相同分類替身各執行 100 次。cold 從建程序起算，blank 從空白程序就緒起算，resident 重複使用同一程序，僅作對照。cycle_p95_ms 另含每次實際建立與銷毀，resident 不含一次性啟停。峰值是個別 Python 子程序 RSS。A 留下測試檔案及環境變數，B 在共用對照組必須能偵測，在正常、取消與崩潰後的新程序均不可見。未涵蓋瀏覽器、模型快取及外部服務。
 

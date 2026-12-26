@@ -19,6 +19,13 @@ def sample():
 
 
 class Comparison(unittest.TestCase):
+    def test_service_aliases(self):
+        report = sample()
+        for name in ("consumer-a", "consumer-b", "consumer-c", "consumer-d"):
+            quality.cohorts(dict(report, service=name))
+        with self.assertRaises(ValueError):
+            quality.cohorts(dict(report, service="private"))
+
     def test_separate_holdout_and_include_failures_in_total(self):
         before = sample()
         after = deepcopy(before)

@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from replay import distribution, milliseconds, require, unique
+from replay import SERVICES, distribution, milliseconds, require, unique
 
 FIELDS = set("case split category route first success refusal calls tokens costMicros elapsedMs violation".split())
 CATEGORIES = set("normal long ambiguity mixed refusal stale tool format takeover repair access".split())
@@ -37,7 +37,7 @@ def validate_row(row):
 
 def cohorts(report):
     require(type(report) is dict and report.keys() == {"service", "mode", "version", "isolation", "rows"})
-    require(report["service"] in ("corgi", "cp", "cp-web", "laddi", "whippet"))
+    require(report["service"] in SERVICES)
     require(report["mode"] in ("offline", "live") and digest(report["version"]))
     require(type(report["isolation"]) is dict and report["isolation"].keys() == ISOLATION)
     require(all(v is None or type(v) is bool for v in report["isolation"].values()))

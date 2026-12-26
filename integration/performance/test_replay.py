@@ -8,7 +8,7 @@ import replay
 
 
 def row(i=1, **changes):
-    return dict({"schema": 1, "service": "whippet", "version": "9406820",
+    return dict({"schema": 1, "service": "consumer-a", "version": "abcdef0",
                  "trace": f"{i:08x}", "group": "warm", "outcome": "ok",
                  "elapsedMs": 20000, "clockErrorMs": 0, "spans": []}, **changes)
 
@@ -46,7 +46,7 @@ class Replay(unittest.TestCase):
     def test_counts(self):
         groups = report(row(tokens=5), row(2, outcome="error", tokens=4),
                         row(3, outcome="unknown", tokens=0), row(4, group="fault"),
-                        row(version="1234567"), row(service="cp"))
+                        row(version="1234567"), row(service="consumer-b"))
         self.assertEqual(len(groups), 4)
         group = next(g for g in groups if g["n"] == 3)
         self.assertEqual(group["tokensPerSuccess"], 9)
@@ -58,7 +58,7 @@ class Replay(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(row(), row(group="cold"))
         for change in (dict(tokens=True), dict(repeatGets=-1), dict(schema=1.0),
-                       dict(version="private"), dict(clockErrorMs=float("nan")),
+                       dict(version="private"), dict(service="private"), dict(clockErrorMs=float("nan")),
                        dict(spans=[span("model", 1, 0)]), dict(elapsedMs=-1),
                        dict(spans=[span("policy", 0, 20001)])):
             with self.assertRaises(ValueError):
