@@ -107,6 +107,9 @@ func (g gateway) configureAdminAuth(c *cp.Config, u *url.URL) {
 func (g gateway) buildAdminOps() map[string]cp.Operation {
 	gov := governance.Store{Pool: g.pool}
 	ops := cp.CatalogOperations(g.catalog)
+	for _, name := range monitoringOperations {
+		ops[name] = g.monitoring
+	}
 	maps.Copy(ops, g.projectOperations())
 	maps.Copy(ops, g.workspaceOperations())
 	maps.Copy(ops, g.memberOperations())
@@ -134,6 +137,10 @@ func (g gateway) buildAdminOps() map[string]cp.Operation {
 }
 
 func (g gateway) authorize(ctx context.Context, c cp.Command) error {
+	if slices.Contains(monitoringOperations, c.Operation) {
+		_, err := g.monitoringScopes(ctx, c)
+		return err
+	}
 	if decided, err := g.authorizeMember(ctx, c); decided {
 		return err
 	}
