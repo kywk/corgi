@@ -323,9 +323,6 @@ export const pages: Page[] = [
 export const pagesFor = ({ assignments }: Pick<Session, 'assignments'>) =>
   pages.filter(({ roles }) => !roles || assignments.some(({ role }) => roles.includes(role)));
 
-export const pageOf = (list: Operation, slug?: string) =>
-  pages.find((page) => page.list === list && (!slug || page.slug === slug))!;
-
 /** 每筆資料的識別碼，用於網址定位與 React key。 */
 export function rowId(page: Page, row: Fields): string {
   const key = { clients: 'accessClient', keys: 'lineageId', resources: 'resourceId', reviews: 'reviewId', members: 'userId' }[page.slug];

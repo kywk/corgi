@@ -30,15 +30,14 @@ import (
 )
 
 type seam3Repo struct {
-	mu        sync.Mutex
-	route     Route
-	tasks     map[string]protocol.Task
-	receipt   *scheduler.Receipt
-	recorded  int
-	submitted int
-	mounts    []mount.Resource
-	mountErr  error
-	usage     *billing.UsageReport
+	mu       sync.Mutex
+	route    Route
+	tasks    map[string]protocol.Task
+	receipt  *scheduler.Receipt
+	recorded int
+	mounts   []mount.Resource
+	mountErr error
+	usage    *billing.UsageReport
 }
 
 func (r *seam3Repo) Admit(context.Context, billing.Reservation, string) error { return nil }

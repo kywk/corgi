@@ -437,7 +437,6 @@ type mountUpstream struct {
 	mu      sync.Mutex
 	got     []mount.Resource
 	ask     bool
-	last    *sdk.Message
 }
 
 func newMountUpstream(t *testing.T) *mountUpstream {

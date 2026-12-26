@@ -14,13 +14,6 @@ type ChildCanceler interface {
 	CancelChildren(ctx context.Context, workspaceID, projectID, parentTaskID string) error
 }
 
-// ChildCancelerFunc adapts a function to ChildCanceler.
-type ChildCancelerFunc func(ctx context.Context, workspaceID, projectID, parentTaskID string) error
-
-func (f ChildCancelerFunc) CancelChildren(ctx context.Context, workspaceID, projectID, parentTaskID string) error {
-	return f(ctx, workspaceID, projectID, parentTaskID)
-}
-
 // CancelCascade invokes canceler when configured.
 func CancelCascade(ctx context.Context, canceler ChildCanceler, workspaceID, projectID, parentTaskID string) error {
 	if canceler == nil || workspaceID == "" || projectID == "" || parentTaskID == "" {
