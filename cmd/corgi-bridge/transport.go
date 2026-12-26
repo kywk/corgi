@@ -38,6 +38,11 @@ type TransportConfig struct {
 	OnRequest         func(context.Context, outbound.A2ARequestPayload)
 }
 
+type pendingRequest struct {
+	reply chan outbound.Frame
+	event bool
+}
+
 type Transport struct {
 	supervised  bool
 	token       string
@@ -58,7 +63,7 @@ type Transport struct {
 	activeTasks map[string]struct{}
 
 	pendingMu sync.Mutex
-	pending   map[string]chan outbound.Frame
+	pending   map[string]pendingRequest
 
 	wsMu  sync.Mutex
 	wsOut chan outbound.Frame
@@ -101,7 +106,7 @@ func NewTransport(cfg TransportConfig) (*Transport, error) {
 		logger:      logger,
 		onRequest:   cfg.OnRequest,
 		activeTasks: map[string]struct{}{},
-		pending:     map[string]chan outbound.Frame{},
+		pending:     map[string]pendingRequest{},
 		hbTrigger:   make(chan struct{}, 1),
 		readyCh:     make(chan struct{}),
 	}
@@ -268,14 +273,25 @@ func (t *Transport) handleIncomingFrame(ctx context.Context, frame outbound.Fram
 		return
 	}
 	t.pendingMu.Lock()
-	ch := t.pending[frame.CorrelationID]
+	pending := t.pending[frame.CorrelationID]
 	t.pendingMu.Unlock()
-	if ch != nil {
+	if pending.reply != nil {
+		// Delivery and event frames share the attempt ID. A delayed delivery
+		// ACK must not occupy the event's single reply slot.
+		if pending.event && deliveryAck(frame) {
+			return
+		}
 		select {
-		case ch <- frame:
+		case pending.reply <- frame:
 		default:
 		}
 	}
+}
+
+func deliveryAck(frame outbound.Frame) bool {
+	var ack outbound.AckPayload
+	return frame.FrameType == outbound.FrameAck && json.Unmarshal(frame.Payload, &ack) == nil &&
+		ack.Status == "ok" && ack.TaskID == "" && ack.AttemptID == ""
 }
 
 func (t *Transport) sendNonBlocking(ctx context.Context, frame outbound.Frame) error {
@@ -312,11 +328,11 @@ func (t *Transport) SendAndWait(ctx context.Context, frame outbound.Frame) (outb
 	}
 	ch := make(chan outbound.Frame, 1)
 	t.pendingMu.Lock()
-	if t.pending[frame.CorrelationID] != nil {
+	if _, exists := t.pending[frame.CorrelationID]; exists {
 		t.pendingMu.Unlock()
 		return outbound.Frame{}, errors.New("request already in progress")
 	}
-	t.pending[frame.CorrelationID] = ch
+	t.pending[frame.CorrelationID] = pendingRequest{reply: ch, event: frame.FrameType == outbound.FrameA2AEvent}
 	t.pendingMu.Unlock()
 	defer func() {
 		t.pendingMu.Lock()

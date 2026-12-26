@@ -100,6 +100,25 @@ func callToolJSON[T any](t *testing.T, cs *mcp.ClientSession, name string, args 
 	return out
 }
 
+// A status update can arrive before the bridge's release heartbeat.
+func waitForSlots(t *testing.T, env *bridgeTestEnv, agent string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st, online, err := env.hub.RuntimeState(t.Context(), "ws", "proj", agent)
+		if err != nil || !online {
+			t.Fatalf("agent %s unavailable: online=%v err=%v", agent, online, err)
+		}
+		if st.AvailableSlots == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent %s slots=%d, want %d", agent, st.AvailableSlots, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestMCPWorkerLifecycleAndUsage(t *testing.T) {
 	env := setupBridgeTestEnv(t, false)
 	env.eng.tokens["tok-wrk"] = scheduler.AgentKey{WorkspaceID: "ws", ProjectID: "proj", AgentID: "wrk-1", Role: "worker"}
@@ -127,9 +146,7 @@ func TestMCPWorkerLifecycleAndUsage(t *testing.T) {
 	}); !ir.OK || ir.Status != "input-required" {
 		t.Fatalf("request_input failed: %+v", ir)
 	}
-	if st, online, _ := env.hub.RuntimeState(t.Context(), "ws", "proj", "wrk-1"); !online || st.AvailableSlots != 2 {
-		t.Fatalf("expected slot released to 2, online=%v st=%+v", online, st)
-	}
+	waitForSlots(t, env, "wrk-1", 2)
 	env.eng.resumeTask("task-1", json.RawMessage(`{"city":"Taipei"}`))
 	dispatchTask(t, env, "task-1", "wrk-1")
 	w2 := callToolJSON[WaitTaskOutput](t, cs, "corgi_wait_task", map[string]any{})
@@ -369,6 +386,7 @@ func TestA2AProxyInputRequiredResume(t *testing.T) {
 	evCh := subTask(t, env, "task-ir")
 	dispatchTask(t, env, "task-ir", "px-ir")
 	waitTaskStatus(t, evCh, "input-required", true)
+	waitForSlots(t, env, "px-ir", 1)
 
 	env.eng.resumeTask("task-ir", json.RawMessage(`{"city":"Taipei"}`))
 	dispatchTask(t, env, "task-ir", "px-ir")
