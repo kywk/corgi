@@ -1,0 +1,42 @@
+---
+design-version: 1.0.0
+navigation-pattern: sidebar
+---
+
+# Corgi 管理台設計
+
+Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待覆核申請、即將到期的 API Key、離線的上游 Agent 與呼叫網址。入口以 Gateway 工作階段和現有頁面清單為準，實際授權由後端判定。[工作台規範](ui/admin/DESIGN.md)保留產品細節與歷史設計，現行版型以本文件及管理台實作為準。
+
+## 品牌與登入
+
+[完整 logo](ui/admin/src/assets/brand/logo.webp) 與[登入原圖](ui/admin/public/brand/login-art.png)沿用同一幅正式插畫。圖上的數字僅屬插畫，總覽展示實際資料。[導覽 mark](ui/admin/public/brand/mark.svg) 與 [favicon](ui/admin/public/brand/favicon.svg) 都直接使用核准的 corgi.svg，不加白色外框。
+
+桌面左側 55% 淡品牌底色，完整顯示插畫、Corgi 與 Agent Gateway 管理台。右側白底，表單最大 400px，欄位與按鈕至少 48px。800px 以下上下排列，窄版高度不足 741px 時收起插畫，保留品牌與表單。依部署設定提供企業帳號或管理權杖，錯誤在表單內說明。登入保留可用深連結。
+
+## 色票與密度
+
+[樣式來源](ui/admin/src/styles/base.css)限管理台使用，避免影響獨立樣板與嵌入套件的宿主主題。
+
+| CSS 變數 | 數值 |
+| --- | --- |
+| --color-brand-primary、--color-brand-hover、--color-brand-subtle | #176B83、#10546A、#ECF3F5 |
+| --color-surface、--color-background | #FFFFFF、#F5F7FA |
+| --color-text-primary、--color-text-secondary、--color-border | #1C293B、#58677A、#DFE5EC |
+| --rail | 34% 品牌色與 66% #091629 混色 |
+| --sidebar-width、--sidebar-collapsed-width、--header-height | 248、68、64px |
+| --radius-sm、--radius-md、--radius-lg | 8、12、16px |
+| --spacing-unit、--font-size-body | 4、14px |
+
+Inter、Noto Sans TC 及系統字體依序備援，不從 CDN 下載。頁名 24、區塊 18、導覽 15、分組 12px。桌面內容外距 24px，窄版 16px。線性圖示 20px。一般按鈕至少 36px，欄位及清單列以 40px 為基準，多行資訊可增高。觸控主要操作至少 44px。
+
+## 導覽與工作台
+
+- 1280px 起預設展開，961–1279px 預設收合。頂列最左按鈕切換，180ms 過渡，依減少動態效果設定停用。桌面選擇以 corgi.sidebar 保存，禁用儲存時保留當次選擇。收合後以滑鼠或鍵盤焦點查看名稱，標誌返回目前範圍的總覽。
+- 960px 以下使用模態抽屜，點背景、選頁或按 Esc 關閉。左下更多功能向上展開，收合時向右上展開。工作區及管理捷徑共用 pagesFor，個人區顯示登入身分與登出。Esc 回到觸發鈕。工作區與專案影響查詢和授權，因此保留在頂列，搜尋保留 ⌘K／Ctrl+K。
+- 保留原生表格、窄版卡片、詳情抽屜與確認對話框。雙人覆核保留核准及退回，憑證僅顯示一次，維持未儲存變更防護。狀態搭配文字，成功通知在右上約三秒，錯誤就地呈現，保留重試與進度。
+
+## 驗收與聯動
+
+以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，另行驗證實際 Gateway 授權。
+
+共用字體、間距、色彩語意、登入及元件異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。

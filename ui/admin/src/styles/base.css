@@ -1,27 +1,44 @@
 /* 色票與尺寸依 DESIGN.md。頁面只引用變數，不另寫色碼。 */
 :root {
   color-scheme: light;
-  font: 14px/22px Inter, 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
-  --rail: #142f40;
-  --rail-active: #305467;
-  --rail-text: #d8e8f1;
-  --rail-faint: #a0bbcb;
-  --ink: #193547;
-  --ink-soft: #4c6475;
-  --action: #12647c;
-  --action-strong: #0d4d60;
-  --action-soft: #e6f2f5;
-  --control: #bccbd3;
-  --line: #dde6eb;
-  --ground: #f3f6f8;
-  --surface: #fff;
+  --color-brand-primary: #176b83;
+  --color-brand-hover: #10546a;
+  --color-brand-subtle: #ecf3f5;
+  --color-surface: #fff;
+  --color-background: #f5f7fa;
+  --color-text-primary: #1c293b;
+  --color-text-secondary: #58677a;
+  --color-border: #dfe5ec;
+  --sidebar-width: 248px;
+  --sidebar-collapsed-width: 68px;
+  --header-height: 64px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --spacing-unit: 4px;
+  --font-size-body: 14px;
+  font: var(--font-size-body)/22px Inter, 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  --rail: color-mix(in srgb, var(--color-brand-primary) 34%, #091629);
+  --rail-active: #ffffff25;
+  --rail-text: #f1f5fbe6;
+  --rail-faint: #ffffffb8;
+  --ink: var(--color-text-primary);
+  --ink-soft: var(--color-text-secondary);
+  --action: var(--color-brand-primary);
+  --action-strong: var(--color-brand-hover);
+  --action-soft: var(--color-brand-subtle);
+  --control: #8291a3;
+  --line: var(--color-border);
+  --ground: var(--color-background);
+  --surface: var(--color-surface);
   --good: #14603b;
   --good-soft: #dff3e7;
   --warn: #7a4a00;
   --warn-soft: #fdf0d5;
   --bad: #96301f;
   --bad-soft: #fbe9e5;
-  --focus: #d98a00;
+  --focus: #b46a00;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --shadow: 0 12px 32px rgb(20 47 64 / 0.2);
   color: var(--ink);
@@ -48,12 +65,12 @@ ul {
   list-style: none;
 }
 h1 {
-  font-size: 26px;
+  font-size: 24px;
   line-height: 34px;
   text-wrap: balance;
 }
 h2 {
-  font-size: 20px;
+  font-size: 18px;
   line-height: 28px;
 }
 h3 {
@@ -80,7 +97,7 @@ code {
 pre {
   margin: 0;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--ground);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -97,10 +114,10 @@ textarea {
   color: inherit;
   min-width: 0;
   max-width: 100%;
-  min-height: 38px;
+  min-height: 40px;
   padding: 7px 12px;
   border: 1px solid var(--control);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 button,
@@ -110,6 +127,8 @@ label:has(input[type='checkbox']) {
   cursor: pointer;
 }
 button {
+  min-height: 36px;
+  padding-block: 6px;
   white-space: nowrap;
   transition: background-color 150ms, border-color 150ms;
 }
@@ -193,7 +212,7 @@ textarea {
 }
 summary {
   color: var(--action);
-  min-height: 38px;
+  min-height: 40px;
   align-content: center;
 }
 .faint {

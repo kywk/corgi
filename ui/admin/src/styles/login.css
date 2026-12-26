@@ -1,0 +1,71 @@
+.login {
+  display: grid;
+  grid-template-columns: 55% minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--surface);
+}
+.login-brand {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--action-soft);
+  color: var(--action-strong);
+  font-size: 16px;
+}
+.login-brand picture {
+  width: min(100%, 88svh, 680px);
+}
+.splash {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-lg);
+}
+.login-brand strong {
+  margin: 20px 0 8px;
+  color: var(--ink);
+  font-size: 40px;
+  line-height: 1.2;
+  letter-spacing: -.04em;
+}
+.login form {
+  align-self: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  width: min(400px, 100% - 48px);
+  margin: 32px auto;
+}
+.login h1 { font-size: 28px; margin-bottom: 4px; }
+.login .field { gap: 8px; font-size: 15px; font-weight: 600; }
+.login input, .login button { min-height: 48px; font-size: 16px; }
+.login input { width: 100%; font-weight: 400; }
+.login-input { position: relative; }
+.login-input svg {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+.login-input input { padding-left: 44px; }
+.login button { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.login .quiet { margin-top: -12px; font-size: 14px; }
+
+@media (max-width: 800px) {
+  .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .login-brand { padding: 20px; font-size: 14px; }
+  .login-brand picture { width: min(100%, 34svh, 360px); }
+  .login-brand strong { font-size: 28px; margin: 10px 0 4px; }
+  .login form { align-self: start; }
+}
+@media (max-width: 800px) and (max-height: 740px) {
+  .login-brand { flex-direction: row; gap: 12px; padding: 12px; flex-wrap: wrap; }
+  .login-brand picture { display: none; }
+  .login-brand strong { margin: 0; font-size: 22px; }
+  .login form { margin: 20px auto; gap: 16px; }
+}

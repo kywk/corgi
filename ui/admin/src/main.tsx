@@ -8,6 +8,8 @@ import { ResourcesContext, createResources } from './resources';
 import { Shell } from './shell';
 import './styles/base.css';
 import './styles/shell.css';
+import './styles/login.css';
+import './styles/navigation.css';
 import './styles/data.css';
 import './styles/overlay.css';
 

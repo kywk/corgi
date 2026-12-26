@@ -15,7 +15,7 @@ dialog.dialog {
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   margin: auto;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 dialog.drawer {
   width: min(600px, 100vw);
@@ -79,13 +79,13 @@ dialog.wide {
 }
 .consequence {
   padding: 10px 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--bad);
   background: var(--bad-soft);
 }
 .result {
   padding: 12px 16px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--ground);
 }
 .menu {
@@ -95,7 +95,7 @@ dialog.wide {
   min-width: 152px;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: inherit;
   background: var(--surface);
   box-shadow: var(--shadow);
@@ -122,7 +122,7 @@ dialog.wide {
   gap: 16px;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .palette li small {
@@ -134,15 +134,16 @@ dialog.wide {
 .toast {
   position: fixed;
   z-index: 4;
-  bottom: 24px;
-  left: 50%;
-  translate: -50%;
+  top: 16px;
+  right: 16px;
+  max-width: min(400px, 100vw - 32px);
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .toast span {
   display: block;
   padding: 10px 18px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: #fff;
   background: var(--rail);
   box-shadow: var(--shadow);
@@ -192,7 +193,7 @@ fieldset {
   min-width: 0;
   padding: 12px 16px 16px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 fieldset.plain > legend {
   padding: 0;
@@ -227,7 +228,7 @@ fieldset > button {
   overflow: auto;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .checklist-options .check {
   padding: 4px 0;

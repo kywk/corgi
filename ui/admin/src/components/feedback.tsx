@@ -140,7 +140,7 @@ export function Toast() {
   const { id, text } = useSyncExternalStore(subscribe, () => notice, () => notice);
   useEffect(() => {
     if (!text) return;
-    const timer = setTimeout(() => toast(''), 4000);
+    const timer = setTimeout(() => toast(''), 3000);
     return () => clearTimeout(timer);
   }, [id, text]);
   return (

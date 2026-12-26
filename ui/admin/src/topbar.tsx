@@ -1,6 +1,5 @@
-import type { ReactNode } from 'react';
-import { message, type Client } from './api';
-import { toast } from './components/feedback';
+import { NavIcon } from './brand';
+import type { Navigation } from './sidebar';
 import { navigate } from './router';
 import type { ActiveScope, Option } from './scope';
 
@@ -37,46 +36,20 @@ function ScopeSelect({
   );
 }
 
-export function Account({ actor, client, logout }: { actor: string; client: Client; logout: () => void }) {
-  async function leave() {
-    try {
-      await client.call('logoutAdminSession', {});
-      logout();
-    } catch (err) {
-      toast(message(err));
-    }
-  }
-  return (
-    <>
-      <span className="account">{actor}</span>
-      <button type="button" className="quiet" onClick={leave}>
-        登出
-      </button>
-    </>
-  );
-}
-
 const shortcut = typeof navigator !== 'undefined' && /Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 /** 換範圍時一併清除只屬於原範圍的條件。 */
 const cleared = { item: '', query: '', filter: '' };
 
-export function Topbar({
-  scope,
-  menuOpen,
-  onMenu,
-  onSearch,
-  account,
-}: {
-  scope: ActiveScope;
-  menuOpen: boolean;
-  onMenu: () => void;
-  onSearch: () => void;
-  account: ReactNode;
-}) {
+type Props = { scope: ActiveScope; navigation: Navigation; onSearch: () => void };
+
+export function Topbar({ scope, navigation, onSearch }: Props) {
+  const { mobile, expanded, toggle } = navigation;
+  const label = mobile ? '開啟導覽' : expanded ? '收合側欄' : '展開側欄';
   return (
     <header className="topbar">
-      <button type="button" className="mobile" aria-expanded={menuOpen} aria-controls="sidebar" onClick={onMenu}>
-        選單
+      <button type="button" className="icon-button" aria-label={label} title={label}
+        aria-expanded={expanded} aria-controls="sidebar" onClick={toggle}>
+        <NavIcon name={mobile ? 'menu' : expanded ? 'collapse' : 'expand'} />
       </button>
       <ScopeSelect
         label="工作區"
@@ -92,10 +65,9 @@ export function Topbar({
         onChange={(id) => navigate({ projectId: id || 'all', ...cleared })}
       />
       <button type="button" className="search-trigger" onClick={onSearch}>
-        搜尋
+        <NavIcon name="search" /> <span>搜尋</span>
         <kbd>{shortcut}</kbd>
       </button>
-      {account}
     </header>
   );
 }

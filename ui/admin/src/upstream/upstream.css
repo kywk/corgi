@@ -23,7 +23,7 @@ input[type='radio'] {
   justify-items: start;
   gap: 8px;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--ground);
 }
 .probe-result .raw {
@@ -60,7 +60,7 @@ input[type='radio'] {
 .fresh {
   padding: 16px;
   border: 1px solid var(--action);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .fresh > button {
   justify-self: start;

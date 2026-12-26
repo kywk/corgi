@@ -61,7 +61,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 | 控制面、身分、發布、子專案 | [唯一 OpenAPI 3.1](contracts/openapi-v1.json)、[控制面](internal/controlplane/README.md)、[新專案](docs/guides/new-project.md)。維持 camelCase、RFC 9457。改契約後執行 `go generate ./internal/controlplane`，測試授權及跨範圍拒絕。 |
 | REST 探索與標準 A2A v1.0／MCP | [協定邊界](docs/adr/0015-standard-data-plane-and-control-plane-split.md)、[三語 SDK](docs/adr/0007-web-consumer-sdks.md)、[消費端指南](docs/guides/consumer-integration.md)。執行 `go test ./internal/controlplane/... ./internal/dataplane/...`。 |
 | 節點、排程與部署 | [Outbound 連線](docs/guides/outbound-sessions-deploy.md)、[HA 驗收](docs/architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |
-| 管理台 | [前端](ui/admin)、[設計系統](ui/packages/design-system)。由 Gateway 驗證身分、動作與範圍，附瀏覽器驗證結果。 |
+| 管理台 | 先讀[產品線設計規範](DESIGN.md)與[工作台細節](ui/admin/DESIGN.md)，再核對 [前端](ui/admin)、[設計系統](ui/packages/design-system)。由 Gateway 驗證身分、動作與範圍，附瀏覽器驗證結果。 |
 
 核對資料面時，涵蓋[三語 SSE 與逾時](docs/guides/consumer-integration.md#三語-sdk-串流)、[子案授權與節點資格](docs/guides/subproject-consumer.md)、[領件與完成](docs/guides/upstream-agent-integration.md)及 [canonical JSON 回條驗簽](contracts/a2a.md#離線驗證執行回條)。契約檢查執行 `go test -race ./contracts/...`。
 

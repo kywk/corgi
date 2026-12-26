@@ -1,9 +1,20 @@
 export function CorgiMark() {
-  return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}corgi-mark.svg`} width={34} height={34} alt="" />;
+  return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}brand/mark.svg`} width={38} height={38} alt="" />;
 }
 
 const keyPath = 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01';
 const paths = {
+  members: 'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20q0-6 7-6t7 6M16 4q6 4 0 8M18 15q4 1 4 5',
+  home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  collapse: 'M3 4h18v16H3zM9 4v16m8-11-3 3 3 3',
+  expand: 'M3 4h18v16H3zM9 4v16m5-11 3 3-3 3',
+  more: 'M5 12h.1M12 12h.1M19 12h.1',
+  user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7',
+  arrow: 'M4 12h16m-6-6 6 6-6 6',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  logout: 'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
+  close: 'M6 6l12 12M18 6 6 18',
   key: keyPath,
   'api-keys': keyPath,
   'key-requests': keyPath,
@@ -32,5 +43,5 @@ const paths = {
 export type NavIconName = keyof typeof paths;
 
 export function NavIcon({ name }: { name: NavIconName }) {
-  return <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+  return <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
 }

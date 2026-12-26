@@ -15,6 +15,7 @@
   font-variant-numeric: tabular-nums;
 }
 .table {
+  position: relative;
   container-type: inline-size;
   overflow-x: auto;
 }
@@ -27,7 +28,7 @@ table {
 }
 th,
 td {
-  padding: 8px 12px;
+  padding: 6px 12px;
   border-top: 1px solid var(--line);
   text-align: start;
   vertical-align: middle;
@@ -42,15 +43,15 @@ td {
 thead th {
   height: 40px;
   color: var(--ink-soft);
-  background: #f8fafb;
+  background: var(--ground);
   font-weight: 500;
   white-space: nowrap;
 }
 tbody tr {
-  height: 52px;
+  height: 40px;
 }
 tbody tr:hover {
-  background: #f8fbfc;
+  background: var(--action-soft);
 }
 tbody th {
   min-width: 160px;
@@ -145,7 +146,7 @@ time + .badge {
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--bad);
   background: var(--bad-soft);
   overflow-wrap: anywhere;
@@ -177,7 +178,7 @@ time + .badge {
   gap: 1px;
 }
 .skeleton span {
-  height: 52px;
+  height: 40px;
   border-top: 1px solid var(--line);
   background: linear-gradient(90deg, #e6edf1, #f1f5f7, #e6edf1) 0 50% / 200% 14px no-repeat content-box;
   padding: 0 20px;
@@ -207,7 +208,7 @@ time + .badge {
 }
 .fields .fields {
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--ground);
 }
 .fields .fields + .fields {
@@ -247,8 +248,8 @@ time + .badge {
   grid-template-columns: 116px 1fr auto;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
-  border-radius: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
   background: var(--ground);
 }
 .copy-line code {

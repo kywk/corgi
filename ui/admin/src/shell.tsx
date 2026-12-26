@@ -1,42 +1,17 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import type { Client, Session } from './api';
-import { CorgiMark, NavIcon } from './brand';
+import { Sidebar, useNavigation } from './sidebar';
 import { Empty, ErrorNotice, SkeletonRows, Toast } from './components/feedback';
 import { deferred, whenIdle } from './deferred';
 import { Overview } from './overview';
 import { pagesFor, type Page } from './pages';
 import Palette from './palette';
 import { Editor, ResourcePage } from './resource-page';
-import { pageLink, useRoute, type Route } from './router';
+import { pageLink, useRoute } from './router';
 import { useScope, type ActiveScope } from './scope';
-import { Account, Topbar } from './topbar';
+import { Topbar } from './topbar';
 
 const UpstreamAgentsPage = deferred(() => import('./upstream/UpstreamAgentsPage'));
-
-function Sidebar({ route, pages, page, open, onNavigate }: { route: Route; pages: Page[]; page?: Page; open: boolean; onNavigate: () => void }) {
-  return (
-    <aside id="sidebar" className={open ? 'open' : undefined}>
-      <a className="brand" href={pageLink('', route)} onClick={onNavigate}>
-        <CorgiMark /> Corgi
-      </a>
-      <nav aria-label="主要導覽">
-        <a href={pageLink('', route)} aria-current={!page ? 'page' : undefined} onClick={onNavigate}>
-          <NavIcon name="workbench" />
-          總覽
-        </a>
-        {pages.map((item) => (
-          <div key={item.slug}>
-            {item.section && <small>{item.section}</small>}
-            <a href={pageLink(item.slug, route)} aria-current={page === item ? 'page' : undefined} onClick={onNavigate}>
-              <NavIcon name={item.icon} />
-              {item.title}
-            </a>
-          </div>
-        ))}
-      </nav>
-    </aside>
-  );
-}
 
 function usePaletteShortcut(open: () => void) {
   useEffect(() => {
@@ -91,7 +66,7 @@ function focusMain(event: React.MouseEvent) {
 export function Shell({ session, client, logout }: { session: Session; client: Client; logout: () => void }) {
   const route = useRoute();
   const scope = useScope(route);
-  const [menu, setMenu] = useState(false);
+  const navigation = useNavigation();
   const [searching, setSearching] = useState(false);
   const pages = useMemo(() => pagesFor(session), [session]);
   const page = pages.find((item) => item.slug === route.page);
@@ -110,19 +85,13 @@ export function Shell({ session, client, logout }: { session: Session; client: C
   }, [title]);
 
   return (
-    <div className="shell">
+    <div className={navigation.compact ? 'shell compact' : 'shell'}>
       <a className="skip" href="#main" onClick={focusMain}>
         跳到主要內容
       </a>
-      <Sidebar route={route} pages={pages} page={page} open={menu} onNavigate={() => setMenu(false)} />
+      <Sidebar route={route} pages={pages} page={page} navigation={navigation} actor={session.actor.id} client={client} logout={logout} />
       <div className="content">
-        <Topbar
-          scope={scope}
-          menuOpen={menu}
-          onMenu={() => setMenu(!menu)}
-          onSearch={() => setSearching(true)}
-          account={<Account actor={session.actor.id} client={client} logout={logout} />}
-        />
+        <Topbar scope={scope} navigation={navigation} onSearch={() => setSearching(true)} />
         <main id="main" tabIndex={-1}>
           <PageContent page={page} scope={scope} client={client} actor={session.actor.id} />
         </main>

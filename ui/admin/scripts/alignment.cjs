@@ -1,0 +1,181 @@
+// 建置後以 Playwright 攔截所有請求，只讀 dist 與合成資料。
+const assert = require('node:assert/strict');
+const { join } = require('node:path');
+const { chromium } = require('playwright');
+
+const sizes = [[1440, 900], [390, 844], [1920, 1080], [1280, 800], [1024, 768], [720, 450], [320, 568]];
+const date = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
+const project = { id: 'demo', name: '文件分析', slug: 'demo', status: 'active', createdAt: date(-500) };
+const data = {
+  workspaces: { workspaces: [{ id: 'lab', name: '示範工作區' }] },
+  projects: { projects: [project, { ...project, id: 'qa', slug: 'qa', name: '品質檢查' }] },
+  reviews: { items: [{ reviewId: 'r1', requestedBy: 'reviewer', requestedAt: date(-2), status: 'pending',
+    request: { targetType: 'upstreamAgent', action: 'publish', targetId: 'reader' } }] },
+  'api-keys': { items: [{ lineageId: 'k1', name: '文件索引', owner: 'demo', expiresAt: date(96) }] },
+  'upstream-agents': { items: [{ id: 'reader', name: '文件摘要', published: true,
+    alias: 'reader', role: 'worker', availableSlots: 0, capacity: 4, modelProfile: 'demo', connectionMode: 'outbound', status: 'offline', lastSeenAt: date(-1) }] },
+};
+async function mock(page) {
+  let signedIn = false;
+  let assignments = [{ role: 'superadmin' }];
+  await page.route('**/*', (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/config.json') return route.fulfill({ json: { publicUrl: 'https://gateway.example' } });
+    if (!path.startsWith('/v1/')) {
+      return route.fulfill({ path: join(__dirname, '../dist', path === '/' ? 'index.html' : path) });
+    }
+    if (path.startsWith('/v1/admin/session')) {
+      if (request.method() === 'DELETE') signedIn = false;
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        signedIn = body.password === 'demo' || body.adminToken === 'demo';
+        if (body.adminToken) assignments = [];
+      }
+      if (!signedIn && request.method() !== 'DELETE') return route.fulfill({ status: 401, json: { status: 401 } });
+      return route.fulfill({ json: { actor: { id: 'demo' }, assignments } });
+    }
+    return route.fulfill({ json: data[path.split('/').at(-1)] ?? { items: [] } });
+  });
+}
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+async function capture(page, scene) {
+  const { width } = page.viewportSize();
+  await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, scene + ' ' + width);
+  if (process.env.SCREENS && width >= 390 && width !== 720) {
+    await page.screenshot({ path: join(process.env.SCREENS, 'corgi-' + scene + '-' + width + '.png'), animations: 'disabled' });
+  }
+}
+
+async function login(page) {
+  await page.goto('https://corgi.example/');
+  await page.locator('[name=username]').waitFor();
+  await capture(page, 'login');
+  assert.equal(await page.locator('.splash').evaluate((el) => getComputedStyle(el).objectFit), 'contain');
+  await button(page, '使用管理權杖登入').click();
+  await page.locator('[name=token]').waitFor();
+  await button(page, '使用企業帳號登入').click();
+  await page.locator('[name=username]').fill('demo');
+  await page.locator('[name=password]').fill('invalid');
+  await button(page, '登入').click();
+  await page.getByRole('alert').waitFor();
+  await capture(page, 'error');
+  await page.locator('[name=password]').fill('demo');
+  await button(page, '登入').click();
+  await page.locator('.task li').first().waitFor();
+  await capture(page, 'home');
+  const duration = await page.locator('#sidebar').evaluate((el) => getComputedStyle(el).transitionDuration);
+  assert.equal(duration, page.viewportSize().width === 1920 ? '0.18s' : '0s');
+}
+
+async function navigation(page, width) {
+  const sidebar = page.locator('#sidebar');
+  const mobile = width <= 960;
+  if (mobile) {
+    await button(page, '開啟導覽').click();
+    await capture(page, 'drawer');
+    await page.mouse.click(width - 5, 80);
+    await sidebar.waitFor({ state: 'hidden' });
+    await button(page, '開啟導覽').click();
+  } else {
+    assert.equal((await sidebar.boundingBox()).width, width >= 1280 ? 248 : 68);
+    if (width >= 1280) await button(page, '收合側欄').click();
+    await page.reload();
+    await page.locator('.task li').first().waitFor();
+    assert.equal((await sidebar.boundingBox()).width, 68);
+    await sidebar.getByLabel('專案', { exact: true }).hover();
+    await sidebar.locator('nav a:hover span').waitFor();
+    await sidebar.getByLabel('專案', { exact: true }).focus();
+    await sidebar.locator('nav a:focus span').waitFor();
+    await capture(page, 'rail');
+    if (width >= 1280) {
+      await button(page, '展開側欄').click();
+      await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 248);
+    }
+  }
+  const more = button(page, '更多功能');
+  await more.click();
+  await capture(page, 'menu');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  assert.equal(await more.evaluate((el) => el === document.activeElement), true);
+  await more.click();
+  await sidebar.locator('.brand-row').click({ position: { x: 3, y: 3 } });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  if (mobile) {
+    await page.keyboard.press('Escape');
+    await sidebar.waitFor({ state: 'hidden' });
+    assert.equal(await button(page, '開啟導覽').evaluate((el) => el === document.activeElement), true);
+    await button(page, '開啟導覽').click();
+  }
+  await sidebar.getByLabel('專案', { exact: true }).click();
+}
+
+async function business(page, width) {
+  const open = async () => {
+    if (width <= 960) await button(page, '開啟導覽').click();
+  };
+  await page.keyboard.press('Control+k');
+  await page.locator('.palette input').fill('上游 Agent');
+  await page.keyboard.press('Enter');
+  await page.locator('tbody').getByText('文件摘要').first().waitFor();
+  await capture(page, 'agents');
+  await open();
+  await page.getByLabel('Corgi 首頁').click();
+  await page.getByRole('heading', { name: '總覽' }).waitFor();
+  assert.match(page.url(), /ws=lab&project=demo/);
+  await page.getByRole('combobox', { name: '專案' }).selectOption('qa');
+  await page.waitForURL(/project=qa/);
+  await open();
+  await button(page, '更多功能').click();
+  await button(page, '登出').click();
+  await button(page, '使用管理權杖登入').click();
+  await page.locator('[name=token]').fill('demo');
+  await button(page, '登入').click();
+  await page.locator('.task li').first().waitFor();
+  await open();
+  await button(page, '更多功能').click();
+  assert.equal(await page.getByRole('link', { name: /成員|管理者帳號/ }).count(), 0);
+  await capture(page, 'rbac');
+}
+
+async function run(browser, [width, height]) {
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: width === 1920 ? 'no-preference' : 'reduce', hasTouch: width === 390 });
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.setDefaultTimeout(4000);
+  try {
+    await mock(page);
+    await login(page);
+    await navigation(page, width);
+    const link = page.locator('main').getByText(project.name, { exact: true }).first();
+    await link.waitFor();
+    await capture(page, 'projects');
+    await link.click();
+    await page.locator('dialog[open]').waitFor();
+    await capture(page, 'detail');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k');
+    await page.locator('.palette input').waitFor();
+    await page.keyboard.press('Escape');
+    await business(page, width);
+    assert.deepEqual(errors, []);
+    console.log(width, height, 'PASS');
+  } catch (err) {
+    console.error(width, errors, (await page.locator('body').innerText()).slice(0, 800));
+    throw err;
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--disable-gpu', '--disable-background-networking'] });
+  try {
+    for (const size of sizes) await run(browser, size);
+  } finally {
+    await browser.close();
+  }
+})();

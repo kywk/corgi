@@ -277,7 +277,7 @@ export const pages: Page[] = [
   {
     slug: 'members',
     title: '成員',
-    icon: 'access',
+    icon: 'members',
     scope: 'workspace',
     roles: ['superadmin', 'workspace admin'],
     list: 'listWorkspaceMembers',
