@@ -22,10 +22,13 @@ WITH events AS (
            floor(extract(epoch FROM sum(elapsed) FILTER (WHERE status='submitted')) * 1000) AS queue_ms,
            floor(extract(epoch FROM sum(elapsed) FILTER (WHERE status IN ('input-required','auth-required'))) * 1000) AS waiting_ms
     FROM spans
-), latest AS (
-    SELECT * FROM events ORDER BY source_seq DESC LIMIT 1
 ), legacy AS (
     SELECT * FROM scheduler_tasks WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3
+), latest AS (
+    -- A legacy writer can advance the task without emitting the next event.
+    -- Keep the event history for attempts, but do not time an incomplete tail.
+    SELECT * FROM events WHERE NOT EXISTS (SELECT FROM legacy WHERE version > events.source_seq)
+    ORDER BY source_seq DESC LIMIT 1
 ), receipts AS (
     SELECT attempt_id, agent_id, issued_at FROM scheduler_execution_receipts
     WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3
@@ -61,8 +64,8 @@ WITH events AS (
                 = ($1,task.publication_project_id,task.alias,task.revision)),
            status,
            accepted_at,completed_at,queued_at,
-           CASE WHEN complete THEN coalesce(queue_ms,0) END,
-           CASE WHEN complete THEN coalesce(waiting_ms,0) END,
+           CASE WHEN complete AND EXISTS (SELECT FROM latest) THEN coalesce(queue_ms,0) END,
+           CASE WHEN complete AND EXISTS (SELECT FROM latest) THEN coalesce(waiting_ms,0) END,
            outcome,reason,attribution,evidence
     FROM task CROSS JOIN durations
     ON CONFLICT (workspace_id,project_id,task_id) DO UPDATE SET
