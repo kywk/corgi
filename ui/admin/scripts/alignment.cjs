@@ -149,6 +149,14 @@ async function business(page, width) {
   await page.locator('.palette input').fill('上游 Agent');
   await page.keyboard.press('Enter');
   await page.locator('tbody').getByText('文件摘要').first().waitFor();
+  const search = page.getByRole('searchbox', { name: '搜尋上游 Agent' });
+  await search.fill('不存在');
+  await page.getByText('沒有符合條件的上游 Agent').waitFor();
+  for (const query of [' READER ', '離線', 'demo']) {
+    await search.fill(query);
+    await page.locator('tbody').getByText('文件摘要').first().waitFor();
+  }
+  await search.clear();
   await capture(page, 'agents');
   await open();
   await page.getByLabel('Corgi 首頁').click();
@@ -170,6 +178,22 @@ async function business(page, width) {
   await capture(page, 'rbac');
 }
 
+async function projectSort(page, width) {
+  const table = page.getByRole('region', { name: '專案清單' });
+  const first = table.locator('tbody tr').first().getByRole('rowheader');
+  const cardSort = table.getByRole('combobox', { name: '專案清單排序' });
+  const header = table.getByRole('button', { name: '名稱', exact: true });
+  const narrow = await table.evaluate(el => el.clientWidth < 640);
+  assert.equal(await cardSort.isVisible(), narrow);
+  assert.equal(await header.isVisible(), !narrow);
+  const names = data.projects.projects.map(p => p.name).sort(new Intl.Collator('zh-TW', { numeric: true }).compare);
+  for (const [order, expected] of [['升冪', names[0]], ['降冪', names[1]], ['', project.name]]) {
+    if (narrow) await cardSort.selectOption({ label: order ? '名稱（' + order + '）' : '原始順序' });
+    else await header.click();
+    assert.equal((await first.innerText()).trim(), expected, String(width));
+  }
+}
+
 async function run(browser, [width, height]) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: width === 1920 ? 'no-preference' : 'reduce', hasTouch: width === 390 });
   const errors = [];
@@ -181,6 +205,7 @@ async function run(browser, [width, height]) {
     await navigation(page, width);
     const link = page.locator('main').getByText(project.name, { exact: true }).first();
     await link.waitFor();
+    await projectSort(page, width);
     await capture(page, 'projects');
     await link.click();
     await page.locator('dialog[open]').waitFor();

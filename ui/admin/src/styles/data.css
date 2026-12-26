@@ -255,7 +255,17 @@ time + .badge {
 .copy-line code {
   user-select: all;
 }
+.card-sort {
+  display: none;
+}
 @container (width < 640px) {
+  .card-sort {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px 12px;
+  }
   table,
   tbody,
   tr,

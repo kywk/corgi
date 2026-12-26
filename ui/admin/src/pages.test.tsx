@@ -19,7 +19,9 @@ const scope = { workspaceId: 'ws', projectId: 'prj_main' };
 
 test('every page and action resolves to a live operation and renders its request fields', () => {
   for (const page of pages) {
-    assert.equal(routes[page.list].method, 'GET');
+    const list = routes[page.list];
+    assert.equal(list.method, 'GET');
+    assert.equal(spec.paths[list.path].get.operationId, page.list);
     for (const [id] of [...page.actions, ...page.row, ...(page.related ?? []).flatMap((related) => related.row)]) {
       const { path, method } = routes[id];
       assert.equal(spec.paths[path][method.toLowerCase()].operationId, id);
@@ -37,16 +39,10 @@ test('every change made from the console has a readable name in the audit list',
   }
 });
 
-test('obsolete provider, node, and legacy agent pages/actions are removed', () => {
+test('navigation omits legacy pages and reviews use current publication targets', () => {
   const titles = new Set(pages.map((p) => p.title));
   for (const removed of ['供應商 Provider', '託管 Agent', '遠端 Agent', '節點 Node']) {
     assert.ok(!titles.has(removed), `unexpected obsolete page: ${removed}`);
-  }
-  const ops = new Set<string>(
-    pages.flatMap((p) => [p.list, ...p.actions.map((a) => a[0]), ...p.row.map((r) => r[0])]),
-  );
-  for (const removedOp of ['reconcileProjectModel', 'reconcileRemoteUsage', 'listNodes', 'listWorkbenchProviders']) {
-    assert.ok(!ops.has(removedOp), `unexpected obsolete operation: ${removedOp}`);
   }
   assert.deepEqual(spec.components.schemas.ReviewRequest.properties.targetType.enum, [
     'upstreamAgent',

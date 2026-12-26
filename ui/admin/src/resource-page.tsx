@@ -1,4 +1,4 @@
-import { Suspense, useDeferredValue, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import type { Client, Fields, KeyEntry } from './api';
 import { NamesContext, isNumeric, renderCell } from './cells';
 import { useCostBudgets } from './cost-budgets';
@@ -9,7 +9,7 @@ import { RowDrawer } from './row-drawer';
 import { searchText } from './format';
 import { matchesKeyLifecycle, type KeyLifecycleFilter } from './keys/key-lifecycle';
 import { label } from './labels';
-import { ListError, ListTools, PageHeading } from './list-tools';
+import { ListError, ListTools, PageHeading, useRowSearch } from './list-tools';
 import { availableActions, context, isDanger, rowId, rowTitle, type Action, type Page } from './pages';
 import { useResource } from './resources';
 import { clearFilters, navigate, useFilters, useRoute } from './router';
@@ -74,20 +74,18 @@ function countText(shown: number, loaded: number, limit?: number) {
   return `${shown} 筆${limit && loaded >= limit ? `，只列出最近 ${limit} 筆` : ''}`;
 }
 
-/** 先建立搜尋索引，輸入時只做字串比對。 */
 function useFiltered(rows: Fields[], query: string, filter: Record<string, string>, actor: string) {
-  const index = useMemo(() => rows.map((row) => searchText(row).toLowerCase()), [rows]);
-  const needle = useDeferredValue(query).trim().toLowerCase();
+  const matches = useRowSearch(rows, query);
   return useMemo(() => {
     const now = Date.now();
     return rows.filter(
       (row, i) =>
-        index[i].includes(needle) &&
+        matches(i) &&
         matchesKeyLifecycle(row as unknown as KeyEntry, filter.lifecycle as KeyLifecycleFilter, now) &&
         matchesDecision(row, filter.decision, actor) &&
         (!filter.kind || row.kind === filter.kind),
     );
-  }, [rows, index, needle, filter, actor]);
+  }, [rows, matches, filter, actor]);
 }
 
 function usePageRows(page: Page, scope: PageProps['scope'], actor: string) {

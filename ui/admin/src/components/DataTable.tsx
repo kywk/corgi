@@ -29,8 +29,10 @@ function Pager({ page, total, onPage }: { page: number; total: number; onPage: (
   );
 }
 
+const collator = new Intl.Collator('zh-TW', { numeric: true });
+
 function compare(a: string | number, b: string | number) {
-  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'zh-TW', { numeric: true });
+  return typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(String(a), String(b));
 }
 
 interface RowActions<T> {
@@ -87,13 +89,41 @@ function Row<T>({ row, columns: [first, ...rest], rowName, onOpen, menu, inline 
   );
 }
 
+export function sortedRows<T>(rows: T[], by: (row: T) => string | number, descending: boolean) {
+  const direction = descending ? -1 : 1;
+  return rows
+    .map((row) => ({ row, value: by(row) }))
+    .sort((a, b) => direction * compare(a.value, b.value))
+    .map(({ row }) => row);
+}
+
 function useSorted<T>(rows: T[], columns: Column<T>[], sort?: Sort) {
   return useMemo(() => {
     const by = sort && columns.find((column) => column.key === sort.key)?.sort;
-    if (!by) return rows;
-    const direction = sort.descending ? -1 : 1;
-    return rows.toSorted((a, b) => direction * compare(by(a), by(b)));
+    return by ? sortedRows(rows, by, sort.descending) : rows;
   }, [rows, columns, sort]);
+}
+
+function CardSort<T>({ caption, columns, sort, onSort }: {
+  caption: string;
+  columns: Column<T>[];
+  sort?: Sort;
+  onSort: (sort?: Sort) => void;
+}) {
+  const options = columns.filter((column) => column.sort).flatMap(({ key, label }) =>
+    [false, true].map((descending) => ({ key, descending, label: label + (descending ? '（降冪）' : '（升冪）') })),
+  );
+  if (!options.length) return null;
+  const selected = options.findIndex((o) => o.key === sort?.key && o.descending === sort.descending);
+  return (
+    <label className="card-sort">
+      排序
+      <select aria-label={caption + '排序'} value={selected} onChange={(e) => onSort(options[Number(e.target.value)])}>
+        <option value={-1}>原始順序</option>
+        {options.map((o, i) => <option key={i} value={i}>{o.label}</option>)}
+      </select>
+    </label>
+  );
 }
 
 /** 原生表格。窄容器改成卡片，欄名由 data-label 補上。 */
@@ -118,14 +148,19 @@ export function DataTable<T>({
   const page = Math.min(requested, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
   const hasActions = !!(menu || inline);
 
-  function toggle(key: string) {
+  function changeSort(next?: Sort) {
     setPage(0);
-    setSort((now) => (now?.key !== key ? { key, descending: false } : now.descending ? undefined : { key, descending: true }));
+    setSort(next);
+  }
+
+  function toggle(key: string) {
+    changeSort(sort?.key !== key ? { key, descending: false } : sort.descending ? undefined : { key, descending: true });
   }
 
   return (
     <>
       <div className="table" role="region" aria-label={caption} tabIndex={0}>
+        <CardSort caption={caption} columns={columns} sort={sort} onSort={changeSort} />
         <table>
           <thead>
             <tr>

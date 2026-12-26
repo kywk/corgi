@@ -1,11 +1,11 @@
-import { Suspense, useDeferredValue, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import type { Client, Fields } from '../api';
 import { renderCell } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
 import { Confirm, Empty, SkeletonRows, toast } from '../components/feedback';
 import { searchText } from '../format';
 import { label } from '../labels';
-import { ListError, ListTools, PageHeading } from '../list-tools';
+import { ListError, ListTools, PageHeading, useRowSearch } from '../list-tools';
 import { context, reviewAction, type Page } from '../pages';
 import { Editor, type PageProps } from '../resource-page';
 import { useResource, useResources } from '../resources';
@@ -47,16 +47,13 @@ function agentColumns(names: string[]): Column<UpstreamAgentSummary>[] {
 function useVisibleAgents(agents: UpstreamAgentSummary[] | undefined) {
   const { query } = useRoute();
   const { values: filter } = useFilters();
-  const needle = useDeferredValue(query).trim().toLowerCase();
-  return useMemo(
-    () =>
-      (agents ?? []).filter(
-        (agent) =>
-          Object.entries(filter).every(([key, value]) => String(fields(agent)[key]) === value) &&
-          searchText(agent).toLowerCase().includes(needle),
-      ),
-    [agents, filter, needle],
-  );
+  const matches = useRowSearch(agents, query);
+  return useMemo(() => {
+    const conditions = Object.entries(filter);
+    return (agents ?? []).filter((agent, i) =>
+      matches(i) && conditions.every(([key, value]) => String(fields(agent)[key]) === value),
+    );
+  }, [agents, filter, matches]);
 }
 
 interface AgentActions {

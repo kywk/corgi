@@ -1,8 +1,17 @@
-import type { ReactNode } from 'react';
+import { useDeferredValue, useMemo, type ReactNode } from 'react';
 import { ApiError } from './api';
 import { ErrorNotice } from './components/feedback';
+import { searchText } from './format';
 import type { Page } from './pages';
 import { navigate, useFilters, useRoute } from './router';
+
+/** 空查詢略過全文索引。輸入下一個字時沿用同一份資料的索引。 */
+export function useRowSearch(rows: readonly unknown[] | undefined, query: string) {
+  const needle = useDeferredValue(query).trim().toLowerCase();
+  const source = needle ? rows : undefined;
+  const index = useMemo(() => source?.map((row) => searchText(row).toLowerCase()), [source]);
+  return useMemo(() => (i: number) => !index || index[i].includes(needle), [index, needle]);
+}
 
 export function PageHeading({ page, children }: { page: Page; children?: ReactNode }) {
   return (
