@@ -1,9 +1,12 @@
+import { hasCapacity, OpenAttempts } from './Live';
 import { DataTable } from '../components/DataTable';
 import { basis, clock, levels, metrics, number, outcomes, percent, period, rate, sample, unit } from './format';
 import type { Distribution, Level, Summary, Live } from './types';
 
 export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string };
-export function Totals({ current, previous, level, zone, live }: Stats & { live?: Live }) {
+export function Totals({
+  current, previous, level, zone, live, incompleteCapacity,
+}: Stats & { live?: Live; incompleteCapacity?: boolean }) {
   const main = metrics(current, level);
   const prior = previous && metrics(previous, level);
   const slots = live?.agents;
@@ -35,13 +38,11 @@ export function Totals({ current, previous, level, zone, live }: Stats & { live?
         ))}
         {live && (
           <>
-            <div>
-              執行中<strong>{live.running.length} 筆</strong>
-            </div>
+            <OpenAttempts live={live} />
             <div>
               占用 / 總槽位
               <strong>
-                {slots?.length
+                {!incompleteCapacity && slots?.length && slots.every(hasCapacity)
                   ? slots.reduce((n, s) => n + s.occupied, 0) + ' / ' + slots.reduce((n, s) => n + s.slots, 0)
                   : '資料不足'}
               </strong>

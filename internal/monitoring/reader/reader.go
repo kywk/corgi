@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,8 +23,9 @@ type Scope struct{ WorkspaceID, ProjectID string }
 type Query struct {
 	WorkspaceID, ProjectID, SourceProjectID, GroupID string
 	Range                                            m.Window
-	Active                                           bool   // Include open work predating Range for live and insights.
-	TaskID                                           string // Detail only, requires both workspace and project.
+	TaskTimeout                                      time.Duration // Reaper timeout for live reads only.
+	Active                                           bool          // Include open work predating Range for live and insights.
+	TaskID                                           string        // Detail only, requires both workspace and project.
 }
 
 type GroupKey struct{ WorkspaceID, SourceProjectID, GroupID string }
@@ -97,7 +99,13 @@ func Read(ctx context.Context, db *pgxpool.Pool, scopes []Scope, q Query) (Resul
 		if q.Active {
 			keys += activeKeys
 		}
-		return r.loadFacts(ctx, tx, windowSQL+keys+closeKeys, selected.workspaces, selected.ids, q.Range.Start, q.Range.End, q.SourceProjectID, q.GroupID)
+		args := []any{selected.workspaces, selected.ids, q.Range.Start, q.Range.End, q.SourceProjectID, q.GroupID}
+		facts := factsSQL
+		if q.Active && q.TaskTimeout >= time.Microsecond {
+			facts = factColumns + liveDeadline + factRows
+			args = append(args, q.TaskTimeout.Microseconds())
+		}
+		return r.loadFacts(ctx, tx, windowSQL+keys+") k)"+facts+windowFilter, args...)
 	})
 	if err != nil {
 		return Result{}, err

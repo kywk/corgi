@@ -4,11 +4,34 @@ import { clock, known, number, percent, rate, sample, period } from './format';
 import { taskKey, type Open } from './Tasks';
 import type { Live, Snapshot } from './types';
 
+export function OpenAttempts({ live }: { live: Live }) {
+  const confirmed = live.running.length;
+  const unknown = live.dispatched?.length;
+  return (
+    <div>
+      已派工未結束<strong>{unknown == null ? '未知' : confirmed + unknown + ' 筆'}</strong>
+      <small>
+        已確認開始 {confirmed} 筆 · {unknown == null ? '未確認筆數未知' : '開始時間未知 ' + unknown + ' 筆'}
+      </small>
+    </div>
+  );
+}
+
+export function hasCapacity(s: Snapshot) {
+  if (!(s.slots > 0 && s.occupied >= 0 && s.occupied <= s.slots)) return false;
+  return s.connected === false || (s.connected && s.utilization != null);
+}
+
 function status(s: Snapshot) {
-  return !s.connected ? '離線' : !s.dispatchable ? '暫停派工' : s.utilization === 1 ? '滿載' : s.occupied ? '忙碌' : '閒置';
+  if (!hasCapacity(s)) return '未知';
+  if (!s.connected) return '離線';
+  if (s.utilization === 1) return '滿載';
+  if (!s.dispatchable) return '暫停派工';
+  return s.occupied ? '忙碌' : '閒置';
 }
 export function Load({ live, zone, open, compact = false }: { live: Live; zone: string; open: Open; compact?: boolean }) {
   const risk = new Set(live.timeoutRisk.map(taskKey));
+  const unknownDeadlines = live.activeTasks.filter((t) => !known(t.deadline)).length;
   const time = clock(zone);
   const running = new Set(live.running.map(taskKey));
   const paths = new Map<string, string[]>();
@@ -26,11 +49,11 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
           最久等待<strong>{number(live.longestWaitSeconds, ' 秒')}</strong>
         </div>
         <div>
-          逾時風險<strong>{risk.size} 筆</strong>
+          逾時風險
+          <strong>{unknownDeadlines && unknownDeadlines === live.activeTasks.length ? '未知' : risk.size + ' 筆'}</strong>
+          <small>已逾時或 1 分鐘內到期 · 期限未知 {unknownDeadlines} 筆</small>
         </div>
-        <div>
-          執行中<strong>{live.running.length} 筆</strong>
-        </div>
+        <OpenAttempts live={live} />
       </div>
       <h3>連線與派工</h3>
       {live.agents.length ? (
@@ -56,24 +79,24 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
               label: '連線',
               sort: status,
               render: (s) => (
-                <Badge tone={!s.connected ? 'bad' : s.dispatchable ? 'good' : 'warn'}>
-                  {s.connected ? '在線 · ' : ''}
+                <Badge tone={!hasCapacity(s) ? 'warn' : !s.connected ? 'bad' : s.dispatchable ? 'good' : 'warn'}>
+                  {hasCapacity(s) && s.connected ? '在線 · ' : ''}
                   {status(s)}
                 </Badge>
               ),
             },
-            { key: 'dispatch', label: '接受派工', render: (s) => (s.dispatchable ? '是' : '否') },
-            { key: 'slots', label: '占用 / 槽位', render: (s) => s.occupied + ' / ' + s.slots },
+            { key: 'dispatch', label: '接受派工', render: (s) => (!hasCapacity(s) ? '未知' : s.dispatchable ? '是' : '否') },
+            { key: 'slots', label: '占用 / 槽位', render: (s) => (hasCapacity(s) ? s.occupied + ' / ' + s.slots : '未知') },
             {
               key: 'usage',
               label: '使用率',
               sort: (s) => s.utilization ?? -1,
-              render: (s) => (s.utilization == null ? '資料不足' : percent(s.utilization)),
+              render: (s) => (!hasCapacity(s) || s.utilization == null ? '資料不足' : percent(s.utilization)),
             },
           ]}
         />
       ) : (
-        <p>沒有槽位資料。</p>
+        <p>容量未知，沒有可用的槽位資料。</p>
       )}
       {!compact && (
         <>
@@ -108,10 +131,12 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
                     known(t.queuedAt)
                       ? '排隊中'
                       : running.has(taskKey(t))
-                        ? '執行中'
+                        ? '執行中（已確認開始）'
                         : t.outcome === 'awaiting_input'
                           ? '等待補件'
-                          : '已派工',
+                          : paths.has(taskKey(t))
+                            ? '已派工（開始時間未知）'
+                            : '未知',
                 },
                 {
                   key: 'start',
