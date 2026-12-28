@@ -1,9 +1,7 @@
 package history
 
 import (
-	"fmt"
 	"net/url"
-	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	m "github.com/whippet/corgi/internal/monitoring"
 	"github.com/whippet/corgi/internal/monitoring/rollup"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func TestWeightedSummaryMatchesFacts(t *testing.T) {
@@ -55,18 +54,8 @@ func TestWeightedSummaryMatchesFacts(t *testing.T) {
 }
 
 func TestAuthorizedSeries(t *testing.T) {
-	dsn := os.Getenv("CORGI_HISTORY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
 	ctx := t.Context()
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("history_test_%d", time.Now().UnixNano())
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	db, err := pgxpool.New(ctx, testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,20 +66,9 @@ func TestAuthorizedSeries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
-	for _, name := range []string{"V3__monitoring_facts.sql", "V4__monitoring_capacity.sql", "V5__monitoring_rollups.sql"} {
-		sql, err := os.ReadFile("../../../db/migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec("BEGIN;" + string(sql) + "COMMIT;")
-	}
-	exec(`CREATE TABLE catalog_projects(workspace_id text,project_id text,parent_project_id text);
- CREATE TABLE catalog_upstream_agents(workspace_id text,project_id text,agent_id text);
- CREATE TABLE catalog_agent_group_members(workspace_id text,project_id text,agent_id text,group_id text);
- INSERT INTO catalog_projects VALUES ('w','p',null),('w','hidden','p'),('other','p',null);
- INSERT INTO catalog_upstream_agents VALUES ('w','p','a');
+	exec(`INSERT INTO identity_workspaces(workspace_id,name) VALUES ('w','W'),('other','O');
+ INSERT INTO catalog_projects(workspace_id,project_id,slug,name,parent_project_id) VALUES ('w','p','p','P',null),('w','hidden','h','H','p'),('other','op','op','P',null);
+ INSERT INTO catalog_upstream_agents(workspace_id,project_id,agent_id,alias,name,connection_mode,role) VALUES ('w','p','a','a','A','outbound','worker');
  INSERT INTO monitoring_task_facts(workspace_id,project_id,source_project_id,task_id,accepted_at,completed_at,outcome,target,revision,status,reason,attribution,evidence)
  SELECT workspace_id,project_id,'p','t','2026-01-01 23:59+08','2026-01-02 00:03+08','success','x','r','done','','','' FROM catalog_projects;
  INSERT INTO monitoring_attempt_facts(workspace_id,project_id,source_project_id,task_id,agent_id,dispatched_at,ended_at,outcome,attempt_id,reason,attribution,evidence,is_first,retry,reassigned)

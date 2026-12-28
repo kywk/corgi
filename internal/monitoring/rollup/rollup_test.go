@@ -1,29 +1,16 @@
 package rollup
 
 import (
-	"context"
-	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 func TestRollupReplayAndRebuild(t *testing.T) {
-	dsn := os.Getenv("CORGI_ROLLUP_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("rollup_test_%d", time.Now().UnixNano())
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, testdb.New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,15 +20,6 @@ func TestRollupReplayAndRebuild(t *testing.T) {
 		if _, err := db.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
 		}
-	}
-	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
-	for _, name := range []string{"V3__monitoring_facts.sql", "V4__monitoring_capacity.sql", "V5__monitoring_rollups.sql"} {
-		migration, err := os.ReadFile("../../../db/migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec("BEGIN;" + string(migration) + "COMMIT;")
 	}
 	exec(`INSERT INTO monitoring_task_facts(workspace_id,project_id,source_project_id,task_id,accepted_at,completed_at,outcome,target,revision,status,reason,attribution,evidence)
  SELECT 'w','p','s',id,'2026-01-01 23:59+08','2026-01-02 00:03+08','success','old','v1','done','','','' FROM generate_series(1,2) id;
@@ -100,5 +78,16 @@ func TestRollupReplayAndRebuild(t *testing.T) {
 	check("SELECT count(*) FROM monitoring_rollup_dirty", 2)
 	exec("ALTER TABLE monitoring_rollups DROP CONSTRAINT interrupt_batch")
 	drain()
+	verify()
+	// A batch acknowledges later duplicates of the minutes it rebuilds.
+	for range 3 {
+		if err := Rebuild(ctx, db, "w", start, start.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := ProcessBatch(ctx, db, 1); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	check("SELECT count(*) FROM monitoring_rollup_dirty", 0)
 	verify()
 }

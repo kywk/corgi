@@ -17,8 +17,11 @@ var minuteSQL string
 //go:embed merge.sql
 var mergeSQL string
 
-// ProcessBatch replaces affected buckets and acknowledges up to limit notifications
-// atomically. A single writer prevents concurrent replacements of the same day.
+// ProcessBatch replaces affected buckets and acknowledges their notifications
+// atomically. It claims up to limit notifications and returns that number. Later
+// duplicates of the same minutes are acknowledged too, because the rebuild reads
+// facts after claiming. A single writer prevents concurrent replacements of the
+// same day.
 func ProcessBatch(ctx context.Context, db *pgxpool.Pool, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, errors.New("rollup: limit must be positive")
@@ -36,8 +39,8 @@ func ProcessBatch(ctx context.Context, db *pgxpool.Pool, limit int) (int, error)
 		}
 		_, err := tx.Exec(ctx, `CREATE TEMP TABLE dirty_minutes ON COMMIT DROP AS
  WITH claimed AS (
- DELETE FROM monitoring_rollup_dirty WHERE id IN
- (SELECT id FROM monitoring_rollup_dirty ORDER BY id LIMIT $1)
+ DELETE FROM monitoring_rollup_dirty WHERE (workspace_id,bucket) IN
+ (SELECT workspace_id,bucket FROM (SELECT workspace_id,bucket FROM monitoring_rollup_dirty ORDER BY id LIMIT $1) q)
  RETURNING workspace_id,bucket)
  SELECT DISTINCT workspace_id,bucket,bucket+interval '1 minute' AS until FROM claimed`, n)
 		if err != nil {
