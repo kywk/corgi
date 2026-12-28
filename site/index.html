@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Corgi — 企業級 Agent Gateway（A2A v1.0 &amp; MCP）</title>
+  <meta
+    name="description"
+    content="Corgi 是可在地端高可用部署的企業級 Agent Gateway。集中管理 Workspace ⊃ Project 授權、雙人覆核發布、A2A v1.0 與 MCP 路由、槽位治理與 Execution Receipt 簽章稽核。"
+  />
+  <meta name="theme-color" content="#176B83" />
+  <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要內容</a>
+
+  <header class="site-header" data-site-header>
+    <div class="header-inner">
+      <a class="site-brand" href="#top">
+        <img class="corgi-mark" src="./assets/brand/mark.svg" width="38" height="38" alt="" />
+        <span class="site-brand-text">
+          <strong>Corgi</strong>
+          <span class="badge badge-info">v1.0.0-rc.1</span>
+        </span>
+      </a>
+
+      <nav class="site-nav" aria-label="主導覽">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18M3 12h18M3 18h18" />
+          </svg>
+          <span>選單</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#capabilities">核心能力</a></li>
+          <li><a href="#workbench">工作台預覽</a></li>
+          <li><a href="#architecture">部署架構</a></li>
+          <li><a href="#quickstart">快速開始</a></li>
+          <li><a href="#docs">文件與契約</a></li>
+          <li class="nav-cta-item">
+            <a class="button primary" href="https://github.com/kywk/corgi" target="_blank" rel="noopener noreferrer">
+              GitHub 專案
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 12h16m-6-6 6 6-6 6" />
+              </svg>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <!-- Hero: 延續管理台登入頁 55/45 品牌插畫比例與色票語彙 -->
+    <section id="top" class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow-row">
+            <span class="badge badge-info">企業級 Agent Gateway</span>
+            <span class="badge">地端高可用</span>
+            <span class="badge badge-good">A2A v1.0 · MCP</span>
+          </div>
+          <h1>集中治理企業 Agent 的授權、雙人覆核與標準路由</h1>
+          <p class="hero-lead">
+            Corgi 讓業務服務以 Workspace API Key 探索專案內核准的 Agent，透過標準 <strong>A2A v1.0</strong> 委派任務，或讓 AI Agent 經由 <strong>MCP Streamable HTTP</strong> 呼叫工具。所有多租戶隔離、雙人覆核、任務配額與 <code>receipt/v1</code> 簽章回條集中在 Gateway——<strong>不代理、也不保存任何 LLM API Key</strong>。
+          </p>
+
+          <div class="hero-actions">
+            <a class="button primary button-lg" href="#workbench">互動預覽管理台</a>
+            <a class="button button-lg" href="#quickstart">從空庫啟動與 SDK</a>
+            <a class="button quiet button-lg" href="https://github.com/kywk/corgi/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">閱讀系統規格</a>
+          </div>
+
+          <dl class="hero-metrics" aria-label="核心規格摘要">
+            <div>
+              <dt>範圍模型</dt>
+              <dd><code>Workspace ⊃ Project ⊃ Subproject</code></dd>
+            </div>
+            <div>
+              <dt>資料面協定</dt>
+              <dd>A2A HTTP / JSON-RPC / SSE · 專案 MCP</dd>
+            </div>
+            <div>
+              <dt>三語消費端 SDK</dt>
+              <dd>Go 1.26 · Node.js 20+ · Java 17+</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="hero-art-card">
+          <div class="hero-art-frame">
+            <img
+              src="./assets/brand/login-art-960.webp"
+              width="960"
+              height="540"
+              alt="Corgi Agent Gateway 架構插畫：左側業務 API、程式碼與資料庫經由 Corgi Gateway 完成識別、授權與路由，分派至右側多個上游 Agent。"
+              fetchpriority="high"
+            />
+          </div>
+          <figcaption>
+            Corgi 正式品牌視覺：Identify → Authorize → Route。插畫內數值僅作視覺示意，實際執行指標與覆核狀態於管理台總覽呈現。
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 核心能力與架構邊界 -->
+    <section id="capabilities" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>專注 Gateway 邊界：把治理集中，把模型留在外部</h2>
+          <p>
+            v2 架構採用純粹的 Agent Gateway 定位（方案 B），REST 路徑沿用已凍結的 <code>/v1</code> OpenAPI 3.1 契約。上游外部 Agent 自行直連企業既有 LLM Gateway，Corgi 專責安全邊界、調度與稽核。
+          </p>
+        </div>
+
+        <div class="capability-grid">
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l7 3v5c0 4-3 7-7 10-4-3-7-6-7-10V6z M9 12l2 2 4-4" />
+              </svg>
+              <span>多租戶授權與 Subproject 隔離</span>
+            </h3>
+            <p>
+              Workspace 管理 Access Client、API Key 與逐專案授權。知道 URL 或 Task ID 不授予存取權；單層 Subproject 支援消費端以 <code>Idempotency-Key</code> 佈建，繼承母案核准目標同時嚴格隔離任務與回條。
+            </p>
+            <ul class="tags">
+              <li>Workspace ⊃ Project</li>
+              <li>單層子專案</li>
+              <li>RBAC 角色分權</li>
+            </ul>
+          </article>
+
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 14l3-9h12l3 9v5H3z M3 14h6l1 2h4l1-2h6" />
+              </svg>
+              <span>雙人覆核與 Skill / Harness 版本鎖定</span>
+            </h3>
+            <p>
+              統一管理 Direct（直連）與 Outbound（反向連線）上游 Agent 與群組。發布與啟停強制雙人覆核（申請人不得自審），掛載的 Skill 與 Harness 固定版本，並定期比對 Direct Agent Card 漂移。
+            </p>
+            <ul class="tags">
+              <li>Dual Review</li>
+              <li>Agent Card 比對</li>
+              <li>版本撤銷警示</li>
+            </ul>
+          </article>
+
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 3h6v6H9z M3 15h6v6H9z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3" />
+              </svg>
+              <span>標準 A2A v1.0、MCP 與工頭／工班委派</span>
+            </h3>
+            <p>
+              提供 Agent Card、A2A HTTP/JSON-RPC/SSE 串流與專案 MCP 端點。透過 <code>manager-dispatch/v1</code> 支援工頭查詢花名冊並委派子任務（深度上限 8 層、防循環），搭配 <code>input-required</code> 補件釋放槽位。
+            </p>
+            <ul class="tags">
+              <li>A2A SSE 串流</li>
+              <li>MCP Streamable HTTP</li>
+              <li>Ed25519 receipt/v1</li>
+            </ul>
+          </article>
+
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12h5l3-8 4 16 3-8h5" />
+              </svg>
+              <span>執行監控、四層預算與交易式稽核</span>
+            </h3>
+            <p>
+              從專案、發布目標與上游嘗試三個視角追蹤即時佇列、P95 耗時、忙碌率與改派歷程。內建四層任務／成本預算與 <code>usage/v1</code> 帳本，所有管理異動與稽核在同一筆資料庫交易完成。
+            </p>
+            <ul class="tags">
+              <li>events → facts → rollups</li>
+              <li>四層預算配額</li>
+              <li>HMAC Webhook</li>
+            </ul>
+          </article>
+        </div>
+
+        <aside class="panel boundary-banner" aria-label="設計邊界聲明">
+          <div class="boundary-item">
+            <span class="badge badge-good">Corgi 負責</span>
+            <p>多租戶授權、雙人覆核發布、A2A／MCP 標準路由、槽位與租約回收、Ed25519 執行回條簽章、即時監控與交易式稽核。</p>
+          </div>
+          <div class="boundary-item">
+            <span class="badge badge-warn">刻意留在外部</span>
+            <p>不代理 LLM 推論請求、不保存 LLM API Key、不維護模型目錄或費率表；上游 Agent 透過 <code>corgi-bridge</code> 或直連企業既有 LLM Gateway。</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 互動式管理台預覽：使用實際 Corgi 管理台外框（深色 --rail 側欄 + 頂列 + 面板 + 原生表格與窄版卡片） -->
+    <section id="workbench" class="section section-tinted">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <h2>實際管理台 UI／UX 互動預覽</h2>
+            <p>
+              完全沿用 Corgi 專案工作台（<code>DESIGN.md</code>）的 <code>--rail</code> 深色側欄、頂列範圍切換、白底面板、狀態標籤與響應式表格。下方畫面可切換側欄頁面與工作區範圍，體驗實際操作語彙。
+            </p>
+          </div>
+          <span class="badge badge-warn">示範資料（合成範例）</span>
+        </div>
+
+        <div class="wb-shell" data-workbench>
+          <!-- 左側深色導覽列（比照 ui/admin/src/sidebar.tsx 與 navigation.css） -->
+          <div class="wb-rail" aria-label="管理台範例側欄">
+            <div class="wb-brand-row">
+              <div class="wb-brand">
+                <img class="corgi-mark" src="./assets/brand/mark.svg" width="32" height="32" alt="" />
+                <span>Corgi</span>
+              </div>
+              <span class="wb-demo-chip">Demo</span>
+            </div>
+
+            <div class="wb-nav-scroll" role="tablist" aria-label="管理台預覽頁面" aria-orientation="vertical">
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-overview"
+                class="wb-nav-item"
+                aria-selected="true"
+                data-wb-view="overview"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h8v8H3z M15 3h6v8h-6z M3 15h8v6H3z M15 15h6v6h-6z" /></svg>
+                <span>總覽</span>
+              </button>
+
+              <small class="wb-group">AI 管理</small>
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-agents"
+                class="wb-nav-item"
+                aria-selected="false"
+                data-wb-view="agents"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7v7H4z M15 5h5 M15 10h5 M4 15h7v5H4z M15 15h5 M15 20h5" /></svg>
+                <span>上游 Agent</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-reviews"
+                class="wb-nav-item"
+                aria-selected="false"
+                data-wb-view="reviews"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14l3-9h12l3 9v5H3z M3 14h6l1 2h4l1-2h6" /></svg>
+                <span>雙人覆核</span>
+                <span class="wb-pill" data-pending-count>2</span>
+              </button>
+
+              <small class="wb-group">監控與分析</small>
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-monitor"
+                class="wb-nav-item"
+                aria-selected="false"
+                data-wb-view="monitor"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5" /></svg>
+                <span>即時監控</span>
+              </button>
+            </div>
+
+            <div class="wb-rail-foot">
+              <span class="wb-actor">workspace admin · 示範帳號</span>
+            </div>
+          </div>
+
+          <!-- 右側頂列 + 主工作區（比照 ui/admin/src/topbar.tsx 與 shell.css） -->
+          <div class="wb-content">
+            <div class="wb-topbar">
+              <div class="wb-scope-controls">
+                <label class="sr-only" for="wb-project-select">切換示範專案</label>
+                <span class="wb-ws-label">工作區：<strong>平台營運部</strong></span>
+                <select id="wb-project-select" data-wb-project>
+                  <option value="alpha">專案：文件分析（alpha）</option>
+                  <option value="qa">專案：品質檢查（qa-suite）</option>
+                </select>
+              </div>
+              <div class="wb-search-pill" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6" /></svg>
+                <span>快速前往</span>
+                <kbd>⌘K</kbd>
+              </div>
+            </div>
+
+            <div class="wb-main">
+              <!-- Panel 1: 總覽 -->
+              <div
+                class="wb-view"
+                role="tabpanel"
+                aria-labelledby="wb-tab-overview"
+                data-wb-panel="overview"
+              >
+                <div class="wb-heading">
+                  <div>
+                    <h3>總覽</h3>
+                    <p class="faint" data-scope-caption>範圍：平台營運部 / 文件分析（alpha） · 以下為合成示範資料</p>
+                  </div>
+                  <span class="badge badge-good">Gateway 正常</span>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="panel-head">
+                    <h4>執行概況（近 24 小時）</h4>
+                    <span class="faint">單位：任務數 · 分母為已結束任務</span>
+                  </div>
+                  <div class="kpi-grid">
+                    <div class="kpi-card">
+                      <span class="kpi-label">外部呼叫任務</span>
+                      <strong class="kpi-value" data-kpi="tasks">1,428</strong>
+                      <span class="faint">含 186 筆子專案委派</span>
+                    </div>
+                    <div class="kpi-card">
+                      <span class="kpi-label">任務成功率</span>
+                      <strong class="kpi-value" data-kpi="rate">99.4%</strong>
+                      <span class="badge badge-good">1,419 / 1,428</span>
+                    </div>
+                    <div class="kpi-card">
+                      <span class="kpi-label">P95 回應耗時</span>
+                      <strong class="kpi-value" data-kpi="p95">4.82 秒</strong>
+                      <span class="faint">改派率 1.2%</span>
+                    </div>
+                    <div class="kpi-card">
+                      <span class="kpi-label">在線外連槽位</span>
+                      <strong class="kpi-value" data-kpi="slots">18 / 24</strong>
+                      <span class="faint">佇列等待 0 件</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="panel-head">
+                    <h4>需要處理</h4>
+                    <span class="faint">工作區與目前專案的待辦提醒</span>
+                  </div>
+                  <div class="tasks">
+                    <section class="task">
+                      <h5>待我覆核 <span class="badge badge-warn" data-pending-badge>2</span></h5>
+                      <ul>
+                        <li>
+                          <strong>發布上游 Agent · doc-summarizer</strong>
+                          <small>林工程師，28 分鐘前 · 掛載 2 項技能</small>
+                        </li>
+                        <li>
+                          <strong>啟用群組 · review-crew</strong>
+                          <small>陳主管，2 小時前 · 含 3 位工班</small>
+                        </li>
+                      </ul>
+                    </section>
+                    <section class="task">
+                      <h5>30 天內到期的 Key <span class="badge badge-warn">1</span></h5>
+                      <ul>
+                        <li>
+                          <strong>portal-prod-key-2026</strong>
+                          <small>12 天後到期 · 平台服務群</small>
+                        </li>
+                      </ul>
+                    </section>
+                    <section class="task">
+                      <h5>離線的上游 Agent <span class="badge badge-good">0</span></h5>
+                      <p class="faint">已發布的外連 Agent 都在線上。</p>
+                    </section>
+                  </div>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="panel-head">
+                    <h4>用戶端呼叫網址（示範端點）</h4>
+                    <span class="faint">實際可用目標請以消費端探索目錄為準</span>
+                  </div>
+                  <div class="endpoints">
+                    <div class="copy-line">
+                      <span>探索目錄</span>
+                      <code data-endpoint="catalog">https://gateway.example.com/v1/projects/alpha/agents</code>
+                      <button type="button" class="copy" data-copy-target="catalog">複製</button>
+                    </div>
+                    <div class="copy-line">
+                      <span>專案 MCP</span>
+                      <code data-endpoint="mcp">https://gateway.example.com/v1/projects/alpha/mcp</code>
+                      <button type="button" class="copy" data-copy-target="mcp">複製</button>
+                    </div>
+                    <div class="copy-line">
+                      <span>驗簽 JWKS</span>
+                      <code data-endpoint="jwks">https://gateway.example.com/v1/.well-known/jwks.json</code>
+                      <button type="button" class="copy" data-copy-target="jwks">複製</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 2: 上游 Agent -->
+              <div
+                class="wb-view"
+                role="tabpanel"
+                aria-labelledby="wb-tab-agents"
+                data-wb-panel="agents"
+                hidden
+              >
+                <div class="wb-heading">
+                  <div>
+                    <h3>上游 Agent</h3>
+                    <p class="faint">分開顯示發布狀態與執行狀態，並追蹤掛載版本與 Agent Card 一致性。</p>
+                  </div>
+                  <span class="badge badge-info">共 4 筆（示範）</span>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="table-wrap">
+                    <table>
+                      <caption class="sr-only">上游 Agent 示範清單</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">名稱與別名</th>
+                          <th scope="col">連線／角色</th>
+                          <th scope="col">發布狀態</th>
+                          <th scope="col">執行狀態</th>
+                          <th scope="col">掛載與 Card 檢查</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th scope="row">
+                            文件摘要工頭
+                            <small><code>doc-orchestrator</code></small>
+                          </th>
+                          <td data-label="連線／角色">Outbound · 工頭</td>
+                          <td data-label="發布狀態"><span class="badge badge-good">已發布</span></td>
+                          <td data-label="執行狀態"><span class="badge badge-good">在線（6/8 槽）</span></td>
+                          <td data-label="掛載與 Card 檢查">2 技能 v1.4 · 正常</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">
+                            合約條款分析員
+                            <small><code>clause-reader</code></small>
+                          </th>
+                          <td data-label="連線／角色">Outbound · 工班</td>
+                          <td data-label="發布狀態"><span class="badge badge-good">已發布</span></td>
+                          <td data-label="執行狀態"><span class="badge badge-good">在線（4/6 槽）</span></td>
+                          <td data-label="掛載與 Card 檢查">1 Harness v2.1 · 正常</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">
+                            合規查核服務
+                            <small><code>compliance-direct</code></small>
+                          </th>
+                          <td data-label="連線／角色">Direct · 工班</td>
+                          <td data-label="發布狀態"><span class="badge badge-good">已發布</span></td>
+                          <td data-label="執行狀態"><span class="badge badge-warn">Card 已漂移</span></td>
+                          <td data-label="掛載與 Card 檢查"><code>cardDrifted</code> 稽核已記錄</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">
+                            新版摘要測試
+                            <small><code>doc-summarizer</code></small>
+                          </th>
+                          <td data-label="連線／角色">Outbound · 工班</td>
+                          <td data-label="發布狀態"><span class="badge badge-warn">待覆核</span></td>
+                          <td data-label="執行狀態"><span class="badge badge-good">在線（4/4 槽）</span></td>
+                          <td data-label="掛載與 Card 檢查">新增 2 項技能待審</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 3: 雙人覆核 -->
+              <div
+                class="wb-view"
+                role="tabpanel"
+                aria-labelledby="wb-tab-reviews"
+                data-wb-panel="reviews"
+                hidden
+              >
+                <div class="wb-heading">
+                  <div>
+                    <h3>雙人覆核</h3>
+                    <p class="faint">申請人不能核准自己的申請；核准後原子更新消費端探索目錄。點擊按鈕可體驗狀態回饋。</p>
+                  </div>
+                  <button type="button" class="quiet" data-reset-reviews>重設示範狀態</button>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="review-list" data-review-list>
+                    <article class="review-item" data-review-id="rev-1">
+                      <div class="review-meta">
+                        <div class="review-title-row">
+                          <h4>發布上游 Agent：<code>doc-summarizer</code></h4>
+                          <span class="badge badge-warn" data-review-status>待覆核</span>
+                        </div>
+                        <p class="faint">申請人：林工程師 · 目標版本 v3 · 掛載異動：新增 <code>pdf-extract@1.2</code>、更換 <code>cite-format@2.0</code></p>
+                      </div>
+                      <div class="review-actions">
+                        <button type="button" class="primary" data-review-action="approved">核准</button>
+                        <button type="button" class="danger" data-review-action="rejected">退回</button>
+                      </div>
+                    </article>
+
+                    <article class="review-item" data-review-id="rev-2">
+                      <div class="review-meta">
+                        <div class="review-title-row">
+                          <h4>啟用群組：<code>review-crew</code></h4>
+                          <span class="badge badge-warn" data-review-status>待覆核</span>
+                        </div>
+                        <p class="faint">申請人：陳主管 · 成員：<code>clause-reader</code>、<code>compliance-direct</code>（各自保留已核准掛載）</p>
+                      </div>
+                      <div class="review-actions">
+                        <button type="button" class="primary" data-review-action="approved">核准</button>
+                        <button type="button" class="danger" data-review-action="rejected">退回</button>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 4: 即時監控 -->
+              <div
+                class="wb-view"
+                role="tabpanel"
+                aria-labelledby="wb-tab-monitor"
+                data-wb-panel="monitor"
+                hidden
+              >
+                <div class="wb-heading">
+                  <div>
+                    <h3>即時監控與任務歷程</h3>
+                    <p class="faint">先看佇列與最久等待，再看嘗試改派與簽章回條；缺容量觀測時明確標示「資料不足」。</p>
+                  </div>
+                  <span class="badge badge-info">單向彙總：events → facts → rollups</span>
+                </div>
+
+                <div class="panel wb-panel">
+                  <div class="table-wrap">
+                    <table>
+                      <caption class="sr-only">最近任務與嘗試歷程示範</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">任務 ID</th>
+                          <th scope="col">發布目標</th>
+                          <th scope="col">嘗試次數與改派</th>
+                          <th scope="col">耗時</th>
+                          <th scope="col">狀態與回條</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th scope="row"><code>tsk_01j9x4k2</code></th>
+                          <td data-label="發布目標"><code>doc-orchestrator</code></td>
+                          <td data-label="嘗試次數與改派">第 2 次成功（第 1 次租約逾時改派）</td>
+                          <td data-label="耗時" class="numeric">5.14 秒</td>
+                          <td data-label="狀態與回條"><span class="badge badge-good">completed</span> <span class="badge badge-info">receipt/v1</span></td>
+                        </tr>
+                        <tr>
+                          <th scope="row"><code>tsk_01j9x4m8</code></th>
+                          <td data-label="發布目標"><code>clause-reader</code></td>
+                          <td data-label="嘗試次數與改派">第 1 次 · 等待補件釋放槽位後續接</td>
+                          <td data-label="耗時" class="numeric">1 分 12 秒</td>
+                          <td data-label="狀態與回條"><span class="badge badge-good">completed</span> <span class="badge badge-info">usage/v1</span></td>
+                        </tr>
+                        <tr>
+                          <th scope="row"><code>tsk_01j9x4p1</code></th>
+                          <td data-label="發布目標"><code>compliance-direct</code></td>
+                          <td data-label="嘗試次數與改派">第 1 次 · 執行中</td>
+                          <td data-label="耗時" class="numeric">840 毫秒</td>
+                          <td data-label="狀態與回條"><span class="badge badge-info">working</span></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 部署架構與四種模式 -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>單一執行檔、四種部署角色，地端高可用零負擔</h2>
+          <p>
+            專案提供 <code>corgi-gateway</code>、<code>corgi-bridge</code> 與 <code>corgi</code> CLI 三支執行檔。小型環境直接以 <code>--mode=all</code> 啟動；高可用環境可依角色水平擴充，共享 PostgreSQL HA、Redis HA 與 S3／MinIO。
+          </p>
+        </div>
+
+        <div class="arch-flow panel" aria-label="Corgi 系統資料流">
+          <div class="arch-column">
+            <span class="badge badge-info">消費端（Downstream）</span>
+            <h3>業務服務與 AI Agent</h3>
+            <ul>
+              <li>Go / Node.js / Java SDK 與 <code>corgi</code> CLI</li>
+              <li>Workspace API Key + <code>ETag</code> 目錄探索</li>
+              <li>A2A v1.0 HTTP / JSON-RPC / SSE · 專案 MCP</li>
+              <li>離線驗證 Ed25519 <code>receipt/v1</code> 與 Card 簽章</li>
+            </ul>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-column arch-column-core">
+            <span class="badge badge-good">Corgi Agent Gateway</span>
+            <h3>控制面 · 資料面 · Worker</h3>
+            <ul>
+              <li>Workspace ⊃ Project ⊃ Subproject 授權邊界</li>
+              <li>雙人覆核發布、四層預算、<code>ExpiryReaper</code> 租約回收</li>
+              <li>Redis HA 原子槽位 Lua 腳本 · PostgreSQL HA 交易稽核</li>
+              <li>Outbound WebSocket／Long-Poll 反向通道與 MinIO 成果</li>
+            </ul>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-column">
+            <span class="badge">上游（Upstream）</span>
+            <h3>Direct 與 Outbound Agent</h3>
+            <ul>
+              <li>Direct：受信任內網白名單 + AES-256-GCM 憑證輪替</li>
+              <li>Outbound：<code>corgi-bridge mcp</code> / <code>a2a-proxy</code></li>
+              <li>OpenCode · Pi · Hermes · Freehand 開箱範例</li>
+              <li>自行直連企業既有 LLM Gateway 執行推理</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="panel modes-panel">
+          <div class="panel-head">
+            <h3><code>corgi-gateway --mode</code> 部署角色對照</h3>
+            <span class="faint">四種模式均提供 <code>/healthz</code> 與 <code>/readyz</code></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption class="sr-only">corgi-gateway 四種部署模式職責對照表</caption>
+              <thead>
+                <tr>
+                  <th scope="col">參數</th>
+                  <th scope="col">核心職責</th>
+                  <th scope="col">適用情境</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>--mode=all</code> <span class="badge badge-info">預設</span></th>
+                  <td data-label="核心職責">同時執行控制面、資料面與背景工作</td>
+                  <td data-label="適用情境">單機評估、開發測試或中小型雙節點 HA</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>--mode=control-plane</code></th>
+                  <td data-label="核心職責">OpenAPI 3.1 REST、管理台 UI、探索、子案佈建與 Outbound 反向連線通道</td>
+                  <td data-label="適用情境">隔離管理流量與長連線外連通道</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>--mode=data-plane</code></th>
+                  <td data-label="核心職責">Agent Card、A2A HTTP+JSON／JSON-RPC／SSE 與專案 MCP 入口</td>
+                  <td data-label="適用情境">依業務請求量獨立水平擴展</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>--mode=worker</code></th>
+                  <td data-label="核心職責"><code>ExpiryReaper</code> 租約回收、Webhook 投遞、Agent Card 漂移比對與監控彙總</td>
+                  <td data-label="適用情境">專責背景排程，HTTP 僅開放健康檢查</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 快速開始與三語 SDK（依 Modern Web Guidance tabs 規範實作） -->
+    <section id="quickstart" class="section section-tinted">
+      <div class="container">
+        <div class="section-head">
+          <h2>快速開始與三語 SDK</h2>
+          <p>
+            資料庫由 Flyway V1 遷移至最新版；三語消費端 SDK 內建目錄探索、A2A 串流、按訊息鍵查回（<code>recovery/v1</code>）與離線驗簽（<code>receipt/v1</code>）。
+          </p>
+        </div>
+
+        <div class="panel code-tabs" data-tabs>
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="快速開始與 SDK 範例">
+            <button type="button" role="tab" id="tab-gateway" aria-selected="true" focusgroupstart>從空庫啟動</button>
+            <button type="button" role="tab" id="tab-go" aria-selected="false">Go SDK</button>
+            <button type="button" role="tab" id="tab-node" aria-selected="false">Node.js SDK</button>
+            <button type="button" role="tab" id="tab-java" aria-selected="false">Java SDK</button>
+            <button type="button" role="tab" id="tab-bridge" aria-selected="false">corgi-bridge</button>
+          </div>
+
+          <div class="tab-panels">
+            <div role="tabpanel" aria-labelledby="tab-gateway" tabindex="0">
+              <div class="code-card">
+                <div class="code-card-head">
+                  <span>PostgreSQL + Redis + MinIO 就緒後執行 Flyway 遷移並啟動 Gateway</span>
+                  <button type="button" class="copy" data-copy-code="code-gateway">複製</button>
+                </div>
+                <pre><code id="code-gateway"># 1. 注入 Flyway 與 Gateway 連線（完整範例見 deploy/gateway.env.example）
+export GATEWAY_DATABASE_URL="postgres://corgi:example_pass@127.0.0.1:5432/corgi?sslmode=disable"
+export GATEWAY_REDIS_ADDRS="127.0.0.1:6379"
+export GATEWAY_PUBLIC_URL="https://gateway.example.com"
+export GATEWAY_ENCRYPTION_KEYS="v1:$(openssl rand -base64 32)"
+export GATEWAY_SIGNING_SEED="$(openssl rand -base64 32)"
+
+# 2. 執行 Flyway 遷移與驗證
+scripts/flyway.sh migrate
+scripts/flyway.sh validate
+
+# 3. 啟動 Gateway（同時提供管理台 /admin/ 與 A2A / MCP 入口）
+go run ./cmd/corgi-gateway --mode=all</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-go" hidden="until-found">
+              <div class="code-card">
+                <div class="code-card-head">
+                  <span>Go 1.26+ · <code>github.com/kywk/corgi/sdks/go</code></span>
+                  <button type="button" class="copy" data-copy-code="code-go">複製</button>
+                </div>
+                <pre><code id="code-go">import "github.com/kywk/corgi/sdks/go"
+
+client := corgi.NewClient("https://gateway.example.com", os.Getenv("CORGI_TOKEN"))
+agent, err := client.GetAgent(ctx, "alpha", "doc-orchestrator")
+if err != nil {
+    log.Fatal(err)
+}
+
+// 送出標準 A2A v1.0 任務（支援 SSE 串流與 receipt/v1 離線驗簽）
+resp, err := client.SendMessage(ctx, agent, corgi.SendMessageRequest{
+    Message: corgi.Message{
+        MessageID: messageID,
+        Role:      "ROLE_USER",
+        Parts:     []corgi.Part{{Data: map[string]any{"text": "整理會議紀錄"}}},
+    },
+})</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-node" hidden="until-found">
+              <div class="code-card">
+                <div class="code-card-head">
+                  <span>Node.js 20+ ESM · <code>@whippet/corgi-sdk</code></span>
+                  <button type="button" class="copy" data-copy-code="code-node">複製</button>
+                </div>
+                <pre><code id="code-node">import { randomUUID } from 'node:crypto'
+import { Client } from '@whippet/corgi-sdk'
+
+const client = new Client('https://gateway.example.com', process.env.CORGI_TOKEN)
+const agent = await client.getAgent('alpha', 'doc-orchestrator')
+
+const result = await client.sendMessage(agent, {
+  message: {
+    messageId: randomUUID(),
+    role: 'ROLE_USER',
+    parts: [{ data: { text: '整理會議紀錄' } }],
+  },
+})</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-java" hidden="until-found">
+              <div class="code-card">
+                <div class="code-card-head">
+                  <span>JDK 17+ · <code>com.whippet.corgi.sdk.Client</code></span>
+                  <button type="button" class="copy" data-copy-code="code-java">複製</button>
+                </div>
+                <pre><code id="code-java">import com.whippet.corgi.sdk.Client;
+import java.util.*;
+
+var client = new Client("https://gateway.example.com", System.getenv("CORGI_TOKEN"));
+var agent = client.getAgent("alpha", "doc-orchestrator");
+
+var message = Map.of(
+    "messageId", UUID.randomUUID().toString(),
+    "role", "ROLE_USER",
+    "parts", List.of(Map.of("data", Map.of("text", "整理會議紀錄")))
+);
+var result = client.sendMessage(agent, Map.of("message", message));</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-bridge" hidden="until-found">
+              <div class="code-card">
+                <div class="code-card-head">
+                  <span>上游反向橋接器 · 支援 OpenCode / Pi / Hermes / Freehand（憑證隔離於 Bridge 行程內）</span>
+                  <button type="button" class="copy" data-copy-code="code-bridge">複製</button>
+                </div>
+                <pre><code id="code-bridge"># 建置輕量橋接器（支援 mcp 與 a2a-proxy 雙模式）
+go build -o /usr/local/bin/corgi-bridge ./cmd/corgi-bridge
+
+# 搭配 --token-file 隔離憑證，不暴露給 LLM
+export CORGI_GATEWAY_URL="https://gateway.example.com"
+corgi-bridge mcp \
+  --token-file /etc/corgi/agent-token \
+  --agent-card ./agent-card.worker.json</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 文件與契約入口 -->
+    <section id="docs" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>完整規格、契約與整合指南</h2>
+          <p>所有對外介面以單一 OpenAPI 3.1 與標準 A2A 擴充契約為準，v1 契約自 <code>1.0.0-rc.1</code> 起凍結，僅做相容新增。</p>
+        </div>
+
+        <div class="docs-grid">
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">
+            <span class="badge badge-info">核心規格</span>
+            <h3>系統規格（SPEC.md）</h3>
+            <p>架構邊界、授權模型、雙人覆核、任務狀態機與程式分工全覽。</p>
+          </a>
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/contracts/openapi-v1.json" target="_blank" rel="noopener noreferrer">
+            <span class="badge badge-info">REST 契約</span>
+            <h3>OpenAPI 3.1（v1）</h3>
+            <p>唯一 REST 契約來源，涵蓋管理操作、消費端探索與子專案佈建。</p>
+          </a>
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/docs/guides/consumer-integration.md" target="_blank" rel="noopener noreferrer">
+            <span class="badge badge-good">消費端</span>
+            <h3>串接與離線驗簽指南</h3>
+            <p>A2A SSE 串流、按訊息鍵查回、Agent Card 與 <code>receipt/v1</code> 離線驗證。</p>
+          </a>
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/docs/guides/upstream-agent-integration.md" target="_blank" rel="noopener noreferrer">
+            <span class="badge badge-good">上游整合</span>
+            <h3>上游 Agent 與 Bridge 指南</h3>
+            <p>Direct／Outbound 接入、工頭／工班委派與 OpenCode、Pi、Hermes、Freehand 範例。</p>
+          </a>
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/DESIGN.md" target="_blank" rel="noopener noreferrer">
+            <span class="badge">UI／UX</span>
+            <h3>管理台設計規範</h3>
+            <p>色票、側欄密度、WCAG 2.2 AA 驗收條件與監控分析呈現規則。</p>
+          </a>
+          <a class="panel doc-card" href="https://github.com/kywk/corgi/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">
+            <span class="badge">維運部署</span>
+            <h3>地端 HA 部署與遷移</h3>
+            <p>Flyway 遷移序列、多節點高可用架構、金鑰輪替與監控升級計畫。</p>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="corgi-mark" src="./assets/brand/mark.svg" width="32" height="32" alt="" />
+        <div>
+          <strong>Corgi Agent Gateway</strong>
+          <p>地端高可用企業級 Agent Gateway · 視覺語彙同步自專案實際管理台 <code>DESIGN.md</code>。</p>
+        </div>
+      </div>
+      <nav class="footer-links" aria-label="頁尾連結">
+        <a href="https://github.com/kywk/corgi" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/kywk/corgi/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">變更紀錄</a>
+        <a href="https://github.com/kywk/corgi/blob/main/GLOSSARY.md" target="_blank" rel="noopener noreferrer">領域詞彙</a>
+        <a href="https://github.com/kywk/corgi/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div class="toast" role="status" aria-live="polite" aria-atomic="true" data-toast hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
