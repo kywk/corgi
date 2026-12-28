@@ -255,7 +255,7 @@ func (h upstreamHandler) applyUpdateCredential(q catalog.Scope, cur catalog.Upst
 	if h.cfg.KeyRing == nil {
 		return status(500)
 	}
-	plain := []byte{}
+	var plain []byte
 	if cred.Set {
 		plain = []byte(*cred.Value)
 	} else {

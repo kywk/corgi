@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -190,6 +191,38 @@ func (child Child) view(detail bool) map[string]any {
 
 var externalID = regexp.MustCompile("^[A-Za-z0-9_.-]{1,128}$")
 
+func (c Config) listSubprojects(ctx context.Context, w http.ResponseWriter, q url.Values, who Caller) error {
+	var err error
+	f := Filter{q.Get("externalProjectId"), q.Get("status"), q.Get("cursor"), 50}
+	if q.Has("limit") {
+		f.Limit, err = strconv.Atoi(q.Get("limit"))
+	}
+	if err != nil || f.Limit < 1 || f.Limit > 100 || q.Has("cursor") && f.Cursor == "" || q.Has("externalProjectId") && !externalID.MatchString(f.ExternalProjectID) {
+		return status(400)
+	}
+	switch f.Status {
+	case "ARCHIVED", "SUSPENDED", "AVAILABLE", "PARTIALLY_AVAILABLE", "PENDING_CONFIGURATION", "UNAVAILABLE", "":
+	default:
+		return status(400)
+	}
+	children, next, err := c.Subprojects.List(ctx, who, f)
+	if err != nil {
+		return err
+	}
+	items := make([]any, 0, len(children))
+	for _, ch := range children {
+		if !ch.belongs(who, ch.ProjectID) {
+			return identity.ErrDenied
+		}
+		items = append(items, ch.view(false))
+	}
+	var cursor *string
+	if next != "" {
+		cursor = &next
+	}
+	return respond(w, 200, map[string]any{"subprojects": items, "nextCursor": cursor})
+}
+
 func (c Config) tenant(w http.ResponseWriter, r *http.Request, op route, who Caller) error {
 	s := c.Subprojects
 	if s == nil {
@@ -222,35 +255,7 @@ func (c Config) tenant(w http.ResponseWriter, r *http.Request, op route, who Cal
 		}
 		id = child.ProjectID
 	case "listSubprojects":
-		q := in.Query
-		f := Filter{q.Get("externalProjectId"), q.Get("status"), q.Get("cursor"), 50}
-		if q.Has("limit") {
-			f.Limit, err = strconv.Atoi(q.Get("limit"))
-		}
-		if err != nil || f.Limit < 1 || f.Limit > 100 || q.Has("cursor") && f.Cursor == "" || q.Has("externalProjectId") && !externalID.MatchString(f.ExternalProjectID) {
-			return status(400)
-		}
-		switch f.Status {
-		case "ARCHIVED", "SUSPENDED", "AVAILABLE", "PARTIALLY_AVAILABLE", "PENDING_CONFIGURATION", "UNAVAILABLE", "":
-		default:
-			return status(400)
-		}
-		children, next, err := s.List(ctx, who, f)
-		if err != nil {
-			return err
-		}
-		items := make([]any, 0, len(children))
-		for _, ch := range children {
-			if !ch.belongs(who, ch.ProjectID) {
-				return identity.ErrDenied
-			}
-			items = append(items, ch.view(false))
-		}
-		var cursor *string
-		if next != "" {
-			cursor = &next
-		}
-		return respond(w, 200, map[string]any{"subprojects": items, "nextCursor": cursor})
+		return c.listSubprojects(ctx, w, in.Query, who)
 	default:
 		child, err = s.Get(ctx, who, id)
 		if err != nil {

@@ -120,6 +120,43 @@ func Mount(mux *http.ServeMux, h http.Handler) {
 	}
 }
 
+// negotiate echoes each supported extension once and counts recovery requests,
+// which configureRecovery validates separately.
+func (h handler) negotiate(w http.ResponseWriter, r *http.Request) (recovery int) {
+	for _, header := range r.Header.Values("A2A-Extensions") {
+		for uri := range strings.SplitSeq(header, ",") {
+			switch uri = strings.TrimSpace(uri); uri {
+			case RecoveryURI:
+				recovery++
+			case ReceiptURI, ResourcesURI, UsageURI:
+				if !h.extensions[uri] {
+					h.extensions[uri] = true
+					w.Header().Add("A2A-Extensions", uri)
+				}
+			}
+		}
+	}
+	return recovery
+}
+
+func (h handler) serveCard(w http.ResponseWriter, r *http.Request) {
+	c, err := h.GetExtendedAgentCard(r.Context(), nil)
+	if err != nil {
+		status := 500
+		switch err {
+		case a2a.ErrUnauthorized:
+			status = 403
+		case a2a.ErrUnauthenticated:
+			status = 401
+		case a2a.ErrTaskNotFound:
+			status = 404
+		}
+		httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: status})
+		return
+	}
+	a2asrv.NewStaticAgentCardHandler(c, a2asrv.WithAgentCardCacheControl("private, no-store")).ServeHTTP(w, r)
+}
+
 // Handler uses only the configured public origin and deployment prefix for signed URLs.
 func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.Handler, error) {
 	u, err := url.Parse(publicBase)
@@ -144,19 +181,7 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 		}
 		base := strings.TrimRight(publicBase, "/") + "/v1/projects/" + url.PathEscape(session.ProjectID) + "/agents/" + url.PathEscape(alias)
 		h := handler{checkRead: session.checkRead, service: session.Service, alias: alias, base: base, signer: signer, evidence: session.Evidence, usage: session.Usage, extensions: map[string]bool{}}
-		recoveryCount := 0
-		for _, header := range r.Header.Values("A2A-Extensions") {
-			for _, uri := range strings.Split(header, ",") {
-				uri = strings.TrimSpace(uri)
-				if uri == RecoveryURI {
-					recoveryCount++
-				}
-				if (uri == ReceiptURI || uri == ResourcesURI || uri == UsageURI) && !h.extensions[uri] {
-					h.extensions[uri] = true
-					w.Header().Add("A2A-Extensions", uri)
-				}
-			}
-		}
+		recoveryCount := h.negotiate(w, r)
 		if !h.configureRecovery(w, r, session.lookup, recoveryCount) {
 			httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: 400})
 			return
@@ -169,21 +194,7 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 				w.WriteHeader(405)
 				return
 			}
-			c, err := h.GetExtendedAgentCard(r.Context(), nil)
-			if err != nil {
-				status := 500
-				switch err {
-				case a2a.ErrUnauthorized:
-					status = 403
-				case a2a.ErrUnauthenticated:
-					status = 401
-				case a2a.ErrTaskNotFound:
-					status = 404
-				}
-				httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: status})
-				return
-			}
-			a2asrv.NewStaticAgentCardHandler(c, a2asrv.WithAgentCardCacheControl("private, no-store")).ServeHTTP(w, r)
+			h.serveCard(w, r)
 		case rpcPath:
 			if r.Method != "POST" {
 				w.Header().Set("Allow", "POST")

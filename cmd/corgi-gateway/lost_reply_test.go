@@ -16,7 +16,6 @@ import (
 
 	corgi "github.com/kywk/corgi/sdks/go"
 	"github.com/whippet/corgi/internal/platform/config"
-	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
 )
 
@@ -40,7 +39,6 @@ func (r heldReply) Unwrap() http.ResponseWriter { return r.socket }
 // The pipe is a test-only observation point. No reply reaches the caller.
 func holdAcceptedReply(t *testing.T, srv *httptest.Server, g gateway) {
 	t.Helper()
-	g.engine.Sessions = redis.Sessions{Client: g.redis}
 	hub, err := outbound.NewHub(outbound.HubConfig{Redis: g.redis, Engine: g.engine, Catalog: g.catalog, DB: g.pool})
 	if err != nil {
 		t.Fatal(err)

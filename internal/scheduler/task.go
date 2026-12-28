@@ -14,12 +14,10 @@ import (
 	"github.com/whippet/corgi/internal/events"
 	"github.com/whippet/corgi/internal/mount"
 	"github.com/whippet/corgi/internal/platform/database"
-	"github.com/whippet/corgi/internal/platform/redis"
 )
 
 type Engine struct {
 	DB          *pgxpool.Pool
-	Sessions    redis.Sessions
 	Key         ed25519.PrivateKey
 	KeyID       string
 	TaskTimeout time.Duration

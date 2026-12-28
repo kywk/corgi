@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	jitter "math/rand/v2"
 	"time"
 
 	r "github.com/redis/go-redis/v9"
@@ -78,66 +77,3 @@ func Subscribe(ctx context.Context, client r.UniversalClient, channels ...string
 type Keys struct{ Prefix string }
 
 func (k Keys) Of(name string) string { return "{" + cmp.Or(k.Prefix, "corgi") + "}:" + name }
-
-type Sessions struct {
-	Client r.UniversalClient
-	Keys   Keys
-}
-
-// Register also refreshes the heartbeat for a live session.
-func (s Sessions) Register(ctx context.Context, id, owner string, ttl time.Duration) error {
-	if id == "" || owner == "" || ttl < time.Millisecond {
-		return errors.New("invalid session registration")
-	}
-	return s.Client.Set(ctx, s.Keys.Of("session:"+id), owner, ttl).Err()
-}
-
-// Owner returns redis.Nil for missing or expired sessions.
-func (s Sessions) Owner(ctx context.Context, id string) (string, error) {
-	return s.Client.Get(ctx, s.Keys.Of("session:"+id)).Result()
-}
-
-func (s Sessions) Wake(ctx context.Context, owner, id string) error {
-	return s.Client.Publish(ctx, s.Keys.Of("wake:"+owner), id).Err()
-}
-
-// Subscribe waits for acknowledgement. Call Close on the returned subscription.
-func (s Sessions) Subscribe(ctx context.Context, owner string) (*r.PubSub, error) {
-	sub := s.Client.Subscribe(ctx, s.Keys.Of("wake:"+owner))
-	if _, err := sub.Receive(ctx); err != nil {
-		sub.Close()
-		return nil, err
-	}
-	return sub, nil
-}
-
-// Listen delivers best-effort wakeups until cancellation. Report disconnects
-// so callers can reconcile missed notifications against durable state.
-func (s Sessions) Listen(ctx context.Context, owner string, handle func(string), report func(error)) error {
-	for ctx.Err() == nil {
-		sub, err := s.Subscribe(ctx, owner)
-		if err == nil {
-			stop := context.AfterFunc(ctx, func() { sub.Close() })
-			for ctx.Err() == nil {
-				var msg *r.Message
-				msg, err = sub.ReceiveMessage(ctx)
-				if err != nil {
-					break
-				}
-				handle(msg.Payload)
-			}
-			if stop() {
-				sub.Close()
-			}
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		report(err)
-		select {
-		case <-ctx.Done():
-		case <-time.After(250*time.Millisecond + jitter.N(750*time.Millisecond)):
-		}
-	}
-	return ctx.Err()
-}

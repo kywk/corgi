@@ -103,7 +103,6 @@ func setupDispatchEnv(t *testing.T) *testEnv {
 	cat := catalog.Store{Pool: db}
 	engine := &scheduler.Engine{
 		DB:          db,
-		Sessions:    redis.Sessions{Client: rdb, Keys: keys},
 		Key:         priv,
 		KeyID:       "k1",
 		TaskTimeout: 30 * time.Minute,

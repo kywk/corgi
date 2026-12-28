@@ -161,8 +161,7 @@ func buildGatewayStores(ctx context.Context, c config.Config, pool *pgxpool.Pool
 	}
 	keys := redis.Keys{Prefix: c.Redis.KeyPrefix}
 	engine := &scheduler.Engine{
-		DB: pool, Sessions: redis.Sessions{Client: client, Keys: keys},
-		Key: ed25519.NewKeyFromSeed(c.SigningSeed), KeyID: c.KeyID, TaskTimeout: c.Tasks.Timeout,
+		DB: pool, Key: ed25519.NewKeyFromSeed(c.SigningSeed), KeyID: c.KeyID, TaskTimeout: c.Tasks.Timeout,
 		Mounts: executionMounts,
 	}
 	ids := identity.New(pool)

@@ -26,7 +26,6 @@ import (
 	"github.com/whippet/corgi/internal/platform/crypto"
 	"github.com/whippet/corgi/internal/platform/database"
 	"github.com/whippet/corgi/internal/platform/httpkit"
-	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
@@ -84,7 +83,7 @@ func TestGatewaySeam2And3E2E(t *testing.T) {
 	must(err)
 	defer objs.Close()
 
-	engine := &scheduler.Engine{DB: db, Sessions: redis.Sessions{Client: rdb}, Key: signKey, KeyID: "gw-k1", TaskTimeout: time.Hour}
+	engine := &scheduler.Engine{DB: db, Key: signKey, KeyID: "gw-k1", TaskTimeout: time.Hour}
 	hub, err := outbound.NewHub(outbound.HubConfig{
 		Redis: rdb, Engine: engine, Catalog: cat, Billing: bills, Objects: objs, DB: db,
 		AckTimeout: 2 * time.Second, PollTimeout: 5 * time.Second,
