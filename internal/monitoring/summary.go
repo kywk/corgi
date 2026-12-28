@@ -181,10 +181,11 @@ func (s *Summary) summarizeAttempts(w Window, attempts []AttemptFact, ended []*A
 // ByAgent compares identical windows without assigning a task's final outcome
 // to any upstream. Entry/version splits cannot claim whole-agent capacity.
 func ByAgent(current, previous Window, f Facts, byEntry, byVersion bool) []Breakdown {
-	tasks := map[TaskKey]TaskFact{}
+	tasks := map[TaskKey]*TaskFact{}
 	if byEntry {
-		for _, t := range f.Tasks {
-			tasks[t.TaskKey] = t
+		tasks = make(map[TaskKey]*TaskFact, len(f.Tasks))
+		for i := range f.Tasks {
+			tasks[f.Tasks[i].TaskKey] = &f.Tasks[i]
 		}
 	}
 	groups := map[BreakdownKey]*Facts{}
@@ -202,8 +203,10 @@ func ByAgent(current, previous Window, f Facts, byEntry, byVersion bool) []Break
 		}
 		k := BreakdownKey{Agent: a.Agent}
 		if byEntry {
-			t := tasks[a.TaskKey]
-			k.ProjectID, k.Target, k.Revision = a.ProjectID, t.Target, t.Revision
+			k.ProjectID = a.ProjectID
+			if t := tasks[a.TaskKey]; t != nil {
+				k.Target, k.Revision = t.Target, t.Revision
+			}
 		}
 		if byVersion {
 			k.Versions = a.Versions.Evidenced()

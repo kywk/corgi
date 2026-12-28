@@ -2,6 +2,7 @@ package reader
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,12 +76,23 @@ SELECT t.workspace_id,t.project_id,t.task_id,t.source_project_id,coalesce(t.pare
 const factRows = `,greatest(t.updated_at,a.updated_at),
  coalesce(a.attempt_id,''),coalesce(a.agent_id,''),coalesce(a.agent_version,''),
  coalesce(a.skill_version,''),coalesce(a.harness_version,''),a.dispatched_at,a.started_at,a.ended_at,
- coalesce(a.outcome,''),coalesce(a.reason,''),coalesce(a.is_first,false),coalesce(a.retry,false),coalesce(a.reassigned,false)
+ coalesce(a.outcome,''),coalesce(a.reason,''),coalesce(a.is_first,false),coalesce(a.retry,false),coalesce(a.reassigned,false)` + factFrom
+
+const factFrom = `
 FROM keys JOIN monitoring_task_facts t USING(workspace_id,project_id,task_id)
 LEFT JOIN monitoring_attempt_facts a USING(workspace_id,project_id,task_id,source_project_id)
 `
 
 const factOrder = ` ORDER BY t.workspace_id,t.project_id,t.task_id,a.dispatched_at,a.attempt_id`
+
+// push doubles capacity. append grows large slices by a quarter, which copies
+// long histories several times.
+func push[T any](s []T, v T) []T {
+	if len(s) == cap(s) {
+		s = slices.Grow(s, max(64, len(s)))
+	}
+	return append(s, v)
+}
 
 func (r *Result) loadFacts(ctx context.Context, tx pgx.Tx, sql string, args ...any) error {
 	rows, err := tx.Query(ctx, sql, args...)
@@ -105,13 +117,13 @@ func (r *Result) loadFacts(ctx context.Context, tx pgx.Tx, sql string, args ...a
 		}
 		if n := len(f.Tasks); n == 0 || f.Tasks[n-1].TaskKey != t.TaskKey {
 			t.CompletedAt, t.QueuedAt, t.Deadline = completed.Time, queued.Time, deadline.Time
-			f.Tasks = append(f.Tasks, t)
+			f.Tasks = push(f.Tasks, t)
 		}
 		if dispatch.Valid {
 			a.TaskKey = t.TaskKey
 			a.Agent.WorkspaceID, a.Agent.SourceProjectID = t.WorkspaceID, t.SourceProjectID
 			a.DispatchedAt, a.StartedAt, a.EndedAt = dispatch.Time, start.Time, end.Time
-			f.Attempts = append(f.Attempts, a)
+			f.Attempts = push(f.Attempts, a)
 		}
 	}
 	return rows.Err()

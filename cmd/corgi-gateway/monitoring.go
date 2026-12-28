@@ -111,6 +111,7 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 	if c.Operation == "getMonitoringLive" && g.engine != nil {
 		query.TaskTimeout = g.engine.TaskTimeout
 	}
+	query.Page = q.Page()
 	data, err := reader.Read(ctx, g.pool, scopes, query)
 	if err != nil {
 		return nil, monitoringError(err)

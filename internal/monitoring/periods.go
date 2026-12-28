@@ -60,34 +60,45 @@ func Compare(current, previous Window, f Facts) Comparison {
 // Series includes empty and partial buckets. Local hour and weekday on each
 // bucket's Start provide daily and weekly heatmap coordinates.
 func Series(w Window, grain, zone string, f Facts) ([]Summary, error) {
-	loc, err := workspace(zone)
-	if err != nil {
-		return nil, err
+	// Callers usually pass windows already in the zone. Parsing zone data for
+	// every group is measurable in reports with many upstreams.
+	var err error
+	loc := w.Start.Location()
+	if loc.String() != zone {
+		if loc, err = workspace(zone); err != nil {
+			return nil, err
+		}
 	}
 	if !w.End.After(w.Start) {
 		return nil, errors.New("invalid monitoring window")
 	}
+	windows, err := split(w, grain, loc)
+	if err != nil {
+		return nil, err
+	}
+	buckets, agents := distribute(w, windows, f)
+	out := make([]Summary, len(windows))
+	for i, b := range buckets {
+		b.CompleteSince, b.UpdatedAt = f.CompleteSince, f.UpdatedAt
+		seen := map[AgentKey]bool{}
+		for _, c := range b.Capacity {
+			seen[c.Agent] = true
+		}
+		if len(seen) != len(agents) {
+			b.Capacity = nil
+		}
+		out[i] = Summarize(windows[i], b)
+	}
+	return out, nil
+}
+
+// split cuts w at calendar boundaries in loc. Edge buckets may be partial.
+func split(w Window, grain string, loc *time.Location) ([]Window, error) {
 	var windows []Window
 	for start := w.Start.In(loc); start.Before(w.End); {
-		day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
-		var end time.Time
-		switch grain {
-		case "minute":
-			end = start.Truncate(time.Minute).Add(time.Minute)
-		case "hour":
-			end = day.Add((start.Sub(day)/time.Hour + 1) * time.Hour)
-		case "day":
-			end = time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, loc)
-			// A skipped midnight can normalize back into the current day.
-			// Advance to the transition instead of repeating the same bucket.
-			if end.Day() == start.Day() {
-				_, end = end.ZoneBounds()
-			}
-			if !end.After(start) {
-				return nil, errors.New("invalid monitoring day boundary")
-			}
-		default:
-			return nil, errors.New("invalid monitoring grain")
+		end, err := bucketEnd(start, grain)
+		if err != nil {
+			return nil, err
 		}
 		if end.After(w.End) {
 			end = w.End.In(loc)
@@ -95,8 +106,36 @@ func Series(w Window, grain, zone string, f Facts) ([]Summary, error) {
 		windows = append(windows, Window{start, end})
 		start = end
 	}
-	// Index each event by its own attribution clock. Keep the original
-	// timestamps so cross-boundary durations are never truncated.
+	return windows, nil
+}
+
+func bucketEnd(start time.Time, grain string) (time.Time, error) {
+	loc := start.Location()
+	switch grain {
+	case "minute":
+		return start.Truncate(time.Minute).Add(time.Minute), nil
+	case "hour":
+		day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+		return day.Add((start.Sub(day)/time.Hour + 1) * time.Hour), nil
+	case "day":
+		end := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, loc)
+		// A skipped midnight can normalize back into the current day.
+		// Advance to the transition instead of repeating the same bucket.
+		if end.Day() == start.Day() {
+			_, end = end.ZoneBounds()
+		}
+		if !end.After(start) {
+			return end, errors.New("invalid monitoring day boundary")
+		}
+		return end, nil
+	}
+	return time.Time{}, errors.New("invalid monitoring grain")
+}
+
+// distribute indexes each event by its own attribution clock and returns the
+// agents observed anywhere in w. Original timestamps are kept so cross-boundary
+// durations are never truncated.
+func distribute(w Window, windows []Window, f Facts) ([]Facts, map[AgentKey]bool) {
 	buckets := make([]Facts, len(windows))
 	index := func(t time.Time) int {
 		if !w.contains(t) {
@@ -133,19 +172,7 @@ func Series(w Window, grain, zone string, f Facts) ([]Summary, error) {
 			buckets[j].Capacity = append(buckets[j].Capacity, c)
 		}
 	}
-	out := make([]Summary, len(windows))
-	for i, b := range buckets {
-		b.CompleteSince, b.UpdatedAt = f.CompleteSince, f.UpdatedAt
-		seen := map[AgentKey]bool{}
-		for _, c := range b.Capacity {
-			seen[c.Agent] = true
-		}
-		if len(seen) != len(agents) {
-			b.Capacity = nil
-		}
-		out[i] = Summarize(windows[i], b)
-	}
-	return out, nil
+	return buckets, agents
 }
 
 // Heatmap consumes hourly Series in workspace time, including partial hours.

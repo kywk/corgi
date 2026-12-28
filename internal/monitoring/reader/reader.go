@@ -26,6 +26,16 @@ type Query struct {
 	TaskTimeout                                      time.Duration // Reaper timeout for live reads only.
 	Active                                           bool          // Include open work predating Range for live and insights.
 	TaskID                                           string        // Detail only, requires both workspace and project.
+	Page                                             *Page         // Lists only, loads the leading tasks of Range.
+}
+
+// Page asks for the first Limit tasks of each project in the report's total
+// order, which always include the first Limit of the whole scope. Callers still
+// apply the report filters, sort, and offset.
+type Page struct {
+	Completed, Descending bool // Clock that both selects and orders tasks.
+	Target, Outcome       string
+	Limit                 int
 }
 
 type GroupKey struct{ WorkspaceID, SourceProjectID, GroupID string }
@@ -91,9 +101,16 @@ func Read(ctx context.Context, db *pgxpool.Pool, scopes []Scope, q Query) (Resul
 		if q.TaskID != "" {
 			return r.loadFacts(ctx, tx, detailSQL, q.WorkspaceID, q.ProjectID, q.TaskID)
 		}
+		// A week of history exceeds the 4 MB default, which spills the sort to disk.
+		if _, err := tx.Exec(ctx, "SET LOCAL work_mem = '64MB'"); err != nil {
+			return err
+		}
 		selected, err := r.catalog(ctx, tx, grants, q)
 		if err != nil {
 			return err
+		}
+		if q.Page != nil {
+			return r.loadPage(ctx, tx, selected, q)
 		}
 		keys := windowKeys
 		if q.Active {

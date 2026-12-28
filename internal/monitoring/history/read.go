@@ -38,6 +38,10 @@ WHERE r.grain='hour' AND ((r.bucket >= $7 AND r.bucket < $8) OR (r.bucket >= $9 
 ORDER BY r.bucket,(r.basis='ended' AND r.dimensions->>'outcome'='success') DESC NULLS LAST`
 
 func read(ctx context.Context, tx pgx.Tx, args []any, v url.Values, current, previous m.Window) (map[string]any, error) {
+	// Hourly bins of a week exceed the 4 MB default, which spills the sort.
+	if _, err := tx.Exec(ctx, "SET LOCAL work_mem = '64MB'"); err != nil {
+		return nil, err
+	}
 	var clean bool
 	err := tx.QueryRow(ctx, cleanSQL, args[0], args[1], args[2], current.Start, current.End, previous.Start, previous.End).Scan(&clean)
 	if err != nil || !clean {
@@ -92,12 +96,15 @@ func read(ctx context.Context, tx pgx.Tx, args []any, v url.Values, current, pre
 
 // Restrict order-sensitive reads to the final mixed success hour of each
 // summary. Earlier failures are reset, later failures are already counted.
+// Hour equality can be hashed. A range join compares every attempt with every
+// hour. Rollup hours are whole UTC hours because the zone is Asia/Taipei.
 const orderSQL = authorized + `
-SELECT a.workspace_id,a.project_id,a.source_project_id,h.start_at,t.target,t.revision,
+SELECT a.workspace_id,a.project_id,a.source_project_id,date_trunc('hour',a.ended_at,'UTC'),t.target,t.revision,
  coalesce(t.group_id,''),a.agent_id,coalesce(a.agent_version,''),coalesce(a.skill_version,''),
  coalesce(a.harness_version,''),a.outcome
-FROM selected s CROSS JOIN unnest($7::timestamptz[]) h(start_at)
-JOIN monitoring_attempt_facts a ON a.ended_at>=h.start_at AND a.ended_at<h.start_at+interval '1 hour'
+FROM selected s JOIN monitoring_attempt_facts a ON date_trunc('hour',a.ended_at,'UTC')=ANY($7::timestamptz[])
+ AND a.ended_at>=(SELECT min(h) FROM unnest($7::timestamptz[]) h)
+ AND a.ended_at<(SELECT max(h) FROM unnest($7::timestamptz[]) h)+interval '1 hour'
 JOIN monitoring_task_facts t ON (t.workspace_id,t.project_id,t.source_project_id,t.task_id)
  =(a.workspace_id,a.project_id,a.source_project_id,a.task_id)
 WHERE (a.workspace_id,a.project_id)=(s.workspace_id,s.project_id)

@@ -2,7 +2,6 @@ package report
 
 import (
 	"maps"
-	"slices"
 	"time"
 
 	m "github.com/whippet/corgi/internal/monitoring"
@@ -68,7 +67,9 @@ func (q Query) Build(f m.Facts, snapshots []m.Snapshot) (map[string]any, error) 
 		records := q.records(f)
 		start := min(q.offset, len(records))
 		end := min(start+q.limit, len(records))
-		body["items"] = records[start:end]
+		page := records[start:end]
+		q.attachAttempts(page, f.Attempts)
+		body["items"] = page
 		if end < len(records) {
 			body["nextCursor"] = decimal(end)
 		}
@@ -109,111 +110,6 @@ func (q Query) Build(f m.Facts, snapshots []m.Snapshot) (map[string]any, error) 
 	}
 	body["meta"] = meta
 	return body, nil
-}
-
-func matches(filter, value string) bool { return filter == "" || filter == value }
-
-func (q Query) byVersion() bool {
-	return q.scope["agentVersion"] != "" || q.scope["skillVersion"] != "" || q.scope["harnessVersion"] != ""
-}
-
-func (q Query) agent(k m.AgentKey) bool {
-	return matches(q.WorkspaceID, k.WorkspaceID) && matches(q.SourceProjectID, k.SourceProjectID) &&
-		matches(q.AgentID, k.AgentID) && matches(q.Type, q.AgentTypes[k])
-}
-
-func (q Query) inPeriods(at time.Time) bool {
-	return contains(q.Window, at) || q.report != "failureReasons" && contains(q.Previous, at)
-}
-
-func (q Query) filter(src m.Facts, snapshots []m.Snapshot) (m.Facts, []m.Snapshot) {
-	f := m.Facts{UpdatedAt: src.UpdatedAt, CompleteSince: src.CompleteSince}
-	s := q.scope
-	selected := map[m.TaskKey]bool{}
-	for _, t := range src.Tasks {
-		if !matches(q.WorkspaceID, t.WorkspaceID) || !matches(q.ProjectID, t.ProjectID) ||
-			!matches(q.SourceProjectID, t.SourceProjectID) || !matches(q.GroupID, t.GroupID) ||
-			!matches(s["target"], t.Target) || !matches(s["taskId"], t.TaskID) {
-			continue
-		}
-		if !validOutcome(t.Outcome) {
-			t.Outcome = m.Unknown
-		}
-		if q.unit == "task" && !matches(s["outcome"], string(t.Outcome)) {
-			continue
-		}
-		if q.op == export && q.report != "tasks" && s["timeBasis"] != "" && q.unit == "task" {
-			at := t.AcceptedAt
-			if q.basis == "completedAt" {
-				at = t.CompletedAt
-			}
-			if !q.inPeriods(at) {
-				continue
-			}
-		}
-		selected[t.TaskKey] = false
-		f.Tasks = append(f.Tasks, t)
-	}
-	matched := map[m.AgentKey]bool{}
-	// Attempt-only evidence is usable unless a filter requires the task.
-	needsTask := q.GroupID != "" || s["target"] != "" || q.SourceProjectID != "" ||
-		(q.unit == "task" && (s["timeBasis"] != "" || s["outcome"] != ""))
-	for _, a := range src.Attempts {
-		if _, ok := selected[a.TaskKey]; (!ok && needsTask) || !q.agent(a.Agent) ||
-			!matches(q.WorkspaceID, a.WorkspaceID) || !matches(q.ProjectID, a.ProjectID) || !matches(s["taskId"], a.TaskID) {
-			continue
-		}
-		a.Versions = a.Versions.Evidenced()
-		if !validOutcome(a.Outcome) {
-			a.Outcome = m.Unknown
-		}
-		if !matches(s["agentVersion"], a.Versions.Agent) || !matches(s["skillVersion"], a.Versions.Skill) ||
-			!matches(s["harnessVersion"], a.Versions.Harness) || !matches(s["attemptId"], a.AttemptID) ||
-			!matches(s["reason"], a.Reason) || q.unit == "attempt" && !matches(s["outcome"], string(a.Outcome)) {
-			continue
-		}
-		if q.op == export && q.report != "tasks" && s["timeBasis"] != "" && q.unit == "attempt" {
-			at := a.DispatchedAt
-			if q.basis == "endedAt" {
-				at = a.EndedAt
-			}
-			if !q.inPeriods(at) {
-				continue
-			}
-		}
-		selected[a.TaskKey] = true
-		matched[a.Agent] = true
-		f.Attempts = append(f.Attempts, a)
-	}
-	if q.AgentID != "" || q.Type != "" || q.byVersion() || s["attemptId"] != "" || s["reason"] != "" || q.unit == "attempt" {
-		f.Tasks = slices.DeleteFunc(f.Tasks, func(t m.TaskFact) bool { return !selected[t.TaskKey] })
-	}
-	// Capacity is whole-agent evidence. Never attribute it to a version or entry.
-	visible := func(k m.AgentKey) bool {
-		if !q.agent(k) {
-			return false
-		}
-		if q.GroupID != "" && q.Members != nil && s["target"] == "" {
-			return slices.Contains(q.Members, k)
-		}
-		if q.GroupID != "" || s["target"] != "" {
-			return matched[k]
-		}
-		return q.ProjectID == "" || q.ProjectID == k.SourceProjectID || matched[k]
-	}
-	for _, c := range src.Capacity {
-		if !q.byVersion() && s["target"] == "" && s["taskId"] == "" && s["attemptId"] == "" && s["reason"] == "" &&
-			s["outcome"] == "" && visible(c.Agent) {
-			f.Capacity = append(f.Capacity, c)
-		}
-	}
-	var out []m.Snapshot
-	for _, a := range snapshots {
-		if visible(a.Agent) && (!q.byVersion() || matched[a.Agent]) {
-			out = append(out, a)
-		}
-	}
-	return f, out
 }
 
 func (q Query) imbalance(f m.Facts) *m.Insight {

@@ -76,7 +76,9 @@ func (q Query) csv(f m.Facts, meta Meta) (string, error) {
 		header("workspaceId", "projectId", "taskId", "parentTaskId", "target", "groupId", "acceptedAt",
 			"completedAt", "taskOutcome", "attemptId", "sourceProjectId", "agentId", "agentVersion", "skillVersion",
 			"harnessVersion", "dispatchedAt", "startedAt", "endedAt", "attemptOutcome", "reason")
-		for _, r := range q.records(f) {
+		records := q.records(f)
+		q.attachAttempts(records, f.Attempts)
+		for _, r := range records {
 			t := r.Task
 			fields := []string{t.WorkspaceID, t.ProjectID, t.TaskID, t.ParentTaskID, t.Target, t.GroupID,
 				timestamp(t.AcceptedAt), timestamp(t.CompletedAt), string(t.Outcome)}

@@ -29,9 +29,7 @@ func attemptsByTask(attempts []m.AttemptFact) map[m.TaskKey][]m.AttemptFact {
 	byTask := map[m.TaskKey][]m.AttemptFact{}
 	for _, a := range attempts {
 		a.Versions = a.Versions.Evidenced()
-		if !validOutcome(a.Outcome) {
-			a.Outcome = m.Unknown
-		}
+		a.Outcome = known(a.Outcome)
 		byTask[a.TaskKey] = append(byTask[a.TaskKey], a)
 	}
 	for _, aa := range byTask {
@@ -43,78 +41,98 @@ func attemptsByTask(attempts []m.AttemptFact) map[m.TaskKey][]m.AttemptFact {
 }
 
 func (q Query) records(f m.Facts) []TaskRecord {
-	byTask := attemptsByTask(f.Attempts)
 	out := []TaskRecord{}
-	for _, t := range f.Tasks {
-		aa := byTask[t.TaskKey]
-		if q.unit == "attempt" {
-			for _, a := range aa {
-				at := a.DispatchedAt
-				if q.basis == "endedAt" {
-					at = a.EndedAt
-				}
-				if contains(q.Window, at) {
-					out = append(out, TaskRecord{t, []m.AttemptFact{a}})
-				}
+	if q.unit == "attempt" {
+		tasks := make(map[m.TaskKey]*m.TaskFact, len(f.Tasks))
+		for i := range f.Tasks {
+			tasks[f.Tasks[i].TaskKey] = &f.Tasks[i]
+		}
+		for _, a := range f.Attempts {
+			if t := tasks[a.TaskKey]; t != nil && contains(q.Window, q.attemptTime(&a)) {
+				out = append(out, TaskRecord{*t, []m.AttemptFact{a}})
 			}
-		} else {
-			at := t.AcceptedAt
-			if q.basis == "completedAt" {
-				at = t.CompletedAt
-			}
-			if contains(q.Window, at) {
-				out = append(out, TaskRecord{t, list(aa)})
+		}
+	} else {
+		for i := range f.Tasks {
+			if t := &f.Tasks[i]; contains(q.Window, q.taskTime(t)) {
+				out = append(out, TaskRecord{Task: *t})
 			}
 		}
 	}
-	field := strings.TrimPrefix(q.sort, "-")
-	slices.SortFunc(out, func(a, b TaskRecord) int {
-		x, y := a.Task, b.Task
-		var u, v m.AttemptFact
-		if q.unit == "attempt" {
-			u, v = a.Attempts[0], b.Attempts[0]
-		}
-		var n int
-		switch field {
-		case "taskId":
-			n = cmp.Compare(x.TaskID, y.TaskID)
-		case "projectId":
-			n = cmp.Compare(x.ProjectID, y.ProjectID)
-		case "workspaceId":
-			n = cmp.Compare(x.WorkspaceID, y.WorkspaceID)
-		case "target":
-			n = cmp.Compare(x.Target, y.Target)
-		case "outcome":
-			n = cmp.Compare(x.Outcome, y.Outcome)
-			if q.unit == "attempt" {
-				n = cmp.Compare(u.Outcome, v.Outcome)
-			}
-		case "acceptedAt":
-			n = x.AcceptedAt.Compare(y.AcceptedAt)
-		case "completedAt":
-			n = x.CompletedAt.Compare(y.CompletedAt)
-		case "queueMs":
-			n = compareOptional(x.QueueMS, y.QueueMS)
-		case "attemptId":
-			n = cmp.Compare(u.AttemptID, v.AttemptID)
-		case "agentId":
-			n = cmp.Compare(u.Agent.AgentID, v.Agent.AgentID)
-		case "reason":
-			n = cmp.Compare(u.Reason, v.Reason)
-		case "dispatchedAt":
-			n = u.DispatchedAt.Compare(v.DispatchedAt)
-		case "startedAt":
-			n = u.StartedAt.Compare(v.StartedAt)
-		case "endedAt":
-			n = u.EndedAt.Compare(v.EndedAt)
-		}
-		if strings.HasPrefix(q.sort, "-") {
-			n = -n
-		}
-		return cmp.Or(n, cmp.Compare(x.WorkspaceID, y.WorkspaceID), cmp.Compare(x.ProjectID, y.ProjectID),
-			cmp.Compare(x.TaskID, y.TaskID), cmp.Compare(u.AttemptID, v.AttemptID))
-	})
+	order := q.recordOrder()
+	slices.SortFunc(out, func(a, b TaskRecord) int { return order(&a, &b) })
 	return out
+}
+
+// attachAttempts fills the full history of each listed task. Attempt records
+// already carry their single attempt.
+func (q Query) attachAttempts(records []TaskRecord, attempts []m.AttemptFact) {
+	if q.unit == "attempt" {
+		return
+	}
+	listed := make(map[m.TaskKey]bool, len(records))
+	for i := range records {
+		listed[records[i].Task.TaskKey] = true
+	}
+	var wanted []m.AttemptFact
+	for _, a := range attempts {
+		if listed[a.TaskKey] {
+			wanted = append(wanted, a)
+		}
+	}
+	byTask := attemptsByTask(wanted)
+	for i := range records {
+		records[i].Attempts = list(byTask[records[i].Task.TaskKey])
+	}
+}
+
+var taskFields = map[string]func(a, b *m.TaskFact) int{
+	"taskId":      func(a, b *m.TaskFact) int { return cmp.Compare(a.TaskID, b.TaskID) },
+	"projectId":   func(a, b *m.TaskFact) int { return cmp.Compare(a.ProjectID, b.ProjectID) },
+	"workspaceId": func(a, b *m.TaskFact) int { return cmp.Compare(a.WorkspaceID, b.WorkspaceID) },
+	"target":      func(a, b *m.TaskFact) int { return cmp.Compare(a.Target, b.Target) },
+	"outcome":     func(a, b *m.TaskFact) int { return cmp.Compare(a.Outcome, b.Outcome) },
+	"acceptedAt":  func(a, b *m.TaskFact) int { return a.AcceptedAt.Compare(b.AcceptedAt) },
+	"completedAt": func(a, b *m.TaskFact) int { return a.CompletedAt.Compare(b.CompletedAt) },
+	"queueMs":     func(a, b *m.TaskFact) int { return compareOptional(a.QueueMS, b.QueueMS) },
+}
+
+var attemptFields = map[string]func(a, b *m.AttemptFact) int{
+	"outcome":      func(a, b *m.AttemptFact) int { return cmp.Compare(a.Outcome, b.Outcome) },
+	"attemptId":    func(a, b *m.AttemptFact) int { return cmp.Compare(a.AttemptID, b.AttemptID) },
+	"agentId":      func(a, b *m.AttemptFact) int { return cmp.Compare(a.Agent.AgentID, b.Agent.AgentID) },
+	"reason":       func(a, b *m.AttemptFact) int { return cmp.Compare(a.Reason, b.Reason) },
+	"dispatchedAt": func(a, b *m.AttemptFact) int { return a.DispatchedAt.Compare(b.DispatchedAt) },
+	"startedAt":    func(a, b *m.AttemptFact) int { return a.StartedAt.Compare(b.StartedAt) },
+	"endedAt":      func(a, b *m.AttemptFact) int { return a.EndedAt.Compare(b.EndedAt) },
+}
+
+// recordOrder breaks ties by full key, so pages never repeat or skip a record.
+func (q Query) recordOrder() func(a, b *TaskRecord) int {
+	field := strings.TrimPrefix(q.sort, "-")
+	sign := 1
+	if field != q.sort {
+		sign = -1
+	}
+	byAttempt := attemptFields[field]
+	if q.unit != "attempt" {
+		byAttempt = nil
+	}
+	byTask := taskFields[field]
+	return func(a, b *TaskRecord) int {
+		var n int
+		if byAttempt != nil {
+			n = byAttempt(&a.Attempts[0], &b.Attempts[0])
+		} else if byTask != nil {
+			n = byTask(&a.Task, &b.Task)
+		}
+		x, y := &a.Task, &b.Task
+		n = cmp.Or(sign*n, cmp.Compare(x.WorkspaceID, y.WorkspaceID), cmp.Compare(x.ProjectID, y.ProjectID), cmp.Compare(x.TaskID, y.TaskID))
+		if n == 0 && q.unit == "attempt" {
+			n = cmp.Compare(a.Attempts[0].AttemptID, b.Attempts[0].AttemptID)
+		}
+		return n
+	}
 }
 
 func (q Query) taskDetail(f m.Facts, meta Meta) (map[string]any, error) {
@@ -134,9 +152,7 @@ func (q Query) taskDetail(f m.Facts, meta Meta) (map[string]any, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if !validOutcome(t.Outcome) {
-		t.Outcome = m.Unknown
-	}
+	t.Outcome = known(t.Outcome)
 	slices.SortFunc(children, func(a, b m.TaskKey) int { return cmp.Compare(a.TaskID, b.TaskID) })
 	body := map[string]any{"children": children}
 	if p, ok := scoped[t.ParentTaskID]; ok && p.TaskKey != key {

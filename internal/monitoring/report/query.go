@@ -2,7 +2,9 @@
 package report
 
 import (
+	"cmp"
 	"errors"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	m "github.com/whippet/corgi/internal/monitoring"
+	"github.com/whippet/corgi/internal/monitoring/reader"
 )
 
 const (
@@ -140,68 +143,66 @@ func (q Query) WithTimezone(zone string) (Query, error) {
 }
 
 func (q *Query) options(values url.Values) bool {
+	q.defaults()
+	if !one(q.group, "project target agent group agentVersion skillVersion harnessVersion") || !one(q.grain, "minute hour day") {
+		return false
+	}
+	clocks := map[string]string{"task": "acceptedAt completedAt", "attempt": "dispatchedAt endedAt"}
+	if !one(q.basis, clocks[q.unit]) {
+		return false
+	}
+	if outcome := q.scope["outcome"]; outcome != "" && !validOutcome(m.Outcome(outcome)) {
+		return false
+	}
+	return q.validSort() && positive(values, "limit", 200, &q.limit) && positive(values, "cursor", math.MaxInt, &q.offset)
+}
+
+func (q *Query) defaults() {
 	s := q.scope
-	q.group, q.grain, q.unit, q.basis, q.sort = s["groupBy"], s["granularity"], s["unit"], s["timeBasis"], s["sort"]
-	if q.group == "" {
-		q.group = "project"
-		if q.report == "agents" {
-			q.group = "agent"
-		}
+	group, unit, basis := "project", "task", "acceptedAt"
+	switch q.report {
+	case "agents":
+		group = "agent"
+	case "failureReasons":
+		unit = "attempt"
 	}
-	if q.grain == "" {
-		q.grain = "hour"
-	}
-	if q.unit == "" {
-		q.unit = "task"
+	q.group, q.grain, q.unit = cmp.Or(s["groupBy"], group), cmp.Or(s["granularity"], "hour"), cmp.Or(s["unit"], unit)
+	if q.unit == "attempt" {
+		basis = "dispatchedAt"
 		if q.report == "failureReasons" {
-			q.unit = "attempt"
+			basis = "endedAt"
 		}
 	}
-	if q.basis == "" {
-		q.basis = "acceptedAt"
-		if q.unit == "attempt" {
-			q.basis = "dispatchedAt"
-			if q.report == "failureReasons" {
-				q.basis = "endedAt"
-			}
-		}
+	q.basis, q.sort = cmp.Or(s["timeBasis"], basis), s["sort"]
+	if q.sort == "" && q.lists() {
+		q.sort = "-" + q.basis
 	}
-	if !one(q.group, "project target agent group agentVersion skillVersion harnessVersion") ||
-		!one(q.grain, "minute hour day") || !(q.unit == "task" && one(q.basis, "acceptedAt completedAt") ||
-		q.unit == "attempt" && one(q.basis, "dispatchedAt endedAt")) ||
-		s["outcome"] != "" && !validOutcome(m.Outcome(s["outcome"])) {
-		return false
+}
+
+// lists reports whether the result is one record per task or attempt.
+func (q Query) lists() bool { return q.op == tasks || q.report == "tasks" }
+
+func (q Query) validSort() bool {
+	field := strings.TrimPrefix(q.sort, "-")
+	switch {
+	case q.lists():
+		return taskFields[field] != nil || q.unit == "attempt" && attemptFields[field] != nil
+	case q.sort == "":
+		return true
+	case q.report == "failureReasons":
+		return one(field, "reason count")
 	}
-	if q.op == tasks || q.report == "tasks" {
-		if q.sort == "" {
-			q.sort = "-" + q.basis
-		}
-		field := strings.TrimPrefix(q.sort, "-")
-		if !one(field, "taskId outcome target projectId workspaceId acceptedAt completedAt queueMs") &&
-			!(q.unit == "attempt" && one(field, "attemptId agentId reason dispatchedAt startedAt endedAt")) {
-			return false
-		}
-	} else if q.report == "failureReasons" {
-		if q.sort != "" && !one(strings.TrimPrefix(q.sort, "-"), "reason count") {
-			return false
-		}
-	} else if q.sort != "" && !validRowSort(strings.TrimPrefix(q.sort, "-")) {
-		return false
+	return validRowSort(field)
+}
+
+// positive overwrites dst only when the parameter is present.
+func positive(values url.Values, key string, most int, dst *int) bool {
+	if !values.Has(key) {
+		return true
 	}
-	var err error
-	if values.Has("limit") {
-		q.limit, err = strconv.Atoi(values.Get("limit"))
-		if err != nil || q.limit < 1 || q.limit > 200 {
-			return false
-		}
-	}
-	if values.Has("cursor") {
-		q.offset, err = strconv.Atoi(values.Get("cursor"))
-		if err != nil || q.offset <= 0 {
-			return false
-		}
-	}
-	return true
+	n, err := strconv.Atoi(values.Get(key))
+	*dst = n
+	return err == nil && n >= 1 && n <= most
 }
 
 func (q *Query) periods(zone string) bool {
@@ -259,4 +260,18 @@ func (q *Query) periods(zone string) bool {
 		}
 	}
 	return q.Range.Start.Year() > 0 && end.Year() <= 9999
+}
+
+const maxPageOffset = 100000
+
+// Page describes a task list that the database can cut to the requested page.
+// It is nil when a filter or sort needs evidence beyond the task row, or when
+// the page is so deep that cutting it saves nothing.
+func (q Query) Page() *reader.Page {
+	if q.op != tasks || q.needsAttempt() || strings.TrimPrefix(q.sort, "-") != q.basis || q.scope["taskId"] != "" ||
+		q.scope["outcome"] == string(m.Unknown) || q.offset > maxPageOffset {
+		return nil
+	}
+	return &reader.Page{Completed: q.basis == "completedAt", Descending: q.sort[0] == '-',
+		Target: q.scope["target"], Outcome: q.scope["outcome"], Limit: q.offset + q.limit + 1}
 }
