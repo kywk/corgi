@@ -3,7 +3,7 @@ import { Modal } from '../components/Modal';
 import type { MonitorPage } from '../pages';
 import { formatRoute, navigate, useFilters, useRoute } from '../router';
 import { useReport } from './adapter';
-import { Export, ReportScope, Status } from './Common';
+import { Export, NamesContext, ReportScope, Status, useNames } from './Common';
 import { Comparison, DistributionTable, narrow } from './Comparison';
 import { Filters, reportScope } from './Filters';
 import { Insights } from './Insights';
@@ -11,7 +11,7 @@ import { Load } from './Live';
 import { Breakdown, Totals } from './Metrics';
 import { TaskDrawer, TaskList, taskKey, type Open } from './Tasks';
 import { Trends } from './Trends';
-import { outcomes } from './format';
+import { outcomes, reasonText } from './format';
 import { range } from './period';
 import type { Level, Query, Scope, Row } from './types';
 import './monitoring.css';
@@ -103,7 +103,7 @@ function Detail({ query, level, open }: View) {
           <h3>失敗原因</h3>
           <p>
             {Object.entries(d.current.failureReasons)
-              .map(([reason, count]) => reason + ' ' + count + ' 次')
+              .map(([reason, count]) => reasonText(reason) + ' ' + count + ' 次')
               .join(' · ') || '無失敗原因紀錄'}
           </p>
           <Insights query={query} open={open} />
@@ -118,7 +118,9 @@ type ResourceProps = { scope: Scope; filter: Query; level: Level; history?: bool
 export function ResourceMonitor(props: ResourceProps) {
   return (
     <ReportScope>
-      <ResourceContent {...props} />
+      <NamesContext value={useNames(props.scope)}>
+        <ResourceContent {...props} />
+      </NamesContext>
     </ReportScope>
   );
 }
@@ -146,7 +148,9 @@ type MonitorProps = { page?: MonitorPage; scope: Scope };
 export function Monitoring(props: MonitorProps) {
   return (
     <ReportScope>
-      <MonitorContent {...props} />
+      <NamesContext value={useNames(props.scope)}>
+        <MonitorContent {...props} />
+      </NamesContext>
     </ReportScope>
   );
 }
@@ -217,11 +221,12 @@ function MonitorContent({ page, scope }: MonitorProps) {
             <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>專案使用分析</a>
           </div>
         )}
+        {!overview && <h2 className="sr-only">查詢條件與結果</h2>}
         <Filters
           key={JSON.stringify([now, values.period, values.groupBy, shared])}
           {...{ mode, values, apply, zone, sourceOption, shared }}
         />
-        {(live || overview) && <Status result={load} />}
+        {(live || (overview && load.error !== undefined && summary.error === undefined)) && <Status result={load} />}
         {live && liveData && <Load live={liveData.live} zone={liveData.meta.timezone} open={open} />}
         {!live && !window.from && <p role="alert">請確認起訖日期，迄日須在起日當天或之後。</p>}
         {history && window.from && <TaskList key={JSON.stringify(query)} onZone={setZone} {...{ query, open }} />}

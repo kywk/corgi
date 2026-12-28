@@ -15,6 +15,28 @@ const data = {
   'upstream-agents': { items: [{ id: 'reader', name: '文件摘要', published: true,
     alias: 'reader', role: 'worker', availableSlots: 0, capacity: 4, modelProfile: 'demo', connectionMode: 'outbound', status: 'offline', lastSeenAt: date(-1) }] },
 };
+// 監控回應：24 個上游、160 筆異常任務，容量觀測不完整。
+const rate = (numerator, denominator) => ({ numerator, denominator, value: denominator ? numerator / denominator : null });
+const spread = { coverage: rate(90, 100), totalMs: 4417628, averageMs: 44176.28, p50Ms: 390, p95Ms: 89813, p99Ms: 94601 };
+const results = { success: rate(90, 100), failure: rate(10, 100), coverage: rate(100, 100), outcomes: { success: 90, failure: 10 } };
+const capacity = { missingReason: 'incomplete_capacity', busyRate: null, slotSeconds: 0, occupiedSlotSeconds: 0, peakConcurrency: 0,
+  averageIdleSeconds: null, saturatedSeconds: 0, saturationPeriods: 0, longestHighLoadSeconds: 0 };
+const stats = (from, to) => ({ window: { start: date(from), end: date(to) }, externalCalls: 100, delegations: 0, attempts: 100, completed: 100,
+  completedPerHour: 4, service: results, target: results, agent: results, retryRate: rate(1, 100), reassignmentRate: rate(1, 100),
+  firstSuccessRate: rate(80, 100), response: spread, queue: spread, attemptDuration: spread, failureReasons: { failure: 10 },
+  consecutiveFailures: 0, capacity, updatedAt: date(0) });
+const meta = { scope: { workspaceId: 'lab', projectId: 'demo' }, timezone: 'Asia/Taipei', window: { start: date(-24), end: date(0) },
+  unit: 'mixed', timeBasis: 'mixed', updatedAt: date(0), missingReason: 'incomplete_capacity' };
+const agents = Array.from({ length: 24 }, (_, i) => ({ key: 'a' + i, name: '上游 ' + (i + 1), workspaceId: 'lab', sourceProjectId: 'demo', agentId: 'a' + i }));
+const agentKey = (id) => ({ workspaceId: 'lab', sourceProjectId: 'demo', agentId: id });
+const monitoring = {
+  live: { meta, live: { at: date(0), agents: [], queued: 0, longestWaitSeconds: 0, timeoutRisk: [], dispatched: [], running: [], activeTasks: [], recent: [] } },
+  summary: { meta, current: stats(-24, 0), previous: stats(-48, -24), rows: agents.map((a) => ({ ...a, current: stats(-24, 0), previous: stats(-48, -24) })),
+    breakdowns: agents.map((a) => ({ agent: agentKey(a.agentId), projectId: 'demo', target: 'reader', versions: { agent: '1', skill: 'unknown', harness: 'unknown' }, current: stats(-24, 0), previous: stats(-48, -24) })) },
+  series: { meta, daily: [], weekly: [], rows: agents.flatMap((a) => [-2, -1].map((h) => ({ ...a, current: stats(h, h + 1), previous: stats(h - 24, h - 23) }))) },
+  insights: { meta, items: [{ code: 'low_success', severity: 'warning', metric: 'agentSuccess', window: meta.window, samples: 100, value: 0.9, threshold: 0.95,
+    tasks: Array.from({ length: 160 }, (_, i) => ({ workspaceId: 'lab', projectId: 'demo', taskId: 'task-' + i })) }] },
+};
 async function mock(page) {
   let signedIn = false;
   let assignments = [{ role: 'superadmin' }];
@@ -35,6 +57,8 @@ async function mock(page) {
       if (!signedIn && request.method() !== 'DELETE') return route.fulfill({ status: 401, json: { status: 401 } });
       return route.fulfill({ json: { actor: { id: 'demo' }, assignments } });
     }
+    const report = path.match(/\/monitoring\/(\w+)$/)?.[1];
+    if (monitoring[report]) return route.fulfill({ json: monitoring[report] });
     return route.fulfill({ json: data[path.split('/').at(-1)] ?? { items: [] } });
   });
 }
@@ -194,6 +218,27 @@ async function projectSort(page, width) {
   }
 }
 
+/** 直接開啟監控頁：資料量大時仍可讀，且導覽停在目前頁面。 */
+async function monitor(page) {
+  await page.goto('https://corgi.example/#agent-performance?ws=lab&project=demo');
+  await page.reload(); // 關閉前一段留下的手機導覽。
+  const main = page.locator('main');
+  await main.getByText('44.18 秒').first().waitFor();
+  const tasks = main.locator('.mon-tasks');
+  assert.equal(await tasks.locator('.link').count(), 5);
+  await tasks.getByRole('button', { name: '顯示全部' }).click();
+  assert.equal(await tasks.locator('.link').count(), 160);
+  await tasks.getByRole('button', { name: '收合' }).click();
+  assert.equal(await main.locator('.mon-chart svg').count(), 24);
+  assert.doesNotMatch(await main.innerText(), /incomplete_capacity|unknown/);
+  const current = page.locator('#sidebar nav [aria-current]');
+  if (await current.isVisible()) {
+    const [item, nav] = [await current.boundingBox(), await page.locator('#sidebar nav').boundingBox()];
+    assert.ok(item.y >= nav.y - 1 && item.y + item.height <= nav.y + nav.height + 1, '目前頁面不在導覽可視範圍');
+  }
+  await capture(page, 'monitor');
+}
+
 async function run(browser, [width, height]) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: width === 1920 ? 'no-preference' : 'reduce', hasTouch: width === 390 });
   const errors = [];
@@ -218,6 +263,7 @@ async function run(browser, [width, height]) {
       await page.locator('.palette input').waitFor({ state: 'hidden' });
     }
     await business(page, width);
+    await monitor(page);
     assert.deepEqual(errors, []);
     console.log(width, height, 'PASS');
   } catch (err) {
@@ -231,7 +277,11 @@ async function run(browser, [width, height]) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--disable-gpu', '--disable-background-networking'] });
   try {
-    for (const size of sizes) await run(browser, size);
+    // 各尺寸互不相依，分三組並行以縮短時間。
+    const queue = [...sizes];
+    await Promise.all([1, 2, 3].map(async () => {
+      for (let size; (size = queue.shift());) await run(browser, size);
+    }));
   } finally {
     await browser.close();
   }

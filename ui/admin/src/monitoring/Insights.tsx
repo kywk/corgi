@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Badge } from '../components/feedback';
 import { useReport } from './adapter';
 import { Status } from './Common';
-import { number, percent, period } from './format';
+import { duration, number, percent, period } from './format';
 import { taskKey, type Open } from './Tasks';
-import type { Query } from './types';
+import type { Query, TaskKey } from './types';
 
 const titles: Query = {
   low_success: '成功率偏低，請檢查失敗原因',
@@ -28,7 +29,29 @@ const metrics: Query = {
 };
 function reading(metric: string, value: number) {
   if (metric === 'busyRateSpread' || metric.endsWith('Success')) return percent(value);
-  return number(value, metric.endsWith('Ms') ? ' ms' : metric.endsWith('Seconds') ? ' 秒' : ' 次');
+  if (metric.endsWith('Ms')) return duration(value);
+  return metric.endsWith('Seconds') ? duration(value * 1000) : number(value, ' 次');
+}
+const preview = 5;
+/** 成功率異常可能附上數百筆任務，先列前幾筆供抽查。 */
+export function TaskLinks({ tasks, open }: { tasks: TaskKey[]; open: Open }) {
+  const [all, showAll] = useState(false);
+  if (!tasks.length) return null;
+  return (
+    <div className="mon-tasks">
+      相關任務 {number(tasks.length, ' 筆')}
+      {(all ? tasks : tasks.slice(0, preview)).map((t) => (
+        <button type="button" className="link" key={taskKey(t)} aria-label={'查看任務 ' + t.taskId} onClick={() => open(t)}>
+          {t.taskId}
+        </button>
+      ))}
+      {tasks.length > preview && (
+        <button type="button" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? '收合' : '顯示全部'}
+        </button>
+      )}
+    </div>
+  );
 }
 export function Insights({ query, open }: { query: Query; open: Open }) {
   const report = useReport('insights', query);
@@ -53,13 +76,7 @@ export function Insights({ query, open }: { query: Query; open: Open }) {
               : reading(item.metric, item.value) + ' · 門檻 ' + reading(item.metric, item.threshold)}
             {item.baseline && <> · 基準 {period(item.baseline, zone)}</>}
           </p>
-          <div className="mon-line">
-            {item.tasks.map((t) => (
-              <button className="link" key={taskKey(t)} onClick={() => open(t)}>
-                查看任務 {t.taskId}
-              </button>
-            ))}
-          </div>
+          <TaskLinks tasks={item.tasks} open={open} />
         </article>
       ))}
     </>

@@ -9,9 +9,8 @@ export interface Column<T> {
   numeric?: boolean;
 }
 type Sort = { key: string; descending: boolean };
-const pageSize = 50;
 
-function Pager({ page, total, onPage }: { page: number; total: number; onPage: (page: number) => void }) {
+function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
   const pages = Math.ceil(total / pageSize);
   if (pages < 2) return null;
   return (
@@ -136,8 +135,10 @@ export function DataTable<T>({
   onOpen,
   menu,
   inline,
+  pageSize = 50,
 }: RowActions<T> & {
   caption: string;
+  pageSize?: number;
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
@@ -181,7 +182,7 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
-      <Pager page={page} total={rows.length} onPage={setPage} />
+      <Pager page={page} pageSize={pageSize} total={rows.length} onPage={setPage} />
     </>
   );
 }

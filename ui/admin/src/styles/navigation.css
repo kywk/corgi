@@ -45,6 +45,14 @@ body:has(#sidebar[open]) { overflow: hidden; }
   scrollbar-width: thin;
   scrollbar-color: #ffffff60 transparent;
   padding-block: 4px 12px;
+  scroll-padding-block: 40px;
+  /* 上下還有項目時才露出邊緣陰影。 */
+  background:
+    linear-gradient(var(--rail) 40%, transparent) top / 100% 32px local,
+    linear-gradient(transparent, var(--rail) 60%) bottom / 100% 32px local,
+    linear-gradient(#0006, transparent) top / 100% 10px scroll,
+    linear-gradient(transparent, #0006) bottom / 100% 10px scroll;
+  background-repeat: no-repeat;
 }
 #sidebar small {
   display: block;

@@ -1,10 +1,22 @@
-import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorNotice, SkeletonRows } from '../components/feedback';
 import { useResources } from '../resources';
+import { useScopeNames } from '../scope-names';
 import { ApiError } from '../api';
 import { AccessDenied, pathFor } from './adapter';
-import { clock, period } from './format';
-import type { Meta, Query, Responses } from './types';
+import { clock, missingReason, period } from './format';
+import type { AgentKey, Meta, Query, Responses, Scope } from './types';
+
+type Names = { project: (id?: string) => string; agent: (key: AgentKey) => string };
+export const NamesContext = createContext<Names>({ project: (id) => id || '未知', agent: (key) => key.agentId });
+/** 清單只含目前專案的上游 Agent，其他來源的同名識別碼不能套用。 */
+export function useNames(scope: Scope): Names {
+  const names = useScopeNames(scope, true);
+  return useMemo(() => ({
+    project: (id) => (id ? (names.get(id) ?? id) : '未知'),
+    agent: (key) => (key.sourceProjectId === scope.projectId && names.get(key.agentId)) || key.agentId,
+  }), [names, scope.projectId]);
+}
 
 export function ReportScope({ children }: { children: ReactNode }) {
   const [error, deny] = useState<ApiError>();
@@ -26,7 +38,7 @@ export function Status({ result }: { result: { data?: { meta: Meta }; error?: un
       )}
       {m && (
         <small className="faint">
-          {m.missingReason && <>資料不完整 · {m.missingReason} · </>}最後更新 {clock(m.timezone)(m.updatedAt)} {m.timezone}
+          {m.missingReason && <>{missingReason(m.missingReason)} · </>}最後更新 {clock(m.timezone)(m.updatedAt)} {m.timezone}
         </small>
       )}
     </>
@@ -100,9 +112,10 @@ export function Export({ query, options }: { query: Query; options: (keyof typeo
 
 export const times: Query = { acceptedAt: '受理', completedAt: '完成', dispatchedAt: '派工', endedAt: '嘗試結束' };
 export function Applied({ meta: m }: { meta: Meta }) {
+  const names = useContext(NamesContext);
   return (
     <p>
-      {m.scope.workspaceId || '全平台'} / {m.scope.projectId || '授權專案'} · {period(m.window, m.timezone)} {m.timezone} ·{' '}
+      {m.scope.projectId ? names.project(m.scope.projectId) : m.scope.workspaceId ? '工作區內已授權專案' : '全平台'} · {period(m.window, m.timezone)} {m.timezone} ·{' '}
       {m.unit === 'attempt' ? '嘗試' : '任務'} · 依{times[m.timeBasis] ?? m.timeBasis}時間
     </p>
   );

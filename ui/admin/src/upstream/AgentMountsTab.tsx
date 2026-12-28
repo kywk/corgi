@@ -176,7 +176,7 @@ export function AgentMountsTab(props: TabProps) {
         <p className="faint">還沒有掛載任何技能或 Harness。</p>
       )}
       <AddMount items={items} path={path} onAdd={(item) => change([...items, item], `已加入${item.name}`)} />
-      <p role="status" className="visually-hidden">
+      <p role="status" className="sr-only">
         {notice}
       </p>
       {error && <ErrorNotice error={error} />}

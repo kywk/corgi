@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { DataTable } from '../components/DataTable';
 import { useReport } from './adapter';
-import { Status } from './Common';
-import { clock, metrics, number, percent, rate, sample, unit } from './format';
+import { NamesContext, Status } from './Common';
+import { clock, duration, metrics, number, percent, rate, sample, unit } from './format';
 import type { Level, Query, Row, Summary, HeatCell } from './types';
 
 function Line({ values, max, prior }: { values: (number | null)[]; max: number; prior: boolean }) {
@@ -41,7 +41,7 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
           <option value="busy">忙碌率</option>
           <option value="completed">完成量</option>
         </select>
-        {zone}
+        {zone} · – 表示資料不足
       </div>
       {cells?.length ? (
         <div className="mon-heat" tabIndex={0} role="region" aria-label="每小時熱力圖">
@@ -67,7 +67,7 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
                         key={h}
                         style={{ background: 'color-mix(in srgb, var(--action) ' + intensity * 32 + '%, var(--surface))' }}
                       >
-                        {value == null ? '資料不足' : busy ? percent(value) : number(value)}
+                        {value == null ? <span aria-label="資料不足">–</span> : busy ? percent(value) : number(value)}
                       </td>
                     );
                   })}
@@ -82,8 +82,13 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
     </section>
   );
 }
+/** 組別太多時逐一畫圖難以比較，也會拉長頁面。 */
+const groupLimit = 6;
 type Props = { query: Query; level: Level; selected?: string[]; heat?: boolean };
 export function Trends({ query, level, selected = [], heat }: Props) {
+  const names = useContext(NamesContext);
+  // 小時彙總的回應只帶專案識別碼。
+  const label = (r: Row) => (r.name && r.name === r.projectId ? names.project(r.projectId) : r.name);
   const report = useReport('series', query);
   const zone = report.data?.meta.timezone || 'Asia/Taipei';
   const time = clock(zone);
@@ -99,20 +104,25 @@ export function Trends({ query, level, selected = [], heat }: Props) {
   const buckets = [...new Set(rows.map((row) => row.current.window.start))];
   const aligned = [...groups].map(([key, group]) => {
     const byTime = new Map(group.map((r) => [r.current.window.start, r]));
-    return { key, name: group[0].name, series: buckets.map((start) => byTime.get(start)) };
+    return { key, name: label(group[0]), series: buckets.map((start) => byTime.get(start)) };
   });
   const compare = query.compare === 'yes';
-  const charts: [string, (s: Summary) => number | null, boolean][] = [
-    [unit(level) + '數', (s) => metrics(s, level).count, false],
-    ['成功率', (s) => metrics(s, level).results.success.value, true],
-    ['P95（ms）', (s) => metrics(s, level).duration.p95Ms, false],
-    ['忙碌率', (s) => s.capacity.busyRate, true],
+  const total = (series: (Row | undefined)[]) => series.reduce((n, r) => n + (r ? metrics(r.current, level).count : 0), 0);
+  const shown = aligned.length > groupLimit && !selected.length
+    ? aligned.toSorted((a, b) => total(b.series) - total(a.series)).slice(0, groupLimit)
+    : aligned;
+  const single = shown.length === 1;
+  const charts: [string, (s: Summary) => number | null, (value?: number | null) => string, number?][] = [
+    [unit(level) + '數', (s) => metrics(s, level).count, number],
+    ['成功率', (s) => metrics(s, level).results.success.value, percent, 1],
+    ['P95 耗時', (s) => metrics(s, level).duration.p95Ms, duration],
+    ['忙碌率', (s) => s.capacity.busyRate, percent, 1],
   ];
   const points = rows.flatMap((r) =>
     (compare ? [r.current, r.previous] : [r.current]).map((s, i) => ({
       label: i ? '前期' : '本期',
       key: r.key,
-      name: r.name,
+      name: label(r),
       s,
       ...metrics(s, level),
     })),
@@ -127,21 +137,23 @@ export function Trends({ query, level, selected = [], heat }: Props) {
           <p>
             {time(rows[0].current.window.start)} → {time(rows.at(-1)!.current.window.end)} · {zone}
             {compare && ' · 實線為本期，虛線為前期'}
+            {shown.length < aligned.length && ' · 共 ' + aligned.length + ' 組，先列' + unit(level) + '數最多的 ' + groupLimit + ' 組。勾選「比較」可指定要看的組別'}
           </p>
-          {charts.map(([title, get, pct]) => {
-            const max = pct ? 1 : points.reduce((n, p) => Math.max(n, get(p.s) ?? 0), 0);
+          <div className={single ? 'mon-charts' : undefined}>
+          {charts.map(([title, get, format, fixed]) => {
+            const max = fixed ?? points.reduce((n, p) => Math.max(n, get(p.s) ?? 0), 0);
             return (
               <div className="mon-chart" key={title}>
                 <strong>
                   {title}
-                  <small> 0 – {pct ? '100%' : number(max)}</small>
+                  <small> 0 – {format(max)}</small>
                 </strong>
-                {aligned.map(({ key, name, series }) => {
+                {shown.map(({ key, name, series }) => {
                   const values = series.map((r) => (r ? get(r.current) : null));
                   return (
                     <div key={key}>
                       <span>
-                        {name || '未知'} · 期末 {pct ? percent(values.at(-1)) : number(values.at(-1))}
+                        {name || '未知'} · 期末 {format(values.at(-1))}
                       </span>
                       <svg viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true">
                         {compare && <Line values={series.map((r) => (r ? get(r.previous) : null))} max={max} prior />}
@@ -153,6 +165,7 @@ export function Trends({ query, level, selected = [], heat }: Props) {
               </div>
             );
           })}
+          </div>
           <details>
             <summary>查看趨勢資料表</summary>
             <DataTable
@@ -181,8 +194,8 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                     </>
                   ),
                 },
-                { key: 'avg', label: '平均（ms）', render: (p) => number(p.duration.averageMs) },
-                { key: 'p95', label: 'P95（ms）', render: (p) => number(p.duration.p95Ms) },
+                { key: 'avg', label: '平均耗時', render: (p) => duration(p.duration.averageMs) },
+                { key: 'p95', label: 'P95 耗時', render: (p) => duration(p.duration.p95Ms) },
                 { key: 'busy', label: '忙碌率', render: (p) => percent(p.s.capacity.busyRate) },
                 {
                   key: 'peak',

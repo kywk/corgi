@@ -1,6 +1,8 @@
+import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
 import { Badge } from '../components/feedback';
-import { clock, known, number, percent, rate, sample, period } from './format';
+import { NamesContext } from './Common';
+import { clock, duration, known, number, percent, rate, sample, period } from './format';
 import { taskKey, type Open } from './Tasks';
 import type { Live, Snapshot } from './types';
 
@@ -30,6 +32,7 @@ function status(s: Snapshot) {
   return s.occupied ? '忙碌' : '閒置';
 }
 export function Load({ live, zone, open, compact = false }: { live: Live; zone: string; open: Open; compact?: boolean }) {
+  const names = useContext(NamesContext);
   const risk = new Set(live.timeoutRisk.map(taskKey));
   const unknownDeadlines = live.activeTasks.filter((t) => !known(t.deadline)).length;
   const time = clock(zone);
@@ -37,7 +40,7 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
   const paths = new Map<string, string[]>();
   for (const attempt of [...(live.dispatched ?? []), ...live.running]) {
     const key = taskKey(attempt);
-    paths.set(key, [...(paths.get(key) ?? []), attempt.agent.agentId]);
+    paths.set(key, [...(paths.get(key) ?? []), names.agent(attempt.agent)]);
   }
   return (
     <>
@@ -46,7 +49,7 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
           排隊中<strong>{live.queued} 筆</strong>
         </div>
         <div>
-          最久等待<strong>{number(live.longestWaitSeconds, ' 秒')}</strong>
+          最久等待<strong>{duration(live.longestWaitSeconds * 1000)}</strong>
         </div>
         <div>
           逾時風險
@@ -59,18 +62,19 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
       {live.agents.length ? (
         <DataTable
           caption="即時槽位"
+          pageSize={25}
           rows={live.agents}
           rowKey={(s) => JSON.stringify(s.agent)}
-          rowName={(s) => s.agent.agentId}
+          rowName={(s) => names.agent(s.agent)}
           columns={[
             {
               key: 'agent',
               label: '上游 Agent',
-              sort: (s) => s.agent.agentId,
+              sort: (s) => names.agent(s.agent),
               render: (s) => (
                 <>
-                  {s.agent.agentId}
-                  <small>{s.agent.sourceProjectId}</small>
+                  {names.agent(s.agent)}
+                  <small>{names.project(s.agent.sourceProjectId)}</small>
                 </>
               ),
             },
@@ -115,7 +119,7 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
                   render: (t) => (
                     <>
                       {t.taskId}
-                      <small>{t.projectId}</small>
+                      <small>{names.project(t.projectId)}</small>
                     </>
                   ),
                 },
@@ -184,7 +188,7 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
                 label: '服務成功率',
                 render: (s) => rate(s.service.success) + ' · ' + sample(s.service.success),
               },
-              { key: 'avg', label: '平均總響應', render: (s) => number(s.response.averageMs, ' ms') },
+              { key: 'avg', label: '平均總響應', render: (s) => duration(s.response.averageMs) },
             ]}
           />
         </>

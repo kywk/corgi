@@ -154,14 +154,20 @@ function Shortcuts({ pages, route, onSelect }: Pick<Props, 'pages' | 'route'> & 
 }
 
 function Links({ route, page, pages, navigation }: Props) {
+  const nav = useRef<HTMLElement>(null);
+  const current = page?.slug ?? '';
+  // 導覽比視窗長時，直接開啟的頁面可能不在可視範圍內。
+  useLayoutEffect(() => {
+    nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [current]);
   const home = { slug: '', title: '總覽', icon: 'home' as const, section: '' };
   return (
-    <nav aria-label="主要導覽">
+    <nav ref={nav} aria-label="主要導覽">
       {[home, ...pages].map((item) => (
         <div key={item.slug}>
           {item.section && <small>{item.section}</small>}
           <a href={pageLink(item.slug, route)} aria-label={item.title} onClick={navigation.close}
-            aria-current={(page?.slug ?? '') === item.slug ? 'page' : undefined}>
+            aria-current={current === item.slug ? 'page' : undefined}>
             <NavIcon name={item.icon} /><span>{item.title}</span>
           </a>
         </div>

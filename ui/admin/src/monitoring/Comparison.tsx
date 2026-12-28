@@ -1,6 +1,8 @@
+import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
+import { NamesContext } from './Common';
 import { groups } from './Filters';
-import { metrics, number, percent, rate, sample, unit } from './format';
+import { duration, metrics, number, percent, rate, sample, unit } from './format';
 import type { Level, Row, Query, Breakdown } from './types';
 
 export function narrow(row: Row, query: Query) {
@@ -20,6 +22,7 @@ type Props = {
   select: (keys: string[]) => void;
 };
 export function Comparison({ source, rows, query, level, show, selected, select }: Props) {
+  const names = useContext(NamesContext);
   const project = level === 'service';
   const data = rows.map((row) => ({ ...row, ...metrics(row.current, level), prior: metrics(row.previous, level) }));
   const compare = (now: string | number, then: string | number) => (
@@ -36,6 +39,7 @@ export function Comparison({ source, rows, query, level, show, selected, select 
       {data.length ? (
         <DataTable
           caption="效能比較"
+          pageSize={25}
           rows={data}
           rowKey={(r) => r.key}
           rowName={(r) => r.name}
@@ -49,7 +53,7 @@ export function Comparison({ source, rows, query, level, show, selected, select 
                 <>
                   {source && (r.projectId ? (r.projectId === source ? '本案 · ' : '子案 · ') : '歸屬未知 · ')}
                   {r.name || '未知'}
-                  <small>{r.sourceProjectId}</small>
+                  {r.sourceProjectId && <small>{names.project(r.sourceProjectId)}</small>}
                 </>
               ),
             },
@@ -94,17 +98,17 @@ export function Comparison({ source, rows, query, level, show, selected, select 
             },
             {
               key: 'avg',
-              label: '平均 ms',
+              label: '平均耗時',
               numeric: true,
               sort: (r) => r.duration.averageMs ?? -1,
-              render: (r) => compare(number(r.duration.averageMs), number(r.prior.duration.averageMs)),
+              render: (r) => compare(duration(r.duration.averageMs), duration(r.prior.duration.averageMs)),
             },
             {
               key: 'p95',
-              label: 'P95 ms',
+              label: 'P95 耗時',
               numeric: true,
               sort: (r) => r.duration.p95Ms ?? -1,
-              render: (r) => compare(number(r.duration.p95Ms), number(r.prior.duration.p95Ms)),
+              render: (r) => compare(duration(r.duration.p95Ms), duration(r.prior.duration.p95Ms)),
             },
             {
               key: 'busy',
@@ -139,38 +143,44 @@ export function Comparison({ source, rows, query, level, show, selected, select 
     </>
   );
 }
+const versionText = (v?: string) => (!v || v === 'unknown' ? '未知' : v);
 export function DistributionTable({ items }: { items: Breakdown[] }) {
+  const names = useContext(NamesContext);
   return (
     <>
       <h3>專案、目標與上游分布</h3>
       {items.length ? (
         <DataTable
           caption="使用分布"
+          pageSize={10}
           rows={items}
           rowKey={(r) => JSON.stringify([r.agent, r.projectId, r.target, r.revision, r.versions])}
-          rowName={(r) => r.agent.agentId}
+          rowName={(r) => names.agent(r.agent)}
           columns={[
             {
               key: 'agent',
               label: '上游 Agent',
+              sort: (r) => names.agent(r.agent),
               render: (r) => (
                 <>
-                  {r.agent.agentId}
-                  <small>{r.agent.sourceProjectId}</small>
+                  {names.agent(r.agent)}
+                  <small>{names.project(r.agent.sourceProjectId)}</small>
                 </>
               ),
             },
-            { key: 'project', label: '專案', render: (r) => r.projectId || '未知' },
+            { key: 'project', label: '專案', render: (r) => names.project(r.projectId) },
             { key: 'target', label: '發布目標', render: (r) => r.target || '未知' },
             {
               key: 'version',
               label: 'Agent / Skill / Harness',
-              render: (r) => [r.versions.agent, r.versions.skill, r.versions.harness].map((v) => v || '未知').join(' / '),
+              render: (r) => [r.versions.agent, r.versions.skill, r.versions.harness].map(versionText).join(' / '),
             },
-            { key: 'attempts', label: '嘗試數', render: (r) => r.current.attempts },
+            { key: 'attempts', label: '嘗試數', numeric: true, sort: (r) => r.current.attempts, render: (r) => number(r.current.attempts) },
             {
               key: 'success',
               label: '成功率',
+              numeric: true,
+              sort: (r) => r.current.agent.success.value ?? -1,
               render: (r) => rate(r.current.agent.success) + ' · ' + sample(r.current.agent.success),
             },
           ]}

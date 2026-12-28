@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { useReport } from './adapter';
-import { Applied, Export, Status } from './Common';
-import { clock, known, number, outcomes } from './format';
+import { Applied, Export, NamesContext, Status } from './Common';
+import { clock, duration as formatDuration, known, outcomes, reasonText } from './format';
 import type { Attempt, Query, TaskKey, TaskRecord } from './types';
 
 export const taskKey = ({ taskId, projectId, workspaceId }: TaskKey) =>
   new URLSearchParams({ workspaceId, projectId, taskId }).toString();
 export type Open = (key: TaskKey) => void;
 const result = (v: string) => outcomes[v] ?? (v || '未知');
+const steps: Record<string, string> = { accepted: '受理', dispatched: '派工', started: '開始執行', ended: '嘗試結束', completed: '完成' };
 const step = (a: Attempt) => (a.reassigned ? '改派' : a.retry ? '重試' : a.first ? '首次派工' : '派工');
 function elapsed(start: string, end: string) {
   const ms = Date.parse(known(end)) - Date.parse(known(start));
@@ -17,7 +18,7 @@ function elapsed(start: string, end: string) {
 }
 function duration(start: string, end: string) {
   const ms = elapsed(start, end);
-  return ms === null ? '未知' : number(ms, ' ms');
+  return ms === null ? '未知' : formatDuration(ms);
 }
 export function occupancy(attempts: Pick<Attempt, 'dispatchedAt' | 'endedAt'>[]) {
   const valid = attempts.map((a) => elapsed(a.dispatchedAt, a.endedAt)).filter((ms) => ms !== null);
@@ -27,6 +28,7 @@ export function occupancy(attempts: Pick<Attempt, 'dispatchedAt' | 'endedAt'>[])
   };
 }
 export function TaskDrawer({ id, open, close }: { id: string; open: Open; close: () => void }) {
+  const names = useContext(NamesContext);
   const values = Object.fromEntries(new URLSearchParams(id));
   const report = useReport('detail', values);
   const d = report.data;
@@ -39,7 +41,7 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
     </button>
   );
   return (
-    <Modal variant="drawer" wide title={t?.taskId ?? '任務詳情'} subtitle={t?.projectId} onDismiss={close}>
+    <Modal variant="drawer" wide title={t?.taskId ?? '任務詳情'} subtitle={t && names.project(t.projectId)} onDismiss={close}>
       <div className="modal-body mon">
         <Status result={report} />
         {d && t && (
@@ -48,8 +50,8 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
               {t.target} · {result(t.outcome)}
             </h3>
             <p>
-              發布來源 {t.sourceProjectId} · 版本 {t.revision || '未知'} · 受理 {time(t.acceptedAt)} · 完成{' '}
-              {time(t.completedAt)} · 總響應 {duration(t.acceptedAt, t.completedAt)} · 排隊 {number(t.queueMs, ' ms')}
+              發布來源 {names.project(t.sourceProjectId)} · 版本 {t.revision || '未知'} · 受理 {time(t.acceptedAt)} · 完成{' '}
+              {time(t.completedAt)} · 總響應 {duration(t.acceptedAt, t.completedAt)} · 排隊 {formatDuration(t.queueMs)}
             </p>
             <div className="mon-line">
               {d.parent && <>父任務 {link(d.parent)}</>} 委派 {d.children.length} 筆 {d.children.map(link)}
@@ -64,7 +66,7 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
               .map((a, i) => (
                 <section className="task" key={a.attemptId}>
                   <strong>
-                    {i + 1}. {step(a)} → {a.agent.agentId} · {result(a.outcome)} {a.reason}
+                    {i + 1}. {step(a)} → {names.agent(a.agent)} · {result(a.outcome)}{a.reason && a.reason !== a.outcome && ' · ' + reasonText(a.reason)}
                   </strong>
                   <code>{a.attemptId}</code>
                   <p>
@@ -83,7 +85,7 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
               <ol>
                 {d.timeline.map((event, i) => (
                   <li key={i}>
-                    {time(event.at)} · {event.kind} {event.attemptId} {event.reason}
+                    {time(event.at)} · {steps[event.kind] ?? event.kind} {event.attemptId} {reasonText(event.reason)}
                   </li>
                 ))}
               </ol>
@@ -97,6 +99,7 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
   );
 }
 export function TaskList({ query, open, onZone }: { query: Query; open: Open; onZone?: (zone: string) => void }) {
+  const names = useContext(NamesContext);
   const [cursors, set] = useState<string[]>([]);
   const report = useReport('tasks', { ...query, cursor: cursors.at(-1) ?? '', limit: '50' });
   const d = report.data;
@@ -127,7 +130,7 @@ export function TaskList({ query, open, onZone }: { query: Query; open: Open; on
                   render: (r) => (
                     <>
                       {r.task.taskId}
-                      <small>{r.task.projectId}</small>
+                      <small>{names.project(r.task.projectId)}</small>
                     </>
                   ),
                 },
@@ -140,7 +143,7 @@ export function TaskList({ query, open, onZone }: { query: Query; open: Open; on
                     r.attempts.length
                       ? r.attempts.map((a) => (
                           <div key={a.attemptId}>
-                            {step(a)} · {a.agent.agentId} · {result(a.outcome)} {a.reason}
+                            {step(a)} · {names.agent(a.agent)} · {result(a.outcome)}{a.reason && a.reason !== a.outcome && ' · ' + reasonText(a.reason)}
                             <small> {a.attemptId}</small>
                           </div>
                         ))

@@ -30,7 +30,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  min-height: 44px;
+  min-height: 40px;
 }
 .mon summary {
   color: var(--action);
@@ -80,6 +80,21 @@
   border-block: 1px solid var(--line);
   background: var(--ground);
 }
+.mon-charts {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+:not(.mon-charts) > .mon-chart + .mon-chart {
+  margin-top: 20px;
+}
+.mon-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ink-soft);
+}
 .mon-heat {
   overflow: auto;
   max-height: 320px;
@@ -99,6 +114,12 @@
   min-height: 36px;
 }
 @media (max-width: 640px) {
+  .mon-chart {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mon-charts .mon-chart {
+    grid-template-columns: 1fr;
+  }
   .panel.mon {
     padding: 16px;
   }
@@ -107,33 +128,11 @@
     width: 100%;
   }
   .mon-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (pointer: coarse) {
   .mon .link {
     min-height: 44px;
-  }
-}
-
-/* 卡片仍使用表頭的排序按鈕，保留排序方向與分頁狀態。 */
-@container (width < 640px) {
-  .mon-comparison + .table thead {
-    display: block;
-  }
-  .mon-comparison + .table thead tr {
-    display: flex;
-    flex-wrap: wrap;
-    background: var(--ground);
-  }
-  .mon-comparison + .table thead th {
-    display: flex;
-    align-items: center;
-    height: auto;
-    padding: 0 8px;
-    border: 0;
-  }
-  .mon-comparison + .table thead th:not(:has(.sort)) {
-    display: none;
   }
 }

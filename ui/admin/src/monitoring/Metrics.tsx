@@ -1,6 +1,6 @@
 import { hasCapacity, OpenAttempts } from './Live';
 import { DataTable } from '../components/DataTable';
-import { basis, clock, levels, metrics, number, outcomes, percent, period, rate, sample, unit } from './format';
+import { basis, clock, duration, levels, metrics, missing, missingReason, number, outcomes, percent, period, rate, sample, unit } from './format';
 import type { Distribution, Level, Summary, Live } from './types';
 
 export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string; completeSince?: Summary['completeSince'] };
@@ -20,8 +20,8 @@ export function Totals({
     ],
     [
       level === 'agent' ? '平均嘗試耗時' : '平均總響應',
-      number(main.duration.averageMs, ' ms'),
-      prior && number(prior.duration.averageMs, ' ms'),
+      duration(main.duration.averageMs),
+      prior && duration(prior.duration.averageMs),
       sample(main.duration.coverage),
     ],
   ];
@@ -74,17 +74,17 @@ function Durations({ summary: s }: { summary: Summary }) {
   ];
   return (
     <DataTable
-      caption="耗時分布（毫秒）"
+      caption="耗時分布"
       rows={rows}
       rowKey={(r) => r.name}
       rowName={(r) => r.name}
       columns={[
-        { key: 'name', label: '耗時（ms）', render: (r) => r.name },
+        { key: 'name', label: '項目', render: (r) => r.name },
         ...(['averageMs', 'p50Ms', 'p95Ms', 'p99Ms', 'totalMs'] as const).map((key, i) => ({
           key,
           label: ['平均', 'P50', 'P95', 'P99', '累計'][i],
           numeric: true,
-          render: (r: Row) => (r.coverage.numerator ? number(r[key]) : '無資料'),
+          render: (r: Row) => (r.coverage.numerator ? duration(r[key]) : missing),
         })),
         {
           key: 'coverage',
@@ -99,6 +99,7 @@ function Durations({ summary: s }: { summary: Summary }) {
     />
   );
 }
+const seconds = (value: number | null) => duration(value == null ? null : value * 1000);
 export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
   const dates = Object.entries({ ...completeSince, ...s.completeSince });
   const results = s[level],
@@ -130,13 +131,13 @@ export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
       <Durations summary={s} />
       <h3>執行容量</h3>
       {c.missingReason || c.busyRate == null ? (
-        <p>資料不足 {c.missingReason}</p>
+        <p>{missingReason(c.missingReason || 'incomplete_capacity')}</p>
       ) : (
         <p>
           時間加權忙碌率 {percent(c.busyRate)}（占用 {number(c.occupiedSlotSeconds)} / {number(c.slotSeconds)} 槽秒）·
-          尖峰並行 {c.peakConcurrency} · 平均閒置 {number(c.averageIdleSeconds, ' 秒')} · 飽和{' '}
-          {number(c.saturatedSeconds, ' 秒')} / {c.saturationPeriods} 次 · 最長高負載{' '}
-          {number(c.longestHighLoadSeconds, ' 秒')}
+          尖峰並行 {c.peakConcurrency} · 平均閒置 {seconds(c.averageIdleSeconds)} · 飽和{' '}
+          {seconds(c.saturatedSeconds)} / {c.saturationPeriods} 次 · 最長高負載{' '}
+          {seconds(c.longestHighLoadSeconds)}
         </p>
       )}
       {!dates.length && <small>完整資料起始日未知</small>}

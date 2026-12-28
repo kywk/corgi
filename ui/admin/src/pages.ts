@@ -226,7 +226,7 @@ export const pages: Page[] = [
     slug: 'budgets',
     title: '預算',
     section: '監控與分析',
-    icon: 'shield',
+    icon: 'budget',
     scope: 'workspace',
     list: 'listProjects',
     collection: 'projects',
@@ -322,8 +322,8 @@ export const pages: Page[] = [
 const monitors = [
   { slug: 'monitor-live', title: '即時監控', icon: 'tasks', keywords: '槽位 佇列 排隊' },
   { slug: 'agent-performance', title: 'Agent 效能', icon: 'nodes', keywords: '上游 發布目標 成功率 改派' },
-  { slug: 'project-usage', title: '專案使用分析', icon: 'costs', keywords: '呼叫量 容量 熱力圖' },
-  { slug: 'task-history', title: '任務歷程', icon: 'audit', keywords: '重試 失敗 派工 嘗試' },
+  { slug: 'project-usage', title: '專案使用分析', icon: 'usage', keywords: '呼叫量 容量 熱力圖' },
+  { slug: 'task-history', title: '任務歷程', icon: 'history', keywords: '重試 失敗 派工 嘗試' },
 ] as const;
 export type MonitorPage = typeof monitors[number];
 export type NavigationPage = Page | (MonitorPage & { section?: string });
