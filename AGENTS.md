@@ -2,9 +2,10 @@
 
 使用繁體中文與台灣用語。主線 `main`，v2 指架構。Gateway 管理 Workspace ⊃ Project 的授權、路由與執行，模型和業務流程留在外部。
 
-- 先讀[系統規格](SPEC.md)與[對應需求](docs/requirements/README.md)，核對 handler、儲存層與測試。根目錄已有 `.codegraph/` 才先用 CodeGraph。歷史計畫只供追溯。
+- 先讀[系統規格](SPEC.md)的分工表與[對應需求](docs/requirements/README.md)，再核對程式與測試。`docs/history/` 只供追溯。
 - [OpenAPI](contracts/openapi-v1.json) 是唯一 REST 契約。RC1 起 v1 僅相容新增，不改已發布的 Flyway 檔，僅發布新版時更新 `contracts/baseline/`。
-- 依[開發規範](docs/guides/development.md)檢查規模、遷移與測試。外部行為變更同步核對三語 SDK、範例、文件與整合驗收。管理台先讀[設計](DESIGN.md)和[工作台細節](ui/admin/DESIGN.md)，附瀏覽器驗收結果。
+- 依[開發規範](docs/guides/development.md)檢查規模、遷移與測試。外部行為變更同步核對三語 SDK、範例、文件與整合驗收。
+- 管理台先讀[設計](DESIGN.md)和[工作台細節](ui/admin/DESIGN.md)，改完執行 `ui/admin/scripts/alignment.cjs`。
 - 測試環境、產物與 Docker 暫存放執行主機的 `~/workspace/`。交付分列通過、未驗與清理結果。
 
 ## 私有資料

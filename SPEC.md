@@ -72,6 +72,46 @@ Gateway 依工作區與使用專案授權，另查共用容量可見範圍。排
   - `https://corgi.internal/ext/manager-dispatch/v1`：讓 `AI Manager` 查詢同專案（含母案授權範圍）可用 Worker 花名冊（`dispatch.roster`），並帶入 `parentTaskId`、`targetAgentId`／`requiredSkills`／`preferredModel` 委派子任務（強制執行深層上限 `8` 與防循環檢查），維持 `parent_task_id` 譜系、`input-required` 釋放槽位等待補件，以及父任務取消時的級聯取消。
   - `https://corgi.internal/ext/usage/v1`：選填附掛於終態 Task／Artifact `metadata`，由 Gateway 與完成狀態在同一交易冪等記錄至 `billing_cost_ledger`，供任務級成本對帳並交付消費端。
 
+## 任務狀態與固定行為
+
+重建時以下行為須一致。部署可調的數值以 [gateway.env.example](deploy/gateway.env.example) 為準，括號內為預設值。
+
+| 目前狀態 | 可轉入 |
+| --- | --- |
+| `submitted` | `working`、`failed`、`canceled`、`rejected` |
+| `working` | `submitted`（租約到期重派）、`input-required`、`completed`、`failed`、`canceled`、`rejected` |
+| `input-required` | `submitted`（收到補件）、`failed`、`canceled` |
+| `completed`、`failed`、`canceled`、`rejected` | 終態，不再轉換 |
+
+- **版本與代次**：每次轉態遞增任務版本，寫入時核對版本。每次領件產生新的 attemptId，舊代次的回報一律拒絕。
+- **期限**：任務期限（30 分鐘）從受理起算，含排隊、重試和等待補件，到期即失敗。嘗試租約（3 分鐘）到期則重新排隊，兩者同時到期時以任務期限為準。回收程序每秒執行，每批最多 100 筆，先鎖任務再複查租約。
+- **外連工作階段**：TTL 30 秒，心跳 10 秒，派工確認等候 2 秒，長輪詢 25 秒，WebSocket 單一訊息上限 8 MiB。
+- **委派與掛載**：委派深度上限 8 層。每個 Agent 最多掛載 16 項資源，內容合計 256 KiB。
+- **事件投遞**：事件與狀態變更寫在同一交易，只投遞給同專案、已啟用且訂閱該類型的端點。以 HMAC-SHA256 簽署「時間戳.內容」，輪替期間同時附新舊兩個簽章。2xx 以外視為失敗，不跟隨重新導向。重試間隔從 30 秒倍增至 1 小時，滿 24 小時停止。投遞至少一次，接收端以 `X-Gateway-Event-ID` 去重。
+- **登入**：管理工作階段 8 小時。15 分鐘內同帳號失敗 10 次或同來源失敗 50 次後回 429。
+
+## 程式與資料分工
+
+HTTP 處理程式不寫 SQL，資料表前綴代表擁有者。跨領域寫入限於必須同交易完成的四處：資料面的 `store` 記錄直連任務、嘗試、成果與回條（`scheduler_`）、子專案授權（`identity_`）、覆核核准（`catalog_`），以及排程寫入監控事件（`monitoring_`）。
+
+| 目錄 | 職責 | 資料表前綴 |
+| --- | --- | --- |
+| `cmd/corgi-gateway` | 讀設定、組裝四種模式、啟停背景工作 | 無 |
+| `internal/controlplane` | REST 路由、契約驗證、管理工作階段 | 無 |
+| `internal/dataplane`、`internal/protocol` | A2A 與 MCP 入口、限流 | 無 |
+| `internal/catalog`、`internal/registry`、`internal/cardmonitor` | 專案、上游、群組、發布、資源與 Agent Card | `catalog_` |
+| `internal/identity` | 工作區、用戶端、Key、角色與登入 | `identity_` |
+| `internal/governance` | 雙人覆核與稽核 | `governance_` |
+| `internal/scheduler`（`dispatch`、`outbound`） | 任務、嘗試、委派、外連通道與回條 | `scheduler_` |
+| `internal/billing` | 預算預留、結算與用量帳本 | `billing_` |
+| `internal/events` | 交易式 outbox 與 Webhook | `events_` |
+| `internal/monitoring` | 事件投影、容量、彙總、查詢與報表 | `monitoring_` |
+| `internal/platform` | 設定、資料庫、Redis、HTTP、稽核與記錄 | 無 |
+
+監控資料依 `events → facts → rollups` 單向產生，派工流程只寫事件。讀取流程依序為授權範圍、`reader` 取事實、`report` 篩選與計算。任務清單依時間排序且未篩選嘗試類條件時由資料庫分頁，其他條件讀完整期間後再排序。兩種路徑的結果與順序必須相同。
+
+管理台的目錄、元件與頁面定義見[設計](DESIGN.md)。
+
 ## 工具鏈、開源框架整合與執行架構
 
 - **執行檔**：
@@ -79,6 +119,6 @@ Gateway 依工作區與使用專案授權，另查共用容量可見範圍。排
   - [corgi-bridge](cmd/corgi-bridge/main.go)：單一輕量橋接工具，提供 `mcp`（stdio MCP Server，Token 嚴格隔離於 Bridge 行程內不暴露給 LLM）與 `a2a-proxy`（轉發至內網原生 A2A v1.0 端點）雙模式。
   - [corgi](cmd/corgi/README.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
 - **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.md)、[Pi](examples/upstream-pi/README.md)、[Hermes](examples/upstream-hermes/README.md)、[Freehand](examples/upstream-freehand/README.md) 可執行範例。
-- **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 DDL，結構調整以 [V1](db/migrations/V1__baseline.sql) 之後的新版本檔疊加。
+- **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`（均加上 `GATEWAY_REDIS_KEY_PREFIX`）、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 DDL，結構調整以 [V1](db/migrations/V1__baseline.sql) 之後的新版本檔疊加。
 
 驗收須涵蓋[跨租戶拒絕](examples/subproject-provisioning/README.md)、[上游整合流程](docs/guides/upstream-agent-integration.md)、[多實例故障情境](docs/architecture/execution.md)與三語 SDK 契約測試。

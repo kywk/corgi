@@ -44,7 +44,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 - 新版本檔要從空庫與上一版資料庫各執行一次 `migrate`、`validate`。
 - DDL 只由 Flyway 執行。Gateway 啟動時檢查版本：比程式舊就拒絕啟動，比程式新則記錄警告並繼續。
 - `flyway clean` 只能在本地或測試資料庫執行。
-- 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。
+- 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。一律用 `testdb.New(t)`，不另設連線變數，否則 CI 會略過該測試。
 
 ## 依變更範圍驗證
 
