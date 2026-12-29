@@ -1,0 +1,13 @@
+/* Website tabs replace the shell navigation. Keep the product scope controls. */
+#root #sidebar,
+#root .topbar [aria-controls="sidebar"] {
+  display: none;
+}
+
+#root .shell {
+  --nav-width: 0px;
+}
+
+#root main#main {
+  margin-inline: auto;
+}

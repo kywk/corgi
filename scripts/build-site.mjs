@@ -42,6 +42,13 @@ if (fs.existsSync(demoHtml)) {
   fs.renameSync(demoHtml, demoIndex);
 }
 
+// Share the exact Demo bundle. Only the embedded document starts signed in.
+const preview = fs.readFileSync(demoIndex, 'utf8').replace(
+  '<head>',
+  '<head>\n    <script src="../preview.js"></script>\n    <link rel="stylesheet" href="../preview.css" />',
+);
+fs.writeFileSync(path.join(demoOutDir, 'preview.html'), preview);
+
 // Ensure public/brand assets are present in <out>/demo/brand/
 const publicBrandDir = path.join(adminDir, 'public', 'brand');
 const demoBrandDir = path.join(demoOutDir, 'brand');

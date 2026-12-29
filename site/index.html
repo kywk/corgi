@@ -6,7 +6,7 @@
   <title>Corgi — Enterprise Agent Gateway (A2A v1.0 &amp; MCP)</title>
   <meta
     name="description"
-    content="Corgi is an on-premises enterprise Agent Gateway for multi-tenant authorization, dual-review publishing, A2A v1.0 and MCP routing, slot governance, and signed execution receipts."
+    content="Corgi checks project permissions on every request and routes it only to approved agents."
   />
   <meta name="theme-color" content="#176B83" />
   <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
@@ -21,9 +21,7 @@
     <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M10 14 20 4M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0L22 18a2 2 0 0 1-1.7 3H3.7A2 2 0 0 1 2 18ZM12 9v5m0 3h.01"/></symbol>
     <symbol id="i-review" viewBox="0 0 24 24"><path d="M3 14l3-9h12l3 9v5H3zM3 14h6l1 2h4l1-2h6"/></symbol>
-    <symbol id="i-route" viewBox="0 0 24 24"><path d="M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
     <symbol id="i-agents" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM15 5h5M15 10h5M4 15h7v5H4zM15 15h5M15 20h5"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6"/></symbol>
@@ -38,13 +36,12 @@
         <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
 
-      <a class="brand" href="#top" aria-label="Corgi Home">
-        <img class="corgi-mark" src="./assets/brand/mark.svg" width="36" height="36" alt="" />
+      <a class="brand" href="#top" aria-label="Corgi Home" data-i18n-aria="a11y.home">
+        <img class="corgi-mark" src="./assets/brand/mark.svg" width="34" height="34" alt="" />
         <span>Corgi</span>
-        <span class="brand-version">v1.0.0-rc.1</span>
       </a>
 
-      <nav id="site-nav" aria-label="Primary navigation">
+      <nav id="site-nav" aria-label="Primary navigation" data-i18n-aria="a11y.nav">
         <div class="nav-links">
           <a href="#core-value">
             <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
@@ -87,36 +84,13 @@
     <section id="top" class="hero-band">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="eyebrow-row">
-            <span class="badge badge-info" data-i18n="hero.badge1">Enterprise Agent Gateway</span>
-            <span class="badge" data-i18n="hero.badge2">On-Premises HA</span>
-            <span class="badge badge-good" data-i18n="hero.badge3">A2A v1.0 · MCP</span>
-          </div>
-          <h1 data-i18n="hero.title">Govern every enterprise AI agent from one gateway</h1>
-          <p class="hero-lead" data-i18n="hero.lead">
-            Let business apps discover and invoke approved AI agents safely—without scattering credentials, skipping reviews, or losing cost visibility. Corgi unifies multi-tenant authorization, dual-review publishing, A2A v1.0 &amp; MCP routing, and signed execution receipts while keeping LLM API keys outside the gateway.
-          </p>
+          <h1 data-i18n="hero.title">Control which AI agents each app can use</h1>
+          <p class="hero-lead" data-i18n="hero.lead">Corgi checks project permissions on every request and routes it only to approved agents.</p>
 
           <div class="hero-actions">
             <a class="button primary button-lg" href="./demo/" data-i18n="hero.ctaDemo">Launch Live Demo</a>
-            <a class="button button-lg" href="#workbench" data-i18n="hero.ctaPreview">Interactive Workbench</a>
-            <a class="button quiet button-lg" href="#quickstart" data-i18n="hero.ctaQuickstart">Quick Start</a>
+            <a class="button button-lg" href="#quickstart" data-i18n="nav.quickstart">Quick Start</a>
           </div>
-
-          <dl class="hero-metrics" aria-label="Key specifications" data-i18n-aria="hero.metricsAria">
-            <div>
-              <dt data-i18n="hero.m1Label">Access Scope</dt>
-              <dd><code>Workspace ⊃ Project ⊃ Subproject</code></dd>
-            </div>
-            <div>
-              <dt data-i18n="hero.m2Label">Open Protocols</dt>
-              <dd data-i18n="hero.m2Value">A2A HTTP/JSON-RPC/SSE · Project MCP</dd>
-            </div>
-            <div>
-              <dt data-i18n="hero.m3Label">Consumer SDKs</dt>
-              <dd>Go 1.26 · Node.js 20+ · Java 17+</dd>
-            </div>
-          </dl>
         </div>
 
         <figure class="hero-art-card">
@@ -125,148 +99,43 @@
               src="./assets/brand/login-art-960.webp"
               width="960"
               height="540"
-              alt="Corgi Agent Gateway architecture illustration: business APIs, code, and data flow through Corgi Gateway for identification, authorization, and routing to upstream agents."
+              alt="Corgi checks access before routing requests to agents. Figures are illustrative."
               data-i18n-alt="hero.artAlt"
               fetchpriority="high"
             />
           </div>
-          <figcaption data-i18n="hero.artCaption">
-            Identify → Authorize → Route. Metrics shown in the illustration are visual only; live telemetry and pending approvals appear inside the Admin Workbench.
-          </figcaption>
         </figure>
       </div>
     </section>
 
-    <!-- 2. Core Value (Pain Points First -> Corgi Solution) -->
+    <!-- 2. Core Value -->
     <section id="core-value" class="section">
       <div class="container">
         <div class="section-head">
-          <p class="section-eyebrow" data-i18n="cv.eyebrow">Core Value</p>
-          <h2 data-i18n="cv.title">Replace fragmented agent scripts with verifiable gateway governance</h2>
-          <p data-i18n="cv.desc">
-            As teams adopt AI agents across departments, ad-hoc integrations quickly become hard to secure, audit, and budget. Corgi puts clear boundaries between governance and model inference.
-          </p>
+          <h2 data-i18n="cv.title">From access to audit</h2>
         </div>
-
-        <!-- Pain Points -->
-        <div class="pain-block" aria-labelledby="pain-heading">
-          <div class="sub-head">
-            <span class="badge badge-warn" data-i18n="cv.painBadge">Today's Pain Points</span>
-            <h3 id="pain-heading" data-i18n="cv.painTitle">What breaks when agents connect without a gateway</h3>
-          </div>
-          <div class="pain-grid">
-            <article class="panel pain-card">
-              <h4 class="pain-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-                <span data-i18n="cv.p1Title">Fragmented agent access &amp; shared keys</span>
-              </h4>
-              <p data-i18n="cv.p1Desc">
-                Apps hardcode upstream agent URLs and share long-lived tokens across teams. Rotating one credential breaks multiple services, and knowing an endpoint ID leaks cross-project data.
-              </p>
-            </article>
-            <article class="panel pain-card">
-              <h4 class="pain-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-                <span data-i18n="cv.p2Title">Unverified changes &amp; silent drift</span>
-              </h4>
-              <p data-i18n="cv.p2Desc">
-                Prompts, skills, and upstream endpoints change in production without peer review. Teams discover broken contracts or unapproved tools only after customer tasks fail.
-              </p>
-            </article>
-            <article class="panel pain-card">
-              <h4 class="pain-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-                <span data-i18n="cv.p3Title">Blind execution &amp; runaway budgets</span>
-              </h4>
-              <p data-i18n="cv.p3Desc">
-                When delegated tasks time out or loop, operators lack live queue visibility, slot throttling, project-level cost caps, or cryptographic proof of what actually ran.
-              </p>
-            </article>
-          </div>
-        </div>
-
-        <!-- Solution -->
-        <div class="solution-block" aria-labelledby="solution-heading">
-          <div class="sub-head">
-            <span class="badge badge-good" data-i18n="cv.solBadge">Corgi's Solution</span>
-            <h3 id="solution-heading" data-i18n="cv.solTitle">Centralize authorization, dual review, and routing—keep LLMs outside</h3>
-          </div>
-          <div class="capability-grid">
-            <article class="panel capability-card">
-              <h4 class="capability-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
-                <span data-i18n="cv.c1Title">Multi-tenant access &amp; Subproject isolation</span>
-              </h4>
-              <p data-i18n="cv.c1Desc">
-                Manage Access Clients, scoped API Keys, and per-project grants in one place. Single-layer Subprojects inherit parent approvals while strictly isolating tasks and receipts.
-              </p>
-              <ul class="tags">
-                <li>Workspace ⊃ Project</li>
-                <li data-i18n="cv.c1Tag2">Isolated Subprojects</li>
-                <li data-i18n="cv.c1Tag3">Role-Based Access</li>
-              </ul>
-            </article>
-
-            <article class="panel capability-card">
-              <h4 class="capability-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-review"/></svg>
-                <span data-i18n="cv.c2Title">Dual-review publishing &amp; version locking</span>
-              </h4>
-              <p data-i18n="cv.c2Desc">
-                Requesters cannot approve their own releases. Attached Skills and Harnesses lock to immutable published revisions, and Direct Agent Cards are monitored for drift.
-              </p>
-              <ul class="tags">
-                <li>Dual Review</li>
-                <li data-i18n="cv.c2Tag2">Card Drift Checks</li>
-                <li data-i18n="cv.c2Tag3">Version Revocation</li>
-              </ul>
-            </article>
-
-            <article class="panel capability-card">
-              <h4 class="capability-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>
-                <span data-i18n="cv.c3Title">Standard A2A v1.0, MCP &amp; safe delegation</span>
-              </h4>
-              <p data-i18n="cv.c3Desc">
-                Serve Agent Cards, A2A HTTP/JSON-RPC/SSE streams, and project MCP endpoints. Foremen delegate to approved crew members with loop protection and <code>input-required</code> slot release.
-              </p>
-              <ul class="tags">
-                <li>A2A SSE</li>
-                <li>MCP Streamable HTTP</li>
-                <li>Ed25519 receipt/v1</li>
-              </ul>
-            </article>
-
-            <article class="panel capability-card">
-              <h4 class="capability-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>
-                <span data-i18n="cv.c4Title">Live monitoring, 4-tier budgets &amp; audit trails</span>
-              </h4>
-              <p data-i18n="cv.c4Desc">
-                Watch live slot occupancy, P95 response time, and task retries across projects and agents. Every admin change and budget check commits inside a single transactional audit log.
-              </p>
-              <ul class="tags">
-                <li>events → facts → rollups</li>
-                <li data-i18n="cv.c4Tag2">4-Tier Budgets</li>
-                <li>HMAC Webhook</li>
-              </ul>
-            </article>
-          </div>
-
-          <aside class="panel boundary-banner" aria-label="Gateway responsibility boundary" data-i18n-aria="cv.boundaryAria">
-            <div class="boundary-item">
-              <span class="badge badge-good" data-i18n="cv.ownBadge">Corgi Handles</span>
-              <p data-i18n="cv.ownDesc">
-                Multi-tenant authorization, dual-review publishing, A2A/MCP routing, slot &amp; lease recovery, Ed25519 execution receipts, live telemetry, and transactional audit logs.
-              </p>
-            </div>
-            <div class="boundary-item">
-              <span class="badge badge-warn" data-i18n="cv.extBadge">Kept Outside</span>
-              <p data-i18n="cv.extDesc">
-                Never proxies LLM inference calls, never stores LLM API keys, and never maintains model pricing tables—upstream agents connect to your existing LLM Gateway via <code>corgi-bridge</code> or direct routes.
-              </p>
-            </div>
-          </aside>
+        <div class="capability-grid">
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+              <span data-i18n="cv.c1Title">Limit access by project</span>
+            </h3>
+            <p data-i18n="cv.c1Desc">A key scoped to one project cannot read another project’s tasks.</p>
+          </article>
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-review"/></svg>
+              <span data-i18n="cv.c2Title">Review before release</span>
+            </h3>
+            <p data-i18n="cv.c2Desc">A second person must approve each agent release.</p>
+          </article>
+          <article class="panel capability-card">
+            <h3 class="capability-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>
+              <span data-i18n="cv.c3Title">Trace each task</span>
+            </h3>
+            <p data-i18n="cv.c3Desc">See why a task was reassigned and verify its signed receipt offline.</p>
+          </article>
         </div>
       </div>
     </section>
@@ -276,366 +145,25 @@
       <div class="container">
         <div class="section-head section-head-row">
           <div>
-            <p class="section-eyebrow" data-i18n="wb.eyebrow">UI / UX Preview</p>
-            <h2 data-i18n="wb.title">Explore the Corgi Admin Workbench</h2>
-            <p data-i18n="wb.desc">
-              Built with Corgi's production <code>--rail</code> sidebar, scope switcher, responsive tables, and dual-review flows. Try switching tabs, changing projects, or approving a pending release below—or launch the full synthetic Live Demo.
-            </p>
+            <h2 data-i18n="wb.title">Workbench preview</h2>
+            <p data-i18n="wb.desc">Interactive preview with synthetic data. Switch projects or review a release in the Traditional Chinese console.</p>
           </div>
           <div class="wb-head-actions">
-            <span class="badge badge-warn" data-i18n="wb.syntheticBadge">Synthetic Data</span>
+            <button type="button" data-reset-preview data-i18n="wb.rvReset">Reset preview</button>
             <a class="button primary" href="./demo/" data-i18n="wb.openDemo">Open Live Demo</a>
           </div>
         </div>
 
-        <div class="wb-shell" data-workbench>
-          <div class="wb-rail" aria-label="Admin sidebar preview" data-i18n-aria="wb.railAria">
-            <div class="wb-brand-row">
-              <div class="wb-brand">
-                <img class="corgi-mark" src="./assets/brand/mark.svg" width="32" height="32" alt="" />
-                <span>Corgi</span>
-              </div>
-              <span class="wb-demo-chip">Demo</span>
-            </div>
-
-            <div class="wb-nav-scroll" role="tablist" aria-label="Workbench preview views" aria-orientation="vertical">
-              <button
-                type="button"
-                role="tab"
-                id="wb-tab-overview"
-                class="wb-nav-item"
-                aria-selected="true"
-                data-wb-view="overview"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-layout"/></svg>
-                <span data-i18n="wb.navOverview">Overview</span>
-              </button>
-
-              <small class="wb-group" data-i18n="wb.groupAi">AI Management</small>
-              <button
-                type="button"
-                role="tab"
-                id="wb-tab-agents"
-                class="wb-nav-item"
-                aria-selected="false"
-                data-wb-view="agents"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-agents"/></svg>
-                <span data-i18n="wb.navAgents">Upstream Agents</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="wb-tab-reviews"
-                class="wb-nav-item"
-                aria-selected="false"
-                data-wb-view="reviews"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-review"/></svg>
-                <span data-i18n="wb.navReviews">Dual Review</span>
-                <span class="wb-pill" data-pending-count>2</span>
-              </button>
-
-              <small class="wb-group" data-i18n="wb.groupMon">Monitoring</small>
-              <button
-                type="button"
-                role="tab"
-                id="wb-tab-monitor"
-                class="wb-nav-item"
-                aria-selected="false"
-                data-wb-view="monitor"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-pulse"/></svg>
-                <span data-i18n="wb.navMonitor">Live Monitor</span>
-              </button>
-            </div>
-
-            <div class="wb-rail-foot">
-              <span class="wb-actor" data-i18n="wb.actor">workspace admin · demo</span>
-            </div>
+        <div data-workbench>
+          <div class="feature-tabs" role="tablist" aria-label="Workbench preview views" data-i18n-aria="a11y.tabs">
+            <button type="button" role="tab" id="tab-overview" aria-controls="preview" aria-selected="true" data-wb-view="" data-i18n="wb.navOverview">Overview</button>
+            <button type="button" role="tab" id="tab-agents" aria-controls="preview" aria-selected="false" tabindex="-1" data-wb-view="agents" data-i18n="wb.navAgents">Upstream agents</button>
+            <button type="button" role="tab" id="tab-reviews" aria-controls="preview" aria-selected="false" tabindex="-1" data-wb-view="reviews" data-i18n="wb.navReviews">Dual review</button>
+            <button type="button" role="tab" id="tab-monitor" aria-controls="preview" aria-selected="false" tabindex="-1" data-wb-view="monitor-live" data-i18n="wb.navMonitor">Live monitoring</button>
+            <button type="button" role="tab" id="tab-history" aria-controls="preview" aria-selected="false" tabindex="-1" data-wb-view="task-history" data-i18n="wb.history">Task history</button>
           </div>
-
-          <div class="wb-content">
-            <div class="wb-topbar">
-              <div class="wb-scope-controls">
-                <label class="sr-only" for="wb-project-select" data-i18n="wb.selectLabel">Switch demo project</label>
-                <span class="wb-ws-label"><span data-i18n="wb.wsPrefix">Workspace:</span> <strong data-i18n="wb.wsName">Platform Ops</strong></span>
-                <select id="wb-project-select" data-wb-project>
-                  <option value="alpha" data-i18n="wb.projAlpha">Project: Doc Analysis (alpha)</option>
-                  <option value="qa" data-i18n="wb.projQa">Project: QA Suite (qa-suite)</option>
-                </select>
-              </div>
-              <div class="wb-search-pill" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
-                <span data-i18n="wb.quickFind">Quick Jump</span>
-                <kbd>⌘K</kbd>
-              </div>
-            </div>
-
-            <div class="wb-main">
-              <!-- Panel 1: Overview -->
-              <div class="wb-view" role="tabpanel" aria-labelledby="wb-tab-overview" data-wb-panel="overview">
-                <div class="wb-heading">
-                  <div>
-                    <h3 data-i18n="wb.ovTitle">Overview</h3>
-                    <p class="faint" data-scope-caption>Scope: Platform Ops / Doc Analysis (alpha) · Synthetic preview data</p>
-                  </div>
-                  <span class="badge badge-good" data-i18n="wb.gwHealthy">Gateway Healthy</span>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="panel-head">
-                    <h4 data-i18n="wb.execSummary">Execution Summary (Last 24h)</h4>
-                    <span class="faint" data-i18n="wb.execUnit">Unit: tasks · Denominator: completed tasks</span>
-                  </div>
-                  <div class="kpi-grid">
-                    <div class="kpi-card">
-                      <span class="kpi-label" data-i18n="wb.kpi1">External Calls</span>
-                      <strong class="kpi-value" data-kpi="tasks">1,428</strong>
-                      <span class="faint" data-i18n="wb.kpi1Sub">incl. 186 subproject tasks</span>
-                    </div>
-                    <div class="kpi-card">
-                      <span class="kpi-label" data-i18n="wb.kpi2">Success Rate</span>
-                      <strong class="kpi-value" data-kpi="rate">99.4%</strong>
-                      <span class="badge badge-good">1,419 / 1,428</span>
-                    </div>
-                    <div class="kpi-card">
-                      <span class="kpi-label" data-i18n="wb.kpi3">P95 Latency</span>
-                      <strong class="kpi-value" data-kpi="p95">4.82 s</strong>
-                      <span class="faint" data-i18n="wb.kpi3Sub">Reassign rate 1.2%</span>
-                    </div>
-                    <div class="kpi-card">
-                      <span class="kpi-label" data-i18n="wb.kpi4">Online Slots</span>
-                      <strong class="kpi-value" data-kpi="slots">18 / 24</strong>
-                      <span class="faint" data-i18n="wb.kpi4Sub">0 tasks queued</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="panel-head">
-                    <h4 data-i18n="wb.actionNeeded">Needs Attention</h4>
-                    <span class="faint" data-i18n="wb.actionSub">Pending tasks for this workspace and project</span>
-                  </div>
-                  <div class="tasks">
-                    <section class="task">
-                      <h5><span data-i18n="wb.taskReview">Pending My Review</span> <span class="badge badge-warn" data-pending-badge>2</span></h5>
-                      <ul>
-                        <li>
-                          <strong data-i18n="wb.rev1Short">Publish Agent · doc-summarizer</strong>
-                          <small data-i18n="wb.rev1Meta">Lin · 28m ago · 2 skills attached</small>
-                        </li>
-                        <li>
-                          <strong data-i18n="wb.rev2Short">Enable Group · review-crew</strong>
-                          <small data-i18n="wb.rev2Meta">Chen · 2h ago · 3 crew workers</small>
-                        </li>
-                      </ul>
-                    </section>
-                    <section class="task">
-                      <h5><span data-i18n="wb.taskKeys">Keys Expiring in 30d</span> <span class="badge badge-warn">1</span></h5>
-                      <ul>
-                        <li>
-                          <strong>portal-prod-key-2026</strong>
-                          <small data-i18n="wb.keyMeta">Expires in 12 days · Platform Ops</small>
-                        </li>
-                      </ul>
-                    </section>
-                    <section class="task">
-                      <h5><span data-i18n="wb.taskOffline">Offline Agents</span> <span class="badge badge-good">0</span></h5>
-                      <p class="faint" data-i18n="wb.offlineClear">All published outbound agents are online.</p>
-                    </section>
-                  </div>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="panel-head">
-                    <h4 data-i18n="wb.endpointsTitle">Client Endpoints (Demo)</h4>
-                    <span class="faint" data-i18n="wb.endpointsSub">Live targets depend on project discovery grants</span>
-                  </div>
-                  <div class="endpoints">
-                    <div class="copy-line">
-                      <span data-i18n="wb.epCatalog">Catalog</span>
-                      <code data-endpoint="catalog">https://gateway.example.com/v1/projects/alpha/agents</code>
-                      <button type="button" class="copy" data-copy-target="catalog" data-i18n="common.copy">Copy</button>
-                    </div>
-                    <div class="copy-line">
-                      <span data-i18n="wb.epMcp">Project MCP</span>
-                      <code data-endpoint="mcp">https://gateway.example.com/v1/projects/alpha/mcp</code>
-                      <button type="button" class="copy" data-copy-target="mcp" data-i18n="common.copy">Copy</button>
-                    </div>
-                    <div class="copy-line">
-                      <span data-i18n="wb.epJwks">JWKS Keys</span>
-                      <code data-endpoint="jwks">https://gateway.example.com/v1/.well-known/jwks.json</code>
-                      <button type="button" class="copy" data-copy-target="jwks" data-i18n="common.copy">Copy</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Panel 2: Upstream Agents -->
-              <div class="wb-view" role="tabpanel" aria-labelledby="wb-tab-agents" data-wb-panel="agents" hidden>
-                <div class="wb-heading">
-                  <div>
-                    <h3 data-i18n="wb.agTitle">Upstream Agents</h3>
-                    <p class="faint" data-i18n="wb.agDesc">Separates publication state from runtime connectivity while tracking pinned versions and Agent Card parity.</p>
-                  </div>
-                  <span class="badge badge-info" data-i18n="wb.agCount">4 agents (demo)</span>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="table-wrap">
-                    <table>
-                      <caption class="sr-only">Upstream agents demo table</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col" data-i18n="wb.agColName">Name &amp; Alias</th>
-                          <th scope="col" data-i18n="wb.agColConn">Mode / Role</th>
-                          <th scope="col" data-i18n="wb.agColPub">Published</th>
-                          <th scope="col" data-i18n="wb.agColRun">Runtime</th>
-                          <th scope="col" data-i18n="wb.agColMounts">Mounts &amp; Card</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th scope="row">
-                            <span data-i18n="wb.ag1Name">Doc Summarizer Foreman</span>
-                            <small><code>doc-orchestrator</code></small>
-                          </th>
-                          <td data-label="Mode / Role" data-i18n-label="wb.agColConn" data-i18n="wb.ag1Conn">Outbound · Manager</td>
-                          <td data-label="Published" data-i18n-label="wb.agColPub"><span class="badge badge-good" data-i18n="wb.stPublished">Published</span></td>
-                          <td data-label="Runtime" data-i18n-label="wb.agColRun"><span class="badge badge-good" data-i18n="wb.ag1Run">Online (6/8 slots)</span></td>
-                          <td data-label="Mounts &amp; Card" data-i18n-label="wb.agColMounts" data-i18n="wb.ag1Mounts">2 skills v1.4 · OK</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">
-                            <span data-i18n="wb.ag2Name">Clause Reviewer</span>
-                            <small><code>clause-reader</code></small>
-                          </th>
-                          <td data-label="Mode / Role" data-i18n-label="wb.agColConn" data-i18n="wb.ag2Conn">Outbound · Worker</td>
-                          <td data-label="Published" data-i18n-label="wb.agColPub"><span class="badge badge-good" data-i18n="wb.stPublished">Published</span></td>
-                          <td data-label="Runtime" data-i18n-label="wb.agColRun"><span class="badge badge-good" data-i18n="wb.ag2Run">Online (4/6 slots)</span></td>
-                          <td data-label="Mounts &amp; Card" data-i18n-label="wb.agColMounts" data-i18n="wb.ag2Mounts">1 Harness v2.1 · OK</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">
-                            <span data-i18n="wb.ag3Name">Compliance Checker</span>
-                            <small><code>compliance-direct</code></small>
-                          </th>
-                          <td data-label="Mode / Role" data-i18n-label="wb.agColConn" data-i18n="wb.ag3Conn">Direct · Worker</td>
-                          <td data-label="Published" data-i18n-label="wb.agColPub"><span class="badge badge-good" data-i18n="wb.stPublished">Published</span></td>
-                          <td data-label="Runtime" data-i18n-label="wb.agColRun"><span class="badge badge-warn" data-i18n="wb.ag3Run">Card Drifted</span></td>
-                          <td data-label="Mounts &amp; Card" data-i18n-label="wb.agColMounts" data-i18n="wb.ag3Mounts">cardDrifted audited</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">
-                            <span data-i18n="wb.ag4Name">Summarizer Candidate</span>
-                            <small><code>doc-summarizer</code></small>
-                          </th>
-                          <td data-label="Mode / Role" data-i18n-label="wb.agColConn" data-i18n="wb.ag2Conn">Outbound · Worker</td>
-                          <td data-label="Published" data-i18n-label="wb.agColPub"><span class="badge badge-warn" data-i18n="wb.stPending">Pending Review</span></td>
-                          <td data-label="Runtime" data-i18n-label="wb.agColRun"><span class="badge badge-good" data-i18n="wb.ag4Run">Online (4/4 slots)</span></td>
-                          <td data-label="Mounts &amp; Card" data-i18n-label="wb.agColMounts" data-i18n="wb.ag4Mounts">2 new skills pending</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Panel 3: Dual Review -->
-              <div class="wb-view" role="tabpanel" aria-labelledby="wb-tab-reviews" data-wb-panel="reviews" hidden>
-                <div class="wb-heading">
-                  <div>
-                    <h3 data-i18n="wb.rvTitle">Dual Review</h3>
-                    <p class="faint" data-i18n="wb.rvDesc">Requesters cannot approve their own changes; approving atomically updates the discovery catalog. Click below to test.</p>
-                  </div>
-                  <button type="button" class="quiet" data-reset-reviews data-i18n="wb.rvReset">Reset Demo State</button>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="review-list" data-review-list>
-                    <article class="review-item" data-review-id="rev-1">
-                      <div class="review-meta">
-                        <div class="review-title-row">
-                          <h4 data-i18n="wb.rv1Title">Publish Agent: doc-summarizer</h4>
-                          <span class="badge badge-warn" data-review-status data-review-state="pending">Pending</span>
-                        </div>
-                        <p class="faint" data-i18n="wb.rv1Desc">Requester: Engineer Lin · Rev v3 · Mount diff: +pdf-extract@1.2, cite-format@2.0</p>
-                      </div>
-                      <div class="review-actions">
-                        <button type="button" class="primary" data-review-action="approved" data-i18n="wb.rvApprove">Approve</button>
-                        <button type="button" class="danger" data-review-action="rejected" data-i18n="wb.rvReject">Reject</button>
-                      </div>
-                    </article>
-
-                    <article class="review-item" data-review-id="rev-2">
-                      <div class="review-meta">
-                        <div class="review-title-row">
-                          <h4 data-i18n="wb.rv2Title">Enable Group: review-crew</h4>
-                          <span class="badge badge-warn" data-review-status data-review-state="pending">Pending</span>
-                        </div>
-                        <p class="faint" data-i18n="wb.rv2Desc">Requester: Lead Chen · Members: clause-reader, compliance-direct (keep approved mounts)</p>
-                      </div>
-                      <div class="review-actions">
-                        <button type="button" class="primary" data-review-action="approved" data-i18n="wb.rvApprove">Approve</button>
-                        <button type="button" class="danger" data-review-action="rejected" data-i18n="wb.rvReject">Reject</button>
-                      </div>
-                    </article>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Panel 4: Live Monitoring -->
-              <div class="wb-view" role="tabpanel" aria-labelledby="wb-tab-monitor" data-wb-panel="monitor" hidden>
-                <div class="wb-heading">
-                  <div>
-                    <h3 data-i18n="wb.mnTitle">Live Monitoring &amp; Task History</h3>
-                    <p class="faint" data-i18n="wb.mnDesc">Inspect live queues and wait times first, then trace attempt reassignments and signed receipts.</p>
-                  </div>
-                  <span class="badge badge-info" data-i18n="wb.mnBadge">Pipeline: events → facts → rollups</span>
-                </div>
-
-                <div class="panel wb-panel">
-                  <div class="table-wrap">
-                    <table>
-                      <caption class="sr-only">Recent tasks and attempts demo</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col" data-i18n="wb.mnColId">Task ID</th>
-                          <th scope="col" data-i18n="wb.mnColTarget">Target</th>
-                          <th scope="col" data-i18n="wb.mnColTry">Attempts &amp; Reassignment</th>
-                          <th scope="col" data-i18n="wb.mnColDur">Duration</th>
-                          <th scope="col" data-i18n="wb.mnColStatus">Outcome &amp; Receipt</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th scope="row"><code>tsk_01j9x4k2</code></th>
-                          <td data-label="Target" data-i18n-label="wb.mnColTarget"><code>doc-orchestrator</code></td>
-                          <td data-label="Attempts" data-i18n-label="wb.mnColTry" data-i18n="wb.mn1Try">Attempt 2 succeeded (reassigned after lease timeout)</td>
-                          <td data-label="Duration" data-i18n-label="wb.mnColDur" class="numeric">5.14 s</td>
-                          <td data-label="Outcome" data-i18n-label="wb.mnColStatus"><span class="badge badge-good">completed</span> <span class="badge badge-info">receipt/v1</span></td>
-                        </tr>
-                        <tr>
-                          <th scope="row"><code>tsk_01j9x4m8</code></th>
-                          <td data-label="Target" data-i18n-label="wb.mnColTarget"><code>clause-reader</code></td>
-                          <td data-label="Attempts" data-i18n-label="wb.mnColTry" data-i18n="wb.mn2Try">Attempt 1 · Resumed after input-required slot release</td>
-                          <td data-label="Duration" data-i18n-label="wb.mnColDur" class="numeric">1m 12s</td>
-                          <td data-label="Outcome" data-i18n-label="wb.mnColStatus"><span class="badge badge-good">completed</span> <span class="badge badge-info">usage/v1</span></td>
-                        </tr>
-                        <tr>
-                          <th scope="row"><code>tsk_01j9x4p1</code></th>
-                          <td data-label="Target" data-i18n-label="wb.mnColTarget"><code>compliance-direct</code></td>
-                          <td data-label="Attempts" data-i18n-label="wb.mnColTry" data-i18n="wb.mn3Try">Attempt 1 · Running</td>
-                          <td data-label="Duration" data-i18n-label="wb.mnColDur" class="numeric">840 ms</td>
-                          <td data-label="Outcome" data-i18n-label="wb.mnColStatus"><span class="badge badge-info">working</span></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
+          <div id="preview" role="tabpanel" aria-labelledby="tab-overview">
+            <iframe src="./demo/preview.html#?ws=ws_ops&amp;project=prj_alpha" title="Interactive workbench with synthetic data" data-i18n-title="wb.frame"></iframe>
           </div>
         </div>
       </div>
@@ -645,88 +173,41 @@
     <section id="architecture" class="section">
       <div class="container">
         <div class="section-head">
-          <p class="section-eyebrow" data-i18n="ar.eyebrow">Architecture &amp; Deployment Roles</p>
-          <h2 data-i18n="ar.title">One binary, four deployment roles, zero HA friction</h2>
-          <p data-i18n="ar.desc">
-            Corgi ships three binaries: <code>corgi-gateway</code>, <code>corgi-bridge</code>, and the <code>corgi</code> CLI. Start small with <code>--mode=all</code>, or scale control-plane, data-plane, and worker roles independently over PostgreSQL HA, Redis HA, and S3/MinIO.
-          </p>
+          <h2 data-i18n="ar.title">Architecture</h2>
         </div>
-
-        <div class="arch-flow panel" aria-label="Corgi system data flow" data-i18n-aria="ar.flowAria">
-          <div class="arch-column">
-            <span class="badge badge-info" data-i18n="ar.col1Badge">Downstream Consumers</span>
-            <h3 data-i18n="ar.col1Title">Business Apps &amp; AI Clients</h3>
-            <ul>
-              <li data-i18n="ar.col1Li1">Go / Node.js / Java SDKs and <code>corgi</code> CLI</li>
-              <li data-i18n="ar.col1Li2">Workspace API Key + <code>ETag</code> catalog discovery</li>
-              <li data-i18n="ar.col1Li3">A2A v1.0 HTTP/JSON-RPC/SSE &amp; Project MCP</li>
-              <li data-i18n="ar.col1Li4">Offline Ed25519 verification for <code>receipt/v1</code></li>
-            </ul>
-          </div>
-          <div class="arch-arrow" aria-hidden="true">→</div>
-          <div class="arch-column arch-column-core">
-            <span class="badge badge-good">Corgi Agent Gateway</span>
-            <h3 data-i18n="ar.col2Title">Control Plane · Data Plane · Worker</h3>
-            <ul>
-              <li data-i18n="ar.col2Li1"><code>Workspace ⊃ Project ⊃ Subproject</code> authorization</li>
-              <li data-i18n="ar.col2Li2">Dual review, 4-tier budgets, and lease recovery</li>
-              <li data-i18n="ar.col2Li3">Redis HA atomic slots · PostgreSQL HA audit log</li>
-              <li data-i18n="ar.col2Li4">Outbound WebSocket/Long-Poll tunnel &amp; MinIO artifacts</li>
-            </ul>
-          </div>
-          <div class="arch-arrow" aria-hidden="true">→</div>
-          <div class="arch-column">
-            <span class="badge" data-i18n="ar.col3Badge">Upstream Agents</span>
-            <h3 data-i18n="ar.col3Title">Direct &amp; Outbound Runtimes</h3>
-            <ul>
-              <li data-i18n="ar.col3Li1">Direct: trusted allowlist + AES-256-GCM key rotation</li>
-              <li data-i18n="ar.col3Li2">Outbound: <code>corgi-bridge mcp</code> / <code>a2a-proxy</code></li>
-              <li data-i18n="ar.col3Li3">Ready examples for OpenCode, Pi, Hermes &amp; Freehand</li>
-              <li data-i18n="ar.col3Li4">Connect directly to your enterprise LLM Gateway</li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="panel modes-panel">
-          <div class="panel-head">
-            <h3><code>corgi-gateway --mode</code> <span data-i18n="ar.modesTitle">Deployment Roles</span></h3>
-            <span class="faint" data-i18n="ar.modesSub">Every role exposes <code>/healthz</code> and <code>/readyz</code></span>
-          </div>
+        <details class="panel architecture-details">
+          <summary data-i18n="ar.summary">Request routing and deployment modes</summary>
+          <p data-i18n="ar.desc">Apps call Corgi via A2A v1.0 or MCP. Agents call your LLM gateway directly. Corgi never stores model API keys.</p>
           <div class="table-wrap">
             <table>
-              <caption class="sr-only">corgi-gateway deployment modes</caption>
+              <caption class="sr-only" data-i18n="ar.modesTitle">Deployment modes</caption>
               <thead>
                 <tr>
                   <th scope="col" data-i18n="ar.mColFlag">Flag</th>
-                  <th scope="col" data-i18n="ar.mColRole">Primary Responsibilities</th>
-                  <th scope="col" data-i18n="ar.mColUse">Best Suited For</th>
+                  <th scope="col" data-i18n="ar.mColRole">Responsibilities</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <th scope="row"><code>--mode=all</code> <span class="badge badge-info" data-i18n="ar.mDefault">Default</span></th>
-                  <td data-label="Primary Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m1Role">Runs control plane, data plane, and background workers together</td>
-                  <td data-label="Best Suited For" data-i18n-label="ar.mColUse" data-i18n="ar.m1Use">Single-node evaluation, local dev, or compact 2-node HA</td>
+                  <td data-label="Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m1Role">All three roles in one process</td>
                 </tr>
                 <tr>
                   <th scope="row"><code>--mode=control-plane</code></th>
-                  <td data-label="Primary Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m2Role">OpenAPI 3.1 REST, Admin UI, catalog, subprojects, and outbound tunnels</td>
-                  <td data-label="Best Suited For" data-i18n-label="ar.mColUse" data-i18n="ar.m2Use">Isolating admin traffic and long-lived outbound agent links</td>
+                  <td data-label="Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m2Role">Admin UI, REST API, catalog and outbound connections</td>
                 </tr>
                 <tr>
                   <th scope="row"><code>--mode=data-plane</code></th>
-                  <td data-label="Primary Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m3Role">Agent Cards, A2A HTTP/JSON-RPC/SSE, and project MCP endpoints</td>
-                  <td data-label="Best Suited For" data-i18n-label="ar.mColUse" data-i18n="ar.m3Use">Horizontal scaling by business request throughput</td>
+                  <td data-label="Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m3Role">Agent Cards, A2A and project MCP</td>
                 </tr>
                 <tr>
                   <th scope="row"><code>--mode=worker</code></th>
-                  <td data-label="Primary Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m4Role">Lease reaper, webhook delivery, card drift checks, and rollups</td>
-                  <td data-label="Best Suited For" data-i18n-label="ar.mColUse" data-i18n="ar.m4Use">Dedicated background scheduling with health checks only</td>
+                  <td data-label="Responsibilities" data-i18n-label="ar.mColRole" data-i18n="ar.m4Role">Lease recovery, webhooks and monitoring rollups</td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
@@ -734,73 +215,55 @@
     <section id="quickstart" class="section section-tinted">
       <div class="container">
         <div class="section-head">
-          <p class="section-eyebrow" data-i18n="qs.eyebrow">Quick Start</p>
-          <h2 data-i18n="qs.title">Start locally in three steps, or try the Live Demo first</h2>
-          <p data-i18n="qs.desc">
-            No setup required to explore the Admin Workbench in <a href="./demo/">Live Demo</a>. When you are ready to run your own Gateway, run Flyway migrations and start <code>corgi-gateway</code>—detailed SDK and production guides live in the repository.
-          </p>
+          <h2 data-i18n="qs.title">Quick start</h2>
         </div>
 
         <div class="qs-grid">
           <div class="panel code-card">
-            <div class="code-card-head">
-              <span class="mono" data-i18n="qs.codeHead">Shell · Migrate &amp; Launch Gateway</span>
-              <button type="button" class="copy" data-copy-code="code-gateway" data-i18n="common.copy">Copy</button>
-            </div>
-            <pre><code id="code-gateway"># 1. Configure PostgreSQL, Redis, and signing keys (see deploy/gateway.env.example)
-export GATEWAY_DATABASE_URL="postgres://corgi:example_pass@127.0.0.1:5432/corgi?sslmode=disable"
-export GATEWAY_REDIS_ADDRS="127.0.0.1:6379"
-export GATEWAY_PUBLIC_URL="http://127.0.0.1:8080"
-
-# 2. Apply Flyway migrations
-scripts/flyway.sh migrate
-
-# 3. Start Corgi Gateway (Admin UI + A2A / MCP endpoints)
-go run ./cmd/corgi-gateway --mode=all</code></pre>
             <div class="qs-steps">
               <div class="qs-step">
-                <strong data-i18n="qs.s1Title">1. Launch Gateway</strong>
-                <span data-i18n="qs.s1Desc">Migrate schema and boot <code>--mode=all</code>.</span>
+                <strong data-i18n="qs.s1Title">1. Configure</strong>
+                <span data-i18n="qs.s1Desc">Set up PostgreSQL, Redis and keys.</span>
               </div>
               <div class="qs-step">
-                <strong data-i18n="qs.s2Title">2. Connect an Agent</strong>
-                <span data-i18n="qs.s2Desc">Attach Direct endpoints or <code>corgi-bridge</code>, then approve via Dual Review.</span>
+                <strong data-i18n="qs.s2Title">2. Migrate</strong>
+                <span data-i18n="qs.s2Desc">Apply the schema with Flyway.</span>
               </div>
               <div class="qs-step">
-                <strong data-i18n="qs.s3Title">3. Call via SDK or MCP</strong>
-                <span data-i18n="qs.s3Desc">Use Go, Node.js, or Java SDKs with offline <code>receipt/v1</code> verification.</span>
+                <strong data-i18n="qs.s3Title">3. Start</strong>
+                <span data-i18n="qs.s3Desc">Run all roles together.</span>
               </div>
             </div>
+            <p><a href="https://github.com/kywk/corgi/blob/main/deploy/gateway.env.example" data-i18n="qs.setup">Export the variables in gateway.env.example first.</a></p>
+            <div class="code-card-head">
+              <span class="mono" data-i18n="qs.codeHead">From the repository root</span>
+              <button type="button" class="copy" data-copy-code="code-gateway" data-i18n="common.copy">Copy</button>
+            </div>
+            <pre><code id="code-gateway">scripts/flyway.sh migrate &amp;&amp; \
+  go run ./cmd/corgi-gateway --mode=all</code></pre>
           </div>
 
           <div class="panel docs-card">
-            <h3 data-i18n="qs.docsTitle">Repository Guides &amp; Contracts</h3>
-            <p class="faint" data-i18n="qs.docsDesc">
-              Full SDK snippets, frozen v1 OpenAPI contracts, and HA cluster topologies are maintained in the repo.
-            </p>
+            <h3 data-i18n="qs.docsTitle">Guides and API</h3>
             <ul class="doc-links">
               <li>
                 <a href="https://github.com/kywk/corgi/blob/main/docs/guides/consumer-integration.md" target="_blank" rel="noopener noreferrer">
-                  <strong data-i18n="qs.d1Title">Consumer &amp; SDK Integration Guide</strong>
-                  <span data-i18n="qs.d1Desc">Go, Node.js, and Java SDKs, A2A SSE streaming, and offline receipt verification</span>
+                  <strong data-i18n="qs.d1Title">Go, Node.js and Java SDKs</strong>
                 </a>
               </li>
               <li>
                 <a href="https://github.com/kywk/corgi/blob/main/docs/guides/upstream-agent-integration.md" target="_blank" rel="noopener noreferrer">
-                  <strong data-i18n="qs.d2Title">Upstream Agents &amp; corgi-bridge Guide</strong>
-                  <span data-i18n="qs.d2Desc">Direct/Outbound setup, foreman delegation, and OpenCode / Pi / Hermes examples</span>
+                  <strong data-i18n="qs.d2Title">Connect an agent</strong>
                 </a>
               </li>
               <li>
                 <a href="https://github.com/kywk/corgi/blob/main/contracts/openapi-v1.json" target="_blank" rel="noopener noreferrer">
-                  <strong data-i18n="qs.d3Title">Frozen OpenAPI 3.1 Contract (v1)</strong>
-                  <span data-i18n="qs.d3Desc">Single source of truth for Admin REST, agent discovery, and subprojects</span>
+                  <strong data-i18n="qs.d3Title">OpenAPI 3.1 (v1)</strong>
                 </a>
               </li>
               <li>
                 <a href="https://github.com/kywk/corgi/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">
-                  <strong data-i18n="qs.d4Title">On-Premises HA Deployment &amp; SPEC.md</strong>
-                  <span data-i18n="qs.d4Desc">Multi-node role topology, Flyway migrations, key rotation, and architecture spec</span>
+                  <strong data-i18n="qs.d4Title">Deployment and configuration</strong>
                 </a>
               </li>
             </ul>
@@ -816,7 +279,6 @@ go run ./cmd/corgi-gateway --mode=all</code></pre>
         <img class="corgi-mark" src="./assets/brand/mark.svg" width="32" height="32" alt="" />
         <div>
           <strong>Corgi Agent Gateway</strong>
-          <p data-i18n="footer.copy">On-premises enterprise Agent Gateway · Visual system aligned with Corgi DESIGN.md.</p>
         </div>
       </div>
       <nav class="footer-links" aria-label="Footer links" data-i18n-aria="footer.aria">

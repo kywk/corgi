@@ -32,6 +32,8 @@ const requiredFiles = [
   'index.html',
   'styles.css',
   'app.js',
+  'preview.js',
+  'preview.css',
   '.nojekyll',
   'assets/brand/mark.svg',
   'assets/brand/favicon.svg',
@@ -40,6 +42,7 @@ const requiredFiles = [
 if (!isRawSite) {
   requiredFiles.push(
     'demo/index.html',
+    'demo/preview.html',
     'demo/brand/mark.svg',
     'demo/brand/favicon.svg',
     'demo/brand/login-art.png',
@@ -90,9 +93,49 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
     assert(idx > lastIdx, `Section order violation around ${idAttr}`);
     lastIdx = idx;
   }
-  const painIdx = html.indexOf('id="pain-heading"');
-  const solIdx = html.indexOf('id="solution-heading"');
-  assert(painIdx > html.indexOf('id="core-value"') && solIdx > painIdx, 'Core Value must present pain points before solution');
+  const section = (id) => html.split(`<section id="${id}"`)[1]?.split('</section>')[0] ?? '';
+  const hero = section('top');
+  const actions = hero.match(/<a\b[^>]*>/g) ?? [];
+  assert(actions.length <= 2 && actions[0]?.includes('primary') && actions[0].includes('href="./demo/"'),
+    'Lead with Demo and offer at most one secondary action');
+  const cards = section('core-value').match(/<article\b/g) ?? [];
+  assert(cards.length > 0 && cards.length <= 3, 'Show one to three core examples');
+  assert(!/hero-metrics|eyebrow-row|pain-block|class="tags"/.test(hero + section('core-value')), 'Remove repeated feature lists');
+  assert(/<details\b(?![^>]*\bopen\b)[^>]*>\s*<summary\b[\s\S]*?--mode=all[\s\S]*?<\/details>/.test(section('architecture')),
+    'Deployment modes must be collapsed by default');
+  assert(section('workbench').includes('data-workbench') && section('quickstart').includes('data-copy-code'),
+    'Keep the interactive preview and copyable quick start');
+
+  const preview = section('workbench');
+  assert(!html.includes('brand-version'), 'Show the brand without a release badge');
+  assert(preview.includes('role="tablist"') && preview.indexOf('role="tablist"') < preview.indexOf('<iframe'),
+    'Place the horizontal feature tabs before the embedded Demo');
+  const routes = [...preview.matchAll(/data-wb-view="([^"]*)"/g)].map((match) => match[1]);
+  assert(['', 'agents', 'reviews', 'monitor-live', 'task-history'].every((route) => routes.includes(route)),
+    'Keep all five functional Demo routes');
+  assert(preview.includes('src="./demo/preview.html#') && preview.includes('href="./demo/"'),
+    'Keep both the embedded and standalone Demo');
+  if (!isRawSite && !errors.length) {
+    const demo = fs.readFileSync(path.join(targetDir, 'demo/index.html'), 'utf8');
+    const embed = fs.readFileSync(path.join(targetDir, 'demo/preview.html'), 'utf8');
+    const entry = demo.match(/src="(\.\/assets\/[^"]+\.js)"/)?.[1];
+    assert(entry && embed.includes(entry), 'Preview must share the actual Demo bundle');
+    assert(!demo.includes('preview.js') && embed.includes('../preview.js'), 'Isolate the preview role');
+  }
+
+  // Compare the static page with both locale blocks without running browser code.
+  const [english, chinese] = js.split('let currentLocale')[0].split("  'zh-TW': {");
+  const messages = (source = '') => Object.fromEntries(
+    [...source.matchAll(/^    '([\w.]+)': ['"](.*)['"],$/gm)].map(([, key, value]) => [key, value]),
+  );
+  const en = messages(english);
+  const zh = messages(chinese);
+  for (const [, key] of html.matchAll(/data-i18n(?:-\w+)?="([^"]+)"/g)) {
+    assert(en[key] && zh[key], `Missing translation for ${key}`);
+  }
+  for (const [, key, value] of html.matchAll(/data-i18n="([^"]+)"[^>]*>([^<]*)</g)) {
+    assert(value.trim().replaceAll('&amp;', '&') === en[key], `Initial copy differs from English for ${key}`);
+  }
 
   // Verify relative ./ references resolve
   for (const match of html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)) {
