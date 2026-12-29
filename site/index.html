@@ -6,7 +6,7 @@
   <title>Corgi — Enterprise Agent Gateway (A2A v1.0 &amp; MCP)</title>
   <meta
     name="description"
-    content="Corgi checks project permissions on every request and routes it only to approved agents."
+    content="A support app and an internal review tool may share an AI gateway but need different agents. Platform teams set permissions per project in Corgi, which checks each request before routing it to an approved agent."
   />
   <meta name="theme-color" content="#176B83" />
   <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
@@ -85,7 +85,7 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <h1 data-i18n="hero.title">Control which AI agents each app can use</h1>
-          <p class="hero-lead" data-i18n="hero.lead">Corgi checks project permissions on every request and routes it only to approved agents.</p>
+          <p class="hero-lead" data-i18n="hero.lead">A support app and an internal review tool may share an AI gateway but need different agents. Platform teams set permissions per project in Corgi, which checks each request before routing it to an approved agent.</p>
 
           <div class="hero-actions">
             <a class="button primary button-lg" href="./demo/" data-i18n="hero.ctaDemo">Launch Live Demo</a>
@@ -120,21 +120,21 @@
               <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
               <span data-i18n="cv.c1Title">Limit access by project</span>
             </h3>
-            <p data-i18n="cv.c1Desc">A key scoped to one project cannot read another project’s tasks.</p>
+            <p data-i18n="cv.c1Desc">An app with an API key limited to Document Analysis cannot read a Quality Check task, even if it knows the task ID.</p>
           </article>
           <article class="panel capability-card">
             <h3 class="capability-title">
               <svg class="icon" aria-hidden="true"><use href="#i-review"/></svg>
               <span data-i18n="cv.c2Title">Review before release</span>
             </h3>
-            <p data-i18n="cv.c2Desc">A second person must approve each agent release.</p>
+            <p data-i18n="cv.c2Desc">When a new version of the summarization agent is ready, another administrator can approve or reject the release. Submitters cannot approve their own requests.</p>
           </article>
           <article class="panel capability-card">
             <h3 class="capability-title">
               <svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>
               <span data-i18n="cv.c3Title">Trace each task</span>
             </h3>
-            <p data-i18n="cv.c3Desc">See why a task was reassigned and verify its signed receipt offline.</p>
+            <p data-i18n="cv.c3Desc">If a task fails, look up its ID in Task history and check which agent handled each attempt and why it failed.</p>
           </article>
         </div>
       </div>
@@ -146,7 +146,7 @@
         <div class="section-head section-head-row">
           <div>
             <h2 data-i18n="wb.title">Workbench preview</h2>
-            <p data-i18n="wb.desc">Interactive preview with synthetic data. Switch projects or review a release in the Traditional Chinese console.</p>
+            <p data-i18n="wb.desc">This preview uses synthetic data. Open Dual review, find the request from engineer.lin and select 核准 (Approve) to open the confirmation dialog.</p>
           </div>
           <div class="wb-head-actions">
             <button type="button" data-reset-preview data-i18n="wb.rvReset">Reset preview</button>
