@@ -1,5 +1,5 @@
 ---
-design-version: 1.2.1
+design-version: 1.2.2
 navigation-pattern: sidebar
 ---
 
@@ -100,12 +100,12 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 - **繁體中文**：
   - 採用 64px 黏性頂列（`.site-header`），背景使用產品主色 `--color-brand-primary`（`#176B83`）、文字為 `#FFFFFF`，提供至少 4.5:1 對比度（實測超過 5.9:1）。
   - 左側品牌區依共用規格顯示 mark.svg 與 Corgi。
-  - 每個主要章節導覽連結前皆配置 18–20px 內嵌線性 `<svg>` 圖示；右側依序配置分段式語言切換器（`role="group"`，`EN` / `繁中`，參照 Pointer）、`Live Demo`（`./demo/`，`data-nav-demo="true"`）與 `GitHub`（`https://github.com/kywk/corgi`）。
+  - 每個主要章節導覽連結前皆配置 18px 內嵌線性 `<svg>` 圖示；右側依序配置分段式語言切換器（`role="group"`，`EN` / `繁中`，參照 Pointer）、`Live Demo`（`./demo/`，`data-nav-demo="true"`）與 `GitHub`（`https://github.com/kywk/corgi`）。
   - 低於 1280px 收合為漢堡選單（`#nav-toggle`），支援點擊與 `Escape` 關閉並回復焦點至觸發鈕；桌機 `1440x900` 與行動版 `390x844` 皆不得出現水平溢位。
 - **English**:
   - Sticky `64px` topbar (`.site-header`) modeled on Bloodhound using `--color-brand-primary` (`#176B83`) background and `#FFFFFF` foreground text.
   - The brand anchor uses mark.svg and Corgi as specified above.
-  - Every primary `<nav>` link places an inline 18–20px stroke `<svg>` icon before its text label. Right-aligned controls (`margin-inline-start: auto`) render the segmented `EN` / `繁中` language switcher (modeled on Pointer), `Live Demo` (`./demo/`, `data-nav-demo="true"`), and `GitHub` (`https://github.com/kywk/corgi`).
+  - Every primary `<nav>` link places an inline 18px stroke `<svg>` icon before its text label. Right-aligned controls (`margin-inline-start: auto`) render the segmented `EN` / `繁中` language switcher (modeled on Pointer), `Live Demo` (`./demo/`, `data-nav-demo="true"`), and `GitHub` (`https://github.com/kywk/corgi`).
   - Viewports `< 1280px` collapse into a responsive menu (`#nav-toggle`) supporting click-outside and `Escape` dismissal with focus restoration and zero horizontal overflow at `1440x900` and `390x844`.
 
 ### 3. 首頁內容與順序 / Homepage content and order
@@ -131,3 +131,8 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 - 七站共用同一份 `frame.css`，最後載入。頂列、首屏、各節（含預覽）及頁尾各使用一層 `.site-frame`，背景可滿版。以可用頁寬減 48px，上限 1280px，水平置中，不再加左右內距。1440px 時左右界為 80 / 1360，1280px 時為 24 / 1256。
 - 頂列高 64px，34px 品牌圖靠左，導覽與品牌間隔 24px，操作列靠右。低於 1280px 改為右側選單。首屏欄寬 11:9，間隔 48px，900px 以下含 900px 改單欄。產品預覽內部保留原生版型。
 - Load the identical frame.css last across all seven sites. Use one centered frame per header, hero, section, preview and footer. Cap content at 1280px with 24px minimum gutters. Align the brand left and controls right in a 64px bar. Collapse navigation below 1280px and stack the 11:9 hero at 900px or narrower. Keep product layouts inside previews.
+
+### 官網文字渲染 / Website text rendering
+
+七站沿用 Husky 的原生文字渲染。共用 frame.css 管理字型、合成字重、平滑方式、字距與行高。品牌 20px/700、字距 -0.025em，導覽和操作連結 14px/600，語系 12px/600，行高均為 1.6。導覽圖示 18px，操作列高 36px，語系按鈕高 30px。不得在個站另設字型平滑或合成策略。驗收須比對最終渲染和相同文字的筆畫。
+Use native rasterization and the shared frame.css typography across all seven sites. Check rendered glyphs and computed styles in both languages, including navigation and controls.

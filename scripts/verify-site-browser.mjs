@@ -2,6 +2,43 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
+async function checkTypography(page) {
+  const issues = await page.evaluate(() => {
+    const errors = [];
+    const family = 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+    for (const el of document.querySelectorAll('body, .frame-bar a, .frame-bar span, button, input, select, textarea')) {
+      const css = getComputedStyle(el);
+      if (css.fontFamily !== family || css.fontSynthesis !== 'weight style small-caps' ||
+          css.textRendering !== 'auto' || css.webkitFontSmoothing !== 'auto' || css.fontVariantNumeric !== 'normal') {
+        errors.push(`Unexpected rendering on ${el.outerHTML.slice(0, 70)}`);
+      }
+    }
+    for (const el of document.querySelectorAll('.frame-bar a, [data-locale], [role=tab]')) {
+      const css = getComputedStyle(el);
+      const brand = el.matches('.frame-brand');
+      const locale = el.matches('[data-locale]');
+      const size = brand ? 20 : locale ? 12 : el.matches('[role=tab]') ? 14.4 : 14;
+      if (parseFloat(css.fontSize) !== size || css.fontWeight !== (brand ? '700' : '600') ||
+          Math.abs(parseFloat(css.lineHeight) - size * 1.6) > 0.01 ||
+          css.letterSpacing !== (brand ? '-0.5px' : 'normal')) errors.push(el.textContent.trim());
+      if (locale && el.offsetHeight !== 30) errors.push('Locale height');
+    }
+    for (const el of document.querySelectorAll('.frame-actions > *')) {
+      if (el.offsetHeight !== 36) errors.push('Action height');
+    }
+    for (const link of document.querySelectorAll('.frame-links a, .frame-actions a')) {
+      const icons = link.querySelectorAll('svg');
+      const icon = icons[0];
+      if (icons.length !== 1 || link.firstElementChild !== icon || getComputedStyle(icon).margin !== '0px' ||
+          icon.getBoundingClientRect().width !== 18 || icon.getBoundingClientRect().height !== 18) {
+        errors.push(`Expected one leading 18px icon on ${link.textContent.trim()}`);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(issues, []);
+}
+
 const url = new URL(process.argv[2]);
 assert(['localhost', '127.0.0.1'].includes(url.hostname));
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -30,6 +67,7 @@ try {
       if (width < 1280) await page.click('#nav-toggle');
       for (const link of ['.frame-links a', '.nav-demo', '.repo-link']) assert(await page.isVisible(link));
       await page.click(`[data-locale="${locale}"]`);
+      await checkTypography(page);
       if (width < 1280) {
         await page.keyboard.press('Escape');
         assert(await page.isVisible('#nav-toggle:focus'));

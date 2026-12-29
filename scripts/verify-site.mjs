@@ -79,6 +79,14 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
   const css = fs.readFileSync(cssPath, 'utf8');
   const js = fs.readFileSync(jsPath, 'utf8');
 
+  for (const file of fs.readdirSync(targetDir).filter(name => name.endsWith('.css') && name !== 'frame.css')) {
+    const styles = fs.readFileSync(path.join(targetDir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert(!/\b(?:font-smoothing|font-synthesis(?:-[\w-]+)?|text-rendering)\s*:/i.test(styles),
+      `${file}: leave text rendering to frame.css`);
+    assert(!/(?:\bhtml|:root|\bbody|\bbutton|\binput|\bselect|\btextarea)\b[^{}]*\{[^{}]*\bfont(?:-family|-variant[\w-]*)?\s*:/i.test(styles),
+      `${file}: root and controls must use the shared font defaults`);
+  }
+
   assert(/<html\s+lang="en">/i.test(html), 'index.html must default to <html lang="en">');
   assert((html.match(/<main\b/g) || []).length === 1, 'index.html must contain exactly one <main> landmark');
   assert((html.match(/<h1\b/g) || []).length === 1, 'index.html must contain exactly one <h1>');
