@@ -1,5 +1,5 @@
 ---
-design-version: 1.0.0
+design-version: 1.1.0
 navigation-pattern: sidebar
 ---
 
@@ -76,3 +76,40 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，另行驗證實際 Gateway 授權。
 
 共用字體、間距、色彩語意、登入及元件異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。
+
+## 官網設計規範 / Website Design Specification
+
+### 1. 原始碼與建置入口 / Source & Build Entrypoint
+- **繁體中文**：官方網站原始碼位於 `site/`（`index.html`、`styles.css`、`app.js`、`assets/brand/`），建置入口為 `node scripts/build-site.mjs --out _site`，會一併建置 `ui/admin` 合成資料示範版（`ui/admin/vite.demo.config.ts`）至 `_site/demo/`；靜態檢查執行 `node scripts/verify-site.mjs --dir _site`。
+- **English**: The official website source lives in `site/` (`index.html`, `styles.css`, `app.js`, `assets/brand/`). `node scripts/build-site.mjs --out _site` assembles the static site and bundles the isolated synthetic Admin Demo (`ui/admin/vite.demo.config.ts`) into `_site/demo/`; `node scripts/verify-site.mjs --dir _site` validates the built artifact.
+
+### 2. 頂部導覽列契約（參照 Bloodhound 與 Pointer）/ Top Navigation Bar Contract
+- **繁體中文**：
+  - 採用 64px 黏性頂列（`.site-header`），背景使用產品主色 `--color-brand-primary`（`#176B83`）、文字為 `#FFFFFF`，提供至少 4.5:1 對比度（實測超過 5.9:1）。
+  - 左側品牌區顯示 `mark.svg` 與 `Corgi`；因 `mark.svg` 採主色填滿，官網主色頂列為標誌保留 2px `#FFFFFF` 圓角分離框（與管理台深色 `--rail` 側欄不加白框的規則區隔）。
+  - 每個主要章節導覽連結前皆配置 18–20px 內嵌線性 `<svg>` 圖示；右側依序配置分段式語言切換器（`role="group"`，`EN` / `繁中`，參照 Pointer）、`Live Demo`（`./demo/`，`data-nav-demo="true"`）與 `GitHub`（`https://github.com/kywk/corgi`）。
+  - 960px 以下收合為漢堡選單（`#nav-toggle`），支援點擊與 `Escape` 關閉並回復焦點至觸發鈕；桌機 `1440x900` 與行動版 `390x844` 皆不得出現水平溢位。
+- **English**:
+  - Sticky `64px` topbar (`.site-header`) modeled on Bloodhound using `--color-brand-primary` (`#176B83`) background and `#FFFFFF` foreground text.
+  - Left brand anchor displays `mark.svg` + `Corgi`; because `mark.svg` is filled with `#176B83`, the primary-color website header gives the mark a crisp `2px` `#FFFFFF` rounded separation frame (distinct from the dark `--rail` in-app sidebar rule).
+  - Every primary `<nav>` link places an inline 18–20px stroke `<svg>` icon before its text label. Right-aligned controls (`margin-left: auto`) render the segmented `EN` / `繁中` language switcher (modeled on Pointer), `Live Demo` (`./demo/`, `data-nav-demo="true"`), and `GitHub` (`https://github.com/kywk/corgi`).
+  - Viewports `<= 960px` collapse into a responsive menu (`#nav-toggle`) supporting click-outside and `Escape` dismissal with focus restoration and zero horizontal overflow at `1440x900` and `390x844`.
+
+### 3. 五段式章節順序與使用者導向文案 / 5-Section Order & User-Oriented Copy
+- **繁體中文**：`<main>` 內嚴格依序排列：`1. Hero（主視覺與價值定位） -> 2. Core Value（先點出現況痛點，再說明 Corgi 治理方案與邊界） -> 3. UI/UX Preview（內嵌管理台互動預覽） -> 4. Deployment Roles & Architecture（部署角色與系統架構） -> 5. Simple Quick Start（精簡三步驟入門與儲存庫指南連結）`。文案以使用者視角說明價值，避免過度堆疊技術設定牆。
+- **English**: `<main>` follows the exact five-section order: `1. Hero -> 2. Core Value (pain points first -> Corgi Gateway governance solution & boundaries) -> 3. UI/UX Preview (#workbench) -> 4. Deployment Roles & Architecture (#architecture) -> 5. Simple Quick Start (#quickstart)` with user-story-oriented copy and introductory Quick Start links to repository guides.
+
+### 4. 雙語範圍、零外部 CDN 與多角色 Demo 登入 / Bilingual Scope, Zero CDN & Role-Selector Demo
+- **繁體中文**：
+  - 官網預設以英文載入（`<html lang="en">`），點擊頂列 `繁中` 即時切換全頁至繁體中文（`<html lang="zh-Hant-TW">`），雙語範圍涵蓋官網與本 `DESIGN.md`（實際管理台維持繁體中文產品介面）。
+  - 嚴禁載入任何外部 CDN 字體或腳本（`Inter`、`Noto Sans TC` 與系統字體依序備援）。
+  - `Live Demo`（`./demo/`）採純前端合成資料攔截（`ui/admin/src/demoFetch.ts`），僅在傳入 `demoIdentities` 時於登入頁顯示 `<select id="demo-identity">`，提供 `Super Admin`（`superadmin`）、`Workspace Admin`（`workspace admin`）與 `Auditor (Read-Only)`（`audit`）三種 `WorkspaceRole` 登入體驗，不影響正式生產建置與其他管理台頁面。
+- **English**:
+  - The homepage loads in English (`<html lang="en">`) by default and switches all sections, preview widgets, and aria labels to Traditional Chinese (`zh-TW`) in-place when clicking `繁中`. Bilingual alignment is scoped to the homepage and `DESIGN.md` (core product UI remains unchanged).
+  - Zero external CDN fonts or scripts are allowed.
+  - `Live Demo` (`./demo/`) runs an isolated synthetic-data build (`ui/admin/src/demoFetch.ts`). Only when `demoIdentities` is supplied does `login.tsx` render `<select id="demo-identity">` for `superadmin`, `workspace admin`, and `audit` (`WorkspaceRole`), preserving production login and core admin pages untouched.
+
+### 5. 跨專案同步治理要求 / Cross-Project Synchronization Requirement
+- **繁體中文**：任何重大設計異動（包含字體、間距、色彩語意、頂部導覽列／側欄結構、登入框架、雙語切換契約與共用元件），皆須同步檢視並更新關聯七個專案（`airedale` 含 Collie、`bloodhound`、`charlotte`、`corgi`、`husky`、`pointer`、`whippet`）之官網、`DESIGN.md` 與驗證測試。
+- **English**: Major design changes—including typography, spacing, semantic colors, navbar/shell architecture, login framework, bilingual switching contract, and shared components—MUST be synchronized across all seven related projects (`airedale` incl. Collie, `bloodhound`, `charlotte`, `corgi`, `husky`, `pointer`, `whippet`), their `DESIGN.md` specifications, and regression checks.
+
