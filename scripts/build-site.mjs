@@ -1,0 +1,53 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function parseArgs(argv) {
+  let out = '_site';
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--out' && argv[i + 1]) {
+      out = argv[i + 1];
+      i += 1;
+    } else if (argv[i].startsWith('--out=')) {
+      out = argv[i].slice('--out='.length);
+    }
+  }
+  return path.resolve(process.cwd(), out);
+}
+
+const outDir = parseArgs(process.argv.slice(2));
+const siteDir = path.join(root, 'site');
+const uiDir = path.join(root, 'ui');
+const adminDir = path.join(uiDir, 'admin');
+const demoOutDir = path.join(outDir, 'demo');
+
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(outDir, { recursive: true });
+fs.cpSync(siteDir, outDir, { recursive: true });
+
+// Ensure workspace package @agent-gateway/ui is built, then build synthetic demo directly into <out>/demo
+execFileSync('npm', ['run', 'build:ui'], { cwd: uiDir, stdio: 'inherit' });
+execFileSync(
+  'npx',
+  ['vite', 'build', '--config', 'vite.demo.config.ts', '--outDir', demoOutDir, '--emptyOutDir'],
+  { cwd: adminDir, stdio: 'inherit' },
+);
+
+const demoHtml = path.join(demoOutDir, 'demo.html');
+const demoIndex = path.join(demoOutDir, 'index.html');
+if (fs.existsSync(demoHtml)) {
+  fs.renameSync(demoHtml, demoIndex);
+}
+
+// Ensure public/brand assets are present in <out>/demo/brand/
+const publicBrandDir = path.join(adminDir, 'public', 'brand');
+const demoBrandDir = path.join(demoOutDir, 'brand');
+if (fs.existsSync(publicBrandDir)) {
+  fs.mkdirSync(demoBrandDir, { recursive: true });
+  fs.cpSync(publicBrandDir, demoBrandDir, { recursive: true });
+}
+
+console.log(`Built Corgi site and synthetic demo into ${outDir}`);

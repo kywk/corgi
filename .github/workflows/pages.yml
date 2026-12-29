@@ -6,17 +6,17 @@ on:
       - main
     paths:
       - 'site/**'
+      - 'ui/**'
+      - 'scripts/build-site.mjs'
       - 'scripts/verify-site.mjs'
       - '.github/workflows/pages.yml'
-      - 'ui/admin/public/brand/**'
-      - 'ui/admin/src/assets/brand/**'
   pull_request:
     paths:
       - 'site/**'
+      - 'ui/**'
+      - 'scripts/build-site.mjs'
       - 'scripts/verify-site.mjs'
       - '.github/workflows/pages.yml'
-      - 'ui/admin/public/brand/**'
-      - 'ui/admin/src/assets/brand/**'
   workflow_dispatch:
 
 permissions:
@@ -39,9 +39,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: ui/package-lock.json
 
-      - name: Verify site assets and structure
-        run: node scripts/verify-site.mjs
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+
+      - name: Build static site and synthetic demo
+        run: node scripts/build-site.mjs --out _site
+
+      - name: Verify built site
+        run: node scripts/verify-site.mjs --dir _site
 
       - name: Setup GitHub Pages
         if: github.event_name != 'pull_request'
@@ -51,7 +59,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
 
   deploy:
     if: github.event_name != 'pull_request'

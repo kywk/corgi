@@ -3,15 +3,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const siteDir = path.join(root, 'site');
+
+function parseDir(argv) {
+  let dir = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--dir' && argv[i + 1]) {
+      dir = argv[i + 1];
+      i += 1;
+    } else if (argv[i].startsWith('--dir=')) {
+      dir = argv[i].slice('--dir='.length);
+    }
+  }
+  if (dir) return path.resolve(process.cwd(), dir);
+  const builtDefault = path.join(root, '_site');
+  return fs.existsSync(builtDefault) ? builtDefault : path.join(root, 'site');
+}
+
+const targetDir = parseDir(process.argv.slice(2));
+const isRawSite = path.resolve(targetDir) === path.resolve(root, 'site');
 
 const errors = [];
 const assert = (cond, msg) => {
   if (!cond) errors.push(msg);
 };
 
-// 1. 檢查必要檔案
-for (const rel of [
+// 1. Check required static files
+const requiredFiles = [
   'index.html',
   'styles.css',
   'app.js',
@@ -19,54 +36,88 @@ for (const rel of [
   'assets/brand/mark.svg',
   'assets/brand/favicon.svg',
   'assets/brand/login-art-960.webp',
-]) {
-  assert(fs.existsSync(path.join(siteDir, rel)), `缺少檔案：site/${rel}`);
+];
+if (!isRawSite) {
+  requiredFiles.push(
+    'demo/index.html',
+    'demo/brand/mark.svg',
+    'demo/brand/favicon.svg',
+    'demo/brand/login-art.png',
+  );
 }
 
-// 2. 核對品牌資產與 ui/admin 單一來源一致
+for (const rel of requiredFiles) {
+  assert(fs.existsSync(path.join(targetDir, rel)), `Missing file: ${rel} in ${targetDir}`);
+}
+
+// 2. Verify brand assets match ui/admin source
 const brandPairs = [
-  ['site/assets/brand/mark.svg', 'ui/admin/public/brand/mark.svg'],
-  ['site/assets/brand/favicon.svg', 'ui/admin/public/brand/favicon.svg'],
-  ['site/assets/brand/login-art-960.webp', 'ui/admin/src/assets/brand/login-art-960.webp'],
+  ['assets/brand/mark.svg', 'ui/admin/public/brand/mark.svg'],
+  ['assets/brand/favicon.svg', 'ui/admin/public/brand/favicon.svg'],
+  ['assets/brand/login-art-960.webp', 'ui/admin/src/assets/brand/login-art-960.webp'],
 ];
 for (const [siteFile, srcFile] of brandPairs) {
-  const a = path.join(root, siteFile);
+  const a = path.join(targetDir, siteFile);
   const b = path.join(root, srcFile);
   if (fs.existsSync(a) && fs.existsSync(b)) {
-    assert(fs.readFileSync(a).equals(fs.readFileSync(b)), `品牌資產與來源不一致：${siteFile} != ${srcFile}`);
+    assert(fs.readFileSync(a).equals(fs.readFileSync(b)), `Brand asset mismatch: ${siteFile} != ${srcFile}`);
   }
 }
 
-// 3. 檢查 HTML 語意、相對資源路徑與隱私紅線
-const html = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
-const css = fs.readFileSync(path.join(siteDir, 'styles.css'), 'utf8');
-const js = fs.readFileSync(path.join(siteDir, 'app.js'), 'utf8');
+// 3. Verify HTML structure, English default, nav & section order
+const indexPath = path.join(targetDir, 'index.html');
+const cssPath = path.join(targetDir, 'styles.css');
+const jsPath = path.join(targetDir, 'app.js');
 
-assert(/<html\s+lang="zh-Hant-TW">/.test(html), 'index.html 必須宣告 lang="zh-Hant-TW"');
-assert((html.match(/<main\b/g) || []).length === 1, 'index.html 必須恰有一個 <main> landmark');
-assert((html.match(/<h1\b/g) || []).length === 1, 'index.html 必須恰有一個 <h1>');
-assert(/<title>[^<]+<\/title>/.test(html), 'index.html 必須有非空的 <title>');
-assert(/class="skip-link"/.test(html), 'index.html 必須提供 skip-link');
+if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath)) {
+  const html = fs.readFileSync(indexPath, 'utf8');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  const js = fs.readFileSync(jsPath, 'utf8');
 
-// 檢查所有相對 ./ 資源存在
-for (const match of html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)) {
-  const target = path.resolve(siteDir, match[1]);
-  assert(target.startsWith(siteDir) && fs.existsSync(target), `找不到相對資源：${match[1]}`);
+  assert(/<html\s+lang="en">/i.test(html), 'index.html must default to <html lang="en">');
+  assert((html.match(/<main\b/g) || []).length === 1, 'index.html must contain exactly one <main> landmark');
+  assert((html.match(/<h1\b/g) || []).length === 1, 'index.html must contain exactly one <h1>');
+  assert(/<title>Corgi\s+—/i.test(html), 'index.html <title> must default to English');
+  assert(/class="skip-link"/.test(html), 'index.html must provide a skip-link');
+  assert(/data-locale="en"/.test(html) && /data-locale="zh-TW"/.test(html), 'Navbar must include EN and zh-TW switcher buttons');
+  assert(/data-nav-demo="true"/.test(html), 'Navbar must include Live Demo link with data-nav-demo="true"');
+
+  // Verify 5-section order: Hero -> Core Value -> Workbench -> Architecture -> Quick Start
+  const sectionIds = ['id="top"', 'id="core-value"', 'id="workbench"', 'id="architecture"', 'id="quickstart"'];
+  let lastIdx = -1;
+  for (const idAttr of sectionIds) {
+    const idx = html.indexOf(idAttr);
+    assert(idx > lastIdx, `Section order violation around ${idAttr}`);
+    lastIdx = idx;
+  }
+  const painIdx = html.indexOf('id="pain-heading"');
+  const solIdx = html.indexOf('id="solution-heading"');
+  assert(painIdx > html.indexOf('id="core-value"') && solIdx > painIdx, 'Core Value must present pain points before solution');
+
+  // Verify relative ./ references resolve
+  for (const match of html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)) {
+    const rel = match[1];
+    if (isRawSite && rel.startsWith('./demo/')) continue;
+    const target = path.resolve(targetDir, rel);
+    const exists = fs.existsSync(target) || (rel.endsWith('/') && fs.existsSync(path.join(target, 'index.html')));
+    assert(target.startsWith(targetDir) && exists, `Missing relative asset: ${rel}`);
+  }
+
+  // Verify DESIGN.md color tokens & primary header background
+  for (const token of ['#176b83', '#10546a', '#ecf3f5', '#f5f7fa', '#1c293b', '#58677a', '#dfe5ec', '#b46a00']) {
+    assert(css.toLowerCase().includes(token), `styles.css missing DESIGN.md token: ${token}`);
+  }
+  assert(/\.site-header\s*\{[^}]*background:\s*var\(--color-brand-primary\)/s.test(css), '.site-header must use --color-brand-primary background');
+
+  const combined = `${html}\n${css}\n${js}`;
+  assert(!/fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i.test(combined), 'External CDN fonts or scripts are prohibited');
+  assert(!/(?:^|[\s"'(\[])local\/[a-z0-9_-]+/im.test(combined), 'Private local/ paths must not be referenced');
 }
-
-// 檢查 DESIGN.md 色票與禁止 CDN 字體下載
-for (const token of ['#176b83', '#10546a', '#ecf3f5', '#f5f7fa', '#1c293b', '#58677a', '#dfe5ec', '#b46a00']) {
-  assert(css.toLowerCase().includes(token), `styles.css 缺少 DESIGN.md 色票：${token}`);
-}
-
-const combined = `${html}\n${css}\n${js}`;
-assert(!/fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i.test(combined), '不得從外部 CDN 下載字體或腳本');
-assert(!/(?:^|[\s"'(\[])local\/[a-z0-9_-]+/im.test(combined), '不得引用私有 local/ 路徑');
 
 if (errors.length > 0) {
-  console.error('Corgi GitHub Pages 驗證失敗：');
+  console.error('Corgi site verification failed:');
   for (const err of errors) console.error(`- ${err}`);
   process.exit(1);
 }
 
-console.log('Corgi GitHub Pages 靜態驗證通過（檔案、品牌資產、相對連結、DESIGN.md 色票與無障礙結構皆符合規範）。');
+console.log(`Corgi site verification passed (${targetDir}).`);
