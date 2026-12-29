@@ -1,0 +1,2 @@
+import './demoFetch';
+import './main';
