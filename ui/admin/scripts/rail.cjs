@@ -4,7 +4,8 @@ async function checkRail(page, expanded) {
   const width = expanded ? 248 : 68;
   const toggle = page.locator('.topbar > [aria-controls="sidebar"]:first-child');
   assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded));
-  assert.equal(await toggle.getAttribute('aria-label'), expanded ? '收合側欄' : '展開側欄');
+  const name = expanded ? '收合側欄' : '展開側欄';
+  assert.ok(await toggle.and(page.getByRole('button', { name, exact: true })).isVisible());
   assert.equal((await page.locator('#sidebar').boundingBox()).width, width);
   assert.equal((await page.locator('.topbar').boundingBox()).height, 64);
   assert.deepEqual(await toggle.boundingBox(), { x: width + 20, y: 14, width: 36, height: 36 });
@@ -13,12 +14,14 @@ async function checkRail(page, expanded) {
     return [s.borderWidth, s.borderColor, s.borderRadius, s.backgroundColor];
   }), ['1px', 'rgb(223, 229, 236)', '8px', 'rgb(255, 255, 255)']);
   const svg = toggle.locator('svg');
-  assert.deepEqual(await svg.boundingBox(), { x: width + 28, y: 22, width: 20, height: 20 });
+  assert.deepEqual(await svg.boundingBox(), { x: width + 27, y: 21, width: 22, height: 22 });
   assert.deepEqual(await svg.evaluate(el =>
-    ['viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'].map(k => el.getAttribute(k))),
-    ['0 0 20 20', 'none', 'currentColor', '1.6', 'round', 'round']);
-  assert.equal(await svg.locator('rect[x="3"][y="4"][width="14"][height="12"][rx="2"]').count(), 1);
-  assert.equal(await svg.locator('path').getAttribute('d'), 'M7.5 4v12');
+    ['aria-hidden', 'width', 'height', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'].map(k => el.getAttribute(k))),
+    ['true', '22', '22', '0 0 24 24', 'none', 'currentColor', '1.8', 'round', 'round']);
+  assert.equal(await svg.locator(':scope > *').count(), 1);
+  assert.equal(await svg.locator('path').getAttribute('d'), expanded
+    ? 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 3v18m6-12-3 3 3 3'
+    : 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 3v18m4-12 3 3-3 3');
   assert.deepEqual(await page.locator('.brand img').evaluate(el => {
     const s = getComputedStyle(el);
     return [el.naturalWidth > 0, s.borderWidth, s.boxShadow, s.backgroundColor];

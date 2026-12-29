@@ -2,12 +2,16 @@ export function CorgiMark() {
   return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}brand/mark.svg`} width={38} height={38} alt="" />;
 }
 
-export function SidebarIcon() {
+const panelPaths = {
+  'panel-close': 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 3v18m6-12-3 3 3 3',
+  'panel-open': 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 3v18m4-12 3 3-3 3',
+};
+
+export function SidebarIcon({ expanded }: { expanded: boolean }) {
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none"
-      stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="14" height="12" rx="2" />
-      <path d="M7.5 4v12" />
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+      <path d={panelPaths[expanded ? 'panel-close' : 'panel-open']} />
     </svg>
   );
 }

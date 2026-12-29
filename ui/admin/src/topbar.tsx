@@ -49,7 +49,7 @@ export function Topbar({ scope, navigation, onSearch }: Props) {
     <header className="topbar">
       <button type="button" className="icon-button" aria-label={label} title={label}
         aria-expanded={expanded} aria-controls="sidebar" onClick={toggle}>
-        {mobile ? <NavIcon name="menu" /> : <SidebarIcon />}
+        {mobile ? <NavIcon name="menu" /> : <SidebarIcon expanded={expanded} />}
       </button>
       <ScopeSelect
         label="工作區"

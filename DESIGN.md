@@ -1,5 +1,5 @@
 ---
-design-version: 1.2.3
+design-version: 1.2.4
 navigation-pattern: sidebar
 ---
 
@@ -41,12 +41,12 @@ Inter、Noto Sans TC 及系統字體依序備援，等寬字用 --mono，不從 
 
 ### 產品側欄共用規則 / Product sidebar
 
-- 桌面頂列高 64px。收合鈕位於主內容頂列首位，距側欄右緣 20px，垂直置中。36×36px 按鈕，1px 分隔色框、8px 圓角、表面底色。沿用 Whippet 雙態同圖示，20×20px、viewBox 0 0 20 20、無填色、currentColor 1.6 圓端圓角，rect x3 y4 width14 height12 rx2，path M7.5 4v12。切換時更新可讀名稱與 aria-expanded。
+- 桌面頂列高 64px。收合鈕位於主內容頂列首位，距側欄右緣 20px，垂直置中。36×36px 按鈕，1px 分隔色框、8px 圓角、表面底色。正式版與完整 Demo 使用 Pointer 原版雙態箭頭。展開時用 `panel-close` 左箭頭「收合側欄」，收合時用 `panel-open` 右箭頭「展開側欄」。SVG 22×22px、viewBox 0 0 24 24、無填色、currentColor 1.8 圓端圓角。切換時同步更新可讀名稱與 aria-expanded。
 - 展開寬 248px，收合寬 68px。保留品牌、主要導覽與底部功能的圖示、目前位置、鍵盤操作及可讀名稱，滑鼠或鍵盤聚焦時顯示提示。手機保留抽屜。
 - 產品品牌圖用品牌底色與側欄區隔，無常駐邊框、白底外框或外圈陰影。保留鍵盤焦點環。
 - 展開時底部功能選單彈層左右各內縮 14px（248px 側欄內為 220px），對齊觸發鈕，長內容可捲動。收合時在圖示旁開啟可讀寬度選單，限制在視窗內。支援 Escape 與外部點擊關閉。
 
-Desktop uses a 64px header and a 248px or 68px sidebar. Center the first 36px square button 20px from the sidebar edge. Use the same 20px Whippet SVG in both states and update its accessible name and expanded state. Keep the brand mark unframed, preserve keyboard focus and show compact labels on hover or focus. Align the scrollable menu with its trigger at 14px insets, or open beside the compact rail. Keep the mobile drawer.
+Desktop uses a 64px header and a 248px or 68px sidebar. Center the first 36px square button 20px from the sidebar edge. Use the original 22px Pointer SVG in the product and full Demo. Show the left arrow (`panel-close`) when expanded and the right arrow (`panel-open`) when collapsed. Update the accessible name and aria-expanded together. Keep the brand mark unframed, preserve keyboard focus and show compact labels on hover or focus. Align the scrollable menu with its trigger at 14px insets, or open beside the compact rail. Keep the mobile drawer.
 
 ## 重建工作台
 
