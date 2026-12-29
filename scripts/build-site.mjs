@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +28,17 @@ const demoOutDir = path.join(outDir, 'demo');
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 fs.cpSync(siteDir, outDir, { recursive: true });
+
+// Keep stable filenames for direct links and version each homepage asset by its bytes.
+const homepage = path.join(outDir, 'index.html');
+const html = fs.readFileSync(homepage, 'utf8').replace(
+  /(?:href|src)="\.\/([^"?#]+\.(?:css|js))"/g,
+  (attribute, file) => {
+    const hash = createHash('sha256').update(fs.readFileSync(path.join(outDir, file))).digest('hex');
+    return attribute.slice(0, -1) + `?v=${hash.slice(0, 12)}"`;
+  },
+);
+fs.writeFileSync(homepage, html);
 
 // Ensure workspace package @agent-gateway/ui is built, then build synthetic demo directly into <out>/demo
 execFileSync('npm', ['run', 'build:ui'], { cwd: uiDir, stdio: 'inherit' });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,7 @@ const assert = (cond, msg) => {
 const requiredFiles = [
   'index.html',
   'styles.css',
+  'frame.css',
   'app.js',
   'preview.js',
   'preview.css',
@@ -137,8 +139,18 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
     assert(value.trim().replaceAll('&amp;', '&') === en[key], `Initial copy differs from English for ${key}`);
   }
 
+  const assets = [...html.matchAll(/(?:href|src)="\.\/([^"?#]+\.(?:css|js))([^"]*)"/g)];
+  assert(assets.map(([, file]) => file).join(',') === 'styles.css,frame.css,app.js',
+    'Load frame.css after product styles and retain the homepage script');
+  for (const [, file, query] of assets) {
+    const source = fs.readFileSync(path.join(root, 'site', file));
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 12);
+    assert(query === (isRawSite ? '' : `?v=${hash}`), `Incorrect asset version for ${file}`);
+    assert(source.equals(fs.readFileSync(path.join(targetDir, file))), `Unexpected changes to ${file}`);
+  }
+
   // Verify relative ./ references resolve
-  for (const match of html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)) {
+  for (const match of html.matchAll(/(?:href|src)="(\.\/[^"#?]+)(?:[?#][^"]*)?"/g)) {
     const rel = match[1];
     if (isRawSite && rel.startsWith('./demo/')) continue;
     const target = path.resolve(targetDir, rel);

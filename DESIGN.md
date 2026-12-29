@@ -1,5 +1,5 @@
 ---
-design-version: 1.2.0
+design-version: 1.2.1
 navigation-pattern: sidebar
 ---
 
@@ -80,8 +80,8 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 ## 官網設計規範 / Website Design Specification
 
 ### 1. 原始碼與建置入口 / Source & Build Entrypoint
-- **繁體中文**：官方網站原始碼位於 `site/`（`index.html`、`styles.css`、`app.js`、`assets/brand/`），建置入口為 `node scripts/build-site.mjs --out _site`，會一併建置 `ui/admin` 合成資料示範版（`ui/admin/vite.demo.config.ts`）至 `_site/demo/`；靜態檢查執行 `node scripts/verify-site.mjs --dir _site`。
-- **English**: The official website source lives in `site/` (`index.html`, `styles.css`, `app.js`, `assets/brand/`). `node scripts/build-site.mjs --out _site` assembles the static site and bundles the isolated synthetic Admin Demo (`ui/admin/vite.demo.config.ts`) into `_site/demo/`; `node scripts/verify-site.mjs --dir _site` validates the built artifact.
+- **繁體中文**：官方網站原始碼位於 `site/`（`index.html`、`styles.css`、`frame.css`、`app.js`、`assets/brand/`），建置入口為 `node scripts/build-site.mjs --out _site`，會一併建置 `ui/admin` 合成資料示範版（`ui/admin/vite.demo.config.ts`）至 `_site/demo/`；靜態檢查執行 `node scripts/verify-site.mjs --dir _site`。
+- **English**: The official website source lives in `site/` (`index.html`, `styles.css`, `frame.css`, `app.js`, `assets/brand/`). `node scripts/build-site.mjs --out _site` assembles the static site and bundles the isolated synthetic Admin Demo (`ui/admin/vite.demo.config.ts`) into `_site/demo/`; `node scripts/verify-site.mjs --dir _site` validates the built artifact.
 
 - 使用 Playwright 與 Chrome，從本機伺服器驗證建置結果。With Playwright and Chrome, serve the build locally and run `node scripts/verify-site-browser.mjs http://127.0.0.1:8080/`.
 
@@ -89,7 +89,7 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 
 官網共用規格（產品工作台及其預覽內容沿用產品規格）。Shared website rules. Product screens retain their own typography.
 
-- 頂列 / Header: 64px. Mark 34×34px, radius 10px, shadow `0 0 0 1.5px rgb(255 255 255 / 0.75)`, no padding, background or version badge. Brand 20px/750, gap 0.65rem.
+- 頂列 / Header: 64px. Mark 34×34px, radius 10px, shadow `0 0 0 1.5px rgb(255 255 255 / 0.70)`, no padding, background or version badge. Brand 20px/700, gap 10px.
 - 內文 / Main content: centered, max-width 1280px, 24px minimum gutter per side.
 - 字型 / Fonts: `"Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif`. Code: `ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`. Local fonts only. Root 100% (16px default).
 - 正文 / Body: 14px/1.6, weight 400. H1: `clamp(1.75rem, 1.2rem + 2vw, 2.65rem)`/1.24, 700, tracking -0.025em. Lead: 0.98rem/1.75, 400. H2: `clamp(1.3rem, 1.05rem + 0.9vw, 1.7rem)`/1.32, 700, tracking -0.02em. H3: 16px/1.4, 700.
@@ -101,12 +101,12 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
   - 採用 64px 黏性頂列（`.site-header`），背景使用產品主色 `--color-brand-primary`（`#176B83`）、文字為 `#FFFFFF`，提供至少 4.5:1 對比度（實測超過 5.9:1）。
   - 左側品牌區依共用規格顯示 mark.svg 與 Corgi。
   - 每個主要章節導覽連結前皆配置 18–20px 內嵌線性 `<svg>` 圖示；右側依序配置分段式語言切換器（`role="group"`，`EN` / `繁中`，參照 Pointer）、`Live Demo`（`./demo/`，`data-nav-demo="true"`）與 `GitHub`（`https://github.com/kywk/corgi`）。
-  - 960px 以下收合為漢堡選單（`#nav-toggle`），支援點擊與 `Escape` 關閉並回復焦點至觸發鈕；桌機 `1440x900` 與行動版 `390x844` 皆不得出現水平溢位。
+  - 低於 1280px 收合為漢堡選單（`#nav-toggle`），支援點擊與 `Escape` 關閉並回復焦點至觸發鈕；桌機 `1440x900` 與行動版 `390x844` 皆不得出現水平溢位。
 - **English**:
   - Sticky `64px` topbar (`.site-header`) modeled on Bloodhound using `--color-brand-primary` (`#176B83`) background and `#FFFFFF` foreground text.
   - The brand anchor uses mark.svg and Corgi as specified above.
-  - Every primary `<nav>` link places an inline 18–20px stroke `<svg>` icon before its text label. Right-aligned controls (`margin-left: auto`) render the segmented `EN` / `繁中` language switcher (modeled on Pointer), `Live Demo` (`./demo/`, `data-nav-demo="true"`), and `GitHub` (`https://github.com/kywk/corgi`).
-  - Viewports `<= 960px` collapse into a responsive menu (`#nav-toggle`) supporting click-outside and `Escape` dismissal with focus restoration and zero horizontal overflow at `1440x900` and `390x844`.
+  - Every primary `<nav>` link places an inline 18–20px stroke `<svg>` icon before its text label. Right-aligned controls (`margin-inline-start: auto`) render the segmented `EN` / `繁中` language switcher (modeled on Pointer), `Live Demo` (`./demo/`, `data-nav-demo="true"`), and `GitHub` (`https://github.com/kywk/corgi`).
+  - Viewports `< 1280px` collapse into a responsive menu (`#nav-toggle`) supporting click-outside and `Escape` dismissal with focus restoration and zero horizontal overflow at `1440x900` and `390x844`.
 
 ### 3. 首頁內容與順序 / Homepage content and order
 - **繁體中文**：保留五段錨點。首屏 `#top` 用短標題說明能控制哪些應用程式可用哪些 Agent，一句說明如何依專案授權路由。保留品牌插畫，主按鈕開啟 Demo，次按鈕前往快速開始。`#core-value` 最多三個短例，涵蓋專案隔離、雙人覆核與任務追蹤。省略重複徽章和痛點清單。`#workbench` 以雙語功能分頁切換同一個 iframe 內的繁中管理台 Demo，隱藏側欄，保留專案切換、覆核與重設，預覽角色與完整 Demo 分開。`#architecture` 用預設收合的原生 `<details>` 說明路由、模型責任邊界與部署模式。`#quickstart` 提供三步驟、可複製指令與指南。初始 HTML 與英文詞典一致，繁中切換保留互動狀態。
@@ -126,3 +126,8 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 - **繁體中文**：任何重大設計異動（包含字體、間距、色彩語意、頂部導覽列／側欄結構、登入框架、雙語切換契約與共用元件），皆須同步檢視並更新關聯七個專案（`airedale` 含 Collie、`bloodhound`、`charlotte`、`corgi`、`husky`、`pointer`、`whippet`）之官網、`DESIGN.md` 與驗證測試。
 - **English**: Major design changes—including typography, spacing, semantic colors, navbar/shell architecture, login framework, bilingual switching contract, and shared components—MUST be synchronized across all seven related projects (`airedale` incl. Collie, `bloodhound`, `charlotte`, `corgi`, `husky`, `pointer`, `whippet`), their `DESIGN.md` specifications, and regression checks.
 
+### 官網共用版心 / Shared website frame v1
+
+- 七站共用同一份 `frame.css`，最後載入。頂列、首屏、各節（含預覽）及頁尾各使用一層 `.site-frame`，背景可滿版。以可用頁寬減 48px，上限 1280px，水平置中，不再加左右內距。1440px 時左右界為 80 / 1360，1280px 時為 24 / 1256。
+- 頂列高 64px，34px 品牌圖靠左，導覽與品牌間隔 24px，操作列靠右。低於 1280px 改為右側選單。首屏欄寬 11:9，間隔 48px，900px 以下含 900px 改單欄。產品預覽內部保留原生版型。
+- Load the identical frame.css last across all seven sites. Use one centered frame per header, hero, section, preview and footer. Cap content at 1280px with 24px minimum gutters. Align the brand left and controls right in a 64px bar. Collapse navigation below 1280px and stack the 11:9 hero at 900px or narrower. Keep product layouts inside previews.

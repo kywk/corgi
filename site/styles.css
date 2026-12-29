@@ -15,7 +15,6 @@
   --radius-lg: 16px;
   --spacing-unit: 4px;
   --font-size-body: 14px;
-  --gutter: 24px;
   --ink: var(--color-text-primary);
   --ink-soft: var(--color-text-secondary);
   --action: var(--color-brand-primary);
@@ -194,14 +193,8 @@ main:focus {
 }
 
 /* Container & Sections */
-.container {
-  width: 100%;
-  max-width: 1280px;
-  margin-inline: auto;
-}
-
 .section {
-  padding: 64px 24px;
+  padding-block: 64px;
 }
 
 .section-tinted {
@@ -350,46 +343,19 @@ button:where(:hover:not(:disabled)),
   box-shadow: 0 2px 12px rgb(0 0 0 / 0.14);
 }
 
-.bar {
-  width: min(1328px, 100%);
-  margin-inline: auto;
-  padding-inline: var(--gutter);
-  min-height: var(--header-height);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  position: relative;
-}
-
-.bar :focus-visible {
+.frame-bar :focus-visible {
   outline: 2px solid #ffffff;
   outline-offset: 2px;
 }
 
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  color: #ffffff;
+.frame-brand {
+  color: #fff;
   text-decoration: none;
-  font-weight: 750;
-  font-size: 20px;
   letter-spacing: -0.03em;
   white-space: nowrap;
-  flex: none;
-}
-
-.site-header .corgi-mark {
-  display: block;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.75);
 }
 
 #nav-toggle {
-  display: none;
   min-height: 40px;
   min-width: 40px;
   padding: 6px;
@@ -405,45 +371,16 @@ button:where(:hover:not(:disabled)),
   border-color: rgb(255 255 255 / 0.5);
 }
 
-#site-nav {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.nav-links {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.nav-links a {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.frame-links a {
   min-height: 40px;
-  padding: 6px 11px;
   border-radius: var(--radius-sm);
-  color: #ffffff;
+  color: #fff;
   text-decoration: none;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
   transition: background-color 150ms;
 }
 
-.nav-links a:hover {
+.frame-links a:hover {
   background: rgb(255 255 255 / 0.18);
-}
-
-.nav-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
 }
 
 /* Segmented Language Switcher (modeled on Pointer, adapted for primary header) */
@@ -485,7 +422,6 @@ button:where(:hover:not(:disabled)),
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
   padding: 6px 13px;
   border-radius: var(--radius-sm);
   background: #ffffff;
@@ -505,7 +441,6 @@ button:where(:hover:not(:disabled)),
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid rgb(255 255 255 / 0.36);
@@ -529,16 +464,8 @@ button:where(:hover:not(:disabled)),
 
 /* 1. Hero Band */
 .hero-band {
-  padding: 48px 24px 56px;
   background: var(--surface);
   border-block-end: 1px solid var(--line);
-}
-
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 40px;
 }
 
 .hero-copy {
@@ -838,7 +765,7 @@ tbody th small {
 
 /* Footer */
 .site-footer {
-  padding: 32px 24px;
+  padding-block: 32px;
   border-block-start: 1px solid var(--line);
   background: var(--ground);
 }
@@ -888,83 +815,63 @@ tbody th small {
 }
 
 /* Responsive Breakpoints */
-@media (min-width: 961px) and (max-width: 1040px) {
-  .bar {
-    gap: 10px;
+@media (max-width: 1279px) {
+  .site-header {
+    height: var(--header-height);
   }
 
-  #site-nav {
-    gap: 6px;
+  .frame-bar:has(.frame-toggle[aria-expanded="true"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--header-height) auto auto;
+    gap: 0;
+    height: auto;
+    max-height: 100dvh;
+    overflow-y: auto;
+    pointer-events: none;
   }
 
-  .nav-links {
-    gap: 2px;
+  .frame-bar > * {
+    pointer-events: auto;
   }
 
-  .nav-links a {
-    gap: 5px;
-    padding: 6px 8px;
+  .frame-bar .frame-toggle {
+    grid-area: 1 / 2;
   }
 
-  .nav-actions {
-    gap: 6px;
-  }
-
-  .locale-btn {
-    padding: 2px 7px;
-  }
-
-  .nav-demo,
-  .repo-link {
-    gap: 5px;
-    padding: 6px 9px;
-  }
-}
-
-@media (max-width: 960px) {
-  #nav-toggle {
-    display: inline-flex;
-  }
-
-  #site-nav {
-    position: absolute;
-    top: calc(100% + 8px);
-    left: var(--gutter);
-    right: var(--gutter);
-    max-width: 340px;
+  .frame-bar:has([aria-expanded="true"]) .frame-links,
+  .frame-bar:has([aria-expanded="true"]) .frame-actions {
+    display: flex;
+    grid-column: 1 / -1;
+    justify-self: end;
+    width: min(100%, 360px);
+    background: var(--action);
+    margin: 0;
     padding: 12px;
-    border-radius: var(--radius-md);
-    background: var(--color-brand-primary);
-    border: 1px solid rgb(255 255 255 / 0.22);
-    box-shadow: 0 14px 36px rgb(0 0 0 / 0.28);
-    display: grid;
-    gap: 10px;
-    z-index: 35;
+    border-top: 1px solid rgb(255 255 255 / 0.2);
   }
 
-  #site-nav[hidden] {
-    display: none;
+  .frame-bar .frame-links {
+    flex-direction: column;
   }
 
-  .nav-links {
-    display: grid;
-    gap: 4px;
+  .frame-bar:has([aria-expanded="true"]) .frame-links {
+    gap: 0;
   }
 
-  .nav-links a {
+  .frame-links a {
     width: 100%;
     min-height: 44px;
   }
 
-  .nav-actions {
-    margin-left: 0;
-    padding-top: 10px;
-    border-top: 1px solid rgb(255 255 255 / 0.2);
+  .frame-actions {
+    border-radius: 0 0 var(--radius-md) var(--radius-md);
+    box-shadow: 0 10px 14px rgb(0 0 0 / 0.12);
     flex-wrap: wrap;
-    justify-content: flex-start;
   }
+}
 
-  .hero-grid,
+@media (max-width: 960px) {
   .qs-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
@@ -973,16 +880,12 @@ tbody th small {
 }
 
 @media (max-width: 760px) {
-  .hero-band {
-    padding: 36px 24px 40px;
-  }
-
   .section {
-    padding: 44px 24px;
+    padding-block: 44px;
   }
 
   .site-footer {
-    padding: 28px 24px;
+    padding-block: 28px;
   }
 
   .section-head-row,
@@ -994,7 +897,7 @@ tbody th small {
 }
 
 @media (pointer: coarse) {
-  button,
+  button:not(.locale-btn),
   select,
   .button {
     min-height: 44px;

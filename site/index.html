@@ -11,6 +11,7 @@
   <meta name="theme-color" content="#176B83" />
   <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./frame.css" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
@@ -31,58 +32,54 @@
   <a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to main content</a>
 
   <header class="site-header" data-site-header>
-    <div class="bar">
-      <button id="nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="site-nav">
-        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
-      </button>
-
-      <a class="brand" href="#top" aria-label="Corgi Home" data-i18n-aria="a11y.home">
+    <div class="site-frame frame-bar">
+      <a class="frame-brand" href="#top" aria-label="Corgi Home" data-i18n-aria="a11y.home">
         <img class="corgi-mark" src="./assets/brand/mark.svg" width="34" height="34" alt="" />
         <span>Corgi</span>
       </a>
 
-      <nav id="site-nav" aria-label="Primary navigation" data-i18n-aria="a11y.nav">
-        <div class="nav-links">
-          <a href="#core-value">
-            <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
-            <span data-i18n="nav.core">Core Value</span>
-          </a>
-          <a href="#workbench">
-            <svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>
-            <span data-i18n="nav.workbench">Workbench</span>
-          </a>
-          <a href="#architecture">
-            <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>
-            <span data-i18n="nav.architecture">Architecture</span>
-          </a>
-          <a href="#quickstart">
-            <svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>
-            <span data-i18n="nav.quickstart">Quick Start</span>
-          </a>
-        </div>
-
-        <div class="nav-actions">
-          <div class="locale-switch" role="group" aria-label="Language switcher" data-i18n-aria="a11y.langSwitch">
-            <button type="button" class="locale-btn active" data-locale="en" aria-pressed="true">EN</button>
-            <button type="button" class="locale-btn" data-locale="zh-TW" aria-pressed="false">繁中</button>
-          </div>
-          <a class="nav-demo" href="./demo/" data-nav-demo="true">
-            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-            <span data-i18n="nav.demo">Live Demo</span>
-          </a>
-          <a class="repo-link" href="https://github.com/kywk/corgi" target="_blank" rel="noopener noreferrer">
-            <span>GitHub</span>
-            <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>
-          </a>
-        </div>
+      <nav class="frame-links" id="site-nav" aria-label="Primary navigation" data-i18n-aria="a11y.nav">
+        <a href="#core-value">
+          <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+          <span data-i18n="nav.core">Core Value</span>
+        </a>
+        <a href="#workbench">
+          <svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>
+          <span data-i18n="nav.workbench">Workbench</span>
+        </a>
+        <a href="#architecture">
+          <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>
+          <span data-i18n="nav.architecture">Architecture</span>
+        </a>
+        <a href="#quickstart">
+          <svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>
+          <span data-i18n="nav.quickstart">Quick Start</span>
+        </a>
       </nav>
+      <div class="frame-actions" id="site-actions">
+        <div class="locale-switch" role="group" aria-label="Language switcher" data-i18n-aria="a11y.langSwitch">
+          <button type="button" class="locale-btn active" data-locale="en" aria-pressed="true">EN</button>
+          <button type="button" class="locale-btn" data-locale="zh-TW" aria-pressed="false">繁中</button>
+        </div>
+        <a class="nav-demo" href="./demo/" data-nav-demo="true">
+          <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+          <span data-i18n="nav.demo">Live Demo</span>
+        </a>
+        <a class="repo-link" href="https://github.com/kywk/corgi" target="_blank" rel="noopener noreferrer">
+          <span>GitHub</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>
+        </a>
+      </div>
+      <button class="frame-toggle" id="nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="site-nav site-actions">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
+      </button>
     </div>
   </header>
 
   <main id="main" tabindex="-1">
     <!-- 1. Hero -->
     <section id="top" class="hero-band">
-      <div class="container hero-grid">
+      <div class="site-frame frame-hero">
         <div class="hero-copy">
           <h1 data-i18n="hero.title">Control which AI agents each app can use</h1>
           <p class="hero-lead" data-i18n="hero.lead">A support app and an internal review tool may share an AI gateway but need different agents. Platform teams set permissions per project in Corgi, which checks each request before routing it to an approved agent.</p>
@@ -110,7 +107,7 @@
 
     <!-- 2. Core Value -->
     <section id="core-value" class="section">
-      <div class="container">
+      <div class="site-frame">
         <div class="section-head">
           <h2 data-i18n="cv.title">From access to audit</h2>
         </div>
@@ -142,7 +139,7 @@
 
     <!-- 3. UI / UX Preview -->
     <section id="workbench" class="section section-tinted">
-      <div class="container">
+      <div class="site-frame">
         <div class="section-head section-head-row">
           <div>
             <h2 data-i18n="wb.title">Workbench preview</h2>
@@ -171,7 +168,7 @@
 
     <!-- 4. Project-Specific: Deployment Roles & Architecture -->
     <section id="architecture" class="section">
-      <div class="container">
+      <div class="site-frame">
         <div class="section-head">
           <h2 data-i18n="ar.title">Architecture</h2>
         </div>
@@ -213,7 +210,7 @@
 
     <!-- 5. Simple Quick Start -->
     <section id="quickstart" class="section section-tinted">
-      <div class="container">
+      <div class="site-frame">
         <div class="section-head">
           <h2 data-i18n="qs.title">Quick start</h2>
         </div>
@@ -274,7 +271,7 @@
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
+    <div class="site-frame footer-inner">
       <div class="footer-brand">
         <img class="corgi-mark" src="./assets/brand/mark.svg" width="32" height="32" alt="" />
         <div>

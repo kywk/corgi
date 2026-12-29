@@ -150,55 +150,29 @@ function showToast(message) {
   }, 3000);
 }
 
-// 2. Responsive Topbar Navigation (<= 960px drawer with Escape focus restore)
+// 2. Responsive navigation
 function initNavbar() {
   const toggle = document.getElementById('nav-toggle');
-  const nav = document.getElementById('site-nav');
-  if (!toggle || !nav) return;
+  const bar = toggle.closest('.frame-bar');
+  const narrow = window.matchMedia('(max-width: 1279px)');
+  const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
+  const close = () => toggle.setAttribute('aria-expanded', 'false');
 
-  const narrow = window.matchMedia('(max-width: 960px)');
-
-  function syncNav() {
-    const isNarrow = narrow.matches;
-    nav.hidden = isNarrow;
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.setAttribute('aria-label', currentLocale === 'zh-TW' ? '開啟主導覽' : 'Open navigation menu');
-  }
-
-  syncNav();
-  narrow.addEventListener('change', syncNav);
-
+  narrow.addEventListener('change', close);
   toggle.addEventListener('click', () => {
-    const expanded = toggle.getAttribute('aria-expanded') === 'true';
-    toggle.setAttribute('aria-expanded', String(!expanded));
-    nav.hidden = expanded;
-    if (!expanded) {
-      nav.querySelector('a, button')?.focus();
-    }
-  });
-
-  nav.addEventListener('click', (event) => {
-    if (!narrow.matches) return;
-    if (event.target instanceof Element && event.target.closest('a')) {
-      nav.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
-    }
+    toggle.setAttribute('aria-expanded', String(!isOpen()));
+    if (isOpen()) bar.querySelector('.frame-links a').focus();
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && narrow.matches && !nav.hidden) {
-      nav.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
+    if (event.key === 'Escape' && isOpen()) {
+      close();
       toggle.focus();
     }
   });
 
   document.addEventListener('click', (event) => {
-    if (!narrow.matches || nav.hidden) return;
-    if (event.target instanceof Node && !toggle.contains(event.target) && !nav.contains(event.target)) {
-      nav.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
-    }
+    if (isOpen() && (!bar.contains(event.target) || event.target.closest('a'))) close();
   });
 }
 
