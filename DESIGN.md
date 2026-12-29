@@ -1,5 +1,5 @@
 ---
-design-version: 1.2.2
+design-version: 1.2.3
 navigation-pattern: sidebar
 ---
 
@@ -34,10 +34,19 @@ Inter、Noto Sans TC 及系統字體依序備援，等寬字用 --mono，不從 
 ## 導覽與工作台
 
 - 1280px 起預設展開，961–1279px 預設收合。頂列最左按鈕切換，180ms 過渡，依減少動態效果設定停用。桌面選擇以 corgi.sidebar 保存，禁用儲存時保留當次選擇。收合後以滑鼠或鍵盤焦點查看名稱，標誌返回目前範圍的總覽。
-- 960px 以下使用模態抽屜，點背景、選頁或按 Esc 關閉。左下更多功能向上展開，收合時向右上展開。工作區及管理捷徑共用 pagesFor，個人區顯示登入身分與登出。目前頁面的項目自動捲入導覽可視範圍，上下緣以陰影提示還有內容。登出處理中避免重複送出，失敗後重新開啟抽屜或更多功能仍可查看錯誤並重試。Esc 回到觸發鈕。工作區與專案影響查詢和授權，因此保留在頂列，搜尋保留 ⌘K／Ctrl+K。觸控時導覽開關與搜尋按鈕至少 44 × 44px。
+- 960px 以下使用模態抽屜，點背景、選頁或按 Esc 關閉。左下更多功能向上展開，收合時向右上展開。工作區及管理捷徑共用 pagesFor，個人區顯示登入身分與登出。目前頁面的項目自動捲入導覽可視範圍，上下緣以陰影提示還有內容。登出處理中避免重複送出，失敗後重新開啟抽屜或更多功能仍可查看錯誤並重試。Esc 回到觸發鈕。工作區與專案影響查詢和授權，因此保留在頂列，搜尋保留 ⌘K／Ctrl+K。手機觸控時導覽開關與搜尋按鈕至少 44 × 44px。
 - 保留原生表格、窄版卡片、詳情抽屜與確認對話框。雙人覆核保留核准及退回，憑證僅顯示一次，維持未儲存變更防護。狀態搭配文字，成功通知在右上約三秒，錯誤就地呈現，保留重試與進度。
 
 「監控與分析」在成本之後依序放即時監控、Agent 效能、專案使用分析與任務歷程。沿用頂列範圍與搜尋，總覽保留原有管理提醒。比較數值時並列統計單位、分母與期間，缺資料和零值須可區分。這是 Corgi 專屬流程，沿用產品線 1.0.0 側欄、色票與元件。詳見[監控工作台](ui/admin/DESIGN.md#監控與分析)。
+
+### 產品側欄共用規則 / Product sidebar
+
+- 桌面頂列高 64px。收合鈕位於主內容頂列首位，距側欄右緣 20px，垂直置中。36×36px 按鈕，1px 分隔色框、8px 圓角、表面底色。沿用 Whippet 雙態同圖示，20×20px、viewBox 0 0 20 20、無填色、currentColor 1.6 圓端圓角，rect x3 y4 width14 height12 rx2，path M7.5 4v12。切換時更新可讀名稱與 aria-expanded。
+- 展開寬 248px，收合寬 68px。保留品牌、主要導覽與底部功能的圖示、目前位置、鍵盤操作及可讀名稱，滑鼠或鍵盤聚焦時顯示提示。手機保留抽屜。
+- 產品品牌圖用品牌底色與側欄區隔，無常駐邊框、白底外框或外圈陰影。保留鍵盤焦點環。
+- 展開時底部功能選單彈層左右各內縮 14px（248px 側欄內為 220px），對齊觸發鈕，長內容可捲動。收合時在圖示旁開啟可讀寬度選單，限制在視窗內。支援 Escape 與外部點擊關閉。
+
+Desktop uses a 64px header and a 248px or 68px sidebar. Center the first 36px square button 20px from the sidebar edge. Use the same 20px Whippet SVG in both states and update its accessible name and expanded state. Keep the brand mark unframed, preserve keyboard focus and show compact labels on hover or focus. Align the scrollable menu with its trigger at 14px insets, or open beside the compact rail. Keep the mobile drawer.
 
 ## 重建工作台
 
@@ -121,6 +130,10 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
   - The homepage loads in English (`<html lang="en">`) by default and switches all website sections, preview controls and website aria labels to Traditional Chinese (`zh-Hant-TW`) in-place when clicking `繁中`. Bilingual alignment is scoped to the homepage and `DESIGN.md` (core product UI remains unchanged).
   - Zero external CDN fonts or scripts are allowed.
   - `Live Demo` (`./demo/`) runs an isolated synthetic-data build (`ui/admin/src/demoFetch.ts`). Only when `demoIdentities` is supplied does `login.tsx` render `<select id="demo-identity">` for `superadmin`, `workspace admin`, and `audit` (`WorkspaceRole`), preserving production login and core admin pages untouched.
+
+[Demo 入口](ui/admin/src/demoMain.tsx)先安裝合成請求攔截，再載入正式管理台的 main.tsx。[建置腳本](scripts/build-site.mjs)用同一份 Demo 產生 preview.html，僅加入 [preview.js](site/preview.js) 的獨立記憶體 superadmin 工作階段與 [preview.css](site/preview.css) 的隱藏側欄、開關及內容置中規則。官網分頁依 hash 換頁。側欄驗收使用完整 Demo，官網品牌圖維持頂列規範。
+
+The Demo installs synthetic fetch before loading the production admin entry. Its iframe shares the built bundle, starts with a private in-memory superadmin session and uses website tabs in place of sidebar controls. Test the sidebar in the full Demo. Website branding follows the header rules above.
 
 ### 5. 跨專案同步治理要求 / Cross-Project Synchronization Requirement
 - **繁體中文**：任何重大設計異動（包含字體、間距、色彩語意、頂部導覽列／側欄結構、登入框架、雙語切換契約與共用元件），皆須同步檢視並更新關聯七個專案（`airedale` 含 Collie、`bloodhound`、`charlotte`、`corgi`、`husky`、`pointer`、`whippet`）之官網、`DESIGN.md` 與驗證測試。

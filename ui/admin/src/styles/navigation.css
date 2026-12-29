@@ -95,7 +95,7 @@ body:has(#sidebar[open]) { overflow: hidden; }
   position: absolute;
   bottom: 100%;
   left: 0;
-  width: min(220px, 90vw - 28px);
+  width: 100%;
   max-height: calc(100dvh - 84px);
   overflow: auto;
   padding: 8px;
@@ -138,7 +138,12 @@ body:has(#sidebar[open]) { overflow: hidden; }
   box-shadow: var(--shadow);
   pointer-events: none;
 }
-.compact .utilities { left: 66px; bottom: 10px; z-index: 2; }
+.compact .utilities {
+  left: calc(100% + 18px);
+  bottom: 10px;
+  width: min(220px, 100vw - var(--nav-width) - 16px);
+  z-index: 2;
+}
 .content { margin-left: var(--nav-width); transition: margin-left 180ms ease; }
 .topbar {
   position: sticky;
@@ -148,13 +153,21 @@ body:has(#sidebar[open]) { overflow: hidden; }
   align-items: center;
   gap: 12px;
   min-height: var(--header-height);
-  padding: 0 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 24px 0 20px;
+  box-shadow: inset 0 -1px var(--line);
   background: var(--surface);
 }
 .topbar select { width: 200px; }
 .topbar .icon-button { flex: none; }
-.topbar .icon-button[aria-expanded]:not(:hover) { background: transparent; }
+@media (width > 960px) {
+  .topbar .icon-button[aria-controls="sidebar"] {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border-color: var(--line);
+    background: var(--surface);
+  }
+}
 .search-trigger {
   display: flex;
   align-items: center;

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
 
+const { checkRail, checkMenu } = require('./rail.cjs');
 const sizes = [[1440, 900], [390, 844], [1920, 1080], [1280, 800], [1024, 768], [720, 450], [320, 568]];
 const date = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 const project = { id: 'demo', name: '文件分析', slug: 'demo', status: 'active', createdAt: date(-500) };
@@ -112,11 +113,11 @@ async function navigation(page, width) {
     await sidebar.waitFor({ state: 'hidden' });
     await button(page, '開啟導覽').click();
   } else {
-    assert.equal((await sidebar.boundingBox()).width, width >= 1280 ? 248 : 68);
+    await checkRail(page, width >= 1280);
     if (width >= 1280) await button(page, '收合側欄').click();
     await page.reload();
     await page.locator('.task li').first().waitFor();
-    assert.equal((await sidebar.boundingBox()).width, 68);
+    await checkRail(page, false);
     await sidebar.getByLabel('專案', { exact: true }).hover();
     await sidebar.locator('nav a:hover span').waitFor();
     await sidebar.getByLabel('專案', { exact: true }).focus();
@@ -129,6 +130,7 @@ async function navigation(page, width) {
   }
   const more = button(page, '更多功能');
   await more.click();
+  await checkMenu(page);
   await capture(page, 'menu');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Escape');

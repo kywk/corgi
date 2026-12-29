@@ -1,4 +1,5 @@
 // Serve the built site locally, then pass its URL. Requires Playwright and Chrome.
+import { verifyDemoRail } from './verify-demo-rail.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
@@ -43,6 +44,7 @@ const url = new URL(process.argv[2]);
 assert(['localhost', '127.0.0.1'].includes(url.hostname));
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
+  await verifyDemoRail(browser, url);
   for (const width of [1440, 1280, 1279, 901, 900, 390, 320]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce', hasTouch: width < 500 });
     const errors = [];
@@ -55,6 +57,8 @@ try {
     const frame = page.frameLocator('#preview iframe');
     const heading = (name) => frame.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
     await heading('總覽');
+    assert.equal(await frame.locator('#sidebar').isVisible(), false);
+    assert.equal(await frame.locator('.topbar [aria-controls="sidebar"]').isVisible(), false);
     assert.deepEqual(await page.locator('.frame-bar > *').evaluateAll((items) => items.map(el => el.className)),
       ['frame-brand', 'frame-links', 'frame-actions', 'frame-toggle']);
     assert.equal(await page.isVisible('#nav-toggle'), width < 1280);

@@ -2,13 +2,21 @@ export function CorgiMark() {
   return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}brand/mark.svg`} width={38} height={38} alt="" />;
 }
 
+export function SidebarIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="14" height="12" rx="2" />
+      <path d="M7.5 4v12" />
+    </svg>
+  );
+}
+
 const keyPath = 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01';
 const paths = {
   members: 'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20q0-6 7-6t7 6M16 4q6 4 0 8M18 15q4 1 4 5',
   home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
   menu: 'M3 6h18M3 12h18M3 18h18',
-  collapse: 'M3 4h18v16H3zM9 4v16m8-11-3 3 3 3',
-  expand: 'M3 4h18v16H3zM9 4v16m5-11 3 3-3 3',
   more: 'M5 12h.1M12 12h.1M19 12h.1',
   user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7',
   arrow: 'M4 12h16m-6-6 6 6-6 6',

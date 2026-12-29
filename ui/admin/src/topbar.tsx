@@ -1,4 +1,4 @@
-import { NavIcon } from './brand';
+import { NavIcon, SidebarIcon } from './brand';
 import type { Navigation } from './sidebar';
 import { navigate } from './router';
 import type { ActiveScope, Option } from './scope';
@@ -49,7 +49,7 @@ export function Topbar({ scope, navigation, onSearch }: Props) {
     <header className="topbar">
       <button type="button" className="icon-button" aria-label={label} title={label}
         aria-expanded={expanded} aria-controls="sidebar" onClick={toggle}>
-        <NavIcon name={mobile ? 'menu' : expanded ? 'collapse' : 'expand'} />
+        {mobile ? <NavIcon name="menu" /> : <SidebarIcon />}
       </button>
       <ScopeSelect
         label="工作區"
