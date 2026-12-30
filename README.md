@@ -1,3 +1,5 @@
+![Corgi 驗證請求權限，將任務分派給獲授權的 Agent，並提供執行回條。](docs/assets/brand/hero.png)
+
 # Corgi
 
 Corgi 是可在地端高可用部署的企業級 Agent Gateway。服務先以 Workspace API Key 探索專案內可用的 Agent，再以標準 **A2A v1.0** 委派任務，或讓 AI Agent 透過 **MCP Streamable HTTP** 呼叫工具；所有多租戶授權、雙人覆核發布、任務級配額、排程與 `Execution Receipt` 稽核集中在 Gateway，**不代理或保存 LLM API Key**（上游外部 Agent 自行直連企業既有 LLM Gateway）。
