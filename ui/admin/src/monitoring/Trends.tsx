@@ -1,23 +1,11 @@
 import { useContext, useState } from 'react';
 import { DataTable } from '../components/DataTable';
 import { useReport } from './adapter';
+import { Chart } from './Chart';
 import { NamesContext, Status } from './Common';
 import { clock, duration, metrics, number, percent, rate, sample, unit } from './format';
 import type { Level, Query, Row, Summary, HeatCell } from './types';
 
-function Line({ values, max, prior }: { values: (number | null)[]; max: number; prior: boolean }) {
-  const x = (i: number) => (values.length === 1 ? 150 : 2 + (i * 296) / (values.length - 1));
-  const y = (v: number) => 62 - (v * 60) / (max || 1);
-  const path = values.map((v, i) => (v == null ? '' : (values[i - 1] == null ? 'M' : 'L') + x(i) + ',' + y(v))).join(' ');
-  return (
-    <g stroke={prior ? 'var(--ink-soft)' : 'var(--action)'} strokeWidth="2" fill="none">
-      <path d={path} strokeDasharray={prior ? '5 4' : undefined} vectorEffect="non-scaling-stroke" />
-      {values.map((v, i) =>
-        v != null && values[i - 1] == null && values[i + 1] == null ? <circle key={i} cx={x(i)} cy={y(v)} r={1} /> : null,
-      )}
-    </g>
-  );
-}
 function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCell[]; zone: string }) {
   const [week, set] = useState(false);
   const [busy, showBusy] = useState(true);
@@ -102,6 +90,8 @@ export function Trends({ query, level, selected = [], heat }: Props) {
   }
   // 同一時間桶在每一組都使用相同橫座標，缺漏的桶保留斷點。
   const buckets = [...new Set(rows.map((row) => row.current.window.start))];
+  // 小圖只需月日與時分，年份已列在上方期間。
+  const times = buckets.map((start) => time(start).slice(5, 16));
   const aligned = [...groups].map(([key, group]) => {
     const byTime = new Map(group.map((r) => [r.current.window.start, r]));
     return { key, name: label(group[0]), series: buckets.map((start) => byTime.get(start)) };
@@ -130,7 +120,7 @@ export function Trends({ query, level, selected = [], heat }: Props) {
   return (
     <>
       <h3>{unit(level)}與成功率趨勢</h3>
-      <Status result={report} />
+      <Status result={report} secondary />
       {report.data && !rows.length && <p>期間內無資料。</p>}
       {!!rows.length && (
         <>
@@ -148,20 +138,16 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                   {title}
                   <small> 0 – {format(max)}</small>
                 </strong>
-                {shown.map(({ key, name, series }) => {
-                  const values = series.map((r) => (r ? get(r.current) : null));
-                  return (
-                    <div key={key}>
-                      <span>
-                        {name || '未知'} · 期末 {format(values.at(-1))}
-                      </span>
-                      <svg viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true">
-                        {compare && <Line values={series.map((r) => (r ? get(r.previous) : null))} max={max} prior />}
-                        <Line values={values} max={max} prior={false} />
-                      </svg>
-                    </div>
-                  );
-                })}
+                {shown.map(({ key, name, series }) => (
+                  <Chart
+                    key={key}
+                    name={name || '未知'}
+                    values={series.map((r) => (r ? get(r.current) : null))}
+                    prior={compare ? series.map((r) => (r ? get(r.previous) : null)) : undefined}
+                    times={times}
+                    {...{ max, format }}
+                  />
+                ))}
               </div>
             );
           })}

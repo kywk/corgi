@@ -59,7 +59,7 @@ export function Insights({ query, open }: { query: Query; open: Open }) {
   return (
     <>
       <h3>異常提示與調度建議</h3>
-      <Status result={report} />
+      <Status result={report} secondary />
       {report.data && !report.data.items.length && <p>目前沒有異常提示。</p>}
       {report.data?.items.map((item, i) => (
         <article className="task" key={i}>

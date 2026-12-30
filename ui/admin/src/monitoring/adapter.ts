@@ -52,6 +52,15 @@ export function useReport<K extends Exclude<Endpoint, 'exports'>>(endpoint: K, q
     if (!request || !path) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let waiting = false;
+    // 分頁隱藏時停止查詢，切回來立即更新。
+    const next = () => {
+      waiting = document.visibilityState !== 'visible';
+      if (!waiting) void read(path);
+    };
+    const resume = () => {
+      if (waiting) next();
+    };
     async function read(url: string) {
       try {
         const data = (await request!(url, controller.signal)) as Result<K>;
@@ -64,11 +73,13 @@ export function useReport<K extends Exclude<Endpoint, 'exports'>>(endpoint: K, q
         set((old) => ({ path: url, error, data: !denied && old?.path === url ? old.data : undefined }));
         if (denied) return;
       }
-      if (poll && !controller.signal.aborted) timer = window.setTimeout(() => read(url), 5000);
+      if (poll && !controller.signal.aborted) timer = window.setTimeout(next, 5000);
     }
     void read(path);
+    if (poll) document.addEventListener('visibilitychange', resume);
     return () => {
       controller.abort();
+      document.removeEventListener('visibilitychange', resume);
       window.clearTimeout(timer);
     };
   }, [path, poll, revision, request, deny]);

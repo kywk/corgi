@@ -27,8 +27,14 @@ export function ReportScope({ children }: { children: ReactNode }) {
   );
 }
 
-export function Status({ result }: { result: { data?: { meta: Meta }; error?: unknown; retry: () => void } }) {
+type StatusProps = {
+  result: { data?: { meta: Meta }; error?: unknown; retry: () => void };
+  /** 同頁已有更新時間的次要面板，只在失敗或資料不完整時顯示。 */
+  secondary?: boolean;
+};
+export function Status({ result, secondary }: StatusProps) {
   const m = result.data?.meta;
+  const stamped = m && (!secondary || result.error !== undefined || m.missingReason);
   return (
     <>
       {result.error !== undefined ? (
@@ -36,7 +42,7 @@ export function Status({ result }: { result: { data?: { meta: Meta }; error?: un
       ) : (
         !m && <SkeletonRows rows={2} />
       )}
-      {m && (
+      {stamped && (
         <small className="faint">
           {m.missingReason && <>{missingReason(m.missingReason)} · </>}最後更新 {clock(m.timezone)(m.updatedAt)} {m.timezone}
         </small>
