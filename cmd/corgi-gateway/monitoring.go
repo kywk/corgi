@@ -104,22 +104,9 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 			return body, nil
 		}
 	}
-	query := reader.Query{
-		WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, SourceProjectID: q.SourceProjectID, GroupID: q.GroupID,
-		Range: q.Range, TaskID: taskID, Active: c.Operation == "getMonitoringLive" || c.Operation == "listMonitoringInsights",
-	}
-	if c.Operation == "getMonitoringLive" && g.engine != nil {
-		query.TaskTimeout = g.engine.TaskTimeout
-	}
-	query.Page = q.Page()
-	data, err := reader.Read(ctx, g.pool, scopes, query)
+	data, err := g.readMonitoring(ctx, c.Operation, taskID, scopes, q)
 	if err != nil {
-		return nil, monitoringError(err)
-	}
-	if q.ProjectID != "" && c.Operation != "getMonitoringTask" {
-		if _, ok := data.ProjectNames[reader.Scope{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID}]; !ok {
-			return nil, pgx.ErrNoRows
-		}
+		return nil, err
 	}
 	q.AgentTypes, q.Members = data.AgentTypes, data.Members
 	snapshots, incomplete, err := g.monitoringCapacity(ctx, c.Operation, in.Report, q, &data)
@@ -134,25 +121,60 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 		monitoringNames(&data, rows, c.Query.Get("groupBy"), c.Query.Get("sort"))
 	}
 	if incomplete {
-		meta, ok := body["meta"].(report.Meta)
-		if ok && (meta.MissingReason == "" || c.Operation == "getMonitoringLive") {
-			meta.MissingReason = "incomplete_capacity"
-			body["meta"] = meta
-		}
+		markIncomplete(body, c.Operation == "getMonitoringLive")
 	}
-	if c.Operation == "exportMonitoring" {
-		if in.Report == "agents" || in.Report == "projects" || in.Report == "series" {
-			text, err := monitoringCSVNames(&data, body["csv"].(string))
-			if err != nil {
-				return nil, err
-			}
-			body["csv"] = text
-		}
-		if err := g.auditMonitoring(ctx, c, scopes, q, in.Report); err != nil {
-			return nil, err
-		}
+	if c.Operation != "exportMonitoring" {
+		return body, nil
+	}
+	if err := nameExport(body, in.Report, &data); err != nil {
+		return nil, err
+	}
+	if err := g.auditMonitoring(ctx, c, scopes, q, in.Report); err != nil {
+		return nil, err
 	}
 	return body, nil
+}
+
+// readMonitoring hides projects outside the current grants as not found.
+func (g gateway) readMonitoring(ctx context.Context, op, taskID string, scopes []reader.Scope, q report.Query) (reader.Result, error) {
+	query := reader.Query{
+		WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, SourceProjectID: q.SourceProjectID, GroupID: q.GroupID,
+		Range: q.Range, TaskID: taskID, Active: op == "getMonitoringLive" || op == "listMonitoringInsights", Page: q.Page(),
+	}
+	if op == "getMonitoringLive" && g.engine != nil {
+		query.TaskTimeout = g.engine.TaskTimeout
+	}
+	data, err := reader.Read(ctx, g.pool, scopes, query)
+	if err != nil {
+		return data, monitoringError(err)
+	}
+	if q.ProjectID != "" && op != "getMonitoringTask" {
+		if _, ok := data.ProjectNames[reader.Scope{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID}]; !ok {
+			return data, pgx.ErrNoRows
+		}
+	}
+	return data, nil
+}
+
+// markIncomplete keeps an existing reason unless live capacity must win.
+func markIncomplete(body map[string]any, override bool) {
+	meta, ok := body["meta"].(report.Meta)
+	if ok && (meta.MissingReason == "" || override) {
+		meta.MissingReason = "incomplete_capacity"
+		body["meta"] = meta
+	}
+}
+
+func nameExport(body map[string]any, name string, data *reader.Result) error {
+	if name != "agents" && name != "projects" && name != "series" {
+		return nil
+	}
+	text, err := monitoringCSVNames(data, body["csv"].(string))
+	if err != nil {
+		return err
+	}
+	body["csv"] = text
+	return nil
 }
 
 func monitoringError(err error) error {

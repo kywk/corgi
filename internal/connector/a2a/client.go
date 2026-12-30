@@ -152,6 +152,19 @@ func (r Request) lookup(ctx context.Context, c *a2aclient.Client) (*a2a.Task, er
 	if r.DispatchID == "" || !strings.HasPrefix(r.MessageID, r.DispatchID+"-") {
 		return nil, errUnknown
 	}
+	match, err := r.scan(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	task, err := c.GetTask(ctx, &a2a.GetTaskRequest{ID: match.ID})
+	if err != nil || task.ID != match.ID || task.ContextID != match.ContextID {
+		return nil, errUnknown
+	}
+	return task, nil
+}
+
+// scan reads every page and returns the only task holding the message.
+func (r Request) scan(ctx context.Context, c *a2aclient.Client) (*a2a.Task, error) {
 	q := &a2a.ListTasksRequest{ContextID: r.ContextID, PageSize: 100, HistoryLength: new(10)}
 	var match *a2a.Task
 	for range 10 {
@@ -160,35 +173,43 @@ func (r Request) lookup(ctx context.Context, c *a2aclient.Client) (*a2a.Task, er
 			return nil, errUnknown
 		}
 		for _, task := range page.Tasks {
-			if task == nil {
+			count, ok := r.sentTo(task)
+			if !ok || count > 1 || (count == 1 && match != nil) {
 				return nil, errUnknown
 			}
-			for _, m := range task.History {
-				if m == nil || m.Role != a2a.MessageRoleUser || m.ID != r.MessageID {
-					continue
-				}
-				if match != nil || task.ID == "" || task.ContextID == "" || !safeSegment(string(task.ID)) ||
-					(m.TaskID != "" && m.TaskID != task.ID) || (m.ContextID != "" && m.ContextID != task.ContextID) ||
-					(r.ContextID != "" && task.ContextID != r.ContextID) {
-					return nil, errUnknown
-				}
+			if count == 1 {
 				match = task
 			}
 		}
-		if page.NextPageToken == "" {
-			if match == nil {
-				return nil, errUnknown
-			}
-			task, err := c.GetTask(ctx, &a2a.GetTaskRequest{ID: match.ID})
-			if err != nil || task.ID != match.ID || task.ContextID != match.ContextID {
-				return nil, errUnknown
-			}
-			return task, nil
+		if page.NextPageToken == "" && match != nil {
+			return match, nil
 		}
-		if q.PageToken == page.NextPageToken {
+		if page.NextPageToken == "" || page.NextPageToken == q.PageToken {
 			break
 		}
 		q.PageToken = page.NextPageToken
 	}
 	return nil, errUnknown
 }
+
+// sentTo counts this dispatch's message in the task history. It reports false
+// when the task is unusable or contradicts the message.
+func (r Request) sentTo(task *a2a.Task) (count int, ok bool) {
+	if task == nil {
+		return 0, false
+	}
+	for _, m := range task.History {
+		if m == nil || m.Role != a2a.MessageRoleUser || m.ID != r.MessageID {
+			continue
+		}
+		if !agrees(string(m.TaskID), string(task.ID)) || !agrees(m.ContextID, task.ContextID) || !agrees(r.ContextID, task.ContextID) {
+			return 0, false
+		}
+		count++
+	}
+	usable := task.ID != "" && task.ContextID != "" && safeSegment(string(task.ID))
+	return count, count == 0 || usable
+}
+
+// agrees treats an absent claim as compatible.
+func agrees(claim, actual string) bool { return claim == "" || claim == actual }

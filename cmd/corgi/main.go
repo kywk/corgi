@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,15 +53,88 @@ func object(path string) (corgi.Object, error) {
 	return obj, nil
 }
 
-func run(ctx context.Context, args []string) (any, error) {
-	invalid := errors.New(usage)
-	if len(args) < 3 {
-		return nil, invalid
-	}
-	for _, arg := range args {
-		if strings.TrimSpace(arg) == "" {
-			return nil, invalid
+type command struct {
+	min, max int
+	run      func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error)
+}
+
+// commands 的參數數量不含 PROJECT。
+var commands = map[string]command{
+	"discover list": {0, 1, func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+		page, err := c.ListAgents(ctx, project, "", args...)
+		return page.Data, err
+	}},
+	"discover get": {1, 1, func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+		return c.GetAgent(ctx, project, args[0])
+	}},
+	"subproject list": {0, 1, func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+		filters := url.Values{}
+		if len(args) == 1 {
+			filters.Set("cursor", args[0])
 		}
+		return c.ListSubprojects(ctx, project, filters)
+	}},
+	"subproject create": {3, 3, func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+		return c.CreateSubproject(ctx, project, args[0], args[1], args[2])
+	}},
+	"subproject archive": {3, 3, archive},
+	"a2a send": {2, 2, onAgent(func(ctx context.Context, c *corgi.Client, agent corgi.Agent, file string) (any, error) {
+		body, err := object(file)
+		if err != nil {
+			return nil, err
+		}
+		return c.SendMessage(ctx, agent, body)
+	})},
+	"a2a get": {2, 2, onAgent(func(ctx context.Context, c *corgi.Client, agent corgi.Agent, task string) (any, error) {
+		return c.GetTask(ctx, agent, task)
+	})},
+	"a2a cancel": {2, 2, onAgent(func(ctx context.Context, c *corgi.Client, agent corgi.Agent, task string) (any, error) {
+		return c.CancelTask(ctx, agent, task)
+	})},
+}
+
+func archive(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+	revision, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || revision < 1 {
+		return nil, errors.New("REVISION 必須為正整數")
+	}
+	return c.ArchiveSubproject(ctx, project, args[0], args[2], revision)
+}
+
+// onAgent 先以別名取得 Agent，再執行 A2A 操作。
+func onAgent(call func(context.Context, *corgi.Client, corgi.Agent, string) (any, error)) func(context.Context, *corgi.Client, string, []string) (any, error) {
+	return func(ctx context.Context, c *corgi.Client, project string, args []string) (any, error) {
+		agent, err := c.GetAgent(ctx, project, args[0])
+		if err != nil {
+			return nil, err
+		}
+		return call(ctx, c, agent, args[1])
+	}
+}
+
+func verifyReceipt(ctx context.Context, c *corgi.Client, task, receiptFile, outputFile string) (any, error) {
+	receipt, err := object(receiptFile)
+	if err != nil {
+		return nil, err
+	}
+	output, err := os.ReadFile(outputFile)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := c.FetchJWKS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !corgi.VerifyReceipt(receipt, keys, task, output) {
+		return nil, errors.New("回條驗證失敗")
+	}
+	return corgi.Object{"verified": true, "taskId": task}, nil
+}
+
+func run(ctx context.Context, args []string) (any, error) {
+	blank := func(arg string) bool { return strings.TrimSpace(arg) == "" }
+	if len(args) < 3 || slices.ContainsFunc(args, blank) {
+		return nil, errors.New(usage)
 	}
 	base, key := os.Getenv("CORGI_ENDPOINT"), os.Getenv("CORGI_API_KEY")
 	if base == "" || key == "" {
@@ -68,79 +142,11 @@ func run(ctx context.Context, args []string) (any, error) {
 	}
 	c := corgi.NewClient(base, key)
 	if args[0] == "verify-receipt" && len(args) == 4 {
-		receipt, err := object(args[2])
-		if err != nil {
-			return nil, err
-		}
-		output, err := os.ReadFile(args[3])
-		if err != nil {
-			return nil, err
-		}
-		keys, err := c.FetchJWKS(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !corgi.VerifyReceipt(receipt, keys, args[1], output) {
-			return nil, errors.New("回條驗證失敗")
-		}
-		return corgi.Object{"verified": true, "taskId": args[1]}, nil
+		return verifyReceipt(ctx, c, args[1], args[2], args[3])
 	}
-	project, rest := args[2], args[3:]
-	switch args[0] + " " + args[1] {
-	case "discover list":
-		if len(rest) > 1 {
-			return nil, invalid
-		}
-		page, err := c.ListAgents(ctx, project, "", rest...)
-		return page.Data, err
-	case "discover get":
-		if len(rest) != 1 {
-			return nil, invalid
-		}
-		return c.GetAgent(ctx, project, rest[0])
-	case "subproject list":
-		if len(rest) > 1 {
-			return nil, invalid
-		}
-		filters := url.Values{}
-		if len(rest) == 1 {
-			filters.Set("cursor", rest[0])
-		}
-		return c.ListSubprojects(ctx, project, filters)
-	case "subproject create":
-		if len(rest) != 3 {
-			return nil, invalid
-		}
-		return c.CreateSubproject(ctx, project, rest[0], rest[1], rest[2])
-	case "subproject archive":
-		if len(rest) != 3 {
-			return nil, invalid
-		}
-		revision, err := strconv.ParseInt(rest[1], 10, 64)
-		if err != nil || revision < 1 {
-			return nil, errors.New("REVISION 必須為正整數")
-		}
-		return c.ArchiveSubproject(ctx, project, rest[0], rest[2], revision)
-	case "a2a send", "a2a get", "a2a cancel":
-		if len(rest) != 2 {
-			return nil, invalid
-		}
-		agent, err := c.GetAgent(ctx, project, rest[0])
-		if err != nil {
-			return nil, err
-		}
-		switch args[1] {
-		case "send":
-			body, err := object(rest[1])
-			if err != nil {
-				return nil, err
-			}
-			return c.SendMessage(ctx, agent, body)
-		case "get":
-			return c.GetTask(ctx, agent, rest[1])
-		case "cancel":
-			return c.CancelTask(ctx, agent, rest[1])
-		}
+	cmd, ok := commands[args[0]+" "+args[1]]
+	if rest := args[3:]; ok && len(rest) >= cmd.min && len(rest) <= cmd.max {
+		return cmd.run(ctx, c, args[2], rest)
 	}
-	return nil, invalid
+	return nil, errors.New(usage)
 }

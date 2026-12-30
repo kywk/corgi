@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/whippet/corgi/internal/registry"
 )
@@ -124,5 +125,35 @@ func TestLookupRequiresUniqueMatchAcrossPages(t *testing.T) {
 				t.Fatal(got, err, calls)
 			}
 		})
+	}
+}
+
+func TestSentToRejectsContradictingTasks(t *testing.T) {
+	sent := func(change func(*a2a.Task, *a2a.Message)) *a2a.Task {
+		m := &a2a.Message{ID: "d-1", Role: a2a.MessageRoleUser}
+		task := &a2a.Task{ID: "job", ContextID: "chat", History: []*a2a.Message{nil, m}}
+		change(task, m)
+		return task
+	}
+	r := Request{MessageID: "d-1", ContextID: "chat"}
+	for name, tc := range map[string]struct {
+		task  *a2a.Task
+		count int
+		ok    bool
+	}{
+		"missing task":      {nil, 0, false},
+		"match":             {sent(func(*a2a.Task, *a2a.Message) {}), 1, true},
+		"agent message":     {sent(func(_ *a2a.Task, m *a2a.Message) { m.Role = a2a.MessageRoleAgent }), 0, true},
+		"other message":     {sent(func(_ *a2a.Task, m *a2a.Message) { m.ID = "d-2" }), 0, true},
+		"other task claim":  {sent(func(_ *a2a.Task, m *a2a.Message) { m.TaskID = "x" }), 0, false},
+		"other chat claim":  {sent(func(_ *a2a.Task, m *a2a.Message) { m.ContextID = "x" }), 0, false},
+		"other chat":        {sent(func(task *a2a.Task, _ *a2a.Message) { task.ContextID = "x" }), 0, false},
+		"task without chat": {sent(func(task *a2a.Task, _ *a2a.Message) { task.ContextID = "" }), 0, false},
+		"task without id":   {sent(func(task *a2a.Task, _ *a2a.Message) { task.ID = "" }), 1, false},
+		"unsafe id":         {sent(func(task *a2a.Task, _ *a2a.Message) { task.ID = ".." }), 1, false},
+	} {
+		if count, ok := r.sentTo(tc.task); count != tc.count || ok != tc.ok {
+			t.Errorf("%s: got %d %v", name, count, ok)
+		}
 	}
 }

@@ -98,7 +98,7 @@ func (s Store) CreateSubproject(ctx context.Context, parent Scope, id, external,
 
 type SubprojectStore struct{ Pool *pgxpool.Pool }
 
-func (s Store) Subprojects() SubprojectStore { return SubprojectStore{Pool: s.Pool} }
+func (s Store) Subprojects() SubprojectStore { return SubprojectStore(s) }
 
 const childFields = `child.workspace_id,child.project_id,coalesce(child.parent_project_id,''),coalesce(child.external_project_id,''),child.slug,child.name,child.enabled,child.version,child.archived_at,` + ChildAgentsSQL
 const visibleChild = ` FROM catalog_projects child JOIN identity_effective_grants g USING(workspace_id,project_id)

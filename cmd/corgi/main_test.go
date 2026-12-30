@@ -91,3 +91,27 @@ func TestCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidArguments(t *testing.T) {
+	t.Setenv("CORGI_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("CORGI_API_KEY", "test")
+	for _, args := range []string{
+		"discover list", "discover list p c extra", "discover get p", "subproject list p c extra",
+		"subproject create p ext name", "subproject archive p child 1", "a2a send p bot", "a2a unknown p bot t",
+		"verify-receipt t receipt", "unknown list p",
+	} {
+		if _, err := run(t.Context(), strings.Split(args, " ")); err == nil || err.Error() != usage {
+			t.Errorf("%s: got %v", args, err)
+		}
+	}
+	if _, err := run(t.Context(), []string{"discover", "get", "p", " "}); err == nil || err.Error() != usage {
+		t.Errorf("blank argument: got %v", err)
+	}
+	if _, err := run(t.Context(), strings.Split("subproject archive p child 0 reason", " ")); err == nil || !strings.Contains(err.Error(), "REVISION") {
+		t.Errorf("revision: got %v", err)
+	}
+	t.Setenv("CORGI_API_KEY", "")
+	if _, err := run(t.Context(), strings.Split("discover list p", " ")); err == nil || !strings.Contains(err.Error(), "CORGI_API_KEY") {
+		t.Errorf("missing key: got %v", err)
+	}
+}
