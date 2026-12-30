@@ -159,10 +159,14 @@ func (h handler) serveCard(w http.ResponseWriter, r *http.Request) {
 	a2asrv.NewStaticAgentCardHandler(c, a2asrv.WithAgentCardCacheControl("private, no-store")).ServeHTTP(w, r)
 }
 
+func validPublicBase(base string) bool {
+	u, err := url.Parse(base)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
 // Handler uses only the configured public origin and deployment prefix for signed URLs.
 func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.Handler, error) {
-	u, err := url.Parse(publicBase)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(key) != ed25519.PrivateKeySize || keyID == "" || bind == nil {
+	if !validPublicBase(publicBase) || len(key) != ed25519.PrivateKeySize || keyID == "" || bind == nil {
 		return nil, protocol.ErrInvalid
 	}
 	signer, err := a2acrypto.NewSigner(a2acrypto.SignerConfig{PrivateKey: key, KeyID: keyID})
@@ -188,41 +192,55 @@ func Handler(bind Bind, publicBase, keyID string, key ed25519.PrivateKey) (http.
 			httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: 400})
 			return
 		}
-		op := r.PathValue("operation")
-		switch r.Pattern {
-		case cardPath:
-			if r.Method != "GET" {
-				w.Header().Set("Allow", "GET")
-				w.WriteHeader(405)
-				return
-			}
-			h.serveCard(w, r)
-		case rpcPath:
-			if r.Method != "POST" {
-				w.Header().Set("Allow", "POST")
-				w.WriteHeader(405)
-				return
-			}
-			var rateTrap atomic.Pointer[RateLimitError]
-			req := r.WithContext(withRateLimitTrap(r.Context(), &rateTrap))
-			a2asrv.NewJSONRPCHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w, rateTrap: &rateTrap}, req)
-		case restPath:
-			if !strings.HasPrefix(op, "v1/") {
-				http.NotFound(w, r)
-				return
-			}
-			path := strings.TrimPrefix(op, "v1")
-			if path == "/card" {
-				path = "/extendedAgentCard"
-			}
-			var rateTrap atomic.Pointer[RateLimitError]
-			req := r.Clone(withRateLimitTrap(r.Context(), &rateTrap))
-			req.URL.Path = path
-			req.URL.RawPath = ""
-			a2asrv.NewRESTHandler(h).ServeHTTP(&streamWriter{ResponseWriter: w, rateTrap: &rateTrap}, req)
-		}
+		h.serve(w, r)
 	}))
 	return mux, nil
+}
+
+func (h handler) serve(w http.ResponseWriter, r *http.Request) {
+	switch r.Pattern {
+	case cardPath:
+		if allow(w, r, "GET") {
+			h.serveCard(w, r)
+		}
+	case rpcPath:
+		if allow(w, r, "POST") {
+			serveLimited(a2asrv.NewJSONRPCHandler(h), w, r)
+		}
+	case restPath:
+		h.serveREST(w, r)
+	}
+}
+
+func allow(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	w.WriteHeader(405)
+	return false
+}
+
+func (h handler) serveREST(w http.ResponseWriter, r *http.Request) {
+	op := r.PathValue("operation")
+	if !strings.HasPrefix(op, "v1/") {
+		http.NotFound(w, r)
+		return
+	}
+	path := strings.TrimPrefix(op, "v1")
+	if path == "/card" {
+		path = "/extendedAgentCard"
+	}
+	r = r.Clone(r.Context())
+	r.URL.Path, r.URL.RawPath = path, ""
+	serveLimited(a2asrv.NewRESTHandler(h), w, r)
+}
+
+// serveLimited turns a rate limit raised inside the SDK into HTTP 429.
+func serveLimited(sdk http.Handler, w http.ResponseWriter, r *http.Request) {
+	var rateTrap atomic.Pointer[RateLimitError]
+	r = r.WithContext(withRateLimitTrap(r.Context(), &rateTrap))
+	sdk.ServeHTTP(&streamWriter{ResponseWriter: w, rateTrap: &rateTrap}, r)
 }
 
 // Clear httpkit's short write deadline only when the SDK commits an SSE

@@ -256,9 +256,9 @@ func scheduled(t scheduler.Task, err error) (protocol.Task, error) {
 }
 
 func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task, error) {
-	action, op := "invoke", "send"
+	action := "invoke"
 	if m.TaskID != "" {
-		action, op = "resume", "input"
+		action = "resume"
 	}
 	p, err := s.sendRoute(ctx, action, m)
 	if err != nil {
@@ -271,15 +271,13 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 	ref := s.ref(p.Alias, m.TaskID)
 	ref.PublicationProjectID = p.PublicationProjectID
 	ref.ContextID, ref.Revision = m.ContextID, p.Revision
+	op := "send"
 	if m.TaskID != "" {
-		prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)
+		prior, err := s.priorTask(ctx, p, m)
 		if err != nil {
 			return protocol.Task{}, err
 		}
-		if prior.ContextID != m.ContextID || prior.Alias != p.Alias || prior.ID != m.TaskID {
-			return protocol.Task{}, protocol.ErrDenied
-		}
-		ref.Version = prior.Version
+		ref.Version, op = prior.Version, "input"
 		if prior.Status == "waiting_auth" {
 			op = "auth"
 		}
@@ -296,17 +294,33 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 		return s.exchange(ctx, p, m, op)
 	}
 	if m.TaskID != "" {
-		t, applied, err := s.Scheduler.SubmitSupplement(ctx, ref, m.MessageID, m.Input)
-		if err != nil {
-			return protocol.Task{}, submissionError(err)
-		}
-		if !applied {
-			return s.repo.Get(ctx, p.Alias, t.TaskID, false)
-		}
-		s.wakeOutbound(ctx, t)
-		return scheduled(t, nil)
+		return s.supplementOutbound(ctx, ref, m)
 	}
 	return s.submitOutbound(ctx, p, ref, m)
+}
+
+// priorTask loads the task that m continues and checks that both agree.
+func (s *dispatch) priorTask(ctx context.Context, p Route, m protocol.Message) (protocol.Task, error) {
+	prior, err := s.repo.Get(ctx, p.Alias, m.TaskID, false)
+	if err != nil {
+		return protocol.Task{}, err
+	}
+	if prior.ContextID != m.ContextID || prior.Alias != p.Alias || prior.ID != m.TaskID {
+		return protocol.Task{}, protocol.ErrDenied
+	}
+	return prior, nil
+}
+
+func (s *dispatch) supplementOutbound(ctx context.Context, ref scheduler.Task, m protocol.Message) (protocol.Task, error) {
+	t, applied, err := s.Scheduler.SubmitSupplement(ctx, ref, m.MessageID, m.Input)
+	if err != nil {
+		return protocol.Task{}, submissionError(err)
+	}
+	if !applied {
+		return s.repo.Get(ctx, ref.Alias, t.TaskID, false)
+	}
+	s.wakeOutbound(ctx, t)
+	return scheduled(t, nil)
 }
 
 func (s *dispatch) submitOutbound(ctx context.Context, p Route, ref scheduler.Task, m protocol.Message) (protocol.Task, error) {

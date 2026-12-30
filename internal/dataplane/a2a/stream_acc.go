@@ -112,47 +112,55 @@ func (a *directStreamAcc) handleTask(ctx context.Context, t *sdk.Task, yield fun
 	for _, art := range t.Artifacts {
 		a.recordArtifact(art)
 	}
-	wasInit := a.initialized
 	if isDoneA2AState(t.Status.State) {
-		synth := *t
-		synth.Artifacts = a.orderedArtifacts()
-		synth.Metadata = a.meta
-		local, err := a.persist(ctx, &synth)
-		if err != nil {
-			yield(nil, apiError(err))
-			return false
-		}
-		if !wasInit {
-			out := *t
-			out.ID = sdk.TaskID(local.ID)
-			out.ContextID = local.ContextID
-			if err := a.applyAttach(ctx, local, &out); err != nil {
-				yield(nil, err)
-				return false
-			}
-			return yield(&out, nil)
-		}
-		for _, art := range synth.Artifacts {
-			if !yield(&sdk.TaskArtifactUpdateEvent{TaskID: sdk.TaskID(local.ID), ContextID: local.ContextID, Artifact: art, LastChunk: true}, nil) {
-				return false
-			}
-		}
-		ev := &sdk.TaskStatusUpdateEvent{TaskID: sdk.TaskID(local.ID), ContextID: local.ContextID, Status: t.Status}
-		if err := a.attachStatus(ctx, local, ev); err != nil {
-			yield(nil, err)
-			return false
-		}
-		return yield(ev, nil)
+		return a.finishTask(ctx, t, yield)
 	}
 	local, err := a.ensureWorking(ctx)
 	if err != nil {
 		yield(nil, apiError(err))
 		return false
 	}
+	return yield(localTask(t, local), nil)
+}
+
+// localTask replaces upstream IDs with the Gateway's own.
+func localTask(t *sdk.Task, local protocol.Task) *sdk.Task {
 	out := *t
-	out.ID = sdk.TaskID(local.ID)
-	out.ContextID = local.ContextID
-	return yield(&out, nil)
+	out.ID, out.ContextID = sdk.TaskID(local.ID), local.ContextID
+	return &out
+}
+
+// finishTask sends the whole task when it is the first event, or otherwise the
+// artifacts and final status that the client has not seen.
+func (a *directStreamAcc) finishTask(ctx context.Context, t *sdk.Task, yield func(sdk.Event, error) bool) bool {
+	started := a.initialized
+	synth := *t
+	synth.Artifacts = a.orderedArtifacts()
+	synth.Metadata = a.meta
+	local, err := a.persist(ctx, &synth)
+	if err != nil {
+		yield(nil, apiError(err))
+		return false
+	}
+	if !started {
+		out := localTask(t, local)
+		if err := a.applyAttach(ctx, local, out); err != nil {
+			yield(nil, err)
+			return false
+		}
+		return yield(out, nil)
+	}
+	for _, art := range synth.Artifacts {
+		if !yield(&sdk.TaskArtifactUpdateEvent{TaskID: sdk.TaskID(local.ID), ContextID: local.ContextID, Artifact: art, LastChunk: true}, nil) {
+			return false
+		}
+	}
+	ev := &sdk.TaskStatusUpdateEvent{TaskID: sdk.TaskID(local.ID), ContextID: local.ContextID, Status: t.Status}
+	if err := a.attachStatus(ctx, local, ev); err != nil {
+		yield(nil, err)
+		return false
+	}
+	return yield(ev, nil)
 }
 
 func (a *directStreamAcc) handleArtifact(ctx context.Context, ev *sdk.TaskArtifactUpdateEvent, yield func(sdk.Event, error) bool) bool {

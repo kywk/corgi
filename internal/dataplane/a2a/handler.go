@@ -115,6 +115,37 @@ func acceptsSupportedOutputMode(modes []string) bool {
 	return false
 }
 
+func checkSendConfig(c *a2a.SendMessageConfig, p protocol.Publication, task a2a.TaskID) error {
+	if c == nil {
+		return nil
+	}
+	if c.PushConfig != nil {
+		if err := checkPushConfig(c.PushConfig, p, task); err != nil {
+			return err
+		}
+	}
+	if !acceptsSupportedOutputMode(c.AcceptedOutputModes) {
+		return a2a.ErrUnsupportedContentType
+	}
+	if c.HistoryLength != nil && *c.HistoryLength < 0 {
+		return a2a.ErrInvalidParams
+	}
+	return nil
+}
+
+func checkPushConfig(c *a2a.PushConfig, p protocol.Publication, task a2a.TaskID) error {
+	if !p.Push {
+		return a2a.ErrPushNotificationNotSupported
+	}
+	if c.URL == "" || c.TaskID != "" && c.TaskID != task {
+		return a2a.ErrInvalidParams
+	}
+	if c.Auth != nil || c.Token != "" {
+		return a2a.ErrUnsupportedOperation
+	}
+	return nil
+}
+
 func (h handler) prepareSend(ctx context.Context, r *a2a.SendMessageRequest, stream bool) (protocol.Message, protocol.Publication, error) {
 	var emptyMsg protocol.Message
 	if r.Message == nil {
@@ -131,24 +162,8 @@ func (h handler) prepareSend(ctx context.Context, r *a2a.SendMessageRequest, str
 	if stream && !p.Streaming {
 		return emptyMsg, p, a2a.ErrUnsupportedOperation
 	}
-	if c := r.Config; c != nil {
-		if c.PushConfig != nil {
-			if !p.Push {
-				return emptyMsg, p, a2a.ErrPushNotificationNotSupported
-			}
-			if c.PushConfig.URL == "" || c.PushConfig.TaskID != "" && c.PushConfig.TaskID != r.Message.TaskID {
-				return emptyMsg, p, a2a.ErrInvalidParams
-			}
-			if c.PushConfig.Auth != nil || c.PushConfig.Token != "" {
-				return emptyMsg, p, a2a.ErrUnsupportedOperation
-			}
-		}
-		if !acceptsSupportedOutputMode(c.AcceptedOutputModes) {
-			return emptyMsg, p, a2a.ErrUnsupportedContentType
-		}
-		if c.HistoryLength != nil && *c.HistoryLength < 0 {
-			return emptyMsg, p, a2a.ErrInvalidParams
-		}
+	if err := checkSendConfig(r.Config, p, r.Message.TaskID); err != nil {
+		return emptyMsg, p, err
 	}
 	msg, err := message(h.alias, r.Message)
 	if err != nil {

@@ -1,12 +1,14 @@
 package a2a
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"iter"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 )
@@ -16,41 +18,48 @@ func message(alias string, m *a2a.Message) (protocol.Message, error) {
 		return protocol.Message{}, a2a.ErrInvalidParams
 	}
 	for _, p := range m.Parts {
-		if p == nil {
-			return protocol.Message{}, a2a.ErrInvalidParams
-		}
-		switch p.Content.(type) {
-		case a2a.Data, a2a.Text:
-		case a2a.URL:
-			if string(p.URL()) == "" {
-				return protocol.Message{}, a2a.ErrInvalidParams
-			}
-		case a2a.Raw:
-			if len(p.Raw()) == 0 {
-				return protocol.Message{}, a2a.ErrInvalidParams
-			}
-		default:
-			return protocol.Message{}, a2a.ErrUnsupportedContentType
+		if err := checkPart(p); err != nil {
+			return protocol.Message{}, err
 		}
 	}
-	var input json.RawMessage
-	var err error
-	if len(m.Parts) == 1 {
-		switch m.Parts[0].Content.(type) {
-		case a2a.Data:
-			input, err = json.Marshal(m.Parts[0].Data())
-		case a2a.Text:
-			input, err = json.Marshal(map[string]any{"text": m.Parts[0].Text()})
-		default:
-			input, err = json.Marshal(map[string]any{"parts": m.Parts})
-		}
-	} else {
-		input, err = json.Marshal(map[string]any{"parts": m.Parts})
-	}
+	input, err := json.Marshal(taskInput(m.Parts))
 	if err != nil {
 		return protocol.Message{}, a2a.ErrInvalidParams
 	}
 	return protocol.Message{Alias: alias, MessageID: m.ID, ContextID: m.ContextID, TaskID: string(m.TaskID), Input: input}, nil
+}
+
+func checkPart(p *a2a.Part) error {
+	if p == nil {
+		return a2a.ErrInvalidParams
+	}
+	empty := false
+	switch p.Content.(type) {
+	case a2a.Data, a2a.Text:
+	case a2a.URL:
+		empty = p.URL() == ""
+	case a2a.Raw:
+		empty = len(p.Raw()) == 0
+	default:
+		return a2a.ErrUnsupportedContentType
+	}
+	if empty {
+		return a2a.ErrInvalidParams
+	}
+	return nil
+}
+
+// taskInput unwraps a single data or text part and keeps any other list whole.
+func taskInput(parts a2a.ContentParts) any {
+	if len(parts) == 1 {
+		switch parts[0].Content.(type) {
+		case a2a.Data:
+			return parts[0].Data()
+		case a2a.Text:
+			return map[string]any{"text": parts[0].Text()}
+		}
+	}
+	return map[string]any{"parts": parts}
 }
 
 var states = map[string]a2a.TaskState{
@@ -75,29 +84,9 @@ func (h handler) task(ctx context.Context, t protocol.Task) (*a2a.Task, error) {
 		out.Status.Timestamp = &t.UpdatedAt
 	}
 	for _, result := range t.Artifacts {
-		a := &a2a.Artifact{ID: a2a.ArtifactID(result.Artifact)}
-		for _, part := range result.Parts {
-			var p *a2a.Part
-			switch part.Kind {
-			case "data":
-				body, err := scheduler.CanonicalOutput(part.Body)
-				if err != nil {
-					return nil, a2a.ErrInternalError
-				}
-				p = a2a.NewDataPart(body)
-			case "text":
-				p = a2a.NewTextPart(string(part.Body))
-			case "file":
-				if part.URL != "" {
-					p = a2a.NewFileURLPart(a2a.URL(part.URL), part.MediaType)
-				} else {
-					p = a2a.NewRawPart(part.Body)
-				}
-			default:
-				return nil, a2a.ErrInternalError
-			}
-			p.MediaType = part.MediaType
-			a.Parts = append(a.Parts, p)
+		a, err := taskArtifact(result)
+		if err != nil {
+			return nil, a2a.ErrInternalError
 		}
 		out.Artifacts = append(out.Artifacts, a)
 	}
@@ -105,18 +94,48 @@ func (h handler) task(ctx context.Context, t protocol.Task) (*a2a.Task, error) {
 		return nil, a2a.ErrInternalError
 	}
 	if len(t.Claim) > 0 {
-		if out.Metadata == nil {
-			out.Metadata = map[string]any{}
-		}
-		out.Metadata["https://corgi.internal/ext/claim/v1"] = t.Claim
+		setMetadata(out, "https://corgi.internal/ext/claim/v1", t.Claim)
 	}
 	if state == a2a.TaskStateCanceled && len(t.Stop) > 0 {
-		if out.Metadata == nil {
-			out.Metadata = map[string]any{}
-		}
-		out.Metadata["https://corgi.internal/ext/stop/v1"] = t.Stop
+		setMetadata(out, "https://corgi.internal/ext/stop/v1", t.Stop)
 	}
 	return out, nil
+}
+
+func setMetadata(t *a2a.Task, uri string, value any) {
+	if t.Metadata == nil {
+		t.Metadata = map[string]any{}
+	}
+	t.Metadata[uri] = value
+}
+
+func taskArtifact(result artifact.Result) (*a2a.Artifact, error) {
+	a := &a2a.Artifact{ID: a2a.ArtifactID(result.Artifact)}
+	for _, part := range result.Parts {
+		p, err := taskPart(part)
+		if err != nil {
+			return nil, err
+		}
+		p.MediaType = part.MediaType
+		a.Parts = append(a.Parts, p)
+	}
+	return a, nil
+}
+
+func taskPart(part artifact.Output) (*a2a.Part, error) {
+	switch part.Kind {
+	case "data":
+		body, err := scheduler.CanonicalOutput(part.Body)
+		return a2a.NewDataPart(body), err
+	case "text":
+		return a2a.NewTextPart(string(part.Body)), nil
+	case "file":
+		if part.URL != "" {
+			return a2a.NewFileURLPart(a2a.URL(part.URL), part.MediaType), nil
+		}
+		return a2a.NewRawPart(part.Body), nil
+	}
+	return nil, a2a.ErrInternalError
 }
 
 func (h handler) GetTask(ctx context.Context, r *a2a.GetTaskRequest) (*a2a.Task, error) {
@@ -158,23 +177,9 @@ func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.L
 	if r.PageSize < 0 || r.PageSize > 100 || r.HistoryLength != nil && *r.HistoryLength < 0 {
 		return nil, a2a.ErrInvalidParams
 	}
-	q := protocol.Query{Alias: h.alias, ContextID: r.ContextID, Cursor: r.PageToken, Limit: r.PageSize}
-	if q.Limit == 0 {
-		q.Limit = 50
-	}
-	if r.StatusTimestampAfter != nil {
-		q.Since = *r.StatusTimestampAfter
-	}
-	if r.Status != "" {
-		for status, state := range states {
-			if status != "cancelling" && state == r.Status {
-				q.Status = status
-				break
-			}
-		}
-		if q.Status == "" {
-			return nil, a2a.ErrInvalidParams
-		}
+	q, err := h.taskQuery(r)
+	if err != nil {
+		return nil, err
 	}
 	page, err := h.service.List(ctx, q)
 	if err != nil {
@@ -195,6 +200,23 @@ func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.L
 		out.Tasks = append(out.Tasks, item)
 	}
 	return out, nil
+}
+
+func (h handler) taskQuery(r *a2a.ListTasksRequest) (protocol.Query, error) {
+	q := protocol.Query{Alias: h.alias, ContextID: r.ContextID, Cursor: r.PageToken, Limit: cmp.Or(r.PageSize, 50)}
+	if r.StatusTimestampAfter != nil {
+		q.Since = *r.StatusTimestampAfter
+	}
+	if r.Status == "" {
+		return q, nil
+	}
+	for status, state := range states {
+		if status != "cancelling" && state == r.Status {
+			q.Status = status
+			return q, nil
+		}
+	}
+	return q, a2a.ErrInvalidParams
 }
 
 func (h handler) SendStreamingMessage(ctx context.Context, r *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
@@ -255,44 +277,56 @@ func (h handler) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequ
 }
 
 func (h handler) stream(ctx context.Context, id string, sent *protocol.Task, yield func(a2a.Event, error) bool) {
-	first := true
-	stopped := false
-	emit := func(event a2a.Event) error {
-		if !yield(event, nil) {
-			stopped = true
-			return context.Canceled
-		}
-		return nil
-	}
+	w := taskWatch{sent: sent, first: true, yield: yield}
 	err := h.service.Watch(ctx, h.alias, id, func(t protocol.Task) error {
 		item, err := h.task(ctx, t)
 		if err != nil {
 			return err
 		}
-		if first {
-			first = false
-			if sent == nil && t.Terminal() {
-				return a2a.ErrUnsupportedOperation
-			}
-			if sent == nil || sent.Terminal() {
-				return emit(item)
-			}
-			if t.Version == sent.Version && t.Status == sent.Status {
-				return nil
-			}
-		}
-		for _, a := range item.Artifacts {
-			if err := emit(&a2a.TaskArtifactUpdateEvent{TaskID: item.ID, ContextID: item.ContextID, Artifact: a, LastChunk: true}); err != nil {
-				return err
-			}
-		}
-		return emit(&a2a.TaskStatusUpdateEvent{TaskID: item.ID, ContextID: item.ContextID, Status: item.Status, Metadata: item.Metadata})
+		return w.update(t, item)
 	})
-	if !stopped && err != nil {
-		if errors.Is(err, a2a.ErrUnsupportedOperation) {
-			yield(nil, a2a.ErrUnsupportedOperation)
-		} else {
-			yield(nil, apiError(err))
+	if w.stopped || err == nil {
+		return
+	}
+	if errors.Is(err, a2a.ErrUnsupportedOperation) {
+		yield(nil, a2a.ErrUnsupportedOperation)
+	} else {
+		yield(nil, apiError(err))
+	}
+}
+
+// taskWatch turns task versions into events. sent is the task already reported
+// to the client, or nil for a new subscription.
+type taskWatch struct {
+	sent           *protocol.Task
+	first, stopped bool
+	yield          func(a2a.Event, error) bool
+}
+
+func (w *taskWatch) emit(event a2a.Event) error {
+	if !w.yield(event, nil) {
+		w.stopped = true
+		return context.Canceled
+	}
+	return nil
+}
+
+func (w *taskWatch) update(t protocol.Task, item *a2a.Task) error {
+	if w.first {
+		w.first = false
+		switch {
+		case w.sent == nil && t.Terminal():
+			return a2a.ErrUnsupportedOperation
+		case w.sent == nil || w.sent.Terminal():
+			return w.emit(item)
+		case t.Version == w.sent.Version && t.Status == w.sent.Status:
+			return nil
 		}
 	}
+	for _, a := range item.Artifacts {
+		if err := w.emit(&a2a.TaskArtifactUpdateEvent{TaskID: item.ID, ContextID: item.ContextID, Artifact: a, LastChunk: true}); err != nil {
+			return err
+		}
+	}
+	return w.emit(&a2a.TaskStatusUpdateEvent{TaskID: item.ID, ContextID: item.ContextID, Status: item.Status, Metadata: item.Metadata})
 }

@@ -25,49 +25,76 @@ func Stream(ctx context.Context, route registry.Interface, streaming bool, clien
 		}
 		defer c.Destroy()
 
+		x := exchange{ctx: sctx, client: c, request: r, yield: yield}
 		switch r.Operation {
 		case "send", "input", "auth":
-			msg, err := r.buildSendMessage()
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			if streaming {
-				forwardEvents(c.SendStreamingMessage(sctx, &a2a.SendMessageRequest{Message: msg}), r.TaskID, r.ContextID, yield)
-				return
-			}
-			res, err := c.SendMessage(sctx, &a2a.SendMessageRequest{Message: msg})
-			if err != nil || res == nil || !validateTaskInfo(res.TaskInfo(), r.TaskID, r.ContextID) {
-				yield(nil, errUnknown)
-				return
-			}
-			if !yield(res, nil) {
-				return
-			}
-			if task, ok := res.(*a2a.Task); ok && !streamDoneState(task.Status.State) {
-				pollTask(sctx, c, task, yield)
-			}
+			x.send(streaming)
 		case "reconcile", "subscribe":
-			if r.TaskID == "" {
-				yield(nil, errUnknown)
-				return
-			}
-			if streaming {
-				forwardEvents(c.SubscribeToTask(sctx, &a2a.SubscribeToTaskRequest{ID: a2a.TaskID(r.TaskID)}), r.TaskID, r.ContextID, yield)
-				return
-			}
-			task, err := c.GetTask(sctx, &a2a.GetTaskRequest{ID: a2a.TaskID(r.TaskID)})
-			if err != nil || task == nil || !validateTaskInfo(task.TaskInfo(), r.TaskID, r.ContextID) {
-				yield(nil, errUnknown)
-				return
-			}
-			if !yield(task, nil) || streamDoneState(task.Status.State) {
-				return
-			}
-			pollTask(sctx, c, task, yield)
+			x.subscribe(streaming)
 		default:
 			yield(nil, errUnknown)
 		}
+	}
+}
+
+type exchange struct {
+	ctx     context.Context
+	client  *a2aclient.Client
+	request Request
+	yield   func(a2a.Event, error) bool
+}
+
+func (x exchange) send(streaming bool) {
+	msg, err := x.request.buildSendMessage()
+	if err != nil {
+		x.yield(nil, err)
+		return
+	}
+	if streaming {
+		x.forward(x.client.SendStreamingMessage(x.ctx, &a2a.SendMessageRequest{Message: msg}))
+		return
+	}
+	res, err := x.client.SendMessage(x.ctx, &a2a.SendMessageRequest{Message: msg})
+	if err != nil || res == nil {
+		x.yield(nil, errUnknown)
+		return
+	}
+	x.follow(res)
+}
+
+func (x exchange) subscribe(streaming bool) {
+	id := a2a.TaskID(x.request.TaskID)
+	if id == "" {
+		x.yield(nil, errUnknown)
+		return
+	}
+	if streaming {
+		x.forward(x.client.SubscribeToTask(x.ctx, &a2a.SubscribeToTaskRequest{ID: id}))
+		return
+	}
+	task, err := x.client.GetTask(x.ctx, &a2a.GetTaskRequest{ID: id})
+	if err != nil || task == nil {
+		x.yield(nil, errUnknown)
+		return
+	}
+	x.follow(task)
+}
+
+func (x exchange) forward(events iter.Seq2[a2a.Event, error]) {
+	forwardEvents(events, x.request.TaskID, x.request.ContextID, x.yield)
+}
+
+// follow yields the first result, then polls an unfinished task.
+func (x exchange) follow(first a2a.Event) {
+	if !validateTaskInfo(first.TaskInfo(), x.request.TaskID, x.request.ContextID) {
+		x.yield(nil, errUnknown)
+		return
+	}
+	if !x.yield(first, nil) {
+		return
+	}
+	if task, ok := first.(*a2a.Task); ok && !streamDoneState(task.Status.State) {
+		pollTask(x.ctx, x.client, task, x.yield)
 	}
 }
 
@@ -114,24 +141,23 @@ func pollTask(ctx context.Context, c *a2aclient.Client, last *a2a.Task, yield fu
 		if next.Status.State == last.Status.State && len(next.Artifacts) == len(last.Artifacts) {
 			continue
 		}
-		if streamDoneState(next.Status.State) {
-			for _, art := range next.Artifacts {
-				if art == nil {
-					continue
-				}
-				if !yield(&a2a.TaskArtifactUpdateEvent{TaskID: next.ID, ContextID: next.ContextID, Artifact: art, LastChunk: true}, nil) {
-					return
-				}
-			}
-		}
-		if !yield(&a2a.TaskStatusUpdateEvent{TaskID: next.ID, ContextID: next.ContextID, Status: next.Status, Metadata: next.Metadata}, nil) {
-			return
-		}
-		if streamDoneState(next.Status.State) {
+		if !yieldUpdate(next, yield) || streamDoneState(next.Status.State) {
 			return
 		}
 		last = next
 	}
+}
+
+// yieldUpdate reports artifacts only once the task stops changing.
+func yieldUpdate(t *a2a.Task, yield func(a2a.Event, error) bool) bool {
+	if streamDoneState(t.Status.State) {
+		for _, art := range t.Artifacts {
+			if art != nil && !yield(&a2a.TaskArtifactUpdateEvent{TaskID: t.ID, ContextID: t.ContextID, Artifact: art, LastChunk: true}, nil) {
+				return false
+			}
+		}
+	}
+	return yield(&a2a.TaskStatusUpdateEvent{TaskID: t.ID, ContextID: t.ContextID, Status: t.Status, Metadata: t.Metadata}, nil)
 }
 
 func streamDoneState(s a2a.TaskState) bool {

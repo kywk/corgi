@@ -2,6 +2,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -134,49 +135,45 @@ func (s Tasks) taskArtifacts(ctx context.Context, id string, rows pgx.Rows) ([]a
 }
 
 func decodeInlinePart(kind string, body json.RawMessage, hash, media string) (artifact.Output, error) {
-	if !json.Valid(body) {
-		return artifact.Output{}, protocol.ErrState
-	}
-	switch kind {
-	case "", "data":
+	out := artifact.Output{Info: artifact.Info{Kind: cmp.Or(kind, "data"), SHA256: hash}}
+	ok := json.Valid(body)
+	switch out.Kind {
+	case "data":
 		canon, err := scheduler.CanonicalOutput(body)
-		if err != nil {
-			return artifact.Output{}, protocol.ErrState
-		}
-		if media == "" {
-			media = "application/json"
-		}
-		return artifact.Output{Info: artifact.Info{Kind: "data", MediaType: media, SHA256: hash}, Body: canon}, nil
+		ok = ok && err == nil
+		out.Body, out.MediaType = canon, "application/json"
 	case "text":
-		if media == "" {
-			media = "text/plain"
-		}
-		var text string
-		if json.Unmarshal(body, &text) == nil {
-			return artifact.Output{Info: artifact.Info{Kind: "text", MediaType: media, SHA256: hash}, Body: []byte(text)}, nil
-		}
-		var wrapped struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(body, &wrapped) == nil {
-			return artifact.Output{Info: artifact.Info{Kind: "text", MediaType: media, SHA256: hash}, Body: []byte(wrapped.Text)}, nil
-		}
-		return artifact.Output{}, protocol.ErrState
+		text, readable := storedText(body)
+		ok = ok && readable
+		out.Body, out.MediaType = []byte(text), "text/plain"
 	case "file":
-		if media == "" {
-			media = "application/octet-stream"
-		}
 		var file struct {
 			URL string `json:"url"`
 			Raw []byte `json:"raw"`
 		}
-		if json.Unmarshal(body, &file) != nil || (file.URL == "" && len(file.Raw) == 0) {
-			return artifact.Output{}, protocol.ErrState
-		}
-		return artifact.Output{Info: artifact.Info{Kind: "file", MediaType: media, SHA256: hash}, Body: file.Raw, URL: file.URL}, nil
+		ok = ok && json.Unmarshal(body, &file) == nil && (file.URL != "" || len(file.Raw) > 0)
+		out.Body, out.URL, out.MediaType = file.Raw, file.URL, "application/octet-stream"
 	default:
+		ok = false
+	}
+	if !ok {
 		return artifact.Output{}, protocol.ErrState
 	}
+	out.MediaType = cmp.Or(media, out.MediaType)
+	return out, nil
+}
+
+// storedText accepts a JSON string or an object with a text field.
+func storedText(body json.RawMessage) (string, bool) {
+	var text string
+	if json.Unmarshal(body, &text) == nil {
+		return text, true
+	}
+	var wrapped struct {
+		Text string `json:"text"`
+	}
+	err := json.Unmarshal(body, &wrapped)
+	return wrapped.Text, err == nil
 }
 func (s Tasks) List(ctx context.Context, q protocol.Query) (protocol.Page, error) {
 	var page protocol.Page

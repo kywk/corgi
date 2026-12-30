@@ -143,36 +143,47 @@ func (s *dispatch) selectMemberForNewTask(ctx context.Context, p *Route) error {
 		m := p.Members[i]
 		switch m.ConnectionMode {
 		case "direct":
-			if m.Interface == nil {
-				continue
-			}
-			err := s.loadMounts(ctx, p, m.AgentID)
-			if errors.Is(err, protocol.ErrDenied) {
-				continue
-			}
-			if err != nil {
+			chosen, err := s.chooseDirect(ctx, p, &m)
+			if chosen || err != nil {
 				return err
 			}
-			p.Remote, p.RemoteMember = m.Interface, &m
-			return nil
 		case "outbound":
 			hasOutbound = true
-			if s.Outbound != nil {
-				ok, err := s.Outbound.Available(ctx, s.WorkspaceID, m.ProjectID, m.AgentID)
-				if err == nil && ok {
-					p.Remote = nil
-					p.RemoteMember = nil
-					return nil
-				}
+			if s.online(ctx, m) {
+				p.Remote, p.RemoteMember = nil, nil
+				return nil
 			}
 		}
 	}
-	if hasOutbound {
-		p.Remote = nil
-		p.RemoteMember = nil
-		return nil
+	if !hasOutbound {
+		return protocol.ErrDenied
 	}
-	return protocol.ErrDenied
+	p.Remote, p.RemoteMember = nil, nil
+	return nil
+}
+
+// chooseDirect passes over a member whose mounts have been revoked.
+func (s *dispatch) chooseDirect(ctx context.Context, p *Route, m *TargetMember) (bool, error) {
+	if m.Interface == nil {
+		return false, nil
+	}
+	err := s.loadMounts(ctx, p, m.AgentID)
+	if errors.Is(err, protocol.ErrDenied) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p.Remote, p.RemoteMember = m.Interface, m
+	return true, nil
+}
+
+func (s *dispatch) online(ctx context.Context, m TargetMember) bool {
+	if s.Outbound == nil {
+		return false
+	}
+	ok, err := s.Outbound.Available(ctx, s.WorkspaceID, m.ProjectID, m.AgentID)
+	return err == nil && ok
 }
 
 func (s *dispatch) wakeOutbound(ctx context.Context, t scheduler.Task) {

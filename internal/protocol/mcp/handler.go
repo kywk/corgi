@@ -51,36 +51,43 @@ func (a adapter) tools(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 		tasks := negotiated(r.GetParams())
 		if method == "tools/call" {
-			req := r.(*sdk.CallToolRequest)
-			name := req.Params.Name
-			if name == "" {
-				return nil, rpcError(protocol.ErrMissing)
-			}
-			pub, err := a.Resolve(ctx, protocol.Target{Tool: name, Action: "invoke"})
-			if err != nil {
-				return nil, rpcError(err)
-			}
-			if pub.ToolName != name || pub.InputRequired && !tasks {
-				return nil, rpcError(protocol.ErrMissing)
-			}
-			return a.call(ctx, req, pub, tasks)
+			return a.callTool(ctx, r.(*sdk.CallToolRequest), tasks)
 		}
-		if r.(*sdk.ListToolsRequest).Params.Cursor != "" {
-			return nil, rpcError(protocol.ErrInvalid)
-		}
-		pubs, err := a.Discover(ctx, "")
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		list := &sdk.ListToolsResult{Tools: []*sdk.Tool{}}
-		for _, p := range pubs {
-			if p.ToolName == "" || p.InputRequired && !tasks {
-				continue
-			}
-			list.Tools = append(list.Tools, &sdk.Tool{Name: p.ToolName, Description: p.Capability, InputSchema: p.Input, OutputSchema: p.Output})
-		}
-		return list, nil
+		return a.listTools(ctx, r.(*sdk.ListToolsRequest), tasks)
 	}
+}
+
+func (a adapter) callTool(ctx context.Context, req *sdk.CallToolRequest, tasks bool) (sdk.Result, error) {
+	name := req.Params.Name
+	if name == "" {
+		return nil, rpcError(protocol.ErrMissing)
+	}
+	pub, err := a.Resolve(ctx, protocol.Target{Tool: name, Action: "invoke"})
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if pub.ToolName != name || pub.InputRequired && !tasks {
+		return nil, rpcError(protocol.ErrMissing)
+	}
+	return a.call(ctx, req, pub, tasks)
+}
+
+func (a adapter) listTools(ctx context.Context, req *sdk.ListToolsRequest, tasks bool) (sdk.Result, error) {
+	if req.Params.Cursor != "" {
+		return nil, rpcError(protocol.ErrInvalid)
+	}
+	pubs, err := a.Discover(ctx, "")
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	list := &sdk.ListToolsResult{Tools: []*sdk.Tool{}}
+	for _, p := range pubs {
+		if p.ToolName == "" || p.InputRequired && !tasks {
+			continue
+		}
+		list.Tools = append(list.Tools, &sdk.Tool{Name: p.ToolName, Description: p.Capability, InputSchema: p.Input, OutputSchema: p.Output})
+	}
+	return list, nil
 }
 
 func rpcError(err error) error {
@@ -150,6 +157,18 @@ func toolError(message string) *sdk.CallToolResult {
 	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: message}}}
 }
 
+func content(p artifact.Output) sdk.Content {
+	switch {
+	case p.Kind == "data" || p.Kind == "text":
+		return &sdk.TextContent{Text: string(p.Body)}
+	case p.Kind == "file" && p.URL != "":
+		return &sdk.ResourceLink{URI: p.URL, Name: "artifact", MIMEType: p.MediaType, Size: &p.Size}
+	case p.Kind == "file":
+		return &sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "urn:sha256:" + p.SHA256, MIMEType: p.MediaType, Blob: p.Body}}
+	}
+	return nil
+}
+
 func output(t protocol.Task) *sdk.CallToolResult {
 	if t.Status != "succeeded" {
 		return toolError("Tool execution did not complete")
@@ -157,23 +176,12 @@ func output(t protocol.Task) *sdk.CallToolResult {
 	result := &sdk.CallToolResult{}
 	for _, a := range t.Artifacts {
 		for _, p := range a.Parts {
-			var content sdk.Content
-			switch p.Kind {
-			case "data", "text":
-				content = &sdk.TextContent{Text: string(p.Body)}
-				if p.Kind == "data" && result.StructuredContent == nil {
-					result.StructuredContent = json.RawMessage(p.Body)
-				}
-			case "file":
-				if p.URL != "" {
-					content = &sdk.ResourceLink{URI: p.URL, Name: "artifact", MIMEType: p.MediaType, Size: &p.Size}
-				} else {
-					content = &sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "urn:sha256:" + p.SHA256, MIMEType: p.MediaType, Blob: p.Body}}
-				}
-			default:
-				continue
+			if p.Kind == "data" && result.StructuredContent == nil {
+				result.StructuredContent = json.RawMessage(p.Body)
 			}
-			result.Content = append(result.Content, content)
+			if c := content(p); c != nil {
+				result.Content = append(result.Content, c)
+			}
 		}
 	}
 	if len(result.Content) == 0 {
