@@ -200,19 +200,17 @@ func (h handler) ListTasks(ctx context.Context, r *a2a.ListTasksRequest) (*a2a.L
 func (h handler) SendStreamingMessage(ctx context.Context, r *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
 		yield = h.recordedUsage(yield)
-		if r.Config == nil || r.Config.PushConfig == nil {
-			if ss, ok := h.service.(streamingService); ok {
-				msg, _, err := h.prepareSend(ctx, r, true)
-				if err != nil {
-					yield(nil, err)
-					return
-				}
-				if ss.SendStream(withParts(ctx, r.Message.Parts), msg, h.attach, yield) {
-					return
-				}
+		msg, _, err := h.prepareSend(ctx, r, true)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if ss, ok := h.service.(streamingService); ok && (r.Config == nil || r.Config.PushConfig == nil) {
+			if ss.SendStream(withParts(ctx, r.Message.Parts), msg, h.attach, yield) {
+				return
 			}
 		}
-		t, _, err := h.send(ctx, r, true)
+		t, err := h.submit(ctx, r, msg)
 		if err != nil {
 			yield(nil, err)
 			return

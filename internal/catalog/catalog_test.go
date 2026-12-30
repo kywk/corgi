@@ -190,6 +190,16 @@ func TestUpstreamAgentLifecycleAndDiscovery(t *testing.T) {
 	if err != nil || len(avail) != 3 {
 		t.Fatalf("ListAvailableAgents: %+v err=%v", avail, err)
 	}
+	ready, err := cat.AvailableAliases(ctx, q, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range avail {
+		one, err := cat.AvailableAliases(ctx, q, a.Alias)
+		if want := a.Status == "available"; err != nil || ready[a.Alias] != want || one[a.Alias] != want || len(one) > 1 {
+			t.Fatalf("%s is %s, but AvailableAliases says %v and %v, %v", a.Alias, a.Status, ready, one, err)
+		}
+	}
 
 	// A live target keeps the approved revision when the Agent changes later.
 	before, err := cat.Publications(ctx, q, "")

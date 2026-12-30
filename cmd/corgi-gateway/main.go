@@ -22,6 +22,7 @@ import (
 	"github.com/whippet/corgi/internal/artifact"
 	"github.com/whippet/corgi/internal/billing"
 	"github.com/whippet/corgi/internal/catalog"
+	connector "github.com/whippet/corgi/internal/connector/a2a"
 	cp "github.com/whippet/corgi/internal/controlplane"
 	"github.com/whippet/corgi/internal/dataplane/a2a"
 	"github.com/whippet/corgi/internal/dataplane/a2a/store"
@@ -35,7 +36,6 @@ import (
 	"github.com/whippet/corgi/internal/platform/httpkit"
 	"github.com/whippet/corgi/internal/platform/redis"
 	"github.com/whippet/corgi/internal/platform/telemetry"
-	"github.com/whippet/corgi/internal/protocol"
 	"github.com/whippet/corgi/internal/scheduler"
 	"github.com/whippet/corgi/internal/scheduler/dispatch"
 	"github.com/whippet/corgi/internal/scheduler/outbound"
@@ -324,7 +324,7 @@ func (g gateway) mountControlPlane(mux *http.ServeMux) error {
 func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 	d := a2a.Dispatcher{
 		Identity: g.ids, Catalog: g.catalog, Scheduler: g.engine, Billing: g.billing,
-		KeyRing: g.keyRing, Allowlist: g.allowlist, UpstreamTimeout: g.cfg.Tasks.UpstreamTimeout,
+		KeyRing: g.keyRing, Allowlist: g.allowlist, UpstreamClient: connector.NewHTTPClient(g.allowlist, g.cfg.Tasks.UpstreamTimeout),
 		Open: func(_ context.Context, c a2a.Caller) (a2a.Repository, error) {
 			return store.Tasks{
 				Issue: g.secrets.issue, Pool: g.pool, Redis: g.redis, Keys: redis.Keys{Prefix: g.cfg.Redis.KeyPrefix}, Caller: c,
@@ -338,18 +338,9 @@ func (g gateway) mountDataPlane(mux *http.ServeMux) error {
 		d.Outbound = outboundDispatcherAdapter{hub: g.hub}
 		d.Events = outboundEventsAdapter{hub: g.hub}
 	}
-	bind := func(r *http.Request, project string) (a2a.Session, error) {
-		w, err := g.ids.KeyWorkspace(r.Context(), bearerToken(r))
-		if err != nil {
-			return a2a.Session{}, protocol.ErrAuth
-		}
-		return d.APIKey(w)(r, project)
-	}
+	bind := d.APIKey()
 	if g.dispatchSvc != nil {
-		bind = a2a.WrapBindCancelCascade(bind, func(req *http.Request) string {
-			w, _ := g.ids.KeyWorkspace(req.Context(), bearerToken(req))
-			return w
-		}, g.dispatchSvc)
+		bind = a2a.WrapBindCancelCascade(bind, g.dispatchSvc)
 	}
 	h, err := a2a.Handler(bind, g.public, g.engine.KeyID, g.engine.Key)
 	if err != nil {

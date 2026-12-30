@@ -43,12 +43,14 @@ type mountFixture struct {
 	srv              *httptest.Server
 	author, reviewer console
 	apiKey           string
+	sql              *queryLog
 }
 
 func newMountFixture(t *testing.T) *mountFixture {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
-	db, err := database.Open(ctx, testdb.New(t))
+	statements := &queryLog{}
+	db, err := database.Open(ctx, testdb.New(t), statements.attach)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -78,7 +80,7 @@ func newMountFixture(t *testing.T) *mountFixture {
 	srv.Start()
 	t.Cleanup(func() { srv.Close(); stop(); <-done })
 
-	f := &mountFixture{t: t, g: g, srv: srv}
+	f := &mountFixture{t: t, g: g, srv: srv, sql: statements}
 	must(g.ids.PutWorkspace(ctx, identity.Workspace{ID: "w", Name: "W", Enabled: true}))
 	must(g.catalog.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: projectID}, Slug: "proj", Name: "P", Enabled: true}))
 	must(g.ids.PutClient(ctx, identity.AccessClient{WorkspaceID: "w", ClientID: "ac_client", Name: "C", Enabled: true}))

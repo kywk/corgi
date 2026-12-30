@@ -46,8 +46,8 @@ func (d Dispatcher) SessionWithCancelCascade(ctx context.Context, c Caller, canc
 }
 
 // WrapBindCancelCascade wraps a Bind function so HTTP A2A/MCP Cancel calls cascade to child tasks.
-func WrapBindCancelCascade(bind Bind, workspace func(*http.Request) string, canceler ChildCanceler) Bind {
-	if bind == nil || canceler == nil || workspace == nil {
+func WrapBindCancelCascade(bind Bind, canceler ChildCanceler) Bind {
+	if bind == nil || canceler == nil {
 		return bind
 	}
 	return func(r *http.Request, project string) (Session, error) {
@@ -55,7 +55,7 @@ func WrapBindCancelCascade(bind Bind, workspace func(*http.Request) string, canc
 		if err != nil {
 			return session, err
 		}
-		return WithCancelCascade(session, workspace(r), canceler), nil
+		return WithCancelCascade(session, session.workspaceID, canceler), nil
 	}
 }
 

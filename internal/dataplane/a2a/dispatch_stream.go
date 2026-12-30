@@ -1,7 +1,6 @@
 package a2a
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,29 +214,19 @@ func (s *dispatch) buildRemoteAuth(p Route) (remote.AuthConfig, string, error) {
 	return cfg, m.AgentID, nil
 }
 
+// httpClient reuses the injected connection pool. Without one, each call opens
+// its own connection.
 func (s *dispatch) httpClient(streaming bool) *http.Client {
-	if s.UpstreamClient != nil {
-		if !streaming {
-			return s.UpstreamClient
-		}
-		cp := *s.UpstreamClient
-		cp.Timeout = 0
-		return &cp
+	client := s.UpstreamClient
+	if client == nil {
+		client = remote.NewHTTPClient(s.Allowlist, s.UpstreamTimeout)
 	}
-	limit := cmp.Or(s.UpstreamTimeout, 30*time.Second)
-	timeout := limit
-	if streaming {
-		timeout = 0
+	if !streaming {
+		return client
 	}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext:           s.Allowlist.DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: limit,
-			IdleConnTimeout:       time.Minute,
-		},
-	}
+	unlimited := *client
+	unlimited.Timeout = 0
+	return &unlimited
 }
 
 func (s *dispatch) exchange(ctx context.Context, p Route, m protocol.Message, op string) (protocol.Task, error) {
@@ -331,7 +320,7 @@ func (s *dispatch) SendStream(ctx context.Context, m protocol.Message, attach at
 	if m.TaskID != "" {
 		action, op = "resume", "input"
 	}
-	p, err := s.route(ctx, protocol.Target{Action: action, Alias: m.Alias, TaskID: m.TaskID, MessageID: m.MessageID})
+	p, err := s.sendRoute(ctx, action, m)
 	if err != nil {
 		yield(nil, apiError(err))
 		return true

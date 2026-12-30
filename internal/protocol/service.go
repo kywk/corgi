@@ -21,8 +21,11 @@ var (
 )
 
 type Publication struct {
-	Recovery                                          bool   `json:"-"`
-	Resolution                                        string `json:"-"`
+	Recovery   bool   `json:"-"`
+	Resolution string `json:"-"`
+	// Resolved lets the service that answered Resolve skip repeating the lookup
+	// when the same request sends right after. Adapters pass it on unread.
+	Resolved                                          any `json:"-"`
 	Alias, ToolName, Capability, Version              string
 	Input, Output                                     json.RawMessage
 	Streaming, Cancel, MultiTurn, InputRequired, Push bool
@@ -30,6 +33,7 @@ type Publication struct {
 }
 type Message struct {
 	Resolution                          string `json:"-"`
+	Resolved                            any    `json:"-"`
 	Alias, MessageID, ContextID, TaskID string
 	Input                               json.RawMessage
 }

@@ -37,11 +37,11 @@ func (f *fixture) Lookup(_ context.Context, q protocol.Target) (Route, error) {
 	}
 	return Route{Publication: protocol.Publication{Alias: "notes", Timeout: time.Minute}, Revision: 2, Amount: "1", Currency: "USD"}, nil
 }
-func (f *fixture) ListAvailableAgents(_ context.Context, a catalog.Access, project, base string) ([]catalog.AvailableAgent, string, error) {
-	if project != "p" || !a.Projects["p"] || a.WorkspaceID != "w" {
-		return nil, "", protocol.ErrDenied
+func (f *fixture) AvailableAliases(_ context.Context, project catalog.Scope, _ string) (map[string]bool, error) {
+	if project != (catalog.Scope{WorkspaceID: "w", ProjectID: "p"}) {
+		return nil, protocol.ErrDenied
 	}
-	return []catalog.AvailableAgent{{Alias: "notes", Status: "available"}}, "", nil
+	return map[string]bool{"notes": true}, nil
 }
 func (f *fixture) SubmitInitial(_ context.Context, r scheduler.InitialSubmission) (scheduler.Task, bool, error) {
 	f.mu.Lock()

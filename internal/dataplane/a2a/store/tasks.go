@@ -24,12 +24,11 @@ import (
 )
 
 type Tasks struct {
-	RemoteEndpoints []string // deprecated: ignored; retained until W3.2 cleans up cmd/corgi-gateway
-	Issue           func(context.Context, catalog.Scope, string) (string, string, error)
-	Objects         artifact.Objects
-	Pool            *pgxpool.Pool
-	Redis           r.UniversalClient
-	Keys            redis.Keys
+	Issue   func(context.Context, catalog.Scope, string) (string, string, error)
+	Objects artifact.Objects
+	Pool    *pgxpool.Pool
+	Redis   r.UniversalClient
+	Keys    redis.Keys
 	a2a.Caller
 	ReceiptKey    ed25519.PublicKey
 	ReceiptSigner ed25519.PrivateKey

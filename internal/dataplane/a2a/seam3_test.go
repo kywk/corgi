@@ -137,8 +137,8 @@ func (r *seam3Repo) RecordRemoteAttempt(_ context.Context, p Route, m protocol.M
 
 type seam3Catalog struct{}
 
-func (seam3Catalog) ListAvailableAgents(context.Context, catalog.Access, string, string) ([]catalog.AvailableAgent, string, error) {
-	return []catalog.AvailableAgent{{Alias: "direct", Status: "available"}}, "", nil
+func (seam3Catalog) AvailableAliases(context.Context, catalog.Scope, string) (map[string]bool, error) {
+	return map[string]bool{"direct": true}, nil
 }
 
 type seam3Scheduler struct {

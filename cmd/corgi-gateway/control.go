@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
@@ -49,14 +48,6 @@ func (k eventSecrets) resolve(_ context.Context, w, p, ref string) ([]byte, erro
 		return nil, err
 	}
 	return crypto.Decrypt(k, b, aad(w, p))
-}
-
-func bearerToken(r *http.Request) string {
-	scheme, t, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 {
-		return ""
-	}
-	return t
 }
 
 func (g gateway) control() (cp.Config, error) {
@@ -238,16 +229,9 @@ type directRunner struct {
 	client    *http.Client
 }
 
-// newDirectRunner shares one connection pool across dispatches. The allowlist
-// is fixed at startup and is enforced whenever a connection is dialed.
+// newDirectRunner shares one connection pool across dispatches.
 func newDirectRunner(keys *crypto.KeyRing, allow httpkit.UpstreamAllowlist, timeout time.Duration) directRunner {
-	return directRunner{keyRing: keys, allowlist: allow, client: &http.Client{
-		Timeout: cmp.Or(timeout, 30*time.Second),
-		Transport: &http.Transport{
-			DialContext: allow.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			MaxIdleConns: 256, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second,
-		},
-	}}
+	return directRunner{keyRing: keys, allowlist: allow, client: connector.NewHTTPClient(allow, timeout)}
 }
 
 func (r directRunner) RunDirect(ctx context.Context, req dispatch.DirectDispatchInput) (dispatch.DirectDispatchResult, error) {

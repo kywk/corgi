@@ -80,10 +80,12 @@ func (h handler) attachEvidence(ctx context.Context, t protocol.Task, out *a2a.T
 type Session struct {
 	checkRead func(context.Context, string) error
 	lookup    initialLookup
-	ProjectID string
-	Service   protocol.TargetService
-	Evidence  Evidence
-	Usage     Usage
+	// workspaceID is empty when a caller builds the session by hand.
+	workspaceID string
+	ProjectID   string
+	Service     protocol.TargetService
+	Evidence    Evidence
+	Usage       Usage
 }
 type Bind func(*http.Request, string) (Session, error)
 

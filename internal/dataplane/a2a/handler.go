@@ -154,7 +154,7 @@ func (h handler) prepareSend(ctx context.Context, r *a2a.SendMessageRequest, str
 	if err != nil {
 		return emptyMsg, p, err
 	}
-	msg.Resolution = p.Resolution
+	msg.Resolution, msg.Resolved = p.Resolution, p.Resolved
 	return msg, p, nil
 }
 
@@ -163,19 +163,24 @@ func (h handler) send(ctx context.Context, r *a2a.SendMessageRequest, stream boo
 	if err != nil {
 		return protocol.Task{}, p, err
 	}
+	t, err := h.submit(ctx, r, msg)
+	return t, p, err
+}
+
+func (h handler) submit(ctx context.Context, r *a2a.SendMessageRequest, msg protocol.Message) (protocol.Task, error) {
 	t, err := h.service.Send(withParts(ctx, r.Message.Parts), msg)
 	if err != nil {
 		captureRateLimit(ctx, err)
-		return t, p, apiError(err)
+		return t, apiError(err)
 	}
 	if r.Config != nil && r.Config.PushConfig != nil {
 		cfg := *r.Config.PushConfig
 		cfg.TaskID = a2a.TaskID(t.ID)
 		if _, err := h.CreateTaskPushConfig(ctx, &cfg); err != nil {
-			return t, p, err
+			return t, err
 		}
 	}
-	return t, p, nil
+	return t, nil
 }
 
 func (h handler) SendMessage(ctx context.Context, r *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {

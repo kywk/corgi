@@ -27,7 +27,9 @@ type Identity interface {
 	AuthenticateKey(context.Context, identity.Scope, string) (identity.APIKey, error)
 }
 type Catalog interface {
-	ListAvailableAgents(context.Context, catalog.Access, string, string) ([]catalog.AvailableAgent, string, error)
+	// AvailableAliases names the targets of a project that accept new work.
+	// An empty alias asks for all of them.
+	AvailableAliases(ctx context.Context, project catalog.Scope, alias string) (map[string]bool, error)
 }
 type Scheduler interface {
 	WakeOne(context.Context, scheduler.TaskKey) error
@@ -102,42 +104,44 @@ type Caller struct {
 	KeyID, Tenant string
 }
 type Dispatcher struct {
-	NotifyCancel   func(context.Context, scheduler.TaskKey, scheduler.AgentKey, string) error
-	Identity       Identity
-	Catalog        Catalog
-	Scheduler      Scheduler
-	Billing        Billing
-	KeyRing        *crypto.KeyRing
-	Allowlist      httpkit.UpstreamAllowlist
-	RateLimiter    RateLimiter
-	Outbound       OutboundDispatcher
-	Events         TaskEventSubscriber
+	NotifyCancel func(context.Context, scheduler.TaskKey, scheduler.AgentKey, string) error
+	Identity     Identity
+	Catalog      Catalog
+	Scheduler    Scheduler
+	Billing      Billing
+	KeyRing      *crypto.KeyRing
+	Allowlist    httpkit.UpstreamAllowlist
+	RateLimiter  RateLimiter
+	Outbound     OutboundDispatcher
+	Events       TaskEventSubscriber
+	// UpstreamClient is shared by all calls so that they reuse connections.
 	UpstreamClient *http.Client
-	// UpstreamTimeout limits a call that does not stream. Zero means 30 seconds.
+	// UpstreamTimeout applies when UpstreamClient is nil. Zero means 30 seconds.
 	UpstreamTimeout time.Duration
 	Open            func(context.Context, Caller) (Repository, error)
 }
 
-func (d Dispatcher) APIKey(workspace string) Bind {
+// APIKey authenticates each request once. The key alone decides the workspace.
+func (d Dispatcher) APIKey() Bind {
 	return func(r *http.Request, project string) (Session, error) {
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || len(r.Header.Values("Authorization")) != 1 {
 			return Session{}, protocol.ErrAuth
 		}
-		k, err := d.Identity.AuthenticateKey(r.Context(), identity.Scope{WorkspaceID: workspace, ProjectID: project}, token)
+		k, err := d.Identity.AuthenticateKey(r.Context(), identity.Scope{ProjectID: project}, token)
 		if err != nil {
 			return Session{}, protocol.ErrAuth
 		}
-		if k.WorkspaceID != workspace || !slices.Contains(k.Projects, project) {
+		if k.WorkspaceID == "" || !slices.Contains(k.Projects, project) {
 			return Session{}, protocol.ErrDenied
 		}
-		session, err := d.Session(r.Context(), Caller{Key: k, ProjectGrant: identity.ProjectGrant{WorkspaceID: workspace, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
+		session, err := d.Session(r.Context(), Caller{Key: k, ProjectGrant: identity.ProjectGrant{WorkspaceID: k.WorkspaceID, ProjectID: project, ClientID: k.ClientID}, KeyID: k.KeyID})
 		session.checkRead = func(ctx context.Context, alias string) error {
-			current, err := d.Identity.AuthenticateKey(ctx, identity.Scope{WorkspaceID: workspace, ProjectID: project}, token)
+			current, err := d.Identity.AuthenticateKey(ctx, identity.Scope{WorkspaceID: k.WorkspaceID, ProjectID: project}, token)
 			if err != nil {
 				return protocol.ErrAuth
 			}
-			if current.WorkspaceID != workspace || current.ClientID != k.ClientID || current.KeyID != k.KeyID || !slices.Contains(current.Projects, project) || !current.Allows("read", alias) {
+			if current.WorkspaceID != k.WorkspaceID || current.ClientID != k.ClientID || current.KeyID != k.KeyID || !slices.Contains(current.Projects, project) || !current.Allows("read", alias) {
 				return protocol.ErrDenied
 			}
 			return nil
@@ -156,7 +160,7 @@ func (d Dispatcher) Session(ctx context.Context, c Caller) (Session, error) {
 		return Session{}, err
 	}
 	s := &dispatch{Dispatcher: d, Caller: c, repo: repo}
-	return Session{ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence, Usage: repo.Usage, lookup: s.lookupInitial}, nil
+	return Session{workspaceID: c.WorkspaceID, ProjectID: c.ProjectID, Service: s, Evidence: repo.Evidence, Usage: repo.Usage, lookup: s.lookupInitial}, nil
 }
 
 type dispatch struct {
@@ -165,27 +169,16 @@ type dispatch struct {
 	repo Repository
 }
 
-func (s *dispatch) available(ctx context.Context) (map[string]bool, error) {
-	access := catalog.Access{WorkspaceID: s.WorkspaceID, Projects: map[string]bool{s.ProjectID: true}}
-	agents, _, err := s.Catalog.ListAvailableAgents(ctx, access, s.ProjectID, "")
-	aliases := map[string]bool{}
-	for _, a := range agents {
-		if a.Status == "available" {
-			aliases[a.Alias] = true
-		}
-	}
-	return aliases, err
+func (s *dispatch) available(ctx context.Context, alias string) (map[string]bool, error) {
+	return s.Catalog.AvailableAliases(ctx, catalog.Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}, alias)
 }
 func (s *dispatch) Discover(ctx context.Context, alias string) ([]protocol.Publication, error) {
-	aliases, err := s.available(ctx)
+	aliases, err := s.available(ctx, alias)
 	if err != nil {
 		return nil, err
 	}
 	var pubs []protocol.Publication
 	for name := range aliases {
-		if alias != "" && name != alias {
-			continue
-		}
 		p, err := s.Resolve(ctx, protocol.Target{Alias: name, Action: "discover"})
 		if errors.Is(err, protocol.ErrDenied) || errors.Is(err, protocol.ErrMissing) {
 			continue
@@ -210,7 +203,7 @@ func (s *dispatch) route(ctx context.Context, q protocol.Target) (Route, error) 
 		return Route{}, protocol.ErrDenied
 	}
 	if q.Action == "invoke" || q.Action == "resume" {
-		aliases, err := s.available(ctx)
+		aliases, err := s.available(ctx, p.Alias)
 		if err != nil {
 			return Route{}, err
 		}
@@ -224,7 +217,25 @@ func (s *dispatch) Resolve(ctx context.Context, q protocol.Target) (protocol.Pub
 	p, err := s.route(ctx, q)
 	_, readable := s.repo.(initialReader)
 	p.Recovery = err == nil && readable && localOutbound(p) && s.Key.Allows("read", p.Alias)
+	if err == nil && (q.Action == "invoke" || q.Action == "resume") {
+		p.Resolved = &resolved{session: s, action: q.Action, taskID: q.TaskID, route: p}
+	}
 	return p.Publication, err
+}
+
+// resolved carries an authorized route from Resolve to the Send of the same
+// request. It is useless to another session, action, alias or task.
+type resolved struct {
+	session        *dispatch
+	action, taskID string
+	route          Route
+}
+
+func (s *dispatch) sendRoute(ctx context.Context, action string, m protocol.Message) (Route, error) {
+	if r, ok := m.Resolved.(*resolved); ok && r.session == s && r.action == action && r.taskID == m.TaskID && r.route.Alias == m.Alias {
+		return r.route, nil
+	}
+	return s.route(ctx, protocol.Target{Action: action, Alias: m.Alias, TaskID: m.TaskID, MessageID: m.MessageID})
 }
 
 func (s *dispatch) ref(alias, id string) scheduler.Task {
@@ -249,7 +260,7 @@ func (s *dispatch) Send(ctx context.Context, m protocol.Message) (protocol.Task,
 	if m.TaskID != "" {
 		action, op = "resume", "input"
 	}
-	p, err := s.route(ctx, protocol.Target{Action: action, Alias: m.Alias, TaskID: m.TaskID, MessageID: m.MessageID})
+	p, err := s.sendRoute(ctx, action, m)
 	if err != nil {
 		return protocol.Task{}, err
 	}

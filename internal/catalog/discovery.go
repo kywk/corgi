@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Access is supplied by the authenticated caller. A nil alias filter allows
@@ -95,6 +97,29 @@ const ChildAgentsSQL = `(SELECT coalesce(jsonb_agg(to_jsonb(active) ORDER BY ali
  AND ` + targetEnabled + `
  ORDER BY t.alias,(t.project_id=child.project_id) DESC
  ) active)`
+
+// AvailableAliases answers from the same rules as ListAvailableAgents without
+// building the directory. A paused local publication still hides an inherited one.
+func (s Store) AvailableAliases(ctx context.Context, project Scope, alias string) (map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (t.alias) t.alias,`+targetReady+`
+ `+targetTables+` JOIN catalog_projects child ON child.workspace_id=p.workspace_id AND p.project_id IN (child.project_id,child.parent_project_id)
+ WHERE child.workspace_id=$1 AND child.project_id=$2 AND ($3='' OR t.alias=$3)
+ AND child.enabled AND child.archived_at IS NULL AND `+targetEnabled+`
+ ORDER BY t.alias,(t.project_id=child.project_id) DESC`, project.WorkspaceID, project.ProjectID, alias)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	var name string
+	var ready bool
+	_, err = pgx.ForEachRow(rows, []any{&name, &ready}, func() error {
+		if ready {
+			out[name] = true
+		}
+		return nil
+	})
+	return out, err
+}
 
 // ListAvailableAgents resolves a slug within the caller's workspace. Grants
 // are checked against canonical IDs, never against mutable slugs.

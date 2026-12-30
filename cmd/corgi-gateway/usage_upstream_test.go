@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -24,12 +25,13 @@ type scriptedUpstream struct {
 	wholeTask  bool
 	asMessage  bool
 	callsTotal int
+	conns      int
 }
 
 func newScriptedUpstream(t *testing.T) *scriptedUpstream {
 	u := &scriptedUpstream{state: sdk.TaskStateCompleted}
 	rest := a2asrv.NewRESTHandler(u)
-	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	u.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/card" {
 			_, _ = fmt.Fprintf(w, `{"name":"R","version":"1","capabilities":{"streaming":true},"supportedInterfaces":[{"url":%q,"protocolBinding":"HTTP+JSON","protocolVersion":"1.0"}]}`, u.URL)
 			return
@@ -39,6 +41,14 @@ func newScriptedUpstream(t *testing.T) *scriptedUpstream {
 		u.mu.Unlock()
 		rest.ServeHTTP(w, r)
 	}))
+	u.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			u.mu.Lock()
+			u.conns++
+			u.mu.Unlock()
+		}
+	}
+	u.Start()
 	t.Cleanup(u.Close)
 	return u
 }
@@ -59,6 +69,13 @@ func (u *scriptedUpstream) answer(state sdk.TaskState) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.state = state
+}
+
+// connections counts the sockets that the Gateway opened, including the probe.
+func (u *scriptedUpstream) connections() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.conns
 }
 
 func (u *scriptedUpstream) calls() int {

@@ -146,6 +146,8 @@ func (s *Store) RevokeKey(ctx context.Context, c ClientRef, id string) error {
 	})
 }
 
+// AuthenticateKey checks a key against one project. An empty workspace means the
+// one that issued the key, which is safe because key hashes are unique.
 func (s *Store) AuthenticateKey(ctx context.Context, target Scope, token string) (APIKey, error) {
 	var k APIKey
 	if token == "" {
@@ -157,7 +159,7 @@ func (s *Store) AuthenticateKey(ctx context.Context, target Scope, token string)
  JOIN identity_access_clients c USING(workspace_id,client_id)
  JOIN identity_workspaces w USING(workspace_id)
  JOIN catalog_projects p USING(workspace_id,project_id)
- WHERE k.workspace_id=$1 AND a.project_id=$2 AND k.key_hash=$3 AND k.revoked_at IS NULL
+ WHERE ($1='' OR k.workspace_id=$1) AND a.project_id=$2 AND k.key_hash=$3 AND k.revoked_at IS NULL
  AND k.suspended_reason IS NULL AND (k.revoke_after IS NULL OR k.revoke_after>now())
  AND coalesce((a.policy->>'enabled')::boolean,true) AND coalesce((g.policy->>'enabled')::boolean,true)
  AND (k.expires_at IS NULL OR k.expires_at>now()) AND c.enabled AND w.enabled AND p.enabled AND p.archived_at IS NULL),
