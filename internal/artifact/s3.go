@@ -3,6 +3,7 @@ package artifact
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -22,12 +23,12 @@ type S3 struct {
 
 func OpenS3(ctx context.Context, bucket, region, endpoint string) (*S3, error) {
 	if bucket == "" || strings.ContainsAny(bucket, "/:") || region == "" {
-		return nil, ErrInvalid
+		return nil, fmt.Errorf("S3 bucket and region are required: %w", ErrInvalid)
 	}
 	if endpoint != "" {
 		u, err := url.Parse(endpoint)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") {
-			return nil, ErrInvalid
+			return nil, fmt.Errorf("S3 endpoint must be a plain https URL: %w", ErrInvalid)
 		}
 	}
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region), config.WithHTTPClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}))

@@ -3,6 +3,7 @@ package artifact
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -60,5 +61,16 @@ func TestReadObject(t *testing.T) {
 	}
 	if _, err = ReadObject(ctx, b, key, digest(nil), "text/plain"); err != ErrStorage {
 		t.Fatal("corruption accepted")
+	}
+}
+
+func TestOpenS3ExplainsRejectedSettings(t *testing.T) {
+	for want, c := range map[string]StorageConfig{
+		"https":  {Bucket: "corgi", Region: "us-east-1", Endpoint: "http://s3.example.com"},
+		"region": {Bucket: "corgi", Endpoint: "https://s3.example.com"},
+	} {
+		if _, err := OpenStorage(t.Context(), c); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }
