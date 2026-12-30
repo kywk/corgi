@@ -66,21 +66,10 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 
 	waitCtx, cancel := context.WithTimeout(ctx, h.pollTimeout)
 	defer cancel()
-	wakeCh := make(chan struct{}, 4)
 	stop := context.AfterFunc(waitCtx, func() { _ = sub.Close() })
 	defer stop()
-
-	go func() {
-		for waitCtx.Err() == nil {
-			if _, err := sub.ReceiveMessage(waitCtx); err != nil {
-				return
-			}
-			select {
-			case wakeCh <- struct{}{}:
-			default:
-			}
-		}
-	}()
+	wakeCh := make(chan struct{}, 4)
+	go forwardWakes(waitCtx, sub, wakeCh)
 
 	// A lost Pub/Sub wake must not leave a queued request past its ACK deadline.
 	recheck := time.NewTicker(max(time.Millisecond, h.ackTimeout/2))
@@ -88,15 +77,25 @@ func (h *Hub) awaitPollFrame(ctx context.Context, agent scheduler.AgentKey) (Fra
 	for {
 		select {
 		case <-waitCtx.Done():
-			if ctx.Err() != nil {
-				return Frame{}, false, ctx.Err()
-			}
-			return Frame{}, false, nil
+			return Frame{}, false, ctx.Err()
 		case <-wakeCh:
 		case <-recheck.C:
 		}
 		if f, ok, err := h.popQueuedFrame(waitCtx, queue); err != nil || ok {
 			return f, ok, err
+		}
+	}
+}
+
+// forwardWakes never blocks: one pending wake is enough to recheck the queue.
+func forwardWakes(ctx context.Context, sub *r.PubSub, wake chan<- struct{}) {
+	for ctx.Err() == nil {
+		if _, err := sub.ReceiveMessage(ctx); err != nil {
+			return
+		}
+		select {
+		case wake <- struct{}{}:
+		default:
 		}
 	}
 }

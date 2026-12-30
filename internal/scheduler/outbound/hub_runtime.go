@@ -36,26 +36,28 @@ func (h *Hub) RuntimeStates(ctx context.Context, ws, proj string, agentIDs []str
 	})
 	var failed error
 	for i, c := range cmds {
-		session, err := c.session.Result()
-		if errors.Is(err, r.Nil) || err == nil && session == "" {
-			continue
-		}
-		var raw []byte
+		st, err := decodeRuntime(c.session, c.runtime)
 		if err == nil {
-			raw, err = c.runtime.Bytes()
-		}
-		if errors.Is(err, r.Nil) {
-			continue
-		}
-		var st RuntimeState
-		if err == nil {
-			err = json.Unmarshal(raw, &st)
-		}
-		if err != nil {
+			out[agentIDs[i]] = st
+		} else if !errors.Is(err, r.Nil) {
 			failed = errors.Join(failed, err)
-			continue
 		}
-		out[agentIDs[i]] = st
 	}
 	return out, failed
+}
+
+// decodeRuntime returns redis.Nil for an Agent without a live session.
+func decodeRuntime(session, runtime *r.StringCmd) (st RuntimeState, err error) {
+	id, err := session.Result()
+	if err != nil {
+		return st, err
+	}
+	if id == "" {
+		return st, r.Nil
+	}
+	raw, err := runtime.Bytes()
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal(raw, &st)
 }

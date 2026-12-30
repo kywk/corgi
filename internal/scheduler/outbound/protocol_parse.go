@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -78,12 +79,7 @@ func decodeRuntimeObject(src any, dst *RuntimeMeta) error {
 }
 
 func normalizeRuntimeMeta(meta RuntimeMeta, expectedRole string) (RuntimeMeta, error) {
-	if meta.Role == "" {
-		meta.Role = expectedRole
-	}
-	if meta.Role == "" {
-		meta.Role = "worker"
-	}
+	meta.Role = cmp.Or(meta.Role, expectedRole, "worker")
 	if meta.Role != "worker" && meta.Role != "manager" {
 		return RuntimeMeta{}, ErrInvalidPayload
 	}
@@ -98,11 +94,15 @@ func normalizeRuntimeMeta(meta RuntimeMeta, expectedRole string) (RuntimeMeta, e
 		return RuntimeMeta{}, ErrInvalidPayload
 	}
 	for _, c := range meta.Crew {
-		if strings.TrimSpace(c.Name) == "" || c.MaxSlots < 0 || c.AvailableSlots < 0 || (c.MaxSlots > 0 && c.AvailableSlots > c.MaxSlots) {
+		if !validCrew(c) {
 			return RuntimeMeta{}, ErrInvalidPayload
 		}
 	}
 	return meta, nil
+}
+
+func validCrew(c CrewMember) bool {
+	return strings.TrimSpace(c.Name) != "" && c.MaxSlots >= 0 && c.AvailableSlots >= 0 && (c.MaxSlots == 0 || c.AvailableSlots <= c.MaxSlots)
 }
 
 // ParseHeartbeatPayload decodes heartbeat updates from top-level fields, runtimeMeta, or metadata[AgentRuntimeExtURI].

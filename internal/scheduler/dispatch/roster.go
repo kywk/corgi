@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -315,42 +316,32 @@ func hasAllSkills(have, need []string) bool {
 	return true
 }
 
+// sortEnrichedWorkers ranks workers by preferred model, connection, free slots,
+// preferred project, then ID.
 func sortEnrichedWorkers(list []enrichedWorker, preferredModel, prefProj string) {
 	slices.SortStableFunc(list, func(a, b enrichedWorker) int {
-		if preferredModel != "" {
-			am := strings.EqualFold(a.roster.ModelProfile, preferredModel)
-			bm := strings.EqualFold(b.roster.ModelProfile, preferredModel)
-			if am != bm {
-				if am {
-					return -1
-				}
-				return 1
-			}
-		}
-		if a.roster.Online != b.roster.Online {
-			if a.roster.Online {
-				return -1
-			}
-			return 1
-		}
-		if a.roster.AvailableSlots != b.roster.AvailableSlots {
-			if a.roster.AvailableSlots > b.roster.AvailableSlots {
-				return -1
-			}
-			return 1
-		}
-		if prefProj != "" {
-			ap := a.record.ProjectID == prefProj
-			bp := b.record.ProjectID == prefProj
-			if ap != bp {
-				if ap {
-					return -1
-				}
-				return 1
-			}
-		}
-		return strings.Compare(a.record.AgentID, b.record.AgentID)
+		return cmp.Or(
+			trueFirst(a.uses(preferredModel), b.uses(preferredModel)),
+			trueFirst(a.roster.Online, b.roster.Online),
+			cmp.Compare(b.roster.AvailableSlots, a.roster.AvailableSlots),
+			trueFirst(prefProj != "" && a.record.ProjectID == prefProj, prefProj != "" && b.record.ProjectID == prefProj),
+			cmp.Compare(a.record.AgentID, b.record.AgentID),
+		)
 	})
+}
+
+func (w enrichedWorker) uses(model string) bool {
+	return model != "" && strings.EqualFold(w.roster.ModelProfile, model)
+}
+
+func trueFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
 }
 
 func dedupScopes(ids ...string) []string {
@@ -362,6 +353,22 @@ func dedupScopes(ids ...string) []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// artifactText reads a JSON string or an object with a text field, and keeps
+// anything else as is.
+func artifactText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var wrapped struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		return wrapped.Text
+	}
+	return string(raw)
 }
 
 func buildArtifactPart(kind, objKey, media string, raw json.RawMessage) *a2a.Part {
@@ -377,18 +384,7 @@ func buildArtifactPart(kind, objKey, media string, raw json.RawMessage) *a2a.Par
 		p.MediaType = media
 		return p
 	case "text":
-		var txt string
-		if json.Unmarshal(raw, &txt) != nil {
-			var wrapped struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal(raw, &wrapped) == nil {
-				txt = wrapped.Text
-			} else {
-				txt = string(raw)
-			}
-		}
-		p := a2a.NewTextPart(txt)
+		p := a2a.NewTextPart(artifactText(raw))
 		p.MediaType = media
 		return p
 	case "file":

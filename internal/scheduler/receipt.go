@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -127,7 +128,7 @@ func (e *Engine) FailDispatch(ctx context.Context, a Attempt) error {
 }
 
 func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.RawMessage, result observation, record func(context.Context, pgx.Tx)) (Task, *Receipt, error) {
-	if to != Completed && to != InputRequired && to != Failed && to != Canceled && to != Rejected {
+	if !slices.Contains([]Status{Completed, InputRequired, Failed, Canceled, Rejected}, to) {
 		return Task{}, nil, ErrTransition
 	}
 	if !json.Valid(parts) {
@@ -148,15 +149,7 @@ func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		if err = advance(ctx, tx, &t, a.Version, to); err != nil {
 			return err
 		}
-		var finished time.Time
-		err = tx.QueryRow(ctx, `UPDATE scheduler_task_attempts a SET finished_at=clock_timestamp()
- FROM scheduler_tasks t WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.task_id=$3
- AND a.attempt_id=$4 AND a.agent_id=$5 AND a.finished_at IS NULL AND a.lease_expires_at>clock_timestamp()
- AND (t.workspace_id,t.project_id,t.task_id)=(a.workspace_id,a.project_id,a.task_id) AND t.created_at>clock_timestamp()-$6::bigint * interval '1 microsecond'
- RETURNING a.finished_at, $7::jsonb`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.AgentID, e.TaskTimeout.Microseconds(), parts).Scan(&finished, &parts)
-		if err == pgx.ErrNoRows {
-			return ErrConflict
-		}
+		finished, err := e.closeAttempt(ctx, tx, a, &parts)
 		if err != nil {
 			return err
 		}
@@ -180,6 +173,21 @@ func (e *Engine) finish(ctx context.Context, a Attempt, to Status, parts json.Ra
 		return Task{}, nil, err
 	}
 	return t, receipt, nil
+}
+
+// closeAttempt refuses an attempt whose lease or task deadline has passed. It
+// replaces parts with PostgreSQL's normalized form.
+func (e *Engine) closeAttempt(ctx context.Context, tx pgx.Tx, a Attempt, parts *json.RawMessage) (time.Time, error) {
+	var finished time.Time
+	err := tx.QueryRow(ctx, `UPDATE scheduler_task_attempts a SET finished_at=clock_timestamp()
+ FROM scheduler_tasks t WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.task_id=$3
+ AND a.attempt_id=$4 AND a.agent_id=$5 AND a.finished_at IS NULL AND a.lease_expires_at>clock_timestamp()
+ AND (t.workspace_id,t.project_id,t.task_id)=(a.workspace_id,a.project_id,a.task_id) AND t.created_at>clock_timestamp()-$6::bigint * interval '1 microsecond'
+ RETURNING a.finished_at, $7::jsonb`, a.WorkspaceID, a.ProjectID, a.TaskID, a.AttemptID, a.AgentID, e.TaskTimeout.Microseconds(), *parts).Scan(&finished, parts)
+	if err == pgx.ErrNoRows {
+		err = ErrConflict
+	}
+	return finished, err
 }
 
 func (e *Engine) recordCompletion(ctx context.Context, tx pgx.Tx, t Task, a Attempt, parts json.RawMessage, finished time.Time) (Receipt, error) {

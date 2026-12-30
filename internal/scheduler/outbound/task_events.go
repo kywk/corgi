@@ -40,19 +40,8 @@ func (h *Hub) handleA2AEvent(ctx context.Context, agent scheduler.AgentKey, sess
 	h.confirmMounts(ctx, meta, ev)
 	hideMounts(ev)
 	if ev.Status == nil {
-		if ev.Artifact != nil {
-			if !h.renewProgress(ctx, agent, meta, ev) {
-				return errorFrame(frame.CorrelationID, "renew_failed", "attempt renewal rejected")
-			}
-			h.bufferArtifact(ctx, attemptID, ev.Artifact)
-			_ = h.publishTaskEvent(ctx, TaskEvent{
-				TaskID: ev.TaskID, ContextID: ev.ContextID, AttemptID: attemptID,
-				Artifact: ev.Artifact, Append: ev.Append, LastChunk: ev.LastChunk,
-				Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
-			})
-			return ackFrame(frame.CorrelationID, AckPayload{AttemptID: attemptID, TaskID: ev.TaskID, Status: "working"})
-		}
-		return errorFrame(frame.CorrelationID, "invalid_event", "status or artifact is required")
+		ev.AttemptID = attemptID
+		return h.receiveArtifact(ctx, agent, frame.CorrelationID, meta, ev)
 	}
 	status, ok := NormalizeTaskState(ev.Status.State)
 	if !ok {
@@ -200,41 +189,58 @@ func (h *Hub) completeAttempt(ctx context.Context, agent scheduler.AgentKey, cor
 }
 
 func (h *Hub) persistFileArtifactsAndExtractJSON(ctx context.Context, meta attemptMeta, ev A2AEventPayload, artifacts []*a2a.Artifact) (json.RawMessage, error) {
-	var dataParts []any
-	var textParts []map[string]string
+	var out attemptOutput
 	for _, art := range artifacts {
 		if art == nil {
 			continue
 		}
 		for _, p := range art.Parts {
-			if p == nil {
-				continue
-			}
-			switch c := p.Content.(type) {
-			case a2a.Data:
-				dataParts = append(dataParts, c.Value)
-			case a2a.Text:
-				textParts = append(textParts, map[string]string{"text": string(c)})
-			case a2a.Raw:
-				if err := h.storeRawArtifact(ctx, meta, []byte(c), p.MediaType); err != nil {
+			if raw := out.add(p); raw != nil {
+				if err := h.storeRawArtifact(ctx, meta, raw, p.MediaType); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
-	if len(ev.Output) > 0 && json.Valid(ev.Output) {
+	return out.json(ev)
+}
+
+type attemptOutput struct {
+	data []any
+	text []map[string]string
+}
+
+// add returns the content of a raw part, which must be stored as a file.
+func (o *attemptOutput) add(p *a2a.Part) a2a.Raw {
+	if p == nil {
+		return nil
+	}
+	switch c := p.Content.(type) {
+	case a2a.Data:
+		o.data = append(o.data, c.Value)
+	case a2a.Text:
+		o.text = append(o.text, map[string]string{"text": string(c)})
+	case a2a.Raw:
+		if c == nil {
+			return a2a.Raw{}
+		}
+		return c
+	}
+	return nil
+}
+
+// json prefers the output the Agent declared over the parts it sent.
+func (o attemptOutput) json(ev A2AEventPayload) (json.RawMessage, error) {
+	switch {
+	case len(ev.Output) > 0 && json.Valid(ev.Output):
 		return ev.Output, nil
-	}
-	if len(dataParts) == 1 && len(textParts) == 0 {
-		return json.Marshal(dataParts[0])
-	}
-	if len(dataParts) > 0 {
-		return json.Marshal(dataParts)
-	}
-	if len(textParts) > 0 {
-		return json.Marshal(textParts)
-	}
-	if ev.Status != nil && ev.Status.Message != nil {
+	case len(o.data) == 1 && len(o.text) == 0:
+		return json.Marshal(o.data[0])
+	case len(o.data) > 0:
+		return json.Marshal(o.data)
+	case len(o.text) > 0:
+		return json.Marshal(o.text)
+	case ev.Status != nil && ev.Status.Message != nil:
 		return extractMessageParts(ev.Status, nil), nil
 	}
 	return json.RawMessage(`{}`), nil
@@ -252,6 +258,23 @@ func (h *Hub) storeRawArtifact(ctx context.Context, meta attemptMeta, raw []byte
 	return h.tasks.RecordFileArtifact(ctx, scheduler.TaskKey{
 		WorkspaceID: meta.WorkspaceID, ProjectID: meta.ProjectID, TaskID: meta.TaskID,
 	}, rand.Text(), digest, digest, mediaType)
+}
+
+// receiveArtifact buffers a partial result until the attempt completes.
+func (h *Hub) receiveArtifact(ctx context.Context, agent scheduler.AgentKey, corrID string, meta attemptMeta, ev A2AEventPayload) Frame {
+	if ev.Artifact == nil {
+		return errorFrame(corrID, "invalid_event", "status or artifact is required")
+	}
+	if !h.renewProgress(ctx, agent, meta, ev) {
+		return errorFrame(corrID, "renew_failed", "attempt renewal rejected")
+	}
+	h.bufferArtifact(ctx, ev.AttemptID, ev.Artifact)
+	_ = h.publishTaskEvent(ctx, TaskEvent{
+		TaskID: ev.TaskID, ContextID: ev.ContextID, AttemptID: ev.AttemptID,
+		Artifact: ev.Artifact, Append: ev.Append, LastChunk: ev.LastChunk,
+		Metadata: ev.Metadata, Timestamp: time.Now().UTC(),
+	})
+	return ackFrame(corrID, AckPayload{AttemptID: ev.AttemptID, TaskID: ev.TaskID, Status: "working"})
 }
 
 // usageRecord returns nil without a valid report, which leaves no ledger entry.

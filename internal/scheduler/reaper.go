@@ -85,18 +85,7 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, c := range changes {
-		o := observation{"terminal", "execution_timeout", "execution_timeout", "deadline"}
-		switch {
-		case c.Status == Submitted:
-			o = observation{"retry", "lease_expired", "unknown", "reaper"}
-		case c.previous == Submitted:
-			o = observation{"terminal", "queue_timeout", "queue_timeout", "deadline"}
-		case c.previous == InputRequired:
-			o = observation{"terminal", "input_timeout", "waiting", "deadline"}
-		case c.AttemptID == "":
-			o = observation{"terminal", "deadline", "unknown", "deadline"}
-		}
-		if err = o.write(ctx, tx, c.TaskKey, c.AttemptID); err != nil {
+		if err = c.observation().write(ctx, tx, c.TaskKey, c.AttemptID); err != nil {
 			return 0, err
 		}
 		if err = events.TaskChanged(ctx, tx, c.WorkspaceID, c.ProjectID, c.TaskID, string(c.Status)); err != nil {
@@ -106,15 +95,33 @@ func (r ExpiryReaper) RunBatch(ctx context.Context) (int, error) {
 	if err = tx.Commit(ctx); err != nil {
 		return 0, err
 	}
+	r.announce(ctx, changes)
+	return len(changes), nil
+}
+
+func (r ExpiryReaper) announce(ctx context.Context, changes []ReapedTask) {
 	for _, c := range changes {
 		if r.OnReap != nil {
 			r.OnReap(ctx, c)
 		}
 		if c.Status == Submitted {
-			e.notify(ctx, c.TaskKey)
+			r.Engine.notify(ctx, c.TaskKey)
 		}
 	}
-	return len(changes), nil
+}
+
+func (c ReapedTask) observation() observation {
+	switch {
+	case c.Status == Submitted:
+		return observation{"retry", "lease_expired", "unknown", "reaper"}
+	case c.previous == Submitted:
+		return observation{"terminal", "queue_timeout", "queue_timeout", "deadline"}
+	case c.previous == InputRequired:
+		return observation{"terminal", "input_timeout", "waiting", "deadline"}
+	case c.AttemptID == "":
+		return observation{"terminal", "deadline", "unknown", "deadline"}
+	}
+	return observation{"terminal", "execution_timeout", "execution_timeout", "deadline"}
 }
 
 func (r ExpiryReaper) Run(ctx context.Context) error {

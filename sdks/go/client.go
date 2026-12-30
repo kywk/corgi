@@ -87,10 +87,40 @@ func (c *Client) open(ctx context.Context, method, path string, body any, header
 	if strings.ContainsRune(path, 0) {
 		return nil, errors.New("invalid path segment")
 	}
-	base, err := url.Parse(c.base)
-	if err != nil || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Scheme != "https" && base.Scheme != "http") {
+	if !validBase(c.base) {
 		return nil, errors.New("invalid gateway URL")
 	}
+	req, err := c.newRequest(ctx, method, path, body, headers)
+	if err != nil {
+		return nil, err
+	}
+	var client http.Client
+	if c.HTTPClient != nil {
+		client = *c.HTTPClient
+	}
+	client.Timeout = c.Timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if res.StatusCode == 304 && headers["If-None-Match"] != "" {
+		return res, nil
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		defer res.Body.Close()
+		return nil, readProblem(res)
+	}
+	return res, nil
+}
+
+func validBase(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Scheme == "https" || u.Scheme == "http")
+}
+
+func (c *Client) newRequest(ctx context.Context, method, path string, body any, headers map[string]string) (*http.Request, error) {
 	var b bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&b).Encode(body); err != nil {
@@ -117,32 +147,18 @@ func (c *Client) open(ctx context.Context, method, path string, body any, header
 	if headers["Idempotency-Key"] != "" {
 		req = sendOnce(req)
 	}
-	var client http.Client
-	if c.HTTPClient != nil {
-		client = *c.HTTPClient
-	}
-	client.Timeout = c.Timeout
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
+	return req, nil
+}
 
-	if res.StatusCode == 304 && headers["If-None-Match"] != "" {
-		return res, nil
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		defer res.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		p := &ProblemDetail{Type: "about:blank"}
-		_ = json.Unmarshal(raw, p)
-		_ = json.Unmarshal(raw, &p.Body)
-		p.Status = res.StatusCode
-		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
-		p.RetryAfter = time.Duration(max(seconds, 0)) * time.Second
-		return nil, p
-	}
-	return res, nil
+func readProblem(res *http.Response) *ProblemDetail {
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	p := &ProblemDetail{Type: "about:blank"}
+	_ = json.Unmarshal(raw, p)
+	_ = json.Unmarshal(raw, &p.Body)
+	p.Status = res.StatusCode
+	seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+	p.RetryAfter = time.Duration(max(seconds, 0)) * time.Second
+	return p
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body any, headers map[string]string, out any) (*http.Response, error) {

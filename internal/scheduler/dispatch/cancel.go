@@ -206,44 +206,45 @@ func extractRequestInput(req outbound.A2ARequestPayload) json.RawMessage {
 	if len(req.Input) > 0 && json.Valid(req.Input) {
 		return req.Input
 	}
-	if req.Message != nil && len(req.Message.Parts) > 0 {
-		if len(req.Message.Parts) == 1 {
-			switch p := req.Message.Parts[0].Content.(type) {
-			case a2a.Data:
-				if b, err := json.Marshal(p.Value); err == nil {
-					return b
-				}
-			case a2a.Text:
-				if b, err := json.Marshal(map[string]string{"text": string(p)}); err == nil {
-					return b
-				}
-			}
-		}
-		if b, err := json.Marshal(map[string]any{"parts": req.Message.Parts}); err == nil {
+	if req.Message == nil || len(req.Message.Parts) == 0 {
+		return json.RawMessage(`{}`)
+	}
+	parts := req.Message.Parts
+	if len(parts) == 1 {
+		if b := encodeSingle(parts[0]); b != nil {
 			return b
 		}
 	}
+	if b, err := json.Marshal(map[string]any{"parts": parts}); err == nil {
+		return b
+	}
 	return json.RawMessage(`{}`)
+}
+
+// encodeSingle unwraps a lone data or text part, and returns nil for others.
+func encodeSingle(p *a2a.Part) json.RawMessage {
+	var value any
+	switch c := p.Content.(type) {
+	case a2a.Data:
+		value = c.Value
+	case a2a.Text:
+		value = map[string]string{"text": string(c)}
+	default:
+		return nil
+	}
+	b, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func extractDirectOutput(res DirectDispatchResult) json.RawMessage {
 	if len(res.Output) > 0 && json.Valid(res.Output) {
 		return res.Output
 	}
-	for _, art := range res.Artifacts {
-		if art == nil {
-			continue
-		}
-		for _, p := range art.Parts {
-			if p == nil {
-				continue
-			}
-			if d, ok := p.Content.(a2a.Data); ok {
-				if b, err := json.Marshal(d.Value); err == nil {
-					return b
-				}
-			}
-		}
+	if b := firstData(res.Artifacts); b != nil {
+		return b
 	}
 	if len(res.Artifacts) > 0 {
 		if b, err := json.Marshal(res.Artifacts); err == nil {
@@ -258,6 +259,36 @@ func extractDirectOutput(res DirectDispatchResult) json.RawMessage {
 		}
 	}
 	return json.RawMessage(`{}`)
+}
+
+// firstData returns the first data part that can be encoded, or nil.
+func firstData(artifacts []*a2a.Artifact) json.RawMessage {
+	for _, art := range artifacts {
+		if art == nil {
+			continue
+		}
+		for _, p := range art.Parts {
+			if b := partData(p); b != nil {
+				return b
+			}
+		}
+	}
+	return nil
+}
+
+func partData(p *a2a.Part) json.RawMessage {
+	if p == nil {
+		return nil
+	}
+	d, ok := p.Content.(a2a.Data)
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(d.Value)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func isChildReady(st scheduler.Status) bool {

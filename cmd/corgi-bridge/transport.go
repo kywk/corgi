@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -238,49 +239,49 @@ func (t *Transport) Run(ctx context.Context) error {
 
 func (t *Transport) handleIncomingFrame(ctx context.Context, frame outbound.Frame) {
 	if frame.FrameType == outbound.FrameA2ARequest {
-		var req outbound.A2ARequestPayload
-		if err := json.Unmarshal(frame.Payload, &req); err != nil {
-			return
-		}
-		ackID := req.AttemptID
-		if ackID == "" {
-			ackID = frame.CorrelationID
-		}
-		if !t.longPollMode.Load() && ackID != "" {
-			_ = t.sendNonBlocking(ctx, outbound.Frame{FrameType: outbound.FrameAck, CorrelationID: ackID})
-		}
-		t.reqMu.RLock()
-		fn, inline := t.onRequest, t.inlineRequest
-		t.reqMu.RUnlock()
-		// MCP updates attempt and slot ownership in wire order.
-		if inline && fn != nil {
-			fn(ctx, req)
-			return
-		}
-		if req.Operation != "cancel" {
-			t.AcquireSlot(req.TaskID)
-		}
-		if fn != nil {
-			go fn(ctx, req)
-		}
+		t.handleRequest(ctx, frame)
+	} else if frame.CorrelationID != "" {
+		t.deliverReply(frame)
+	}
+}
+
+func (t *Transport) handleRequest(ctx context.Context, frame outbound.Frame) {
+	var req outbound.A2ARequestPayload
+	if json.Unmarshal(frame.Payload, &req) != nil {
 		return
 	}
-	if frame.CorrelationID == "" {
+	ackID := cmp.Or(req.AttemptID, frame.CorrelationID)
+	if !t.longPollMode.Load() && ackID != "" {
+		_ = t.sendNonBlocking(ctx, outbound.Frame{FrameType: outbound.FrameAck, CorrelationID: ackID})
+	}
+	t.reqMu.RLock()
+	fn, inline := t.onRequest, t.inlineRequest
+	t.reqMu.RUnlock()
+	// MCP updates attempt and slot ownership in wire order.
+	if inline && fn != nil {
+		fn(ctx, req)
 		return
 	}
+	if req.Operation != "cancel" {
+		t.AcquireSlot(req.TaskID)
+	}
+	if fn != nil {
+		go fn(ctx, req)
+	}
+}
+
+func (t *Transport) deliverReply(frame outbound.Frame) {
 	t.pendingMu.Lock()
 	pending := t.pending[frame.CorrelationID]
 	t.pendingMu.Unlock()
-	if pending.reply != nil {
-		// Delivery and event frames share the attempt ID. A delayed delivery
-		// ACK must not occupy the event's single reply slot.
-		if pending.event && deliveryAck(frame) {
-			return
-		}
-		select {
-		case pending.reply <- frame:
-		default:
-		}
+	// Delivery and event frames share the attempt ID. A delayed delivery
+	// ACK must not occupy the event's single reply slot.
+	if pending.reply == nil || pending.event && deliveryAck(frame) {
+		return
+	}
+	select {
+	case pending.reply <- frame:
+	default:
 	}
 }
 
