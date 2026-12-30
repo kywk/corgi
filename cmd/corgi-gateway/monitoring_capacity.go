@@ -13,14 +13,7 @@ func (g gateway) monitoringCapacity(ctx context.Context, op, name string, q repo
 	if op == "getMonitoringTask" || op == "listMonitoringTasks" || name == "tasks" || name == "failureReasons" {
 		return nil, false, nil
 	}
-	// A visible attempt does not grant access to aggregate upstream occupancy.
-	keys := make([]capacity.AgentKey, 0, len(data.Agents))
-	for _, k := range data.Agents {
-		if q.AgentID != "" && k.AgentID != q.AgentID || q.Type != "" && data.AgentTypes[k] != q.Type {
-			continue
-		}
-		keys = append(keys, capacity.AgentKey(k))
-	}
+	keys := capacityKeys(q, data)
 	if len(keys) == 0 {
 		return nil, true, nil
 	}
@@ -41,19 +34,36 @@ func (g gateway) monitoringCapacity(ctx context.Context, op, name string, q repo
 	if op != "getMonitoringLive" {
 		return nil, false, nil
 	}
+	snapshots, err := completeSnapshots(ctx, store, keys)
+	return snapshots, err == nil && len(snapshots) != len(keys), err
+}
+
+// capacityKeys uses only fully authorized Agents. A visible attempt does not
+// grant access to aggregate upstream occupancy.
+func capacityKeys(q report.Query, data *reader.Result) []capacity.AgentKey {
+	keys := make([]capacity.AgentKey, 0, len(data.Agents))
+	for _, k := range data.Agents {
+		if q.AgentID != "" && k.AgentID != q.AgentID || q.Type != "" && data.AgentTypes[k] != q.Type {
+			continue
+		}
+		keys = append(keys, capacity.AgentKey(k))
+	}
+	return keys
+}
+
+func completeSnapshots(ctx context.Context, store capacity.Store, keys []capacity.AgentKey) ([]m.Snapshot, error) {
 	live, err := store.Live(ctx, keys)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var snapshots []m.Snapshot
 	for _, s := range live {
-		if !s.Complete {
-			continue
+		if s.Complete {
+			snapshots = append(snapshots, m.Snapshot{
+				Agent: m.AgentKey(s.Agent), Connected: s.Connected, Dispatchable: s.Dispatchable,
+				Slots: s.Slots, Occupied: s.Occupied, Utilization: s.Utilization,
+			})
 		}
-		snapshots = append(snapshots, m.Snapshot{
-			Agent: m.AgentKey(s.Agent), Connected: s.Connected, Dispatchable: s.Dispatchable,
-			Slots: s.Slots, Occupied: s.Occupied, Utilization: s.Utilization,
-		})
 	}
-	return snapshots, len(snapshots) != len(keys), nil
+	return snapshots, nil
 }

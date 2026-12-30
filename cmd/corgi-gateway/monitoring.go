@@ -37,21 +37,14 @@ func monitoringGrants(roles []identity.Assignment, workspace, project string) ([
 	}
 	full := map[string]bool{}
 	for _, r := range roles {
-		if r.ProjectID == "" && (r.Role == identity.RoleSuperadmin || r.Role == identity.RoleWorkspaceAdmin || r.Role == identity.RoleAudit) {
+		if grantsWorkspace(r) {
 			full[r.WorkspaceID] = true
 		}
 	}
 	var scopes []reader.Scope
 	matched := false
 	for _, r := range roles {
-		if r.WorkspaceID == "" || workspace != "" && workspace != r.WorkspaceID {
-			continue
-		}
-		if full[r.WorkspaceID] {
-			if r.ProjectID != "" {
-				continue
-			}
-		} else if r.ProjectID == "" || r.Role != identity.RoleProjectAdmin {
+		if r.WorkspaceID == "" || workspace != "" && workspace != r.WorkspaceID || !grantsScope(r, full[r.WorkspaceID]) {
 			continue
 		}
 		scopes = append(scopes, reader.Scope{WorkspaceID: r.WorkspaceID, ProjectID: r.ProjectID})
@@ -61,6 +54,18 @@ func monitoringGrants(roles []identity.Assignment, workspace, project string) ([
 		return nil, identity.ErrDenied
 	}
 	return scopes, nil
+}
+
+func grantsWorkspace(r identity.Assignment) bool {
+	return r.ProjectID == "" && (r.Role == identity.RoleSuperadmin || r.Role == identity.RoleWorkspaceAdmin || r.Role == identity.RoleAudit)
+}
+
+// grantsScope skips project assignments already covered by a full workspace.
+func grantsScope(r identity.Assignment, full bool) bool {
+	if full {
+		return r.ProjectID == ""
+	}
+	return r.ProjectID != "" && r.Role == identity.RoleProjectAdmin
 }
 
 // Scopes have already been intersected with the requested workspace.
@@ -80,8 +85,7 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 	if c.Operation == "exportMonitoring" && json.Unmarshal(c.Body, &in) != nil {
 		return nil, identity.ErrInvalid
 	}
-	taskID := c.Path["taskId"]
-	q, err := report.Parse(c.Operation, c.Query, taskID, in.Report, time.Now())
+	q, err := report.Parse(c.Operation, c.Query, c.Path["taskId"], in.Report, time.Now())
 	if err != nil {
 		return nil, monitoringError(err)
 	}
@@ -104,12 +108,17 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 			return body, nil
 		}
 	}
-	data, err := g.readMonitoring(ctx, c.Operation, taskID, scopes, q)
+	return g.monitoringReport(ctx, c, in.Report, scopes, q)
+}
+
+// monitoringReport builds the answer from facts and audits exports.
+func (g gateway) monitoringReport(ctx context.Context, c cp.Command, name string, scopes []reader.Scope, q report.Query) (any, error) {
+	data, err := g.readMonitoring(ctx, c.Operation, c.Path["taskId"], scopes, q)
 	if err != nil {
 		return nil, err
 	}
 	q.AgentTypes, q.Members = data.AgentTypes, data.Members
-	snapshots, incomplete, err := g.monitoringCapacity(ctx, c.Operation, in.Report, q, &data)
+	snapshots, incomplete, err := g.monitoringCapacity(ctx, c.Operation, name, q, &data)
 	if err != nil {
 		return nil, err
 	}
@@ -126,10 +135,10 @@ func (g gateway) monitoring(ctx context.Context, c cp.Command) (any, error) {
 	if c.Operation != "exportMonitoring" {
 		return body, nil
 	}
-	if err := nameExport(body, in.Report, &data); err != nil {
+	if err := nameExport(body, name, &data); err != nil {
 		return nil, err
 	}
-	if err := g.auditMonitoring(ctx, c, scopes, q, in.Report); err != nil {
+	if err := g.auditMonitoring(ctx, c, scopes, q, name); err != nil {
 		return nil, err
 	}
 	return body, nil

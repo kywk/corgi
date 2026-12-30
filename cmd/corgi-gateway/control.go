@@ -135,59 +135,85 @@ func (g gateway) authorize(ctx context.Context, c cp.Command) error {
 	if decided, err := g.authorizeMember(ctx, c); decided {
 		return err
 	}
-	scope := identity.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]}
-	roles := []string{"workspace admin", "superadmin"}
+	access, err := requiredAccess(c)
+	if err != nil || access.open {
+		return err
+	}
+	if access.scope.WorkspaceID == "" {
+		return identity.ErrDenied
+	}
+	return g.ids.RequireRole(ctx, c.Actor, access.scope, access.roles...)
+}
+
+// access is what an operation demands of the signed-in administrator.
+type access struct {
+	scope identity.Scope
+	roles []string
+	open  bool // The handler filters by the caller's own memberships.
+}
+
+// workspaceOperations need a workspace admin or superadmin.
+var workspaceOperations = []string{
+	"listWorkspaceMembers", "putWorkspaceMember", "deleteWorkspaceMember",
+	"updateWorkspace", "createProject", "getTaskBudget", "putTaskBudget",
+	"listAccessClients", "putAccessClient", "revokeAllClientKeys",
+	"listWorkspaceKeys", "issueWorkspaceKey", "getWorkspaceKey",
+	"updateGovernedWorkspaceKey", "rotateWorkspaceKey", "suspendWorkspaceKey",
+	"resumeWorkspaceKey", "claimWorkspaceKeyOwnership", "revokeWorkspaceKey",
+}
+
+// projectOperations also accept an admin of the named project.
+var projectOperations = []string{
+	"approveReleaseReview", "rejectReleaseReview", "requestReleaseReview", "listReleaseReviews",
+	"listAgentGroups", "getAgentGroup", "createAgentGroup", "updateAgentGroup",
+	"listUpstreamAgents", "createUpstreamAgent", "getUpstreamAgent", "updateUpstreamAgent",
+	"deleteUpstreamAgent", "probeUpstreamAgentCard",
+	"listUpstreamAgentCredentials", "issueUpstreamAgentCredential",
+	"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget",
+	"listAdminSubprojects", "adminRenameSubproject", "adminArchiveSubproject",
+	"listSubprojectAccess", "createSubprojectAccess", "updateSubprojectAccess", "updateSubprojectPolicy",
+	"getProject", "getProjectAgentResource", "getProjectAgentResourceUsage", "revokeProjectAgentResourceVersion",
+	"listProjectAgentResources", "createProjectAgentResource", "getProjectAgentResourceDraft",
+	"putProjectAgentResourceDraft", "publishProjectAgentResource",
+	"listProjectAgentResourceVersions", "getProjectAgentResourceVersion", "archiveProjectAgentResource",
+}
+
+func requiredAccess(c cp.Command) (access, error) {
+	a := access{
+		scope: identity.Scope{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"]},
+		roles: []string{"workspace admin", "superadmin"},
+	}
+	queried := identity.Scope{WorkspaceID: c.Query.Get("workspaceId"), ProjectID: c.Query.Get("projectId")}
+	needsProject := false
 	switch c.Operation {
 	case "listProjects": // Members see only the projects they manage.
-		roles = append(roles, identity.RoleAudit, identity.RoleMember)
+		a.roles = append(a.roles, identity.RoleAudit, identity.RoleMember)
 	case "updateProject", "putConsumerProjectStatus":
-		if scope.ProjectID == "" {
-			return identity.ErrDenied
-		}
+		needsProject = true
 	case "listCosts":
-		if ws := c.Query.Get("workspaceId"); ws != "" {
-			scope = identity.Scope{WorkspaceID: ws, ProjectID: c.Query.Get("projectId")}
-			roles = append(roles, "project admin", "audit")
-		} else {
-			return nil // Query filters by authorized workspace memberships.
-		}
+		a.scope, a.open = queried, queried.WorkspaceID == ""
+		a.roles = append(a.roles, "project admin", "audit")
 	case "listAuditEvents":
-		scope = identity.Scope{WorkspaceID: c.Query.Get("workspaceId"), ProjectID: c.Query.Get("projectId")}
-		roles = append(roles, "audit")
+		a.scope = queried
+		a.roles = append(a.roles, "audit")
 	case "putConsumerEventSubscription":
-		if json.Unmarshal(c.Body, &scope) != nil || scope.ProjectID == "" {
-			return identity.ErrDenied
+		if json.Unmarshal(c.Body, &a.scope) != nil {
+			return a, identity.ErrDenied
 		}
-	case "listWorkspaceMembers", "putWorkspaceMember", "deleteWorkspaceMember",
-		"updateWorkspace", "createProject", "getTaskBudget", "putTaskBudget",
-		"listAccessClients", "putAccessClient", "revokeAllClientKeys",
-		"listWorkspaceKeys", "issueWorkspaceKey", "getWorkspaceKey",
-		"updateGovernedWorkspaceKey", "rotateWorkspaceKey", "suspendWorkspaceKey",
-		"resumeWorkspaceKey", "claimWorkspaceKeyOwnership", "revokeWorkspaceKey":
-		// Workspace-scoped admin check: workspace admin, superadmin.
-	case "approveReleaseReview", "rejectReleaseReview", "requestReleaseReview", "listReleaseReviews",
-		"listAgentGroups", "getAgentGroup", "createAgentGroup", "updateAgentGroup",
-		"listUpstreamAgents", "createUpstreamAgent", "getUpstreamAgent", "updateUpstreamAgent",
-		"deleteUpstreamAgent", "probeUpstreamAgentCard",
-		"listUpstreamAgentCredentials", "issueUpstreamAgentCredential",
-		"rotateUpstreamAgentCredential", "revokeUpstreamAgentCredential", "putCostBudget",
-		"listAdminSubprojects", "adminRenameSubproject", "adminArchiveSubproject",
-		"listSubprojectAccess", "createSubprojectAccess", "updateSubprojectAccess", "updateSubprojectPolicy",
-		"getProject", "getProjectAgentResource", "getProjectAgentResourceUsage", "revokeProjectAgentResourceVersion",
-		"listProjectAgentResources", "createProjectAgentResource", "getProjectAgentResourceDraft",
-		"putProjectAgentResourceDraft", "publishProjectAgentResource",
-		"listProjectAgentResourceVersions", "getProjectAgentResourceVersion", "archiveProjectAgentResource":
-		if scope.ProjectID == "" {
-			return identity.ErrDenied
-		}
-		roles = append(roles, "project admin")
+		needsProject = true
 	default:
-		return identity.ErrDenied
+		needsProject = slices.Contains(projectOperations, c.Operation)
+		if !needsProject && !slices.Contains(workspaceOperations, c.Operation) {
+			return a, identity.ErrDenied
+		}
+		if needsProject {
+			a.roles = append(a.roles, "project admin")
+		}
 	}
-	if scope.WorkspaceID == "" {
-		return identity.ErrDenied
+	if needsProject && a.scope.ProjectID == "" {
+		return a, identity.ErrDenied
 	}
-	return g.ids.RequireRole(ctx, c.Actor, scope, roles...)
+	return a, nil
 }
 
 func (g gateway) runtimeReader() cp.RuntimeReader {

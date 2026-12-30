@@ -115,34 +115,37 @@ func (g gateway) getResourceUsage(ctx context.Context, c cp.Command) (any, error
 
 func resourceFilter(q url.Values) (catalog.ResourceFilter, error) {
 	f := catalog.ResourceFilter{Kind: q.Get("kind"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q")), Limit: 50}
-	if q.Has("kind") && f.Kind != "skill" && f.Kind != "harness" {
+	if q.Has("kind") && f.Kind != "skill" && f.Kind != "harness" ||
+		q.Has("status") && f.Status != "active" && f.Status != "archived" ||
+		q.Has("q") && (f.Query == "" || len(f.Query) > 128) {
 		return f, catalog.ErrInvalid
 	}
-	if q.Has("status") && f.Status != "active" && f.Status != "archived" {
-		return f, catalog.ErrInvalid
-	}
-	if q.Has("q") && (len(f.Query) == 0 || len(f.Query) > 128) {
-		return f, catalog.ErrInvalid
-	}
-	var err error
+	err := resourcePage(q, &f)
+	return f, err
+}
+
+func resourcePage(q url.Values, f *catalog.ResourceFilter) (err error) {
 	if q.Has("limit") {
 		f.Limit, err = strconv.Atoi(q.Get("limit"))
 		if err != nil || f.Limit < 1 || f.Limit > 200 {
-			return f, catalog.ErrInvalid
+			return catalog.ErrInvalid
 		}
 	}
 	if q.Has("beforeRevision") {
-		f.Before, err = strconv.ParseInt(q.Get("beforeRevision"), 10, 64)
-		if err != nil || f.Before < 1 {
-			return f, catalog.ErrInvalid
+		if f.Before, err = parseRevision(q.Get("beforeRevision")); err != nil {
+			return err
 		}
 	}
 	if q.Has("cursor") {
-		id, err := base64.RawURLEncoding.DecodeString(q.Get("cursor"))
-		if err != nil || len(id) == 0 || len(id) > 128 || !utf8.Valid(id) || bytes.IndexByte(id, 0) >= 0 {
-			return f, catalog.ErrInvalid
-		}
-		f.Cursor = string(id)
+		f.Cursor, err = parseResourceCursor(q.Get("cursor"))
 	}
-	return f, nil
+	return err
+}
+
+func parseResourceCursor(value string) (string, error) {
+	id, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(id) == 0 || len(id) > 128 || !utf8.Valid(id) || bytes.IndexByte(id, 0) >= 0 {
+		return "", catalog.ErrInvalid
+	}
+	return string(id), nil
 }
