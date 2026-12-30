@@ -50,13 +50,13 @@ go test -race -count=1 -v ./internal/scheduler ./internal/dataplane/a2a -run '^(
 
 ## W2 按鍵接手與三語互通
 
-使用 W1 的隔離 PostgreSQL 範本，從庫根目錄執行。請先將 TMPDIR 設為專用工作區，將 JAVA_HOME 設為 JDK 17 以上，並備妥 Go、Node.js 和本機 Maven 快取內的 Jackson 相依套件。
+使用 W1 的隔離 PostgreSQL 範本，從庫根目錄執行。請先將 TMPDIR 設為專用工作區，將 JAVA_HOME 設為 JDK 17 以上，並備妥 Go、Node.js 和 Maven。
 
 ```bash
 set -eu
 : "${GATEWAY_TEST_DATABASE_URL:?isolated test database required}"
 classes=$(mktemp -d "$TMPDIR/recovery.XXXXXXXX")
-jars=$(echo "$HOME"/.m2/repository/com/fasterxml/jackson/core/*/2.18.3/*.jar | tr " " ":")
+jars=$(mvn -q -f sdks/java/pom.xml dependency:build-classpath -DincludeScope=compile -Dmdep.outputFile=/dev/stdout)
 export CORGI_TEST_JAVA_CLASSPATH="$classes:$jars"
 javac --release 17 -cp "$jars" -d "$classes" sdks/java/src/main/java/com/whippet/corgi/sdk/*.java examples/consumer-a2a/Main.java
 go test -race -count=1 -v ./cmd/corgi-gateway ./internal/scheduler -run '^(TestGatewaySeam2And3E2E|TestSupplementTransaction)$'

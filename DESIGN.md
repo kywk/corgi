@@ -1,5 +1,5 @@
 ---
-design-version: 1.2.4
+design-version: 1.2.5
 navigation-pattern: sidebar
 ---
 
@@ -78,6 +78,7 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 | `form-schema.ts`、`form.tsx` | 由 OpenAPI 產生的表單結構 |
 | `components/` | 表格、對話框、選單與分頁 |
 | `upstream/`、`monitoring/` | 上游 Agent 與監控的專屬畫面 |
+| `demo/`、`demoFetch.ts` | Demo 的合成資料與請求攔截。回應型別取自契約，每個讀取操作都要有資料，缺漏時編譯失敗 |
 | `generated/` | 由契約產生，不手改 |
 
 ## 驗收與聯動

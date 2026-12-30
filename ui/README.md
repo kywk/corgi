@@ -33,7 +33,7 @@ GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 
 管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者在啟用兩種方式時可選「使用管理權杖登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Workspace API Key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
-正式環境建議由 Gateway 提供管理台，設定 `GATEWAY_ADMIN_DIR` 為 `admin/dist/` 的絕對路徑。管理台從相對路徑 `./config.json` 取得公開網址與登入方式。也可將 `admin/dist/` 掛入現有靜態站台，另提供同一份部署設定，並以同源代理將網站根目錄的 `/v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
+正式環境建議由 Gateway 提供管理台，設定 `GATEWAY_ADMIN_DIR` 為 `admin/dist/` 的絕對路徑。管理台從相對路徑 `./config.json` 取得公開網址與登入方式。也可將 `admin/dist/` 掛入現有靜態站台，另提供同一份部署設定，並以同源代理將網站根目錄的 `/v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_PUBLIC_URL` 設為瀏覽器使用的公開網址。Gateway 從中取得 origin 來驗證寫入請求，並發出 Secure cookie。
 
 ## 在宿主使用 UI 套件
 

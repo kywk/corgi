@@ -28,7 +28,7 @@ Corgi 是可在地端高可用部署的企業級 Agent Gateway。服務先以 Wo
 1. 以秘密管理工具注入 Flyway 的 JDBC 連線 `FLYWAY_URL`、`FLYWAY_USER`、`FLYWAY_PASSWORD`。Gateway 的 `GATEWAY_DATABASE_URL` 使用同一個資料庫的 PostgreSQL 連線字串。也可以只設定 `GATEWAY_DATABASE_HOST` 等分項變數，Flyway 與 Gateway 會共用。全部設定見 [gateway.env.example](deploy/gateway.env.example)。
 2. 設定 `GATEWAY_REDIS_ADDRS`（逗號分隔的 `host:port`）、`GATEWAY_PUBLIC_URL`（對外網址含部署前綴，省略 `/v1`）。
 3. 注入靜態加密金鑰與簽章種子：`GATEWAY_ENCRYPTION_KEYS`（逗號分隔 `<version>:<base64-32-byte-key>`，支援無停機輪替；或使用 `GATEWAY_ENCRYPTION_KEY` 作為 `v1`）與 `GATEWAY_SIGNING_SEED`（32 位元組標準 Base64 Ed25519 種子）。若須連入受信任內網 Direct Agent，另設 `GATEWAY_UPSTREAM_ALLOWLIST`（CIDR 或精確 Hostname）。
-4. 為資料面與控制面成果寫入設定 `GATEWAY_S3_ENDPOINT`、`GATEWAY_S3_REGION`、`GATEWAY_S3_BUCKET` 與 AWS SDK 可讀取的 MinIO 存取憑證。確認 bucket 已建立且可讀寫。
+4. 為資料面與控制面成果寫入設定 `GATEWAY_S3_ENDPOINT`（必須是 `https`）、`GATEWAY_S3_REGION`、`GATEWAY_S3_BUCKET` 與 AWS SDK 可讀取的 MinIO 存取憑證。確認 bucket 已建立且可讀寫。
 
 ```sh
 scripts/flyway.sh migrate
