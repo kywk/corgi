@@ -18,11 +18,16 @@
     "test": "npm test -w @agent-gateway/admin"
   },
   "devDependencies": {
-    "@types/node": "22.18.6",
-    "@types/react": "19.2.2",
-    "@types/react-dom": "19.2.2",
-    "@vitejs/plugin-react": "5.0.4",
-    "typescript": "5.9.3",
-    "vite": "7.1.9"
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "5.9.3"
+    }
   }
 }

@@ -6,7 +6,7 @@
 # clean 預設停用；僅限本地或測試資料庫：FLYWAY_CLEAN_DISABLED=false scripts/flyway.sh clean
 set -euo pipefail
 
-FLYWAY_IMAGE="${FLYWAY_IMAGE:-flyway/flyway:13.13.0}"
+FLYWAY_IMAGE="${FLYWAY_IMAGE:-flyway/flyway:13.15.0}"
 
 if [[ -z "${FLYWAY_URL:-}" && -n "${GATEWAY_DATABASE_HOST:-}" ]]; then
   FLYWAY_URL="jdbc:postgresql://$GATEWAY_DATABASE_HOST:${GATEWAY_DATABASE_PORT:-5432}/${GATEWAY_DATABASE_NAME:?}"

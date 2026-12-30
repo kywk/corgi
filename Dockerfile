@@ -1,4 +1,4 @@
-FROM golang:1.27.5-bookworm AS go-build
+FROM golang:1.27.5-trixie AS go-build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off
 COPY go.mod go.sum ./
@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -mod=readonly -trimpath -buildvcs=false -o /out/ \
       ./cmd/corgi-gateway ./cmd/corgi ./cmd/corgi-bridge
 
-FROM node:22-alpine AS ui-build
+FROM node:24-alpine AS ui-build
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 COPY ui/packages/design-system/package.json ./packages/design-system/
@@ -28,7 +28,7 @@ COPY ui/admin/src/ ./admin/src/
 COPY ui/admin/public/ ./admin/public/
 RUN npm run build:ui && npm run build -w @agent-gateway/admin
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go-build /out/ /usr/local/bin/
