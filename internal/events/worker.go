@@ -10,10 +10,10 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/whippet/corgi/internal/platform/httpkit"
+	"golang.org/x/sync/errgroup"
 )
 
 // ResolveSecret returns the active signing key for a project-scoped reference.
@@ -28,37 +28,66 @@ func webhookClient(timeout time.Duration) *http.Client {
 }
 
 // Run owns a bounded pool until cancellation or a database error.
-// There is no local queue of leased deliveries waiting for a worker.
 func (s Store) Run(ctx context.Context, workers int, resolve ResolveSecret) error {
 	if workers < 1 || resolve == nil {
 		return errors.New("workers and secret resolver required")
 	}
 	client := webhookClient(s.Timeout)
 	defer client.CloseIdleConnections()
-	for {
-		jobs, err := s.claim(ctx, workers)
-		if err != nil {
-			return err
-		}
-		if len(jobs) == 0 {
+	return pump(ctx, workers, s.claim, func(ctx context.Context, d delivery) error {
+		return s.finish(ctx, d, dispatch(ctx, client, resolve, d))
+	})
+}
+
+// pump claims only what idle workers can start at once, so no leased delivery
+// waits in memory and a slow endpoint occupies one worker, not the whole batch.
+func pump(ctx context.Context, workers int, claim func(context.Context, int) ([]delivery, error), deliver func(context.Context, delivery) error) error {
+	group, ctx := errgroup.WithContext(ctx)
+	busy := make(chan struct{}, workers)
+	group.Go(func() error {
+		for {
+			free, err := reserve(ctx, busy)
+			if err != nil {
+				return err
+			}
+			jobs, err := claim(ctx, free)
+			if err != nil {
+				return err
+			}
+			for range free - len(jobs) {
+				<-busy
+			}
+			for _, d := range jobs {
+				group.Go(func() error {
+					defer func() { <-busy }()
+					return deliver(ctx, d)
+				})
+			}
+			if len(jobs) > 0 {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(time.Second):
-				continue
 			}
 		}
-		var wg sync.WaitGroup
-		errs := make([]error, len(jobs))
-		for i, d := range jobs {
-			wg.Go(func() {
-				r := dispatch(ctx, client, resolve, d)
-				errs[i] = s.finish(ctx, d, r)
-			})
-		}
-		wg.Wait()
-		if err := errors.Join(errs...); err != nil {
-			return err
+	})
+	return group.Wait()
+}
+
+// reserve waits for one idle worker and then takes all others that are idle.
+func reserve(ctx context.Context, busy chan struct{}) (int, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case busy <- struct{}{}:
+	}
+	for n := 1; ; n++ {
+		select {
+		case busy <- struct{}{}:
+		default:
+			return n, nil
 		}
 	}
 }

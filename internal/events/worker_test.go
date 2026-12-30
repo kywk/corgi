@@ -59,3 +59,55 @@ func TestOutboxDispatch(t *testing.T) {
 		t.Errorf("expired: %+v", got)
 	}
 }
+
+func TestSlowEndpointDoesNotStallOthers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	release, done := make(chan struct{}), make(chan string, 8)
+	queue := []delivery{{EventID: "slow"}, {EventID: "a"}, {EventID: "b"}, {EventID: "c"}}
+	claim := func(_ context.Context, limit int) ([]delivery, error) {
+		n := min(limit, len(queue), 2)
+		jobs := queue[:n]
+		queue = queue[n:]
+		return jobs, nil
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- pump(ctx, 2, claim, func(ctx context.Context, d delivery) error {
+			if d.EventID == "slow" {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			done <- d.EventID
+			return nil
+		})
+	}()
+	for _, want := range []string{"a", "b", "c"} {
+		select {
+		case got := <-done:
+			if got != want {
+				t.Fatalf("delivered %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%q waited for the slow endpoint", want)
+		}
+	}
+	close(release)
+	if got := <-done; got != "slow" {
+		t.Fatal(got)
+	}
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestPumpStopsOnStorageFailure(t *testing.T) {
+	broken := errors.New("database")
+	claim := func(context.Context, int) ([]delivery, error) { return []delivery{{EventID: "a"}}, nil }
+	if err := pump(t.Context(), 2, claim, func(context.Context, delivery) error { return broken }); !errors.Is(err, broken) {
+		t.Fatal(err)
+	}
+}
