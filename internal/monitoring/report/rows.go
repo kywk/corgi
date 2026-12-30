@@ -65,103 +65,134 @@ func (q Query) upstream(k m.AgentKey, v m.Versions) Group {
 	return g
 }
 
+// grouping collects the facts of each row.
+type grouping struct {
+	base m.Facts
+	rows map[Group]*m.Facts
+}
+
+func (g grouping) at(key Group) *m.Facts {
+	if g.rows[key] == nil {
+		g.rows[key] = &m.Facts{UpdatedAt: g.base.UpdatedAt, CompleteSince: g.base.CompleteSince}
+	}
+	return g.rows[key]
+}
+
 func (q Query) groups(f m.Facts) map[Group]*m.Facts {
-	groups := map[Group]*m.Facts{}
-	get := func(g Group) *m.Facts {
-		if groups[g] == nil {
-			groups[g] = &m.Facts{UpdatedAt: f.UpdatedAt, CompleteSince: f.CompleteSince}
-		}
-		return groups[g]
+	g := grouping{f, map[Group]*m.Facts{}}
+	if one(q.group, "project target group") {
+		q.groupByEntry(g)
+	} else {
+		q.groupByUpstream(g)
 	}
-	byEntry := one(q.group, "project target group")
+	return g.rows
+}
+
+func (q Query) groupByEntry(g grouping) {
 	entries := map[m.TaskKey]Group{}
-	if byEntry {
-		for _, t := range f.Tasks {
-			if q.group == "group" && t.GroupID == "" {
-				continue
-			}
-			g := q.taskGroup(t)
-			entries[t.TaskKey] = g
-			if q.inPeriods(t.AcceptedAt) || q.inPeriods(t.CompletedAt) {
-				b := get(g)
-				b.Tasks = append(b.Tasks, t)
-			}
-		}
-	}
-	for _, a := range f.Attempts {
-		if !q.inPeriods(a.DispatchedAt) && !q.inPeriods(a.EndedAt) {
+	for _, t := range g.base.Tasks {
+		if q.group == "group" && t.GroupID == "" {
 			continue
 		}
-		g, ok := entries[a.TaskKey]
-		if !byEntry {
-			g = q.upstream(a.Agent, a.Versions)
-		} else if !ok {
-			continue
-		}
-		b := get(g)
-		b.Attempts = append(b.Attempts, a)
-	}
-	if q.group == "agent" {
-		for _, c := range f.Capacity {
-			if c.Start.Before(q.Window.End) && c.End.After(q.Window.Start) ||
-				c.Start.Before(q.Previous.End) && c.End.After(q.Previous.Start) {
-				b := get(q.upstream(c.Agent, m.Versions{}))
-				b.Capacity = append(b.Capacity, c)
-			}
+		key := q.taskGroup(t)
+		entries[t.TaskKey] = key
+		if q.inPeriods(t.AcceptedAt) || q.inPeriods(t.CompletedAt) {
+			b := g.at(key)
+			b.Tasks = append(b.Tasks, t)
 		}
 	}
-	return groups
+	for _, a := range g.base.Attempts {
+		if key, ok := entries[a.TaskKey]; ok && q.attempted(a) {
+			b := g.at(key)
+			b.Attempts = append(b.Attempts, a)
+		}
+	}
+}
+
+func (q Query) groupByUpstream(g grouping) {
+	for _, a := range g.base.Attempts {
+		if q.attempted(a) {
+			b := g.at(q.upstream(a.Agent, a.Versions))
+			b.Attempts = append(b.Attempts, a)
+		}
+	}
+	if q.group != "agent" {
+		return
+	}
+	for _, c := range g.base.Capacity {
+		if c.Overlaps(q.Window) || c.Overlaps(q.Previous) {
+			b := g.at(q.upstream(c.Agent, m.Versions{}))
+			b.Capacity = append(b.Capacity, c)
+		}
+	}
+}
+
+func (q Query) attempted(a m.AttemptFact) bool {
+	return q.inPeriods(a.DispatchedAt) || q.inPeriods(a.EndedAt)
 }
 
 func (q Query) rows(f m.Facts) ([]Row, error) {
 	rows := []Row{}
 	groups := q.groups(f)
-	// Series materializes full summary pairs, including empty buckets. Check
-	// dimensions before allocating either series or the hourly heatmap.
-	if q.op == series || q.report == "series" {
-		const maxBuckets = 100000
-		grain := map[string]time.Duration{"minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour}[q.grain]
-		limit := maxBuckets / max(1, len(groups))
-		if limit == 0 || q.Window.End.Sub(q.Window.Start)/grain >= time.Duration(limit) ||
-			q.Previous.End.Sub(q.Previous.Start)/grain >= time.Duration(limit) ||
-			q.Window.End.Sub(q.Window.Start) >= maxBuckets*time.Hour {
-			return nil, ErrInvalid
-		}
+	bySeries := q.op == series || q.report == "series"
+	if bySeries && q.tooManyBuckets(len(groups)) {
+		return nil, ErrInvalid
 	}
 	for g, b := range groups {
-		if q.op != series && q.report != "series" {
+		if !bySeries {
 			rows = append(rows, Row{g, m.Compare(q.Window, q.Previous, *b)})
 			continue
 		}
-		current, err := m.Series(q.Window, q.grain, q.now.Location().String(), *b)
+		buckets, err := q.seriesRows(g, *b)
 		if err != nil {
 			return nil, err
 		}
-		previous, err := m.Series(q.Previous, q.grain, q.now.Location().String(), *b)
-		if err != nil {
-			return nil, err
-		}
-		// Align calendar buckets by ordinal. Unmatched current buckets have no
-		// prior exposure, represented by an empty interval at the prior end.
-		for i, c := range current {
-			var p m.Summary
-			if i < len(previous) {
-				p = previous[i]
-			} else {
-				p = m.Summarize(m.Window{Start: q.Previous.End, End: q.Previous.End}, m.Facts{UpdatedAt: f.UpdatedAt,
-					CompleteSince: f.CompleteSince})
-			}
-			rows = append(rows, Row{g, m.Comparison{Current: c, Previous: p}})
-		}
+		rows = append(rows, buckets...)
 	}
-	field := strings.TrimPrefix(q.sort, "-")
+	field, descending := strings.CutPrefix(q.sort, "-")
 	slices.SortFunc(rows, func(a, b Row) int {
 		n := q.compareRows(field, a, b)
-		if strings.HasPrefix(q.sort, "-") {
+		if descending {
 			n = -n
 		}
 		return cmp.Or(n, a.Current.Window.Start.Compare(b.Current.Window.Start), cmp.Compare(a.Key, b.Key))
 	})
+	return rows, nil
+}
+
+// tooManyBuckets checks dimensions before allocating either series or the
+// hourly heatmap. Series materializes full summary pairs, including empty buckets.
+func (q Query) tooManyBuckets(groups int) bool {
+	const maxBuckets = 100000
+	grain := map[string]time.Duration{"minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour}[q.grain]
+	limit := time.Duration(maxBuckets / max(1, groups))
+	current, previous := q.Window.End.Sub(q.Window.Start), q.Previous.End.Sub(q.Previous.Start)
+	return limit == 0 || current/grain >= limit || previous/grain >= limit || current >= maxBuckets*time.Hour
+}
+
+// seriesRows aligns calendar buckets by ordinal. Unmatched current buckets have
+// no prior exposure, represented by an empty interval at the prior end.
+func (q Query) seriesRows(g Group, f m.Facts) ([]Row, error) {
+	zone := q.now.Location().String()
+	current, err := m.Series(q.Window, q.grain, zone, f)
+	if err != nil {
+		return nil, err
+	}
+	previous, err := m.Series(q.Previous, q.grain, zone, f)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Row, 0, len(current))
+	for i, c := range current {
+		var p m.Summary
+		if i < len(previous) {
+			p = previous[i]
+		} else {
+			p = m.Summarize(m.Window{Start: q.Previous.End, End: q.Previous.End}, m.Facts{UpdatedAt: f.UpdatedAt,
+				CompleteSince: f.CompleteSince})
+		}
+		rows = append(rows, Row{g, m.Comparison{Current: c, Previous: p}})
+	}
 	return rows, nil
 }
 
@@ -179,8 +210,27 @@ func compareOptional[T cmp.Ordered](a, b *T) int {
 }
 
 func validRowSort(field string) bool {
-	return one(field, "name key workspaceId projectId target agentId groupId sourceProjectId start externalCalls delegations attempts completed completedPerHour consecutiveFailures") ||
-		metrics[field] != nil
+	return field == "start" || rowText[field] != nil || rowCounts[field] != nil || metrics[field] != nil
+}
+
+var rowText = map[string]func(Row) string{
+	"name":            func(r Row) string { return r.Name },
+	"key":             func(r Row) string { return r.Key },
+	"workspaceId":     func(r Row) string { return r.WorkspaceID },
+	"projectId":       func(r Row) string { return r.ProjectID },
+	"target":          func(r Row) string { return r.Target },
+	"agentId":         func(r Row) string { return r.AgentID },
+	"groupId":         func(r Row) string { return r.GroupID },
+	"sourceProjectId": func(r Row) string { return r.SourceProjectID },
+}
+
+var rowCounts = map[string]func(m.Summary) float64{
+	"externalCalls":       func(s m.Summary) float64 { return float64(s.ExternalCalls) },
+	"delegations":         func(s m.Summary) float64 { return float64(s.Delegations) },
+	"attempts":            func(s m.Summary) float64 { return float64(s.Attempts) },
+	"completed":           func(s m.Summary) float64 { return float64(s.Completed) },
+	"completedPerHour":    func(s m.Summary) float64 { return s.CompletedPerHour },
+	"consecutiveFailures": func(s m.Summary) float64 { return float64(s.ConsecutiveFailures) },
 }
 
 var metrics = map[string]func(m.Summary) *float64{
@@ -195,47 +245,30 @@ var metrics = map[string]func(m.Summary) *float64{
 }
 
 func (q Query) compareRows(field string, a, b Row) int {
-	x, y := a.Current, b.Current
-	switch field {
-	case "name":
-		return cmp.Compare(a.Name, b.Name)
-	case "key":
-		return cmp.Compare(a.Key, b.Key)
-	case "workspaceId":
-		return cmp.Compare(a.WorkspaceID, b.WorkspaceID)
-	case "projectId":
-		return cmp.Compare(a.ProjectID, b.ProjectID)
-	case "target":
-		return cmp.Compare(a.Target, b.Target)
-	case "agentId":
-		return cmp.Compare(a.AgentID, b.AgentID)
-	case "groupId":
-		return cmp.Compare(a.GroupID, b.GroupID)
-	case "sourceProjectId":
-		return cmp.Compare(a.SourceProjectID, b.SourceProjectID)
-	case "start":
-		return x.Window.Start.Compare(y.Window.Start)
-	case "externalCalls":
-		return cmp.Compare(x.ExternalCalls, y.ExternalCalls)
-	case "delegations":
-		return cmp.Compare(x.Delegations, y.Delegations)
-	case "attempts":
-		return cmp.Compare(x.Attempts, y.Attempts)
-	case "completed":
-		return cmp.Compare(x.Completed, y.Completed)
-	case "completedPerHour":
-		return cmp.Compare(x.CompletedPerHour, y.CompletedPerHour)
-	case "consecutiveFailures":
-		return cmp.Compare(x.ConsecutiveFailures, y.ConsecutiveFailures)
+	if text := rowText[field]; text != nil {
+		return cmp.Compare(text(a), text(b))
+	}
+	if count := rowCounts[field]; count != nil {
+		return cmp.Compare(count(a.Current), count(b.Current))
 	}
 	if metric := metrics[field]; metric != nil {
-		if q.group == "target" || q.group == "group" {
-			x.Service, y.Service = x.Target, y.Target
-		} else if q.group != "project" {
-			x.Service, y.Service = x.Agent, y.Agent
-			x.Response, y.Response = x.AttemptDuration, y.AttemptDuration
-		}
-		return compareOptional(metric(x), metric(y))
+		return compareOptional(metric(q.measured(a.Current)), metric(q.measured(b.Current)))
+	}
+	if field == "start" {
+		return a.Current.Window.Start.Compare(b.Current.Window.Start)
 	}
 	return 0
+}
+
+// measured moves the results shown for the current grouping to where metrics
+// read them.
+func (q Query) measured(s m.Summary) m.Summary {
+	switch q.group {
+	case "project":
+	case "target", "group":
+		s.Service = s.Target
+	default:
+		s.Service, s.Response = s.Agent, s.AttemptDuration
+	}
+	return s
 }

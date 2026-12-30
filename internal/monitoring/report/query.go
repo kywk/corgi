@@ -58,76 +58,91 @@ func validOutcome(o m.Outcome) bool {
 	return false
 }
 
-func allowed(op, key string) bool {
-	switch key {
-	case "workspaceId", "projectId":
-		return true
-	case "sourceProjectId", "agentId", "type", "groupId", "target", "agentVersion", "skillVersion", "harnessVersion":
-		return op != detail
-	case "from", "before":
-		return op != detail && op != live
-	case "previousFrom", "previousBefore", "groupBy":
-		return op == summary || op == series || op == export
-	case "sort":
-		return op == summary || op == series || op == tasks || op == export
-	case "granularity":
-		return op == series || op == export
-	case "unit", "timeBasis", "taskId", "attemptId", "reason", "outcome":
-		return op == tasks || op == export
-	case "limit", "cursor":
-		return op == tasks
+// parameters lists the operations that accept each query parameter.
+var parameters = func() map[string]string {
+	listed := strings.Join([]string{live, summary, series, tasks, insights, export}, " ")
+	ranged := strings.Join([]string{summary, series, tasks, insights, export}, " ")
+	compared := strings.Join([]string{summary, series, export}, " ")
+	records := tasks + " " + export
+	ops := map[string]string{
+		"sort": compared + " " + tasks, "granularity": series + " " + export, "limit": tasks, "cursor": tasks,
 	}
-	return false
-}
+	for names, accepted := range map[string]string{
+		"workspaceId projectId": listed + " " + detail,
+		"sourceProjectId agentId type groupId target agentVersion skillVersion harnessVersion": listed,
+		"from before":                                    ranged,
+		"previousFrom previousBefore groupBy":            compared,
+		"unit timeBasis taskId attemptId reason outcome": records,
+	} {
+		for _, name := range strings.Fields(names) {
+			ops[name] = accepted
+		}
+	}
+	return ops
+}()
+
+func allowed(op, key string) bool { return one(op, parameters[key]) }
 
 // Parse validates the query before the caller loads facts.
 func Parse(operationID string, values url.Values, taskID, reportName string, now time.Time) (Query, error) {
 	q := Query{op: operationID, report: reportName, scope: map[string]string{}, limit: 50}
-	switch q.op {
-	case live, summary, series, tasks, detail, insights:
-		if reportName != "" {
-			return Query{}, ErrInvalid
-		}
-	case export:
-		if !one(reportName, "agents projects series tasks failureReasons") {
-			return Query{}, ErrInvalid
-		}
-	default:
+	if !validReport(q.op, reportName) || !q.readScope(values) || !q.identify(taskID) || !q.options(values) {
 		return Query{}, ErrInvalid
 	}
+	q.now = now
+	return q.WithTimezone(defaultZone)
+}
+
+// validReport requires a report name for exports and rejects one elsewhere.
+func validReport(op, name string) bool {
+	switch op {
+	case live, summary, series, tasks, detail, insights:
+		return name == ""
+	case export:
+		return one(name, "agents projects series tasks failureReasons")
+	}
+	return false
+}
+
+// readScope records every accepted parameter except paging. Only projectId may
+// be present but empty.
+func (q *Query) readScope(values url.Values) bool {
 	for k, v := range values {
-		if !allowed(q.op, k) || len(v) != 1 || strings.TrimSpace(v[0]) == "" && k != "projectId" {
-			return Query{}, ErrInvalid
+		if !allowed(q.op, k) || len(v) != 1 {
+			return false
 		}
 		if k == "projectId" && v[0] == "" {
 			continue
 		}
-		if strings.HasSuffix(k, "Id") && !identifier.MatchString(v[0]) {
-			return Query{}, ErrInvalid
+		if !validValue(k, v[0]) {
+			return false
 		}
 		if k != "limit" && k != "cursor" {
 			q.scope[k] = v[0]
 		}
 	}
+	return true
+}
+
+func validValue(key, value string) bool {
+	if strings.HasSuffix(key, "Id") {
+		return identifier.MatchString(value)
+	}
+	return strings.TrimSpace(value) != ""
+}
+
+func (q *Query) identify(taskID string) bool {
 	s := q.scope
 	q.WorkspaceID, q.ProjectID, q.SourceProjectID = s["workspaceId"], s["projectId"], s["sourceProjectId"]
 	q.AgentID, q.GroupID, q.Type = s["agentId"], s["groupId"], s["type"]
 	if q.ProjectID != "" && q.WorkspaceID == "" {
-		return Query{}, ErrInvalid
+		return false
 	}
-	if q.op == detail {
-		if !identifier.MatchString(taskID) || q.ProjectID == "" {
-			return Query{}, ErrInvalid
-		}
-		s["taskId"] = taskID
-	} else if taskID != "" {
-		return Query{}, ErrInvalid
+	if q.op != detail {
+		return taskID == ""
 	}
-	if !q.options(values) {
-		return Query{}, ErrInvalid
-	}
-	q.now = now
-	return q.WithTimezone(defaultZone)
+	s["taskId"] = taskID
+	return identifier.MatchString(taskID) && q.ProjectID != ""
 }
 
 // WithTimezone recomputes the read range before facts are loaded.
@@ -214,22 +229,12 @@ func (q *Query) periods(zone string) bool {
 	if q.op == detail {
 		return true
 	}
-	parse := func(k string, fallback time.Time) time.Time {
-		if q.scope[k] == "" {
-			return fallback
-		}
-		t, e := time.Parse(time.RFC3339, q.scope[k])
-		if e != nil {
-			err = e
-		}
-		return t.In(loc)
-	}
-	end := parse("before", q.now)
-	start := parse("from", end.Add(-24*time.Hour))
+	end, okEnd := q.clock("before", q.now)
+	start, okStart := q.clock("from", end.Add(-24*time.Hour))
 	if q.op == live {
 		start = end.Add(-time.Hour)
 	}
-	if err != nil || !start.Before(end) {
+	if !okEnd || !okStart || !start.Before(end) {
 		return false
 	}
 	q.Window = m.Window{Start: start, End: end}
@@ -237,29 +242,46 @@ func (q *Query) periods(zone string) bool {
 	if q.op == insights {
 		q.Range.Start = start.AddDate(0, 0, -7)
 	}
-	if q.op == summary || q.op == series || q.op == export {
-		if (q.scope["previousFrom"] == "") != (q.scope["previousBefore"] == "") {
-			return false
-		}
-		_, prior, periodErr := m.Periods("custom", zone, q.now, q.Window)
-		if periodErr != nil {
-			return false
-		}
-		p := m.Window{Start: parse("previousFrom", prior.Start), End: parse("previousBefore", start)}
-		if err != nil || !p.Start.Before(p.End) || p.Start.Year() < 1 || p.End.Year() > 9999 {
-			return false
-		}
-		q.Previous = p
-		if q.report != "tasks" && q.report != "failureReasons" {
-			if p.Start.Before(start) {
-				q.Range.Start = p.Start
-			}
-			if p.End.After(end) {
-				q.Range.End = p.End
-			}
-		}
+	if one(q.op, parameters["groupBy"]) && !q.compare(zone) {
+		return false
 	}
 	return q.Range.Start.Year() > 0 && end.Year() <= 9999
+}
+
+// clock reads a time parameter in the query's zone.
+func (q Query) clock(key string, fallback time.Time) (time.Time, bool) {
+	if q.scope[key] == "" {
+		return fallback, true
+	}
+	t, err := time.Parse(time.RFC3339, q.scope[key])
+	return t.In(q.now.Location()), err == nil
+}
+
+// compare sets the previous period and widens the read range to cover it.
+func (q *Query) compare(zone string) bool {
+	if (q.scope["previousFrom"] == "") != (q.scope["previousBefore"] == "") {
+		return false
+	}
+	_, prior, err := m.Periods("custom", zone, q.now, q.Window)
+	if err != nil {
+		return false
+	}
+	start, okStart := q.clock("previousFrom", prior.Start)
+	end, okEnd := q.clock("previousBefore", q.Window.Start)
+	if !okStart || !okEnd || !start.Before(end) || start.Year() < 1 || end.Year() > 9999 {
+		return false
+	}
+	q.Previous = m.Window{Start: start, End: end}
+	if q.report == "tasks" || q.report == "failureReasons" {
+		return true
+	}
+	if start.Before(q.Range.Start) {
+		q.Range.Start = start
+	}
+	if end.After(q.Range.End) {
+		q.Range.End = end
+	}
+	return true
 }
 
 const maxPageOffset = 100000

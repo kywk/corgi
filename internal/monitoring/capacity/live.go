@@ -4,6 +4,7 @@ package capacity
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -101,30 +102,35 @@ func (s Store) read(ctx context.Context, db queryer, args []any) ([]sample, erro
 	}
 	for group := records; len(group) > 0; {
 		k := group[0].Agent
-		var ids []string
-		n := 0
-		for _, r := range group {
-			if r.Agent.WorkspaceID != k.WorkspaceID || r.Agent.SourceProjectID != k.SourceProjectID {
-				break
-			}
-			if r.mode == "outbound" {
-				ids = append(ids, r.Agent.AgentID)
-			}
-			n++
+		n := slices.IndexFunc(group, func(r sample) bool {
+			return r.Agent.WorkspaceID != k.WorkspaceID || r.Agent.SourceProjectID != k.SourceProjectID
+		})
+		if n < 0 {
+			n = len(group)
 		}
-		var states map[string]outbound.RuntimeState
-		var runtimeErr error
-		if len(ids) > 0 && s.Runtime != nil {
-			states, runtimeErr = s.Runtime.RuntimeStates(ctx, k.WorkspaceID, k.SourceProjectID, ids)
-		}
-		for i := range group[:n] {
-			r := &group[i]
-			st, ok := states[r.Agent.AgentID]
-			r.resolve(st, ok, s.Runtime != nil && runtimeErr == nil)
-		}
+		s.resolveProject(ctx, k, group[:n])
 		group = group[n:]
 	}
 	return records, ctx.Err()
+}
+
+// resolveProject reads the sessions of one project's outbound Agents together.
+func (s Store) resolveProject(ctx context.Context, project AgentKey, group []sample) {
+	var ids []string
+	for _, r := range group {
+		if r.mode == "outbound" {
+			ids = append(ids, r.Agent.AgentID)
+		}
+	}
+	var states map[string]outbound.RuntimeState
+	var err error
+	if len(ids) > 0 && s.Runtime != nil {
+		states, err = s.Runtime.RuntimeStates(ctx, project.WorkspaceID, project.SourceProjectID, ids)
+	}
+	for i := range group {
+		st, ok := states[group[i].Agent.AgentID]
+		group[i].resolve(st, ok, s.Runtime != nil && err == nil)
+	}
 }
 
 func (r *sample) resolve(st outbound.RuntimeState, found, readable bool) {

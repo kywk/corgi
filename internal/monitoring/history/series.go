@@ -4,6 +4,7 @@ package history
 import (
 	"cmp"
 	"context"
+	"iter"
 	"net/url"
 	"slices"
 	"sort"
@@ -107,6 +108,14 @@ func newPeriod(w m.Window, grain string) (*period, error) {
 	return &period{window: w, buckets: buckets, hours: hours, rows: map[group]map[int]*aggregate{}, splits: map[m.BreakdownKey]*aggregate{}}, err
 }
 
+func newPeriods(current, previous m.Window, grain string) (c, p *period, err error) {
+	if c, err = newPeriod(current, grain); err != nil {
+		return nil, nil, err
+	}
+	p, err = newPeriod(previous, grain)
+	return c, p, err
+}
+
 func (p *period) each(b bin, by string, create bool, visit func(*aggregate)) {
 	if b.at.Before(p.window.Start) || !b.at.Before(p.window.End) {
 		return
@@ -119,25 +128,52 @@ func (p *period) each(b bin, by string, create bool, visit func(*aggregate)) {
 		return
 	}
 	if by != "group" || b.Group != "" {
-		g := b.entry(by)
-		i := sort.Search(len(p.buckets), func(i int) bool { return p.buckets[i].Window.End.After(b.at) })
-		if create && p.rows[g][i] == nil {
-			if p.rows[g] == nil {
-				p.rows[g] = map[int]*aggregate{}
-			}
-			p.rows[g][i] = &aggregate{}
-		}
-		if a := p.rows[g][i]; a != nil {
+		if a := p.row(b, by, create); a != nil {
 			visit(a)
 		}
 	}
 	if attempt {
-		k := b.split()
-		if create && p.splits[k] == nil {
-			p.splits[k] = &aggregate{}
-		}
-		if a := p.splits[k]; a != nil {
+		if a := p.splitOf(b, create); a != nil {
 			visit(a)
+		}
+	}
+}
+
+// row returns nil when the aggregate is missing and create is false.
+func (p *period) row(b bin, by string, create bool) *aggregate {
+	g := b.entry(by)
+	i := sort.Search(len(p.buckets), func(i int) bool { return p.buckets[i].Window.End.After(b.at) })
+	if create && p.rows[g][i] == nil {
+		if p.rows[g] == nil {
+			p.rows[g] = map[int]*aggregate{}
+		}
+		p.rows[g][i] = &aggregate{}
+	}
+	return p.rows[g][i]
+}
+
+// splitOf returns nil when the aggregate is missing and create is false.
+func (p *period) splitOf(b bin, create bool) *aggregate {
+	k := b.split()
+	if create && p.splits[k] == nil {
+		p.splits[k] = &aggregate{}
+	}
+	return p.splits[k]
+}
+
+func (p *period) aggregates() iter.Seq[*aggregate] {
+	return func(yield func(*aggregate) bool) {
+		for _, buckets := range p.rows {
+			for _, a := range buckets {
+				if !yield(a) {
+					return
+				}
+			}
+		}
+		for _, a := range p.splits {
+			if !yield(a) {
+				return
+			}
 		}
 	}
 }
@@ -193,40 +229,31 @@ func response(v url.Values, c, p *period, updated time.Time) map[string]any {
 	return map[string]any{"rows": rows, "breakdowns": splits, "daily": m.Heatmap(c.hours, false), "weekly": m.Heatmap(c.hours, true), "meta": meta}
 }
 
+// answerable lists the values rollups can serve. Nil accepts any single value.
+var answerable = map[string][]string{
+	"workspaceId": nil, "projectId": nil, "sourceProjectId": nil, "groupId": nil, "target": nil,
+	"from": nil, "before": nil, "previousFrom": nil, "previousBefore": nil,
+	"groupBy":     {"", "project", "target", "group", "agentVersion", "skillVersion", "harnessVersion"},
+	"granularity": {"", "hour", "day"},
+	"sort":        {"", "start"},
+}
+
 func supported(v url.Values, w ...m.Window) bool {
 	if v.Get("projectId") != "" && v.Get("workspaceId") == "" {
 		return false
 	}
 	for k := range v {
-		switch k {
-		case "workspaceId", "projectId", "sourceProjectId", "groupId", "target", "from", "before", "previousFrom", "previousBefore", "granularity", "groupBy", "sort":
-		default:
-			return false
-		}
-		if len(v[k]) != 1 {
+		values, known := answerable[k]
+		if !known || len(v[k]) != 1 || values != nil && !slices.Contains(values, v.Get(k)) {
 			return false
 		}
 	}
-	switch v.Get("groupBy") {
-	case "", "project", "target", "group", "agentVersion", "skillVersion", "harnessVersion":
-	default:
-		return false
-	}
-	switch v.Get("granularity") {
-	case "", "hour", "day":
-	default:
-		return false
-	}
-	if v.Get("sort") != "" && v.Get("sort") != "start" {
-		return false
-	}
-	for _, period := range w {
-		if period.Start.IsZero() || !period.Start.Before(period.End) || !period.Start.Equal(period.Start.Truncate(time.Hour)) || !period.End.Equal(period.End.Truncate(time.Hour)) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(w, func(p m.Window) bool {
+		return p.Start.IsZero() || !p.Start.Before(p.End) || !wholeHour(p.Start) || !wholeHour(p.End)
+	})
 }
+
+func wholeHour(t time.Time) bool { return t.Equal(t.Truncate(time.Hour)) }
 
 // Series takes the same validated values and Taipei windows as report.Parse.
 // A false result without error requires the full authorized fact reader.

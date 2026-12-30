@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// Overlaps treats both windows as half-open.
+func (w Window) Overlaps(o Window) bool { return w.Start.Before(o.End) && w.End.After(o.Start) }
+
 func (w Window) contains(t time.Time) bool {
 	return !t.IsZero() && !t.Before(w.Start) && t.Before(w.End)
 }
@@ -183,10 +186,11 @@ func (s *Summary) summarizeAttempts(w Window, attempts []AttemptFact, ended []*A
 func ByAgent(current, previous Window, f Facts, byEntry, byVersion bool) []Breakdown {
 	tasks := map[TaskKey]*TaskFact{}
 	if byEntry {
-		tasks = make(map[TaskKey]*TaskFact, len(f.Tasks))
-		for i := range f.Tasks {
-			tasks[f.Tasks[i].TaskKey] = &f.Tasks[i]
-		}
+		tasks = indexTasks(f.Tasks)
+	}
+	capacity := f.Capacity
+	if byEntry || byVersion {
+		capacity = nil
 	}
 	groups := map[BreakdownKey]*Facts{}
 	var order []BreakdownKey
@@ -198,27 +202,13 @@ func ByAgent(current, previous Window, f Facts, byEntry, byVersion bool) []Break
 		return groups[k]
 	}
 	for _, a := range f.Attempts {
-		if !current.contains(a.DispatchedAt) && !previous.contains(a.DispatchedAt) && !current.contains(a.EndedAt) && !previous.contains(a.EndedAt) {
-			continue
+		if a.touches(current) || a.touches(previous) {
+			g := group(a.breakdown(tasks, byEntry, byVersion))
+			g.Attempts = append(g.Attempts, a)
 		}
-		k := BreakdownKey{Agent: a.Agent}
-		if byEntry {
-			k.ProjectID = a.ProjectID
-			if t := tasks[a.TaskKey]; t != nil {
-				k.Target, k.Revision = t.Target, t.Revision
-			}
-		}
-		if byVersion {
-			k.Versions = a.Versions.Evidenced()
-		}
-		g := group(k)
-		g.Attempts = append(g.Attempts, a)
 	}
-	if !byEntry && !byVersion {
-		for _, c := range f.Capacity {
-			if !(c.Start.Before(current.End) && c.End.After(current.Start)) && !(c.Start.Before(previous.End) && c.End.After(previous.Start)) {
-				continue
-			}
+	for _, c := range capacity {
+		if c.Overlaps(current) || c.Overlaps(previous) {
 			g := group(BreakdownKey{Agent: c.Agent})
 			g.Capacity = append(g.Capacity, c)
 		}
@@ -228,4 +218,30 @@ func ByAgent(current, previous Window, f Facts, byEntry, byVersion bool) []Break
 		out = append(out, Breakdown{k, Compare(current, previous, *groups[k])})
 	}
 	return out
+}
+
+func indexTasks(tasks []TaskFact) map[TaskKey]*TaskFact {
+	index := make(map[TaskKey]*TaskFact, len(tasks))
+	for i := range tasks {
+		index[tasks[i].TaskKey] = &tasks[i]
+	}
+	return index
+}
+
+func (a AttemptFact) touches(w Window) bool {
+	return w.contains(a.DispatchedAt) || w.contains(a.EndedAt)
+}
+
+func (a AttemptFact) breakdown(tasks map[TaskKey]*TaskFact, byEntry, byVersion bool) BreakdownKey {
+	k := BreakdownKey{Agent: a.Agent}
+	if byEntry {
+		k.ProjectID = a.ProjectID
+		if t := tasks[a.TaskKey]; t != nil {
+			k.Target, k.Revision = t.Target, t.Revision
+		}
+	}
+	if byVersion {
+		k.Versions = a.Versions.Evidenced()
+	}
+	return k
 }

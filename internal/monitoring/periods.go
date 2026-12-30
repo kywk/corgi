@@ -137,42 +137,45 @@ func bucketEnd(start time.Time, grain string) (time.Time, error) {
 // durations are never truncated.
 func distribute(w Window, windows []Window, f Facts) ([]Facts, map[AgentKey]bool) {
 	buckets := make([]Facts, len(windows))
-	index := func(t time.Time) int {
-		if !w.contains(t) {
-			return -1
-		}
-		return sort.Search(len(windows), func(i int) bool { return windows[i].End.After(t) })
-	}
-	for _, t := range f.Tasks {
-		a, b := index(t.AcceptedAt), index(t.CompletedAt)
-		if a >= 0 {
-			buckets[a].Tasks = append(buckets[a].Tasks, t)
-		}
-		if b >= 0 && a != b {
-			buckets[b].Tasks = append(buckets[b].Tasks, t)
-		}
-	}
-	for _, a := range f.Attempts {
-		i, j := index(a.DispatchedAt), index(a.EndedAt)
+	// An event whose two clocks share a bucket is stored there once.
+	place := func(first, second time.Time, add func(*Facts)) {
+		i, j := bucketAt(w, windows, first), bucketAt(w, windows, second)
 		if i >= 0 {
-			buckets[i].Attempts = append(buckets[i].Attempts, a)
+			add(&buckets[i])
 		}
 		if j >= 0 && i != j {
-			buckets[j].Attempts = append(buckets[j].Attempts, a)
+			add(&buckets[j])
 		}
 	}
+	for _, t := range f.Tasks {
+		place(t.AcceptedAt, t.CompletedAt, func(b *Facts) { b.Tasks = append(b.Tasks, t) })
+	}
+	for _, a := range f.Attempts {
+		place(a.DispatchedAt, a.EndedAt, func(b *Facts) { b.Attempts = append(b.Attempts, a) })
+	}
+	return buckets, distributeCapacity(w, windows, buckets, f.Capacity)
+}
+
+func distributeCapacity(w Window, windows []Window, buckets []Facts, capacity []CapacityInterval) map[AgentKey]bool {
 	agents := map[AgentKey]bool{}
-	for _, c := range f.Capacity {
-		if !c.End.After(w.Start) || !c.Start.Before(w.End) {
+	for _, c := range capacity {
+		if !c.Overlaps(w) {
 			continue
 		}
 		agents[c.Agent] = true
-		i := index(c.Start)
-		for j := max(0, i); j < len(windows) && windows[j].Start.Before(c.End); j++ {
-			buckets[j].Capacity = append(buckets[j].Capacity, c)
+		for i := max(0, bucketAt(w, windows, c.Start)); i < len(windows) && windows[i].Start.Before(c.End); i++ {
+			buckets[i].Capacity = append(buckets[i].Capacity, c)
 		}
 	}
-	return buckets, agents
+	return agents
+}
+
+// bucketAt returns -1 when t is outside w.
+func bucketAt(w Window, windows []Window, t time.Time) int {
+	if !w.contains(t) {
+		return -1
+	}
+	return sort.Search(len(windows), func(i int) bool { return windows[i].End.After(t) })
 }
 
 // Heatmap consumes hourly Series in workspace time, including partial hours.

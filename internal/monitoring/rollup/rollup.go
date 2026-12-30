@@ -46,25 +46,30 @@ func ProcessBatch(ctx context.Context, db *pgxpool.Pool, limit int) (int, error)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, minuteSQL); err != nil {
-			return err
-		}
-		for _, pair := range [][2]string{{"hour", "minute"}, {"day", "hour"}} {
-			if _, err = tx.Exec(ctx, `DELETE FROM monitoring_rollups r USING
- (SELECT DISTINCT workspace_id,date_trunc($1::text,bucket) AS b FROM dirty_minutes) d
- WHERE r.grain=$1 AND r.workspace_id=d.workspace_id AND r.bucket=d.b`, pair[0]); err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, mergeSQL, pair[0], pair[1]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return rebuild(ctx, tx)
 	})
 	if err != nil {
 		return 0, err
 	}
 	return n, nil
+}
+
+// rebuild replaces the claimed minutes, then the hours and days above them.
+func rebuild(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, minuteSQL); err != nil {
+		return err
+	}
+	for _, pair := range [][2]string{{"hour", "minute"}, {"day", "hour"}} {
+		if _, err := tx.Exec(ctx, `DELETE FROM monitoring_rollups r USING
+ (SELECT DISTINCT workspace_id,date_trunc($1::text,bucket) AS b FROM dirty_minutes) d
+ WHERE r.grain=$1 AND r.workspace_id=d.workspace_id AND r.bucket=d.b`, pair[0]); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, mergeSQL, pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Run drains pending batches immediately and waits only when caught up.

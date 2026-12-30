@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -91,61 +92,78 @@ func (a *aggregate) add(b bin) {
 		a.response, a.queue, a.duration = histogram{}, histogram{}, histogram{}
 		a.first.Outcomes = map[m.Outcome]int{}
 	}
-	n, o := b.samples, b.Outcome
 	switch b.basis {
 	case "accepted":
 		if b.External {
-			a.ExternalCalls += n
+			a.ExternalCalls += b.samples
 		} else {
-			a.Delegations += n
+			a.Delegations += b.samples
 		}
 	case "completed":
-		a.Completed += n
-		result(&a.Target, o, n, false)
-		if b.External {
-			result(&a.Service, o, n, false)
-		}
-		if b.duration != nil {
-			a.response[*b.duration] += n
-		}
-		if b.Queue != nil && *b.Queue >= 0 {
-			a.queue[*b.Queue] += n
-		}
+		a.addCompleted(b)
 	case "dispatched":
-		a.Attempts += n
+		a.Attempts += b.samples
 		if b.Retry {
-			a.RetryRate.Numerator += n
+			a.RetryRate.Numerator += b.samples
 		}
 		if b.Reassigned {
-			a.ReassignmentRate.Numerator += n
+			a.ReassignmentRate.Numerator += b.samples
 		}
 	case "ended":
-		result(&a.Agent, o, n, true)
-		if b.First {
-			result(&a.first, o, n, true)
+		a.addEnded(b)
+	}
+}
+
+func (a *aggregate) addCompleted(b bin) {
+	a.Completed += b.samples
+	result(&a.Target, b.Outcome, b.samples, false)
+	if b.External {
+		result(&a.Service, b.Outcome, b.samples, false)
+	}
+	if b.duration != nil {
+		a.response[*b.duration] += b.samples
+	}
+	if b.Queue != nil && *b.Queue >= 0 {
+		a.queue[*b.Queue] += b.samples
+	}
+}
+
+// addEnded relies on binsSQL delivering successes before failures for each hour.
+func (a *aggregate) addEnded(b bin) {
+	result(&a.Agent, b.Outcome, b.samples, true)
+	if b.First {
+		result(&a.first, b.Outcome, b.samples, true)
+	}
+	if b.duration != nil {
+		a.duration[*b.duration] += b.samples
+	}
+	if b.Outcome == m.Success {
+		if !a.lastSuccess.Equal(b.at) {
+			a.lastSuccess, a.successes, a.failures, a.later = b.at, 0, 0, 0
 		}
-		if b.duration != nil {
-			a.duration[*b.duration] += n
+		a.successes += b.samples
+	}
+	if failure(b.Outcome) {
+		if a.lastSuccess.Equal(b.at) {
+			a.failures += b.samples
+		} else {
+			a.later += b.samples
 		}
-		// binsSQL delivers successes before failures for each hour.
-		if o == m.Success {
-			if !a.lastSuccess.Equal(b.at) {
-				a.lastSuccess, a.successes, a.failures, a.later = b.at, 0, 0, 0
-			}
-			a.successes += n
-		}
-		if failure(o) {
-			if a.lastSuccess.Equal(b.at) {
-				a.failures += n
-			} else {
-				a.later += n
-			}
-			reason := b.Reason
-			if reason == "" {
-				reason = string(o)
-			}
-			a.FailureReasons[reason] += n
-		}
+		a.FailureReasons[cmp.Or(b.Reason, string(b.Outcome))] += b.samples
+	}
+}
+
+// replay consumes one ordered attempt of the final success hour.
+func (a *aggregate) replay(b bin) {
+	if !a.lastSuccess.Equal(b.at) {
+		return
+	}
+	if b.Outcome == m.Success {
+		a.successes--
+		a.ConsecutiveFailures = 0
+	} else {
+		a.failures--
+		a.ConsecutiveFailures++
 	}
 }
 

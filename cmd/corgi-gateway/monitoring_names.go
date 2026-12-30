@@ -6,7 +6,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode"
 
 	m "github.com/whippet/corgi/internal/monitoring"
 	"github.com/whippet/corgi/internal/monitoring/reader"
@@ -75,11 +74,7 @@ func monitoringCSVNames(data *reader.Result, raw string) (string, error) {
 		g := report.Group{WorkspaceID: row[cols["workspaceId"]], ProjectID: row[cols["projectId"]],
 			SourceProjectID: row[cols["sourceProjectId"]], AgentID: row[cols["agentId"]], GroupID: row[cols["groupId"]]}
 		if name := monitoringName(data, row[cols["groupBy"]], g); name != "" {
-			trimmed := strings.TrimLeftFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
-			if strings.ContainsAny(name, "\t\r\n") || strings.IndexAny(trimmed, "=+-@＝＋－＠") == 0 {
-				name = "'" + name
-			}
-			row[cols["name"]] = name
+			row[cols["name"]] = report.SafeCell(name)
 		}
 		w.Write(row)
 	}
