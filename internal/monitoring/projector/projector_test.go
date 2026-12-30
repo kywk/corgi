@@ -1,6 +1,7 @@
 package projector
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestProjection(t *testing.T) {
  SELECT 'w','p','old','source',id,'x',now(),now()-age*interval '1 second',now()
  FROM (VALUES ('1',3),('2',1)) v(id,age);
  INSERT INTO scheduler_execution_receipts VALUES ('r','w','p','old','2','x','digest',now(),'fixture')`)
-	if n, err := BackfillBatch(ctx, db, 10); err != nil || n != 2 {
+	if n, err := backfill(ctx, db, 10); err != nil || n != 2 {
 		t.Fatalf("backfill %d: %v", n, err)
 	}
 	check(`SELECT completed_at IS NULL AND outcome='unknown' FROM monitoring_task_facts WHERE task_id='outside'`)
@@ -145,4 +146,12 @@ func TestProjection(t *testing.T) {
 	exec(`UPDATE monitoring_events SET processed_at=NULL WHERE task_id='mixed'`)
 	drain(1)
 	check(corrected)
+}
+
+// backfill projects every task whose facts are missing or stale.
+func backfill(ctx context.Context, db *pgxpool.Pool, limit int) (int, error) {
+	_, n, err := batch(ctx, db, limit, `SELECT workspace_id,project_id,task_id,true
+ FROM scheduler_tasks t WHERE `+needsProjection+`
+ ORDER BY workspace_id,project_id,task_id LIMIT $1`)
+	return n, err
 }

@@ -52,15 +52,6 @@ func ProcessBatch(ctx context.Context, db *pgxpool.Pool, limit int) (int, error)
 	return n, err
 }
 
-// BackfillBatch drains missing or stale facts on demand. Run instead pages
-// the source keys so a mostly caught-up database costs at most one page per poll.
-func BackfillBatch(ctx context.Context, db *pgxpool.Pool, limit int) (int, error) {
-	_, n, err := batch(ctx, db, limit, `SELECT workspace_id,project_id,task_id,true
- FROM scheduler_tasks t WHERE `+needsProjection+`
- ORDER BY workspace_id,project_id,task_id LIMIT $1`)
-	return n, err
-}
-
 // A point lookup per source key keeps the periodic check page-sized.
 const needsProjection = `t.status IS DISTINCT FROM (SELECT f.status FROM monitoring_task_facts f
  WHERE (f.workspace_id,f.project_id,f.task_id)=(t.workspace_id,t.project_id,t.task_id))`

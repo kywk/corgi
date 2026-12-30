@@ -436,8 +436,8 @@ func (m *memDispatchHarness) Settle(_ context.Context, r billing.Reservation, am
 func (m *memDispatchHarness) RecordUsage(context.Context, pgx.Tx, billing.Task, string, string, billing.UsageReport) {
 }
 
-func (m *memDispatchHarness) ListAvailableAgents(_ context.Context, _ catalog.Access, _, _ string) ([]catalog.AvailableAgent, string, error) {
-	return []catalog.AvailableAgent{{Alias: "mgr-p", Status: "available"}}, "", nil
+func (m *memDispatchHarness) AvailableAliases(context.Context, catalog.Scope, string) (map[string]bool, error) {
+	return map[string]bool{"mgr-p": true}, nil
 }
 func (m *memDispatchHarness) Admit(context.Context, billing.Reservation, string) error { return nil }
 func (m *memDispatchHarness) Lookup(_ context.Context, q protocol.Target) (dpA2A.Route, error) {

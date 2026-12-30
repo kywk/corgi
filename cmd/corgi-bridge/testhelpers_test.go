@@ -137,7 +137,7 @@ func startTestMCPBridge(t *testing.T, gwURL, token, role string, maxSlots int, l
 	t.Cleanup(func() { _ = cs.Close() })
 
 	select {
-	case <-tr.Ready():
+	case <-tr.readyCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for bridge registration")
 	}

@@ -1,7 +1,6 @@
 package artifact
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -94,31 +93,6 @@ func (l *Local) Delete(ctx context.Context, key string) error {
 		return nil
 	}
 	return err
-}
-
-// Bound memory and verify before any bytes reach the downstream writer.
-func readVerified(ctx context.Context, store Objects, key string, info Info) ([]byte, error) {
-	r, err := store.Get(ctx, key)
-	if err != nil {
-		return nil, ErrStorage
-	}
-	defer r.Close()
-	b, err := io.ReadAll(io.LimitReader(r, info.Size+1))
-	if err != nil || int64(len(b)) != info.Size || digest(b) != info.SHA256 {
-		return nil, ErrStorage
-	}
-	return b, nil
-}
-
-func verifyUpload(ctx context.Context, store Objects, key string, b []byte, info Info) error {
-	if err := store.Put(ctx, key, b); err != nil {
-		return ErrStorage
-	}
-	got, err := readVerified(ctx, store, key, info)
-	if err != nil || !bytes.Equal(got, b) {
-		return ErrStorage
-	}
-	return nil
 }
 
 // ReadObject verifies a scheduler result before exposing it to the caller.

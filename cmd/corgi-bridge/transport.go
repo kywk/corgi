@@ -155,10 +155,6 @@ func (t *Transport) setRequestHandler(fn func(context.Context, outbound.A2AReque
 	t.reqMu.Unlock()
 }
 
-func (t *Transport) Ready() <-chan struct{} {
-	return t.readyCh
-}
-
 func (t *Transport) Redact(s string) string {
 	if t.token == "" || s == "" {
 		return s

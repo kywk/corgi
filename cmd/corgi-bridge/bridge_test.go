@@ -344,7 +344,7 @@ func startTestA2AProxy(t *testing.T, env *bridgeTestEnv, agentID, token string, 
 	t.Cleanup(func() { cancel(); localSrv.Close() })
 	go func() { _ = tr.Run(ctx) }()
 	select {
-	case <-tr.Ready():
+	case <-tr.readyCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("proxy registration timeout")
 	}
