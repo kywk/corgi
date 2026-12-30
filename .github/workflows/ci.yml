@@ -61,6 +61,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: Complexity limits
+        run: scripts/check-complexity.sh
       - name: Offline release preflight
         run: |
           export TMPDIR="$HOME/workspace/tests/corgi/release"
