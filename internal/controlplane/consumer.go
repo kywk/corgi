@@ -53,19 +53,9 @@ func (c Config) consumer(w http.ResponseWriter, r *http.Request, op route) error
 		ref = r.PathValue("projectId")
 	}
 	ctx := r.Context()
-	who, err := c.Consumer(ctx, token, ref, op.Name)
+	who, p, err := c.caller(ctx, token, ref, op.Name)
 	if err != nil {
 		return err
-	}
-	if who.WorkspaceID == "" || who.ClientID == "" || who.ProjectID == "" {
-		return identity.ErrDenied
-	}
-	p, err := c.Directory.Project(ctx, who.WorkspaceID, ref)
-	if err != nil {
-		return err
-	}
-	if p.WorkspaceID != who.WorkspaceID || p.ProjectID != who.ProjectID || !p.Enabled || p.ArchivedAt != nil {
-		return identity.ErrDenied
 	}
 	if discovery {
 		return c.discovery(w, r, who)
@@ -75,6 +65,25 @@ func (c Config) consumer(w http.ResponseWriter, r *http.Request, op route) error
 	}
 	ctx = audit.With(ctx, governance.Recorder(governance.Actor{Kind: governance.ActorConsumer, ID: who.ClientID}, op.Name))
 	return c.tenant(w, r.WithContext(ctx), op, who)
+}
+
+// caller authorizes the token for the enabled project behind ref.
+func (c Config) caller(ctx context.Context, token, ref, operation string) (Caller, catalog.Project, error) {
+	who, err := c.Consumer(ctx, token, ref, operation)
+	if err != nil {
+		return Caller{}, catalog.Project{}, err
+	}
+	if who.WorkspaceID == "" || who.ClientID == "" || who.ProjectID == "" {
+		return Caller{}, catalog.Project{}, identity.ErrDenied
+	}
+	p, err := c.Directory.Project(ctx, who.WorkspaceID, ref)
+	if err != nil {
+		return Caller{}, catalog.Project{}, err
+	}
+	if p.WorkspaceID != who.WorkspaceID || p.ProjectID != who.ProjectID || !p.Enabled || p.ArchivedAt != nil {
+		return Caller{}, catalog.Project{}, identity.ErrDenied
+	}
+	return who, p, nil
 }
 
 func (c Config) discovery(w http.ResponseWriter, r *http.Request, who Caller) error {
@@ -108,15 +117,22 @@ func (c Config) discovery(w http.ResponseWriter, r *http.Request, who Caller) er
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("Vary", "Authorization")
 	w.Header().Set("ETag", tag)
-	for _, line := range r.Header.Values("If-None-Match") {
-		for _, value := range strings.Split(line, ",") {
+	if matchesTag(r.Header.Values("If-None-Match"), tag) {
+		return respond(w, 304, nil)
+	}
+	return respond(w, 200, json.RawMessage(data))
+}
+
+func matchesTag(lines []string, tag string) bool {
+	for _, line := range lines {
+		for value := range strings.SplitSeq(line, ",") {
 			value = strings.TrimSpace(value)
 			if value == "*" || strings.TrimPrefix(value, "W/") == tag {
-				return respond(w, 304, nil)
+				return true
 			}
 		}
 	}
-	return respond(w, 200, json.RawMessage(data))
+	return false
 }
 
 // Subprojects enforces client visibility and atomically checks idempotency
@@ -223,9 +239,13 @@ func (c Config) listSubprojects(ctx context.Context, w http.ResponseWriter, q ur
 	return respond(w, 200, map[string]any{"subprojects": items, "nextCursor": cursor})
 }
 
+type childRequest struct {
+	ExternalProjectID, Name, Reason string
+	Revision                        int64
+}
+
 func (c Config) tenant(w http.ResponseWriter, r *http.Request, op route, who Caller) error {
-	s := c.Subprojects
-	if s == nil {
+	if c.Subprojects == nil {
 		return status(503)
 	}
 	in, err := op.input(r)
@@ -233,60 +253,67 @@ func (c Config) tenant(w http.ResponseWriter, r *http.Request, op route, who Cal
 		return err
 	}
 	ctx := r.Context()
-	var req struct {
-		ExternalProjectID, Name, Reason string
-		Revision                        int64
-	}
+	var req childRequest
 	if in.Body != nil && (json.Unmarshal(in.Body, &req) != nil || len(req.Name) > 256) {
 		return status(400)
 	}
 	id := in.Path["subprojectId"]
-	var child Child
-	code := 200
 	switch op.Name {
 	case "createSubproject":
-		if !who.CanCreate {
-			return identity.ErrDenied
-		}
-		var created bool
-		child, created, err = s.Create(ctx, who, in.IdempotencyKey, req.ExternalProjectID, req.Name)
-		if created {
-			code = 201
-		}
-		id = child.ProjectID
+		return c.createSubproject(ctx, w, who, in.IdempotencyKey, req)
 	case "listSubprojects":
 		return c.listSubprojects(ctx, w, in.Query, who)
-	default:
-		child, err = s.Get(ctx, who, id)
-		if err != nil {
-			return err
-		}
-		if !child.belongs(who, id) {
-			return identity.ErrDenied
-		}
-		if op.Name == "getSubproject" {
-			return respond(w, 200, child.view(true))
-		}
-		if op.Name == "renameSubproject" && !child.Rename || op.Name == "archiveSubproject" && !child.Archive {
-			return identity.ErrDenied
-		}
-		if child.Version != req.Revision {
-			return status(409)
-		}
-		switch op.Name {
-		case "renameSubproject":
-			child, err = s.Rename(ctx, who, id, req.Revision, req.Name)
-		case "archiveSubproject":
-			child, err = s.Archive(ctx, who, id, req.Revision, req.Reason)
-		default:
-			return status(404)
-		}
 	}
+	child, err := c.Subprojects.Get(ctx, who, id)
 	if err != nil {
 		return err
 	}
 	if !child.belongs(who, id) {
 		return identity.ErrDenied
 	}
+	if op.Name == "getSubproject" {
+		return respond(w, 200, child.view(true))
+	}
+	child, err = c.changeSubproject(ctx, who, op.Name, child, req)
+	if err != nil {
+		return err
+	}
+	if !child.belongs(who, id) {
+		return identity.ErrDenied
+	}
+	return respond(w, 200, child.view(false))
+}
+
+func (c Config) createSubproject(ctx context.Context, w http.ResponseWriter, who Caller, key string, req childRequest) error {
+	if !who.CanCreate {
+		return identity.ErrDenied
+	}
+	child, created, err := c.Subprojects.Create(ctx, who, key, req.ExternalProjectID, req.Name)
+	if err != nil {
+		return err
+	}
+	if !child.belongs(who, child.ProjectID) {
+		return identity.ErrDenied
+	}
+	code := 200
+	if created {
+		code = 201
+	}
 	return respond(w, code, child.view(false))
+}
+
+func (c Config) changeSubproject(ctx context.Context, who Caller, operation string, child Child, req childRequest) (Child, error) {
+	if operation == "renameSubproject" && !child.Rename || operation == "archiveSubproject" && !child.Archive {
+		return child, identity.ErrDenied
+	}
+	if child.Version != req.Revision {
+		return child, status(409)
+	}
+	switch operation {
+	case "renameSubproject":
+		return c.Subprojects.Rename(ctx, who, child.ProjectID, req.Revision, req.Name)
+	case "archiveSubproject":
+		return c.Subprojects.Archive(ctx, who, child.ProjectID, req.Revision, req.Reason)
+	}
+	return child, status(404)
 }

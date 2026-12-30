@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -66,46 +67,28 @@ func validAuthType(t string) bool {
 }
 
 func normalizeUpstream(a *UpstreamAgent) error {
-	if a.AgentID == "" || strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Alias) == "" || a.Alias == "." || a.Alias == ".." {
-		return ErrInvalid
+	a.Role, a.AuthType, a.Capacity = cmp.Or(a.Role, "worker"), cmp.Or(a.AuthType, "none"), cmp.Or(a.Capacity, 1)
+	for _, document := range []*json.RawMessage{&a.AgentCard, &a.AuthConfig, &a.RuntimeMeta} {
+		if len(*document) == 0 {
+			*document = json.RawMessage(`{}`)
+		}
+		if !json.Valid(*document) {
+			return ErrInvalid
+		}
 	}
-	if a.ConnectionMode != "direct" && a.ConnectionMode != "outbound" {
-		return ErrInvalid
-	}
-	if a.ConnectionMode == "direct" && strings.TrimSpace(a.Endpoint) == "" {
-		return ErrInvalid
-	}
-	if a.Role == "" {
-		a.Role = "worker"
-	}
-	if a.Role != "manager" && a.Role != "worker" {
-		return ErrInvalid
-	}
-	if a.AuthType == "" {
-		a.AuthType = "none"
-	}
-	if !validAuthType(a.AuthType) {
-		return ErrInvalid
-	}
-	if a.Capacity == 0 {
-		a.Capacity = 1
-	}
-	if a.Capacity < 1 {
-		return ErrInvalid
-	}
-	if len(a.AgentCard) == 0 {
-		a.AgentCard = json.RawMessage(`{}`)
-	}
-	if len(a.AuthConfig) == 0 {
-		a.AuthConfig = json.RawMessage(`{}`)
-	}
-	if len(a.RuntimeMeta) == 0 {
-		a.RuntimeMeta = json.RawMessage(`{}`)
-	}
-	if !json.Valid(a.AgentCard) || !json.Valid(a.AuthConfig) || !json.Valid(a.RuntimeMeta) {
+	if !a.named() || !a.reachable() || a.Role != "manager" && a.Role != "worker" || !validAuthType(a.AuthType) || a.Capacity < 1 {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func (a UpstreamAgent) named() bool {
+	return a.AgentID != "" && strings.TrimSpace(a.Name) != "" && strings.TrimSpace(a.Alias) != "" && a.Alias != "." && a.Alias != ".."
+}
+
+// reachable requires an address only for Agents that the Gateway calls.
+func (a UpstreamAgent) reachable() bool {
+	return a.ConnectionMode == "outbound" || a.ConnectionMode == "direct" && strings.TrimSpace(a.Endpoint) != ""
 }
 
 func scanUpstreamAgent(row pgx.Row) (UpstreamAgent, error) {
@@ -227,54 +210,39 @@ func (s Store) ListUpstreamAgents(ctx context.Context, q Scope) ([]UpstreamAgent
 }
 
 func applyUpstreamUpdate(cur *UpstreamAgent, u UpstreamAgentUpdate) error {
-	if u.Name != nil {
-		if strings.TrimSpace(*u.Name) == "" {
-			return ErrInvalid
-		}
-		cur.Name = *u.Name
+	if !u.valid() {
+		return ErrInvalid
 	}
-	if u.Endpoint != nil {
-		if cur.ConnectionMode == "direct" && strings.TrimSpace(*u.Endpoint) == "" {
-			return ErrInvalid
-		}
-		cur.Endpoint = *u.Endpoint
+	replace(&cur.Name, u.Name)
+	replace(&cur.Endpoint, u.Endpoint)
+	if u.Endpoint != nil && !cur.reachable() {
+		return ErrInvalid
 	}
-	if u.AuthType != nil {
-		if !validAuthType(*u.AuthType) {
-			return ErrInvalid
-		}
-		cur.AuthType = *u.AuthType
-	}
-	if len(u.AuthConfig) > 0 {
-		if !json.Valid(u.AuthConfig) {
-			return ErrInvalid
-		}
-		cur.AuthConfig = u.AuthConfig
-	}
+	replace(&cur.AuthType, u.AuthType)
+	replace(&cur.CredentialRef, u.CredentialRef)
 	if u.ClearCredentialRef {
 		cur.CredentialRef = ""
-	} else if u.CredentialRef != nil {
-		cur.CredentialRef = *u.CredentialRef
 	}
-	if u.Capacity != nil {
-		if *u.Capacity < 1 {
-			return ErrInvalid
-		}
-		cur.Capacity = *u.Capacity
+	replace(&cur.Capacity, u.Capacity)
+	replace(&cur.Enabled, u.Enabled)
+	if len(u.AuthConfig) > 0 {
+		cur.AuthConfig = u.AuthConfig
 	}
 	if len(u.AgentCard) > 0 {
-		if !json.Valid(u.AgentCard) {
-			return ErrInvalid
-		}
 		cur.AgentCard = u.AgentCard
 	}
 	if u.CardURL != "" {
 		cur.CardURL, cur.FetchedCard = u.CardURL, u.FetchedCard
 	}
-	if u.Enabled != nil {
-		cur.Enabled = *u.Enabled
-	}
 	return nil
+}
+
+func (u UpstreamAgentUpdate) valid() bool {
+	return (u.Name == nil || strings.TrimSpace(*u.Name) != "") &&
+		(u.AuthType == nil || validAuthType(*u.AuthType)) &&
+		(u.Capacity == nil || *u.Capacity >= 1) &&
+		(len(u.AuthConfig) == 0 || json.Valid(u.AuthConfig)) &&
+		(len(u.AgentCard) == 0 || json.Valid(u.AgentCard))
 }
 
 // UpdateUpstreamAgent leaves group rows free for concurrent membership checks,

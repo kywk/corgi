@@ -38,12 +38,8 @@ func (d Directory) authenticate(ctx context.Context, login, password string) (st
 	if err != nil || u.Scheme != "ldaps" || u.Hostname() == "" || u.User != nil || !validID(d.BaseDN) || !validID(login) || password == "" {
 		return "", ErrInvalid
 	}
-	port := u.Port()
-	if port == "" {
-		port = "636"
-	}
 	dialer := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: &tls.Config{ServerName: u.Hostname(), RootCAs: d.Roots, MinVersion: tls.VersionTLS12}}
-	raw, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	raw, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "636")))
 	if err != nil {
 		return "", err
 	}
@@ -53,8 +49,23 @@ func (d Directory) authenticate(ctx context.Context, login, password string) (st
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	conn.SetTimeout(5 * time.Second)
+	dn, err := d.find(conn, login)
+	if err != nil {
+		return "", err
+	}
+	if err = conn.Bind(dn, password); ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+		return "", ErrDenied
+	}
+	if err != nil {
+		return "", err
+	}
+	return dn, nil
+}
+
+// find returns the DN of the only entry whose login attribute matches.
+func (d Directory) find(conn *ldap.Conn, login string) (string, error) {
 	if d.BindDN != "" {
-		if err = conn.Bind(d.BindDN, d.BindPassword); err != nil {
+		if err := conn.Bind(d.BindDN, d.BindPassword); err != nil {
 			return "", err
 		}
 	}
@@ -69,14 +80,7 @@ func (d Directory) authenticate(ctx context.Context, login, password string) (st
 	if len(result.Entries) != 1 || result.Entries[0].DN == "" {
 		return "", ErrDenied
 	}
-	dn := result.Entries[0].DN
-	if err = conn.Bind(dn, password); err != nil {
-		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return "", ErrDenied
-		}
-		return "", err
-	}
-	return dn, nil
+	return result.Entries[0].DN, nil
 }
 
 // Origin is the configured public origin. Only trust forwarded headers

@@ -280,29 +280,29 @@ func (k *AdminKey) ensureClient(ctx context.Context, tx pgx.Tx) error {
 	return saveClient(ctx, tx, k.WorkspaceID, AdminClient{k.Client, k.ID, true, k.Grants})
 }
 
+// requiredStatus names the status a key must have before each action.
+var requiredStatus = map[string]string{"rotate": "active", "suspend": "active", "resume": "suspended"}
+
 func (q KeyChange) transition(k *AdminKey) error {
 	if k.Status == "revoked" {
 		return ErrDenied
+	}
+	if required := requiredStatus[q.Action]; required != "" && k.Status != required {
+		return ErrInvalid
 	}
 	switch q.Action {
 	case "issue":
 		k.ID = k.Lineage
 	case "rotate":
-		if k.Status != "active" || q.OverlapDays < 0 || q.OverlapDays > 36500 {
+		if q.OverlapDays < 0 || q.OverlapDays > 36500 {
 			return ErrInvalid
 		}
 		old := k.ID
 		k.Previous = &old
 		k.ID = "key_" + rand.Text()
 	case "suspend":
-		if k.Status != "active" {
-			return ErrInvalid
-		}
 		k.Suspension = &q.Reason
 	case "resume":
-		if k.Status != "suspended" {
-			return ErrInvalid
-		}
 		k.Suspension = nil
 	case "claim":
 		k.Owner = q.Actor
@@ -313,11 +313,16 @@ func (q KeyChange) transition(k *AdminKey) error {
 	default:
 		return ErrInvalid
 	}
-	if (q.Action == "issue" || q.Action == "rotate") && k.Expires != nil && !k.Expires.After(time.Now()) {
+	if q.issues() && k.expired() {
 		return ErrInvalid
 	}
 	return nil
 }
+
+// issues reports whether the action hands out a new token.
+func (q KeyChange) issues() bool { return q.Action == "issue" || q.Action == "rotate" }
+
+func (k *AdminKey) expired() bool { return k.Expires != nil && !k.Expires.After(time.Now()) }
 
 func (q KeyChange) persist(ctx context.Context, tx pgx.Tx, k *AdminKey) (string, error) {
 	var ok bool

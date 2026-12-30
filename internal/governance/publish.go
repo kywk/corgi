@@ -196,19 +196,36 @@ func (s Store) Review(ctx context.Context, t Target, in Decision) error {
 		if !in.Approve {
 			return nil
 		}
-		nextEnabled := r.Action != ActionDisable
-		if _, err = tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4,version=$5 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, nextEnabled, t.Revision); err != nil {
-			return err
-		}
-		if err = events.PublicationChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, nextEnabled); err != nil {
-			return err
-		}
-		pubAction := "publication.enabled"
-		if !nextEnabled {
-			pubAction = "publication.disabled"
-		}
-		return record(ctx, tx, t, actor, pubAction, id)
+		return publishDecision(ctx, tx, t, actor, id, r.Action != ActionDisable)
 	})
+}
+
+func publishDecision(ctx context.Context, tx pgx.Tx, t Target, actor, id string, enable bool) error {
+	if _, err := tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4,version=$5 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, enable, t.Revision); err != nil {
+		return err
+	}
+	if err := events.PublicationChanged(ctx, tx, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision, enable); err != nil {
+		return err
+	}
+	pubAction := "publication.enabled"
+	if !enable {
+		pubAction = "publication.disabled"
+	}
+	return record(ctx, tx, t, actor, pubAction, id)
+}
+
+func checkTransition(ctx context.Context, tx pgx.Tx, t Target, now serving, next State) error {
+	allowed := next == Retired || next == Disabled && now.Enabled
+	if next == Enabled {
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM governance_publish_reviews WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4 AND status='approved')`, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision).Scan(&allowed)
+		if err != nil {
+			return err
+		}
+	}
+	if !allowed {
+		return ErrTransition
+	}
+	return nil
 }
 
 func (s Store) Transition(ctx context.Context, t Target, actor string, next State) error {
@@ -216,26 +233,11 @@ func (s Store) Transition(ctx context.Context, t Target, actor string, next Stat
 		if now.Revision != t.Revision {
 			return pgx.ErrNoRows
 		}
-		switch next {
-		case Enabled:
-			var approved bool
-			err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM governance_publish_reviews WHERE workspace_id=$1 AND project_id=$2 AND alias=$3 AND revision=$4 AND status='approved')`, t.WorkspaceID, t.ProjectID, t.Alias, t.Revision).Scan(&approved)
-			if err != nil {
-				return err
-			}
-			if !approved {
-				return ErrTransition
-			}
-			if now.Enabled {
-				return nil
-			}
-		case Disabled:
-			if !now.Enabled {
-				return ErrTransition
-			}
-		case Retired:
-		default:
-			return ErrTransition
+		if err := checkTransition(ctx, tx, t, now, next); err != nil {
+			return err
+		}
+		if next == Enabled && now.Enabled {
+			return nil
 		}
 		_, err := tx.Exec(ctx, "UPDATE catalog_published_targets SET enabled=$4 WHERE workspace_id=$1 AND project_id=$2 AND alias=$3", t.WorkspaceID, t.ProjectID, t.Alias, next == Enabled)
 		if err != nil {

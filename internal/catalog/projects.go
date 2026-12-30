@@ -167,39 +167,56 @@ func applyProjectUpdate(ctx context.Context, tx pgx.Tx, cur *Project, u ProjectU
 		cur.Name = *u.Name
 	}
 	if u.Slug != nil {
-		if len(*u.Slug) < 3 || len(*u.Slug) > 63 || !slugPattern.MatchString(*u.Slug) {
-			return ErrInvalid
-		}
-		if *u.Slug != cur.Slug {
-			var dup bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_projects WHERE workspace_id=$1 AND (project_id=$2 OR slug=$2) AND project_id<>$3)`,
-				u.WorkspaceID, *u.Slug, u.ProjectID).Scan(&dup); err != nil {
-				return err
-			}
-			if dup {
-				return ErrConflict
-			}
-			cur.Slug = *u.Slug
-		}
-	}
-	if u.RateLimitRPS != nil {
-		v, err := normalizeLimit(u.RateLimitRPS)
-		if err != nil {
+		if err := changeSlug(ctx, tx, cur, u); err != nil {
 			return err
 		}
-		cur.RateLimitRPS = v
 	}
-	if u.MaxConcurrency != nil {
-		v, err := normalizeLimit(u.MaxConcurrency)
-		if err != nil {
-			return err
-		}
-		cur.MaxConcurrency = v
+	if err := changeLimit(&cur.RateLimitRPS, u.RateLimitRPS); err != nil {
+		return err
 	}
-	if u.Enabled != nil {
-		cur.Enabled = *u.Enabled
+	if err := changeLimit(&cur.MaxConcurrency, u.MaxConcurrency); err != nil {
+		return err
 	}
+	replace(&cur.Enabled, u.Enabled)
 	return nil
+}
+
+// replace keeps dst when the update leaves the field out.
+func replace[T any](dst, value *T) {
+	if value != nil {
+		*dst = *value
+	}
+}
+
+func changeSlug(ctx context.Context, tx pgx.Tx, cur *Project, u ProjectUpdate) error {
+	slug := *u.Slug
+	if len(slug) < 3 || len(slug) > 63 || !slugPattern.MatchString(slug) {
+		return ErrInvalid
+	}
+	if slug == cur.Slug {
+		return nil
+	}
+	var dup bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_projects WHERE workspace_id=$1 AND (project_id=$2 OR slug=$2) AND project_id<>$3)`,
+		u.WorkspaceID, slug, u.ProjectID).Scan(&dup); err != nil {
+		return err
+	}
+	if dup {
+		return ErrConflict
+	}
+	cur.Slug = slug
+	return nil
+}
+
+func changeLimit(dst **int, value *int) error {
+	if value == nil {
+		return nil
+	}
+	v, err := normalizeLimit(value)
+	if err == nil {
+		*dst = v
+	}
+	return err
 }
 
 func (s Store) UpdateProject(ctx context.Context, u ProjectUpdate) (Project, error) {

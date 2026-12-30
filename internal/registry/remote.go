@@ -196,6 +196,12 @@ func (r Remote) evaluate(body []byte, approved *Revision) (Discovery, error) {
 }
 
 // validate fills in the declarations of a card that the Gateway can call.
+// usable reports whether the Gateway can call the interface.
+func usable(i *a2a.AgentInterface) bool {
+	return i.ProtocolVersion == a2a.Version &&
+		(i.ProtocolBinding == a2a.TransportProtocolHTTPJSON || i.ProtocolBinding == a2a.TransportProtocolJSONRPC)
+}
+
 func (r Remote) validate(rev Revision) (Revision, error) {
 	var card a2a.AgentCard
 	if json.Unmarshal(rev.Card, &card) != nil || strings.TrimSpace(card.Name) == "" || strings.TrimSpace(card.Version) == "" || len(card.SupportedInterfaces) == 0 {
@@ -215,11 +221,7 @@ func (r Remote) validate(rev Revision) (Revision, error) {
 		if !ValidEndpointURL(i.URL, r.Allowlist) {
 			return Revision{}, ErrEndpoint
 		}
-		if i.ProtocolVersion != a2a.Version {
-			continue
-		}
-		switch i.ProtocolBinding {
-		case a2a.TransportProtocolHTTPJSON, a2a.TransportProtocolJSONRPC:
+		if usable(i) {
 			rev.Interfaces = append(rev.Interfaces, Interface{URL: i.URL, Binding: string(i.ProtocolBinding), ProtocolVersion: string(i.ProtocolVersion), Tenant: i.Tenant})
 		}
 	}

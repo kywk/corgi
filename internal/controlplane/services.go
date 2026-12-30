@@ -38,12 +38,13 @@ func KeyConsumer(store *identity.Store, directory Directory,
 		if err != nil {
 			return Caller{}, err
 		}
-		aliases, create, err := policy(ctx, key, operation)
+		who := Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID}
+		who.Aliases, who.CanCreate, err = policy(ctx, key, operation)
 		if err != nil {
 			return Caller{}, err
 		}
 		if operation == "createSubproject" {
-			create, err = store.CanCreateChild(ctx, identity.ProjectGrant{WorkspaceID: w, ClientID: key.ClientID, ProjectID: p.ProjectID}, create)
+			who.CanCreate, err = store.CanCreateChild(ctx, identity.ProjectGrant{WorkspaceID: w, ClientID: key.ClientID, ProjectID: p.ProjectID}, who.CanCreate)
 			if err != nil {
 				return Caller{}, err
 			}
@@ -51,13 +52,17 @@ func KeyConsumer(store *identity.Store, directory Directory,
 		if (operation == "listPublishedAgents" || operation == "getPublishedAgent") && !key.Allows("discover", "") {
 			return Caller{}, identity.ErrDenied
 		}
-		for _, grant := range key.Policies {
-			if grant != nil {
-				create = create && grant.CreateSubproject
-				aliases = restrictTargets(aliases, grant)
-			}
+		who.restrict(key.Policies)
+		return who, nil
+	}
+}
+
+func (c *Caller) restrict(policies []*identity.AdminGrant) {
+	for _, grant := range policies {
+		if grant != nil {
+			c.CanCreate = c.CanCreate && grant.CreateSubproject
+			c.Aliases = restrictTargets(c.Aliases, grant)
 		}
-		return Caller{ClientRef: key.ClientRef, KeyID: key.KeyID, ProjectID: p.ProjectID, Aliases: aliases, CanCreate: create}, nil
 	}
 }
 
@@ -144,72 +149,101 @@ func AuditEvents(store governance.Store) Operation {
 		logs, err := store.AuditLogs(ctx, w, p, limit)
 		items := make([]any, 0, len(logs))
 		for _, l := range logs {
-			row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt.UTC(), "action": l.Action, "subject": l.Subject, "outcome": "success", "actor": map[string]string{"kind": l.ActorKind, "id": l.Actor}}
-			if l.ProjectID != "" {
-				row["projectId"] = l.ProjectID
-			}
-			if len(l.Details) > 0 {
-				row["details"] = l.Details
-			}
-			items = append(items, row)
+			items = append(items, auditEvent(l))
 		}
 		return map[string]any{"events": items}, err
 	}
 }
 
+func auditEvent(l governance.AuditLog) map[string]any {
+	row := map[string]any{"id": l.AuditID, "workspaceId": l.WorkspaceID, "at": l.CreatedAt.UTC(), "action": l.Action, "subject": l.Subject, "outcome": "success", "actor": map[string]string{"kind": l.ActorKind, "id": l.Actor}}
+	if l.ProjectID != "" {
+		row["projectId"] = l.ProjectID
+	}
+	if len(l.Details) > 0 {
+		row["details"] = l.Details
+	}
+	return row
+}
+
+// agentCredentials exposes an outbound Agent's connection credentials.
+type agentCredentials struct{ UpstreamConfig }
+
 func credentialOperations(cfg UpstreamConfig) map[string]Operation {
-	wrap := func(fn Operation) Operation {
-		return func(ctx context.Context, c Command) (any, error) {
-			if cfg.Credentials == nil {
-				return nil, status(503)
-			}
-			return fn(ctx, c)
+	c := agentCredentials{cfg}
+	ops := map[string]Operation{
+		"listUpstreamAgentCredentials":  c.list,
+		"issueUpstreamAgentCredential":  c.issue,
+		"rotateUpstreamAgentCredential": c.rotate,
+		"revokeUpstreamAgentCredential": c.revoke,
+	}
+	if cfg.Credentials == nil {
+		for name := range ops {
+			ops[name] = func(context.Context, Command) (any, error) { return nil, status(503) }
 		}
 	}
-	issueOrRotate := func(rotate bool) Operation {
-		return wrap(func(ctx context.Context, c Command) (any, error) {
-			exp := time.Now().UTC().Add(cmp.Or(cfg.CredentialTTL, 365*24*time.Hour))
-			if len(c.Body) > 0 {
-				var req struct{ ExpiresAt *time.Time }
-				if json.Unmarshal(c.Body, &req) != nil {
-					return nil, status(400)
-				}
-				if req.ExpiresAt != nil {
-					exp = req.ExpiresAt.UTC()
-				}
-			}
-			q, agentID := agentScope(c), c.Path["agentId"]
-			key := scheduler.AgentKey{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, AgentID: agentID}
-			var cr scheduler.AgentCredential
-			var tok string
-			var err error
-			if rotate {
-				cr, tok, err = cfg.Credentials.RotateAgentCredential(ctx, key, c.Path["credentialId"], "", exp)
-			} else if _, err = cfg.Catalog.GetUpstreamAgent(ctx, q, agentID); err == nil {
-				cr, tok, err = cfg.Credentials.IssueAgentCredential(ctx, key, "", exp)
-			}
-			return map[string]any{"credential": credDTO(cr), "token": tok}, err
-		})
-	}
-	return map[string]Operation{
-		"listUpstreamAgentCredentials": wrap(func(ctx context.Context, c Command) (any, error) {
-			q, agentID := agentScope(c), c.Path["agentId"]
-			if _, err := cfg.Catalog.GetUpstreamAgent(ctx, q, agentID); err != nil {
-				return nil, err
-			}
-			creds, err := cfg.Credentials.ListAgentCredentials(ctx, scheduler.AgentKey{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, AgentID: agentID})
-			items := make([]map[string]any, 0, len(creds))
-			for _, cr := range creds {
-				items = append(items, credDTO(cr))
-			}
-			return map[string]any{"items": items}, err
-		}),
-		"issueUpstreamAgentCredential": issueOrRotate(false), "rotateUpstreamAgentCredential": issueOrRotate(true),
-		"revokeUpstreamAgentCredential": wrap(func(ctx context.Context, c Command) (any, error) {
-			return nil, cfg.Credentials.RevokeAgentCredential(ctx, scheduler.AgentKey{WorkspaceID: c.Path["workspaceId"], ProjectID: c.Path["projectId"], AgentID: c.Path["agentId"]}, c.Path["credentialId"])
-		}),
-	}
+	return ops
 }
+
+func agentKey(c Command) scheduler.AgentKey {
+	q := agentScope(c)
+	return scheduler.AgentKey{WorkspaceID: q.WorkspaceID, ProjectID: q.ProjectID, AgentID: c.Path["agentId"]}
+}
+
+func (s agentCredentials) list(ctx context.Context, c Command) (any, error) {
+	if _, err := s.Catalog.GetUpstreamAgent(ctx, agentScope(c), c.Path["agentId"]); err != nil {
+		return nil, err
+	}
+	creds, err := s.Credentials.ListAgentCredentials(ctx, agentKey(c))
+	items := make([]map[string]any, 0, len(creds))
+	for _, cr := range creds {
+		items = append(items, credDTO(cr))
+	}
+	return map[string]any{"items": items}, err
+}
+
+func (s agentCredentials) issue(ctx context.Context, c Command) (any, error) {
+	exp, err := s.expiry(c)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Catalog.GetUpstreamAgent(ctx, agentScope(c), c.Path["agentId"]); err != nil {
+		return nil, err
+	}
+	return issued(s.Credentials.IssueAgentCredential(ctx, agentKey(c), "", exp))
+}
+
+func (s agentCredentials) rotate(ctx context.Context, c Command) (any, error) {
+	exp, err := s.expiry(c)
+	if err != nil {
+		return nil, err
+	}
+	return issued(s.Credentials.RotateAgentCredential(ctx, agentKey(c), c.Path["credentialId"], "", exp))
+}
+
+func (s agentCredentials) revoke(ctx context.Context, c Command) (any, error) {
+	return nil, s.Credentials.RevokeAgentCredential(ctx, agentKey(c), c.Path["credentialId"])
+}
+
+func (s agentCredentials) expiry(c Command) (time.Time, error) {
+	exp := time.Now().UTC().Add(cmp.Or(s.CredentialTTL, 365*24*time.Hour))
+	if len(c.Body) == 0 {
+		return exp, nil
+	}
+	var req struct{ ExpiresAt *time.Time }
+	if json.Unmarshal(c.Body, &req) != nil {
+		return exp, status(400)
+	}
+	if req.ExpiresAt != nil {
+		exp = req.ExpiresAt.UTC()
+	}
+	return exp, nil
+}
+
+func issued(cr scheduler.AgentCredential, token string, err error) (any, error) {
+	return map[string]any{"credential": credDTO(cr), "token": token}, err
+}
+
 func credDTO(c scheduler.AgentCredential) map[string]any {
 	var rev *time.Time
 	if c.RevokedAt != nil {

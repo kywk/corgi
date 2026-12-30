@@ -94,43 +94,38 @@ type Config struct {
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	for pattern, op := range routes() {
+		serve := c.consumer
+		if strings.Contains(pattern, " /v1/admin/") {
+			serve = c.Admin.handle
+		}
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			var err error
-			if strings.Contains(pattern, " /v1/admin/") {
-				err = c.Admin.handle(w, r, op)
-			} else {
-				err = c.consumer(w, r, op)
+			err := serve(w, r, op)
+			if err == nil {
+				return
 			}
-			if err != nil {
-				if statusOf(err) == http.StatusInternalServerError {
-					slog.ErrorContext(r.Context(), "control plane request failed", "operation", op.Name, "error", err)
-				}
-				problem(w, err)
+			if statusOf(err) == http.StatusInternalServerError {
+				slog.ErrorContext(r.Context(), "control plane request failed", "operation", op.Name, "error", err)
 			}
+			problem(w, err)
 		})
 	}
 	static := consoleHandler(c)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		p := r.URL.Path
-		if !cleanPath(p) || strings.ContainsAny(p, "\\\x00") || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		switch {
+		case !cleanPath(p) || strings.ContainsAny(p, "\\\x00") || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f"):
 			problem(w, status(400))
-			return
-		}
-		if p != "/v1" && !strings.HasPrefix(p, "/v1/") {
+		case p != "/v1" && !strings.HasPrefix(p, "/v1/"):
 			static.ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(p, "/v1/upstream/outbound/") {
-			if c.Outbound != nil {
-				c.Outbound.ServeHTTP(w, r)
-				return
-			}
+		case !strings.HasPrefix(p, "/v1/upstream/outbound/"):
+			w.Header().Set("Cache-Control", "no-store")
+			mux.ServeHTTP(&problemWriter{ResponseWriter: w}, r)
+		case c.Outbound == nil:
 			problem(w, status(503))
-			return
+		default:
+			c.Outbound.ServeHTTP(w, r)
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		mux.ServeHTTP(&problemWriter{ResponseWriter: w}, r)
 	})
 }
 
@@ -316,16 +311,8 @@ func (op route) input(r *http.Request) (Input, error) {
 	for _, k := range op.Path {
 		in.Path[k] = r.PathValue(k)
 	}
-	for _, k := range op.Query {
-		if len(q[k]) != 1 || q.Get(k) == "" {
-			return in, status(400)
-		}
-	}
-	for _, k := range op.Header {
-		v := r.Header.Get(k)
-		if len(r.Header.Values(k)) != 1 || strings.TrimSpace(v) == "" || strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
-			return in, status(400)
-		}
+	if !op.validParameters(q, r.Header) {
+		return in, status(400)
 	}
 	if op.Media == "" {
 		return in, nil
@@ -349,17 +336,41 @@ func (op route) input(r *http.Request) (Input, error) {
 		in.Attachment = b
 		return in, nil
 	}
+	if err := op.validateJSON(b); err != nil {
+		return in, err
+	}
+	in.Body = b
+	return in, nil
+}
+
+// validParameters requires exactly one usable value for each named parameter.
+func (op route) validParameters(q url.Values, header http.Header) bool {
+	for _, k := range op.Query {
+		if len(q[k]) != 1 || q.Get(k) == "" {
+			return false
+		}
+	}
+	for _, k := range op.Header {
+		v := header.Get(k)
+		if len(header.Values(k)) != 1 || strings.TrimSpace(v) == "" || strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func (op route) validateJSON(b []byte) error {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
 	if !utf8.Valid(b) || !json.Valid(b) || decoder.Decode(&v) != nil || v == nil {
-		return in, explain.New(status(400), "請求內容不是有效的 JSON。")
+		return explain.New(status(400), "請求內容不是有效的 JSON。")
 	}
-	if op.schema != nil {
-		if err := op.schema.Validate(v); err != nil {
-			return in, explain.New(status(400), "請求內容不符合 API 規格："+invalidField(err)+"。")
-		}
+	if op.schema == nil {
+		return nil
 	}
-	in.Body = b
-	return in, nil
+	if err := op.schema.Validate(v); err != nil {
+		return explain.New(status(400), "請求內容不符合 API 規格："+invalidField(err)+"。")
+	}
+	return nil
 }
