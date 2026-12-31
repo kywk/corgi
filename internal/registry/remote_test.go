@@ -94,6 +94,27 @@ func TestDiscover(t *testing.T) {
 	}
 }
 
+// cutOff answers with a body that ends without an error once the request times
+// out, as net/http may do when the deadline races with the read.
+type cutOff struct{ ctx context.Context }
+
+func (c cutOff) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(cutOff{r.Context()})}, nil
+}
+
+func (c cutOff) Read([]byte) (int, error) {
+	<-c.ctx.Done()
+	return 0, io.EOF
+}
+
+func TestDiscoverTimeoutWithCleanEOF(t *testing.T) {
+	remote := Remote{CardURL: "https://agent.invalid/card", Timeout: time.Millisecond}
+	_, err := remote.Discover(t.Context(), &http.Client{Transport: cutOff{}}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidCard) {
+		t.Fatalf("error = %v, want a timeout", err)
+	}
+}
+
 func TestInterfacePolicy(t *testing.T) {
 	allowHTTP, err := httpkit.ParseUpstreamAllowlist("agent.invalid")
 	if err != nil {

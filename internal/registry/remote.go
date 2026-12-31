@@ -119,6 +119,11 @@ func (r Remote) Discover(ctx context.Context, client *http.Client, approved *Rev
 	if err != nil {
 		return Discovery{}, fmt.Errorf("registry: read card: %w", err)
 	}
+	// A canceled read may still end with a clean EOF. The card is then cut off,
+	// not invalid.
+	if err := ctx.Err(); err != nil {
+		return Discovery{}, fmt.Errorf("registry: read card: %w", err)
+	}
 	if len(body) > MaxCardBytes {
 		return Discovery{}, ErrCardTooLarge
 	}
