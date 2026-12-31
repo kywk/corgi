@@ -1,4 +1,6 @@
 import { ApiError, type Client, type Fields, type Operation } from './api';
+import { rebuildOnLocale } from './i18n/locale';
+import { t } from './i18n/rules';
 
 /** 補上契約無法表達的操作知識：後果、預設值、不需要使用者處理的欄位。 */
 export interface ActionRule {
@@ -24,7 +26,7 @@ export interface ActionRule {
   finish?: (request: { values: Fields; body?: unknown }, prepared: Fields, client: Client) => void | Promise<void>;
 }
 
-const limitHelp = { rateLimitRps: '0 表示不限制。', maxConcurrency: '0 表示不限制。' };
+const limitHelp = () => ({ rateLimitRps: t('zeroUnlimited'), maxConcurrency: t('zeroUnlimited') });
 
 async function draftOf(client: Client, values: Fields): Promise<Fields | undefined> {
   try {
@@ -45,7 +47,7 @@ async function editableDraft(client: Client, values: Fields): Promise<Fields> {
 
 async function publishableDraft(client: Client, values: Fields): Promise<Fields> {
   const draft = await draftOf(client, values);
-  if (!draft) throw Error('目前沒有草稿可以發布。請先編輯草稿。');
+  if (!draft) throw Error(t('noDraft'));
   return { expectedDraftVersion: draft.draftVersion };
 }
 
@@ -76,164 +78,166 @@ const taskBudgetVersion: ActionRule['finish'] = async ({ values, body }, _, clie
   next.expectedVersion = ((await client.execute('getTaskBudget', query)) as Fields).version;
 };
 
-const subjectHelp = '工作區、Key 或專案的識別碼，已帶入你選擇的對象。';
-const amountHelp = '單位與 Agent 回報的費用相同。';
+const subjectHelp = () => t('subjectId');
 
-export const rules: Partial<Record<Operation, ActionRule>> = {
+const buildRules = (): Partial<Record<Operation, ActionRule>> => ({
   createProject: {
-    done: '已新增專案',
-    help: { slug: '小寫英數與連字號，留白由系統產生。', ...limitHelp },
+    done: t('createProject.done'),
+    help: { slug: t('createProject.slug'), ...limitHelp() },
   },
-  updateProject: { done: '已更新專案', help: limitHelp },
+  updateProject: { done: t('updateProject.done'), help: limitHelp() },
   createWorkspace: {
-    done: '已新增工作區',
-    note: '建立後你是唯一的成員。發布需要另一位管理者覆核，請到「成員」加入。',
-    help: { id: '建立後不能更改。可用英數、點、底線、冒號與連字號。' },
+    done: t('createWorkspace.done'),
+    note: t('createWorkspace.note'),
+    help: { id: t('createWorkspace.id') },
   },
-  updateWorkspace: { done: '已更名' },
+  updateWorkspace: { done: t('renamed') },
   putWorkspaceStatus: {
-    done: '已變更工作區狀態',
+    done: t('putWorkspaceStatus.done'),
     internal: ['status'],
-    note: '封存前要先封存所有專案。封存期間，這個工作區的 Key 都無法使用。',
+    note: t('putWorkspaceStatus.note'),
   },
   putConsumerProjectStatus: {
     danger: true,
-    done: '已封存專案',
+    done: t('archiveProject.done'),
     fixed: { status: 'archived' },
-    note: '封存後，用戶端無法再呼叫這個專案，管理台也不提供還原。',
+    note: t('archiveProject.note'),
   },
-  updateSubprojectPolicy: { done: '已更新建立政策', help: { accessClient: '選擇要調整建立權限的用戶端。' } },
-  adminRenameSubproject: { done: '已更名' },
+  updateSubprojectPolicy: { done: t('subprojectPolicy.done'), help: { accessClient: t('subprojectPolicy.client') } },
+  adminRenameSubproject: { done: t('renamed') },
   adminArchiveSubproject: {
     danger: true,
-    done: '已封存子專案',
-    note: '封存後，用戶端無法再使用這個子專案，管理台也不提供還原。',
+    done: t('archiveSubproject.done'),
+    note: t('archiveSubproject.note'),
   },
-  createSubprojectAccess: { done: '已新增授權', help: { denied: '選「是」會擋下這個用戶端，優先於其他授權。' } },
-  updateSubprojectAccess: { done: '已調整授權', help: { denied: '選「是」會擋下這個用戶端，優先於其他授權。' } },
+  createSubprojectAccess: { done: t('grantAdded'), help: { denied: t('grantDenied') } },
+  updateSubprojectAccess: { done: t('grantUpdated'), help: { denied: t('grantDenied') } },
   putAccessClient: {
-    done: '已儲存用戶端授權',
+    done: t('putAccessClient.done'),
     defaults: ({ projectId }) => ({ enabled: true, revision: 0, grants: [projectId ? { projectId, enabled: true } : {}] }),
-    help: { targets: '每行填一個發布別名，填 * 代表整個專案。', accessClient: '以 ac_ 開頭，建立後不能更改。' },
+    help: { targets: t('targets'), accessClient: t('putAccessClient.id') },
   },
   revokeAllClientKeys: {
     danger: true,
-    done: '已撤銷全部 Key',
-    note: '這個用戶端的所有 Key 會立即失效，使用中的服務會中斷，而且無法復原。',
+    done: t('revokeAll.done'),
+    note: t('revokeAll.note'),
   },
   issueWorkspaceKey: {
-    done: '已核發 Key',
+    done: t('issueKey.done'),
     defaults: ({ actor, projectId }) => ({
       revision: 0,
       owner: actor,
       grants: [projectId ? { projectId, enabled: true } : {}],
     }),
     help: {
-      owningTeam: '英數、點、底線、冒號或連字號。',
-      accessClient: '留白會建立新的用戶端。',
-      targets: '每行填一個發布別名，填 * 代表整個專案。',
-      ...limitHelp,
+      owningTeam: t('code'),
+      accessClient: t('issueKey.client'),
+      targets: t('targets'),
+      ...limitHelp(),
     },
   },
-  updateGovernedWorkspaceKey: { done: '已更新 Key', help: limitHelp },
+  updateGovernedWorkspaceKey: { done: t('updateKey.done'), help: limitHelp() },
   rotateWorkspaceKey: {
-    done: '已輪替 Key',
+    done: t('rotateKey.done'),
     defaults: { overlapDays: 7 },
-    note: '會產生新的 Key。並用期間新舊 Key 都有效，期滿後舊 Key 自動失效。',
-    help: { overlapDays: '填 0 會讓舊 Key 立即失效。' },
+    note: t('rotateKey.note'),
+    help: { overlapDays: t('rotateKey.overlap') },
   },
-  suspendWorkspaceKey: { done: '已暫停 Key', note: '暫停後呼叫會被拒絕，可以隨時恢復。' },
-  resumeWorkspaceKey: { done: '已恢復 Key' },
-  claimWorkspaceKeyOwnership: { done: '已認領 Key', note: '你會成為這把 Key 的持有人。' },
-  revokeWorkspaceKey: { danger: true, done: '已撤銷 Key', note: '這把 Key 會立即失效，而且無法復原。' },
-  createAgentGroup: { done: '已新增群組', help: { alias: '用戶端呼叫時使用的名稱。' } },
-  updateAgentGroup: { done: '已更新群組', note: '成員或順序改變後要重新送審。核准前，用戶端仍使用目前發布的版本。' },
+  suspendWorkspaceKey: { done: t('suspendKey.done'), note: t('suspendKey.note') },
+  resumeWorkspaceKey: { done: t('resumeKey.done') },
+  claimWorkspaceKeyOwnership: { done: t('claimKey.done'), note: t('claimKey.note') },
+  revokeWorkspaceKey: { danger: true, done: t('revokeKey.done'), note: t('revokeKey.note') },
+  createAgentGroup: { done: t('createGroup.done'), help: { alias: t('createGroup.alias') } },
+  updateAgentGroup: { done: t('updateGroup.done'), note: t('updateGroup.note') },
   requestReleaseReview: {
-    title: '送交覆核',
-    done: '已送交覆核',
-    note: '另一位管理者核准後才會生效。原因會顯示給覆核人。',
-    help: { action: '「發布」用於尚未核准的版本，核准後取代目前的版本。「啟用」用於恢復先前停用的版本。' },
+    title: t('review'),
+    done: t('review.done'),
+    note: t('review.note'),
+    help: { action: t('review.action') },
     finish: reviewedRevision,
   },
-  approveReleaseReview: { done: '已核准', note: '核准後立即生效。' },
-  rejectReleaseReview: { done: '已退回', note: '申請會退回給送審人，原因會一併顯示。' },
+  approveReleaseReview: { done: t('approve.done'), note: t('approve.note') },
+  rejectReleaseReview: { done: t('reject.done'), note: t('reject.note') },
   createProjectAgentResource: {
-    done: '已建立草稿',
-    note: '先存成草稿，發布後才能掛載到上游 Agent。',
+    done: t('createResource.done'),
+    note: t('createResource.note'),
     defaults: { changeReasonCode: 'initial-draft' },
-    help: { slug: '小寫英數與連字號。', changeReasonCode: '英數、點、底線、冒號或連字號。' },
+    help: { slug: t('createResource.slug'), changeReasonCode: t('code') },
   },
   putProjectAgentResourceDraft: {
-    done: '已儲存草稿',
+    done: t('editDraft.done'),
     defaults: { changeReasonCode: 'content-update' },
-    help: { changeReasonCode: '英數、點、底線、冒號或連字號。' },
+    help: { changeReasonCode: t('code') },
     prepare: editableDraft,
   },
   publishProjectAgentResource: {
-    done: '已發布新版本',
-    note: '會把目前的草稿發布成新版本。已掛載的 Agent 沿用原本的版本，要到 Agent 的「技能與 Harness」改用新版本並送交覆核。',
+    done: t('publishResource.done'),
+    note: t('publishResource.note'),
     prepare: publishableDraft,
   },
   archiveProjectAgentResource: {
     danger: true,
-    done: '已封存',
+    done: t('archiveResource.done'),
     defaults: { changeReasonCode: 'retired' },
-    note: '封存後不能再掛載到其他 Agent，管理台也不提供還原。已掛載的 Agent 不受影響，要停止使用內容請撤銷版本。',
+    note: t('archiveResource.note'),
   },
   revokeProjectAgentResourceVersion: {
-    title: '撤銷版本',
+    title: t('revokeVersion'),
     danger: true,
-    done: '已撤銷版本',
+    done: t('revokeVersion.done'),
     defaults: { changeReasonCode: 'content-withdrawn' },
-    help: { changeReasonCode: '英數、點、底線、冒號或連字號。' },
-    note: '撤銷後無法復原。掛載這個版本的 Agent 會停止接收新任務，直到改用其他版本並通過覆核。執行中的任務會做完。',
+    help: { changeReasonCode: t('code') },
+    note: t('revokeVersion.note'),
   },
   putWorkspaceMember: {
-    done: '已儲存成員',
-    note: '「成員」角色只能管理下方指派的專案，其他角色涵蓋整個工作區。',
-    help: { userId: '管理者帳號的識別碼，由平台管理員在「管理者帳號」建立。' },
+    done: t('putMember.done'),
+    note: t('putMember.note'),
+    help: { userId: t('putMember.user') },
   },
-  deleteWorkspaceMember: { danger: true, done: '已移除成員', note: '對方會立即失去這個工作區與其中所有專案的權限。帳號仍保留。' },
+  deleteWorkspaceMember: { danger: true, done: t('deleteMember.done'), note: t('deleteMember.note') },
   createAdminUser: {
-    done: '已新增帳號',
-    note: '建立後還沒有任何權限，請到工作區的「成員」指定角色。',
-    help: { id: '會記錄在稽核中，建立後不能更改。', directorySubject: '以公司帳號登入時，用來對應這個帳號。需要先設定 LDAP。' },
+    done: t('createUser.done'),
+    note: t('createUser.note'),
+    help: { id: t('createUser.id'), directorySubject: t('createUser.dn') },
   },
   updateAdminUser: {
-    done: '已更新帳號',
-    note: '停用會立即結束這個帳號的所有登入。',
-    help: { directorySubject: '以公司帳號登入時，用來對應這個帳號。' },
+    done: t('updateUser.done'),
+    note: t('updateUser.note'),
+    help: { directorySubject: t('updateUser.dn') },
   },
   putTaskBudget: {
-    done: '已設定任務預算',
-    note: '同一個對象、週期與幣別只有一份預算，送出後會取代原本的設定。',
+    done: t('taskBudget.done'),
+    note: t('taskBudget.note'),
     defaults: { expectedVersion: 0, currency: 'TWD' },
     internal: ['expectedVersion'],
-    help: { subjectId: subjectHelp, currency: '三碼大寫幣別，例如 TWD。', limitMicros: `預算每天或每月自動重新計算，${amountHelp}` },
+    help: { subjectId: subjectHelp(), currency: t('taskBudget.currency'), limitMicros: t('taskBudget.limit') },
     finish: taskBudgetVersion,
   },
-  getTaskBudget: { defaults: { currency: 'TWD' }, help: { subjectId: subjectHelp } },
+  getTaskBudget: { defaults: { currency: 'TWD' }, help: { subjectId: subjectHelp() } },
   putCostBudget: {
-    done: '已設定成本預算',
+    done: t('costBudget.done'),
     internal: ['expectedVersion'],
-    help: { warningMicros: `費用達到這個金額時提醒，${amountHelp}`, limitMicros: `達到後依上方設定處理，${amountHelp}` },
+    help: { warningMicros: t('costBudget.warning'), limitMicros: t('costBudget.limit') },
     prepare: currentCostBudget,
     finish: costBudgetVersion,
   },
   rotateConsumerEventSecret: {
-    done: '已輪替簽章金鑰',
-    note: '新金鑰只顯示一次。接下來 24 小時，每次投遞會同時附上新、舊金鑰的簽章，請在期限內讓接收端換用新金鑰。',
+    done: t('rotateSecret.done'),
+    note: t('rotateSecret.note'),
   },
-  redeliverConsumerEvent: { done: '已排入投遞', note: '同一個事件會再送一次，事件 ID 不變。' },
+  redeliverConsumerEvent: { done: t('redeliver.done'), note: t('redeliver.note') },
   putConsumerEventSubscription: {
-    done: '已儲存訂閱',
+    done: t('subscription.done'),
     defaults: { enabled: true },
     required: ['workspaceId', 'projectId'],
     // 所屬專案是訂閱的識別，換掉會另建一筆，因此只在新增時選擇。
     internal: ['workspaceId', 'projectId'],
-    help: { url: '必須是網際網路上連得到的 HTTPS 網址，啟用時會實際連線檢查。', id: '自訂識別碼，建立後不能更改。' },
+    help: { url: t('subscription.url'), id: t('subscription.id') },
   },
-};
+});
+/** 說明含文字，切換語言時重建。 */
+export let rules = buildRules();
+rebuildOnLocale(() => (rules = buildRules()));
 
 export const internalFields = new Set([
   'revision', 'expectedRevision', 'expectedDraftVersion', 'baseRevision', 'idempotencyKey', 'targetType', 'targetId', 'kind',

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { Client } from '../api';
+import { t } from '../i18n/upstream';
 import { Badge, ErrorNotice } from '../components/feedback';
 import { RawJson } from '../details';
+import { join } from '../i18n/locale';
 import { Labelled } from '../form-controls';
 import { authConfig, type AgentPath, type AuthValues } from './auth-fields';
 import type { ProbeUpstreamAgentResponse } from './helpers';
@@ -9,11 +11,11 @@ import type { ProbeUpstreamAgentResponse } from './helpers';
 function ProbeResult({ result }: { result: ProbeUpstreamAgentResponse }) {
   return (
     <div className="probe-result">
-      <Badge tone={result.valid ? 'good' : 'bad'}>{result.valid ? '連線成功' : '連線失敗'}</Badge>
+      <Badge tone={result.valid ? 'good' : 'bad'}>{result.valid ? t('probe.ok') : t('probe.failed')}</Badge>
       {result.error && <p>{result.error}</p>}
-      {result.interfaces.length > 0 && <p>支援介面：{result.interfaces.join('、')}</p>}
-      {result.extensions.length > 0 && <p>擴充功能：{result.extensions.join('、')}</p>}
-      {result.valid && <RawJson value={result.agentCard} title="Agent Card 內容" />}
+      {result.interfaces.length > 0 && <p>{t('probe.interfaces', { names: join(result.interfaces) })}</p>}
+      {result.extensions.length > 0 && <p>{t('probe.extensions', { names: join(result.extensions) })}</p>}
+      {result.valid && <RawJson value={result.agentCard} title={t('probe.card')} />}
     </div>
   );
 }
@@ -58,7 +60,7 @@ export function CardProbe({
 
   return (
     <div className="probe">
-      <Labelled title="Agent Card 網址" help="測試連線會讀取這份 Card，並帶入端點網址。">
+      <Labelled title={t('cardUrl')} help={t('cardUrl.help')}>
         <input
           type="url"
           value={cardUrl}
@@ -67,7 +69,7 @@ export function CardProbe({
         />
       </Labelled>
       <button type="button" disabled={busy || !cardUrl.trim()} onClick={probe}>
-        {busy ? '測試中…' : '測試連線'}
+        {busy ? t('probe.testing') : t('probe.test')}
       </button>
       <div aria-live="polite">
         {error !== undefined && <ErrorNotice error={error} />}

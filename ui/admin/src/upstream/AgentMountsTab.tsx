@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { message, type Client } from '../api';
+import type { Client } from '../api';
 import { Time } from '../cells';
+import { t } from '../i18n/upstream';
 import { Badge, ErrorNotice, toast } from '../components/feedback';
 import { Labelled } from '../form-controls';
 import { term } from '../format';
@@ -26,10 +27,10 @@ function VersionSelect({ item, path, onChange }: { item: Item; path: AgentPath; 
   // 目前的版本可能已撤銷或尚未載入，保留選項才不會在儲存時被換掉。
   const options = usable.includes(item.revision) ? usable : [item.revision, ...usable];
   return (
-    <select aria-label={`${item.name}的版本`} value={item.revision} onChange={(e) => onChange(Number(e.target.value))}>
+    <select aria-label={t('mount.versionOf', { name: item.name })} value={item.revision} onChange={(e) => onChange(Number(e.target.value))}>
       {options.map((revision) => (
         <option key={revision} value={revision}>
-          第 {revision} 版{revision === item.latestRevision ? '（最新）' : ''}
+          {t(revision === item.latestRevision ? 'versionLatest' : 'version', { n: revision })}
         </option>
       ))}
     </select>
@@ -38,13 +39,13 @@ function VersionSelect({ item, path, onChange }: { item: Item; path: AgentPath; 
 
 /** 已儲存的版本才有交付與載入紀錄。 */
 function LoadStatus({ mount }: { mount: AgentMount | undefined }) {
-  if (!mount) return <small>尚未儲存</small>;
+  if (!mount) return <small>{t('mount.unsaved')}</small>;
   return (
     <>
       {mount.status === 'revoked' && <Badge value="revoked" />}
       {mount.archived && <Badge value="archived" />}
       <small>
-        最近交付 <Time value={mount.lastAssignedAt} ago />，最近確認載入 <Time value={mount.lastConfirmedAt} ago />
+        {t.rich('mount.loaded', { assigned: <Time value={mount.lastAssignedAt} ago />, confirmed: <Time value={mount.lastConfirmedAt} ago /> })}
       </small>
     </>
   );
@@ -68,14 +69,14 @@ function MountRow({ item, index, count, saved, path, onVersion, onMove, onRemove
       </div>
       <VersionSelect item={item} path={path} onChange={onVersion} />
       <div className="mount-actions">
-        <button type="button" className="quiet" aria-label={`上移${item.name}`} disabled={!index} onClick={() => onMove(index - 1)}>
-          上移
+        <button type="button" className="quiet" aria-label={t('mount.upName', { name: item.name })} disabled={!index} onClick={() => onMove(index - 1)}>
+          {t('mount.up')}
         </button>
-        <button type="button" className="quiet" aria-label={`下移${item.name}`} disabled={index === count - 1} onClick={() => onMove(index + 1)}>
-          下移
+        <button type="button" className="quiet" aria-label={t('mount.downName', { name: item.name })} disabled={index === count - 1} onClick={() => onMove(index + 1)}>
+          {t('mount.down')}
         </button>
-        <button type="button" className="quiet" aria-label={`移除${item.name}`} onClick={onRemove}>
-          移除
+        <button type="button" className="quiet" aria-label={t('mount.removeName', { name: item.name })} onClick={onRemove}>
+          {t('remove')}
         </button>
       </div>
     </li>
@@ -88,8 +89,8 @@ function AddMount({ items, path, onAdd }: { items: Item[]; path: AgentPath; onAd
   const free = data?.resources.filter((r) => r.latestRevision > 0 && !items.some((item) => item.resourceId === r.resourceId)) ?? [];
   const chosen = free.find((resource) => resource.resourceId === picked);
   if (error !== undefined) return <ErrorNotice error={error} retry={reload} />;
-  if (items.length >= maxMounts) return <p className="faint">最多掛載 {maxMounts} 項。</p>;
-  if (data && !free.length) return <p className="faint">沒有其他可以掛載的項目。先在「技能與 Harness」頁新增並發布。</p>;
+  if (items.length >= maxMounts) return <p className="faint">{t('mount.max', { n: maxMounts })}</p>;
+  if (data && !free.length) return <p className="faint">{t('mount.noneFree')}</p>;
   function add() {
     if (!chosen) return;
     onAdd({ resourceId: chosen.resourceId, revision: chosen.latestRevision, kind: chosen.kind, name: chosen.name, latestRevision: chosen.latestRevision });
@@ -97,18 +98,18 @@ function AddMount({ items, path, onAdd }: { items: Item[]; path: AgentPath; onAd
   }
   return (
     <div className="mount-add">
-      <Labelled title="加入技能或 Harness">
+      <Labelled title={t('mount.add')}>
         <select value={chosen ? picked : ''} onChange={(e) => setPicked(e.target.value)}>
-          <option value="">請選擇</option>
+          <option value="">{t('choose')}</option>
           {free.map((resource) => (
             <option key={resource.resourceId} value={resource.resourceId}>
-              {resource.name}（{term(resource.kind)}）
+              {t('nameWithDetail', { name: resource.name, detail: term(resource.kind) })}
             </option>
           ))}
         </select>
       </Labelled>
       <button type="button" disabled={!chosen} onClick={add}>
-        加入
+        {t('mount.addAction')}
       </button>
     </div>
   );
@@ -124,24 +125,24 @@ interface TabProps {
 
 function useMounts({ client, path, detail, onSaved, onDirty }: TabProps) {
   const [items, setItems] = useState(() => detail.resources.map(itemOf));
-  const [state, setState] = useState({ busy: false, dirty: false, error: '', notice: '' });
+  const [state, setState] = useState({ busy: false, dirty: false, error: undefined as unknown, notice: '' });
   function change(next: Item[], notice: string) {
     setItems(next);
-    setState((now) => ({ ...now, dirty: true, error: '', notice }));
+    setState((now) => ({ ...now, dirty: true, error: undefined, notice }));
     onDirty(true);
   }
   async function save() {
     if (state.busy) return;
-    setState((now) => ({ ...now, busy: true, error: '' }));
+    setState((now) => ({ ...now, busy: true, error: undefined }));
     const resources = items.map(({ resourceId, revision }) => ({ resourceId, revision }));
     try {
       await client.call('updateUpstreamAgent', { path: { ...path, agentId: detail.id }, body: { expectedRevision: detail.revision, resources } });
       onDirty(false);
-      toast('已儲存，送交覆核並核准後才會生效');
+      toast(t('mount.saved'));
       onSaved();
       setState((now) => ({ ...now, busy: false, dirty: false }));
     } catch (err) {
-      setState((now) => ({ ...now, busy: false, error: message(err) }));
+      setState((now) => ({ ...now, busy: false, error: err }));
     }
   }
   return { items, change, save, ...state };
@@ -155,8 +156,8 @@ export function AgentMountsTab(props: TabProps) {
   return (
     <div className="mounts">
       <p>
-        Gateway 派工時會把這些版本的全文依序交給 Agent。變更會產生新版本，核准前用戶端仍使用原本的版本。
-        {detail.connectionMode === 'direct' && '直連 Agent 的 Agent Card 必須宣告支援掛載。'}
+        {t('mount.help')}
+        {detail.connectionMode === 'direct' && t('mount.directHelp')}
       </p>
       {items.length > 0 ? (
         <ol>
@@ -166,22 +167,22 @@ export function AgentMountsTab(props: TabProps) {
               {...{ item, index, path }}
               count={items.length}
               saved={saved(item)}
-              onVersion={(revision) => change(items.with(index, { ...item, revision }), `${item.name}改用第 ${revision} 版`)}
-              onMove={(to) => change(moved(items, index, to), `${item.name}移到第 ${to + 1} 項`)}
-              onRemove={() => change(items.toSpliced(index, 1), `已移除${item.name}`)}
+              onVersion={(revision) => change(items.with(index, { ...item, revision }), t('mount.changedTo', { name: item.name, version: revision }))}
+              onMove={(to) => change(moved(items, index, to), t('mount.movedTo', { name: item.name, position: to + 1 }))}
+              onRemove={() => change(items.toSpliced(index, 1), t('mount.removed', { name: item.name }))}
             />
           ))}
         </ol>
       ) : (
-        <p className="faint">還沒有掛載任何技能或 Harness。</p>
+        <p className="faint">{t('mount.empty')}</p>
       )}
-      <AddMount items={items} path={path} onAdd={(item) => change([...items, item], `已加入${item.name}`)} />
+      <AddMount items={items} path={path} onAdd={(item) => change([...items, item], t('mount.added', { name: item.name }))} />
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {error && <ErrorNotice error={error} />}
+      {error !== undefined && <ErrorNotice error={error} />}
       <button type="button" className="primary" disabled={busy || !dirty} onClick={save}>
-        {busy ? '儲存中…' : '儲存掛載'}
+        {busy ? t('saving') : t('mount.save')}
       </button>
     </div>
   );

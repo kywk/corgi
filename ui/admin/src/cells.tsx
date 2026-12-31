@@ -1,8 +1,10 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { Fields } from './api';
+import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { CostBudgets } from './cost-budgets';
 import { formatDate, formatMicros, formatRelative, term } from './format';
+import { join } from './i18n/locale';
 import { millisecondsPerDay } from './keys/key-lifecycle';
 
 /** 識別碼對應名稱，讓清單顯示人看得懂的對象。 */
@@ -15,7 +17,7 @@ export function Named({ id }: { id: unknown }) {
 }
 
 export function Time({ value, ago }: { value: unknown; ago?: boolean }) {
-  if (typeof value !== 'string') return <span className="faint">{ago ? '尚無紀錄' : '—'}</span>;
+  if (typeof value !== 'string') return <span className="faint">{ago ? t('noRecord') : '—'}</span>;
   const exact = formatDate(value);
   return (
     <time dateTime={value} title={exact}>
@@ -25,13 +27,13 @@ export function Time({ value, ago }: { value: unknown; ago?: boolean }) {
 }
 
 function Expiry({ value }: { value: unknown }) {
-  if (typeof value !== 'string') return '不會到期';
+  if (typeof value !== 'string') return t('neverExpires');
   const left = Date.parse(value) - Date.now();
   const soon = left > 0 && left <= 30 * millisecondsPerDay;
   return (
     <>
       <Time value={value} />
-      {soon && <Badge tone="warn">{formatRelative(value)}到期</Badge>}
+      {soon && <Badge tone="warn">{t('expiresWhen', { time: formatRelative(value) })}</Badge>}
     </>
   );
 }
@@ -39,11 +41,8 @@ function Expiry({ value }: { value: unknown }) {
 function ReviewRequest({ value }: { value: Fields }) {
   return (
     <>
-      {term(value.action)}
-      {term(value.targetType)} <Named id={value.targetId} />
-      <small>
-        第 {String(value.revision)} 版{value.reason ? `，${value.reason}` : ''}
-      </small>
+      {t.rich('reviewTarget', { action: term(value.action), target: term(value.targetType), name: <Named id={value.targetId} /> })}
+      <small>{t(value.reason ? 'reviewVersionWithReason' : 'reviewVersion', { version: value.revision, reason: value.reason })}</small>
     </>
   );
 }
@@ -52,7 +51,7 @@ const list = (value: unknown) => (Array.isArray(value) ? value : []);
 function Events({ value }: { value: unknown }) {
   const names = list(value).map(term);
   if (!names.length) return '—';
-  return <span title={names.join('、')}>{names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 種` : names.join('、')}</span>;
+  return <span title={join(names)}>{names.length > 2 ? t('eventTypes', { names: join(names.slice(0, 2)), n: names.length }) : join(names)}</span>;
 }
 
 type Render = (value: unknown, row: Fields) => ReactNode;
@@ -60,9 +59,9 @@ const code: Render = (value) => (value == null || value === '' ? '—' : <code>{
 const exact: Render = (value) => <Time value={value} />;
 const ago: Render = (value) => <Time value={value} ago />;
 const badge: Render = (value) => (value == null ? '—' : <Badge value={value} />);
-const words: Render = (value) => (value == null || value === '' ? '—' : term(value));
+const words: Render = (value) => (value == null || value === '' ? '—' : <span className="word">{term(value)}</span>);
 const named: Render = (value) => <Named id={value} />;
-const version: Render = (value) => (value ? `第 ${value} 版` : '尚未發布');
+const version: Render = (value) => (value ? t('version', { n: value }) : t('notPublished'));
 
 const renderers: Record<string, Render> = {
   id: code,
@@ -82,14 +81,14 @@ const renderers: Record<string, Render> = {
   nextAttemptAt: (value) => (value ? <Time value={value} ago /> : '—'),
   expiresAt: (value) => <Expiry value={value} />,
   // 投遞紀錄與覆核申請共用 pending，意思不同。
-  status: (value, row) => (row.eventId && value === 'pending' ? <Badge tone="warn">等待投遞</Badge> : badge(value, row)),
+  status: (value, row) => (row.eventId && value === 'pending' ? <Badge tone="warn">{t('deliveryPending')}</Badge> : badge(value, row)),
   outcome: badge,
   costBudgets: (value) => <CostBudgets value={value} />,
   state: badge,
-  enabled: (value) => <Badge tone={value ? 'good' : 'muted'}>{value ? '啟用中' : '未啟用'}</Badge>,
+  enabled: (value) => <Badge tone={value ? 'good' : 'muted'}>{value ? t('enabled') : t('notEnabled')}</Badge>,
   published: (value, row) => {
-    if (!value) return <Badge tone="muted">{row.publishableRevision ? '未發布' : '已停用'}</Badge>;
-    return row.publishableRevision ? <Badge tone="warn">已發布，新版本待核准</Badge> : <Badge tone="good">已發布</Badge>;
+    if (!value) return <Badge tone="muted">{row.publishableRevision ? t('unpublished') : t('disabled')}</Badge>;
+    return row.publishableRevision ? <Badge tone="warn">{t('newVersionPending')}</Badge> : <Badge tone="good">{t('published')}</Badge>;
   },
   publicationRevision: version,
   publishableRevision: version,
@@ -97,9 +96,9 @@ const renderers: Record<string, Render> = {
   role: words,
   environment: words,
   kind: words,
-  serving: (value) => (value ? <Badge tone="good">用戶端使用中</Badge> : '—'),
-  current: (value) => (value ? '是' : '否'),
-  projects: (value, row) => (row.role === 'member' ? `${list(value).length} 個專案` : '全部專案'),
+  serving: (value) => (value ? <Badge tone="good">{t('inUse')}</Badge> : '—'),
+  current: (value) => (value ? t('yes') : t('no')),
+  projects: (value, row) => (row.role === 'member' ? t('projects', { n: list(value).length }) : t('allProjects')),
   directorySubject: code,
   action: words,
   workspaceId: named,
@@ -108,8 +107,8 @@ const renderers: Record<string, Render> = {
   accessClient: named,
   revision: version,
   latestRevision: version,
-  grants: (value) => (list(value).length ? `${list(value).length} 個專案` : '未授權專案'),
-  agentIds: (value) => `${list(value).length} 個 Agent`,
+  grants: (value) => (list(value).length ? t('projects', { n: list(value).length }) : t('noProjects')),
+  agentIds: (value) => t('agents', { n: list(value).length }),
   eventTypes: (value) => <Events value={value} />,
   request: (value) => <ReviewRequest value={value as Fields} />,
   actor: (value) => String((value as Fields | undefined)?.id ?? '—'),
@@ -123,7 +122,7 @@ export function renderCell(column: string, row: Fields): ReactNode {
   const render = renderers[column];
   if (render) return render(value, row);
   if (value == null || value === '') return '—';
-  return typeof value === 'boolean' ? (value ? '是' : '否') : String(value);
+  return typeof value === 'boolean' ? (value ? t('yes') : t('no')) : String(value);
 }
 
 const numeric = new Set(['availableSlots', 'estimatedCostMicros']);

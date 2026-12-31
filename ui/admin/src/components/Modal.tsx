@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { t } from '../i18n/form';
 
 const supportsClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
 
@@ -45,7 +46,7 @@ function Heading({ id, title, subtitle, onClose }: { id: string; title: string; 
         {subtitle && <div className="modal-subtitle">{subtitle}</div>}
       </div>
       {onClose && (
-        <button type="button" className="icon-button" aria-label="關閉" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label={t('close')} onClick={onClose}>
           {cross}
         </button>
       )}

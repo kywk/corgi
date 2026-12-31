@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 
 const { checkRail, checkMenu } = require('./rail.cjs');
 const { checkTheme } = require('./theme.cjs');
+const { checkLocale } = require('./locale.cjs');
 const sizes = [[1440, 900], [390, 844], [1920, 1080], [1280, 800], [1024, 768], [720, 450], [320, 568]];
 const date = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 const project = { id: 'demo', name: '文件分析', slug: 'demo', status: 'active', createdAt: date(-500) };
@@ -14,6 +15,7 @@ const data = {
   reviews: { items: [{ reviewId: 'r1', requestedBy: 'reviewer', requestedAt: date(-2), status: 'pending',
     request: { targetType: 'upstreamAgent', action: 'publish', targetId: 'reader' } }] },
   'api-keys': { items: [{ lineageId: 'k1', name: '文件索引', owner: 'demo', expiresAt: date(96) }] },
+  costs: { items: [], budgets: [] },
   'upstream-agents': { items: [{ id: 'reader', name: '文件摘要', published: true,
     alias: 'reader', role: 'worker', availableSlots: 0, capacity: 4, modelProfile: 'demo', connectionMode: 'outbound', status: 'offline', lastSeenAt: date(-1) }] },
 };
@@ -39,6 +41,8 @@ const monitoring = {
   insights: { meta, items: [{ code: 'low_success', severity: 'warning', metric: 'agentSuccess', window: meta.window, samples: 100, value: 0.9, threshold: 0.95,
     tasks: Array.from({ length: 160 }, (_, i) => ({ workspaceId: 'lab', projectId: 'demo', taskId: 'task-' + i })) }] },
 };
+/** 資料本身的中文，不屬於介面文字。 */
+const known = ['示範工作區', '文件分析', '品質檢查', '文件摘要', '文件索引', '上游'];
 async function mock(page) {
   let signedIn = false;
   let assignments = [{ role: 'superadmin' }];
@@ -323,6 +327,7 @@ async function run(browser, [width, height]) {
       for (let size; (size = queue.shift());) await run(browser, size);
     }));
     await Promise.all([[1440, 900], [390, 844]].map((size) => checkTheme(browser, ...size, { mock, capture })));
+    await Promise.all([[1440, 900], [390, 844]].map((size) => checkLocale(browser, ...size, { mock, capture, known })));
   } finally {
     await browser.close();
   }

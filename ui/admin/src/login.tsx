@@ -1,21 +1,22 @@
 import { useContext, useState } from 'react';
-import { loginMessage, type Client, type Session } from './api';
+import { loginMessage, message, type Client, type Session } from './api';
 import splashSmall from './assets/brand/login-art-960.webp';
 import splash from './assets/brand/logo.webp';
 import { NavIcon } from './brand';
 import { PreferencesButton } from './preferences';
 import { DeploymentContext } from './deployment';
+import { t } from './i18n/shell';
 
 function TokenFields({ demo }: { demo?: boolean }) {
   const demoFill = import.meta.env.VITE_DEMO_MODE === '1' && Boolean(demo);
   return (
     <>
       <label className="field">
-        <span className="field-title">管理權杖</span>
+        <span className="field-title">{t('token')}</span>
         <span className="login-input">
           <NavIcon name="key" />
           <input
-            placeholder="請輸入管理權杖"
+            placeholder={t('token.placeholder')}
             name="token"
             type="password"
             defaultValue={import.meta.env.VITE_DEMO_MODE === '1' && demoFill ? 'corgi-demo-token' : undefined}
@@ -27,7 +28,7 @@ function TokenFields({ demo }: { demo?: boolean }) {
       </label>
       <label className="field">
         <span className="field-title">
-          登入原因<small>選填</small>
+          {t('reason')}<small>{t('optional')}</small>
         </span>
         <input
           name="reason"
@@ -44,11 +45,11 @@ function AccountFields({ demo, selectedRole }: { demo?: boolean; selectedRole?: 
   return (
     <>
       <label className="field">
-        企業帳號
+        {t('account')}
         <span className="login-input">
           <NavIcon name="user" />
           <input
-            placeholder="請輸入企業帳號"
+            placeholder={t('account.placeholder')}
             name="username"
             defaultValue={
               import.meta.env.VITE_DEMO_MODE === '1' && demoFill
@@ -64,11 +65,11 @@ function AccountFields({ demo, selectedRole }: { demo?: boolean; selectedRole?: 
         </span>
       </label>
       <label className="field">
-        密碼
+        {t('password')}
         <span className="login-input">
           <NavIcon name="lock" />
           <input
-            placeholder="請輸入密碼"
+            placeholder={t('password.placeholder')}
             name="password"
             type="password"
             defaultValue={import.meta.env.VITE_DEMO_MODE === '1' && demoFill ? 'corgi-demo-pass' : undefined}
@@ -90,7 +91,7 @@ function Splash() {
   );
 }
 
-export function Login({ client, login, notice }: { client: Client; login: (session: Session) => void; notice: string }) {
+export function Login({ client, login, notice }: { client: Client; login: (session: Session) => void; notice?: unknown }) {
   const deployment = useContext(DeploymentContext);
   const { tokenLogin, accountLogin } = deployment;
   const demoIdentities = import.meta.env.VITE_DEMO_MODE === '1' ? deployment.demoIdentities : undefined;
@@ -100,18 +101,18 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
     import.meta.env.VITE_DEMO_MODE === '1' ? (demoIdentities?.[0]?.role ?? '') : '',
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(notice);
+  const [error, setError] = useState<{ cause: unknown; notice?: boolean } | undefined>(notice === undefined ? undefined : { cause: notice, notice: true });
 
   function switchMode() {
     setToken(!token);
-    setError('');
+    setError(undefined);
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const get = (key: string) => String(data.get(key) ?? '');
     setBusy(true);
-    setError('');
+    setError(undefined);
     try {
       const session =
         import.meta.env.VITE_DEMO_MODE === '1' && hasDemo
@@ -139,7 +140,7 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
                 }));
       login(session);
     } catch (err) {
-      setError(loginMessage(err));
+      setError({ cause: err });
     } finally {
       setBusy(false);
     }
@@ -151,14 +152,14 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
       <section className="login-brand ds-art">
         <Splash />
         <strong>Corgi</strong>
-        <span>Agent Gateway 管理台</span>
+        <span>{t('product')}</span>
       </section>
       <form key={String(token)} onSubmit={submit}>
-        <h1>登入管理台</h1>
+        <h1>{t('signInTitle')}</h1>
         {import.meta.env.VITE_DEMO_MODE === '1' && hasDemo && demoIdentities && (
           <label className="field" htmlFor="demo-identity">
             <span className="field-title">
-              示範身分<small>合成資料展示</small>
+              {t('demoIdentity')}<small>{t('demoData')}</small>
             </span>
             <select
               id="demo-identity"
@@ -182,16 +183,16 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
         )}
         {error && (
           <p role="alert" className="alert">
-            {error}
+            {error.notice ? message(error.cause) : loginMessage(error.cause)}
           </p>
         )}
         <button className="primary" disabled={busy}>
-          {busy ? '登入中…' : '登入'} <NavIcon name="arrow" />
+          {busy ? t('signingIn') : t('signIn')} <NavIcon name="arrow" />
         </button>
         {tokenLogin && accountLogin && (
           <button type="button" className="quiet" disabled={busy} onClick={switchMode}>
             <NavIcon name={token ? 'user' : 'key'} />
-            {token ? '使用企業帳號登入' : '使用管理權杖登入'}
+            {token ? t('useAccount') : t('useToken')}
           </button>
         )}
       </form>

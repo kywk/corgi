@@ -1,12 +1,13 @@
 import type { LeaveGuard } from '../unsaved-changes';
+import { t } from '../i18n/form';
 
 /** 表單底部：平時是取消與送出，有未儲存內容要離開時改為確認。 */
 export function FormFooter({
   guard,
   busy,
   submit,
-  busyText = '處理中…',
-  cancel = '取消',
+  busyText = t('working'),
+  cancel = t('cancel'),
   danger = false,
   onLeave,
 }: {
@@ -21,12 +22,12 @@ export function FormFooter({
   if (guard.leaving)
     return (
       <footer className="modal-foot" role="alert">
-        <span>內容尚未儲存，要放棄嗎？</span>
+        <span>{t('unsaved')}</span>
         <button type="button" className="danger" onClick={onLeave}>
-          放棄變更
+          {t('discard')}
         </button>
         <button type="button" className="primary" autoFocus onClick={guard.stay}>
-          繼續編輯
+          {t('keepEditing')}
         </button>
       </footer>
     );

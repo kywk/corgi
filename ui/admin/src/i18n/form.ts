@@ -1,0 +1,63 @@
+import { common, commonEn } from './common';
+import { translator, type English } from './locale';
+
+/** 表單、對話框與通知。 */
+const zh = {
+  ...common,
+  picked: '已選 {n} 項',
+  pickedRequired: '已選 {n} 項，至少選一項',
+  copyName: '複製{name}',
+  finished: '{title}完成',
+  copySecret: '請現在複製並存放到機密管理工具。關閉後無法再次查看，遺失時只能重新輪替。',
+  savedClose: '我已保存，關閉',
+  queryResult: '查詢結果',
+  removeRow: '移除第 {n} 筆',
+  addRow: '加入{name}',
+  minItems: '「{name}」至少要有 {n} 項',
+  unchanged: '不變更',
+  onePerLine: '每行一項',
+  clearCurrent: '清除目前的設定',
+  unsaved: '內容尚未儲存，要放棄嗎？',
+  keepEditing: '繼續編輯',
+  'needs.workspace': '請先選擇工作區',
+  'needs.project': '請先選擇工作區與專案',
+  optionsFailed: '選項載入失敗',
+  optionsLoading: '載入選項中…',
+  searchOptions: '搜尋選項',
+  noOptions: '沒有符合的選項',
+  reloadOptions: '重新載入選項',
+  copy: '複製',
+  copied: '已複製',
+  copyFailed: '無法複製，請手動選取',
+};
+
+const en: English<typeof zh> = {
+  ...commonEn,
+  picked: '{n} selected',
+  pickedRequired: '{n} selected, select at least one',
+  copyName: 'Copy {name}',
+  finished: '{title}: done',
+  copySecret: 'Copy this now and store it in your secrets manager. You cannot view it again after closing. If you lose it, you must rotate it.',
+  savedClose: 'I saved it, close',
+  queryResult: 'Query result',
+  removeRow: 'Remove item {n}',
+  addRow: 'Add {name}',
+  minItems: { one: '"{name}" needs at least {n} item', other: '"{name}" needs at least {n} items' },
+  unchanged: 'No change',
+  onePerLine: 'One per line',
+  clearCurrent: 'Clear current setting',
+  unsaved: 'You have unsaved changes. Discard them?',
+  keepEditing: 'Keep editing',
+  'needs.workspace': 'Select a workspace first',
+  'needs.project': 'Select a workspace and project first',
+  optionsFailed: 'Could not load options',
+  optionsLoading: 'Loading options…',
+  searchOptions: 'Search options',
+  noOptions: 'No matching options',
+  reloadOptions: 'Reload options',
+  copy: 'Copy',
+  copied: 'Copied',
+  copyFailed: 'Could not copy. Select the text manually',
+};
+
+export const t = translator(zh, en);

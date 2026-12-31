@@ -149,11 +149,12 @@ button:hover:not(:disabled) {
 .danger {
   color: var(--bad);
 }
-.danger:hover:not(:disabled) {
+.danger:hover:not(:disabled, .primary) {
   background: var(--bad-soft);
   border-color: var(--bad);
 }
-.primary.danger {
+.primary.danger,
+.primary.danger:hover:not(:disabled) {
   color: var(--ds-on-accent);
   background: var(--bad);
   border-color: var(--bad);

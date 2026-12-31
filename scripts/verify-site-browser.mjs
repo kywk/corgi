@@ -56,7 +56,7 @@ try {
     await page.goto(url.href);
     const frame = page.frameLocator('#preview iframe');
     const heading = (name) => frame.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
-    await heading('總覽');
+    await heading('Overview');
     assert.equal(await frame.locator('#sidebar').isVisible(), false);
     assert.equal(await frame.locator('.topbar [aria-controls="sidebar"]').isVisible(), false);
     assert.deepEqual(await page.locator('.frame-bar > *').evaluateAll((items) => items.map(el => el.className)),
@@ -71,6 +71,10 @@ try {
       if (width < 1280) await page.click('#nav-toggle');
       for (const link of ['.frame-links a', '.nav-demo', '.repo-link']) assert(await page.isVisible(link));
       await page.click(`[data-locale="${locale}"]`);
+      // 預覽跟著官網語言，不重新載入，也不改動 Demo 自己的偏好。
+      await heading(locale === 'en' ? 'Overview' : '總覽');
+      assert.equal(await frame.locator('html').getAttribute('lang'), locale);
+      assert.equal(await page.evaluate(() => localStorage.getItem('dogstack.locale')), null);
       await checkTypography(page);
       if (width < 1280) {
         await page.keyboard.press('Escape');
@@ -144,6 +148,10 @@ try {
     assert.equal(await approve.count(), 1);
     await page.click('[data-reset-preview]');
     await approve.nth(1).waitFor();
+    // 重設與重新整理後仍是官網目前的語言。
+    await heading('雙人覆核');
+    await page.reload();
+    await heading('總覽');
     await page.click('#workbench a[href="./demo/"]');
     await page.locator('#demo-identity').waitFor();
     assert.deepEqual(errors, []);

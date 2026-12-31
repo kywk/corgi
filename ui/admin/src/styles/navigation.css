@@ -192,7 +192,7 @@ kbd {
 @media (max-width: 600px) {
   .search-trigger { padding: 8px; flex: none; }
   .search-trigger kbd { display: none; }
-  .search-trigger span { position: absolute; clip-path: inset(50%); }
+  .search-trigger span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (pointer: coarse) {
   .search-trigger { min-width: 44px; justify-content: center; }

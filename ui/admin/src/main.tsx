@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ApiError, createClient, message, type Session } from './api';
+import { ApiError, createClient, type Session } from './api';
 import { DeploymentContext, loadDeployment, unknownDeployment } from './deployment';
 import { SkeletonRows } from './components/feedback';
+import { useLocale } from './i18n/locale';
+import { t } from './i18n/shell';
 import { Login } from './login';
 import { ResourcesContext, createResources } from './resources';
 import { Shell } from './shell';
@@ -17,7 +19,12 @@ import './styles/dogstack.css';
 function App() {
   const [session, setSession] = useState<Session | null>();
   const [deployment, setDeployment] = useState(unknownDeployment);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<unknown>();
+  const language = useLocale();
+  const signedOut = session === null;
+  useEffect(() => {
+    if (signedOut) document.title = t(import.meta.env.VITE_DEMO_MODE === '1' ? 'demoTitle' : 'appTitle');
+  }, [signedOut, language]);
   const { client, resources, end } = useMemo(() => {
     const end = () => {
       resources.clear();
@@ -32,7 +39,7 @@ function App() {
     client
       .call('getAdminSession', {})
       .catch((err) => {
-        if (!(err instanceof ApiError && err.problem.status === 401)) setNotice(message(err));
+        if (!(err instanceof ApiError && err.problem.status === 401)) setNotice(err);
         return null;
       })
       .then((found) => settings.then(() => setSession(found)));
@@ -51,7 +58,7 @@ function App() {
           client={client}
           notice={notice}
           login={(value) => {
-            setNotice('');
+            setNotice(undefined);
             setSession(value);
           }}
         />

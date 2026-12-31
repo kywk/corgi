@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import type { Fields } from './api';
 import { Named, renderCell } from './cells';
+import { t } from './i18n/list';
 import { CopyButton } from './components/feedback';
 import { formatDate, formatMicros, formatRelative, isTimestamp, term } from './format';
+import { locale } from './i18n/locale';
 import { label } from './labels';
 
 const identifiers = /(?:^id|Id|accessClient|alias|slug|maskedKey|url|Sha256|directorySubject)$/;
@@ -14,10 +16,10 @@ const meaningfulWhenEmpty = new Set(['expiresAt', 'lastUsedAt', 'lastSeenAt']);
 const isEmpty = (value: unknown) => value == null || value === '';
 
 function Scalar({ name, value }: { name: string; value: string | number | boolean }) {
-  if (typeof value === 'boolean') return value ? '是' : '否';
-  if (value === 0 && unlimitedAtZero.has(name)) return '不限制';
-  if (typeof value === 'number') return value.toLocaleString('zh-TW');
-  if (isTimestamp(value)) return `${formatDate(value)}（${formatRelative(value)}）`;
+  if (typeof value === 'boolean') return value ? t('yes') : t('no');
+  if (value === 0 && unlimitedAtZero.has(name)) return t('unlimited');
+  if (typeof value === 'number') return value.toLocaleString(locale());
+  if (isTimestamp(value)) return t('timeWithRelative', { time: formatDate(value), relative: formatRelative(value) });
   if (name.endsWith('Micros')) return formatMicros(value);
   if (!identifiers.test(name)) return term(value);
   return (
@@ -29,7 +31,7 @@ function Scalar({ name, value }: { name: string; value: string | number | boolea
 }
 
 function List({ name, items }: { name: string; items: unknown[] }) {
-  if (!items.length) return '無';
+  if (!items.length) return t('none');
   if (typeof items[0] !== 'object')
     return (
       <ul className="tags">
@@ -65,7 +67,7 @@ export function FieldList({ value, skip = [] }: { value: Fields; skip?: string[]
 }
 
 /** 展開時才序列化，避免每次開啟詳情都處理整份資料。 */
-export function RawJson({ value, title = '原始 JSON' }: { value: unknown; title?: string }) {
+export function RawJson({ value, title = t('rawJson') }: { value: unknown; title?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="raw" onToggle={(e) => setOpen(e.currentTarget.open)}>

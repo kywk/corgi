@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message, type Client } from './api';
 import { CorgiMark, NavIcon } from './brand';
+import { t } from './i18n/shell';
 import type { NavigationPage as Page } from './pages';
 import { Preferences } from './preferences';
 import { pageLink, type Route } from './router';
@@ -60,17 +61,17 @@ type Props = {
 
 function useLogout({ client, logout }: Pick<Props, 'client' | 'logout'>) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   async function leave() {
     if (pending) return;
     setPending(true);
-    setError('');
+    setError(undefined);
     try {
       await client.call('logoutAdminSession', {});
       logout();
     } catch (err) {
       setPending(false);
-      setError(message(err));
+      setError(err);
     }
   }
   return { pending, error, leave };
@@ -81,11 +82,11 @@ type AccountProps = { actor: string; signOut: ReturnType<typeof useLogout> };
 function Account({ actor, signOut: { pending, error, leave } }: AccountProps) {
   return (
     <>
-      <small>個人</small>
+      <small>{t('personal')}</small>
       <div className="identity"><NavIcon name="user" />{actor}</div>
-      {error && <p role="alert" className="alert">{error}</p>}
+      {error !== undefined && <p role="alert" className="alert">{message(error)}</p>}
       <button type="button" className="danger" aria-disabled={pending} onClick={leave}>
-        <NavIcon name="logout" />{pending ? '登出中…' : '登出'}
+        <NavIcon name="logout" />{pending ? t('signingOut') : t('signOut')}
       </button>
     </>
   );
@@ -119,8 +120,8 @@ function More({ pages, route, navigation, actor, signOut }: MoreProps) {
         dismiss();
       }
     }}>
-      <button ref={trigger} type="button" aria-expanded={open} aria-label="更多功能" onClick={() => { trigger.current?.focus(); setOpen(!open); }}>
-        <NavIcon name="more" /><span>更多功能</span>
+      <button ref={trigger} type="button" aria-expanded={open} aria-label={t('more')} onClick={() => { trigger.current?.focus(); setOpen(!open); }}>
+        <NavIcon name="more" /><span>{t('more')}</span>
       </button>
       {open && (
         <div className="utilities">
@@ -134,8 +135,8 @@ function More({ pages, route, navigation, actor, signOut }: MoreProps) {
 }
 
 const groups = [
-  { title: '工作區', slugs: ['workspaces', 'projects'] },
-  { title: '管理', slugs: ['members', 'users', 'audit'] },
+  { get title() { return t('workspace'); }, slugs: ['workspaces', 'projects'] },
+  { get title() { return t('manage'); }, slugs: ['members', 'users', 'audit'] },
 ];
 
 function Shortcuts({ pages, route, onSelect }: Pick<Props, 'pages' | 'route'> & { onSelect: () => void }) {
@@ -162,9 +163,9 @@ function Links({ route, page, pages, navigation }: Props) {
   useLayoutEffect(() => {
     nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }, [current]);
-  const home = { slug: '', title: '總覽', icon: 'home' as const, section: '' };
+  const home = { slug: '', title: t('overview'), icon: 'home' as const, section: '' };
   return (
-    <nav ref={nav} aria-label="主要導覽">
+    <nav ref={nav} aria-label={t('mainNav')}>
       {[home, ...pages].map((item) => (
         <div key={item.slug}>
           {item.section && <small>{item.section}</small>}
@@ -191,10 +192,10 @@ export function Sidebar(props: Props) {
   const body = (
     <>
       <div className="brand-row">
-        <a className="brand" aria-label="Corgi 首頁" href={pageLink('', props.route)} onClick={close}>
+        <a className="brand" aria-label={t('home')} href={pageLink('', props.route)} onClick={close}>
           <CorgiMark /><span>Corgi</span>
         </a>
-        {mobile && <button className="icon-button" aria-label="關閉導覽" onClick={close}><NavIcon name="close" /></button>}
+        {mobile && <button className="icon-button" aria-label={t('closeNav')} onClick={close}><NavIcon name="close" /></button>}
       </div>
       <Links {...props} />
       <More {...props} signOut={signOut} />
@@ -202,7 +203,7 @@ export function Sidebar(props: Props) {
   );
   if (!mobile) return <aside id="sidebar">{body}</aside>;
   return (
-    <dialog id="sidebar" ref={dialog} aria-label="導覽" onCancel={close}
+    <dialog id="sidebar" ref={dialog} aria-label={t('nav')} onCancel={close}
       onClick={(event) => { if (event.clientX > event.currentTarget.getBoundingClientRect().right) close(); }}>
       {expanded && body}
     </dialog>

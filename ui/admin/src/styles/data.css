@@ -28,6 +28,10 @@ td {
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
+/* 英文列舉值較長，欄寬不足時不從字中斷開。 */
+.word:lang(en) {
+  white-space: nowrap;
+}
 :is(th, td):first-child {
   padding-left: var(--inset, 20px);
 }

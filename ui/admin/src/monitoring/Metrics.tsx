@@ -1,6 +1,7 @@
 import { hasCapacity, OpenAttempts } from './Live';
 import { DataTable } from '../components/DataTable';
-import { basis, clock, duration, levels, metrics, missing, missingReason, number, outcomes, percent, period, rate, sample, unit } from './format';
+import { t } from '../i18n/monitoring';
+import { basis, clock, duration, levels, metrics, missing, missingReason, number, outcomes, percent, period, rate, sample, countTitle } from './format';
 import type { Distribution, Level, Summary, Live } from './types';
 
 export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string; completeSince?: Summary['completeSince'] };
@@ -11,15 +12,15 @@ export function Totals({
   const prior = previous && metrics(previous, level);
   const slots = live?.agents;
   const cells = [
-    [unit(level) + '數', number(main.count), prior && number(prior.count)],
+    [countTitle(level), number(main.count), prior && number(prior.count)],
     [
-      level === 'service' ? '服務成功率' : '成功率',
+      level === 'service' ? t('serviceSuccessRate') : t('successRate'),
       rate(main.results.success),
       prior && rate(prior.results.success),
       sample(main.results.success),
     ],
     [
-      level === 'agent' ? '平均嘗試耗時' : '平均總響應',
+      level === 'agent' ? t('averageAttempt') : t('averageResponse'),
       duration(main.duration.averageMs),
       prior && duration(prior.duration.averageMs),
       sample(main.duration.coverage),
@@ -33,18 +34,18 @@ export function Totals({
             {title}
             <strong>{value}</strong>
             {hint && <small>{hint}</small>}
-            {before && <small>前期 {before}</small>}
+            {before && <small>{t('previousValue', { value: before })}</small>}
           </div>
         ))}
         {live && (
           <>
             <OpenAttempts live={live} />
             <div>
-              占用 / 總槽位
+              {t('slotsTotal')}
               <strong>
                 {!incompleteCapacity && slots?.length && slots.every(hasCapacity)
                   ? slots.reduce((n, s) => n + s.occupied, 0) + ' / ' + slots.reduce((n, s) => n + s.slots, 0)
-                  : '資料不足'}
+                  : t('notEnough')}
               </strong>
             </div>
           </>
@@ -55,11 +56,11 @@ export function Totals({
         {previous && (
           <>
             <br />
-            前期 {period(previous.window, zone)}
+            {t('previousValue', { value: period(previous.window, zone) })}
           </>
         )}
         <br />
-        {basis(level)} 成功率為成功數 / 有效樣本，耗時列出有效筆數 / 總筆數。
+        {basis(level)} {t('basis.note')}
       </p>
     </>
   );
@@ -68,27 +69,27 @@ export function Totals({
 function Durations({ summary: s }: { summary: Summary }) {
   type Row = Distribution & { name: string };
   const rows = [
-    { name: '總響應', ...s.response },
-    { name: '排隊', ...s.queue },
-    { name: '執行嘗試', ...s.attemptDuration },
+    { name: t('response'), ...s.response },
+    { name: t('queue'), ...s.queue },
+    { name: t('attemptRun'), ...s.attemptDuration },
   ];
   return (
     <DataTable
-      caption="耗時分布"
+      caption={t('durations')}
       rows={rows}
       rowKey={(r) => r.name}
       rowName={(r) => r.name}
       columns={[
-        { key: 'name', label: '項目', render: (r) => r.name },
+        { key: 'name', label: t('item'), render: (r) => r.name },
         ...(['averageMs', 'p50Ms', 'p95Ms', 'p99Ms', 'totalMs'] as const).map((key, i) => ({
           key,
-          label: ['平均', 'P50', 'P95', 'P99', '累計'][i],
+          label: [t('average'), 'P50', 'P95', 'P99', t('total')][i],
           numeric: true,
-          render: (r: Row) => (r.coverage.numerator ? duration(r[key]) : missing),
+          render: (r: Row) => (r.coverage.numerator ? duration(r[key]) : missing()),
         })),
         {
           key: 'coverage',
-          label: '涵蓋率',
+          label: t('coverage'),
           numeric: true,
           render: (r) => (
             <>
@@ -108,15 +109,19 @@ export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
   const rates = [results.failure, s.retryRate, s.reassignmentRate, s.firstSuccessRate, results.coverage];
   return (
     <>
-      <h3>計數與結果</h3>
+      <h3>{t('countsAndResults')}</h3>
       <p>
-        外部呼叫 {number(s.externalCalls)} · 內部委派 {number(s.delegations)} · 執行嘗試 {number(s.attempts)} · 每小時完成{' '}
-        {number(s.completedPerHour)} 筆
+        {t('totals', {
+          calls: number(s.externalCalls),
+          delegations: number(s.delegations),
+          attempts: number(s.attempts),
+          perHour: number(s.completedPerHour),
+        })}
       </p>
       <div className="mon-grid">
         {rates.map((r, i) => (
           <div key={i}>
-            {['失敗率', '重試率', '改派率', '首次成功率', '結果涵蓋率'][i]}
+            {[t('failureRate'), t('retryRate'), t('reassignmentRate'), t('firstSuccessRate'), t('resultCoverage')][i]}
             <strong>{rate(r)}</strong>
             <small>{sample(r)}</small>
           </div>
@@ -126,25 +131,31 @@ export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
         {Object.entries(results.outcomes ?? {})
           .map(([key, n]) => (outcomes[key] ?? key) + ' ' + n)
           .join(' · ')}{' '}
-        · 連續失敗 {s.consecutiveFailures} 次
+        · {t('consecutiveFailures', { n: s.consecutiveFailures })}
       </p>
-      <h3>耗時分布</h3>
+      <h3>{t('durations')}</h3>
       <Durations summary={s} />
-      <h3>執行容量</h3>
+      <h3>{t('runCapacity')}</h3>
       {c.missingReason || c.busyRate == null ? (
         <p>{missingReason(c.missingReason || 'incomplete_capacity')}</p>
       ) : (
         <p>
-          時間加權忙碌率 {percent(c.busyRate)}（占用 {number(c.occupiedSlotSeconds)} / {number(c.slotSeconds)} 槽秒）·
-          尖峰並行 {c.peakConcurrency} · 平均閒置 {seconds(c.averageIdleSeconds)} · 飽和{' '}
-          {seconds(c.saturatedSeconds)} / {c.saturationPeriods} 次 · 最長高負載{' '}
-          {seconds(c.longestHighLoadSeconds)}
+          {t('capacity.summary', {
+            busy: percent(c.busyRate),
+            used: number(c.occupiedSlotSeconds),
+            total: number(c.slotSeconds),
+            peak: c.peakConcurrency,
+            idle: seconds(c.averageIdleSeconds),
+            saturated: seconds(c.saturatedSeconds),
+            n: c.saturationPeriods,
+            longest: seconds(c.longestHighLoadSeconds),
+          })}
         </p>
       )}
-      {!dates.length && <small>完整資料起始日未知</small>}
+      {!dates.length && <small>{t('completeSince.unknown')}</small>}
       {dates.map(([metric, date]) => (
         <small key={metric}>
-          {metric} 完整資料起始日 {clock(zone)(date)}
+          {t('completeSince', { metric, date: clock(zone)(date) })}
         </small>
       ))}
     </>

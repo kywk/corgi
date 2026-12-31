@@ -1,4 +1,5 @@
 import type { components } from '../generated/api-types';
+import { t } from '../i18n/upstream';
 
 export type UpstreamAgentSummary = components['schemas']['UpstreamAgentSummary'];
 export type UpstreamAgentDetail = components['schemas']['UpstreamAgentDetail'];
@@ -15,13 +16,6 @@ export type MountResource = components['schemas']['MountResource'];
 export type AgentResource = components['schemas']['AgentResource'];
 export type AgentResourceVersion = components['schemas']['AgentResourceVersion'];
 export type UpstreamCrewMember = components['schemas']['UpstreamCrewMember'];
-
-export const authTypeLabels: Record<UpstreamAuthType, string> = {
-  none: '不需要認證',
-  bearer: 'Bearer Token',
-  api_key_header: 'API Key 標頭',
-  oauth2_client_credentials: 'OAuth2 用戶端憑證',
-};
 
 export function credentialState(
   cred: UpstreamAgentCredential,
@@ -86,12 +80,12 @@ export function buildSkillSnippet(role: UpstreamAgentRole): string {
       ? 'corgi_wait_task, corgi_report_progress, corgi_request_input, corgi_complete_task, corgi_list_workers, corgi_delegate_task'
       : 'corgi_wait_task, corgi_report_progress, corgi_request_input, corgi_complete_task';
   return [
-    '# Skill 路徑：skills/corgi-agent/SKILL.md',
-    `# 角色：${role}`,
-    `# 可用 MCP 工具：${tools}`,
+    t('skill.path'),
+    t('skill.role', { role }),
+    t('skill.tools', { tools }),
     '',
-    '1. 將專案根目錄的 skills/corgi-agent/SKILL.md 掛載或複製到您的開源 Agent Skill 目錄。',
-    '2. 依上方 MCP 設定啟動 corgi-bridge mcp，並以環境變數 CORGI_AGENT_TOKEN 傳入憑證（切勿把 Token 寫入 Prompt）。',
-    '3. Agent 啟動後依 SKILL.md 持續呼叫 corgi_wait_task 接單，並於完成時呼叫 corgi_complete_task。',
+    t('skill.step1'),
+    t('skill.step2'),
+    t('skill.step3'),
   ].join('\n');
 }

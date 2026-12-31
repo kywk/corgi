@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { message, type Client } from '../api';
+import type { Client } from '../api';
+import { t } from '../i18n/upstream';
 import { ErrorNotice } from '../components/feedback';
 import { FormFooter } from '../components/FormFooter';
 import { Modal } from '../components/Modal';
@@ -50,13 +51,13 @@ function requestBody({ mode, role, alias, name, cardUrl, endpoint, auth, credent
 }
 
 const modes: { id: UpstreamConnectionMode; title: string; help: string }[] = [
-  { id: 'direct', title: '直連', help: 'Gateway 主動連到 Agent 的 A2A 網址。' },
-  { id: 'outbound', title: '外連', help: 'Agent 用憑證連回 Gateway，適合在內網或個人電腦執行。' },
+  { id: 'direct', get title() { return t('direct'); }, get help() { return t('direct.help'); } },
+  { id: 'outbound', get title() { return t('outbound'); }, get help() { return t('outbound.help'); } },
 ];
 function ModePicker({ draft, set }: SectionProps) {
   return (
     <fieldset className="plain">
-      <legend>連線方式</legend>
+      <legend>{t('connection')}</legend>
       {modes.map(({ id, title, help }) => (
         <label key={id} className="check">
           <input type="radio" name="mode" checked={draft.mode === id} onChange={() => set({ mode: id })} />
@@ -82,12 +83,12 @@ function DirectSection({ draft, set, client, path }: SectionProps & { client: Cl
     <>
       <AuthFields value={draft.auth} onChange={(auth) => set({ auth })} />
       {draft.auth.authType !== 'none' && (
-        <Labelled title="上游憑證" required>
+        <Labelled title={t('upstreamCredential')} required>
           <input type="password" required autoComplete="new-password" value={draft.credential} onChange={(e) => set({ credential: e.target.value })} />
         </Labelled>
       )}
       <CardProbe {...{ client, path }} auth={draft.auth} credential={draft.credential} cardUrl={draft.cardUrl} onCardUrl={(cardUrl) => set({ cardUrl })} onResult={fill} />
-      <Labelled title="A2A 端點網址" required={needsEndpoint} help="有填 Agent Card 網址時可以留白。">
+      <Labelled title={t('endpoint')} required={needsEndpoint} help={t('endpoint.optional')}>
         <input type="url" required={needsEndpoint} value={draft.endpoint} placeholder="https://agent.example/a2a" onChange={(e) => set({ endpoint: e.target.value })} />
       </Labelled>
     </>
@@ -97,19 +98,19 @@ function DirectSection({ draft, set, client, path }: SectionProps & { client: Cl
 function IdentitySection({ draft, set }: SectionProps) {
   return (
     <>
-      <Labelled title="顯示名稱" required>
-        <input required value={draft.name} placeholder="文件摘要專員" onChange={(e) => set({ name: e.target.value })} />
+      <Labelled title={t('displayName')} required>
+        <input required value={draft.name} placeholder={t('displayName.example')} onChange={(e) => set({ name: e.target.value })} />
       </Labelled>
-      <Labelled title="發布別名" required help="用戶端呼叫時使用的名稱，建立後不能更改。">
+      <Labelled title={t('publishedAlias')} required help={t('alias.help')}>
         <input required value={draft.alias} placeholder="summary-worker" autoCapitalize="none" spellCheck={false} onChange={(e) => set({ alias: e.target.value })} />
       </Labelled>
-      <Labelled title="角色" required help="工頭可以把任務分派給工班。">
+      <Labelled title={t('role')} required help={t('role.help')}>
         <select value={draft.role} onChange={(e) => set({ role: e.target.value as UpstreamAgentRole })}>
-          <option value="worker">工班</option>
-          <option value="manager">工頭</option>
+          <option value="worker">{t('worker')}</option>
+          <option value="manager">{t('manager')}</option>
         </select>
       </Labelled>
-      <Labelled title="同時執行上限" required>
+      <Labelled title={t('maxConcurrency')} required>
         <input type="number" min={1} required value={draft.capacity} onChange={(e) => set({ capacity: e.target.valueAsNumber || 1 })} />
       </Labelled>
     </>
@@ -129,7 +130,7 @@ export function CreateUpstreamModal({
 }) {
   const [draft, setDraft] = useState(emptyDraft);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const guard = useLeaveGuard(busy, onClose);
   const section: SectionProps = { draft, set: (change) => setDraft((now) => ({ ...now, ...(typeof change === 'function' ? change(now) : change) })) };
 
@@ -137,26 +138,26 @@ export function CreateUpstreamModal({
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setError('');
+    setError(undefined);
     try {
       const created = await client.call('createUpstreamAgent', { path, body: requestBody(draft) });
       leaveAfter(() => guard.setDirty(false), () => onCreated(created));
     } catch (err) {
-      setError(message(err));
+      setError(err);
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="新增上游 Agent" onDismiss={guard.dismiss}>
+    <Modal title={t('create')} onDismiss={guard.dismiss}>
       <form onSubmit={submit} onInput={() => guard.setDirty(true)}>
         <div className="modal-body">
           <ModePicker {...section} />
           {draft.mode === 'direct' && <DirectSection {...section} client={client} path={path} />}
           <IdentitySection {...section} />
-          {error && <ErrorNotice error={error} />}
+          {error !== undefined && <ErrorNotice error={error} />}
         </div>
-        <FormFooter guard={guard} busy={busy} submit="新增上游 Agent" busyText="新增中…" onLeave={onClose} />
+        <FormFooter guard={guard} busy={busy} submit={t('create')} busyText={t('creating')} onLeave={onClose} />
       </form>
     </Modal>
   );

@@ -1,13 +1,6 @@
+import { t } from '../i18n/monitoring';
 import type { Query } from './types';
-export const presets = {
-  recent: '近 24 小時',
-  today: '今天',
-  yesterday: '昨天',
-  week: '本週',
-  seven: '近 7 天',
-  month: '近 30 天',
-  custom: '自訂期間',
-};
+export const presets = t.group('period.');
 const day = 86400000;
 const iso = (time: number) => new Date(time).toISOString();
 // 用 UTC 的欄位存放工作區牆鐘時間，再依目標日期的時差轉回實際時間。

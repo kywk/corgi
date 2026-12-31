@@ -1,3 +1,4 @@
+import { t } from '../i18n/upstream';
 import { ResourceMonitor } from '../monitoring/Monitoring';
 import { useCallback, useState } from 'react';
 import type { Client, Fields } from '../api';
@@ -26,10 +27,10 @@ function Summary({ detail }: { detail: Detail }) {
       <Badge value={detail.status} />
       {renderCell('published', detail as unknown as Fields)}
       <CardBadge agent={detail} />
-      {detail.resources.some((mount) => mount.status === 'revoked') && <Badge tone="bad">掛載了已撤銷的版本</Badge>}
-      {!detail.enabled && <Badge tone="warn">暫停派工</Badge>}
+      {detail.resources.some((mount) => mount.status === 'revoked') && <Badge tone="bad">{t('revokedMount')}</Badge>}
+      {!detail.enabled && <Badge tone="warn">{t('paused')}</Badge>}
       <span>
-        {term(detail.connectionMode)}，{term(detail.role)}，第 {detail.revision} 版
+        {t('summary', { connection: term(detail.connectionMode), role: term(detail.role), version: detail.revision })}
       </span>
     </>
   );
@@ -38,12 +39,12 @@ function Summary({ detail }: { detail: Detail }) {
 function LeaveNotice({ fresh, onDiscard, onStay }: { fresh: boolean; onDiscard: () => void; onStay: () => void }) {
   return (
     <div className="leave" role="alert">
-      <span>{fresh ? '憑證只會顯示這一次，確定已經保存了嗎？' : '設定尚未儲存，要放棄嗎？'}</span>
+      <span>{fresh ? t('leave.credential') : t('leave.settings')}</span>
       <button type="button" className="danger" onClick={onDiscard}>
-        {fresh ? '已保存，關閉' : '放棄變更'}
+        {fresh ? t('leave.saved') : t('discard')}
       </button>
       <button type="button" className="primary" autoFocus onClick={onStay}>
-        返回
+        {t('back')}
       </button>
     </div>
   );
@@ -67,12 +68,12 @@ function usePending(onClose: () => void) {
 }
 
 const tabsFor = (detail: Detail): Tab<DetailTab>[] => [
-  { id: 'runtime', title: '執行狀態', icon: 'tasks' },
-  { id: 'performance', title: '執行效能', icon: 'usage' },
-  { id: 'history', title: '任務歷程', icon: 'history' },
-  { id: 'mounts', title: '技能與 Harness', icon: 'agent-resources' },
-  { id: 'settings', title: '設定', icon: 'settings' },
-  ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: '憑證與接入', icon: 'key' as const }] : []),
+  { id: 'runtime', title: t('tab.runtime'), icon: 'tasks' },
+  { id: 'performance', title: t('tab.performance'), icon: 'usage' },
+  { id: 'history', title: t('taskHistory'), icon: 'history' },
+  { id: 'mounts', title: t('skillsAndHarness'), icon: 'agent-resources' },
+  { id: 'settings', title: t('settings'), icon: 'settings' },
+  ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: t('tab.credentials'), icon: 'key' as const }] : []),
 ];
 
 export function UpstreamAgentDetail({
@@ -96,7 +97,7 @@ export function UpstreamAgentDetail({
   const { pending, fresh, leaving, setDirty, setFresh, setLeaving, discard, guard } = usePending(onClose);
 
   return (
-    <Modal variant="drawer" wide title={detail?.name ?? '上游 Agent'} subtitle={detail && <Summary detail={detail} />} onDismiss={() => guard(onClose)}>
+    <Modal variant="drawer" wide title={detail?.name ?? t('upstreamAgent')} subtitle={detail && <Summary detail={detail} />} onDismiss={() => guard(onClose)}>
       {leaving && <LeaveNotice fresh={fresh} onDiscard={discard} onStay={() => setLeaving(false)} />}
       <div className="modal-body">
         {error !== undefined && <ErrorNotice error={error} retry={reload} />}
@@ -105,7 +106,7 @@ export function UpstreamAgentDetail({
           <>
             <DataEndpoints projectId={path.projectId} alias={detail.alias} />
             <div>
-              <Tabs label="Agent 詳情" tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
+              <Tabs label={t('details')} tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
                 {tab === 'runtime' && <AgentRuntimeTab detail={detail} />}
                 {(tab === 'performance' || tab === 'history') && (
                   <ResourceMonitor scope={path} filter={{ agentId }} level="agent" history={tab === 'history'} />

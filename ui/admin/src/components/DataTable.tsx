@@ -1,5 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { inline, perLocale } from '../i18n/locale';
 import { Menu, type MenuItem } from './Menu';
+import { t } from '../i18n/list';
 
 export interface Column<T> {
   key: string;
@@ -14,24 +16,24 @@ function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: numb
   const pages = Math.ceil(total / pageSize);
   if (pages < 2) return null;
   return (
-    <nav className="pager" aria-label="分頁">
+    <nav className="pager" aria-label={t('pagination')}>
       <span>
-        第 {page * pageSize + 1} 到 {Math.min(total, (page + 1) * pageSize)} 筆，共 {total} 筆
+        {t('range', { from: page * pageSize + 1, to: Math.min(total, (page + 1) * pageSize), total })}
       </span>
       <button type="button" disabled={!page} onClick={() => onPage(page - 1)}>
-        上一頁
+        {t('previous')}
       </button>
       <button type="button" disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>
-        下一頁
+        {t('next')}
       </button>
     </nav>
   );
 }
 
-const collator = new Intl.Collator('zh-TW', { numeric: true });
+const collator = perLocale((locale) => new Intl.Collator(locale, { numeric: true }));
 
 function compare(a: string | number, b: string | number) {
-  return typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(String(a), String(b));
+  return typeof a === 'number' && typeof b === 'number' ? a - b : collator().compare(String(a), String(b));
 }
 
 interface RowActions<T> {
@@ -81,7 +83,7 @@ function Row<T>({ row, columns: [first, ...rest], rowName, onOpen, menu, inline 
       {(menu || inline) && (
         <td className="actions">
           {inline?.(row)}
-          {menu && <Menu label={`${rowName(row)} 的動作`} items={menu(row)} />}
+          {menu && <Menu label={t('rowActions', { name: rowName(row) })} items={menu(row)} />}
         </td>
       )}
     </tr>
@@ -110,15 +112,15 @@ function CardSort<T>({ caption, columns, sort, onSort }: {
   onSort: (sort?: Sort) => void;
 }) {
   const options = columns.filter((column) => column.sort).flatMap(({ key, label }) =>
-    [false, true].map((descending) => ({ key, descending, label: label + (descending ? '（降冪）' : '（升冪）') })),
+    [false, true].map((descending) => ({ key, descending, label: t(descending ? 'sortDescending' : 'sortAscending', { name: label }) })),
   );
   if (!options.length) return null;
   const selected = options.findIndex((o) => o.key === sort?.key && o.descending === sort.descending);
   return (
     <label className="card-sort">
-      排序
-      <select aria-label={caption + '排序'} value={selected} onChange={(e) => onSort(options[Number(e.target.value)])}>
-        <option value={-1}>原始順序</option>
+      {t('sort')}
+      <select aria-label={t('sortOf', { name: inline(caption) })} value={selected} onChange={(e) => onSort(options[Number(e.target.value)])}>
+        <option value={-1}>{t('originalOrder')}</option>
         {options.map((o, i) => <option key={i} value={i}>{o.label}</option>)}
       </select>
     </label>
@@ -170,7 +172,7 @@ export function DataTable<T>({
               ))}
               {hasActions && (
                 <th scope="col" className="actions">
-                  <span className="sr-only">動作</span>
+                  <span className="sr-only">{t('actions')}</span>
                 </th>
               )}
             </tr>

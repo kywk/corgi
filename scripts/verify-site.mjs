@@ -124,7 +124,7 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
   const routes = [...preview.matchAll(/data-wb-view="([^"]*)"/g)].map((match) => match[1]);
   assert(['', 'agents', 'reviews', 'monitor-live', 'task-history'].every((route) => routes.includes(route)),
     'Keep all five functional Demo routes');
-  assert(preview.includes('src="./demo/preview.html?theme=light#') && preview.includes('href="./demo/"'),
+  assert(preview.includes('src="./demo/preview.html?theme=light&amp;lang=en#') && preview.includes('href="./demo/"'),
     'Keep both the embedded and standalone Demo');
   if (!isRawSite && !errors.length) {
     const demo = fs.readFileSync(path.join(targetDir, 'demo/index.html'), 'utf8');

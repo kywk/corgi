@@ -3,6 +3,7 @@ import { internalFields, rules } from './action-rules';
 import type { Client, Fields, Operation } from './api';
 import { ResourceSelect, resourceKindForTarget, type ResourceKind } from './components/ResourceSelect';
 import { CheckboxGroup, Labelled, RepeatedGroup } from './form-controls';
+import { t } from './i18n/form';
 import { formOf } from './form-read';
 import { isMoney, isNullable, microsPerUnit, primaryType, resolve, type Schema } from './form-schema';
 import { term } from './format';
@@ -128,15 +129,15 @@ function Control({
   if (choices)
     return (
       <select {...shared} defaultValue={value} onChange={(e) => ctx.onFieldChange(leaf, e.currentTarget.value)}>
-        <option value="">{required ? '請選擇' : '不變更'}</option>
+        <option value="">{required ? t('choose') : t('unchanged')}</option>
         {choices.map((choice) => (
           <option key={String(choice)} value={String(choice)}>
-            {choice === true ? '是' : choice === false ? '否' : term(choice)}
+            {choice === true ? t('yes') : choice === false ? t('no') : term(choice)}
           </option>
         ))}
       </select>
     );
-  if (s.items) return <textarea {...shared} required={!!s.minItems && !disabled} rows={3} placeholder="每行一項" defaultValue={((initial ?? []) as string[]).join('\n')} />;
+  if (s.items) return <textarea {...shared} required={!!s.minItems && !disabled} rows={3} placeholder={t('onePerLine')} defaultValue={((initial ?? []) as string[]).join('\n')} />;
   if (isLongText(leaf)) return <textarea {...shared} rows={leaf === 'textBody' ? 12 : 3} maxLength={s.maxLength} defaultValue={value} />;
   const type = inputType(leaf, s);
   const scale = isMoney(leaf) ? microsPerUnit : 1;
@@ -176,7 +177,7 @@ function ValueField(props: FieldProps) {
       {field}
       <label className="check minor">
         <input type="checkbox" name={`${name}.clear`} checked={cleared} onChange={(e) => setCleared(e.target.checked)} />
-        清除目前的設定
+        {t('clearCurrent')}
       </label>
     </div>
   );

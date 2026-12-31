@@ -3,10 +3,12 @@ import type { Client, Fields, KeyEntry } from './api';
 import { NamesContext, isNumeric, renderCell } from './cells';
 import { useCostBudgets } from './cost-budgets';
 import { DataTable, type Column } from './components/DataTable';
+import { t } from './i18n/list';
 import { Empty, SkeletonRows } from './components/feedback';
 import { deferred } from './deferred';
 import { RowDrawer } from './row-drawer';
 import { searchText } from './format';
+import { inline, locale } from './i18n/locale';
 import { matchesKeyLifecycle, type KeyLifecycleFilter } from './keys/key-lifecycle';
 import { label } from './labels';
 import { ListError, ListTools, PageHeading, useRowSearch } from './list-tools';
@@ -49,16 +51,19 @@ function split(page: Page, data: unknown): { rows: Fields[]; meta: Fields } {
   return { rows: Array.isArray(items) ? items : [], meta };
 }
 
-/** 中文與英文名稱之間留一個空格。 */
-const spaced = (verb: string, title: string) => `${verb}${/^[A-Za-z]/.test(title) ? ' ' : ''}${title}`;
+/** 接在動詞後的名稱。中文句中遇到英文名稱時留一個空格。 */
+const object = ({ noun, title }: Page) => {
+  const name = noun ?? title;
+  return locale() === 'zh-TW' && /^[A-Za-z]/.test(name) ? ` ${name}` : inline(name);
+};
 
 function NoMatch() {
   return (
     <Empty
-      title="沒有符合條件的資料"
+      title={t('noMatch')}
       action={
         <button type="button" onClick={clearFilters}>
-          清除條件
+          {t('clearFilters')}
         </button>
       }
     />
@@ -71,7 +76,7 @@ function matchesDecision(row: Fields, decision: string | undefined, actor: strin
 }
 
 function countText(shown: number, loaded: number, limit?: number) {
-  return `${shown} 筆${limit && loaded >= limit ? `，只列出最近 ${limit} 筆` : ''}`;
+  return t(limit && loaded >= limit ? 'countLimited' : 'count', { n: shown, limit });
 }
 
 function useFiltered(rows: Fields[], query: string, filter: Record<string, string>, actor: string) {
@@ -108,7 +113,7 @@ function FirstUse({ page, onAction }: { page: Page; onAction: (action: Action) =
   const [first] = page.actions;
   return (
     <Empty
-      title={spaced('還沒有', page.noun ?? page.title)}
+      title={t('empty', { name: object(page) })}
       action={
         first && (
           <button type="button" onClick={() => onAction(first)}>
@@ -149,7 +154,7 @@ function RowTable({
     <DataTable
       // 條件改變時回到第一頁
       key={`${route.query}:${route.filter}`}
-      caption={`${page.title}清單`}
+      caption={t('caption', { name: page.title })}
       columns={columns}
       rows={rows}
       rowKey={(row) => rowId(page, row)}
@@ -184,7 +189,7 @@ export function ResourcePage({ page, client, scope, actor }: PageProps) {
       </PageHeading>
       <ListTools
         page={page}
-        searchLabel={spaced('搜尋', page.noun ?? page.title)}
+        searchLabel={t('search.for', { name: object(page) })}
         count={data === undefined ? undefined : countText(visible.length, rows.length, page.limit)}
         refreshing={refreshing}
         onReload={reload}

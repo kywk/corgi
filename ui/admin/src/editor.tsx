@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { rules } from './action-rules';
-import { message, type Client, type Fields } from './api';
+import type { Client, Fields } from './api';
+import { t } from './i18n/form';
 import { CopyLine, ErrorNotice, SkeletonRows, toast } from './components/feedback';
 import { FormFooter } from './components/FormFooter';
 import { Modal } from './components/Modal';
@@ -21,14 +22,14 @@ const secretOf = (result: unknown) => {
 /** 明文只回傳一次，因此不接受 Esc 或點擊背景關閉。 */
 function OneTimeSecret({ title, secret, onClose }: { title: string; secret: string; onClose: () => void }) {
   return (
-    <Modal title={`${title}完成`} locked onDismiss={onClose}>
+    <Modal title={t('finished', { title })} locked onDismiss={onClose}>
       <div className="modal-body">
-        <p>請現在複製並存放到機密管理工具。關閉後無法再次查看，遺失時只能重新輪替。</p>
-        <CopyLine label="憑證" value={secret} />
+        <p>{t('copySecret')}</p>
+        <CopyLine label={t('credential')} value={secret} />
       </div>
       <footer className="modal-foot">
         <button type="button" className="primary" onClick={onClose}>
-          我已保存，關閉
+          {t('savedClose')}
         </button>
       </footer>
     </Modal>
@@ -64,7 +65,7 @@ function useSubmit({ action: [id, title], client, onClose }: EditorProps, prepar
   const rule = rules[id];
   const resources = useResources();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<unknown>();
   const guard = useLeaveGuard(busy, onClose);
   const reading = routes[id].method === 'GET';
@@ -76,18 +77,18 @@ function useSubmit({ action: [id, title], client, onClose }: EditorProps, prepar
     guard.setDirty(false);
     if (!reading) resources.invalidate();
     if (reading || secretOf(response)) return setResult(response);
-    toast(rule?.done ?? `${title}完成`);
+    toast(rule?.done ?? t('finished', { title }));
     onClose();
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setError('');
+    setError(undefined);
     try {
       await send(event.currentTarget);
     } catch (err) {
-      setError(message(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -98,7 +99,7 @@ function useSubmit({ action: [id, title], client, onClose }: EditorProps, prepar
 function QueryResult({ value }: { value: unknown }) {
   if (value === undefined) return null;
   return (
-    <section className="result" aria-label="查詢結果">
+    <section className="result" aria-label={t('queryResult')}>
       <FieldList value={value as Fields} />
       <RawJson value={value} />
     </section>
@@ -128,13 +129,13 @@ export default function Editor(props: EditorProps) {
             {id === 'approveReleaseReview' && <MountChanges changes={(prepared.initial.mounts ?? []) as MountChange[]} />}
             <FormFields id={id} initial={prepared.initial} client={client} scope={scope} />
             <QueryResult value={result} />
-            {error && <ErrorNotice error={error} />}
+            {error !== undefined && <ErrorNotice error={error} />}
           </div>
           <FormFooter
             guard={guard}
             busy={busy}
-            submit={title.startsWith('編輯') ? '儲存' : title}
-            cancel={reading ? '關閉' : '取消'}
+            submit={action[2] ?? title}
+            cancel={reading ? t('close') : t('cancel')}
             danger={rule?.danger}
             onLeave={onClose}
           />

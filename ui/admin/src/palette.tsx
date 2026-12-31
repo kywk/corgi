@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type RefObject } from 'react';
 import { Modal } from './components/Modal';
+import { t } from './i18n/shell';
 import type { NavigationPage as Page } from './pages';
 import { navigate, pageLink, type Route } from './router';
 
@@ -19,14 +20,14 @@ function entriesFor(pages: Page[], route: Route, projects: Project[]): Entry[] {
     ...pages.map((page) => ({
       id: page.slug,
       title: page.title,
-      detail: '頁面',
+      detail: t('palette.page'),
       search: `${page.title} ${page.slug} ${page.keywords ?? ''}`,
       go: () => (location.hash = pageLink(page.slug, route)),
     })),
     ...projects.map((project) => ({
       id: project.id,
       title: project.name,
-      detail: '切換專案',
+      detail: t('palette.switch'),
       search: `${project.name} ${project.id}`,
       go: () => navigate({ projectId: project.id, item: '', query: '', filter: '' }),
     })),
@@ -54,7 +55,7 @@ function Results({
   onChoose: (entry: Entry) => void;
 }) {
   return (
-    <ul ref={list} role="listbox" id={`${base}-list`} aria-label="搜尋結果">
+    <ul ref={list} role="listbox" id={`${base}-list`} aria-label={t('palette.results')}>
       {matches.map((entry, i) => (
         <li
           key={entry.id}
@@ -111,16 +112,16 @@ export default function Palette({
   }
 
   return (
-    <Modal title="前往頁面或專案" onDismiss={onClose}>
+    <Modal title={t('palette.title')} onDismiss={onClose}>
       <div className="palette">
         <input
           type="search"
           role="combobox"
-          aria-label="搜尋頁面或專案"
+          aria-label={t('palette.label')}
           aria-expanded="true"
           aria-controls={`${base}-list`}
           aria-activedescendant={matches[current] && `${base}-${current}`}
-          placeholder="輸入頁面或專案名稱"
+          placeholder={t('palette.placeholder')}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -129,7 +130,7 @@ export default function Palette({
           onKeyDown={onKeyDown}
         />
         <Results {...{ list, base, matches, current }} onActive={setActive} onChoose={choose} />
-        {!matches.length && <p className="faint">找不到「{query}」，換個名稱試試。</p>}
+        {!matches.length && <p className="faint">{t('palette.empty', { query })}</p>}
       </div>
     </Modal>
   );

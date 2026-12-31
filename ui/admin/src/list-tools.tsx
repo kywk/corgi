@@ -1,7 +1,9 @@
 import { Children, useDeferredValue, useMemo, type ReactNode } from 'react';
 import { ApiError } from './api';
+import { t } from './i18n/list';
 import { ErrorNotice } from './components/feedback';
 import { searchText } from './format';
+import { useLocale } from './i18n/locale';
 import type { Page } from './pages';
 import { navigate, useFilters, useRoute } from './router';
 
@@ -9,7 +11,8 @@ import { navigate, useFilters, useRoute } from './router';
 export function useRowSearch(rows: readonly unknown[] | undefined, query: string) {
   const needle = useDeferredValue(query).trim().toLowerCase();
   const source = needle ? rows : undefined;
-  const index = useMemo(() => source?.map((row) => searchText(row).toLowerCase()), [source]);
+  const language = useLocale();
+  const index = useMemo(() => source?.map((row) => searchText(row).toLowerCase()), [source, language]);
   return useMemo(() => (i: number) => !index || index[i].includes(needle), [index, needle]);
 }
 
@@ -28,7 +31,7 @@ function Filters({ page }: { page: Page }) {
   const { values, set } = useFilters();
   return page.filters?.map(({ key, title, options }) => (
     <select key={key} aria-label={title} value={values[key] ?? ''} onChange={(e) => set(key, e.target.value)}>
-      <option value="">全部{title}</option>
+      <option value="">{t('filterAll', { name: title })}</option>
       {Object.entries(options).map(([value, text]) => (
         <option key={value} value={value}>
           {text}
@@ -67,7 +70,7 @@ export function ListTools({
         />
         <Filters page={page} />
         <button type="button" className="quiet" disabled={refreshing} onClick={onReload}>
-          {refreshing ? '更新中…' : '重新整理'}
+          {refreshing ? t('refreshing') : t('refresh')}
         </button>
       </div>
     </div>

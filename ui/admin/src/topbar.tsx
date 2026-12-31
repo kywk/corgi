@@ -1,12 +1,13 @@
 import { NavIcon, SidebarIcon } from './brand';
 import type { Navigation } from './sidebar';
+import { t } from './i18n/shell';
 import { navigate } from './router';
 import type { ActiveScope, Option } from './scope';
 
 /** 清單尚未載入時保留目前的值，避免選單先顯示成別的項目。 */
 function Unlisted({ id, options }: { id: string; options: Option[] }) {
   if (options.some((option) => option.id === id)) return null;
-  return <option value={id}>{id ? '載入中…' : '工作區'}</option>;
+  return <option value={id}>{id ? t('loadingNow') : t('workspace')}</option>;
 }
 
 function ScopeSelect({
@@ -44,7 +45,7 @@ type Props = { scope: ActiveScope; navigation: Navigation; onSearch: () => void 
 
 export function Topbar({ scope, navigation, onSearch }: Props) {
   const { mobile, expanded, toggle } = navigation;
-  const label = mobile ? '開啟導覽' : expanded ? '收合側欄' : '展開側欄';
+  const label = mobile ? t('openNav') : expanded ? t('collapse') : t('expand');
   return (
     <header className="topbar">
       <button type="button" className="icon-button" aria-label={label} title={label}
@@ -52,21 +53,21 @@ export function Topbar({ scope, navigation, onSearch }: Props) {
         {mobile ? <NavIcon name="menu" /> : <SidebarIcon expanded={expanded} />}
       </button>
       <ScopeSelect
-        label="工作區"
+        label={t('workspace')}
         value={scope.workspaceId}
         options={scope.workspaces}
-        all={scope.platform ? '全平台' : undefined}
+        all={scope.platform ? t('allWorkspaces') : undefined}
         onChange={(workspaceId) => navigate({ workspaceId: workspaceId || 'all', projectId: workspaceId ? '' : 'all', ...cleared })}
       />
       <ScopeSelect
-        label="專案"
+        label={t('project')}
         value={scope.projectId}
         options={scope.projects}
-        all="全部專案"
+        all={t('allProjects')}
         onChange={(id) => navigate({ projectId: id || 'all', ...cleared })}
       />
       <button type="button" className="search-trigger" onClick={onSearch}>
-        <NavIcon name="search" /> <span>搜尋</span>
+        <NavIcon name="search" /> <span>{t('search')}</span>
         <kbd>{shortcut}</kbd>
       </button>
     </header>

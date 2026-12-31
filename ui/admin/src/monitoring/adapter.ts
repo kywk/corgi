@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ApiError } from '../api';
+import { t } from '../i18n/monitoring';
 import { ResourcesContext } from '../resources';
 import type { Meta, Query, Responses } from './types';
 
@@ -64,7 +65,7 @@ export function useReport<K extends Exclude<Endpoint, 'exports'>>(endpoint: K, q
     async function read(url: string) {
       try {
         const data = (await request!(url, controller.signal)) as Result<K>;
-        if (!data?.meta) throw Error('監控服務未提供完整資料。');
+        if (!data?.meta) throw Error(t('incompleteData'));
         if (!controller.signal.aborted) set({ path: url, data });
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -85,7 +86,7 @@ export function useReport<K extends Exclude<Endpoint, 'exports'>>(endpoint: K, q
   }, [path, poll, revision, request, deny]);
   return {
     ...(state?.path === path ? state : undefined),
-    error: path === '' ? '無效的任務範圍或識別碼。' : state?.path === path ? state?.error : undefined,
+    error: path === '' ? t('invalidTask') : state?.path === path ? state?.error : undefined,
     retry: () => refresh((n) => n + 1),
   };
 }

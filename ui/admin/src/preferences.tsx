@@ -1,6 +1,8 @@
 import { useId, useSyncExternalStore } from 'react';
 import { NavIcon } from './brand';
+import { useLocale, type Locale } from './i18n/locale';
 import { Switch } from './components/Switch';
+import { t } from './i18n/shell';
 
 type ThemeChoice = 'system' | 'light' | 'dark';
 declare global {
@@ -11,9 +13,15 @@ declare global {
 }
 
 const themes: { id: ThemeChoice; title: string }[] = [
-  { id: 'system', title: '系統' },
-  { id: 'light', title: '淺色' },
-  { id: 'dark', title: '深色' },
+  { id: 'system', get title() { return t('theme.system'); } },
+  { id: 'light', get title() { return t('theme.light'); } },
+  { id: 'dark', get title() { return t('theme.dark'); } },
+];
+
+/** 語言名稱固定以該語言書寫。 */
+const languages: { id: Locale; title: string }[] = [
+  { id: 'zh-TW', title: '繁體中文' },
+  { id: 'en', title: 'English' },
 ];
 
 function subscribe(notify: () => void) {
@@ -21,15 +29,22 @@ function subscribe(notify: () => void) {
   return () => window.removeEventListener('dogstack:theme', notify);
 }
 
-/** 顯示設定的各列。登入頁與「更多功能」共用，之後的語言列接在主題之後。 */
+/** 顯示設定的各列。登入頁與「更多功能」共用，主題在上、語言在下。 */
 export function Preferences() {
   const id = useId();
+  const language = useLocale();
   const theme = useSyncExternalStore(subscribe, () => window.dogstackTheme?.choice ?? 'system', () => 'system' as const);
   return (
-    <div className="ds-pref">
-      <span id={id}>主題</span>
-      <Switch labelledBy={id} options={themes} value={theme} onChange={(value) => window.dogstackTheme?.set(value)} />
-    </div>
+    <>
+      <div className="ds-pref">
+        <span id={id}>{t('theme')}</span>
+        <Switch labelledBy={id} options={themes} value={theme} onChange={(value) => window.dogstackTheme?.set(value)} />
+      </div>
+      <div className="ds-pref">
+        <span id={`${id}-language`}>{t('language')}</span>
+        <Switch labelledBy={`${id}-language`} options={languages} value={language} onChange={(value) => window.dogstackLocale?.set(value)} />
+      </div>
+    </>
   );
 }
 
@@ -40,7 +55,7 @@ export function PreferencesButton() {
     <>
       <button type="button" className="ds-prefs-button" popoverTarget={id}>
         <NavIcon name="settings" />
-        顯示設定
+        {t('display')}
       </button>
       <div className="ds-prefs" id={id} popover="auto">
         <Preferences />

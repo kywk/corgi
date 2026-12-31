@@ -1,5 +1,6 @@
 import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
+import { t } from '../i18n/monitoring';
 import { Badge } from '../components/feedback';
 import { NamesContext } from './Common';
 import { clock, duration, known, number, percent, rate, sample, period } from './format';
@@ -11,9 +12,9 @@ export function OpenAttempts({ live }: { live: Live }) {
   const unknown = live.dispatched?.length;
   return (
     <div>
-      已派工未結束<strong>{unknown == null ? '未知' : confirmed + unknown + ' 筆'}</strong>
+      {t('dispatchedOpen')}<strong>{unknown == null ? t('unknown') : t('attemptCount', { n: confirmed + unknown })}</strong>
       <small>
-        已確認開始 {confirmed} 筆 · {unknown == null ? '未確認筆數未知' : '開始時間未知 ' + unknown + ' 筆'}
+        {t('startConfirmed', { n: confirmed })} · {unknown == null ? t('unconfirmedUnknown') : t('startUnknown', { n: unknown })}
       </small>
     </div>
   );
@@ -25,16 +26,16 @@ export function hasCapacity(s: Snapshot) {
 }
 
 function status(s: Snapshot) {
-  if (!hasCapacity(s)) return '未知';
-  if (!s.connected) return '離線';
-  if (s.utilization === 1) return '滿載';
-  if (!s.dispatchable) return '暫停派工';
-  return s.occupied ? '忙碌' : '閒置';
+  if (!hasCapacity(s)) return t('unknown');
+  if (!s.connected) return t('offline');
+  if (s.utilization === 1) return t('full');
+  if (!s.dispatchable) return t('paused');
+  return s.occupied ? t('busy') : t('idle');
 }
 export function Load({ live, zone, open, compact = false }: { live: Live; zone: string; open: Open; compact?: boolean }) {
   const names = useContext(NamesContext);
   const risk = new Set(live.timeoutRisk.map(taskKey));
-  const unknownDeadlines = live.activeTasks.filter((t) => !known(t.deadline)).length;
+  const unknownDeadlines = live.activeTasks.filter((task) => !known(task.deadline)).length;
   const time = clock(zone);
   const running = new Set(live.running.map(taskKey));
   const paths = new Map<string, string[]>();
@@ -46,22 +47,22 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
     <>
       <div className="mon-grid">
         <div>
-          排隊中<strong>{live.queued} 筆</strong>
+          {t('queued')}<strong>{t('taskCount', { n: live.queued })}</strong>
         </div>
         <div>
-          最久等待<strong>{duration(live.longestWaitSeconds * 1000)}</strong>
+          {t('longestWait')}<strong>{duration(live.longestWaitSeconds * 1000)}</strong>
         </div>
         <div>
-          逾時風險
-          <strong>{unknownDeadlines && unknownDeadlines === live.activeTasks.length ? '未知' : risk.size + ' 筆'}</strong>
-          <small>已逾時或 1 分鐘內到期 · 期限未知 {unknownDeadlines} 筆</small>
+          {t('timeoutRisk')}
+          <strong>{unknownDeadlines && unknownDeadlines === live.activeTasks.length ? t('unknown') : t('taskCount', { n: risk.size })}</strong>
+          <small>{t('riskHelp', { n: unknownDeadlines })}</small>
         </div>
         <OpenAttempts live={live} />
       </div>
-      <h3>連線與派工</h3>
+      <h3>{t('connections')}</h3>
       {live.agents.length ? (
         <DataTable
-          caption="即時槽位"
+          caption={t('liveSlots')}
           pageSize={25}
           rows={live.agents}
           rowKey={(s) => JSON.stringify(s.agent)}
@@ -69,7 +70,7 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
           columns={[
             {
               key: 'agent',
-              label: '上游 Agent',
+              label: t('upstreamAgent'),
               sort: (s) => names.agent(s.agent),
               render: (s) => (
                 <>
@@ -80,117 +81,118 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
             },
             {
               key: 'status',
-              label: '連線',
+              label: t('connectionState'),
               sort: status,
               render: (s) => (
                 <Badge tone={!hasCapacity(s) ? 'warn' : !s.connected ? 'bad' : s.dispatchable ? 'good' : 'warn'}>
-                  {hasCapacity(s) && s.connected ? '在線 · ' : ''}
+                  {hasCapacity(s) && s.connected ? t('connected') + ' · ' : ''}
                   {status(s)}
                 </Badge>
               ),
             },
-            { key: 'dispatch', label: '接受派工', render: (s) => (!hasCapacity(s) ? '未知' : s.dispatchable ? '是' : '否') },
-            { key: 'slots', label: '占用 / 槽位', numeric: true, render: (s) => (hasCapacity(s) ? s.occupied + ' / ' + s.slots : '未知') },
+            { key: 'dispatch', label: t('acceptsTasks'), render: (s) => (!hasCapacity(s) ? t('unknown') : s.dispatchable ? t('yes') : t('no')) },
+            { key: 'slots', label: t('slotsUsed'), numeric: true, render: (s) => (hasCapacity(s) ? s.occupied + ' / ' + s.slots : t('unknown')) },
             {
               key: 'usage',
-              label: '使用率',
+              label: t('utilization'),
               numeric: true,
               sort: (s) => s.utilization ?? -1,
-              render: (s) => (!hasCapacity(s) || s.utilization == null ? '資料不足' : percent(s.utilization)),
+              render: (s) => (!hasCapacity(s) || s.utilization == null ? t('notEnough') : percent(s.utilization)),
             },
           ]}
         />
       ) : (
-        <p>容量未知，沒有可用的槽位資料。</p>
+        <p>{t('noCapacity')}</p>
       )}
       {!compact && (
         <>
-          <h3>目前任務</h3>
+          <h3>{t('activeTasks')}</h3>
           {live.activeTasks.length ? (
             <DataTable
-              caption="目前任務"
+              caption={t('activeTasks')}
               rows={live.activeTasks}
               rowKey={taskKey}
-              rowName={(t) => t.taskId}
+              rowName={(task) => task.taskId}
               onOpen={open}
               columns={[
                 {
                   key: 'id',
-                  label: '任務 / 專案',
-                  render: (t) => (
+                  label: t('taskProject'),
+                  render: (task) => (
                     <>
-                      {t.taskId}
-                      <small>{names.project(t.projectId)}</small>
+                      {task.taskId}
+                      <small>{names.project(task.projectId)}</small>
                     </>
                   ),
                 },
                 {
                   key: 'path',
-                  label: '執行路徑',
-                  render: (t) => [t.groupId, t.target, ...(paths.get(taskKey(t)) ?? [])].filter(Boolean).join(' → '),
+                  label: t('route'),
+                  render: (task) => [task.groupId, task.target, ...(paths.get(taskKey(task)) ?? [])].filter(Boolean).join(' → '),
                 },
                 {
                   key: 'status',
-                  label: '進度',
-                  render: (t) =>
-                    known(t.queuedAt)
-                      ? '排隊中'
-                      : running.has(taskKey(t))
-                        ? '執行中（已確認開始）'
-                        : t.outcome === 'awaiting_input'
-                          ? '等待補件'
-                          : paths.has(taskKey(t))
-                            ? '已派工（開始時間未知）'
-                            : '未知',
+                  label: t('progress'),
+                  render: (task) =>
+                    known(task.queuedAt)
+                      ? t('queued')
+                      : running.has(taskKey(task))
+                        ? t('runningConfirmed')
+                        : task.outcome === 'awaiting_input'
+                          ? t('outcome.awaiting_input')
+                          : paths.has(taskKey(task))
+                            ? t('dispatchedUnknown')
+                            : t('unknown'),
                 },
                 {
                   key: 'start',
-                  label: '排隊起點 / 受理',
-                  sort: (t) => known(t.queuedAt) || t.acceptedAt,
-                  render: (t) => time(known(t.queuedAt) || t.acceptedAt),
+                  label: t('queuedOrAccepted'),
+                  sort: (task) => known(task.queuedAt) || task.acceptedAt,
+                  render: (task) => time(known(task.queuedAt) || task.acceptedAt),
                 },
                 {
                   key: 'deadline',
-                  label: '期限',
-                  render: (t) => (
+                  label: t('deadline'),
+                  render: (task) => (
                     <>
-                      {risk.has(taskKey(t)) && <Badge tone="warn">逾時風險</Badge>} {time(t.deadline)}
+                      {risk.has(taskKey(task)) && <Badge tone="warn">{t('timeoutRisk')}</Badge>} {time(task.deadline)}
                     </>
                   ),
                 },
               ]}
             />
           ) : (
-            <p>目前沒有進行中的任務。</p>
+            <p>{t('activeTasks.empty')}</p>
           )}
-          <h3>近期吞吐量</h3>
+          <h3>{t('throughput')}</h3>
           <DataTable
-            caption="短期比較"
+            caption={t('shortTerm')}
             rows={live.recent}
             rowName={(s) => s.window.start}
             rowKey={(s) => s.window.start}
             columns={[
               {
                 key: 'window',
-                label: '期間',
+                label: t('period'),
                 render: (s) => {
                   const minutes = (Date.parse(s.window.end) - Date.parse(s.window.start)) / 60000;
                   return (
                     <>
-                      近 {number(minutes)} 分鐘<small>{period(s.window, zone)}</small>
+                      {t('lastMinutes', { value: number(minutes), n: minutes })}
+                      <small>{period(s.window, zone)}</small>
                     </>
                   );
                 },
               },
-              { key: 'count', label: '完成量', numeric: true, render: (s) => s.completed + ' 筆' },
-              { key: 'throughput', label: '每分鐘完成', numeric: true, render: (s) => number(s.completedPerHour / 60) },
+              { key: 'count', label: t('completed'), numeric: true, render: (s) => t('taskCount', { n: s.completed }) },
+              { key: 'throughput', label: t('completedPerMinute'), numeric: true, render: (s) => number(s.completedPerHour / 60) },
               {
                 key: 'rate',
-                label: '服務成功率',
+                label: t('serviceSuccessRate'),
                 numeric: true,
                 render: (s) => rate(s.service.success) + ' · ' + sample(s.service.success),
               },
-              { key: 'avg', label: '平均總響應', numeric: true, render: (s) => duration(s.response.averageMs) },
+              { key: 'avg', label: t('averageResponse'), numeric: true, render: (s) => duration(s.response.averageMs) },
             ]}
           />
         </>

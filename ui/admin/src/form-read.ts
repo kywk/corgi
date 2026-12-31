@@ -1,5 +1,6 @@
 import type { Fields, Operation } from './api';
 import { rules } from './action-rules';
+import { t } from './i18n/form';
 import { isMoney, isNullable, microsPerUnit, primaryType, resolve, type Schema } from './form-schema';
 import { forms } from './generated/admin-forms';
 import { routes } from './generated/admin-routes';
@@ -26,7 +27,7 @@ function readList(data: FormData, name: string, schema: Schema, required: boolea
     .map((value) => value.trim())
     .filter(Boolean);
   if (schema.minItems && list.length < schema.minItems)
-    throw Error(`「${label(name.split('.').pop()!)}」至少要有 ${schema.minItems} 項`);
+    throw Error(t('minItems', { name: label(name.split('.').pop()!), n: schema.minItems }));
   return list;
 }
 

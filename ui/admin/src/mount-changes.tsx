@@ -1,3 +1,4 @@
+import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { term, type Tone } from './format';
 import type { components } from './generated/api-types';
@@ -18,11 +19,11 @@ export function differences({ proposed, current }: Pick<MountChange, 'proposed' 
   return [
     ...proposed.map((mount): Difference => {
       const old = before.get(mount.resourceId);
-      if (!old) return { mount, text: `新增第 ${mount.revision} 版`, tone: 'good' };
-      if (old.revision !== mount.revision) return { mount, text: `第 ${old.revision} 版改為第 ${mount.revision} 版`, tone: 'warn' };
-      return { mount, text: `第 ${mount.revision} 版，不變`, tone: 'muted' };
+      if (!old) return { mount, text: t('mount.added', { version: mount.revision }), tone: 'good' };
+      if (old.revision !== mount.revision) return { mount, text: t('mount.changed', { from: old.revision, to: mount.revision }), tone: 'warn' };
+      return { mount, text: t('mount.same', { version: mount.revision }), tone: 'muted' };
     }),
-    ...current.filter((mount) => !kept.has(mount.resourceId)).map((mount): Difference => ({ mount, text: `移除第 ${mount.revision} 版`, tone: 'bad' })),
+    ...current.filter((mount) => !kept.has(mount.resourceId)).map((mount): Difference => ({ mount, text: t('mount.removed', { version: mount.revision }), tone: 'bad' })),
   ];
 }
 
@@ -31,7 +32,7 @@ export function MountChanges({ changes }: { changes: MountChange[] }) {
   if (!changes.length) return null;
   return (
     <section>
-      <h3>核准後的技能與 Harness</h3>
+      <h3>{t('mount.title')}</h3>
       <dl className="fields">
         {changes.map((change) => (
           <div key={change.agentId}>
@@ -40,7 +41,7 @@ export function MountChanges({ changes }: { changes: MountChange[] }) {
               <ul className="mount-changes">
                 {differences(change).map(({ mount, text, tone }) => (
                   <li key={mount.resourceId}>
-                    {mount.name}（{term(mount.kind)}） <Badge tone={tone}>{text}</Badge>
+                    {t.rich('mount.item', { name: mount.name, kind: term(mount.kind), change: <Badge tone={tone}>{text}</Badge> })}
                   </li>
                 ))}
               </ul>

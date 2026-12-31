@@ -1,4 +1,5 @@
 import { useState, type PointerEvent } from 'react';
+import { t } from '../i18n/monitoring';
 
 type Values = (number | null)[];
 const width = 300;
@@ -44,8 +45,8 @@ export function Chart({ name, values, prior, max, times, format }: Props) {
   return (
     <div>
       <span>
-        {at == null ? `${name} · 期末 ${format(values.at(-1))}` : `${times[at]} · ${format(values[at])}`}
-        {at != null && prior && <small> 前期 {format(prior[at])}</small>}
+        {at == null ? t('latestValue', { name, value: format(values.at(-1)) }) : `${times[at]} · ${format(values[at])}`}
+        {at != null && prior && <small> {t('previousValue', { value: format(prior[at]) })}</small>}
       </span>
       <svg
         viewBox={`0 0 ${width} 64`}

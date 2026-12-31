@@ -1,3 +1,4 @@
+import { t } from './i18n/api';
 import type { components, operations } from './generated/api-types';
 import { routes } from './generated/admin-routes';
 
@@ -22,36 +23,25 @@ export class ApiError extends Error {
     super(problem.detail || problem.title);
   }
 }
-const statusMessages: Record<number, string> = {
-  400: '資料未通過檢查，請核對欄位後再試一次。',
-  401: '登入已失效，請重新登入。',
-  403: '你的角色沒有這項權限。請聯絡工作區管理員。',
-  404: '找不到這筆資料，可能已刪除或不在目前範圍。',
-  409: '資料已被更新。請重新整理，確認內容後再試一次。',
-  422: '資料未通過檢查，請核對欄位後再試一次。',
-  429: '請求太頻繁，請稍候再試。',
-  502: '管理服務暫時無法使用，請稍後再試。',
-  503: '管理服務暫時無法使用，請稍後再試。',
-  504: '管理服務沒有及時回應，請稍後再試。',
-};
+const statusMessages = t.group('status.');
 
 export function message(error: unknown) {
   if (error instanceof ApiError) {
     const { status, detail } = error.problem;
-    const text = statusMessages[status] ?? '管理服務發生錯誤，請稍後再試。';
-    return `${text}${detail ? ` ${detail}` : ''}（HTTP ${status}）`;
+    const text = statusMessages[status] ?? t('serverError');
+    return t('withStatus', { text, detail: detail ? ` ${detail}` : '', status });
   }
   // fetch 連線失敗時各瀏覽器都丟 TypeError，原文是英文技術訊息。
-  if (error instanceof TypeError) return '無法連線至管理服務，請檢查網路後再試一次。';
-  return error instanceof Error ? error.message : '無法連線至管理服務，請檢查網路後再試一次。';
+  if (error instanceof TypeError) return t('offline');
+  return error instanceof Error ? error.message : t('offline');
 }
 
 export function loginMessage(error: unknown) {
   if (!(error instanceof ApiError)) return message(error);
   const { status } = error.problem;
-  if (status === 401 || status === 403) return '帳號、密碼或管理權杖不正確，請再確認一次。';
-  if (status === 429) return error.problem.detail ?? '登入失敗次數過多，請稍後再試。';
-  if (status === 503) return '這個環境尚未啟用此登入方式，請改用其他方式。';
+  if (status === 401 || status === 403) return t('login.invalid');
+  if (status === 429) return error.problem.detail ?? t('login.tooMany');
+  if (status === 503) return t('login.disabled');
   return message(error);
 }
 
@@ -62,12 +52,12 @@ export function endpoint(id: Operation, values: Fields) {
   for (const p of route.parameters) {
     const value = values[p.name];
     if (value == null || value === '') {
-      if (p.required) throw Error('請填寫 ' + p.name);
+      if (p.required) throw Error(t('paramRequired', { name: p.name }));
       continue;
     }
     if (p.location === 'path') {
       const segment = String(value);
-      if (/^\.{1,2}$|[/\\]/.test(segment)) throw Error('無效的識別碼');
+      if (/^\.{1,2}$|[/\\]/.test(segment)) throw Error(t('invalidId'));
       path = path.replace('{' + p.name + '}', encodeURIComponent(segment));
     } else {
       for (const item of [value].flat()) query.append(p.name, String(item));
@@ -98,7 +88,7 @@ export function createClient(expired: () => void) {
       cache: 'no-store',
     });
     const text = await response.text();
-    if (current !== generation || signal?.aborted) throw new DOMException('請求已取消', 'AbortError');
+    if (current !== generation || signal?.aborted) throw new DOMException(t('aborted'), 'AbortError');
     if (!response.ok) {
       if (response.status === 401 && !id.startsWith('login')) {
         csrf = '';
@@ -115,7 +105,7 @@ export function createClient(expired: () => void) {
         type: problem?.type,
         instance: problem?.instance,
         status: response.status,
-        title: typeof problem?.title === 'string' ? problem.title : '管理服務請求失敗',
+        title: typeof problem?.title === 'string' ? problem.title : t('requestFailed'),
         detail: typeof problem?.detail === 'string' ? problem.detail : undefined,
       });
     }
@@ -127,7 +117,7 @@ export function createClient(expired: () => void) {
     try {
       return JSON.parse(text) as unknown;
     } catch {
-      throw new ApiError({ status: 502, title: '管理服務回應格式錯誤' });
+      throw new ApiError({ status: 502, title: t('badResponse') });
     }
   }
 

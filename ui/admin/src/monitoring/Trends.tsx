@@ -3,7 +3,9 @@ import { DataTable } from '../components/DataTable';
 import { useReport } from './adapter';
 import { Chart } from './Chart';
 import { NamesContext, Status } from './Common';
-import { clock, duration, metrics, number, percent, rate, sample, unit } from './format';
+import { t } from '../i18n/monitoring';
+import { clock, duration, metrics, number, percent, rate, sample, countTitle, unit } from './format';
+import { inline, perLocale } from '../i18n/locale';
 import type { Level, Query, Row, Summary, HeatCell } from './types';
 
 function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCell[]; zone: string }) {
@@ -16,27 +18,27 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
   return (
     <section>
       <div className="mon-line">
-        <h3>容量熱力圖</h3>
-        <select aria-label="熱力圖週期" value={week ? 'week' : 'day'} onChange={(e) => set(e.target.value === 'week')}>
-          <option value="day">每日</option>
-          <option value="week">每週</option>
+        <h3>{t('heatmap')}</h3>
+        <select aria-label={t('heatmap.period')} value={week ? 'week' : 'day'} onChange={(e) => set(e.target.value === 'week')}>
+          <option value="day">{t('daily')}</option>
+          <option value="week">{t('weekly')}</option>
         </select>
         <select
-          aria-label="熱力圖指標"
+          aria-label={t('heatmap.metric')}
           value={busy ? 'busy' : 'completed'}
           onChange={(e) => showBusy(e.target.value === 'busy')}
         >
-          <option value="busy">忙碌率</option>
-          <option value="completed">完成量</option>
+          <option value="busy">{t('busyRate')}</option>
+          <option value="completed">{t('completed')}</option>
         </select>
-        {zone} · – 表示資料不足
+        {t('heatmap.note', { zone })}
       </div>
       {cells?.length ? (
-        <div className="mon-heat" tabIndex={0} role="region" aria-label="每小時熱力圖">
+        <div className="mon-heat" tabIndex={0} role="region" aria-label={t('heatmap.region')}>
           <table>
             <thead>
               <tr>
-                <th>時段</th>
+                <th>{t('heatmap.hour')}</th>
                 {hours.map((h) => (
                   <th key={h}>{h}</th>
                 ))}
@@ -45,7 +47,7 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
             <tbody>
               {rows.map((day) => (
                 <tr key={day ?? 'day'}>
-                  <th scope="row">{day == null ? '每日' : '週' + '日一二三四五六'[day]}</th>
+                  <th scope="row">{day == null ? t('daily') : weekday().format(Date.UTC(2023, 0, 1 + day))}</th>
                   {hours.map((h) => {
                     const cell = cells.find((c) => c.weekday === day && c.hour === h);
                     const value = busy ? cell?.busyRate : cell?.completed;
@@ -55,7 +57,7 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
                         key={h}
                         style={{ background: 'color-mix(in srgb, var(--action) ' + intensity * 32 + '%, var(--surface))' }}
                       >
-                        {value == null ? <span aria-label="資料不足">–</span> : busy ? percent(value) : number(value)}
+                        {value == null ? <span aria-label={t('notEnough')}>–</span> : busy ? percent(value) : number(value)}
                       </td>
                     );
                   })}
@@ -65,11 +67,13 @@ function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCel
           </table>
         </div>
       ) : (
-        <p>沒有足夠的時段資料。</p>
+        <p>{t('heatmap.empty')}</p>
       )}
     </section>
   );
 }
+/** 2023-01-01 是星期日，用來取得各星期的名稱。 */
+const weekday = perLocale((locale) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }));
 /** 組別太多時逐一畫圖難以比較，也會拉長頁面。 */
 const groupLimit = 6;
 type Props = { query: Query; level: Level; selected?: string[]; heat?: boolean };
@@ -103,14 +107,14 @@ export function Trends({ query, level, selected = [], heat }: Props) {
     : aligned;
   const single = shown.length === 1;
   const charts: [string, (s: Summary) => number | null, (value?: number | null) => string, number?][] = [
-    [unit(level) + '數', (s) => metrics(s, level).count, number],
-    ['成功率', (s) => metrics(s, level).results.success.value, percent, 1],
-    ['P95 耗時', (s) => metrics(s, level).duration.p95Ms, duration],
-    ['忙碌率', (s) => s.capacity.busyRate, percent, 1],
+    [countTitle(level), (s) => metrics(s, level).count, number],
+    [t('successRate'), (s) => metrics(s, level).results.success.value, percent, 1],
+    [t('p95Duration'), (s) => metrics(s, level).duration.p95Ms, duration],
+    [t('busyRate'), (s) => s.capacity.busyRate, percent, 1],
   ];
   const points = rows.flatMap((r) =>
     (compare ? [r.current, r.previous] : [r.current]).map((s, i) => ({
-      label: i ? '前期' : '本期',
+      label: i ? t('previousPeriod') : t('thisPeriod'),
       key: r.key,
       name: label(r),
       s,
@@ -119,15 +123,15 @@ export function Trends({ query, level, selected = [], heat }: Props) {
   );
   return (
     <>
-      <h3>{unit(level)}與成功率趨勢</h3>
+      <h3>{t('trendOf', { unit: unit(level) })}</h3>
       <Status result={report} secondary />
-      {report.data && !rows.length && <p>期間內無資料。</p>}
+      {report.data && !rows.length && <p>{t('noDataInPeriod')}</p>}
       {!!rows.length && (
         <>
           <p>
             {time(rows[0].current.window.start)} → {time(rows.at(-1)!.current.window.end)} · {zone}
-            {compare && ' · 實線為本期，虛線為前期'}
-            {shown.length < aligned.length && ' · 共 ' + aligned.length + ' 組，先列' + unit(level) + '數最多的 ' + groupLimit + ' 組。勾選「比較」可指定要看的組別'}
+            {compare && ' · ' + t('trend.lines')}
+            {shown.length < aligned.length && ' · ' + t('trend.limited', { total: aligned.length, unit: inline(unit(level)), limit: groupLimit })}
           </p>
           <div className={single ? 'mon-charts' : undefined}>
           {charts.map(([title, get, format, fixed]) => {
@@ -141,7 +145,7 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                 {shown.map(({ key, name, series }) => (
                   <Chart
                     key={key}
-                    name={name || '未知'}
+                    name={name || t('unknown')}
                     values={series.map((r) => (r ? get(r.current) : null))}
                     prior={compare ? series.map((r) => (r ? get(r.previous) : null)) : undefined}
                     times={times}
@@ -153,16 +157,16 @@ export function Trends({ query, level, selected = [], heat }: Props) {
           })}
           </div>
           <details>
-            <summary>查看趨勢資料表</summary>
+            <summary>{t('trendTable')}</summary>
             <DataTable
-              caption="時間序列"
+              caption={t('timeSeries')}
               rows={points}
               rowKey={(p) => JSON.stringify([p.key, p.label, p.s.window.start])}
               rowName={(p) => p.name}
               columns={[
                 {
                   key: 'time',
-                  label: '時段起點',
+                  label: t('bucketStart'),
                   render: (p) => (
                     <>
                       {p.label} {time(p.s.window.start)}
@@ -170,10 +174,10 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                     </>
                   ),
                 },
-                { key: 'count', label: unit(level) + '數', numeric: true, render: (p) => number(p.count) },
+                { key: 'count', label: countTitle(level), numeric: true, render: (p) => number(p.count) },
                 {
                   key: 'success',
-                  label: '成功率',
+                  label: t('successRate'),
                   numeric: true,
                   render: (p) => (
                     <>
@@ -181,14 +185,14 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                     </>
                   ),
                 },
-                { key: 'avg', label: '平均耗時', numeric: true, render: (p) => duration(p.duration.averageMs) },
-                { key: 'p95', label: 'P95 耗時', numeric: true, render: (p) => duration(p.duration.p95Ms) },
-                { key: 'busy', label: '忙碌率', numeric: true, render: (p) => percent(p.s.capacity.busyRate) },
+                { key: 'avg', label: t('averageDuration'), numeric: true, render: (p) => duration(p.duration.averageMs) },
+                { key: 'p95', label: t('p95Duration'), numeric: true, render: (p) => duration(p.duration.p95Ms) },
+                { key: 'busy', label: t('busyRate'), numeric: true, render: (p) => percent(p.s.capacity.busyRate) },
                 {
                   key: 'peak',
-                  label: '尖峰並行',
+                  label: t('peak'),
                   numeric: true,
-                  render: (p) => (p.s.capacity.missingReason ? '資料不足' : p.s.capacity.peakConcurrency),
+                  render: (p) => (p.s.capacity.missingReason ? t('notEnough') : p.s.capacity.peakConcurrency),
                 },
               ]}
             />

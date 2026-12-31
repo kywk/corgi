@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { message } from '../api';
+import { t } from '../i18n/form';
 import { term, toneOf, type Tone } from '../format';
+import { inline } from '../i18n/locale';
 import { Modal } from './Modal';
 
 const statusTones: Record<Tone, string | undefined> = { good: 'success', warn: 'warning', bad: 'danger', info: 'info', muted: undefined };
@@ -9,19 +11,19 @@ export function Badge({ value, tone, children }: { value?: unknown; tone?: Tone;
   return <span className="ds-status" data-tone={statusTones[tone ?? toneOf(value)]}>{children ?? term(value)}</span>;
 }
 
-export function CopyButton({ text, label = '複製', name }: { text: string; label?: string; name?: string }) {
+export function CopyButton({ text, label = t('copy'), name }: { text: string; label?: string; name?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
     if (state === 'idle') return;
     const timer = setTimeout(() => setState('idle'), 2000);
     return () => clearTimeout(timer);
   }, [state]);
-  const shown = { idle: label, copied: '已複製', failed: '無法複製，請手動選取' }[state];
+  const shown = { idle: label, copied: t('copied'), failed: t('copyFailed') }[state];
   return (
     <button
       type="button"
       className="copy"
-      aria-label={name && state === 'idle' ? `${label}${name}` : undefined}
+      aria-label={name && state === 'idle' ? t('copyName', { name: inline(name) }) : undefined}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -52,7 +54,7 @@ export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => vo
       <span>{typeof error === 'string' ? error : message(error)}</span>
       {retry && (
         <button type="button" onClick={retry}>
-          重試
+          {t('retry')}
         </button>
       )}
     </div>
@@ -61,7 +63,7 @@ export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => vo
 
 export function SkeletonRows({ rows = 8 }: { rows?: number }) {
   return (
-    <div className="skeleton" role="status" aria-busy="true" aria-label="載入中">
+    <div className="skeleton" role="status" aria-busy="true" aria-label={t('loading')}>
       {Array.from({ length: rows }, (_, i) => (
         <span key={i} />
       ))}
@@ -103,7 +105,7 @@ export function Confirm({
       </div>
       <footer className="modal-foot">
         <button type="button" data-autofocus disabled={busy} onClick={onClose}>
-          取消
+          {t('cancel')}
         </button>
         <button
           type="button"
@@ -121,7 +123,7 @@ export function Confirm({
             }
           }}
         >
-          {busy ? '處理中…' : action}
+          {busy ? t('working') : action}
         </button>
       </footer>
     </Modal>

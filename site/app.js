@@ -229,6 +229,12 @@ function applyLocale(locale) {
   }
 
   document.querySelector('[data-i18n-title]').title = t('wb.frame');
+  syncPreviewLocale();
+}
+
+// The preview pins its language in the URL. Later switches apply in place, so its state is kept.
+function syncPreviewLocale() {
+  document.querySelector('#preview iframe').contentWindow.dogstackLocale?.set(currentLocale);
 }
 
 function initLocaleSwitcher() {
@@ -244,6 +250,7 @@ function initWorkbench() {
   const tabs = [...document.querySelectorAll('[data-wb-view]')];
   const panel = document.getElementById('preview');
   const frame = panel.querySelector('iframe');
+  if (currentLocale !== 'en') frame.src = frame.src.replace('lang=en', `lang=${currentLocale}`);
 
   function select(tab) {
     for (const item of tabs) {
@@ -293,6 +300,7 @@ function initWorkbench() {
 
   // Overview links and the product search can also change the active page.
   frame.addEventListener('load', () => {
+    syncPreviewLocale();
     const sync = () => {
       const page = frame.contentWindow.location.hash.slice(1).split('?')[0];
       const tab = tabs.find((item) => item.dataset.wbView === page);

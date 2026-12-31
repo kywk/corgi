@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { message, type Client } from '../api';
+import type { Client } from '../api';
+import { t } from '../i18n/upstream';
 import { ErrorNotice, toast } from '../components/feedback';
 import { Labelled } from '../form-controls';
 import { AuthFields, authConfig, authValues, type AgentPath, type AuthValues } from './auth-fields';
@@ -38,13 +39,13 @@ interface SectionProps {
 function CredentialField({ draft, set, configured }: SectionProps & { configured: boolean }) {
   return (
     <div className="field-group">
-      <Labelled title="上游憑證" help={configured ? '已設定。留白會沿用目前的憑證。' : '尚未設定。'}>
+      <Labelled title={t('upstreamCredential')} help={configured ? t('credential.keep') : t('credential.notSet')}>
         <input type="password" autoComplete="new-password" disabled={draft.clear} value={draft.credential} onChange={(e) => set({ credential: e.target.value })} />
       </Labelled>
       {configured && (
         <label className="check minor">
           <input type="checkbox" checked={draft.clear} onChange={(e) => set({ clear: e.target.checked })} />
-          刪除已儲存的憑證
+          {t('credential.delete')}
         </label>
       )}
     </div>
@@ -62,7 +63,7 @@ function DirectSection({
 }: SectionProps & { configured: boolean; moved: boolean; client: Client; path: AgentPath; onProbe: (result: ProbeUpstreamAgentResponse) => void }) {
   return (
     <>
-      <Labelled title="A2A 端點網址" required help={moved ? '儲存後，用戶端要等新網址通過覆核才能再呼叫這個 Agent。' : undefined}>
+      <Labelled title={t('endpoint')} required help={moved ? t('endpoint.moved') : undefined}>
         <input type="url" required value={draft.endpoint} placeholder="https://agent.example/a2a" onChange={(e) => set({ endpoint: e.target.value })} />
       </Labelled>
       <AuthFields value={draft.auth} onChange={(auth) => set({ auth })} />
@@ -71,8 +72,8 @@ function DirectSection({
       <label className="check">
         <input type="checkbox" disabled={!draft.cardUrl.trim()} checked={draft.reread} onChange={(e) => set({ reread: e.target.checked })} />
         <span>
-          儲存時重新讀取 Agent Card
-          <small>讀到的內容會存成新版本，通過覆核後才提供給用戶端。{draft.auth.authType !== 'none' && 'Card 需要認證時，請重新輸入上游憑證。'}</small>
+          {t('reread')}
+          <small>{t('reread.help')}{draft.auth.authType !== 'none' && t('reread.auth')}</small>
         </span>
       </label>
     </>
@@ -91,7 +92,7 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
   const [draft, setDraft] = useState(() => draftOf(detail));
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const set = (change: Partial<Draft>) => setDraft((now) => ({ ...now, ...change }));
   function mark(value: boolean) {
     setDirty(value);
@@ -101,7 +102,7 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setError('');
+    setError(undefined);
     const { name, endpoint, auth, capacity, enabled, clear, credential, cardUrl, reread } = draft;
     const body = {
       name: name.trim(),
@@ -118,10 +119,10 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
       const updated = await client.call('updateUpstreamAgent', { path: { ...path, agentId: detail.id }, body });
       set({ credential: '', clear: false, reread: false });
       mark(false);
-      toast(`已儲存設定，目前是第 ${updated.revision} 版`);
+      toast(t('settings.saved', { n: updated.revision }));
       onSaved(updated);
     } catch (err) {
-      setError(message(err));
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -139,17 +140,17 @@ export function AgentSettingsTab(props: TabProps) {
   }
   return (
     <form className="settings" onSubmit={save} onInput={() => mark(true)}>
-      <Labelled title="顯示名稱" required>
+      <Labelled title={t('displayName')} required>
         <input required value={draft.name} onChange={(e) => set({ name: e.target.value })} />
       </Labelled>
-      <Labelled title="同時執行上限" required>
+      <Labelled title={t('maxConcurrency')} required>
         <input type="number" min={1} required value={draft.capacity} onChange={(e) => set({ capacity: e.target.valueAsNumber || 1 })} />
       </Labelled>
       <label className="check">
         <input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
         <span>
-          接受派工
-          <small>關閉後不再分派新任務，發布狀態不變。</small>
+          {t('dispatch')}
+          <small>{t('dispatch.help')}</small>
         </span>
       </label>
       {detail.connectionMode === 'direct' && (
@@ -160,9 +161,9 @@ export function AgentSettingsTab(props: TabProps) {
           onProbe={applyProbe}
         />
       )}
-      {error && <ErrorNotice error={error} />}
+      {error !== undefined && <ErrorNotice error={error} />}
       <button className="primary" disabled={busy || !dirty}>
-        {busy ? '儲存中…' : '儲存設定'}
+        {busy ? t('saving') : t('settings.save')}
       </button>
     </form>
   );

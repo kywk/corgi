@@ -1,5 +1,9 @@
 import { Labelled } from '../form-controls';
-import { authTypeLabels, type UpstreamAuthConfig, type UpstreamAuthType } from './helpers';
+import { t } from '../i18n/upstream';
+import { term } from '../format';
+import type { UpstreamAuthConfig, UpstreamAuthType } from './helpers';
+
+const authTypes: UpstreamAuthType[] = ['none', 'bearer', 'api_key_header', 'oauth2_client_credentials'];
 
 export interface AuthValues {
   authType: UpstreamAuthType;
@@ -33,23 +37,23 @@ export function AuthFields({ value, onChange }: { value: AuthValues; onChange: (
   const set = (change: Partial<AuthValues>) => onChange({ ...value, ...change });
   return (
     <>
-      <Labelled title="上游認證方式" required>
+      <Labelled title={t('auth.type')} required>
         <select value={value.authType} onChange={(e) => set({ authType: e.target.value as UpstreamAuthType })}>
-          {Object.entries(authTypeLabels).map(([key, text]) => (
+          {authTypes.map((key) => (
             <option key={key} value={key}>
-              {text}
+              {key === 'none' ? t('auth.none') : term(key)}
             </option>
           ))}
         </select>
       </Labelled>
       {value.authType === 'api_key_header' && (
-        <Labelled title="標頭名稱" required>
+        <Labelled title={t('auth.header')} required>
           <input required value={value.headerName} placeholder="X-API-Key" onChange={(e) => set({ headerName: e.target.value })} />
         </Labelled>
       )}
       {value.authType === 'oauth2_client_credentials' && (
         <>
-          <Labelled title="Token 端點網址" required>
+          <Labelled title={t('auth.tokenUrl')} required>
             <input
               type="url"
               required
@@ -61,7 +65,7 @@ export function AuthFields({ value, onChange }: { value: AuthValues; onChange: (
           <Labelled title="Client ID" required>
             <input required value={value.clientId} onChange={(e) => set({ clientId: e.target.value })} />
           </Labelled>
-          <Labelled title="授權範圍" help="以逗號或空白分隔。">
+          <Labelled title={t('auth.scopes')} help={t('auth.scopes.help')}>
             <input value={value.scopes} onChange={(e) => set({ scopes: e.target.value })} />
           </Labelled>
         </>

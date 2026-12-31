@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal } from '../components/Modal';
 import { Tabs, type Tab } from '../components/Tabs';
+import { t } from '../i18n/monitoring';
 import type { MonitorPage } from '../pages';
 import { formatRoute, navigate, useFilters, useRoute } from '../router';
 import { useReport } from './adapter';
@@ -19,10 +20,10 @@ import './monitoring.css';
 
 type Section = 'compare' | 'trend' | 'spread' | 'alerts';
 const sections: Tab<Section>[] = [
-  { id: 'compare', title: '比較', icon: 'overview' },
-  { id: 'trend', title: '趨勢', icon: 'usage' },
-  { id: 'spread', title: '結果與分布', icon: 'nodes' },
-  { id: 'alerts', title: '異常提示', icon: 'event-subscriptions' },
+  { id: 'compare', get title() { return t('compare'); }, icon: 'overview' },
+  { id: 'trend', get title() { return t('trend'); }, icon: 'usage' },
+  { id: 'spread', get title() { return t('spread'); }, icon: 'nodes' },
+  { id: 'alerts', get title() { return t('alerts'); }, icon: 'event-subscriptions' },
 ];
 
 type View = { query: Query; level: Level; open: Open };
@@ -45,9 +46,9 @@ function History({ query, level, open, failure }: View & { failure?: Row }) {
   };
   return (
     <>
-      <h3>{attempt ? '嘗試' : '任務'}歷程</h3>
+      <h3>{attempt ? t('attemptHistory') : t('taskHistory')}</h3>
       {failure && (
-        <div className="ds-switch" role="group" aria-label="失敗結果">
+        <div className="ds-switch" role="group" aria-label={t('failedResults')}>
           {failures.map(([code, n]) => (
             <button type="button" className="ds-option" key={code} aria-pressed={code === outcome} onClick={() => choose(code)}>
               {outcomes[code]} {n}
@@ -57,9 +58,9 @@ function History({ query, level, open, failure }: View & { failure?: Row }) {
       )}
       <div className="mon-line">
         <label>
-          結果
+          {t('result')}
           <select value={outcome} onChange={(e) => choose(e.target.value)}>
-            <option value="">全部</option>
+            <option value="">{t('all')}</option>
             {Object.entries(outcomes).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
@@ -75,10 +76,10 @@ function History({ query, level, open, failure }: View & { failure?: Row }) {
           }}
         >
           <label>
-            原因
+            {t('reason')}
             <input type="search" name="reason" />
           </label>
-          <button>查詢紀錄</button>
+          <button>{t('findRecords')}</button>
         </form>
       </div>
       <TaskList key={JSON.stringify(params)} query={params} open={open} />
@@ -99,7 +100,7 @@ function Detail({ query, level, open }: View) {
   };
   return (
     <>
-      <h3>即時負載</h3>
+      <h3>{t('liveLoad')}</h3>
       <Status result={live} />
       {live.data && <Load live={live.data.live} zone={live.data.meta.timezone} open={open} compact />}
       <Status result={summary} />
@@ -109,11 +110,11 @@ function Detail({ query, level, open }: View) {
           <Trends query={query} level={level} />
           <Breakdown {...stats} />
           <DistributionTable items={d.breakdowns ?? []} />
-          <h3>失敗原因</h3>
+          <h3>{t('failureReasons')}</h3>
           <p>
             {Object.entries(d.current.failureReasons)
-              .map(([reason, count]) => reasonText(reason) + ' ' + count + ' 次')
-              .join(' · ') || '無失敗原因紀錄'}
+              .map(([reason, count]) => t('reasonCount', { reason: reasonText(reason), n: count }))
+              .join(' · ') || t('failureReasons.empty')}
           </p>
           <Insights query={query} open={open} />
           <History {...{ query, level, open }} />
@@ -146,7 +147,7 @@ function ResourceContent({ scope, filter, level, history = false }: ResourceProp
   const open: Open = (t) => set(taskKey(t));
   return (
     <div className="mon">
-      <h3>近 24 小時 · 與前期比較</h3>
+      <h3>{t('last24')}</h3>
       {history ? <History {...{ query, level, open }} /> : <Detail {...{ query, level, open }} />}
       {id && <TaskDrawer key={id} id={id} open={open} close={() => set('')} />}
     </div>
@@ -183,7 +184,7 @@ function ReportTabs({ title, tab, data, stats, source, heat, query, level, selec
       );
     return (
       <>
-        {source && <h3>同發布來源的已授權專案合計 · 發布來源 {source}</h3>}
+        {source && <h3>{t('sharedTotal', { id: source })}</h3>}
         <Totals {...stats} />
         <Comparison
           {...{ source, query, level, show, selected }}
@@ -195,7 +196,7 @@ function ReportTabs({ title, tab, data, stats, source, heat, query, level, selec
   };
   return (
     <Tabs
-      label={`${title}分頁`}
+      label={t('tabsOf', { title })}
       tabs={sections.map((item) => (item.id === 'trend' ? { ...item, count: selected.length } : item))}
       value={sections.find(({ id }) => id === tab)?.id ?? 'compare'}
       onChange={(id) => set('tab', id === 'compare' ? '' : id)}
@@ -273,7 +274,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
       {...{ mode, values, apply, zone, sourceOption, shared }}
     />
   );
-  const invalid = !live && !window.from && <p role="alert">請確認起訖日期，迄日須在起日當天或之後。</p>;
+  const invalid = !live && !window.from && <p role="alert">{t('invalidDates')}</p>;
   const totals = stats && (
     <Totals {...stats} live={liveData?.live} incompleteCapacity={liveData?.meta.missingReason === 'incomplete_capacity'} />
   );
@@ -284,7 +285,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
           <h1 className="ds-title">{page.title}</h1>
           {(live || d) && (
             <div className="ds-actions">
-              {live && <button onClick={() => pause(!paused)}>{paused ? '恢復每 5 秒更新' : '暫停每 5 秒更新'}</button>}
+              {live && <button onClick={() => pause(!paused)}>{paused ? t('resume') : t('pause')}</button>}
               {d && <Export query={query} options={[usage ? 'projects' : 'agents', 'series', 'failureReasons']} />}
             </div>
           )}
@@ -294,10 +295,10 @@ function MonitorContent({ page, scope }: MonitorProps) {
         <>
           <section className="ds-panel">
             <div className="ds-panel-head">
-              <h2>執行概況</h2>
+              <h2>{t('summary')}</h2>
               <div className="ds-actions">
-                <a href={formatRoute({ ...route, page: 'agent-performance', item: '' })}>比較 Agent 效能</a>
-                <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>專案使用分析</a>
+                <a href={formatRoute({ ...route, page: 'agent-performance', item: '' })}>{t('toPerformance')}</a>
+                <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>{t('projectUsage')}</a>
               </div>
             </div>
             <div className="mon">
@@ -324,7 +325,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
         <>
           {conditions}
           <section className="ds-panel mon">
-            <h2 className="sr-only">查詢條件與結果</h2>
+            <h2 className="sr-only">{t('queryAndResults')}</h2>
             {invalid}
             {live && <Status result={load} />}
             {live && liveData && <Load live={liveData.live} zone={liveData.meta.timezone} open={open} />}
@@ -351,7 +352,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
         />
       )}
       {row && (
-        <Modal variant="drawer" wide title={row.name || '未知'} subtitle={page?.title} onDismiss={close}>
+        <Modal variant="drawer" wide title={row.name || t('unknown')} subtitle={page?.title} onDismiss={close}>
           <div className="modal-body mon">
             {values.view === 'failure' ? (
               <History query={narrow(row, query)} level={level} open={open} failure={row} />

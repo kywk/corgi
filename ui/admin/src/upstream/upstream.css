@@ -123,6 +123,15 @@ input[type='radio'] {
   .mount-name {
     grid-column: 1 / -1;
   }
+  /* 英文的移動按鈕較長，版本選單自成一列。 */
+  .mounts li > select:lang(en) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .mount-actions:lang(en) {
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+  }
 
   .probe {
     grid-template-columns: 1fr;

@@ -2,6 +2,7 @@ import { Suspense, useMemo, useState } from 'react';
 import type { Client, Fields } from '../api';
 import { renderCell } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
+import { t } from '../i18n/upstream';
 import { Confirm, Empty, SkeletonRows, toast } from '../components/feedback';
 import { searchText } from '../format';
 import { label } from '../labels';
@@ -66,22 +67,22 @@ function AgentTable({ page, agents, actions }: { page: Page; agents: UpstreamAge
   const route = useRoute();
   const columns = useMemo(() => agentColumns(page.columns), [page]);
   if (!agents.length)
-    return <Empty title="沒有符合條件的上游 Agent" action={<button type="button" onClick={clearFilters}>清除條件</button>} />;
+    return <Empty title={t('list.noMatch')} action={<button type="button" onClick={clearFilters}>{t('clearFilters')}</button>} />;
   return (
     <DataTable
       key={`${route.query}:${route.filter}`}
-      caption="上游 Agent 清單"
+      caption={t('list')}
       columns={columns}
       rows={agents}
       rowKey={(agent) => agent.id}
       rowName={(agent) => agent.name}
       onOpen={(agent) => actions.open(agent.id)}
       menu={(agent) => [
-        { label: '設定', onSelect: () => actions.open(agent.id, 'settings') },
-        { label: '技能與 Harness', onSelect: () => actions.open(agent.id, 'mounts') },
-        ...(agent.connectionMode === 'outbound' ? [{ label: '憑證與接入', onSelect: () => actions.open(agent.id, 'credentials') }] : []),
+        { label: t('settings'), onSelect: () => actions.open(agent.id, 'settings') },
+        { label: t('skillsAndHarness'), onSelect: () => actions.open(agent.id, 'mounts') },
+        ...(agent.connectionMode === 'outbound' ? [{ label: t('tab.credentials'), onSelect: () => actions.open(agent.id, 'credentials') }] : []),
         { label: reviewAction(agent)[1], onSelect: () => actions.review(agent) },
-        { label: '刪除', danger: true, onSelect: () => actions.remove(agent) },
+        { label: t('delete'), danger: true, onSelect: () => actions.remove(agent) },
       ]}
     />
   );
@@ -99,12 +100,12 @@ function RemoveAgent({ agent, client, path, onClose }: DialogProps) {
   async function remove() {
     await client.call('deleteUpstreamAgent', { path: { ...path, agentId: agent.id } });
     resources.invalidate();
-    toast('已刪除上游 Agent');
+    toast(t('deleted'));
   }
   return (
-    <Confirm title="刪除上游 Agent" action="刪除" onConfirm={remove} onClose={onClose}>
+    <Confirm title={t('deleteTitle')} action={t('delete')} onConfirm={remove} onClose={onClose}>
       <p>
-        刪除「{agent.name}」（{agent.alias}）後，用戶端無法再呼叫，而且無法復原。
+        {t('delete.help', { name: agent.name, alias: agent.alias })}
       </p>
     </Confirm>
   );
@@ -115,7 +116,7 @@ function ReviewAgent({ page, agent, client, path, onClose }: DialogProps & { pag
     <Suspense fallback={null}>
       <Editor
         action={reviewAction(agent)}
-        subject={`${agent.name}，第 ${agent.publishableRevision ?? agent.publicationRevision} 版`}
+        subject={t('reviewSubject', { name: agent.name, version: agent.publishableRevision ?? agent.publicationRevision })}
         initial={context(page, path, fields(agent))}
         scope={path}
         client={client}
@@ -128,7 +129,7 @@ function ReviewAgent({ page, agent, client, path, onClose }: DialogProps & { pag
 function CreateButton({ primary, onClick }: { primary?: boolean; onClick: () => void }) {
   return (
     <button type="button" className={primary ? 'primary' : undefined} onClick={onClick}>
-      新增上游 Agent
+      {t('create')}
     </button>
   );
 }
@@ -151,7 +152,7 @@ export default function UpstreamAgentsPage({ page, client, scope }: PageProps) {
   function created(agent: UpstreamAgentSummary) {
     setCreating(false);
     resources.invalidate();
-    toast('已新增上游 Agent，送交覆核後才會發布');
+    toast(t('created.toast'));
     open(agent.id, agent.connectionMode === 'outbound' ? 'credentials' : 'runtime');
   }
   const create = () => setCreating(true);
@@ -162,16 +163,16 @@ export default function UpstreamAgentsPage({ page, client, scope }: PageProps) {
       <PageHeading page={page}><CreateButton primary onClick={create} /></PageHeading>
       <ListTools
         page={page}
-        searchLabel="搜尋上游 Agent"
-        placeholder="搜尋名稱、別名或模型"
-        count={data && `${visible.length} 筆`}
+        searchLabel={t('list.search')}
+        placeholder={t('list.placeholder')}
+        count={data && t('count', { n: visible.length })}
         refreshing={refreshing}
         onReload={reload}
       />
       <section className="panel" aria-busy={loading}>
         <ListError error={error} onRetry={reload} />
         {loading && <SkeletonRows />}
-        {data?.items.length === 0 && <Empty title="還沒有上游 Agent" action={<CreateButton onClick={create} />}>{page.empty}</Empty>}
+        {data?.items.length === 0 && <Empty title={t('list.empty')} action={<CreateButton onClick={create} />}>{page.empty}</Empty>}
         {!!data?.items.length && <AgentTable page={page} agents={visible} actions={{ open, review: setReviewing, remove: setRemoving }} />}
       </section>
       {route.item && (

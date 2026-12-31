@@ -31,6 +31,9 @@
 .mon-export select {
   width: 128px;
 }
+.mon-export select:lang(en) {
+  width: 176px;
+}
 .mon-line {
   display: flex;
   align-items: end;
@@ -156,5 +159,11 @@
   .mon-line > button,
   .mon .link {
     min-height: 44px;
+  }
+}
+/* 最窄的畫面放不下兩欄英文選單。 */
+@media (max-width: 340px) {
+  .mon-line > label:lang(en) {
+    flex-basis: 100%;
   }
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Client, Fields, Operation } from '../api';
+import { t } from '../i18n/form';
 import { term } from '../format';
 import { useResource } from '../resources';
 
@@ -61,7 +62,7 @@ const sources: Record<ResourceKind, Source> = {
   groups: { list: 'listAgentGroups', collection: 'items', scope: 'project', option: (row) => named(row, row.alias) },
 };
 
-const needs = { none: '', workspace: '請先選擇工作區', project: '請先選擇工作區與專案' };
+const needs = t.group('needs.');
 
 function useOptions(kind: ResourceKind, workspaceId: string, projectId: string, skip: boolean) {
   const source = sources[kind];
@@ -70,7 +71,7 @@ function useOptions(kind: ResourceKind, workspaceId: string, projectId: string, 
   const values = skip || !ready ? null : { workspaceId, projectId, view: source.menu ? 'menu' : undefined };
   const { data, error, loading, reload } = useResource<Fields>(source.list, values);
   const rows = data?.[source.collection] as Fields[] | undefined;
-  const hint = error ? '選項載入失敗' : !ready ? needs[source.scope] : loading ? '載入選項中…' : '請選擇';
+  const hint = error ? t('optionsFailed') : !ready ? needs[source.scope] : loading ? t('optionsLoading') : t('choose');
   return { hint, error, reload, options: rows?.map(source.option) ?? [] };
 }
 
@@ -99,7 +100,7 @@ function CheckList({
       {[...picked].map((id) => (
         <input key={id} type="hidden" name={name} value={id} disabled={disabled} />
       ))}
-      <input type="search" aria-label="搜尋選項" placeholder="搜尋" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input type="search" aria-label={t('searchOptions')} placeholder={t('search')} value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="checklist-options">
         {shown.map((option) => (
           <label key={option.id} className="check">
@@ -120,10 +121,10 @@ function CheckList({
             </span>
           </label>
         ))}
-        {!shown.length && <p>{options.length ? '沒有符合的選項' : empty}</p>}
+        {!shown.length && <p>{options.length ? t('noOptions') : empty}</p>}
       </div>
       <output>
-        已選 {picked.size} 項{required && !picked.size && '，至少選一項'}
+        {t(required && !picked.size ? 'pickedRequired' : 'picked', { n: picked.size })}
       </output>
     </div>
   );
@@ -149,10 +150,10 @@ export function ResourceSelect({
   // 目前設定的對象可能已刪除或尚未載入，保留原值才不會在儲存時被改掉。
   const missing: ResourceOption[] = initial.filter((id) => !options.some((o) => o.id === id)).map((id) => ({ id, label: id }));
   const all = [...options, ...missing];
-  const hint = given ? '請選擇' : loaded.hint;
+  const hint = given ? t('choose') : loaded.hint;
   const retry = loaded.error ? (
     <button type="button" className="quiet" onClick={loaded.reload}>
-      重新載入選項
+      {t('reloadOptions')}
     </button>
   ) : null;
   if (multiple)
@@ -178,8 +179,7 @@ export function ResourceSelect({
         <option value="">{hint}</option>
         {all.map((option) => (
           <option key={option.id} value={option.id}>
-            {option.label}
-            {option.detail ? `（${option.detail}）` : ''}
+            {option.detail ? t('nameWithDetail', { name: option.label, detail: option.detail }) : option.label}
           </option>
         ))}
       </select>

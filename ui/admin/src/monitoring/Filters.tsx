@@ -1,25 +1,10 @@
 import { useState } from 'react';
+import { t } from '../i18n/monitoring';
 import { outcomes } from './format';
 import { presets } from './period';
 import type { Query, Scope } from './types';
-export const groups: Query = {
-  agent: '上游 Agent',
-  target: '發布目標',
-  group: '代理群組',
-  agentVersion: 'Agent 版本',
-  skillVersion: 'Skill 版本',
-  harnessVersion: 'Harness 版本',
-};
-const filters: Query = {
-  groupId: '群組',
-  type: '類型',
-  sourceProjectId: '發布來源專案',
-  target: '發布目標',
-  agentId: '上游 Agent',
-  agentVersion: 'Agent 版本',
-  skillVersion: 'Skill 版本',
-  harnessVersion: 'Harness 版本',
-};
+export const groups = t.group('group.');
+const filters = t.group('filter.');
 export function reportScope(usage: boolean, scope: Scope, values: Query) {
   // 明確選擇只對當時的工作區與專案有效。
   const sourceOption = usage && scope.workspaceId && scope.projectId
@@ -49,7 +34,7 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
   const history = mode === 'task-history',
     live = mode === 'monitor-live',
     overview = mode === 'overview';
-  const fields = history ? { taskId: '任務 ID', attemptId: '嘗試 ID', reason: '原因', ...filters } : filters;
+  const fields = history ? { taskId: t('taskId'), attemptId: t('attemptId'), reason: t('reason'), ...filters } : filters;
   const choices = (items: Query) =>
     Object.entries(items).map(([key, name]) => (
       <option value={key} key={key}>
@@ -69,16 +54,16 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
     >
       {sourceOption && (
         <label>
-          分析範圍
+          {t('analysisScope')}
           <select name="usageScope" value={shared ? sourceOption : ''} onChange={(e) => setShared(!!e.target.value)}>
-            <option value="">本案</option>
-            <option value={sourceOption}>同發布來源的已授權專案</option>
+            <option value="">{t('own')}</option>
+            <option value={sourceOption}>{t('sharedProjects')}</option>
           </select>
         </label>
       )}
       {mode === 'agent-performance' && (
         <label>
-          比較對象
+          {t('compareBy')}
           <select name="groupBy" defaultValue={values.groupBy}>
             {choices(groups)}
           </select>
@@ -87,7 +72,7 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
       {!live && (
         <>
           <label>
-            期間（{zone}）
+            {t('periodIn', { zone })}
             <select name="period" value={period} onChange={(e) => setPeriod(e.target.value)}>
               {choices(presets)}
             </select>
@@ -95,7 +80,7 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
           {period === 'custom' && (
             <>
               <label>
-                起日
+                {t('startDate')}
                 <input
                   required
                   type="date"
@@ -108,7 +93,7 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
                 />
               </label>
               <label>
-                迄日（含）
+                {t('endDate')}
                 <input required type="date" name="end" min={values.start} defaultValue={values.end} />
               </label>
             </>
@@ -116,14 +101,14 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
           {!history && (
             <>
               <label>
-                粒度
+                {t('granularity')}
                 <select name="granularity" defaultValue={values.granularity || 'hour'}>
-                  {choices({ minute: '分鐘', hour: '小時', day: '每日' })}
+                  {choices({ minute: t('minute'), hour: t('hour'), day: t('daily') })}
                 </select>
               </label>
               <label className="mon-check">
                 <input name="compare" type="checkbox" value="yes" defaultChecked={values.compare === 'yes'} />
-                比較前期
+                {t('comparePrevious')}
               </label>
             </>
           )}
@@ -132,34 +117,34 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
       {history && (
         <>
           <label>
-            單位
+            {t('unit')}
             <select
               name="unit"
               value={attempt ? 'attempt' : 'task'}
               onChange={(e) => setAttempt(e.target.value === 'attempt')}
             >
-              {choices({ task: '任務', attempt: '嘗試' })}
+              {choices({ task: t('task'), attempt: t('attempt') })}
             </select>
           </label>
           <label>
-            時間依據
+            {t('timeBasis')}
             <select name="timeBasis" key={String(attempt)} defaultValue={values.timeBasis}>
               {choices(
-                attempt ? { dispatchedAt: '派工', endedAt: '嘗試結束' } : { acceptedAt: '受理', completedAt: '完成' },
+                attempt ? { dispatchedAt: t('step.dispatched'), endedAt: t('step.ended') } : { acceptedAt: t('step.accepted'), completedAt: t('step.completed') },
               )}
             </select>
           </label>
           <label>
-            結果
+            {t('result')}
             <select name="outcome" defaultValue={values.outcome}>
-              {choices({ '': '全部', ...outcomes })}
+              {choices({ '': t('all'), ...outcomes })}
             </select>
           </label>
         </>
       )}
       {!overview && (
         <details open={Object.keys(fields).some((k) => values[k])}>
-          <summary>篩選條件</summary>
+          <summary>{t('filters')}</summary>
           <div className="mon-line">
             {Object.entries(fields).filter(([key]) => !shared || key !== 'sourceProjectId').map(([name, title]) => (
               <label key={name}>
@@ -170,9 +155,9 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
           </div>
         </details>
       )}
-      <button className="primary">套用查詢</button>
+      <button className="primary">{t('apply')}</button>
       <button type="button" onClick={() => apply({})}>
-        清除條件
+        {t('clearFilters')}
       </button>
     </form>
   );

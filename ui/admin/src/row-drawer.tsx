@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { t } from './i18n/list';
 import { ResourceMonitor } from './monitoring/Monitoring';
 import type { Fields } from './api';
 import { renderCell } from './cells';
@@ -85,18 +86,18 @@ export function RowDrawer({
       <div className="modal-body">
         {(alias || page.slug === 'projects') && (
           <section>
-            <h3>用戶端呼叫網址</h3>
+            <h3>{t('clientUrls')}</h3>
             <DataEndpoints projectId={alias ? projectId : String(row.id)} alias={alias} />
           </section>
         )}
         {Array.isArray(row.mounts) && <MountChanges changes={row.mounts as MountChange[]} />}
         <section>
-          <h3>詳細資料</h3>
+          <h3>{t('details')}</h3>
           <FieldList value={row} skip={['name', 'draft', 'mounts']} />
         </section>
         {['projects', 'subprojects', 'groups'].includes(page.slug) && (
           <details onToggle={(event) => setMonitoring(event.currentTarget.open)}>
-            <summary>執行效能與任務歷程</summary>
+            <summary>{t('performanceAndHistory')}</summary>
             {monitoring && <ResourceMonitor scope={{ workspaceId, projectId: page.target ? projectId : String(row.id) }}
               filter={page.target ? { groupId: String(row.id) } : {}} level={page.target ? 'target' : 'service'} />}
           </details>

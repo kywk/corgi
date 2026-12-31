@@ -1,5 +1,7 @@
 import { cloneElement, useId, useState, type ReactElement, type ReactNode } from 'react';
+import { t } from './i18n/form';
 import { term } from './format';
+import { inline } from './i18n/locale';
 import { label } from './labels';
 
 type Described = { 'aria-describedby'?: string };
@@ -22,7 +24,7 @@ export function Labelled({
       <label className="field">
         <span className="field-title">
           {title}
-          {!required && <small>選填</small>}
+          {!required && <small>{t('optional')}</small>}
         </span>
         {help ? cloneElement(children, { 'aria-describedby': id }) : children}
       </label>
@@ -55,7 +57,7 @@ export function CheckboxGroup({
     <fieldset className="plain">
       <legend>
         {title}
-        {!required && <small>選填</small>}
+        {!required && <small>{t('optional')}</small>}
       </legend>
       <div className="choices">
         {options.map((option) => (
@@ -104,13 +106,13 @@ export function RepeatedGroup<T>({
           <input type="hidden" name={name} value={i} />
           {children(i, value)}
           <button type="button" className="quiet" onClick={() => setRows(rows.filter((row) => row.key !== key))}>
-            移除第 {i + 1} 筆
+            {t('removeRow', { n: i + 1 })}
           </button>
         </div>
       ))}
       {!required && !rows.length && initial.length > 0 && <input type="hidden" name={`${name}.clear`} value="on" />}
       <button type="button" onClick={() => setRows([...rows, { value: undefined, key: crypto.randomUUID() }])}>
-        加入{title}
+        {t('addRow', { name: inline(title) })}
       </button>
     </fieldset>
   );

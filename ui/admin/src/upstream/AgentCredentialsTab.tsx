@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Client } from '../api';
 import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
+import { t } from '../i18n/upstream';
 import { Badge, Confirm, CopyButton, CopyLine, ErrorNotice, SkeletonRows, toast } from '../components/feedback';
 import { Switch } from '../components/Switch';
 import { useGatewayUrl } from '../deployment';
@@ -26,10 +27,10 @@ const snippets: { id: Snippet; title: string }[] = [
   { id: 'skill', title: 'SKILL.md' },
 ];
 const columns: Column<UpstreamAgentCredential>[] = [
-  { key: 'id', label: '憑證', render: (item) => <code>{item.credentialId}</code> },
-  { key: 'state', label: '狀態', render: (item) => <Badge value={credentialState(item)} /> },
-  { key: 'created', label: '建立時間', render: (item) => <Time value={item.createdAt} /> },
-  { key: 'expires', label: '到期時間', render: (item) => <Time value={item.expiresAt} /> },
+  { key: 'id', get label() { return t('credential'); }, render: (item) => <code>{item.credentialId}</code> },
+  { key: 'state', get label() { return t('status'); }, render: (item) => <Badge value={credentialState(item)} /> },
+  { key: 'created', get label() { return t('created'); }, render: (item) => <Time value={item.createdAt} /> },
+  { key: 'expires', get label() { return t('expires'); }, render: (item) => <Time value={item.expiresAt} /> },
 ];
 
 function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string }) {
@@ -38,10 +39,10 @@ function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string })
   const text = { mcp: buildMcpConfigSnippet, proxy: buildA2AProxySnippet, skill: () => buildSkillSnippet(agent.role) }[kind](options);
   return (
     <section>
-      <h3>接入設定</h3>
-      <Switch label="接入方式" options={snippets} value={kind} onChange={setKind} />
+      <h3>{t('setup')}</h3>
+      <Switch label={t('setup.method')} options={snippets} value={kind} onChange={setKind} />
       <div className="snippet">
-        <CopyButton text={text} label="複製設定" />
+        <CopyButton text={text} label={t('setup.copy')} />
         <pre>{text}</pre>
       </div>
     </section>
@@ -51,11 +52,11 @@ function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string })
 function FreshCredential({ token, onStored }: { token: string; onStored: () => void }) {
   return (
     <section className="fresh">
-      <h3>新的 Agent 憑證</h3>
-      <p>請現在複製並存放到機密管理工具，關閉後無法再次查看。下方接入設定已填入這組憑證。</p>
-      <CopyLine label="憑證" value={token} />
+      <h3>{t('fresh')}</h3>
+      <p>{t('fresh.help')}</p>
+      <CopyLine label={t('credential')} value={token} />
       <button type="button" onClick={onStored}>
-        我已保存，隱藏憑證
+        {t('fresh.hide')}
       </button>
     </section>
   );
@@ -79,15 +80,15 @@ function IssueForm({ disabled, onIssue }: { disabled: boolean; onIssue: (expires
   return (
     <>
       <div className="issue">
-        <Labelled title="有效期限" required>
+        <Labelled title={t('validFor')} required>
           <select value={days} onChange={(e) => setDays(e.target.value)}>
-            <option value="30">30 天</option>
-            <option value="90">90 天</option>
-            <option value="365">365 天</option>
+            <option value="30">{t('days30')}</option>
+            <option value="90">{t('days90')}</option>
+            <option value="365">{t('days365')}</option>
           </select>
         </Labelled>
         <button type="button" className="primary" disabled={busy || disabled} onClick={issue}>
-          {busy ? '核發中…' : '核發新憑證'}
+          {busy ? t('issuing') : t('issue')}
         </button>
       </div>
       {failure !== undefined && <ErrorNotice error={failure} />}
@@ -96,17 +97,17 @@ function IssueForm({ disabled, onIssue }: { disabled: boolean; onIssue: (expires
 }
 
 type Change = { kind: 'rotate' | 'revoke'; id: string };
-const changeTitles = { rotate: '輪替憑證', revoke: '撤銷憑證' };
+const changeTitles = t.group('change.');
 
 function CredentialList({ items, onChange }: { items: UpstreamAgentCredential[]; onChange: (change: Change) => void }) {
-  if (!items.length) return <p className="faint">還沒有憑證。核發後，Agent 就能連回 Gateway。</p>;
+  if (!items.length) return <p className="faint">{t('credentials.empty')}</p>;
   const menu = ({ credentialId: id }: UpstreamAgentCredential) => [
-    { label: '輪替', onSelect: () => onChange({ kind: 'rotate', id }) },
-    { label: '撤銷', danger: true, onSelect: () => onChange({ kind: 'revoke', id }) },
+    { label: t('rotate'), onSelect: () => onChange({ kind: 'rotate', id }) },
+    { label: t('revoke'), danger: true, onSelect: () => onChange({ kind: 'revoke', id }) },
   ];
   return (
     <DataTable
-      caption="Agent 憑證"
+      caption={t('credentials')}
       columns={columns}
       rows={items}
       rowKey={(item) => item.credentialId}
@@ -147,7 +148,7 @@ export function AgentCredentialsTab({
     if (kind === 'rotate') show(await client.call('rotateUpstreamAgentCredential', { path: target, body: {} }));
     else {
       await client.call('revokeUpstreamAgentCredential', { path: target });
-      toast('已撤銷憑證');
+      toast(t('credentials.revoked'));
     }
     resources.invalidate();
   }
@@ -163,7 +164,7 @@ export function AgentCredentialsTab({
       {change && (
         <Confirm title={changeTitles[change.kind]} action={changeTitles[change.kind]} onConfirm={() => apply(change)} onClose={() => setChange(undefined)}>
           <p>
-            「{agent.name}」使用的憑證 <code>{change.id}</code> 會失效，需要改用新憑證才能重新連線。
+            {t.rich('change.help', { name: agent.name, id: <code>{change.id}</code> })}
           </p>
         </Confirm>
       )}

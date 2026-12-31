@@ -2,7 +2,8 @@ import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
 import { NamesContext } from './Common';
 import { groups } from './Filters';
-import { duration, metrics, number, percent, rate, sample, unit } from './format';
+import { t } from '../i18n/monitoring';
+import { duration, metrics, number, percent, rate, sample, countTitle } from './format';
 import type { Level, Row, Query, Breakdown } from './types';
 
 export function narrow(row: Row, query: Query) {
@@ -28,17 +29,17 @@ export function Comparison({ source, rows, query, level, show, selected, select 
   const compare = (now: string | number, then: string | number) => (
     <>
       {now}
-      {query.compare === 'yes' && <small>前期 {then}</small>}
+      {query.compare === 'yes' && <small>{t('previousValue', { value: then })}</small>}
     </>
   );
   return (
     <>
       <h3 className="mon-comparison">
-        {project ? '專案分布' : groups[query.groupBy]} · {rows.length} 筆
+        {t('groupCount', { name: project ? t('projectSpread') : groups[query.groupBy], n: rows.length })}
       </h3>
       {data.length ? (
         <DataTable
-          caption="效能比較"
+          caption={t('comparison')}
           pageSize={25}
           rows={data}
           rowKey={(r) => r.key}
@@ -47,26 +48,26 @@ export function Comparison({ source, rows, query, level, show, selected, select 
           columns={[
             {
               key: 'name',
-              label: '名稱',
+              label: t('name'),
               sort: (r) => r.name,
               render: (r) => (
                 <>
-                  {source && (r.projectId ? (r.projectId === source ? '本案 · ' : '子案 · ') : '歸屬未知 · ')}
-                  {r.name || '未知'}
+                  {source && (r.projectId ? (r.projectId === source ? t('own') : t('child')) : t('unknownOwner')) + ' · '}
+                  {r.name || t('unknown')}
                   {r.sourceProjectId && <small>{names.project(r.sourceProjectId)}</small>}
                 </>
               ),
             },
             {
               key: 'count',
-              label: unit(level) + '數',
+              label: countTitle(level),
               numeric: true,
               sort: (r) => r.count,
               render: (r) => compare(number(r.count), number(r.prior.count)),
             },
             {
               key: 'success',
-              label: '成功率',
+              label: t('successRate'),
               numeric: true,
               sort: (r) => r.results.success.value ?? -1,
               render: (r) => (
@@ -78,14 +79,14 @@ export function Comparison({ source, rows, query, level, show, selected, select 
             },
             {
               key: 'failure',
-              label: '失敗',
+              label: t('failures'),
               numeric: true,
               sort: (r) => r.results.failure.numerator,
               render: (r) =>
                 r.results.failure.numerator ? (
                   <button
                     className="link"
-                    aria-label={r.name + ' 的失敗 ' + r.results.failure.numerator + ' 筆'}
+                    aria-label={t('failuresOf', { name: r.name, n: r.results.failure.numerator })}
                     onClick={() => show(r, true)}
                   >
                     {r.results.failure.numerator}
@@ -93,65 +94,65 @@ export function Comparison({ source, rows, query, level, show, selected, select 
                 ) : r.results.failure.denominator ? (
                   0
                 ) : (
-                  '無資料'
+                  t('noData')
                 ),
             },
             {
               key: 'avg',
-              label: '平均耗時',
+              label: t('averageDuration'),
               numeric: true,
               sort: (r) => r.duration.averageMs ?? -1,
               render: (r) => compare(duration(r.duration.averageMs), duration(r.prior.duration.averageMs)),
             },
             {
               key: 'p95',
-              label: 'P95 耗時',
+              label: t('p95Duration'),
               numeric: true,
               sort: (r) => r.duration.p95Ms ?? -1,
               render: (r) => compare(duration(r.duration.p95Ms), duration(r.prior.duration.p95Ms)),
             },
             {
               key: 'busy',
-              label: '忙碌率',
+              label: t('busyRate'),
               numeric: true,
               sort: (r) => r.current.capacity.busyRate ?? -1,
               render: (r) =>
                 r.current.capacity.busyRate == null
-                  ? '資料不足'
+                  ? t('notEnough')
                   : compare(percent(r.current.capacity.busyRate), percent(r.previous.capacity.busyRate)),
             },
             {
               key: 'compare',
-              label: '趨勢',
+              label: t('trend'),
               render: (r) => (
                 <label className="mon-check">
                   <input
                     type="checkbox"
-                    aria-label={'比較 ' + r.name}
+                    aria-label={t('compareName', { name: r.name })}
                     checked={selected.includes(r.key)}
                     onChange={(e) => select(e.target.checked ? [...selected, r.key] : selected.filter((k) => k !== r.key))}
                   />
-                  比較
+                  {t('compare')}
                 </label>
               ),
             },
           ]}
         />
       ) : (
-        <p>沒有符合條件的資料，請調整期間或清除條件。</p>
+        <p>{t('noRows')}</p>
       )}
     </>
   );
 }
-const versionText = (v?: string) => (!v || v === 'unknown' ? '未知' : v);
+const versionText = (v?: string) => (!v || v === 'unknown' ? t('unknown') : v);
 export function DistributionTable({ items }: { items: Breakdown[] }) {
   const names = useContext(NamesContext);
   return (
     <>
-      <h3>專案、目標與上游分布</h3>
+      <h3>{t('distribution.title')}</h3>
       {items.length ? (
         <DataTable
-          caption="使用分布"
+          caption={t('distribution')}
           pageSize={10}
           rows={items}
           rowKey={(r) => JSON.stringify([r.agent, r.projectId, r.target, r.revision, r.versions])}
@@ -159,7 +160,7 @@ export function DistributionTable({ items }: { items: Breakdown[] }) {
           columns={[
             {
               key: 'agent',
-              label: '上游 Agent',
+              label: t('upstreamAgent'),
               sort: (r) => names.agent(r.agent),
               render: (r) => (
                 <>
@@ -168,17 +169,17 @@ export function DistributionTable({ items }: { items: Breakdown[] }) {
                 </>
               ),
             },
-            { key: 'project', label: '專案', render: (r) => names.project(r.projectId) },
-            { key: 'target', label: '發布目標', render: (r) => r.target || '未知' },
+            { key: 'project', label: t('project'), render: (r) => names.project(r.projectId) },
+            { key: 'target', label: t('publishedTarget'), render: (r) => r.target || t('unknown') },
             {
               key: 'version',
               label: 'Agent / Skill / Harness',
               render: (r) => [r.versions.agent, r.versions.skill, r.versions.harness].map(versionText).join(' / '),
             },
-            { key: 'attempts', label: '嘗試數', numeric: true, sort: (r) => r.current.attempts, render: (r) => number(r.current.attempts) },
+            { key: 'attempts', label: t('attempts'), numeric: true, sort: (r) => r.current.attempts, render: (r) => number(r.current.attempts) },
             {
               key: 'success',
-              label: '成功率',
+              label: t('successRate'),
               numeric: true,
               sort: (r) => r.current.agent.success.value ?? -1,
               render: (r) => rate(r.current.agent.success) + ' · ' + sample(r.current.agent.success),
@@ -186,7 +187,7 @@ export function DistributionTable({ items }: { items: Breakdown[] }) {
           ]}
         />
       ) : (
-        <p>尚無使用分布。</p>
+        <p>{t('distribution.empty')}</p>
       )}
     </>
   );

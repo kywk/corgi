@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Fields } from './api';
+import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { formatMicros, term } from './format';
 import { useResource } from './resources';
@@ -22,14 +23,14 @@ function BudgetLine({ budget }: { budget: Fields }) {
       <span>
         {term(budget.period)} {formatMicros(budget.limitMicros, budget.currency)}
       </span>
-      <small>已用 {formatMicros(used)}</small>
+      <small>{t('used', { amount: formatMicros(used) })}</small>
       <Badge value={budget.status} />
     </div>
   );
 }
 
 export function CostBudgets({ value }: { value: unknown }) {
-  if (!Array.isArray(value)) return <span className="faint">載入中</span>;
-  if (!value.length) return <span className="faint">尚未設定</span>;
+  if (!Array.isArray(value)) return <span className="faint">{t('loading')}</span>;
+  if (!value.length) return <span className="faint">{t('notSet')}</span>;
   return value.map((budget: Fields) => <BudgetLine key={`${budget.period}:${budget.currency}`} budget={budget} />);
 }
