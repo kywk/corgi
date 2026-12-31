@@ -1,5 +1,7 @@
 # 從 REST 探索到標準呼叫
 
+[English](../en/guides/consumer-integration.md) | 繁體中文
+
 三語 SDK 遵守 [v1 相容承諾](../adr/0021-freeze-v1-contract-at-rc1.md#sdk-版本與相容承諾)。Go 模組獨立編號，從 v0.1.0 起保留既有公開介面與行為。
 
 先請管理員[建立專案與發布目標](new-project.md)。後端從秘密管理工具取得 `CORGI_TOKEN`（Workspace API Key），勿交給瀏覽器。[上游 Agent](upstream-agent-integration.md)（Outbound 或 Direct）執行任務時會收到最新一次送出的輸入；Outbound Attempt 預設租約 180 秒，消費端 SDK 不需傳入 `leaseSeconds`。
@@ -35,7 +37,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ### A2A v1.0
 
-使用 [Go](../../sdks/go/README.md)、[Node.js](../../sdks/node/README.md) 或 [Java](../../sdks/java/README.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑。Agent Card 簽章預設不檢查，可依[驗證名片與成果](#驗證名片與成果)啟用。應用程式負責確認支援介面。[三語範例](../../examples/consumer-a2a/README.md)展示 SDK 呼叫方式。現行 Gateway 支援標準 A2A `text`、`file` 與 `data` Parts（結構化資料可使用下方 `data` 本文）。
+使用 [Go](../../sdks/go/README.zh-TW.md)、[Node.js](../../sdks/node/README.zh-TW.md) 或 [Java](../../sdks/java/README.zh-TW.md) 的薄層 Client。基底網址結尾省略 /v1。已知 alias 時可直接 GetAgent，再 SendMessage。SDK 驗證 cardUrl 的來源及路徑。Agent Card 簽章預設不檢查，可依[驗證名片與成果](#驗證名片與成果)啟用。應用程式負責確認支援介面。[三語範例](../../examples/consumer-a2a/README.zh-TW.md)展示 SDK 呼叫方式。現行 Gateway 支援標準 A2A `text`、`file` 與 `data` Parts（結構化資料可使用下方 `data` 本文）。
 
 自行使用 HTTP 時，確認探索網址屬於信任的 Gateway 後，向 `{a2aHttpUrl}/v1/message:send` 送出 POST。帶 Bearer、`A2A-Version: 1.0` 和 `Content-Type: application/a2a+json`。每個新訊息使用唯一 messageId。
 
@@ -93,15 +95,15 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 | SDK | 自訂 HTTP 與逾時（預設 30 秒） | 讀取與釋放 |
 | --- | --- | --- |
-| [Go](../../sdks/go/README.md) | 首次請求前設定 `client.HTTPClient` 和 `client.Timeout`。複製用戶端後覆寫逾時，涵蓋整段串流，設為 0 可交由 context 控制 | `client.StreamMessage(ctx, agent, body)` 成功後 `defer stream.Close()`，呼叫 `Next()` 至 `io.EOF` |
-| [Java](../../sdks/java/README.md) | `new Client(base, token, httpClient, Duration.ofMinutes(5))`。HttpClient 須禁止重新導向，正值 Duration 套用到 HttpRequest，串流開始後沒有逐筆讀取逾時保證 | 用 try-with-resources 走訪 `client.streamMessage(agent, body)` 回傳的 EventStream |
-| [Node.js](../../sdks/node/README.md) | `new Client(base, token, { fetch: globalThis.fetch, timeoutMs: 300000 })`。逾時涵蓋整段串流，自訂 fetch 須遵守 signal 與手動重新導向 | `for await (const event of client.streamMessage(agent, body))` 開始迭代才送件，break 會取消讀取 |
+| [Go](../../sdks/go/README.zh-TW.md) | 首次請求前設定 `client.HTTPClient` 和 `client.Timeout`。複製用戶端後覆寫逾時，涵蓋整段串流，設為 0 可交由 context 控制 | `client.StreamMessage(ctx, agent, body)` 成功後 `defer stream.Close()`，呼叫 `Next()` 至 `io.EOF` |
+| [Java](../../sdks/java/README.zh-TW.md) | `new Client(base, token, httpClient, Duration.ofMinutes(5))`。HttpClient 須禁止重新導向，正值 Duration 套用到 HttpRequest，串流開始後沒有逐筆讀取逾時保證 | 用 try-with-resources 走訪 `client.streamMessage(agent, body)` 回傳的 EventStream |
+| [Node.js](../../sdks/node/README.zh-TW.md) | `new Client(base, token, { fetch: globalThis.fetch, timeoutMs: 300000 })`。逾時涵蓋整段串流，自訂 fetch 須遵守 signal 與手動重新導向 | `for await (const event of client.streamMessage(agent, body))` 開始迭代才送件，break 會取消讀取 |
 
 非 2xx 以各語言的 ProblemDetail 回報。中斷時若已取得任務 ID，先查詢狀態。串流結束並不保證任務成功，完成後再依[回條驗證步驟](../../contracts/a2a.md#離線驗證執行回條)核對 canonical JSON。
 
 ### MCP Streamable HTTP
 
-使用探索回傳的專案 `mcpUrl`。AI Agent 先執行 `tools/list`，核對工具名稱和 inputSchema，再執行 `tools/call`。處理 JSON 或 SSE 回應，分別檢查 JSON-RPC error 與結果 isError。[可執行範例](../../examples/consumer-mcp/README.md)預設只列工具。
+使用探索回傳的專案 `mcpUrl`。AI Agent 先執行 `tools/list`，核對工具名稱和 inputSchema，再執行 `tools/call`。處理 JSON 或 SSE 回應，分別檢查 JSON-RPC error 與結果 isError。[可執行範例](../../examples/consumer-mcp/README.zh-TW.md)預設只列工具。
 
 ## 錯誤與重試
 
@@ -126,7 +128,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 | 只有訊息鍵，別名可能已暫停 | RecoverTask | recoverTask |
 | 已知任務編號 | GetTask、SubscribeToTask | getTask、subscribeToTask |
 
-呼叫參數及錯誤處理見 [Go](../../sdks/go/README.md#a2a-recovery-v1)、[Java](../../sdks/java/README.md#a2a-recovery-v1)、[Node.js](../../sdks/node/README.md#a2a-recovery-v1) 與[可執行範例](../../examples/consumer-a2a/README.md)。查件時 SDK 自行讀取名片檢查宣告，毋須每次先呼叫 SupportsRecovery。名片簽章預設不檢查，啟用方式見[驗證名片與成果](#驗證名片與成果)。
+呼叫參數及錯誤處理見 [Go](../../sdks/go/README.zh-TW.md#a2a-recovery-v1)、[Java](../../sdks/java/README.zh-TW.md#a2a-recovery-v1)、[Node.js](../../sdks/node/README.zh-TW.md#a2a-recovery-v1) 與[可執行範例](../../examples/consumer-a2a/README.zh-TW.md)。查件時 SDK 自行讀取名片檢查宣告，毋須每次先呼叫 SupportsRecovery。名片簽章預設不檢查，啟用方式見[驗證名片與成果](#驗證名片與成果)。
 
 別名暫停時不提供名片，GetTaskByMessageID 會因此失敗。對帳程序改用 RecoverTask，它直接查件，以回應的回顯與內容確認結果。使用前須在送件時已驗證名片，並確認宣告 recovery/v1。RecoverTask 不驗證名片，設定名片公鑰也一樣。Gateway 沒有回顯擴充時回報錯誤，不會當成查無。適用狀態見[暫停時的查件](../../contracts/a2a.md#暫停時的查件)。
 

@@ -1,5 +1,7 @@
 # Corgi 開發與驗證
 
+[English](../en/guides/development.md) | 繁體中文
+
 [開發入口](../../AGENTS.md) · [系統規格](../../SPEC.md)
 
 ## v1 凍結
@@ -37,6 +39,13 @@
   - 每次修改維持可編譯、小步提交，動手前先有測試安全網，修改後立即執行對應測試與 lint／format；紅燈不疊加修補。
   - 確認無呼叫端的無用程式碼直接刪除，不留註解掉的舊碼或過渡相容層。
 
+## 文件
+
+- 每份 `README.md` 使用英文，旁邊放 `README.zh-TW.md`。兩份在開頭互相連結，內容一致。
+- 給使用者、部署者、串接者與貢獻者的文件，英文版放在 `docs/en/`，路徑與檔名對應中文版。修改其中一份時，同一次更新另一份。
+- `AGENTS.md`、ADR、設計規範、需求追蹤、變更紀錄與 `docs/history/` 不翻譯。英文文件連到這些內容時標示為中文。
+- 提交前執行 `node scripts/check-docs.mjs`，檢查相對連結、段落錨點、中英對應，以及隨套件散布的授權檔。CI 執行相同檢查。
+
 ## 資料庫 schema（Flyway）
 
 Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/flyway.sh` 執行（設定見 `db/flyway.toml`）。
@@ -52,7 +61,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 
 | 工作 | 先讀與驗證 |
 | --- | --- |
-| 控制面、身分、發布、子專案 | [唯一 OpenAPI 3.1](../../contracts/openapi-v1.json)、[控制面](../../internal/controlplane/README.md)、[新專案](new-project.md)。維持 camelCase、RFC 9457。改契約後執行 `go generate ./internal/controlplane`，測試授權及跨範圍拒絕。 |
+| 控制面、身分、發布、子專案 | [唯一 OpenAPI 3.1](../../contracts/openapi-v1.json)、[控制面](../../internal/controlplane/README.zh-TW.md)、[新專案](new-project.md)。維持 camelCase、RFC 9457。改契約後執行 `go generate ./internal/controlplane`，測試授權及跨範圍拒絕。 |
 | REST 探索與標準 A2A v1.0／MCP | [協定邊界](../adr/0015-standard-data-plane-and-control-plane-split.md)、[三語 SDK](../adr/0007-web-consumer-sdks.md)、[消費端指南](consumer-integration.md)。執行 `go test ./internal/controlplane/... ./internal/dataplane/...`。 |
 | 資料面效能 | [熱路徑的成本](../../SPEC.md#熱路徑的成本)。執行 `go test ./cmd/corgi-gateway -run TestHotPathCost`。SQL 次數上限只能調低，確需調高時在提交說明寫出原因。 |
 | 節點、排程與部署 | [Outbound 連線](outbound-sessions-deploy.md)、[HA 驗收](../architecture/execution.md)。核對 PostgreSQL、Redis、MinIO 共用狀態，以及 `cmd/corgi-gateway` 的 all、control-plane、data-plane、worker 四模式。 |

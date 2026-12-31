@@ -1,6 +1,7 @@
 {
   "name": "corgi-frontend",
   "private": true,
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -11,7 +12,7 @@
   ],
   "scripts": {
     "build:ui": "npm run build -w @agent-gateway/ui",
-    "build": "npm run build:ui && npm run build -w @agent-gateway/admin -w @agent-gateway/starter",
+    "build": "npm run check:locales -w @agent-gateway/admin && npm run build:ui && npm run build -w @agent-gateway/admin -w @agent-gateway/starter",
     "dev:admin": "npm run build:ui && npm run dev -w @agent-gateway/admin",
     "dev:starter": "npm run build:ui && npm run dev -w @agent-gateway/starter",
     "generate:api": "npm run generate:api -w @agent-gateway/admin",

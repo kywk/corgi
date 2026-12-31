@@ -1,11 +1,11 @@
 ---
-design-version: 1.6.0
+design-version: 1.6.1
 navigation-pattern: sidebar
 ---
 
 # Corgi 管理台設計
 
-> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 與 `ui/admin/public/theme.js` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
+> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 、`ui/admin/public/theme.js`、`ui/admin/src/i18n/dogstack-i18n.*` 與 `ui/admin/scripts/dogstack-i18n-check.mjs` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
 
 本檔只記 Corgi 的規則、保留差異與官網規格。
 
@@ -50,6 +50,7 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 - 預設語言隨主程式載入，其他語言各一個檔案，選用後才下載，載入完成才換畫面。失敗時維持目前語言並提供重試。
 - 契約的列舉值集中在 `terms.json`，欄位名稱在 `labels.json`。沒有收錄的代碼照原文顯示。
 - Gateway 的錯誤附 `code` 與 `params` 時，由 `server.json` 顯示譯文。沒有代碼或譯文時照原文顯示，中文介面一律用原文。代碼與原文定義在 `internal/platform/explain`，測試確保與契約的 `x-messages` 一致。Demo 的錯誤使用 `demo.json`。
+- 官網連到文件時，網址放在 `site/locales/<語言>/site.json` 的 `link.` 鍵，讀者會開到同語言的版本。沒有該語言的文件時填英文版。文件本身的雙語規則見[開發與驗證](docs/guides/development.md#文件)。
 - 使用者資料、Agent 產出、JSON 與 Demo 合成資料不翻譯。CSV 欄名維持契約欄位，不隨語言改變。
 
 | 中文 | English | 中文 | English |

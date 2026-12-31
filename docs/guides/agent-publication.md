@@ -1,5 +1,7 @@
 # 發布 Agent 或 Group
 
+[English](../en/guides/agent-publication.md) | 繁體中文
+
 依[新專案準備流程](new-project.md)確認 Workspace 與正式 Project ID。挑選目標後，在專案內固定 alias 與業務契約。
 
 | 目標 | 覆核前確認 |

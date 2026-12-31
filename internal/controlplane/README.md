@@ -1,18 +1,20 @@
-# Control Plane HTTP
+# Control plane HTTP
 
-以 `controlplane.New(controlplane.Config{...})` 建立 `http.Handler`。路由、JSON 請求與管理端回應 schema 來自 `contracts/openapi-v1.json`。契約更新後在專案根目錄執行 `go generate ./internal/controlplane` 和 `go test -race ./internal/controlplane/...`。
+English | [繁體中文](README.zh-TW.md)
 
-- `Directory` 可直接使用 `catalog.Store`。`PublicURL` 使用對外網址。`Consumer` 需以憑證解析 Workspace 及正式專案 ID，核對操作權限。API Key 可用 `KeyConsumer` 組合身分、Workspace 解析與權限服務。佈建限 Workspace API Key。
-- `Subprojects` 必須由領域服務提供建立者權限、冪等與修訂檢查。單獨的 `catalog.Store` 缺少這些保證，亦無清單與改名介面。
-- `Admin.Sessions` 使用 `identity.Admin`。反向代理須覆寫外部傳入的 `X-Forwarded-Proto`。登入由 `Login` 交換已建立的 session 和不透明 cookie 值。後續寫入需帶相同 Origin 及登入回應的 `X-CSRF-Token`。只支援部署 token 與 LDAP，沒有本地密碼。
-- `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
-- 管理操作與消費端子專案操作執行前，會在 context 放入稽核記錄器。領域儲存層在寫入交易的最後呼叫 `audit.Record`，內容不得含憑證。新增寫入操作時一併在 `TestEveryAdminWriteIsAudited` 加入呼叫。
-- 執行端以 WebSocket 或長輪詢連入，處理程式在 `internal/scheduler/outbound`。
-- 要給使用者看的拒絕原因以 `explain.New` 建立。代碼與原文集中在 [messages.go](../platform/explain/messages.go)。新增時同步契約的 `x-messages` 與管理台各語言的 `server.json`，測試會核對。`params` 只放原文已寫出的值，登入錯誤不得區分帳號是否存在。
-- 未預期的錯誤回 500，並以 `operation` 與 `error` 寫入結構化日誌。回應不符契約時，日誌只記欄位位置，不含內容。
-- 管理端的 JSON 回應在用戶端支援時以 gzip 傳送。靜態資產有預先壓縮的檔案時直接使用。
-- `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。
+Create the `http.Handler` with `controlplane.New(controlplane.Config{...})`. Routes, JSON requests and admin response schemas come from `contracts/openapi-v1.json`. After a contract change, run `go generate ./internal/controlplane` and `go test -race ./internal/controlplane/...` from the project root.
 
-## 執行入口
+- `Directory` can be a `catalog.Store` directly. `PublicURL` is the public address. `Consumer` must resolve the workspace and canonical project ID from the credential and check operation permissions. For API keys, `KeyConsumer` combines identity, workspace resolution and permission services. Provisioning accepts workspace API keys only.
+- `Subprojects` must come from a domain service that checks creator permission, idempotency and revisions. A bare `catalog.Store` lacks these guarantees and has no list or rename interface.
+- `Admin.Sessions` uses `identity.Admin`. The reverse proxy must overwrite any `X-Forwarded-Proto` sent from outside. `Login` exchanges an established session for an opaque cookie value. Later writes need the same Origin and the `X-CSRF-Token` from the sign-in response. Only the deployment token and LDAP are supported. There are no local passwords.
+- `Admin.Authorize` must check the actor, the operation and the scope in the path, query and body. Register domain operations in `Admin.Operations` by operationId. `CatalogOperations`, `ReviewDecision`, `AuditEvents` and `SubscriptionOperations` are available. Domain services must return contract DTOs. Unbound operations return 503. Key writes check revision, lineage and detailed permissions first, then sync project permissions with `Command.ReplaceProjects`.
+- Before an admin operation or a consumer's subproject operation runs, an audit recorder is placed in the context. The domain storage layer calls `audit.Record` at the end of the write transaction, and the content must not include credentials. When you add a write operation, also add its call to `TestEveryAdminWriteIsAudited`.
+- Executors connect over WebSocket or long polling. The handlers are in `internal/scheduler/outbound`.
+- Create refusal reasons meant for users with `explain.New`. Codes and original text are collected in [messages.go](../platform/explain/messages.go). When you add one, update `x-messages` in the contract and `server.json` in each admin console language. Tests check them. `params` only holds values already written in the original text, and sign-in errors must not reveal whether an account exists.
+- Unexpected errors return 500 and are written to the structured log with `operation` and `error`. When a response does not match the contract, the log records only the field locations, not the contents.
+- Admin JSON responses are sent with gzip when the client supports it. Static assets use precompressed files when they exist.
+- `AdminDir` holds only public static assets. With `AdminBasePath` set to `/admin`, the SPA is served only under that path.
 
-[程序組裝](../../cmd/corgi-gateway/control.go)綁定 API Key 探索、子專案、管理 token 及 LDAP 登入、工作區、專案、Agent 與群組、發布覆核、預算、稽核查詢、事件訂閱與投遞、節點認證、排程、成員與管理者帳號、Skill 與 Harness。管理操作以角色及操作範圍檢查，未授權操作會被拒絕。`TestConsoleActionsAreServed` 檢查契約的每個管理操作都有實作。
+## Entry point
+
+[Process assembly](../../cmd/corgi-gateway/control.go) wires API key discovery, subprojects, admin token and LDAP sign-in, workspaces, projects, agents and groups, publication review, budgets, audit queries, event subscriptions and delivery, agent authentication, scheduling, member and administrator accounts, and Skills and Harnesses. Admin operations are checked by role and scope, and unauthorized operations are refused. `TestConsoleActionsAreServed` checks that every admin operation in the contract is implemented.

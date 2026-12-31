@@ -1,5 +1,7 @@
 # Direct Agent（直連型上游 A2A）契約
 
+[English](../docs/en/contracts/remote-agents.md) | 繁體中文
+
 在純粹 Agent Gateway（方案 B）架構下，舊版公司目錄（`/company-agents`）、`remote-agents`、`provider.grant.write` 與 `connector` 隧道已全面移除，統一收斂為 Project 範圍的 **Upstream Agent**（`connectionMode: "direct"`）。完整請求／回應 Schema 請以 [OpenAPI 3.1](openapi-v1.json) 為準。
 
 ## 註冊、探測與雙人覆核

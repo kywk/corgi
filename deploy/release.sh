@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
 usage() { echo 'Usage: deploy/release.sh verify|preflight|init-db|check-db|start [--mode=MODE]|probe' >&2; exit 2; }
 check_bundle() {
-  [[ -s SHA256SUMS && -s REVISION && -s admin/index.html && -x scripts/flyway.sh && -s db/flyway.toml ]] || fail 'Incomplete release'
+  [[ -s SHA256SUMS && -s REVISION && -s LICENSE && -s NOTICE && -s admin/index.html && -x scripts/flyway.sh && -s db/flyway.toml ]] || fail 'Incomplete release'
   local name
   for name in corgi-gateway corgi corgi-bridge; do
     [[ -x bin/$name ]] || fail "Missing binary: $name"

@@ -61,5 +61,10 @@
   "a11y.openNav": "Open navigation menu",
   "copy.done": "Copied to clipboard.",
   "copy.failed": "Clipboard unavailable; please copy manually.",
-  "locale.failed": "Could not load that language. Try again."
+  "locale.failed": "Could not load that language. Try again.",
+  "link.sdk": "https://github.com/kywk/corgi/blob/main/docs/en/guides/consumer-integration.md",
+  "link.upstream": "https://github.com/kywk/corgi/blob/main/docs/en/guides/upstream-agent-integration.md",
+  "link.deploy": "https://github.com/kywk/corgi/blob/main/deploy/README.md",
+  "link.spec": "https://github.com/kywk/corgi/blob/main/docs/en/SPEC.md",
+  "link.readme": "https://github.com/kywk/corgi/blob/main/README.md"
 }

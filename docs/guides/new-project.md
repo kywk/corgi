@@ -1,10 +1,12 @@
 # 建立可供服務呼叫的專案
 
-先按[啟動說明](../../README.md)從空庫建立 Flyway V1，準備 PostgreSQL、Redis、MinIO 與管理員帳號。開發環境可用 `all`，分開部署時確認 `control-plane`、`data-plane` 與 `worker` 都已啟動。
+[English](../en/guides/new-project.md) | 繁體中文
+
+先按[啟動說明](../../deploy/README.zh-TW.md#從原始碼啟動單一-gateway)從空庫建立 Flyway V1，準備 PostgreSQL、Redis、MinIO 與管理員帳號。開發環境可用 `all`，分開部署時確認 `control-plane`、`data-plane` 與 `worker` 都已啟動。
 
 ## 管理員準備
 
-以[單一 OpenAPI 3.1](../../contracts/openapi-v1.json) 核對欄位與權限。以下管理路徑相對於 `/v1/admin/workspaces/{workspaceId}`。使用有權限的管理工作階段，寫入帶相同 Origin 與登入取得的 `X-CSRF-Token`。新環境的第一位管理者依[部署說明](../../deploy/README.md#3-啟動-gateway)建立。
+以[單一 OpenAPI 3.1](../../contracts/openapi-v1.json) 核對欄位與權限。以下管理路徑相對於 `/v1/admin/workspaces/{workspaceId}`。使用有權限的管理工作階段，寫入帶相同 Origin 與登入取得的 `X-CSRF-Token`。新環境的第一位管理者依[部署說明](../../deploy/README.zh-TW.md#3-啟動-gateway)建立。
 
 1. 需要新的 Workspace 時，由任一 Workspace 的 superadmin 以 `POST /v1/admin/workspaces` 建立。建立者是唯一成員。發布需要另一位管理者覆核，先由 superadmin 以 `POST /v1/admin/users` 建立帳號，再以 `PUT /members/{userId}` 指定角色。封存 Workspace 前要先封存所有 Project。
 2. 在 Workspace 的 `/projects` 建立 Project，保存正式 ID 與 slug。確定目標專案已啟用。
@@ -18,4 +20,4 @@
 
 依[串接指南](consumer-integration.md)用服務金鑰查詢目錄。確認預期 alias 可用、Card 與 MCP 網址保留部署前綴。送出一筆測試任務並核對成果，再以未授權的專案確認請求被拒絕。[輪替](consumer-key-governance.md)後以新金鑰重做探索，撤銷舊金鑰後確認無法存取。
 
-多租戶服務可在母專案的子專案頁面逐一設定 Access Client 建立權。未設定時沿用 `GATEWAY_SUBPROJECT_CREATORS`（空白分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。子案任務沿用發布來源的 Upstream Agent 資格。詳見[子案授權與隔離](subproject-consumer.md)。
+多租戶服務可在母專案的子專案頁面逐一設定 Access Client 建立權。未設定時沿用 `GATEWAY_SUBPROJECT_CREATORS`（逗號分隔的 Access Client ID），以母專案正式 ID [建立子專案並驗證任務隔離](../../examples/subproject-provisioning/README.zh-TW.md)。建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。子案任務沿用發布來源的 Upstream Agent 資格。詳見[子案授權與隔離](subproject-consumer.md)。

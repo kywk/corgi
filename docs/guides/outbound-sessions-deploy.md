@@ -1,5 +1,7 @@
 # Outbound Agent 的網路與代理設定
 
+[English](../en/guides/outbound-sessions-deploy.md) | 繁體中文
+
 Outbound Agent 由內網主動連到 Gateway，不需要對外開放連入埠。通常以 [corgi-bridge](upstream-agent-integration.md#4-corgi-bridge-與標準-skillmd) 建立連線。
 
 | 端點 | 用途 |

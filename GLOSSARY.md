@@ -1,5 +1,7 @@
 # Corgi 企業級 Agent Gateway
 
+[English](docs/en/GLOSSARY.md) | 繁體中文
+
 Corgi 是純地端高可用的企業級 Agent Gateway。以精簡的 **Control Plane** 管理多租戶授權、發布與受管節點，以標準 **A2A** 與 **MCP** 作為 **Data Plane** 供微服務與外部 Agent 調度工作。
 
 ## 架構分層

@@ -1,6 +1,6 @@
 # 驗收手冊
 
-[效能預算與定義](spec.md) · [任務表](tasks.md) · [既有整合入口](../../../integration/README.md)
+[效能預算與定義](spec.md) · [任務表](tasks.md) · [既有整合入口](../../../integration/README.zh-TW.md)
 
 ## W0 基準與可比性
 

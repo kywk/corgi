@@ -1,18 +1,22 @@
-# 本機 HA 部署與驗收
+# Local HA deployment and verification
 
-從儲存庫根目錄執行。需要本機 Docker Engine、Compose v2、Bash、OpenSSL、Python 3 與 curl。首次建置需下載基礎映像、Go 與 npm 相依套件。
+English | [繁體中文](README.zh-TW.md)
 
-## 一次性驗收
+Run these from the repository root. You need a local Docker Engine, Compose v2, Bash, OpenSSL, Python 3 and curl. The first build downloads base images and Go and npm dependencies.
+
+The default MinIO image can no longer be downloaded from quay.io. If this machine does not have it, first set `HA_MINIO_IMAGE` to a MinIO image you can pull that includes the `mc` command. If you only want to try Corgi, use the [local trial](../README.md#try-it-locally), which does not need MinIO.
+
+## One-time verification
 
 ```bash
 deploy/ha/verify-ha.sh
 ```
 
-腳本以獨立的 Compose project、隔離後端網路、暫時的資料目錄（預設在 `~/workspace/tests/corgi/ha`，可用 `GATEWAY_TEST_ROOT` 更換）及隨機憑證啟動兩個 `--mode=all` Gateway。優先使用下表的回環連接埠，若已占用則選用其他空閒埠。驗證空 PostgreSQL 的 Flyway migrate/validate、既有庫 validate、MinIO 私有 bucket 與 HTTPS 入口、兩條 HTTP 路徑的 upstream 及 JWKS 公鑰一致性。停止第一個 Gateway 後，兩條路徑都必須繼續由第二個 Gateway 回應。結束時執行 `docker compose down -v`，並檢查本次 project 的容器、網路、資料卷皆已移除。
+The script starts two `--mode=all` Gateways with its own Compose project, an isolated backend network, a temporary data directory (by default in `~/workspace/tests/corgi/ha`, changeable with `GATEWAY_TEST_ROOT`) and random credentials. It prefers the loopback ports in the table below and picks other free ports if they are taken. It checks Flyway migrate/validate on an empty PostgreSQL, validate on an existing database, the private MinIO bucket and HTTPS entry point, the upstreams of two HTTP paths, and that the JWKS public keys match. After the first Gateway stops, both paths must keep being served by the second. At the end it runs `docker compose down -v` and checks that this project's containers, networks and volumes are all gone.
 
-## 持續運行的本機叢集
+## A local cluster that keeps running
 
-依本機部署入口管理憑證與設定。首次建立時，可在 Git 忽略的目錄建立專用 Compose 環境檔。兩個 Gateway 共用加密金鑰與簽章種子，重啟沿用原值。
+Manage credentials and settings as your local deployment requires. For a first setup, you can create a dedicated Compose environment file in a Git-ignored directory. Both Gateways share the encryption key and signing seed. Keep the same values across restarts.
 
 ```bash
 mkdir -p local/ha
@@ -33,34 +37,34 @@ docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml b
 docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml up -d --wait
 ```
 
-同一個檔案也可以指定下列選填項目，`verify-ha.sh` 使用相同的變數。
+The same file can also set these optional values. `verify-ha.sh` uses the same variables.
 
-| 變數 | 預設值 |
+| Variable | Default |
 | --- | --- |
-| `HA_DB_NAME`、`HA_DB_USER` | `corgi` |
-| `HA_S3_BUCKET`、`HA_S3_REGION` | `corgi-artifacts`、`us-east-1` |
-| `HA_POSTGRES_IMAGE`、`HA_REDIS_IMAGE`、`HA_MINIO_IMAGE`、`HA_NGINX_IMAGE`、`FLYWAY_IMAGE` | 見 [docker-compose.yml](docker-compose.yml) |
+| `HA_DB_NAME`, `HA_DB_USER` | `corgi` |
+| `HA_S3_BUCKET`, `HA_S3_REGION` | `corgi-artifacts`, `us-east-1` |
+| `HA_POSTGRES_IMAGE`, `HA_REDIS_IMAGE`, `HA_MINIO_IMAGE`, `HA_NGINX_IMAGE`, `FLYWAY_IMAGE` | See [docker-compose.yml](docker-compose.yml) |
 
-Flyway 完成 migrate 與 validate 後才啟動 Gateway。MinIO TLS 服務建立供本機使用的自簽憑證與獨立信任資料卷，MinIO 初始化服務透過 HTTPS 建立 `corgi-artifacts` bucket。後端容器位於 internal network。Nginx 同時連接入口網路，負責 HTTP 負載平衡及 PostgreSQL、Redis、MinIO 的本機 TCP 轉送。
+The Gateways start only after Flyway completes migrate and validate. The MinIO TLS service creates a self-signed certificate for local use and a separate trust volume, and the MinIO init service creates the `corgi-artifacts` bucket over HTTPS. Backend containers sit on an internal network. Nginx also joins the ingress network to balance HTTP load and forward local TCP to PostgreSQL, Redis and MinIO.
 
-| 服務 | 預設本機端點 | 環境檔可指定的連接埠 |
+| Service | Default local endpoint | Port variable |
 | --- | --- | --- |
 | Gateway LB | `http://127.0.0.1:18080` | `HA_HTTP_PORT` |
 | PostgreSQL 16 | `127.0.0.1:15432` | `HA_POSTGRES_PORT` |
 | Redis 7 | `127.0.0.1:16379` | `HA_REDIS_PORT` |
 | MinIO | `https://127.0.0.1:19000` | `HA_MINIO_PORT` |
 
-Gateway 以 `/healthz` 回報程序存活，以 `/readyz` 回報 PostgreSQL 與 Redis 是否可用。Nginx 直接轉送兩個端點。`X-Corgi-Upstream` 標頭供本機驗收確認回應實例。管理 UI 位於 `/admin/`。此拓樸驗證 Gateway 層的 HA，PostgreSQL、Redis 與 MinIO 各有一個本機服務實例。
+The Gateway reports liveness at `/healthz` and the availability of PostgreSQL and Redis at `/readyz`. Nginx forwards both directly. The `X-Corgi-Upstream` header shows which instance answered. The admin UI is at `/admin/`. This topology verifies HA at the Gateway layer. PostgreSQL, Redis and MinIO each have one local instance.
 
-當 Gateway 容器重新建立且 IP 位址改變時，待兩個實例就緒後執行 `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml exec nginx nginx -s reload`，更新負載平衡的 upstream 位址。
+If a Gateway container is recreated and its IP address changes, wait until both instances are ready, then run `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml exec nginx nginx -s reload` to refresh the load balancer's upstream addresses.
 
-使用 `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml down` 停止持續部署並保留資料卷。一次性驗收結束時會移除其容器與資料目錄。若要把資料放在指定目錄，以絕對路徑設定 `HA_POSTGRES_DATA`、`HA_REDIS_DATA`、`HA_MINIO_DATA`、`HA_MINIO_CERTS`、`HA_MINIO_CA`。
+Use `docker compose --env-file local/ha/compose.env -f deploy/ha/docker-compose.yml down` to stop the cluster and keep its volumes. The one-time verification removes its containers and data directory when it ends. To keep data in specific directories, set `HA_POSTGRES_DATA`, `HA_REDIS_DATA`, `HA_MINIO_DATA`, `HA_MINIO_CERTS` and `HA_MINIO_CA` to absolute paths.
 
-## 單一映像檔
+## Single image
 
 ```bash
 docker build -t corgi:local .
 docker run --rm corgi:local --help
 ```
 
-映像檔內含 `corgi-gateway`、`corgi` 及管理 UI。依 [Gateway 設定](../../cmd/corgi-gateway/README.md)注入連線與金鑰後，以 `--mode=all`、`--mode=control-plane`、`--mode=data-plane` 或 `--mode=worker` 啟動同一映像檔的 Gateway。使用 `--entrypoint corgi` 啟動 CLI。
+The image contains `corgi-gateway`, `corgi` and the admin UI. After providing connections and keys as described in [Gateway configuration](../../cmd/corgi-gateway/README.md), start a Gateway from the same image with `--mode=all`, `--mode=control-plane`, `--mode=data-plane` or `--mode=worker`. Use `--entrypoint corgi` to run the CLI.

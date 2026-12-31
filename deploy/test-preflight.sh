@@ -10,6 +10,7 @@ bundle=$work/bundle
 mkdir -p "$bundle"/{bin,admin,db,deploy,scripts}
 go build -mod=readonly -o "$bundle/bin/corgi-gateway" ./cmd/corgi-gateway
 cp deploy/release.sh "$bundle/deploy/"
+cp LICENSE NOTICE "$bundle/"
 cp scripts/flyway.sh "$bundle/scripts/"
 cp -R db/migrations db/flyway.toml "$bundle/db/"
 cd "$bundle"
@@ -20,7 +21,7 @@ done
 echo '<html></html>' > admin/index.html
 revision=$(printf '%040d' 1)
 echo "$revision" > REVISION
-find admin bin db scripts deploy REVISION -type f -print | LC_ALL=C sort |
+find admin bin db scripts deploy LICENSE NOTICE REVISION -type f -print | LC_ALL=C sort |
   while IFS= read -r file; do shasum -a 256 "$file"; done > SHA256SUMS
 digest=$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)
 key=$(python3 -I -B -c 'import base64; print(base64.b64encode(bytes(range(32))).decode())')

@@ -1,5 +1,7 @@
 # 管理 Skill 與 Harness
 
+[English](../en/guides/agent-resources.md) | 繁體中文
+
 Skill 是提供給 Agent 的一份能力說明，Harness 是它執行時必須遵守的規則與流程。兩者都是專案內的純文字資源，由管理者發布版本，再掛載到 Upstream Agent。設計見 [ADR-0020](../adr/0020-resource-mounts-belong-to-agent-version.md)。
 
 ## 發布與掛載

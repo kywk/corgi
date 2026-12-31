@@ -1,5 +1,7 @@
 # Agent 執行監控與調度分析
 
+[English](../../en/requirements/agent-monitoring/spec.md) | 繁體中文
+
 已接入即時監控、歷史比較與唯讀異常提示，維持既有派工策略。模型與 Token 消耗由 LLM Gateway 管理，既有回報、費用頁與契約維持相容。
 
 ## 使用指南

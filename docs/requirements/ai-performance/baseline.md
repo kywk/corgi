@@ -16,7 +16,7 @@
 {"schema":1,"service":"corgi","version":"38b46c85","trace":"00000001","group":"warm","outcome":"ok","elapsedMs":20000,"clockErrorMs":0,"spans":[{"stage":"model","startMs":2000,"endMs":12000},{"stage":"policy","startMs":10000,"endMs":14000}],"tokens":35,"repeatGets":2}
 ```
 
-- service 使用 `corgi` 或[重播工具](../../../integration/performance/README.md#重播其他服務)允許的去識別代號。version 為 7–40 位小寫 Git 雜湊，trace 為 8–32 位小寫十六進位合成識別，單次匯入同服務同版本不得重複。
+- service 使用 `corgi` 或[重播工具](../../../integration/performance/README.zh-TW.md#重播其他服務)允許的去識別代號。version 為 7–40 位小寫 Git 雜湊，trace 為 8–32 位小寫十六進位合成識別，單次匯入同服務同版本不得重複。
 - group 為 cold、warm、takeover、fault。outcome 為 ok、timeout、error、unknown。每種負載獨立匯入。tokens、repeatGets 是可選非負整數，未量測省略。失敗嘗試用量也計入。
 - spans 僅放關鍵路徑上可證明的區間。stage 可為 model、policy、business、test、accept、ready、claim、dispatch、receipt、commit、paint。相同時鐘 clockErrorMs 為 0。無法對時、缺必要觀測時用 null 表示 clockErrorMs 或 spans，不能當作零。已知無外呼時 spans 可為空陣列。禁止夾帶任意欄位或原始業務內容。
 - 例中兩段交集 2000 ms，只扣聯集 12000 ms，剩餘 8000 ms。business、test 僅計算純編排時額外扣除。負值、越界、逆序拒收。各階段有觀測才列數據，計時不確定與超時均不得判定通過。
@@ -37,4 +37,4 @@
 
 ### 證據邊界
 
-[離線重播](../../../integration/performance/README.md) 的 echo 與 REST 介面各有獨立基準。前者含查件與驗證，後者計算 HTTP 介面處理。兩者都不涵蓋實際資料庫和跨主機等待，不可合併作為持久受理 P95。後續測試涵蓋範圍見 [W6 故障演練](w6.md)。
+[離線重播](../../../integration/performance/README.zh-TW.md) 的 echo 與 REST 介面各有獨立基準。前者含查件與驗證，後者計算 HTTP 介面處理。兩者都不涵蓋實際資料庫和跨主機等待，不可合併作為持久受理 P95。後續測試涵蓋範圍見 [W6 故障演練](w6.md)。

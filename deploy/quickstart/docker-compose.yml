@@ -1,0 +1,95 @@
+# 本機試用：一個 Gateway、PostgreSQL 與 Redis，只在本機回環位址開放。
+# 金鑰與登入 token 在第一次啟動時產生，存於 keys 資料卷。正式環境見 deploy/README.md。
+name: corgi-quickstart
+
+services:
+  keys:
+    image: corgi:quickstart
+    build:
+      context: ../..
+    user: "0:0"
+    network_mode: none
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        cd /keys
+        [ -s encryption-key ] || openssl rand -base64 32 > encryption-key
+        [ -s signing-seed ] || openssl rand -base64 32 > signing-seed
+        [ -s admin-token ] || openssl rand -hex 24 > admin-token
+        chown 65532:65532 /keys/* /artifacts
+        chmod 400 /keys/*
+    volumes:
+      - keys:/keys
+      - artifacts:/artifacts
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: corgi
+      POSTGRES_USER: corgi
+      POSTGRES_PASSWORD: corgi
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, corgi, -d, corgi]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+
+  flyway:
+    image: flyway/flyway:13.15.0
+    entrypoint: [bash, /repo/scripts/flyway.sh]
+    command: [migrate, validate]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/corgi
+      FLYWAY_USER: corgi
+      FLYWAY_PASSWORD: corgi
+    volumes:
+      - ../../scripts/flyway.sh:/repo/scripts/flyway.sh:ro
+      - ../../db:/repo/db:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gateway:
+    image: corgi:quickstart
+    environment:
+      GATEWAY_DATABASE_HOST: postgres
+      GATEWAY_DATABASE_NAME: corgi
+      GATEWAY_DATABASE_USER: corgi
+      GATEWAY_DATABASE_PASSWORD: corgi
+      GATEWAY_REDIS_ADDRS: redis:6379
+      GATEWAY_ENCRYPTION_KEY_FILE: /keys/encryption-key
+      GATEWAY_SIGNING_SEED_FILE: /keys/signing-seed
+      GATEWAY_ADMIN_TOKEN_FILE: /keys/admin-token
+      GATEWAY_ADMIN_USER: admin
+      GATEWAY_PUBLIC_URL: http://localhost:${CORGI_PORT:-8080}
+      GATEWAY_DEVELOPMENT: "true"
+      GATEWAY_ARTIFACT_DIR: /artifacts
+    ports:
+      - "127.0.0.1:${CORGI_PORT:-8080}:8080"
+    volumes:
+      - keys:/keys:ro
+      - artifacts:/artifacts
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+      flyway:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, http://127.0.0.1:8080/readyz]
+      interval: 2s
+      retries: 30
+
+volumes:
+  keys:
+  artifacts:
+  postgres:

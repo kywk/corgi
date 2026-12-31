@@ -2,12 +2,13 @@
   "name": "@agent-gateway/ui",
   "version": "0.1.0",
   "description": "Corgi's React design system and task views",
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./styles.css": "./styles.css"
   },
-  "files": ["dist", "styles.css"],
+  "files": ["dist", "styles.css", "NOTICE"],
   "sideEffects": ["*.css"],
   "scripts": {
     "build": "tsc -p tsconfig.json",

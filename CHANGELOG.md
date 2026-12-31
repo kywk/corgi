@@ -23,6 +23,9 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 - 三語 SDK 可取得送件、查件、取消與串流的原始回應，並取出成果的原始位元組來驗證回條。原方法的回傳型別不變。
 - 消費端可用 `usage/v1` 讀取每件任務最近一次執行的模型、Token 數與估計費用，由 Agent 自行回報。三語 SDK 預設請求，並提供 `ReportedUsage`（Go）、`Usage.reported`（Java）與 `reportedUsage`（Node.js）。見[讀取任務用量](docs/guides/consumer-integration.md#讀取任務用量)。上游 Agent 回報的內容因此會交給任務的消費端。
 - 別名暫停、發布目標停用或發布新版本後，仍可用原訊息鍵查回已受理的任務。三語 SDK 新增 `RecoverTask`／`recoverTask`，不需要讀取名片。見[暫停時的查件](contracts/a2a.md#暫停時的查件)。
+- README 改以英文為主並附中文版，使用、部署與串接文件的英文版在 [docs/en](docs/en)。
+- 採用 Apache License 2.0。SDK、UI 套件、容器映像與發布目錄都附上 LICENSE 與 NOTICE。
+- `deploy/quickstart` 可用 Docker Compose 在本機試用單一 Gateway。
 
 ### 修正
 
@@ -41,7 +44,7 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 
 ### 從先前的開發版升級
 
-- **資料庫**：重建，或做[一次性轉換](deploy/container/README.md#rc1-之前建立的站台)。
+- **資料庫**：重建，或做[一次性轉換](deploy/container/README.zh-TW.md#rc1-之前建立的站台)。
 - **Redis**：鍵名加上前綴，Outbound Agent 會重新連線。
 - **回條與停止證據**：`receipt/v1`、`stop/v1` 的 `nodeId` 改為 `agentId`。SDK 要與 Gateway 一起更新。
 - **目錄**：移除重複的 `agentCardUrl`，改讀 `cardUrl`。

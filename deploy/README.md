@@ -1,14 +1,50 @@
-# 部署 Corgi 與接入消費端
+# Deploy Corgi and connect consumers
 
-[新專案設定](../docs/guides/new-project.md) · [資料庫](../db/README.md) · [節點與連線](../docs/guides/outbound-sessions-deploy.md) · [故障驗收](../docs/architecture/execution.md)
+English | [繁體中文](README.zh-TW.md)
 
-**先決定資料範圍。** 新環境使用獨立空庫、成果儲存、加密金鑰、簽章種子、入口與節點身分。既有站台更新程式時，先以此次發布的遷移檔執行 `migrate`、`validate`，再更換 Gateway。V1 的校驗碼不符，代表資料庫早於 `1.0.0-rc.1`，須另建空庫，或做[一次性轉換](container/README.md#rc1-之前建立的站台)。
+[New project setup](../docs/en/guides/new-project.md) · [Database](../db/README.md) · [Agents and connections](../docs/en/guides/outbound-sessions-deploy.md) · [Failure acceptance](../docs/en/architecture/execution.md)
 
-已用 Docker Compose 執行單一 Gateway 的站台，請用[容器站台更新腳本](container/README.md)換版。雙實例故障轉移驗收請見[本機 HA 部署](ha/README.md)。
+**Decide the data scope first.** A new environment uses its own empty database, artifact storage, encryption key, signing seed, entry point and agent identities. To update an existing site, run `migrate` and `validate` with this release's migrations before replacing the Gateway. If the V1 checksum does not match, the database predates `1.0.0-rc.1`: create a new empty database or do a [one-time conversion](container/README.md#sites-created-before-rc1).
 
-## 1. 鎖定版本並建置
+If your site already runs a single Gateway with Docker Compose, upgrade it with the [container site update script](container/README.md). For two-instance failover verification, see [local HA](ha/README.md).
 
-從乾淨的 Git checkout 執行 [build.sh](build.sh)。需要 Bash、Git、tar、shasum、Go（依 go.mod 選用 1.27.5）、Node.js 22.12 以上與 npm。輸出目錄放在工作樹外，使用目標 OS 與 CPU 建置。節點若在另一平台，從同一提交另建一包。建置環境不應注入執行期機密。
+## Try it locally
+
+You only need Docker Compose v2. Run these from the project root. [quickstart](quickstart/docker-compose.yml) starts one Gateway, PostgreSQL and Redis, reachable only from this machine. The encryption key, signing seed and sign-in token are generated on first start and kept in a volume. Artifacts go to a local volume, so S3 is not needed.
+
+```sh
+docker compose -f deploy/quickstart/docker-compose.yml up -d --build --wait
+docker compose -f deploy/quickstart/docker-compose.yml exec gateway corgi-gateway create-admin --user admin --workspace main
+docker compose -f deploy/quickstart/docker-compose.yml exec gateway cat /keys/admin-token
+```
+
+Sign in at <http://localhost:8080/admin/> with the token printed by the last command. Use `localhost`: with any other host name, sign-in fails because the origin does not match. If the port is taken, set another one with `CORGI_PORT` on every command.
+
+`docker compose -f deploy/quickstart/docker-compose.yml down` stops it and keeps the data. Adding `-v` also deletes the data and keys.
+
+## Start a single Gateway from source
+
+For development and trials. Prepare Go (version in [go.mod](../go.mod)), the Flyway CLI or Docker, PostgreSQL 16, Redis and S3-compatible storage. Databases created before `1.0.0-rc.1` must be rebuilt or [converted once](container/README.md#sites-created-before-rc1).
+
+1. Provide the database connection through a secret manager. If you set the separate variables such as `GATEWAY_DATABASE_HOST`, Flyway and the Gateway share them. You can also set `FLYWAY_URL` (JDBC), `FLYWAY_USER` and `FLYWAY_PASSWORD` for Flyway and `GATEWAY_DATABASE_URL` for the Gateway, pointing at the same database.
+2. Set `GATEWAY_REDIS_ADDRS` (comma-separated `host:port`) and `GATEWAY_PUBLIC_URL` (the public address including the deployment prefix, without `/v1`).
+3. Provide `GATEWAY_ENCRYPTION_KEY` and `GATEWAY_SIGNING_SEED`, each 32 bytes in standard Base64. To rotate, use `GATEWAY_ENCRYPTION_KEYS` instead, as comma-separated `<version>:<base64>` entries. To reach direct agents on a private network, also set `GATEWAY_UPSTREAM_ALLOWLIST` (CIDRs or host names).
+4. Set `GATEWAY_S3_ENDPOINT` (must be `https`), `GATEWAY_S3_REGION`, `GATEWAY_S3_BUCKET` and credentials the AWS SDK can read, and confirm the bucket is readable and writable. On a single host you can instead point `GATEWAY_ARTIFACT_DIR` at a local directory and set `GATEWAY_DEVELOPMENT` to `true`.
+5. To use the admin console, build it as described in the [frontend README](../ui/README.md) and set `GATEWAY_ADMIN_DIR` to the absolute path of `ui/admin/dist`. It is served at `/admin/`.
+
+All settings are in [gateway.env.example](gateway.env.example) (comments in Chinese).
+
+```sh
+scripts/flyway.sh migrate
+scripts/flyway.sh validate
+go run ./cmd/corgi-gateway --mode=all
+```
+
+Once `/readyz` returns 200, [create the first administrator](#3-start-the-gateway).
+
+## 1. Pin the version and build
+
+Run [build.sh](build.sh) from a clean Git checkout. You need Bash, Git, tar, shasum, Go (1.27.5, per go.mod), Node.js 22.12 or later and npm. Put the output outside the working tree, and build on the target OS and CPU. If agents run on another platform, build a separate package from the same commit. Do not expose runtime secrets to the build environment.
 
 ```sh
 set -eu
@@ -19,15 +55,15 @@ deploy/build.sh "$release"
 "$release/deploy/release.sh" verify
 ```
 
-帶走整個版本目錄，保留執行權限。目錄含 `corgi-gateway`、`corgi`、管理 UI、Flyway 設定及 SQL。首次下載相依套件需要連線。目錄已存在或建置失敗時，保留失敗輸出另建新目錄。切勿啟動不完整版本。由可信發布管道另交付預期 SHA 和 SHA256SUMS 的摘要，先驗來源再在目標端執行 verify。套件內校驗碼只能檢查完整性。
+Ship the whole release directory and keep its executable permissions. It contains `corgi-gateway`, `corgi`, the admin UI, the Flyway settings and the SQL. The first download of dependencies needs a network connection. If the directory already exists or the build fails, keep the failed output and use a new directory. Never start an incomplete release. A trusted release channel should separately deliver the expected SHA and the digest of SHA256SUMS. Verify the origin first, then run verify on the target. Checksums inside the package only prove integrity.
 
-**分別記錄 Gateway、UI、節點、SDK 與兩端服務的版本和實際產物摘要。** 預設同版。若只修 Gateway，先確認三語 SDK、契約、節點依賴及 SQL 無差異，通過相應整合測試才保留原消費端及節點。SDK 有變時須重建受影響的服務，核對 Java 包內唯一 SDK 或 Go 內附來源，勿只憑檔名或版本號判定。
+**Record the version and actual artifact digests of the Gateway, UI, agents, SDKs and the services on both sides separately.** They should be the same version by default. If only the Gateway was fixed, keep the existing consumers and agents only after confirming that the three SDKs, contracts, agent dependencies and SQL are unchanged and the matching integration tests pass. If an SDK changed, rebuild the affected services and check that the Java package contains only one copy of the SDK, or where the Go code was vendored from. Do not rely on file names or version numbers alone.
 
-### 在目標端離線預檢
+### Offline preflight on the target
 
-在任何資料庫操作前，以服務帳號進入已驗明來源、唯讀且獨立的版本目錄。從可信管道取得完整提交與建置端 `shasum -a 256 SHA256SUMS` 的第一欄，分別注入下列變數。不要從待驗目錄自行產生預期值。先驗證發布來源，因為接下來會執行套件中的腳本和 Gateway。
+Before any database operation, enter the release directory with the service account. Its origin must be verified, and it must be read-only and separate. Get the full commit and the first column of the build side's `shasum -a 256 SHA256SUMS` from a trusted channel, and set them in the variables below. Do not derive the expected values from the directory being checked. Verify the release origin first, because the next step runs scripts and the Gateway from the package.
 
-依 [設定範本](gateway.env.example) 注入實際服務環境。至少提供 PostgreSQL URL 或主機、庫名與帳號，Redis 位址、加密金鑰或金鑰組及簽章種子。機密檔使用版本目錄外的絕對路徑，僅授權服務帳號讀取。明確設定 `GATEWAY_MODE`，啟動時沿用，不再用命令列覆寫。正式環境另核對 HTTPS、受信代理、Redis ACL、管理登入與共用成果儲存。不要載入部署帳號。
+Provide the real service environment following the [configuration template](gateway.env.example). At minimum you need a PostgreSQL URL or host, database name and user, the Redis address, an encryption key or key set, and the signing seed. Secret files use absolute paths outside the release directory, readable only by the service account. Set `GATEWAY_MODE` explicitly and use the same value at startup instead of overriding it on the command line. For production, also check HTTPS, trusted proxies, Redis ACLs, admin sign-in and shared artifact storage. Do not load the deployment account.
 
 ```sh
 set -eu
@@ -35,64 +71,64 @@ set -eu
 deploy/release.sh preflight
 ```
 
-需要 Bash、shasum、Python 3 與目標平台可執行的 Gateway。預檢核對清單摘要、檔案集合、校驗碼、版本與基線，拒絕符號連結，再以 `bin/corgi-gateway check-config` 解析設定與機密檔。未識別的服務變數會使預檢失敗。失敗即停止，核對範本、檔案權限及版本來源後再試。勿把日誌、機密或額外 SQL 放進版本目錄。
+You need Bash, shasum, Python 3 and a Gateway that runs on the target platform. Preflight checks the manifest digest, file set, checksums, revision and baseline, rejects symbolic links, then parses the settings and secret files with `bin/corgi-gateway check-config`. Unrecognized service variables fail the preflight. On failure, stop and check the template, file permissions and release origin before retrying. Do not put logs, secrets or extra SQL in the release directory.
 
-預檢不寫檔、不連線、不遷移、不啟動服務。它無法確認連線字串可用、憑證有效、物件權限或入口路由。容器更新的 `check` 與 `status` 會經 SSH 在遠端寫入檢查腳本，不適合作離線預檢。
+Preflight writes no files, opens no connections, runs no migrations and starts no services. It cannot tell whether the connection string works, credentials are valid, object permissions are right or the entry point is routed. The container updater's `check` and `status` write a check script to the remote host over SSH, so they are not suitable as an offline preflight.
 
-## 2. 準備資料庫
+## 2. Prepare the database
 
-以下從版本目錄執行 [release.sh](release.sh)。在另一台主機須由發布管道設定完整 CORGI_REVISION。使用 PostgreSQL 16、psql、Flyway CLI 或 Docker。腳本適用於單一 DNS 名稱或 IPv4 及簡單庫名，以 `GATEWAY_DATABASE_SCHEMA` 指定 public 以外的 schema，以 `PGSSLMODE` 指定 TLS。更複雜的連線依[資料庫指南](../db/README.md)分別設定 JDBC 及 psql，核對同一實例、庫、schema 後操作。
+Run [release.sh](release.sh) from the release directory as follows. On another host, the release channel must set the full CORGI_REVISION. Use PostgreSQL 16, psql, and the Flyway CLI or Docker. The script supports a single DNS name or IPv4 address and simple database names. Use `GATEWAY_DATABASE_SCHEMA` for a schema other than public and `PGSSLMODE` for TLS. For more complex connections, follow the [database guide](../db/README.md) to set up JDBC and psql separately, and confirm they reach the same instance, database and schema before you continue.
 
 ```sh
 cd "$release"
 deploy/release.sh verify
-# 只示範欄位。由部署程序另注入 FLYWAY_PASSWORD。
+# Field names only. The deployment process provides FLYWAY_PASSWORD separately.
 export PGHOST=db.example.invalid PGPORT=5432 PGDATABASE=corgi_isolated PGUSER=corgi_deploy
-# 只在首次佈建時執行，核對 DBA 交付的空庫後手動填寫確認值。
+# First provisioning only. Check the empty database from your DBA, then type the confirmation by hand.
 CONFIRM_EMPTY_DB=db.example.invalid:5432/corgi_isolated deploy/release.sh init-db
 ```
 
-既有資料庫執行 `deploy/release.sh check-db`。兩個命令都從上述欄位產生 JDBC URL，使用同一部署帳號。`init-db` 確認目標及無使用者關聯後才執行 migrate，再執行 validate。`check-db` 直接執行嚴格 Flyway validate，檢查此次發布的遷移版本及校驗碼。保留 Flyway 輸出。容器版 Flyway 需能解析同一 DB，特別注意 localhost 與主機網路。
+For an existing database, run `deploy/release.sh check-db`. Both commands build the JDBC URL from the fields above and use the same deployment account. `init-db` confirms the target and that it has no user relations, then runs migrate and validate. `check-db` runs a strict Flyway validate that checks this release's migration versions and checksums. Keep the Flyway output. The container version of Flyway must resolve the same database, so take care with localhost and host networking.
 
-## 3. 啟動 Gateway
+## 3. Start the Gateway
 
-服務管理器使用獨立執行帳號與同一版本目錄。執行帳號需要讀取版本目錄及寫入成果儲存的權限。移除部署帳號及 Flyway 變數。
+The service manager uses its own runtime account and the same release directory. That account needs to read the release directory and write to artifact storage. Remove the deployment account and Flyway variables.
 
-以 [gateway.env.example](gateway.env.example) 為範本準備環境變數，另設 `CORGI_REVISION` 為完整提交。機密由受限的服務設定或 `_FILE` 檔案注入，勿寫入公開腳本、映像、瀏覽器或日誌。重啟與同環境多實例保留原本的金鑰。
+Prepare the environment from [gateway.env.example](gateway.env.example) and set `CORGI_REVISION` to the full commit. Provide secrets through restricted service configuration or `_FILE` files. Never put them in public scripts, images, browsers or logs. Keep the original keys across restarts and across instances in the same environment.
 
-以 `deploy/release.sh start` 作為前景服務命令，用 `GATEWAY_MODE` 選擇 `all`、`control-plane`、`data-plane` 或 `worker`。腳本驗證版本、設定管理 UI 目錄並 exec Gateway。服務管理器負責重啟策略。其他變數見[Gateway 設定](../cmd/corgi-gateway/README.md)。
+Use `deploy/release.sh start` as the foreground service command and choose `all`, `control-plane`, `data-plane` or `worker` with `GATEWAY_MODE`. The script verifies the release, sets the admin UI directory and execs the Gateway. The service manager handles the restart policy. For other variables, see [Gateway configuration](../cmd/corgi-gateway/README.md).
 
-**建立第一位管理者。** 以與 Gateway 相同的環境變數執行一次。帳號省略時使用 `GATEWAY_ADMIN_USER`。以 LDAP 登入時另加 `--directory-subject` 指定目錄中的 DN。已有可登入的 `superadmin` 時命令會拒絕執行，之後的管理者與成員都在管理台新增。
+**Create the first administrator.** Run this once with the same environment variables as the Gateway. If you omit the user, `GATEWAY_ADMIN_USER` is used. For LDAP sign-in, add `--directory-subject` with the DN from the directory. The command refuses to run once a `superadmin` who can sign in exists. Add later administrators and members in the admin console.
 
 ```sh
-bin/corgi-gateway create-admin --user admin --workspace main --workspace-name '主要工作區'
+bin/corgi-gateway create-admin --user admin --workspace main --workspace-name 'Main workspace'
 ```
 
-**健康檢查。** 四種模式都在 `GATEWAY_LISTEN` 提供兩個不需憑證的端點。負載平衡器與啟動檢查使用 `/readyz`，存活檢查使用 `/healthz`，以免相依服務中斷時重啟正常的程序。同一主機執行多個模式時，各自指定不同的 `GATEWAY_LISTEN`。
+**Health checks.** All four modes serve two endpoints on `GATEWAY_LISTEN` that need no credentials. Use `/readyz` for load balancers and startup checks, and `/healthz` for liveness, so that an outage of a dependency does not restart healthy processes. When several modes run on one host, give each its own `GATEWAY_LISTEN`.
 
-| 端點 | 200 | 503 |
+| Endpoint | 200 | 503 |
 | --- | --- | --- |
-| `/healthz` | 程序可回應 | |
-| `/readyz` | PostgreSQL 與 Redis 都可用 | 任一不可用，內容列出是哪一個 |
+| `/healthz` | The process responds | |
+| `/readyz` | PostgreSQL and Redis are both available | Either is unavailable. The body says which |
 
-**登入限制。** 登入失敗次數依帳號與來源位址計算，所有執行個體共用。經反向代理時設定 `GATEWAY_TRUSTED_PROXIES`，並由代理覆寫 `X-Forwarded-For`，否則所有人會共用代理的來源額度。
+**Sign-in limits.** Failed sign-ins are counted per account and per source address, shared by all instances. Behind a reverse proxy, set `GATEWAY_TRUSTED_PROXIES` and have the proxy overwrite `X-Forwarded-For`. Otherwise everyone shares the proxy's source allowance.
 
-反向代理保留完整來源、查詢參數、Authorization、A2A-Version、A2A-Extensions 及 SSE，覆寫 `X-Forwarded-Proto` 並停用串流緩衝。若入口帶有路徑前綴，確認送往 Gateway 的 API 路徑以 `/v1` 開頭，管理台依 `GATEWAY_ADMIN_BASE_PATH` 掛載。各 JVM、容器、工作站與瀏覽器均須信任正確 TLS 憑證。
+The reverse proxy must preserve the full origin, query parameters, Authorization, A2A-Version, A2A-Extensions and SSE, overwrite `X-Forwarded-Proto` and turn off buffering for streams. If the entry point has a path prefix, make sure API paths reach the Gateway starting with `/v1`. The admin console is mounted at `GATEWAY_ADMIN_BASE_PATH`. Every JVM, container, workstation and browser must trust the correct TLS certificate.
 
-設定 `GATEWAY_PUBLIC_URL` 後執行 `deploy/release.sh probe`（curl、Python 3，私人信任錨可用 CURL_CA_BUNDLE）。腳本檢查 JWKS 的 JSON 及管理 UI 入口 HTML。再以新瀏覽器驗證實際資產、具名登入、重載、登出後 401 及來源限制。
+Set `GATEWAY_PUBLIC_URL` and run `deploy/release.sh probe` (needs curl and Python 3; use CURL_CA_BUNDLE for a private trust anchor). The script checks the JWKS JSON and the admin UI's HTML entry. Then use a fresh browser to verify the actual assets, named sign-in, reload, 401 after sign-out and origin restrictions.
 
-## 4. 驗收
+## 4. Acceptance
 
-1. 依[新專案設定](../docs/guides/new-project.md)配置身分、節點與發布目標。整合測試使用[獨立測試庫](../integration/README.md)。
-2. 將探索、JWKS、子案與節點請求送控制面，Card、A2A 與 MCP 送資料面。以[三語 SDK](../docs/guides/consumer-integration.md#三語-sdk-串流)測試 SSE，調整用戶端與代理逾時，確認事件逐筆抵達。
-3. 依 [OpenAPI 3.1](../contracts/openapi-v1.json) 核對 Outbound 連線與任務執行，跨副本查回任務並[離線驗簽](../contracts/a2a.md#離線驗證執行回條)。
-4. 需要子案時設定 `GATEWAY_SUBPROJECT_CREATORS`（以空白分隔 Access Client ID），以建立用 Key [驗證跨案拒絕](../examples/subproject-provisioning/README.md)。驗收後移除臨時授權，紀錄存於版本控制外。
+1. Configure identities, agents and publication targets following [new project setup](../docs/en/guides/new-project.md). Integration tests use a [separate test database](../integration/README.md).
+2. Send discovery, JWKS, subproject and agent requests to the control plane, and Card, A2A and MCP to the data plane. Test SSE with the [SDKs in three languages](../docs/en/guides/consumer-integration.md#streaming-with-the-sdks), adjust client and proxy timeouts, and confirm that events arrive one by one.
+3. Check outbound connections and task execution against [OpenAPI 3.1](../contracts/openapi-v1.json), look up tasks from another replica and [verify receipts offline](../docs/en/contracts/a2a.md#verify-execution-receipts-offline).
+4. If you need subprojects, set `GATEWAY_SUBPROJECT_CREATORS` (comma-separated Access Client IDs) and use the creating key to [verify that cross-project access is denied](../examples/subproject-provisioning/README.md). Remove temporary grants after acceptance and keep the records outside version control.
 
-## 5. 切流與回復
+## 5. Switch traffic and roll back
 
-換版前保留上一版完整目錄、摘要、服務設定及金鑰版本。停止新受理，排空任務與事件投遞，記錄未結案件及冪等鍵。先完成資料庫與成果物的一致備份，在隔離環境演練還原及舊版啟動，再核准遷移。新舊版分開存放。用服務管理器執行新版的 `deploy/release.sh start`，先保持入口隔離。
+Before upgrading, keep the previous release directory, digests, service settings and key versions complete. Stop accepting new work, drain tasks and event deliveries, and record open tasks and idempotency keys. Take a consistent backup of the database and artifacts, rehearse the restore and the old version's startup in an isolated environment, and only then approve the migration. Keep the old and new versions apart. Run the new release's `deploy/release.sh start` under the service manager, with the entry point still isolated.
 
-對每個實例指定內部根網址 `INSTANCE_URL`，確認兩項皆為 200。再對控制面入口設定 `GATEWAY_PUBLIC_URL` 和管理台路徑，執行最後一行。
+Set the internal root URL `INSTANCE_URL` for each instance and confirm both checks return 200. Then set `GATEWAY_PUBLIC_URL` and the admin console path for the control plane entry point and run the last line.
 
 ```sh
 set -eu
@@ -103,36 +139,36 @@ done
 deploy/release.sh probe
 ```
 
-確認合成任務的授權、完成回條與帳務一致，檢查錯誤率、等待時間及積壓後逐步放量。就緒持續失敗、拒絕規則失效或對帳不符時立即撤流，停止新認領，保留稽核及故障時間。
+Confirm that authorization, completion receipts and accounting agree for a synthetic task. Check the error rate, waiting time and backlog, then increase traffic step by step. If readiness keeps failing, a rejection rule stops working or accounting does not match, withdraw traffic at once, stop new claims, and keep the audit records and the time of the failure.
 
-1. 結構相容時停止新版，恢復上一版目錄、設定與預期摘要。依舊版能力執行 `verify` 或 `preflight`，由部署帳號執行舊版 `check-db`，通過才交由服務帳號重新啟動。
-2. 結構不相容或驗證失敗時維持停寫。由資料庫管理者使用演練過的反向轉換，或將備份還原至隔離新庫，搭配同一時間點的成果及可解密的金鑰。核對備份後新增的任務、回條、事件與扣款，再切換連線。不得直接覆蓋原庫或重送未確認的工作。
-3. 單機 Compose 依[容器回復流程](container/README.md)使用 `deploy/container/update-site.sh "$site" rollback`。外部入口探測失敗時先核對目前映像與最後一次成功換版紀錄，外部探測不會觸發自動回復。
-4. 重跑健康、入口及合成驗收，按原冪等鍵查回未結案件，確認無漏件或重複扣款才恢復流量。
+1. If the schema is compatible, stop the new version and restore the previous release directory, settings and expected digests. Run `verify` or `preflight`, depending on what the old version supports, then the old version's `check-db` with the deployment account. Only after they pass does the service account restart it.
+2. If the schema is incompatible or verification fails, keep writes stopped. The database administrator uses a rehearsed reverse conversion, or restores the backup to a new isolated database together with artifacts from the same point in time and keys that can decrypt them. Reconcile tasks, receipts, events and charges added after the backup before switching connections. Never overwrite the original database directly or resend unconfirmed work.
+3. For single-host Compose, use `deploy/container/update-site.sh "$site" rollback` as described in [container rollback](container/README.md). If the external probe fails, first check the current image against the last successful upgrade record. The external probe does not trigger an automatic rollback.
+4. Repeat the health, entry point and synthetic checks, look up open tasks by their original idempotency keys, and restore traffic only after confirming nothing was missed or charged twice.
 
-## 6. 本機 CI
+## 6. Local CI
 
-在原始碼根目錄使用已備妥 Go 相依套件的隔離環境，將 `TMPDIR` 指向既有專用暫存目錄，Go 快取也放在隔離環境。執行 `bash deploy/test-preflight.sh`。測試編譯 Gateway，搭配合成版本目錄驗證成功與拒絕案例，結束後清除測試套件。CI 只測試，不發布。
+In the source root, use an isolated environment with Go dependencies ready. Point `TMPDIR` at an existing dedicated directory and keep the Go cache in the isolated environment too. Run `bash deploy/test-preflight.sh`. The test compiles the Gateway, checks success and rejection cases with a synthetic release directory, and removes the test package afterwards. CI only tests. It does not publish.
 
-## 7. 部署改善待辦與放行條件
+## 7. Open deployment work and release conditions
 
-依 [2026-12-26 審查時的需求索引](../docs/requirements/README.md)，RC1 尚未發布，W6 僅部分通過。**維持正式流量未放行**，先在隔離環境驗收。同一候選版的證據須附提交、產物摘要、測試條件與結果。W6 進度沿用[既有任務表](../docs/requirements/ai-performance/tasks.md)的 G60、G61。
+According to the [requirements index as reviewed on 2026-12-26](../docs/requirements/README.md), RC1 has not been released and W6 has only partly passed. **Production traffic is not approved yet.** Verify in an isolated environment first. Evidence for one release candidate must include the commit, artifact digests, test conditions and results. W6 progress is tracked under G60 and G61 in the [existing task list](../docs/requirements/ai-performance/tasks.md) (Chinese).
 
-### P0　正式切流或不相容遷移前
+### P0: before production traffic or an incompatible migration
 
-- **正式切流前補齊故障與效能證據。** [W6 演練](../docs/requirements/ai-performance/w6.md)的單次復原時間無法推算正式環境 P95。切換共用儲存後，跨副本以原冪等鍵核對任務、事件、成果、回條與帳務，確認無漏件、重複扣款或重複外部操作。依[驗收矩陣](../docs/requirements/ai-performance/acceptance.md)通過 E1–E3 的重開、撤權與斷線續查，完成 L1 各負載至少 100 個合格樣本的量測。取得額度授權後，再驗收實模品質 A1 與隔離 A2。
-- **不相容遷移前證明資料可共同復原。** [轉換流程](container/README.md#rc1-之前建立的站台)的備份目錄與列數檢查無法證明舊版可讀。先訂可容忍的資料損失量與復原時間，再依第 5 節於空白隔離環境還原同一時間點的資料庫、成果物與對應金鑰。以舊版讀取、解密及驗簽，核對備份後增量，記錄實際資料缺口與耗時，兩者達標才可遷移。
+- **Complete the failure and performance evidence before production traffic.** The single recovery time from the [W6 exercise](../docs/requirements/ai-performance/w6.md) (Chinese) cannot be used to estimate a production P95. After switching shared storage, reconcile tasks, events, artifacts, receipts and accounting across replicas with the original idempotency keys, and confirm there is no missed work, double charge or repeated external operation. Following the [acceptance matrix](../docs/requirements/ai-performance/acceptance.md) (Chinese), pass E1–E3 for reopening, revocation and lookup after disconnection, and complete L1 with at least 100 valid samples per load. Once a budget is approved, also verify real-model quality A1 and isolation A2.
+- **Prove that data can be restored together before an incompatible migration.** The backup directory and row count checks in the [conversion process](container/README.md#sites-created-before-rc1) do not prove that the old version can read the data. First agree on the acceptable data loss and recovery time. Then, following section 5, restore the database, artifacts and matching keys from one point in time into a clean isolated environment. Read, decrypt and verify signatures with the old version, reconcile changes made after the backup, and record the actual data gap and time taken. Migrate only if both meet the targets.
 
-### P1　依接入、換版與換鑰時機處理
+### P1: when connecting agents, upgrading or rotating keys
 
-- **Direct 取消。** [Gateway 的取消實作](../cmd/corgi-gateway/control.go)直接回傳成功，上游可能繼續執行並計費。暫緩接入必須中止的工作。以合成上游觀察實際停工、取消逾時與遲到結果，核對最終狀態及費用，明訂無法中止時的回應與對帳責任。
-- **入口探測失敗。** [容器換版](container/README.md)完成後才探測入口，失敗時新版可能仍在執行。演練代理故障與新版故障，確認告警送達、值班人員接手並維持撤流。比對映像與最後成功紀錄，分別修復代理或人工回復版本，通過第 5 節複驗才恢復流量。
-- **換鑰與最小權限。** [事件與帳務](../cmd/corgi-gateway/main.go)使用單一現行金鑰，換鑰可能使歷史資料無法解密。受控保留舊鑰，演練換鑰與回復，兩階段都須能解密歷史事件並核對帳務。以允許及拒絕案例逐項驗證[資料庫角色](../db/README.md)、Redis ACL、私有成果物與備份存取範圍。
+- **Direct cancellation.** [The Gateway's cancellation](../cmd/corgi-gateway/control.go) returns success directly, while the upstream may keep running and charging. Hold off on connecting work that must be stoppable. Use a synthetic upstream to observe actual stopping, cancellation timeouts and late results, check the final state and cost, and define the response and who reconciles when work cannot be stopped.
+- **Entry probe failure.** [Container upgrades](container/README.md) probe the entry point only after finishing, so the new version may still be running when the probe fails. Rehearse proxy and new-version failures, and confirm that alerts arrive, someone on duty takes over and traffic stays withdrawn. Compare the image with the last success record, then either fix the proxy or roll back by hand. Restore traffic only after repeating section 5.
+- **Key rotation and least privilege.** [Events and accounting](../cmd/corgi-gateway/main.go) use a single current key, so rotation may leave historical data undecryptable. Keep the old key under control and rehearse rotation and rollback. In both phases, historical events must decrypt and accounting must reconcile. Verify the [database role](../db/README.md), Redis ACL, private artifacts and backup access with both allowed and denied cases.
 
-### P2　校正管理操作的錯誤說明
+### P2: test the error responses of admin operations
 
-[系統規格](../SPEC.md)將未接線描述為 403，可能讓維運人員誤判為權限不足。依[控制面組裝說明](../internal/controlplane/README.md)修訂規格，補測授權遭拒回 403、授權通過但缺少處理器回 503，確認文件與測試一致。
+The [system specification](../docs/en/SPEC.md) separates two cases: 403 when authorization is refused, and 503 when it passes but no handler is wired. Add tests for both, following the [control plane assembly notes](../internal/controlplane/README.md).
 
-### 審查證據界線
+### Limits of the review evidence
 
-當次通過離線預檢（實際 Gateway 搭配替身）、契約、設定、加密與跨專案事件機密隔離測試。尚未以乾淨候選版完成打包、託管 CI、管理台、全量 race 或三語整合。未實測資料庫遷移、Redis、物件儲存、SSH、容器、TLS、登入、外部入口、切流、備份還原、叢集切換、負載及實模。放行前須另以合成交易走完佇列、上游與成果讀回，入口探測僅涵蓋 JWKS 與管理台 HTML。
+That review passed the offline preflight (a real Gateway with stand-ins) and the contract, configuration, encryption and cross-project event secret isolation tests. It had not packaged a clean release candidate, run hosted CI, checked the admin console, run the full race suite or run the three-language integration. Database migration, Redis, object storage, SSH, containers, TLS, sign-in, the external entry point, traffic switching, backup restore, cluster failover, load and real models were not tested. Before release, run a synthetic transaction through the queue, upstream and result readback as well. The entry probe only covers JWKS and the admin console HTML.

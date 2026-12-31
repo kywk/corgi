@@ -1,23 +1,25 @@
-# Corgi 前端
+# Corgi frontend
 
-前端工作區使用 Node.js 22.12 以上版本。管理台與獨立樣板使用同一版 `@agent-gateway/ui`。
+English | [繁體中文](README.zh-TW.md)
 
-## 管理台契約與驗證
+The frontend workspace needs Node.js 22.12 or later. The admin console and the standalone starter use the same version of `@agent-gateway/ui`.
 
-在 ui 目錄執行 npm ci，再執行 npm run generate:api、npm run build 和 npm test。
-[產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別、首屏路由與表單結構三份檔案，放在 admin/src/generated/。路由收錄監控端點及管理台原始碼引用的操作。契約調整或管理台新增操作後，重新產生並一併提交差異。CI 會重新產生三份檔案並檢查差異。
+## Admin console contract and verification
 
-介面文字放在 `admin/locales/`，建置時由 `npm run check:locales` 核對，規則見[介面語言](../DESIGN.md#介面語言)。管理台與官網各有一份語言包。獨立樣板與 `@agent-gateway/ui` 是單一語言的範例與元件，文字由宿主提供。
+In the ui directory, run npm ci, then npm run generate:api, npm run build and npm test.
+The [generator](admin/scripts/generate-api.mjs) builds three files from [OpenAPI v1](../contracts/openapi-v1.json): types, first-screen routes and form structure, all in admin/src/generated/. Routes include the monitoring endpoints and the operations referenced in the admin console source. After a contract change or a new operation in the console, regenerate them and commit the result. CI regenerates the three files and checks for differences.
 
-登入後從頂列選取工作區與專案。在 Agent 或群組清單送交發布申請，由另一位管理者到「雙人覆核」確認。技能在技能頁儲存草稿後發布。
+Interface text is in `admin/locales/`. The build checks it with `npm run check:locales`, and the rules are in [interface language](../DESIGN.md#介面語言) (Chinese). The admin console and the website each have their own language packs. The standalone starter and `@agent-gateway/ui` are a single-language sample and components whose text comes from the host.
 
-建置時會為靜態檔預先產生 gzip 與 brotli 版本，由 Gateway 依瀏覽器支援的格式直接回傳。
+After signing in, choose a workspace and project from the top bar. Submit a publication request from the agent or group list, and have another administrator confirm it under **Dual review**. Skills are saved as drafts on the skills page and then published.
 
-[版型與瀏覽器驗收](../DESIGN.md#驗收與聯動)使用建置後的管理台與合成資料。實際權限和登入另以 Gateway 驗證。
+The build creates gzip and brotli versions of static files, and the Gateway returns whichever the browser supports.
 
-## 安裝與啟動
+[Layout and browser checks](../DESIGN.md#驗收與聯動) (Chinese) use the built admin console with synthetic data. Verify real permissions and sign-in with a Gateway.
 
-在 `corgi/ui` 執行。
+## Install and start
+
+Run in `corgi/ui`.
 
 ```sh
 npm ci
@@ -25,21 +27,21 @@ npm run build
 npm run dev:starter
 ```
 
-樣板預設位於 `http://127.0.0.1:5175`，使用本機示範資料。選取清單中的任務即可看排隊、執行與失敗，或從「新增任務」送出一筆示範工作。正式靜態產物位於 `starter/dist/`，可獨立部署。
+The starter runs at `http://127.0.0.1:5175` with local sample data. Select a task in the list to see it queued, running or failed, or submit a sample task with "新增任務" (new task). The static output is in `starter/dist/` and can be deployed on its own.
 
-啟動 [Gateway 核心](../README.md#從空庫啟動)後，在另一個終端機執行管理台。
+With the [Gateway running](../deploy/README.md#start-a-single-gateway-from-source), start the admin console in another terminal.
 
 ```sh
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。已設定 LDAP 時，輸入企業帳號與密碼登入。平台管理者在啟用兩種方式時可選「使用管理權杖登入」，以部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。消費端 Workspace API Key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+The admin console runs at `http://127.0.0.1:5174`. With LDAP configured, sign in with an enterprise account and password. When both methods are enabled, platform administrators can choose to sign in with an admin token, using the token set at deployment. Later admin requests use an HttpOnly session cookie. Consumer workspace API keys are held by the host backend and shown once in the admin console when issued or rotated.
 
-正式環境建議由 Gateway 提供管理台，設定 `GATEWAY_ADMIN_DIR` 為 `admin/dist/` 的絕對路徑。管理台從相對路徑 `./config.json` 取得公開網址與登入方式。也可將 `admin/dist/` 掛入現有靜態站台，另提供同一份部署設定，並以同源代理將網站根目錄的 `/v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_PUBLIC_URL` 設為瀏覽器使用的公開網址。Gateway 從中取得 origin 來驗證寫入請求，並發出 Secure cookie。
+In production, let the Gateway serve the admin console by setting `GATEWAY_ADMIN_DIR` to the absolute path of `admin/dist/`. The console reads its public address and sign-in methods from the relative path `./config.json`. You can also mount `admin/dist/` in an existing static site. Provide the same deployment settings and use a same-origin proxy to forward `/v1/` at the site root to `/v1/` on the Gateway. Behind an HTTPS proxy, set `GATEWAY_PUBLIC_URL` to the public address the browser uses. The Gateway takes the origin from it to check write requests, and issues Secure cookies.
 
-## 在宿主使用 UI 套件
+## Use the UI package in a host
 
-套件提供 `ConsoleShell`、`AppFrame`、`PageHeader`、`Button`、`Field`、`DataTable`、`StatusBadge`、`EmptyState`、`Loading` 及 `Notice`。直接使用獨立元件時，請在宿主共用容器加上 `ag-ui` 類別。覆寫同一容器上的 `--rail`、`--rail-ink`、`--blue`、`--ground` 等變數即可套用宿主品牌。
+The package provides `ConsoleShell`, `AppFrame`, `PageHeader`, `Button`, `Field`, `DataTable`, `StatusBadge`, `EmptyState`, `Loading` and `Notice`. To use components on their own, add the `ag-ui` class to a shared container in the host. Override variables such as `--rail`, `--rail-ink`, `--blue` and `--ground` on that container to apply the host's brand.
 
 ```tsx
 import { ConsoleShell, TaskMonitor } from '@agent-gateway/ui';
@@ -50,16 +52,16 @@ import '@agent-gateway/ui/styles.css';
 </ConsoleShell>
 ```
 
-宿主提供品牌、導覽連結及目前登入身分。讓 `hostTaskClient.getTask(id, signal)` 呼叫宿主自己的已授權後端，並回傳 `{ id, status, reason?, attempt?, updatedAt? }`。已有輪詢或即時資料的宿主可直接渲染 `TaskProgress`。範例見 [樣板入口](starter/src/main.tsx)。
+The host provides the brand, navigation links and current identity. Have `hostTaskClient.getTask(id, signal)` call the host's own authorized backend and return `{ id, status, reason?, attempt?, updatedAt? }`. Hosts that already poll or receive live data can render `TaskProgress` directly. See the [starter entry](starter/src/main.tsx) for an example.
 
-### 建置版本化套件
+### Build a versioned package
 
-從 `corgi/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、使用端的版本號及此工作區的 lockfile。
+Create the package file from `corgi/ui`, then run `npm install` on the consumer side and commit its lockfile. When you change the version, update `packages/design-system/package.json`, the consumer's version and this workspace's lockfile together.
 
 ```sh
 set -eu
-# 在隔離副本的 ui/ 目錄執行，CONSUMER_WEB 指向消費端的隔離副本
-web="$(cd "${CONSUMER_WEB:?請指定消費端前端目錄}" && pwd)" || exit 1
+# Run in ui/ of an isolated copy. CONSUMER_WEB points to an isolated copy of the consumer.
+web="$(cd "${CONSUMER_WEB:?set the consumer frontend directory}" && pwd)" || exit 1
 mkdir -p "$web/vendor"
 npm pack --workspace @agent-gateway/ui --pack-destination "$web/vendor"
 cd "$web"
@@ -67,4 +69,4 @@ npm install --save-exact ./vendor/agent-gateway-ui-0.1.0.tgz
 npm run build
 ```
 
-建置容器映像時，將套件檔納入消費端的 Docker build context。套件的 React 執行環境由宿主提供。
+When building a container image, include the package file in the consumer's Docker build context. The host provides the React runtime.

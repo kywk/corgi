@@ -1,27 +1,29 @@
-# OpenCode 整合範例（Outbound Agent + `corgi-bridge mcp`）
+# OpenCode integration example (outbound agent + `corgi-bridge mcp`)
 
-本範例示範如何讓 **OpenCode** 在不修改框架原始碼的情況下，透過 `corgi-bridge mcp` 與 [標準 Skill](../../skills/corgi-agent/SKILL.md) 接入 Corgi Agent Gateway，擔任 **Worker Agent** 或 **AI Manager（工頭）**。
+English | [繁體中文](README.zh-TW.md)
 
-> 完整架構、Extension 契約與安全邊界請見 [上游 Agent 整合指南](../../docs/guides/upstream-agent-integration.md)。
+This example connects **OpenCode** to the Corgi Agent Gateway through `corgi-bridge mcp` and the [standard Skill](../../skills/corgi-agent/SKILL.md), without changing the framework's source, as a **Worker Agent** or **AI Manager**.
 
-## 架構與憑證邊界
+> For the full architecture, extension contracts and security boundaries, see the [upstream agent integration guide](../../docs/en/guides/upstream-agent-integration.md).
 
-- **LLM 推論直連**：OpenCode 透過 `opencode.json` 中的 `LLM_GATEWAY_BASE_URL` 與 `LLM_GATEWAY_API_KEY` 直連企業既有 LLM Gateway，Corgi 不代理 LLM 流量。
-- **Corgi 通道隔離**：`CORGI_AGENT_TOKEN`（或 `--token-file`）僅由 `corgi-bridge` 子行程讀取並放進 Gateway WebSocket／Long-Poll `Authorization` 標頭，不寫入標準輸出或 MCP 工具回傳值。
+## Architecture and credential boundaries
 
-## 檔案清單
+- **Direct LLM inference**: OpenCode connects directly to your existing LLM gateway with `LLM_GATEWAY_BASE_URL` and `LLM_GATEWAY_API_KEY` from `opencode.json`. Corgi does not proxy LLM traffic.
+- **Separate Corgi channel**: only the `corgi-bridge` child process reads `CORGI_AGENT_TOKEN` (or `--token-file`) and puts it in the `Authorization` header of the Gateway WebSocket or long poll. It never appears in standard output or MCP tool results.
 
-| 檔案 | 用途 |
+## Files
+
+| File | Purpose |
 | --- | --- |
-| `opencode.json` | OpenCode 設定：載入 `../../skills/corgi-agent/SKILL.md`、外部 LLM Gateway 與 `corgi-bridge mcp` |
-| `agent-card.worker.json` | Worker 角色標準 A2A `AgentCard`（含 `agent-runtime/v1` 與 `usage/v1`） |
-| `agent-card.manager.json` | AI Manager 角色標準 A2A `AgentCard`（額外宣告 `manager-dispatch/v1`） |
-| `start-worker.sh` | 啟動 Worker 模式範例腳本（支援 `DRY_RUN=1` 單獨測試 `corgi-bridge`） |
-| `start-manager.sh` | 啟動 AI Manager 模式範例腳本（使用 `--token-file` 隔離憑證） |
+| `opencode.json` | OpenCode settings that load `../../skills/corgi-agent/SKILL.md`, the external LLM gateway and `corgi-bridge mcp` |
+| `agent-card.worker.json` | Standard A2A `AgentCard` for the Worker role (with `agent-runtime/v1` and `usage/v1`) |
+| `agent-card.manager.json` | Standard A2A `AgentCard` for the AI Manager role (also declares `manager-dispatch/v1`) |
+| `start-worker.sh` | Sample script that starts the Worker (`DRY_RUN=1` tests `corgi-bridge` alone) |
+| `start-manager.sh` | Sample script that starts the AI Manager (isolates the credential with `--token-file`) |
 
-## 快速開始
+## Quick start
 
-### 1. 準備二進位與環境變數
+### 1. Prepare the binary and environment variables
 
 ```sh
 go build -o /usr/local/bin/corgi-bridge ./cmd/corgi-bridge
@@ -32,26 +34,26 @@ export CORGI_GATEWAY_URL="https://gateway.example.com"
 export CORGI_AGENT_TOKEN="corgi_agt_example_placeholder"
 ```
 
-### 2. 以 Worker 模式啟動
+### 2. Start as a Worker
 
 ```sh
-# 先驗證 bridge 連線與 AgentCard 註冊（Ctrl+C 結束）
+# Check the bridge connection and AgentCard registration first (Ctrl+C to stop)
 DRY_RUN=1 ./start-worker.sh
 
-# 正式啟動 OpenCode Worker 單次任務
+# Start the OpenCode Worker for one task
 ./start-worker.sh
 ```
 
-`corgi-bridge` 會將 `corgi_wait_task`、`corgi_report_progress`、`corgi_request_input`、`corgi_complete_task` 四個 MCP Tool 暴露給 OpenCode。
+`corgi-bridge` exposes four MCP tools to OpenCode: `corgi_wait_task`, `corgi_report_progress`, `corgi_request_input` and `corgi_complete_task`.
 
-### 3. 切換為 AI Manager（工頭）模式
+### 3. Switch to AI Manager mode
 
-1. 在 Corgi 管理台建立 `role=manager` 的 Outbound Agent 並核發 Token，存成唯讀檔 `/etc/corgi/manager-token`（`chmod 600`）。
-2. 啟動腳本以 `OPENCODE_CONFIG_CONTENT` 切換角色，只啟用對應的 MCP 伺服器。
-3. 執行 `./start-manager.sh`：除了基礎四個工具外，OpenCode 還會取得 `corgi_list_workers` 與 `corgi_delegate_task`，可依 `requiredSkills` 與 `preferredModel` 委派子任務給同專案已核准在線的 Worker。
+1. In the Corgi admin console, create an outbound agent with `role=manager` and issue a token. Save it as the read-only file `/etc/corgi/manager-token` (`chmod 600`).
+2. The start script switches the role with `OPENCODE_CONFIG_CONTENT` and enables only the matching MCP server.
+3. Run `./start-manager.sh`. Besides the four basic tools, OpenCode gets `corgi_list_workers` and `corgi_delegate_task`, and can delegate subtasks by `requiredSkills` and `preferredModel` to approved, online Workers in the same project.
 
-## MCP 單次執行
+## One task per MCP run
 
-每次啟動只開一個角色、一個槽位。除接單外，每次工具呼叫都要帶領件時的 `attemptId`。Worker 可接單、回報進度、要求補件及完成任務。Manager 另可查詢與委派，兩者都必須帶執行中父任務的 `parentTaskId`。Worker 直接呼叫管理工具會被拒絕。
+Each start opens one role and one slot. Every tool call except taking a task must carry the `attemptId` received with the task. A Worker can take tasks, report progress, ask for more input and complete tasks. A Manager can also list workers and delegate, and both need the `parentTaskId` of the running parent task. A Worker that calls the manager tools directly is refused.
 
-宿主須在完成、要求補件、取消或崩潰後回收程序與對話。補件另起程序，只恢復已核對身分、範圍及任務的狀態。單槽位無法隔離對話，未驗證隔離前禁止重用程序。
+The host must reclaim the process and conversation after completion, a request for input, cancellation or a crash. Supplementary input starts a new process, which restores only state whose identity, scope and task have been checked. A single slot does not isolate conversations. Do not reuse a process until isolation has been verified.

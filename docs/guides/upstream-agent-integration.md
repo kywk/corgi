@@ -1,5 +1,7 @@
 # 上游外部 Agent 整合與工頭／工班部署指南
 
+[English](../en/guides/upstream-agent-integration.md) | 繁體中文
+
 本指南說明如何將外部 A2A 服務與開源 Agent 框架（OpenCode、Pi、Hermes、Freehand 等）接入 **Corgi Agent Gateway**，涵蓋純粹 Agent Gateway（方案 B）架構邊界、**Direct / Outbound** 雙連線模式、四個上游 **A2A Extensions**、`corgi-bridge`、管理台憑證核發流程，以及 **AI Manager（工頭）＋ Worker Agent（工班）** 的企業部署拓撲。
 
 ---
@@ -145,7 +147,7 @@ corgi-bridge a2a-proxy \
 
 `corgi_wait_task` 回傳排程器核定的 `workspaceId`、`projectId`、`agentId`、`alias` 與本次 `taskId`、`attemptId`。宿主須逐一對照部署核准範圍。子案使用任務所屬 Project。拒絕缺值、混用父案或從 input 取身分。其餘五個工具必填本次 `attemptId`。進度、補件、完成另帶 `taskId`，花名冊與委派另帶進行中的 `parentTaskId`。補件續接以新領件的代次為準。代次不符會拒絕呼叫，立即停止舊執行者。
 
-部署時同步更新 Gateway、Bridge 與上游宿主。參考[單件宿主與模型輸出](../../examples/upstream-structured/README.md)。逐次新建程序，結束或中斷即銷毀。框架本身的本機工具權限由部署者另行限制。
+部署時同步更新 Gateway、Bridge 與上游宿主。參考[單件宿主與模型輸出](../../examples/upstream-structured/README.zh-TW.md)。逐次新建程序，結束或中斷即銷毀。框架本身的本機工具權限由部署者另行限制。
 
 | MCP Tool | 適用角色 | 用途 |
 | --- | --- | --- |
@@ -210,10 +212,10 @@ Corgi Agent Gateway (配額 / 雙人覆核 / Execution Receipt)
 
 | 框架 | 整合模式 | 範例路徑 |
 | --- | --- | --- |
-| **OpenCode** | `corgi-bridge mcp` + `SKILL.md`（Worker / Manager） | [examples/upstream-opencode](../../examples/upstream-opencode/README.md) |
-| **Pi** | `corgi-bridge mcp` + `pi-agent.toml` + `SKILL.md` | [examples/upstream-pi](../../examples/upstream-pi/README.md) |
-| **Hermes** | `corgi-bridge mcp` + `crew[]` 宣告 + `SKILL.md` | [examples/upstream-hermes](../../examples/upstream-hermes/README.md) |
-| **Freehand** | `corgi-bridge mcp` + `a2a-proxy` 雙模式 | [examples/upstream-freehand](../../examples/upstream-freehand/README.md) |
+| **OpenCode** | `corgi-bridge mcp` + `SKILL.md`（Worker / Manager） | [examples/upstream-opencode](../../examples/upstream-opencode/README.zh-TW.md) |
+| **Pi** | `corgi-bridge mcp` + `pi-agent.toml` + `SKILL.md` | [examples/upstream-pi](../../examples/upstream-pi/README.zh-TW.md) |
+| **Hermes** | `corgi-bridge mcp` + `crew[]` 宣告 + `SKILL.md` | [examples/upstream-hermes](../../examples/upstream-hermes/README.zh-TW.md) |
+| **Freehand** | `corgi-bridge mcp` + `a2a-proxy` 雙模式 | [examples/upstream-freehand](../../examples/upstream-freehand/README.zh-TW.md) |
 
 ### Outbound 取消
 

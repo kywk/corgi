@@ -1,37 +1,41 @@
 # Corgi Gateway
 
-先以 `scripts/flyway.sh migrate validate` 將 PostgreSQL 遷移至[所需版本](../../internal/platform/database/database.go)（目前 V5）。Gateway 只驗證版本，不執行 DDL。從專案根目錄執行 `go run ./cmd/corgi-gateway`。
+English | [繁體中文](README.zh-TW.md)
 
-| 模式 | 服務 |
+Migrate PostgreSQL to the [required version](../../internal/platform/database/database.go) (currently V5) with `scripts/flyway.sh migrate validate` first. The Gateway only checks the version and never runs DDL. Then run `go run ./cmd/corgi-gateway` from the project root.
+
+| Mode | Serves |
 | --- | --- |
-| `all`（預設） | 控制面、資料面及背景工作 |
-| `control-plane` | 專案探索、JWKS、子專案、管理介面與 Outbound 連線 |
-| `data-plane` | 專案下的 A2A 與 MCP |
-| `worker` | 回收逾期任務、投遞事件、定期比對直連 Agent 的 Agent Card、處理監控事件與彙總 |
+| `all` (default) | Control plane, data plane and background work |
+| `control-plane` | [REST API](../../contracts/openapi-v1.json), admin console, project discovery, JWKS, subproject provisioning and outbound connections (`/v1/upstream/outbound/*`) |
+| `data-plane` | Agent Cards, A2A (HTTP+JSON, JSON-RPC, SSE) and project MCP |
+| `worker` | Reclaims expired tasks and slots, delivers events, regularly compares the Agent Cards of direct agents, and processes monitoring events and rollups. HTTP only serves health checks |
 
-以 `GATEWAY_MODE` 或 `--mode` 選擇，命令列優先。每種模式都提供 `/healthz` 與 `/readyz`。
+HTTP listens on `:8080` by default. When several processes run on one host, set `GATEWAY_LISTEN` for each. When you split the roles, all three need at least one running instance.
 
-新環境先以 `corgi-gateway create-admin --user admin --workspace main` 建立第一位 `superadmin`，這個命令只需要資料庫設定。
+Choose a mode with `GATEWAY_MODE` or `--mode`. The command line takes precedence. Every mode serves `/healthz` and `/readyz`.
 
-## 設定
+In a new environment, create the first `superadmin` with `corgi-gateway create-admin --user admin --workspace main`. This command only needs the database settings.
 
-所有設定都由環境變數提供。變數、預設值與範圍只寫在 [gateway.env.example](../../deploy/gateway.env.example)，複製後填入環境的值即可。啟動時會一次列出全部錯誤，訊息只有變數名稱，沒有內容。
+## Configuration
 
-必填項目：
+All settings come from environment variables. Variables, defaults and ranges are documented only in [gateway.env.example](../../deploy/gateway.env.example) (comments in Chinese). Copy it and fill in the values for your environment. Startup reports every error at once, naming the variables without showing their contents.
 
-- PostgreSQL：`GATEWAY_DATABASE_URL`，或分別指定 `GATEWAY_DATABASE_HOST`、`GATEWAY_DATABASE_NAME`、`GATEWAY_DATABASE_USER`。兩者都有時，分開指定的欄位優先。
-- Redis：`GATEWAY_REDIS_ADDRS`。
-- 金鑰：`GATEWAY_ENCRYPTION_KEY` 與 `GATEWAY_SIGNING_SEED`，各為獨立隨機的 32 位元組，以標準 Base64 編碼。同一環境的所有執行個體使用相同的值。
+Required settings:
 
-多個環境共用基礎設施時，以 `GATEWAY_DATABASE_NAME` 或 `GATEWAY_DATABASE_SCHEMA` 區隔資料庫，以 `GATEWAY_REDIS_DB` 或 `GATEWAY_REDIS_KEY_PREFIX` 區隔 Redis。Redis Cluster 只能用前綴，同一前綴的資料會放在同一個節點。
+- PostgreSQL: `GATEWAY_DATABASE_URL`, or `GATEWAY_DATABASE_HOST`, `GATEWAY_DATABASE_NAME` and `GATEWAY_DATABASE_USER` separately. If both are present, the separate fields win.
+- Redis: `GATEWAY_REDIS_ADDRS`.
+- Keys: `GATEWAY_ENCRYPTION_KEY` and `GATEWAY_SIGNING_SEED`, each an independent random 32-byte value in standard Base64. All instances in one environment use the same values.
 
-請求本文 16 MiB、Outbound 帧 8 MiB 與單一成果 32 MiB 是契約上限，不能調整。
+When several environments share infrastructure, separate databases with `GATEWAY_DATABASE_NAME` or `GATEWAY_DATABASE_SCHEMA`, and separate Redis with `GATEWAY_REDIS_DB` or `GATEWAY_REDIS_KEY_PREFIX`. Redis Cluster only supports the prefix, and all data under one prefix lives on the same node.
 
-## 部署注意事項
+The 16 MiB request body, 8 MiB outbound frame and 32 MiB single artifact are contract limits and cannot be changed.
 
-- 拆分部署時，將 `/v1/projects/{projectId}/agents/{alias}/` 下的請求與 `/v1/projects/{projectId}/mcp` 送往資料面，其他路徑送往控制面。反向代理必須覆寫 `X-Forwarded-Proto`。
-- 同一環境的 `GATEWAY_REDIS_KEY_PREFIX`、金鑰與任務期限在所有執行個體必須一致。更改前綴等同換一組空的 Redis，連線中的 Agent 會重新連線。
-- 執行 `worker` 或 `all` 的主機須能連到直連 Agent，內網位址同樣受 `GATEWAY_UPSTREAM_ALLOWLIST` 限制。
-- 沒有設定成果儲存時，只能讀取內嵌成果。
+## Deployment notes
 
-以 `bash integration/gateway-v1.sh` 在一次性容器驗證空庫、競態測試與四種模式的關閉流程。
+- When you split the roles, route `/v1/projects/{projectId}/mcp` and requests under `/v1/projects/{projectId}/agents/{alias}/` to the data plane, and everything else to the control plane. The reverse proxy must overwrite `X-Forwarded-Proto`.
+- `GATEWAY_REDIS_KEY_PREFIX`, the keys and the task timeout must match on every instance in an environment. Changing the prefix is the same as switching to an empty Redis, and connected agents will reconnect.
+- Hosts running `worker` or `all` must be able to reach direct agents. Private addresses are still limited by `GATEWAY_UPSTREAM_ALLOWLIST`.
+- Without artifact storage, only inline artifacts can be read.
+
+Run `bash integration/gateway-v1.sh` to verify an empty database, race tests and the shutdown of all four modes in disposable containers.

@@ -30,11 +30,12 @@ for name in corgi-gateway corgi corgi-bridge; do
   grep -Fq 'vcs.modified=false' "$tmp/version"
 done
 git archive "$rev" db/migrations db/flyway.toml scripts/flyway.sh | tar -x -C "$out"
+git archive "$rev" LICENSE NOTICE | tar -x -C "$out"
 install -m 700 deploy/release.sh "$out/deploy/release.sh"
 cd "$out"
 printf '%s\n' "$rev" > REVISION
 find admin bin db scripts deploy -type f -print | LC_ALL=C sort > "$tmp/files"
-echo REVISION >> "$tmp/files"
+printf '%s\n' LICENSE NOTICE REVISION >> "$tmp/files"
 while IFS= read -r file; do shasum -a 256 "$file"; done < "$tmp/files" > "$tmp/sums"
 cp "$tmp/sums" SHA256SUMS
 printf 'Built %s in %s\n' "$rev" "$out"

@@ -1,14 +1,16 @@
 # Corgi Go SDK
 
-三語 SDK 遵守 [v1 相容承諾](../../docs/adr/0021-freeze-v1-contract-at-rc1.md#sdk-版本與相容承諾)。Go 模組獨立編號，從 v0.1.0 起保留既有公開介面與行為。
+English | [繁體中文](README.zh-TW.md)
 
-需要 Go 1.26 以上，與官方 `github.com/a2aproject/a2a-go/v2` v2.9.0 的需求相同，兩者可在同一個模組使用。本套件只用標準函式庫。執行 `go test -race ./...`。
+The three SDKs follow the [v1 compatibility promise](../../docs/adr/0021-freeze-v1-contract-at-rc1.md#sdk-版本與相容承諾) (Chinese). The Go module has its own version numbers and has kept its public interface and behavior since v0.1.0.
 
-範例的 messageID 由呼叫端為每個新操作產生並先保存。已知 task.id 時直接查件。只有已確認支援冪等的本地首次派工，才可在任務保留期間沿用原鍵與相同內容重送。異內容衝突應停止重試。詳見[首次送件與重送](../../docs/guides/consumer-integration.md#首次送件與重送)。
+It needs Go 1.26 or later, the same as the official `github.com/a2aproject/a2a-go/v2` v2.9.0, so both can be used in one module. This package uses only the standard library. Run `go test -race ./...`.
 
-本地重播仍檢查授權與速率，取回原任務不占第二個併發名額。遇到 429 時，等待 `ProblemDetail.RetryAfter` 後再查原鍵。
+In the examples, the caller creates messageID for each new operation and saves it first. If you know task.id, query it directly. Only a first local dispatch confirmed to support idempotency may be resent with the same key and content while the task is retained. On a conflict of different content, stop retrying. See [first submission and resending](../../docs/en/guides/consumer-integration.md#first-submission-and-resending).
 
-以 Go 模組取得，版本以 `sdks/go/v…` 標籤發布，與 Gateway 的版本號分開。
+Local replay still checks authorization and rate, and getting the original task back does not use a second concurrency slot. On a 429, wait for `ProblemDetail.RetryAfter` before looking up the original key again.
+
+Get it as a Go module. Versions are published with `sdks/go/v…` tags, separate from the Gateway's version.
 
 ```sh
 go get github.com/kywk/corgi/sdks/go@v0.1.0
@@ -17,7 +19,7 @@ go get github.com/kywk/corgi/sdks/go@v0.1.0
 ```go
 import "github.com/kywk/corgi/sdks/go"
 
-// ctx 是 context.Context，token 由呼叫端提供。
+// ctx is a context.Context, and the caller provides token.
 client := corgi.NewClient("https://gateway.example.invalid/gw", token)
 page, err := client.ListAgents(ctx, "demo", "")
 if err != nil { return err }
@@ -25,40 +27,40 @@ agent, err := client.GetAgent(ctx, "demo", "summary")
 if err != nil { return err }
 result, err := client.SendMessage(ctx, agent, corgi.Object{
     "message": corgi.Object{"messageId": messageID, "role": "ROLE_USER",
-        "parts": []corgi.Object{{"data": corgi.Object{"text": "整理筆記"}}}},
+        "parts": []corgi.Object{{"data": corgi.Object{"text": "Tidy up my notes"}}}},
 })
 if err != nil { return err }
-// 以 page.ETag 快取，從 result["task"] 取得任務。
+// Cache with page.ETag, and take the task from result["task"].
 ```
 
-探索以外的業務回應使用 `corgi.Object`。用 `errors.As` 取得 `*corgi.ProblemDetail`。
+Business responses other than discovery use `corgi.Object`. Get `*corgi.ProblemDetail` with `errors.As`.
 
-## 探索與 A2A 1.0
+## Discovery and A2A 1.0
 
-Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。`Code` 是原因代碼，`Params` 是說明用到的值，兩者都可能沒有。
+Keep the deployment prefix in the Gateway URL and omit /v1. The default request timeout is 30 seconds. Redirects are not followed and nothing is retried automatically. The caller manages the Bearer token. HTTP errors keep the RFC 9457 type, title, status, detail, instance and original JSON. type defaults to about:blank and status comes from the HTTP response. `Code` is the reason code and `Params` holds the values used in the description. Either may be absent.
 
-- `ListAgents(ctx, projectIdOrSlug, etag[, cursor])` 回傳 Data、ETag、NotModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
-- `GetAgent(ctx, projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`Agent.Resources` 列出它使用的 Skill 與 Harness 版本。呼叫端依[名片驗證](#名片驗證)核對 Agent Card 簽章，並確認支援 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。
-- `SendMessage(ctx, agent, body)` 接受完整 A2A 請求。取得 task.id 後呼叫 `GetTask(ctx, agent, id)` 或 `CancelTask(ctx, agent, id)`。預設要求 receipt/v1、resources/v1 與 usage/v1，不自動輪詢。
-- `corgi.UsedResources(task)` 從 Task 讀取最近一次執行使用的 Skill 與 Harness 版本、內容摘要，以及 Agent 是否回報載入。沒有紀錄時回傳 `nil`。沒有回報載入不代表任務失敗。
-- `corgi.ReportedUsage(task)` 從 Task 讀取最近一次執行的模型、Token 數與估計費用。數字由 Agent 自行回報，Gateway 不驗證，也不在回條的簽章範圍內。沒有回報的 Token 數為 `nil`，與回報 0 不同。`estimatedCost` 是十進位字串。沒有紀錄、缺少費用或幣別，或 Token 數為負數或非整數時回傳 `nil`，不代表免費。詳見[讀取任務用量](../../docs/guides/consumer-integration.md#讀取任務用量)。
-- 透過 `FetchJWKS(ctx)` 從可信 Gateway 取得公鑰。以 `corgi.ReceiptURI` 為鍵從 Task 的 metadata 取出回條，呼叫 `corgi.VerifyReceipt(receipt, jwks, taskId, output)`。JSON 成果的 output 取 HTTP 回應中 `artifacts[].parts[].data` 值本身的原始 UTF-8 位元組。Gateway 已排序物件鍵並移除多餘空白，重新序列化可能改變摘要，請用[原始位元組](#成果原始位元組)方法取得。只有回傳 true 才代表 Ed25519 簽章、回條欄位、任務與 SHA-256 皆相符。
+- `ListAgents(ctx, projectIdOrSlug, etag[, cursor])` returns Data, ETag and NotModified. Omit the conditional value the first time by passing an empty string. A 304 has no data, so reuse the cache for the same identity, project and page. Use nextCursor for the next page.
+- `GetAgent(ctx, projectIdOrSlug, alias)` returns the target's alias, status, interface URLs and input format. `Agent.Resources` lists the Skill and Harness versions it uses. The caller checks the Agent Card signature as described in [Card verification](#card-verification) and confirms that the HTTP+JSON interface is supported. The helper checks the origin, deployment prefix and alias against the Gateway's fixed Card path and keeps the canonical project ID.
+- `SendMessage(ctx, agent, body)` accepts a full A2A request. After getting task.id, call `GetTask(ctx, agent, id)` or `CancelTask(ctx, agent, id)`. receipt/v1, resources/v1 and usage/v1 are requested by default. It does not poll automatically.
+- `corgi.UsedResources(task)` reads from the Task the Skill and Harness versions used in the most recent execution, their content digests, and whether the agent reported loading them. It returns `nil` when there is no record. No report of loading does not mean the task failed.
+- `corgi.ReportedUsage(task)` reads from the Task the model, token counts and estimated cost of the most recent execution. The agent reports these numbers. The Gateway does not verify them and the receipt signature does not cover them. A token count that was not reported is `nil`, which differs from a reported 0. `estimatedCost` is a decimal string. It returns `nil` when there is no record, the cost or currency is missing, or a token count is negative or not an integer. This does not mean free. See [read task usage](../../docs/en/guides/consumer-integration.md#read-task-usage).
+- Get the public keys from a trusted Gateway with `FetchJWKS(ctx)`. Take the receipt from the Task metadata under the key `corgi.ReceiptURI` and call `corgi.VerifyReceipt(receipt, jwks, taskId, output)`. For a JSON result, output is the original UTF-8 bytes of the `artifacts[].parts[].data` value itself in the HTTP response. The Gateway has already sorted object keys and removed extra whitespace. Serializing it again may change the digest, so use the [original bytes](#original-result-bytes) methods. Only true means that the Ed25519 signature, receipt fields, task and SHA-256 all match.
 
-## 名片驗證
+## Card verification
 
-預設不驗簽，未簽章的名片仍可使用。設定 `client.CardKeys = &keys` 後，`GetCard`、`SupportsRecovery` 與 `GetTaskByMessageID` 會先驗證當次取得的名片。
+Signatures are not checked by default, and unsigned Cards still work. After you set `client.CardKeys = &keys`, `GetCard`, `SupportsRecovery` and `GetTaskByMessageID` first verify the Card fetched at that time.
 
-- 驗證失敗時回報 `corgi.ErrUnverifiedCard`，以 `errors.Is` 判斷，不會當成「不支援」，也不會送出查件請求。沒有任何公鑰的集合會讓所有名片失敗。`nil`（預設）維持原行為。
-- `client.GetCard(ctx, agent)` 回傳名片原文（`json.RawMessage`）。`corgi.VerifyCard(raw, keys)` 以它離線驗證，回傳布林值。
-- 公鑰取自可信的 Gateway，例如 `FetchJWKS`，並由呼叫端保存與更新。SDK 忽略名片中的 `jku`，也不會自行下載公鑰。Gateway 輪替金鑰後，請更新公鑰再重試。
+- A failure reports `corgi.ErrUnverifiedCard`, which you can test with `errors.Is`. It is not treated as "not supported", and no lookup request is sent. A set without any public key fails every Card. `nil` (the default) keeps the original behavior.
+- `client.GetCard(ctx, agent)` returns the original Card (`json.RawMessage`). `corgi.VerifyCard(raw, keys)` checks it offline and returns a boolean.
+- Get the public keys from a trusted Gateway, for example with `FetchJWKS`, and have the caller store and update them. The SDK ignores `jku` in the Card and never downloads keys itself. After the Gateway rotates its key, update the public keys and retry.
 
-支援的簽章格式與拒絕條件見[驗證名片簽章](../../contracts/a2a.md#驗證名片簽章)。
+For supported signature formats and rejection rules, see [verify Card signatures](../../docs/en/contracts/a2a.md#verify-card-signatures).
 
-## 成果原始位元組
+## Original result bytes
 
-`SendMessageRaw`、`GetTaskRaw`、`CancelTaskRaw` 送出的請求與原方法相同，回傳未經解析的回應（`json.RawMessage`）。串流以 `stream.NextRaw()` 取代 `Next()`，結束時同樣回傳 `io.EOF`。內容不是有效的 UTF-8 JSON 時報錯。原方法的回傳型別不變，數字為 float64，超過 2^53 的整數會失去精度，驗證回條時請用這組方法。
+`SendMessageRaw`, `GetTaskRaw` and `CancelTaskRaw` send the same requests as the ordinary methods and return the unparsed response (`json.RawMessage`). For streams, use `stream.NextRaw()` instead of `Next()`. It also returns `io.EOF` at the end. Content that is not valid UTF-8 JSON is an error. The return types of the ordinary methods do not change. Numbers are float64, so integers above 2^53 lose precision. Use these methods to verify receipts.
 
-`corgi.OutputData(raw)` 從 Task、`{"task": …}` 或 `{"artifactUpdate": …}` 依序取出各個 `artifacts[].parts[].data` 的原始內容，可直接用來驗證回條。沒有 `data` 時回傳空清單，內容不是 JSON 物件時報錯。
+`corgi.OutputData(raw)` extracts the original content of each `artifacts[].parts[].data` in order from a Task, `{"task": …}` or `{"artifactUpdate": …}`, ready for receipt verification. Without `data` it returns an empty list, and content that is not a JSON object is an error.
 
 ```go
 keys, err := client.FetchJWKS(ctx)
@@ -67,7 +69,7 @@ raw, err := client.GetTaskRaw(ctx, agent, taskID)
 if err != nil { return err }
 outputs, err := corgi.OutputData(raw)
 if err != nil { return err }
-// receipt 是 Task metadata 中 corgi.ReceiptURI 的值。
+// receipt is the value of corgi.ReceiptURI in the Task metadata.
 i := slices.IndexFunc(outputs, func(output json.RawMessage) bool {
     return corgi.VerifyReceipt(receipt, keys, taskID, output)
 })
@@ -75,13 +77,13 @@ if i < 0 { return errors.New("unverified output") }
 fmt.Println(string(outputs[i]))
 ```
 
-一張回條只涵蓋一個 `data` 值，範例因此找出相符的那一份。只採用通過驗證的內容。
+A receipt covers only one `data` value, so the example finds the one that matches. Use only content that passes verification.
 
-## A2A SSE 串流
+## A2A SSE streaming
 
-`body` 使用上方傳送訊息的完整請求格式。SDK 以 `POST /v1/message:stream` 呼叫 Agent 的 HTTP 端點，自動帶入 Bearer 權杖、A2A 1.0、receipt/v1、resources/v1 與 usage/v1。每個事件的多行 `data` 以換行合併後解析為 JSON，略過心跳與 `event` 欄位。
+`body` is the same full request used to send a message above. The SDK calls the agent's HTTP endpoint with `POST /v1/message:stream` and adds the Bearer token, A2A 1.0, receipt/v1, resources/v1 and usage/v1. The `data` lines of each event are joined with newlines and parsed as JSON. Heartbeats and the `event` field are skipped.
 
-在第一次請求前設定 `HTTPClient` 和 `Timeout`。SDK 複製 HTTP 用戶端設定，固定禁止重新導向，並以 `Timeout` 覆蓋原逾時。計時涵蓋整段串流，設為 0 可改由 context 控制。非 2xx 回傳 `*corgi.ProblemDetail`。讀完或提早退出都要呼叫 `Close()`。
+Set `HTTPClient` and `Timeout` before the first request. The SDK copies the HTTP client's settings, always disables redirects and replaces its timeout with `Timeout`. It covers the whole stream, and 0 leaves control to the context. Anything other than 2xx returns `*corgi.ProblemDetail`. Call `Close()` whether you read to the end or leave early.
 
 ```go
 client := corgi.NewClient(base, token)
@@ -98,32 +100,36 @@ for {
 }
 ```
 
-## 相容性
+## Compatibility
 
-v1 之後的版本可能增加回應欄位與列舉值。SDK 會略過不認得的欄位，應用程式遇到不認得的 `kind` 或 `status` 時也不要中止。
+Versions after v1 may add response fields and enum values. The SDK ignores fields it does not recognize. Your application should also keep going when it sees an unknown `kind` or `status`.
 
-## 子專案與授權
+## Subprojects and authorization
 
-使用 Workspace API Key。p 為母案 ID 或 Slug，id 為子案正式 ID。
+Use a workspace API key. p is the parent project's ID or slug, and id is the subproject's canonical ID.
 
-建立子案後，建立時使用的 API Key 可立即用回傳的子案 ID 探索及呼叫母案已核准、啟用的目標。受管任務沿用發布來源的節點資格，任務與回條仍歸子案。其他 Key 不會自動取得子案權限。子案不能再建立子案。
+After a subproject is created, the API key used can immediately discover and call the parent's approved, enabled targets with the returned subproject ID. Managed tasks use the agent eligibility of the publication's source, and tasks and receipts still belong to the subproject. Other keys do not gain access to it, and a subproject cannot create subprojects.
 
-- `ListSubprojects(ctx, p, filters)` 使用 url.Values 指定 externalProjectId、status、limit（預設 50，上限 100）與 cursor。
-- `CreateSubproject(ctx, p, externalProjectId, name, key)` 的 key 是必填 Idempotency-Key，重送同一請求時沿用。
-- `CreateSubproject` 每次呼叫最多送出一次。請求送出後連線中斷時回傳錯誤，此時結果未知。確認方式是以同一個 key 再呼叫一次，或先用 `ListSubprojects` 依 externalProjectId 查回。先前的版本會由 Go 的 `net/http` 在重用的連線中斷時自動重送，現在由呼叫端決定。`Idempotency-Key` 照常送出，自訂的 `RoundTripper` 也讀得到。自訂的 `RoundTripper` 若在斷線後以 `Request.GetBody` 重送，會收到相同的錯誤。
-- `GetSubproject(ctx, p, id)` 讀取現況。用 `UpdateSubproject(ctx, p, id, name, revision)` 更名，或用 `ArchiveSubproject(ctx, p, id, reason, revision)` 永久封存。若收到 409，先重讀狀態與版號。
+- `ListSubprojects(ctx, p, filters)` takes url.Values with externalProjectId, status, limit (default 50, maximum 100) and cursor.
+- `CreateSubproject(ctx, p, externalProjectId, name, key)`: key is the required Idempotency-Key. Reuse it when resending the same request.
+- `CreateSubproject` sends at most once per call. If the connection breaks after the request is sent, it returns an error and the result is unknown. To confirm, call again with the same key, or first look it up by externalProjectId with `ListSubprojects`. In earlier versions, Go's `net/http` resent automatically when a reused connection broke. Now the caller decides. `Idempotency-Key` is still sent, and a custom `RoundTripper` can read it. A custom `RoundTripper` that resends with `Request.GetBody` after a disconnection gets the same error.
+- `GetSubproject(ctx, p, id)` reads the current state. Rename with `UpdateSubproject(ctx, p, id, name, revision)` or archive permanently with `ArchiveSubproject(ctx, p, id, reason, revision)`. On a 409, read the state and revision again first.
 
-管理端另用 `corgi.RevokeAllClientKeys(ctx, base, session, workspace, client, reason)`。session 是具名管理員的 gateway_admin_session 值，client 是 Access Client ID。這會撤銷該工作區內此 Client 所有譜系的 API Key，成功回 204，沒有回應內容。子案封存不會呼叫這項操作。
+For administrators there is also `corgi.RevokeAllClientKeys(ctx, base, session, workspace, client, reason)`. session is the gateway_admin_session value of a named administrator, and client is the Access Client ID. It revokes the API keys of every lineage of that client in the workspace and returns 204 without a body on success. Archiving a subproject does not call it.
 
 ## A2A recovery v1
 
-- `client.SupportsRecovery(ctx, agent)` 讀取 Gateway 同來源的 Agent Card，檢查 `capabilities.extensions[]` 是否宣告 `https://corgi.internal/ext/recovery/v1`，且 params 的 `lookupByMessageId` 為 true、`retention` 為 `taskLifetime`。只有可證實為本地 outbound 的 Agent 才應宣告。預設只檢查宣告。要一併驗簽，請啟用[名片驗證](#名片驗證)。
-- `client.GetTaskByMessageID(ctx, agent, messageID)` 每次先查名片，未支援即報錯。傳入原始 messageId，SDK 以 UTF-8 無填充 base64url 寫入 `Corgi-Message-Id`，帶上擴充 URI 呼叫 `GET /v1/tasks?pageSize=1`。回應須在 `A2A-Extensions` 回顯 URI，且 `Corgi-Lookup` 為 found 搭配一筆 Task，或 unknown 搭配空陣列。前者回傳 Task，後者回傳 `nil, nil`。缺欄或不一致會報錯。查無、已刪除或結果未知都無法證明未受理，請勿自動重送。
-- `client.RecoverTask(ctx, agent, messageID)` 用於別名可能已暫停的對帳。它不讀取名片，直接送出相同的查件請求，並以相同規則核對回應。沒有回顯擴充時回報錯誤，`unknown` 回傳 `nil, nil`。請只對送件前已驗證名片並確認支援 recovery/v1 的 Agent 使用。它不驗證名片，設定 `CardKeys` 也一樣。適用狀態見[暫停時的查件](../../contracts/a2a.md#暫停時的查件)。
-- 已知 Task ID 時，直接用 `client.SubscribeToTask(ctx, agent, id)` 送出 `POST /v1/tasks/{id}:subscribe` 與空物件 `{}`，不查名片能力。串流格式與傳送訊息的 SSE 相同。沿用 Client.Timeout 和 ctx，結束時呼叫 stream.Close()。
+- `client.SupportsRecovery(ctx, agent)` reads the Agent Card from the Gateway's origin and checks whether `capabilities.extensions[]` declares `https://corgi.internal/ext/recovery/v1` with `lookupByMessageId` true and `retention` of `taskLifetime` in params. Only agents that can be shown to be local outbound should declare it. By default only the declaration is checked. To verify the signature too, turn on [Card verification](#card-verification).
+- `client.GetTaskByMessageID(ctx, agent, messageID)` checks the Card first every time and reports an error if lookup is not supported. Pass the original messageId. The SDK writes it to `Corgi-Message-Id` in unpadded base64url of its UTF-8 bytes and calls `GET /v1/tasks?pageSize=1` with the extension URI. The response must echo the URI in `A2A-Extensions`, and `Corgi-Lookup` must be found with one Task or unknown with an empty array. The first returns the Task and the second returns `nil, nil`. Missing or inconsistent fields are errors. Not found, deleted and unknown results cannot prove that the task was not accepted, so do not resend automatically.
+- `client.RecoverTask(ctx, agent, messageID)` is for reconciliation when the alias may be paused. It does not read the Card. It sends the same lookup request directly and checks the response by the same rules. If the extension is not echoed, it reports an error. `unknown` returns `nil, nil`. Use it only for agents whose Card you verified before submission and confirmed to support recovery/v1. It does not verify the Card, even if `CardKeys` is set. For the states it covers, see [lookup while paused](../../docs/en/contracts/a2a.md#lookup-while-paused).
+- If you know the Task ID, call `client.SubscribeToTask(ctx, agent, id)` directly. It sends `POST /v1/tasks/{id}:subscribe` with an empty object `{}` and does not check the Card. The stream format is the same as SSE for sending messages. Client.Timeout and ctx apply as usual. Call stream.Close() at the end.
 
-### 取消後查證
+### Check after cancellation
 
-以 `corgi.ConfirmedStop(task, taskId, attemptId, agentId)` 核對可信 Gateway 查回的 Task 和預期執行識別碼。僅取消成功或缺任一觀測時回傳 false，保留待確認。詳見 [stop/v1](../../contracts/a2a.md#outbound-停止查證-stopv1)。
+`corgi.ConfirmedStop(task, taskId, attemptId, agentId)` compares the Task from a trusted Gateway with the expected execution identifiers. If only the cancellation succeeded or any observation is missing, it returns false. Keep the task unconfirmed. See [stop/v1](../../docs/en/contracts/a2a.md#outbound-stop-evidence-stopv1).
 
-受管 Outbound 的查件結果可從 metadata 讀取 `https://corgi.internal/ext/claim/v1`。預期執行識別碼須來自獨立領件紀錄，禁止從 stop/v1 反填。參閱[取消後查證退出與釋放](../../docs/guides/consumer-integration.md#取消後查證退出與釋放)。
+For managed outbound agents, the lookup result has `https://corgi.internal/ext/claim/v1` in its metadata. Expected execution identifiers must come from a separate claim record, never from stop/v1. See [confirm exit and release after cancellation](../../docs/en/guides/consumer-integration.md#confirm-exit-and-release-after-cancellation).
+
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the copyright notice.

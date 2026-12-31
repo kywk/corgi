@@ -1,6 +1,8 @@
 # 地端 HA 執行與驗收
 
-[四種啟動模式](../../README.md)共用同一份 [Flyway 遷移序列](../../db/README.md) 與密鑰設定。先在空庫 `migrate`、`validate`，再啟動服務。多副本必須使用一致的 `GATEWAY_PUBLIC_URL`、`GATEWAY_KEY_ID`、`GATEWAY_SIGNING_SEED`、版本化靜態加密金鑰（`GATEWAY_ENCRYPTION_KEYS` 或 `GATEWAY_ENCRYPTION_KEY`）與 `GATEWAY_UPSTREAM_ALLOWLIST`。
+[English](../en/architecture/execution.md) | 繁體中文
+
+[四種啟動模式](../../cmd/corgi-gateway/README.zh-TW.md)共用同一份 [Flyway 遷移序列](../../db/README.zh-TW.md) 與密鑰設定。先在空庫 `migrate`、`validate`，再啟動服務。多副本必須使用一致的 `GATEWAY_PUBLIC_URL`、`GATEWAY_KEY_ID`、`GATEWAY_SIGNING_SEED`、版本化靜態加密金鑰（`GATEWAY_ENCRYPTION_KEYS` 或 `GATEWAY_ENCRYPTION_KEY`）與 `GATEWAY_UPSTREAM_ALLOWLIST`。
 
 ## 路由與跨副本狀態
 
@@ -42,7 +44,7 @@ Gateway 訂閱中斷後退避重連並以持久狀態補查。事件只負責通
    - 發布後修改上游 Agent Card，驗證 `cardCheck` 轉為 `drifted`、只留下一筆稽核，且用戶端取得的 Card 不變。
 4. **跨副本一致、回條驗簽、對帳與跨租戶隔離**：
    - 輪流由不同副本發起串流與查詢同一任務，驗證成果、`receipt/v1` [離線驗簽](../../contracts/a2a.md#離線驗證執行回條)與 `usage/v1` 對帳寫入 `billing_cost_ledger`。
-   - 測試任務級 `rateLimitRps`／`maxConcurrency` 限流與 Webhook 重送，並執行[子專案隔離](../../examples/subproject-provisioning/README.md)及未授權憑證拒絕測試，紀錄可用性、復原時間與拒絕結果。
+   - 測試任務級 `rateLimitRps`／`maxConcurrency` 限流與 Webhook 重送，並執行[子專案隔離](../../examples/subproject-provisioning/README.zh-TW.md)及未授權憑證拒絕測試，紀錄可用性、復原時間與拒絕結果。
 
 以上是[架構目標](../adr/0016-on-prem-ha-modular-monolith.md)與[純粹 Agent Gateway 決策](../adr/0017-pure-agent-gateway-no-llm-proxy.md)的驗收條件。各環境的實測紀錄存放在版本控制外。
 

@@ -1,122 +1,124 @@
-# 更新單機容器站台
+# Update a single-host container site
 
-用一組腳本更新以 Docker Compose 執行的單一 Gateway。流程會先備份，再換版，失敗時自動恢復舊版。資料、機密與站點設定都留在部署主機。
+English | [繁體中文](README.zh-TW.md)
 
-| 你的情況 | 看哪裡 |
+These scripts update a single Gateway that runs with Docker Compose. They back up first, then upgrade, and restore the old version automatically on failure. Data, secrets and site settings stay on the deployment host.
+
+| Your situation | Where to look |
 | --- | --- |
-| 已有站台，要換新版本 | 本文 |
-| 全新環境，或直接執行程式檔 | [部署 Corgi](../README.md) |
-| 兩個以上的 Gateway | [HA 部署](../ha/README.md)。本流程會短暫停機，不適用 |
+| An existing site that needs a new version | This document |
+| A new environment, or running the binaries directly | [Deploy Corgi](../README.md) |
+| Two or more Gateways | [HA deployment](../ha/README.md). This process causes brief downtime and does not apply |
 
-## 需要的工具
+## Required tools
 
-- **工作站**：Bash、Git、patch、Python 3、curl、OpenSSL、shasum，以及 Docker（含 Buildx）。
-- **部署主機**：Bash、flock、Docker Compose v2，並能以 SSH 金鑰登入。主機要已加入 `known_hosts`。
-- **資料庫**：部署主機能執行 `psql`、`pg_dump` 和 `pg_restore`，可以是容器內的指令。
+- **Workstation**: Bash, Git, patch, Python 3, curl, OpenSSL, shasum and Docker with Buildx.
+- **Deployment host**: Bash, flock and Docker Compose v2, reachable with an SSH key. The host must already be in `known_hosts`.
+- **Database**: the deployment host can run `psql`, `pg_dump` and `pg_restore`. They may be commands inside a container.
 
-## 第一次設定
+## First-time setup
 
-1. 把 [site.env.example](site.env.example) 複製到 Git 忽略的 `local/<環境>/site.env`，填入實際值。這個檔案不放密碼。
-2. 新站台把 [compose.example.yml](compose.example.yml) 複製到部署主機的 `SITE_DIR/compose.yml`，再以 [gateway.env.example](../gateway.env.example) 建立 `SITE_DIR/gateway.env`，並把機密檔放進 `SITE_DIR/secrets/`。容器名稱、埠號與網路名稱可在 `SITE_DIR/.env` 以 `CORGI_CONTAINER`、`CORGI_PORT`、`CORGI_INGRESS_NETWORK`、`CORGI_DATA_NETWORK` 指定。容器以 UID 65532 執行，需要能讀取機密檔，並能寫入成果目錄。
-3. 新站台的資料庫依[部署 Corgi](../README.md#2-準備資料庫)建立。
+1. Copy [site.env.example](site.env.example) to the Git-ignored `local/<environment>/site.env` and fill in the real values. This file holds no passwords.
+2. For a new site, copy [compose.example.yml](compose.example.yml) to `SITE_DIR/compose.yml` on the deployment host, create `SITE_DIR/gateway.env` from [gateway.env.example](../gateway.env.example), and put the secret files in `SITE_DIR/secrets/`. You can set the container name, port and network names in `SITE_DIR/.env` with `CORGI_CONTAINER`, `CORGI_PORT`, `CORGI_INGRESS_NETWORK` and `CORGI_DATA_NETWORK`. The container runs as UID 65532, which must be able to read the secret files and write to the artifact directory.
+3. Create the new site's database as described in [Deploy Corgi](../README.md#2-prepare-the-database).
 
-本腳本只更新**已經在執行且狀態正常**的站台。新站台的第一次啟動請在主機上執行 `docker compose up -d --wait`。
+The script only updates a site that is **already running and healthy**. Start a new site for the first time with `docker compose up -d --wait` on the host.
 
-## 更新步驟
+## Update steps
 
-以下以 `local/example/site.env` 為例。最後的提交編號可省略，預設為 `HEAD`。只會打包已提交的內容。
+These examples use `local/example/site.env`. The commit at the end is optional and defaults to `HEAD`. Only committed content is packaged.
 
 ```sh
 site=local/example/site.env
 deploy/container/update-site.sh "$site" check 1a2b3c4d
-deploy/container/update-site.sh "$site" rehearse 1a2b3c4d   # 資料表有變更時才需要
+deploy/container/update-site.sh "$site" rehearse 1a2b3c4d   # only when tables change
 deploy/container/update-site.sh "$site" deploy 1a2b3c4d
 deploy/container/update-site.sh "$site" status 1a2b3c4d
 ```
 
-| 指令 | 作用 | 會影響站台嗎 |
+| Command | What it does | Effect on the site |
 | --- | --- | --- |
-| `check` | 確認補丁能套用到這個提交，並顯示現行版本、資料結構和執行中的任務數 | 不會停機 |
-| `rehearse` | 下載一份資料庫備份，在本機測試轉換與退回 | 不會停機 |
-| `deploy` | 建置、上傳、備份、轉換、換版，再檢查對外入口 | 短暫停機 |
-| `rollback` | 恢復上一版的映像、設定和資料結構 | 短暫停機 |
-| `status` | 顯示現況並檢查對外入口 | 不會停機 |
+| `check` | Confirms the patch applies to this commit and shows the current version, schema and number of running tasks | No downtime |
+| `rehearse` | Downloads a database backup and tests the conversion and rollback locally | No downtime |
+| `deploy` | Builds, uploads, backs up, converts and upgrades, then checks the external entry point | Brief downtime |
+| `rollback` | Restores the previous image, settings and schema | Brief downtime |
+| `status` | Shows the current state and checks the external entry point | No downtime |
 
-`check` 和 `status` 會在主機的 `SITE_DIR/releases/status/` 放一份檢查腳本，不會更動服務。
+`check` and `status` place a check script in `SITE_DIR/releases/status/` on the host. They do not change the service.
 
-### `deploy` 的保護
+### Safeguards in `deploy`
 
-- 有執行中的任務時不會開始。確定要繼續，才設定 `ALLOW_ACTIVE_TASKS=1`。
-- 資料結構不同但沒有提供轉換 SQL 時，在停機前就停止。
-- 停機後先備份。轉換或啟動失敗時，自動恢復上一版。
-- 對外入口檢查失敗時**不會**自動退回，因為問題也可能出在反向代理。請先查代理，再決定是否執行 `rollback`。
+- It does not start while tasks are running. Set `ALLOW_ACTIVE_TASKS=1` only if you are sure you want to continue.
+- If the schema differs and no conversion SQL is provided, it stops before any downtime.
+- After stopping the service it backs up first. If the conversion or startup fails, it restores the previous version automatically.
+- If the external check fails, it does **not** roll back automatically, because the reverse proxy may be the cause. Check the proxy first, then decide whether to run `rollback`.
 
-## 資料表有變更時
+## When tables change
 
-`check` 會列出兩個 `schema` 數值，格式是「版本:校驗碼」。相同就能直接部署。
+`check` prints two `schema` values in the form `version:checksum`. If they match, you can deploy directly.
 
-**目標版本多了新的版本檔**（例如現行是 `1:…`，目標是 `1:…,2:…`）時，先備份資料庫，再執行遷移，最後照常部署：
+**If the target version has new migration files** (for example, the current value is `1:…` and the target is `1:…,2:…`), back up the database, run the migration, then deploy as usual:
 
 ```sh
 FLYWAY_URL=jdbc:postgresql://db.example.invalid:5432/corgi FLYWAY_USER=corgi FLYWAY_PASSWORD="$PASSWORD" scripts/flyway.sh migrate validate
 ```
 
-遷移不需要停機，因為新的版本檔都讓上一版 Gateway 照常運作。需要退回時，直接退回映像即可。
+The migration needs no downtime, because new migration files always let the previous Gateway version keep working. To go back, just return to the previous image.
 
-### RC1 之前建立的站台
+### Sites created before RC1
 
-`1:` 後面的校驗碼不同，代表資料庫是在 `1.0.0-rc.1` 凍結 V1 之前建立的。有兩種做法：
+A different checksum after `1:` means the database was created before `1.0.0-rc.1` froze V1. You have two options:
 
-- **重建資料庫**：資料會全部清除，所有 Key、憑證和 ID 都要重新建立。
-- **保留資料**：為這個站台寫一次性的轉換 SQL。
+- **Rebuild the database**: all data is lost, and all keys, credentials and IDs must be created again.
+- **Keep the data**: write a one-time conversion SQL for this site.
 
-專案不收錄轉換 SQL。請把轉換 SQL 放在 `local/<環境>/`，再設定 `MIGRATE_SQL` 與 `ROLLBACK_SQL`。兩份 SQL 都要符合以下條件：
+The project does not include conversion SQL. Put yours in `local/<environment>/` and set `MIGRATE_SQL` and `ROLLBACK_SQL`. Both files must meet these conditions:
 
-1. 整份包在一個交易內，中途失敗時不留下部分變更。
-2. 開頭先確認 `flyway_schema_history` 的校驗碼是預期的舊值，不符就中止。
-3. 用 `SET LOCAL ROLE` 切換成資料庫擁有者，避免新物件的擁有者錯誤。
-4. 結尾更新校驗碼。用以下指令取得新值：
+1. Everything runs in one transaction, so a failure leaves no partial changes.
+2. It first confirms that the checksum in `flyway_schema_history` is the expected old value, and aborts otherwise.
+3. It switches to the database owner with `SET LOCAL ROLE`, so new objects get the right owner.
+4. It updates the checksum at the end. Get the new value with this command:
 
 ```sh
 git show 1a2b3c4d:db/migrations/V1__baseline.sql | python3 deploy/container/schema-checksum.py
 ```
 
-`rehearse` 會在記憶體中的暫時資料庫確認四件事，全部通過才算完成：
+`rehearse` uses a temporary in-memory database to confirm four things, and all must pass:
 
-- 轉換後的結構與全新資料庫相同，並通過 Flyway 驗證。
-- 原有欄位的值全部不變。
-- 退回後的結構與原本相同。
-- 退回後，原有欄位的值全部不變。
+- The converted schema matches a fresh database and passes Flyway validation.
+- All values in existing columns are unchanged.
+- The schema after rollback matches the original.
+- After rollback, all values in the original columns are unchanged.
 
-它會列出新增與移除的欄位。**移除的欄位不在比對範圍內**，請自行確認資料已轉到新欄位。原有欄位若必須改值，`rehearse` 會回報失敗，這時要另外核對差異。
+It lists added and removed columns. **Removed columns are not compared**, so check yourself that their data has moved to new columns. If an existing column has to change its value, `rehearse` reports a failure and you must check the difference separately.
 
-## 退回上一版
+## Return to the previous version
 
 ```sh
 deploy/container/update-site.sh "$site" rollback
 ```
 
-- 只能退回一次，也就是回到最近一次部署之前的版本。
-- 換版後新增的資料會保留，但只存在於新欄位的內容會消失。
-- 舊映像必須還在主機上。清理映像前，先保留上一版。
-- 若無法自動退回，依錯誤訊息用該次的 `database.dump` 還原。這會失去換版後的資料。
+- You can only go back once, to the version before the most recent deployment.
+- Data added after the upgrade is kept, but anything stored only in new columns is lost.
+- The old image must still be on the host. Keep the previous version when you clean up images.
+- If automatic rollback is not possible, follow the error message to restore that deployment's `database.dump`. This loses data created after the upgrade.
 
-每次部署的備份、設定和 SQL 都在主機的 `SITE_DIR/releases/<時間>-<提交>/`。備份含有憑證雜湊與加密後的憑證，請維持 0700 權限，不再需要時刪除。
+The backup, settings and SQL of each deployment are in `SITE_DIR/releases/<time>-<commit>/` on the host. Backups contain credential hashes and encrypted credentials. Keep their permissions at 0700 and delete them when no longer needed.
 
-## 站點補丁
+## Site patches
 
-預設的映像適合獨立網域和專用的 Redis。以下情況目前要用 `SITE_PATCH` 修改原始碼：
+The default image suits a dedicated domain and a dedicated Redis. These cases currently need source changes through `SITE_PATCH`:
 
-- 管理台放在子路徑，例如 `https://example.invalid/corgi/`。
-- 多個系統共用 Redis，需要指定 ACL 帳號或鍵前綴。
+- The admin console lives under a subpath, such as `https://example.invalid/corgi/`.
+- Several systems share Redis and need an ACL account or a key prefix.
 
-補丁必須完全吻合該版原始碼，否則建置會停止。每次換版都要先執行 `check`。同一個提交若要用不同補丁重新部署，先修改 `IMAGE_TAG_PREFIX`，否則上一版的映像會被覆蓋。
+The patch must match that version's source exactly, or the build stops. Run `check` before every upgrade. To redeploy the same commit with a different patch, change `IMAGE_TAG_PREFIX` first, or the previous image will be overwritten.
 
-## 部署後驗收
+## Checks after deployment
 
-`deploy` 只確認容器健康、JWKS 和管理台首頁。還要自行檢查：
+`deploy` only confirms container health, JWKS and the admin console home page. Also check these yourself:
 
-1. 登入管理台，開啟各頁確認能讀取資料。
-2. 用每個消費端自己的 Key 執行探索，確認目標為 `available`，並能取得 Agent Card。
-3. 用某個消費端的 Key 查詢其他 Workspace，確認遭到拒絕。
-4. 確認 Outbound 節點已重新連線。
+1. Sign in to the admin console and open each page to confirm it loads data.
+2. Run discovery with each consumer's own key, and confirm the targets are `available` and their Agent Cards can be fetched.
+3. Query another workspace with one consumer's key and confirm it is denied.
+4. Confirm that outbound agents have reconnected.

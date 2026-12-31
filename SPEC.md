@@ -1,12 +1,14 @@
 # Corgi v2 系統規格
 
+[English](docs/en/SPEC.md) | 繁體中文
+
 開發主線為 `main`。v2 指架構版本。REST 路徑使用 `/v1`，A2A 使用 `1.0`，資料庫從 Flyway V1 建立。三者各自定義版本。v1 契約與 Flyway V1 自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md)，之後只做相容的新增。
 
 Corgi 是**純粹的企業級 Agent Gateway**（方案 B）：負責多租戶授權、雙人覆核、標準 A2A v1.0／MCP 路由、排程與槽位治理、任務級配額／限流、執行回條簽章（`receipt/v1`）與選填用量對帳（`usage/v1`）。Gateway **不代理 LLM 請求、不保存 LLM API Key、也不維護模型目錄或費率表**；所有上游外部 Agent 皆自行直連企業既有 LLM Gateway 執行推理。
 
 ## 重建範圍與驗收順序
 
-[管理台設計](DESIGN.md)定義版型、入口及互動，[工作台細節](ui/admin/DESIGN.md)定義逐頁驗收。以下流程串起服務與畫面。欄位、錯誤回應和必填條件依 [OpenAPI](contracts/openapi-v1.json)，資料面依 [A2A 與擴充](contracts/a2a.md)，儲存結構依 [Flyway 遷移序列](db/README.md)。歷史文件僅供追溯。
+[管理台設計](DESIGN.md)定義版型、入口及互動，[工作台細節](ui/admin/DESIGN.md)定義逐頁驗收。以下流程串起服務與畫面。欄位、錯誤回應和必填條件依 [OpenAPI](contracts/openapi-v1.json)，資料面依 [A2A 與擴充](contracts/a2a.md)，儲存結構依 [Flyway 遷移序列](db/README.zh-TW.md)。歷史文件僅供追溯。
 
 | 階段 | 最小可驗收結果 |
 | --- | --- |
@@ -26,7 +28,7 @@ Subproject 是具正式 Project ID 的單層子專案。外部識別碼（`exter
 
 ## 控制面與上游管理
 
-[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.md)核對，授權拒絕回 403；[管理操作執行器](internal/controlplane/admin.go)通過授權後若找不到對應處理器，回 503。
+[OpenAPI 3.1](contracts/openapi-v1.json) 是 REST 唯一契約。欄位採 `camelCase`，錯誤採 RFC 9457 `application/problem+json`。管理操作位於 `/v1/admin/`，工作階段寫入須核對 Origin 與 `X-CSRF-Token`。部署可用的操作依[組裝清單](internal/controlplane/README.zh-TW.md)核對，授權拒絕回 403；[管理操作執行器](internal/controlplane/admin.go)通過授權後若找不到對應處理器，回 503。
 
 - **消費端唯讀探索**：`GET /v1/projects/{projectIdOrSlug}/agents` 取得授權目錄（支援 ETag／`If-None-Match`），追加 `/{alias}` 查單筆。`kind` 欄位維持下游零破壞映射：`outbound` 對應 `"managed"`、`direct` 對應 `"remote"`、群組維持 `"group"`。簽章公鑰由 `GET /v1/.well-known/jwks.json` 提供。
 - **子專案佈建**：以 `/v1/projects/{projectId}/subprojects` 列出或建立子專案。建立須帶 `Idempotency-Key`，更名與封存核對 `revision`。
@@ -135,8 +137,8 @@ HTTP 處理程式不寫 SQL，資料表前綴代表擁有者。跨領域寫入�
 - **執行檔**：
   - [corgi-gateway](cmd/corgi-gateway/main.go)：支援 `all`、`control-plane`、`data-plane`、`worker` 四種模式，均提供 `/healthz` 存活檢查與 `/readyz` 就緒檢查。`worker` 僅對外提供健康檢查。`control-plane` 模式同時初始化物件儲存、排程與帳務寫入以支援 Outbound 終態成果持久化與回條簽發。
   - [corgi-bridge](cmd/corgi-bridge/main.go)：單一輕量橋接工具，提供 `mcp`（stdio MCP Server，Token 嚴格隔離於 Bridge 行程內不暴露給 LLM）與 `a2a-proxy`（轉發至內網原生 A2A v1.0 端點）雙模式。
-  - [corgi](cmd/corgi/README.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
-- **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.md)、[Pi](examples/upstream-pi/README.md)、[Hermes](examples/upstream-hermes/README.md)、[Freehand](examples/upstream-freehand/README.md) 可執行範例。
+  - [corgi](cmd/corgi/README.zh-TW.md)：下游消費端 CLI（包裝 Go SDK 的 `discover`、`subproject`、`a2a`、`verify-receipt`）。
+- **開源框架整合**：提供標準 [SKILL.md](skills/corgi-agent/SKILL.md)、[上游整合指南](docs/guides/upstream-agent-integration.md)，以及 [OpenCode](examples/upstream-opencode/README.zh-TW.md)、[Pi](examples/upstream-pi/README.zh-TW.md)、[Hermes](examples/upstream-hermes/README.zh-TW.md)、[Freehand](examples/upstream-freehand/README.zh-TW.md) 可執行範例。
 - **持久化**：PostgreSQL HA 保存授權、統一上游目標（`catalog_upstream_agents`）、Agent 憑證（`scheduler_agent_credentials`）、任務譜系與帳本（`billing_cost_ledger`）；Redis HA 管理 `session:agent:*`、`runtime:agent:*`（均加上 `GATEWAY_REDIS_KEY_PREFIX`）、原子槽位扣減／釋放／比較刪除 Lua 腳本與即時事件頻道 `task:events:*`；MinIO 儲存共享成果。只有 Flyway 可執行 DDL，結構調整以 [V1](db/migrations/V1__baseline.sql) 之後的新版本檔疊加。
 
-驗收須涵蓋[跨租戶拒絕](examples/subproject-provisioning/README.md)、[上游整合流程](docs/guides/upstream-agent-integration.md)、[多實例故障情境](docs/architecture/execution.md)與三語 SDK 契約測試。
+驗收須涵蓋[跨租戶拒絕](examples/subproject-provisioning/README.zh-TW.md)、[上游整合流程](docs/guides/upstream-agent-integration.md)、[多實例故障情境](docs/architecture/execution.md)與三語 SDK 契約測試。

@@ -1,5 +1,7 @@
 # A2A 1.0 與消費端 MCP
 
+[English](../docs/en/contracts/a2a.md) | 繁體中文
+
 透過[探索 API](openapi-v1.json)列出有權使用的 Agent 與 Group。目錄支援 `If-None-Match`，收到 304 時沿用同一身分、專案與分頁的快取。取得 `cardUrl` 後保留部署前綴與正式 Project ID，[驗證 Agent Card 的 JWS](#驗證名片簽章)，依 `supportedInterfaces` 選用介面。名片和操作使用 `Authorization: Bearer <access_token>`。
 
 ## 介面與任務
@@ -176,7 +178,7 @@ Agent 發布版本掛有 Skill 或 Harness 時，Gateway 在送出的 A2A Messag
 
 1. 查詢完成的任務時帶 `A2A-Extensions: https://corgi.internal/ext/receipt/v1`，保存 Task metadata 中該 URI 的值、預期 taskId、可信的 JWKS 和成果原始位元組。
 2. [排程器](../internal/scheduler/receipt.go)以 PostgreSQL jsonb 正規化後的值產生 canonical JSON，遞迴排序物件鍵、保留陣列順序並移除多餘空白。數字如 `1e3` 可能變成 `1000`。驗證時從 HTTP 回應擷取 `artifacts[].parts[].data` 值本身的 UTF-8 位元組，排除外層欄位與換行。保留原始跳脫和大整數精度，勿使用 finish 本文或將 SDK 解析結果重新序列化。三語 SDK 的 `GetTaskRaw`／`getTaskRaw` 回傳原始回應，`OutputData`（Go）、`Receipt.outputData`（Java）或 `outputData`（Node.js）取出每個 `data` 的原始內容。
-3. 離線傳入 `(receipt, jwks, taskId, output)`，分別呼叫 [Go](../sdks/go/README.md) 的 `corgi.VerifyReceipt`、[Java](../sdks/java/README.md) 的 `Receipt.verifyReceipt` 或 [Node.js](../sdks/node/README.md) 的 `verifyReceipt`。只有回傳 true 才代表 Ed25519 簽章、簽署欄位、任務 ID 和 outputSha256 全部符合。
+3. 離線傳入 `(receipt, jwks, taskId, output)`，分別呼叫 [Go](../sdks/go/README.zh-TW.md) 的 `corgi.VerifyReceipt`、[Java](../sdks/java/README.zh-TW.md) 的 `Receipt.verifyReceipt` 或 [Node.js](../sdks/node/README.zh-TW.md) 的 `verifyReceipt`。只有回傳 true 才代表 Ed25519 簽章、簽署欄位、任務 ID 和 outputSha256 全部符合。
 
 ## 成果下載與 MCP
 

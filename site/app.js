@@ -74,7 +74,7 @@ function initNavbar() {
 }
 
 // 3. Languages
-const targets = { i18n: 'textContent', 'i18n-aria': 'ariaLabel', 'i18n-alt': 'alt', 'i18n-title': 'title' };
+const targets = { i18n: 'textContent', 'i18n-aria': 'ariaLabel', 'i18n-alt': 'alt', 'i18n-title': 'title', 'i18n-href': 'href' };
 
 function applyLocale() {
   document.documentElement.lang = i18n.locale;

@@ -1,19 +1,21 @@
-# 資料庫 schema
+# Database schema
 
-Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，設定見 `flyway.toml`。
+English | [繁體中文](README.zh-TW.md)
+
+The schema is managed only by Flyway. Migration files are in `db/migrations/` and the settings are in `flyway.toml`.
 
 ```sh
 set -eu
-: "${FLYWAY_URL:?請注入 JDBC URL}" "${FLYWAY_USER:?請注入資料庫使用者}" "${FLYWAY_PASSWORD:?請注入密碼}"
+: "${FLYWAY_URL:?set the JDBC URL}" "${FLYWAY_USER:?set the database user}" "${FLYWAY_PASSWORD:?set the password}"
 scripts/flyway.sh migrate
 scripts/flyway.sh validate
 ```
 
-- 有本機 `flyway` CLI 就用它，否則 `scripts/flyway.sh` 以固定版本的 `flyway/flyway` 容器映像執行（容器內的 `127.0.0.1`／`localhost` 自動改為 `host.docker.internal`）。
-- [V1](migrations/V1__baseline.sql) 是初始結構，依外鍵相依順序分段，自 `1.0.0-rc.1` 起凍結。V2 至 V5 依序加入監控事件、事實、容量與彙總。後續調整新增下一個版本檔，同步更新 [SchemaVersion](../internal/platform/database/database.go)。已發布版本檔的摘要列在 [migrations.sha256](../contracts/baseline/migrations.sha256)，內容有變動時測試會失敗。
-- 新的版本檔要讓上一版 Gateway 照常運作，因此可以先 `migrate` 再逐一換版，也能直接退回舊映像。
-- Gateway 啟動時檢查 `flyway_schema_history`。資料庫版本比程式舊，或有失敗的遷移，就拒絕啟動。比程式新時記錄警告並繼續。
-- `1.0.0-rc.1` 之前建立的資料庫，V1 校驗碼不同，需要重建或[一次性轉換](../deploy/container/README.md#rc1-之前建立的站台)。
-- 清空重建只限本地或測試資料庫：`FLYWAY_CLEAN_DISABLED=false scripts/flyway.sh clean`，再 `migrate`。
-- Go 測試用 `internal/testdb`：以遷移內容雜湊命名範本資料庫，每個測試複製一份獨立資料庫；`GATEWAY_TEST_DATABASE_URL` 需具 `CREATEDB`。
-- 若使用 Compose，請安排一次性 Flyway 作業並等待 migrate、validate 都成功後才啟動 Gateway。詳見[空庫部署與必要物件檢查](../deploy/README.md)。
+- `scripts/flyway.sh` uses a local `flyway` CLI if there is one, otherwise a pinned `flyway/flyway` container image. Inside the container, `127.0.0.1` and `localhost` are replaced with `host.docker.internal`.
+- [V1](migrations/V1__baseline.sql) is the initial structure, ordered by foreign key dependencies and frozen since `1.0.0-rc.1`. V2 to V5 add monitoring events, facts, capacity and rollups in turn. For later changes, add the next migration file and update [SchemaVersion](../internal/platform/database/database.go). Digests of published files are listed in [migrations.sha256](../contracts/baseline/migrations.sha256), and tests fail if their contents change.
+- A new migration must let the previous Gateway version keep working. That way you can run `migrate` first and then replace instances one by one, or go straight back to the old image.
+- At startup the Gateway checks `flyway_schema_history`. It refuses to start if the database is older than the program or has a failed migration. If the database is newer, it logs a warning and continues.
+- Databases created before `1.0.0-rc.1` have a different V1 checksum and need to be rebuilt or [converted once](../deploy/container/README.md#sites-created-before-rc1).
+- Clearing and rebuilding is only for local or test databases: `FLYWAY_CLEAN_DISABLED=false scripts/flyway.sh clean`, then `migrate`.
+- Go tests use `internal/testdb`. It names the template database after a hash of the migrations and copies a separate database for each test. `GATEWAY_TEST_DATABASE_URL` needs `CREATEDB`.
+- With Compose, run Flyway as a one-off job and start the Gateway only after both migrate and validate succeed. See [deploying to an empty database](../deploy/README.md#2-prepare-the-database).

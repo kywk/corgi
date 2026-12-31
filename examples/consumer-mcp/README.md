@@ -1,13 +1,15 @@
-# AI Agent 呼叫專案 MCP
+# Call a project's MCP from an AI agent
 
-使用 Node.js 20+。依[串接指南](../../docs/guides/consumer-integration.md)設定四個變數，CORGI_PROJECT 使用正式 ID。先以 alias 探索 mcpUrl，再核對 Gateway 與專案。工具以專案為範圍，名稱可能與 alias 不同。
+English | [繁體中文](README.zh-TW.md)
+
+Use Node.js 20+. Set the four variables described in the [integration guide](../../docs/en/guides/consumer-integration.md), with the canonical ID in CORGI_PROJECT. Discover mcpUrl by alias first, then check the Gateway and project. Tools are scoped to the project, and their names may differ from the alias.
 
 ```sh
-# 在本目錄先查 tools/list
+# In this directory, list the tools first
 unset CORGI_TOOL
 node main.mjs
-# 換成實際支援 {"text":"整理筆記"} 的工具名稱
+# Replace with a tool that really accepts {"text":"..."}
 CORGI_TOOL=notes_summary node main.mjs
 ```
 
-第二次會核對清單後送 tools/call。範例配合[目前的無狀態傳輸](../../internal/protocol/mcp/handler.go)，每次帶 2026-07-28 版協定資訊，等待 JSON 或有限 SSE 回應結束後印出結果。單次等待上限 120 秒，不啟用非同步 Tasks 擴充。
+The second run checks the list and then sends tools/call. The example matches the [current stateless transport](../../internal/protocol/mcp/handler.go). It sends protocol information for version 2026-07-28 each time, and prints the result once the JSON or finite SSE response ends. Each call waits up to 120 seconds, and the asynchronous Tasks extension is not enabled.

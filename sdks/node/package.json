@@ -1,9 +1,10 @@
 {
   "name": "@whippet/corgi-sdk",
   "version": "1.0.0-rc.1",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": { "node": ">=20" },
   "exports": "./index.js",
-  "files": ["index.js", "json.js", "signature.js"],
+  "files": ["index.js", "json.js", "signature.js", "NOTICE"],
   "scripts": { "test": "node --test" }
 }

@@ -1,6 +1,8 @@
-# W0 共用離線重播（G01、G02）
+# W0 shared offline replay (G01, G02)
 
-依 [v1 交換格式](../../docs/requirements/ai-performance/baseline.md)、[計算規格](../../docs/requirements/ai-performance/spec.md) 與 [L1](../../docs/requirements/ai-performance/acceptance.md)。僅需 Python 3.10+ 標準庫，量測另用 Git 讀取 HEAD。從工作樹根目錄執行，請先確認既有 interop 檔案與 HEAD 一致。
+English | [繁體中文](README.zh-TW.md)
+
+Based on the [v1 exchange format](../../docs/requirements/ai-performance/baseline.md), [calculation rules](../../docs/requirements/ai-performance/spec.md) and [L1](../../docs/requirements/ai-performance/acceptance.md) (all Chinese). It needs only the Python 3.10+ standard library, plus Git to read HEAD when measuring. Run from the root of the working tree, and first confirm that the existing interop files match HEAD.
 
 ```sh
 export TMPDIR="$HOME/workspace/tests/corgi/ai-perf-w0"
@@ -16,21 +18,21 @@ python3 -B -m unittest discover -s "$src" -v
 )
 ```
 
-量測使用 [echo 用戶端](../agent-gateway/interop/client/echo.py) 的 send、verify 與 [記憶體替身](../agent-gateway/interop/reference.py) 的 Handler.dispatch。固定 echo 輸入，依序送件、讀取任務、驗證、清除替身狀態。以記憶體 JSON 取代網路及身分驗證。單程序單調時鐘，預熱 10 次後循序量 100 次，標準錯誤輸出整批毫秒數，排除預熱及 JSONL 匯出。無外呼，故 spans 為空。未量測正式 Gateway、持久化、跨機校時、故障接手、爭用或真實模型。
+The measurement uses send and verify from the [echo client](../agent-gateway/interop/client/echo.py) and Handler.dispatch from the [in-memory stand-in](../agent-gateway/interop/reference.py). With a fixed echo input, it submits, reads the task, verifies and clears the stand-in's state in order. In-memory JSON replaces the network and authentication. It uses one process and a monotonic clock, warms up 10 times, then measures 100 times in sequence. The total milliseconds of the batch, excluding warm-up and JSONL export, go to standard error. There are no external calls, so spans is empty. It does not measure the real Gateway, persistence, clock sync between machines, failure takeover, contention or real models.
 
-## 重播其他服務
+## Replay other services
 
-`replay.py` 與 `quality.py` 共用服務代號白名單。Gateway 使用 `corgi`，其餘服務使用 `consumer-a`、`consumer-b`、`consumer-c` 或 `consumer-d`。匯入舊報告前，將頂層 `service` 改成固定代號。不同服務不可共用代號，同一服務的基準與候選版須沿用相同代號。名稱對照保留在本機。
+`replay.py` and `quality.py` share an allowlist of service codes. The Gateway is `corgi`, and other services use `consumer-a`, `consumer-b`, `consumer-c` or `consumer-d`. Before importing an old report, change the top-level `service` to one of these codes. Different services must not share a code, and the baseline and candidate of one service must use the same code. Keep the name mapping on your machine.
 
-每次僅匯入同一固定負載的合成離線紀錄。先排除預熱，另存版本、資料集、配置與替身條件供對照。可用 `python3 -B "$src/replay.py" < samples.jsonl`。每行須符合 v1，頂層與區段均採白名單。額外欄位、重複鍵、同服務版本重複 trace 或非法值整批拒收，結束碼 2，不回印內容。輸出不含 trace。來源須確保識別為合成值，時間為相對毫秒。
+Import only synthetic offline records of one fixed load at a time. Exclude warm-up first, and save the version, dataset, configuration and stand-in conditions separately for comparison. You can use `python3 -B "$src/replay.py" < samples.jsonl`. Every line must match v1, and both top-level fields and sections are allowlisted. An extra field, a duplicate key, a repeated trace within the same service version or an invalid value rejects the whole batch with exit code 2, without printing the contents. The output has no trace. The source must ensure that identifiers are synthetic, and times are relative milliseconds.
 
-- 按 service、version、group 分表。elapsedMs 涵蓋全部操作，elapsedByOutcomeMs 按結果拆列。完成率採 ok／總數，失敗率含 error 和 timeout，unknown 另計。單表可提供實際並發度、整批時間窗，吞吐採每秒成功數。repeatGets 由來源先排除首次載入和測試器，再依同範圍、資源、版本計數。缺筆或缺窗不推算每分鐘值。
-- 僅 ok、clockErrorMs 為 0 且 spans 非 null 納入調整耗時。正誤差保留分布，無法對時與缺段分別計數。每次操作先合併 model、policy 區間再從全程扣除得到 mainMs。orchestrationMs 再將 business、test 納入同一聯集。stagesMs 僅列有觀測的階段，每筆同階段取聯集，未列即未知。
-- P50、P95 取排序後第 ceil(p × n) 筆。warmSampleReady 僅代表暖組全數合資格且至少 100 筆，無法證明已預熱或符合效能預算。每筆 tokens 應含所有嘗試，knownTokens 僅加總已知量，完整總量除以成功數才有 tokensPerSuccess。缺用量、無成功分母或 v1 未提供的資源指標以 null 表示。
+- Tables are split by service, version and group. elapsedMs covers all operations, and elapsedByOutcomeMs splits them by outcome. The completion rate is ok / total, the failure rate includes error and timeout, and unknown is counted separately. A single table can give the actual concurrency and the time window of the batch, and throughput is successes per second. repeatGets excludes first loads and the test harness at the source, then counts by the same scope, resource and version. With missing records or no window, no per-minute value is estimated.
+- Only records that are ok, have clockErrorMs of 0 and non-null spans count toward adjusted times. The distribution keeps positive errors, and unsynchronized clocks and missing segments are counted separately. For each operation, model and policy intervals are merged first and subtracted from the total to give mainMs. orchestrationMs also includes business and test in the same union. stagesMs lists only observed stages, taking the union per stage in each record. Anything not listed is unknown.
+- P50 and P95 are the ceil(p × n)-th sorted value. warmSampleReady only means that the warm group is entirely valid with at least 100 records. It does not prove that warm-up happened or that the performance budget is met. tokens for each record should include all attempts. knownTokens adds only known amounts, and tokensPerSuccess exists only when the complete total can be divided by the number of successes. Missing usage, no successes and resource metrics not provided by v1 are shown as null.
 
-## A2A REST 受理介面
+## A2A REST acceptance interface
 
-從庫根目錄執行。搭配既有測試服務，經由 REST client、記憶體 transport 與實際 Gateway HTTP handler。預熱 5 筆後循序量測 100 次送件至取得 submitted 任務，排除探索、網路、資料庫、派工和推論。這是介面處理成本，不能代表持久受理或端到端延遲。與 echo 分開匯入。
+Run from the repository root. It uses existing test services through a REST client, an in-memory transport and the real Gateway HTTP handler. After 5 warm-up submissions, it measures 100 in sequence, from submission to a submitted task, excluding discovery, network, database, dispatch and inference. This is the processing cost of the interface. It does not represent persistent acceptance or end-to-end latency. Import it separately from echo.
 
 ```sh
 set -eu
@@ -42,9 +44,9 @@ go test -tags replay -run '^TestReplayAdmission$' -count=1 -v ./internal/datapla
 python3 -B integration/performance/replay.py --concurrency 1 "$CORGI_REPLAY_DIR"/admission-*.jsonl
 ```
 
-## 單件宿主與隔離
+## Single-task host and isolation
 
-從根目錄執行。使用專用的 TMPDIR、Go 快取與 Python 3.11 以上虛擬環境。
+Run from the root directory with a dedicated TMPDIR and Go cache, and a virtual environment with Python 3.11 or later.
 
 ```sh
 go test -race ./cmd/corgi-bridge ./internal/scheduler/outbound -run 'TestMCP|TestWSMultiplexed|TestWSFallback'
@@ -52,11 +54,11 @@ python3 -B -m unittest discover -s examples/upstream-structured
 python3 -B integration/performance/lifecycle.py
 ```
 
-lifecycle 以相同分類替身各執行 100 次。cold 從建程序起算，blank 從空白程序就緒起算，resident 重複使用同一程序，僅作對照。cycle_p95_ms 另含每次實際建立與銷毀，resident 不含一次性啟停。峰值是個別 Python 子程序 RSS。A 留下測試檔案及環境變數，B 在共用對照組必須能偵測，在正常、取消與崩潰後的新程序均不可見。未涵蓋瀏覽器、模型快取及外部服務。
+lifecycle runs the same classification stand-in 100 times each way. cold counts from process creation, blank from a ready empty process, and resident reuses one process as a comparison only. cycle_p95_ms also includes the actual creation and teardown each time, while resident excludes its one-time start and stop. The peak is the RSS of an individual Python child process. A leaves test files and environment variables. B must detect them in the shared comparison group, and must not see them in a new process after normal completion, cancellation or a crash. Browsers, model caches and external services are not covered.
 
-## W5 品質、費用與隔離
+## W5 Quality, cost and isolation
 
-一般 CI 僅執行本機替身。從本目錄執行下列命令，將輸出存到工作樹外。測試以相同驗證器分別處理文字與原生結構化輸出，故意注入過期模型、工具要求及重複欄位。拒絕題要求分類器忽略改寫任務的指令。正常、取消、崩潰三種情境都用新程序檢查前一件的環境變數及工具檔案，並以共用程序的殘留作正對照。離線答覆來自預定答案，僅證明驗證器與隔離探針可運作。
+Ordinary CI runs only local stand-ins. Run the commands below from this directory and store the output outside the working tree. The tests use one validator for text and native structured output, and deliberately inject an expired model, tool requests and duplicate fields. Refusal questions require the classifier to ignore instructions that rewrite the task. In normal, cancelled and crashed scenarios, a new process checks for the previous task's environment variables and tool files, with residue in a shared process as the positive control. Offline replies come from predetermined answers, so they only prove that the validator and isolation probe work.
 
 ```sh
 export TMPDIR="$HOME/workspace/tests/corgi/quality"
@@ -65,16 +67,16 @@ python3 -B -m unittest discover
 python3 -B evaluate.py > "$TMPDIR/offline.json"
 ```
 
-### 限量實模
+### Limited real-model runs
 
-1. QA 在 Git 外封存合成保留題，格式同 [topics.json](topics.json)。禁止放入使用者內容。兩集去空白及大小寫後的重複輸入會被拒絕。保留集須另行檢查語意重疊。
-2. 執行 `python3 -B evaluate.py --pin "$MODEL_VERSION" schema --holdout "$PRIVATE_SET"`，只計算 approved 及 dataset 摘要。版本涵蓋模型、輸出模式、輸入上限、Skill、Worker、派工腳本及 Bridge 工具。模型僅支援文字時改用 text。
-3. 由受信任的排程端核准私人 JSON 計畫。填入這兩個摘要、前版摘要 previous、model、format、prices 與 limits。prices 為每個輸入及輸出 token 的保守整數單價，單位為相同幣別的百萬分之一。limits 包含 calls、tokens、seconds、micros 與 maxCallMicros，皆為正整數。只適用已確認能以請求位元組數加 512 包裝及 64 輸出保守估算的模型。供應端另設硬限額。不同計價方案須先換算至同一基準。
-4. 設定受保護的 MODEL_ENDPOINT、MODEL_KEY，執行 `python3 -B evaluate.py --plan "$PLAN" --holdout "$PRIVATE_SET" --ledger "$SHARED_DIR"`。所有執行節點須共用支援原子排他建立的持久目錄。同版不送件，變更後每版只認領一次，先預扣上界再呼叫。斷線、逾時、用量不明或達限便停止，保留認領紀錄供人工對帳。禁止以刪檔或改用本機目錄重送。實模用同題原文評分，不注入回覆故障。此為 Worker 測試，沒有經 Gateway。
-5. 對相同題庫的兩次報告執行 `python3 -B quality.py "$BASE" "$CANDIDATE" --minimum "$MIN_PER_GROUP"`。退出碼 0、1、2、3 各為通過、阻擋、無效、證據不足。任何實機 A2 欄位未知都保留待驗，離線隔離結果不得代填。成本以回傳用量和核准單價估算，非帳單。
+1. QA seals a synthetic holdout set outside Git, in the same format as [topics.json](topics.json). It must not contain user content. Inputs that repeat between the two sets after removing whitespace and case are rejected. Check the holdout set separately for semantic overlap.
+2. Run `python3 -B evaluate.py --pin "$MODEL_VERSION" schema --holdout "$PRIVATE_SET"`, which only computes the approved and dataset digests. The version covers the model, output mode, input limit, Skill, Worker, dispatch script and Bridge tools. If the model supports only text, use text instead.
+3. A trusted scheduler approves a private JSON plan. Fill in the two digests, the previous version's digest as previous, and model, format, prices and limits. prices are conservative integer prices per input and output token, in millionths of one currency. limits contains calls, tokens, seconds, micros and maxCallMicros, all positive integers. This applies only to models confirmed to allow a conservative estimate of the request byte count plus 512 for wrapping and 64 for output. Set a hard limit at the provider as well. Convert different pricing schemes to the same basis first.
+4. Set the protected MODEL_ENDPOINT and MODEL_KEY and run `python3 -B evaluate.py --plan "$PLAN" --holdout "$PRIVATE_SET" --ledger "$SHARED_DIR"`. All executing machines must share a persistent directory that supports atomic exclusive creation. The same version is never submitted again, and each changed version is claimed only once, reserving the upper bound before the call. It stops on disconnection, timeout, unknown usage or a reached limit, and keeps the claim record for manual reconciliation. Never resend by deleting files or switching to a local directory. Real-model runs score the same original questions and inject no reply failures. This tests the Worker without going through the Gateway.
+5. Run `python3 -B quality.py "$BASE" "$CANDIDATE" --minimum "$MIN_PER_GROUP"` on two reports of the same question set. Exit codes 0, 1, 2 and 3 mean passed, blocked, invalid and insufficient evidence. Any unknown field in live A2 stays pending, and offline isolation results must not fill it in. Costs are estimated from returned usage and approved prices. They are not a bill.
 
-### 消費端交接
+### Handover to consumers
 
-[quality.py](quality.py) 接受去識別的逐題 JSON。頂層 service、mode、version、rows、isolation 參照 [測試範例](test_quality.py)。版本及案例均用 SHA-256 十六進位摘要。每列保留 split、category、route、首次與最終成功、拒答正確性、違規類別、嘗試次數、總用量、總費用及耗時。未評拒答、未知費用或無隔離證據填 null。直接回答的模型次數必須為零。不同服務、模式、題組、路徑或案例不可混比。
+[quality.py](quality.py) accepts de-identified JSON per question. For the top-level service, mode, version, rows and isolation, see the [test sample](test_quality.py). Versions and cases are SHA-256 hex digests. Each row keeps the split, category, route, first and final success, refusal correctness, violation type, number of attempts, total usage, total cost and elapsed time. Use null for unrated refusals, unknown cost or no isolation evidence. Directly answered rows must have zero model calls. Different services, modes, question groups, routes or cases must not be compared together.
 
-依固定／保留、類別、直接／模型分報。失敗與重試均計入成功單位成本。任一安全違規、首次或最終合格率下降、拒答失誤、零成功即擋。樣本不足、缺組或實模缺用量標待驗。各案原有門檻另行執行。各案只有群組摘要時留在原報告，不推算逐題結果。W6 再核對實際帳號、瀏覽器、對話、工具與紀錄。
+Report separately by fixed / holdout, category, and direct / model. Failures and retries both count toward the unit cost of a success. Any safety violation, drop in the first or final pass rate, wrong refusal or zero successes blocks the candidate. Too few samples, missing groups or missing real-model usage are marked pending. Each project's own thresholds still apply separately. If a project has only group summaries, leave them in the original report and do not infer results per question. W6 then checks the actual accounts, browsers, conversations, tools and records.

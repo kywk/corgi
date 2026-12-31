@@ -22,6 +22,16 @@ jobs:
           python3 -B -m unittest discover -s examples/upstream-structured
           python3 -B -m unittest discover -s integration/performance
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Links, language pairs and license copies
+        run: node scripts/check-docs.mjs
+
   go:
     runs-on: ubuntu-latest
     services:

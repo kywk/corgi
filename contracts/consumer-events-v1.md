@@ -1,5 +1,7 @@
 # 事件通知 v1
 
+[English](../docs/en/contracts/consumer-events-v1.md) | 繁體中文
+
 Corgi 以 Webhook 通知專案內的狀態變更。管理操作與欄位定義見 [OpenAPI](openapi-v1.json) 的 event-subscriptions。A2A 推播設定使用相同的投遞與簽章機制，但只收到指定任務的事件。
 
 ## 信封

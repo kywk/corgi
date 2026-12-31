@@ -96,7 +96,7 @@
   - 執行 `ui/admin` 型別檢查、建置與瀏覽器實測（含無殘留 Provider 頁、憑證核發複製、探測 AgentCard、表單布林與清空修復）。
 - **W6.2 規模紅線稽核與文件同步**
   - 掃描本次新增與修改檔案行數，確認無違反 `AGENTS.md` 規模紅線。
-  - 同步更新 [SPEC.md](../../../SPEC.md)、[README.md](../../../README.md) 與 [execution.md](../../architecture/execution.md)，交付測試通過／略過／待實機驗收清單。
+  - 同步更新 [SPEC.md](../../../SPEC.md)、[README.md](../../../README.zh-TW.md) 與 [execution.md](../../architecture/execution.md)，交付測試通過／略過／待實機驗收清單。
 
 ---
 
