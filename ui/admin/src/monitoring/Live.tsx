@@ -90,10 +90,11 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
               ),
             },
             { key: 'dispatch', label: '接受派工', render: (s) => (!hasCapacity(s) ? '未知' : s.dispatchable ? '是' : '否') },
-            { key: 'slots', label: '占用 / 槽位', render: (s) => (hasCapacity(s) ? s.occupied + ' / ' + s.slots : '未知') },
+            { key: 'slots', label: '占用 / 槽位', numeric: true, render: (s) => (hasCapacity(s) ? s.occupied + ' / ' + s.slots : '未知') },
             {
               key: 'usage',
               label: '使用率',
+              numeric: true,
               sort: (s) => s.utilization ?? -1,
               render: (s) => (!hasCapacity(s) || s.utilization == null ? '資料不足' : percent(s.utilization)),
             },
@@ -181,14 +182,15 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
                   );
                 },
               },
-              { key: 'count', label: '完成量', render: (s) => s.completed + ' 筆' },
-              { key: 'throughput', label: '每分鐘完成', render: (s) => number(s.completedPerHour / 60) },
+              { key: 'count', label: '完成量', numeric: true, render: (s) => s.completed + ' 筆' },
+              { key: 'throughput', label: '每分鐘完成', numeric: true, render: (s) => number(s.completedPerHour / 60) },
               {
                 key: 'rate',
                 label: '服務成功率',
+                numeric: true,
                 render: (s) => rate(s.service.success) + ' · ' + sample(s.service.success),
               },
-              { key: 'avg', label: '平均總響應', render: (s) => duration(s.response.averageMs) },
+              { key: 'avg', label: '平均總響應', numeric: true, render: (s) => duration(s.response.averageMs) },
             ]}
           />
         </>

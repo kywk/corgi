@@ -167,6 +167,25 @@ async function failedLogout(page) {
   await page.getByRole('alert').filter({ hasText: 'HTTP 503' }).waitFor();
 }
 
+/** 下拉選單有清楚的箭頭，並可只用鍵盤選取。 */
+async function checkSelect(page, select) {
+  const style = await select.evaluate((el) => {
+    const { backgroundImage, paddingRight } = getComputedStyle(el);
+    return [backgroundImage.includes('linear-gradient'), paddingRight];
+  });
+  assert.deepEqual(style, [true, '34px']);
+  // 觸控裝置使用系統選單，無法由頁面檢查。
+  if (await select.evaluate((el) => getComputedStyle(el).appearance !== 'base-select')) return;
+  const before = await select.inputValue();
+  await select.focus();
+  await page.keyboard.press('Space');
+  await select.locator('option').first().waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.notEqual(await select.inputValue(), before);
+  await select.selectOption(before);
+}
+
 async function business(page, width) {
   const open = async () => {
     if (width <= 960) await button(page, '開啟導覽').click();
@@ -183,6 +202,7 @@ async function business(page, width) {
     await page.locator('tbody').getByText('文件摘要').first().waitFor();
   }
   await search.clear();
+  await checkSelect(page, page.getByRole('combobox', { name: '狀態', exact: true }));
   await capture(page, 'agents');
   await open();
   await page.getByLabel('Corgi 首頁').click();
@@ -226,12 +246,29 @@ async function monitor(page) {
   await page.reload(); // 關閉前一段留下的手機導覽。
   const main = page.locator('main');
   await main.getByText('44.18 秒').first().waitFor();
-  const tasks = main.locator('.mon-tasks');
+  const tab = (name) => main.getByRole('tab', { name, exact: true });
+  const shown = main.locator('[role=tabpanel]:visible');
+  await tab('比較').focus();
+  for (const [key, name] of [['End', '異常提示'], ['ArrowRight', '比較'], ['ArrowLeft', '異常提示'], ['Home', '比較'], ['ArrowRight', '趨勢']]) {
+    await page.keyboard.press(key);
+    assert.equal(await main.locator('[role=tab][aria-selected=true]:focus').innerText(), name);
+    assert.equal(await shown.count(), 1);
+  }
+  await shown.locator('.mon-chart svg').first().waitFor();
+  assert.match(page.url(), /tab%3Dtrend/);
+  // 未送出的條件在切換分頁後保留。
+  await main.locator('[name=granularity]').selectOption('day');
+  await capture(page, 'monitor-trend');
+  await tab('異常提示').click();
+  assert.equal(await main.locator('[name=granularity]').inputValue(), 'day');
+  const tasks = shown.locator('.mon-tasks');
   assert.equal(await tasks.locator('.link').count(), 5);
   await tasks.getByRole('button', { name: '顯示全部' }).click();
   assert.equal(await tasks.locator('.link').count(), 160);
   await tasks.getByRole('button', { name: '收合' }).click();
   assert.equal(await main.locator('.mon-chart svg').count(), 24);
+  await capture(page, 'monitor-alerts');
+  await tab('比較').click();
   assert.doesNotMatch(await main.innerText(), /incomplete_capacity|unknown/);
   const current = page.locator('#sidebar nav [aria-current]');
   if (await current.isVisible()) {

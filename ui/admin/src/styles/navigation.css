@@ -59,7 +59,6 @@ body:has(#sidebar[open]) { overflow: hidden; }
   padding: 15px 12px 6px;
   color: var(--rail-faint);
   font-weight: 600;
-  letter-spacing: 1px;
 }
 #sidebar nav a, .more > button {
   min-height: 40px;
@@ -68,7 +67,7 @@ body:has(#sidebar[open]) { overflow: hidden; }
   border-radius: var(--radius-sm);
   color: var(--rail-text);
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
 }
 #sidebar nav a:focus-visible { outline-offset: -3px; }
@@ -76,7 +75,7 @@ body:has(#sidebar[open]) { overflow: hidden; }
 #sidebar nav [aria-current] {
   color: white;
   background: var(--rail-active);
-  font-weight: 650;
+  font-weight: 600;
 }
 .more {
   position: relative;
@@ -98,24 +97,24 @@ body:has(#sidebar[open]) { overflow: hidden; }
   width: 100%;
   max-height: calc(100dvh - 84px);
   overflow: auto;
-  padding: 8px;
+  padding: 4px;
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   box-shadow: var(--shadow);
 }
 #sidebar .utilities small { padding-top: 6px; color: var(--ink-soft); }
 .utilities section { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .utilities :is(a, button, .identity) {
-  min-height: 40px;
+  min-height: 34px;
   width: 100%;
-  padding: 6px 12px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   overflow-wrap: anywhere;
 }
-.utilities a:hover { background: var(--action-soft); }
+.utilities a:hover { background: var(--ds-hover); }
 #sidebar .utilities :focus-visible { outline-color: var(--focus); }
 .compact #sidebar { padding-inline: 10px; }
 .compact .brand-row { justify-content: center; }
@@ -186,7 +185,7 @@ kbd {
 @media (max-width: 960px) {
   .content { margin: 0; transition: none; }
   .topbar { gap: 6px; padding: 0 8px; }
-  .topbar select { flex: 0 1 200px; padding-inline: 6px; }
+  .topbar select { flex: 0 1 200px; padding-left: 8px; }
   #sidebar nav a { min-height: 44px; }
 }
 @media (max-width: 600px) {

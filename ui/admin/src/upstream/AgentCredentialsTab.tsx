@@ -39,7 +39,7 @@ function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string })
   return (
     <section>
       <h3>接入設定</h3>
-      <Tabs label="接入方式" tabs={snippetTabs} value={kind} onChange={setKind}>
+      <Tabs variant="switch" label="接入方式" tabs={snippetTabs} value={kind} onChange={setKind}>
         <div className="snippet">
           <CopyButton text={text} label="複製設定" />
           <pre>{text}</pre>

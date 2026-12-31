@@ -12,6 +12,7 @@ import './styles/login.css';
 import './styles/navigation.css';
 import './styles/data.css';
 import './styles/overlay.css';
+import './styles/dogstack.css';
 
 function App() {
   const [session, setSession] = useState<Session | null>();

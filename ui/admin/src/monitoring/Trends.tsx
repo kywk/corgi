@@ -170,22 +170,24 @@ export function Trends({ query, level, selected = [], heat }: Props) {
                     </>
                   ),
                 },
-                { key: 'count', label: unit(level) + '數', render: (p) => number(p.count) },
+                { key: 'count', label: unit(level) + '數', numeric: true, render: (p) => number(p.count) },
                 {
                   key: 'success',
                   label: '成功率',
+                  numeric: true,
                   render: (p) => (
                     <>
                       {rate(p.results.success)} · {sample(p.results.success)}
                     </>
                   ),
                 },
-                { key: 'avg', label: '平均耗時', render: (p) => duration(p.duration.averageMs) },
-                { key: 'p95', label: 'P95 耗時', render: (p) => duration(p.duration.p95Ms) },
-                { key: 'busy', label: '忙碌率', render: (p) => percent(p.s.capacity.busyRate) },
+                { key: 'avg', label: '平均耗時', numeric: true, render: (p) => duration(p.duration.averageMs) },
+                { key: 'p95', label: 'P95 耗時', numeric: true, render: (p) => duration(p.duration.p95Ms) },
+                { key: 'busy', label: '忙碌率', numeric: true, render: (p) => percent(p.s.capacity.busyRate) },
                 {
                   key: 'peak',
                   label: '尖峰並行',
+                  numeric: true,
                   render: (p) => (p.s.capacity.missingReason ? '資料不足' : p.s.capacity.peakConcurrency),
                 },
               ]}

@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, type ReactNode } from 'react';
+import { Children, useDeferredValue, useMemo, type ReactNode } from 'react';
 import { ApiError } from './api';
 import { ErrorNotice } from './components/feedback';
 import { searchText } from './format';
@@ -15,13 +15,11 @@ export function useRowSearch(rows: readonly unknown[] | undefined, query: string
 
 export function PageHeading({ page, children }: { page: Page; children?: ReactNode }) {
   return (
-    <>
-      <div className="heading">
-        <h1>{page.title}</h1>
-        {children}
-      </div>
-      {page.hint && <p className="lead">{page.hint}</p>}
-    </>
+    <div className="ds-head">
+      <h1 className="ds-title">{page.title}</h1>
+      {Children.count(children) > 0 && <div className="ds-actions">{children}</div>}
+      {page.hint && <p className="ds-lead">{page.hint}</p>}
+    </div>
   );
 }
 
@@ -57,19 +55,21 @@ export function ListTools({
 }) {
   const { query } = useRoute();
   return (
-    <div className="tools">
-      <input
-        type="search"
-        placeholder={placeholder}
-        aria-label={searchLabel}
-        value={query}
-        onChange={(e) => navigate({ query: e.target.value }, { replace: true })}
-      />
-      <Filters page={page} />
+    <div className="ds-toolbar">
       <span className="count">{count}</span>
-      <button type="button" className="quiet" disabled={refreshing} onClick={onReload}>
-        {refreshing ? '更新中…' : '重新整理'}
-      </button>
+      <div className="ds-toolbar-end">
+        <input
+          type="search"
+          placeholder={placeholder}
+          aria-label={searchLabel}
+          value={query}
+          onChange={(e) => navigate({ query: e.target.value }, { replace: true })}
+        />
+        <Filters page={page} />
+        <button type="button" className="quiet" disabled={refreshing} onClick={onReload}>
+          {refreshing ? '更新中…' : '重新整理'}
+        </button>
+      </div>
     </div>
   );
 }

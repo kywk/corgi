@@ -111,7 +111,7 @@ function FirstUse({ page, onAction }: { page: Page; onAction: (action: Action) =
       title={spaced('還沒有', page.noun ?? page.title)}
       action={
         first && (
-          <button type="button" className="primary" onClick={() => onAction(first)}>
+          <button type="button" onClick={() => onAction(first)}>
             {first[1]}
           </button>
         )
@@ -182,14 +182,14 @@ export function ResourcePage({ page, client, scope, actor }: PageProps) {
           </button>
         ))}
       </PageHeading>
+      <ListTools
+        page={page}
+        searchLabel={spaced('搜尋', page.noun ?? page.title)}
+        count={data === undefined ? undefined : countText(visible.length, rows.length, page.limit)}
+        refreshing={refreshing}
+        onReload={reload}
+      />
       <section className="panel" aria-busy={loading}>
-        <ListTools
-          page={page}
-          searchLabel={spaced('搜尋', page.noun ?? page.title)}
-          count={data === undefined ? undefined : countText(visible.length, rows.length, page.limit)}
-          refreshing={refreshing}
-          onReload={reload}
-        />
         <ListError error={error} onRetry={reload} />
         {loading && <SkeletonRows />}
         {data !== undefined && !rows.length && <FirstUse page={page} onAction={open} />}

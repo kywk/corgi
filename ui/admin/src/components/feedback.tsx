@@ -3,8 +3,10 @@ import { message } from '../api';
 import { term, toneOf, type Tone } from '../format';
 import { Modal } from './Modal';
 
+const statusTones: Record<Tone, string | undefined> = { good: 'success', warn: 'warning', bad: 'danger', info: 'info', muted: undefined };
+
 export function Badge({ value, tone, children }: { value?: unknown; tone?: Tone; children?: ReactNode }) {
-  return <span className={`badge badge-${tone ?? toneOf(value)}`}>{children ?? term(value)}</span>;
+  return <span className="ds-status" data-tone={statusTones[tone ?? toneOf(value)]}>{children ?? term(value)}</span>;
 }
 
 export function CopyButton({ text, label = '複製', name }: { text: string; label?: string; name?: string }) {
@@ -69,7 +71,7 @@ export function SkeletonRows({ rows = 8 }: { rows?: number }) {
 
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="empty">
+    <div className="empty ds-empty">
       <strong>{title}</strong>
       {children && <p>{children}</p>}
       {action}

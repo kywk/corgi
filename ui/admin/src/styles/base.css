@@ -1,4 +1,4 @@
-/* 色票與尺寸依 DESIGN.md。頁面只引用變數，不另寫色碼。 */
+/* 主色與 Corgi 專屬變數。狀態色、焦點與等寬字取自 dogstack.css。頁面只引用變數，不另寫色碼。 */
 :root {
   color-scheme: light;
   --color-brand-primary: #176b83;
@@ -32,15 +32,15 @@
   --line: var(--color-border);
   --ground: var(--color-background);
   --surface: var(--color-surface);
-  --good: #14603b;
-  --good-soft: #dff3e7;
-  --warn: #7a4a00;
-  --warn-soft: #fdf0d5;
-  --bad: #96301f;
-  --bad-soft: #fbe9e5;
-  --focus: #b46a00;
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --shadow: 0 12px 32px rgb(20 47 64 / 0.2);
+  --good: var(--ds-success);
+  --good-soft: var(--ds-success-soft);
+  --warn: var(--ds-warning);
+  --warn-soft: var(--ds-warning-soft);
+  --bad: var(--ds-danger);
+  --bad-soft: var(--ds-danger-soft);
+  --focus: var(--ds-focus);
+  --mono: var(--ds-mono);
+  --shadow: 0 8px 24px #0f1f3326;
   color: var(--ink);
   background: var(--ground);
 }
@@ -67,14 +67,13 @@ ul {
 h1 {
   font-size: 24px;
   line-height: 34px;
-  text-wrap: balance;
 }
 h2 {
   font-size: 18px;
   line-height: 28px;
 }
 h3 {
-  font-size: 16px;
+  font-size: 15px;
   line-height: 24px;
 }
 p {
@@ -114,8 +113,8 @@ textarea {
   color: inherit;
   min-width: 0;
   max-width: 100%;
-  min-height: 40px;
-  padding: 7px 12px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -127,8 +126,6 @@ label:has(input[type='checkbox']) {
   cursor: pointer;
 }
 button {
-  min-height: 36px;
-  padding-block: 6px;
   white-space: nowrap;
   transition: background-color 150ms, border-color 150ms;
 }
@@ -169,7 +166,7 @@ button:hover:not(:disabled) {
 .icon-button {
   display: inline-grid;
   place-items: center;
-  width: 38px;
+  width: 36px;
   padding: 0;
   border-color: transparent;
   background: transparent;

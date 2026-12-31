@@ -48,7 +48,9 @@ function ChooseProject({ page, any }: { page: Page; any: boolean }) {
   const route = useRoute();
   return (
     <>
-      <h1>{page.title}</h1>
+      <div className="ds-head">
+        <h1 className="ds-title">{page.title}</h1>
+      </div>
       <section className="panel">
         {any ? (
           <Empty title="請先選擇專案">{page.title}屬於單一專案。請從上方的專案選單選擇。</Empty>

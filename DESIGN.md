@@ -1,9 +1,13 @@
 ---
-design-version: 1.2.5
+design-version: 1.3.0
 navigation-pattern: sidebar
 ---
 
 # Corgi 管理台設計
+
+> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
+
+本檔只記 Corgi 的規則、保留差異與官網規格。
 
 Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待覆核申請、即將到期的 API Key、離線的上游 Agent 與呼叫網址。入口以 Gateway 工作階段和現有頁面清單為準，實際授權由後端判定。[工作台規範](ui/admin/DESIGN.md)列出各頁操作與驗收條件。重建時先完成登入、外框和範圍切換，再以同一份合成資料核對總覽、清單、抽屜與權限。
 
@@ -24,12 +28,20 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 | --color-text-primary、--color-text-secondary、--color-border | #1C293B、#58677A、#DFE5EC |
 | --rail | 34% 品牌色與 66% #091629 混色 |
 | --sidebar-width、--sidebar-collapsed-width、--header-height | 248、68、64px |
-| --good、--warn、--bad（淡底加 -soft） | #14603B／#DFF3E7、#7A4A00／#FDF0D5、#96301F／#FBE9E5 |
-| --control、--focus | #8291A3、#B46A00 |
-| --radius-sm、--radius-md、--radius-lg | 8、12、16px |
-| --spacing-unit、--font-size-body | 4、14px |
+| --control | #8291A3 |
 
-Inter、Noto Sans TC 及系統字體依序備援，等寬字用 --mono，不從 CDN 下載。頁名 24、區塊 18、導覽 15、分組 12px。桌面內容外距 24px，760px 以下外距及區塊間距皆為 16px。線性圖示 20px。一般按鈕至少 36px，欄位及清單列以 40px 為基準，多行資訊可增高。觸控主要操作至少 44px。
+狀態色、焦點、字型、字級、圓角與控制項高度取自 DogStack。桌面內容外距 24px，760px 以下 16px。導覽圖示 20px，清單列至少 40px，多行資訊可增高。字型不從 CDN 下載。
+
+### 與 DogStack 的差異
+
+| 保留項目 | 理由 |
+| --- | --- |
+| 資料表 `.table` 與表格面板 `.panel` | 跨列比較需要密集列高、排序、分頁與窄版卡片。表格貼齊面板兩側，首欄對齊標題 |
+| 監控查詢列 `.mon-query` | 條件要標出單位與時區，欄名放在欄位上方，按「套用查詢」才送出 |
+| 統計列 `.mon-grid`、趨勢圖與熱力圖 | 監控專屬。以分欄線區隔，不疊卡片 |
+| 詳情抽屜 | 查看單筆後要回到原清單位置，不改成 `.ds-detail` 整頁版面。內部任務用 `.ds-tabs` |
+| 即時監控維持單頁 | 佇列、槽位與任務要同時觀看 |
+| 列動作 `.menu`、快速選單 `.palette`、勾選清單 | 需要動作、搜尋或多選。外觀比照 DogStack 下拉選單 |
 
 ## 導覽與工作台
 
@@ -37,7 +49,7 @@ Inter、Noto Sans TC 及系統字體依序備援，等寬字用 --mono，不從 
 - 960px 以下使用模態抽屜，點背景、選頁或按 Esc 關閉。左下更多功能向上展開，收合時向右上展開。工作區及管理捷徑共用 pagesFor，個人區顯示登入身分與登出。目前頁面的項目自動捲入導覽可視範圍，上下緣以陰影提示還有內容。登出處理中避免重複送出，失敗後重新開啟抽屜或更多功能仍可查看錯誤並重試。Esc 回到觸發鈕。工作區與專案影響查詢和授權，因此保留在頂列，搜尋保留 ⌘K／Ctrl+K。手機觸控時導覽開關與搜尋按鈕至少 44 × 44px。
 - 保留原生表格、窄版卡片、詳情抽屜與確認對話框。雙人覆核保留核准及退回，憑證僅顯示一次，維持未儲存變更防護。狀態搭配文字，成功通知在右上約三秒，錯誤就地呈現，保留重試與進度。
 
-「監控與分析」在成本之後依序放即時監控、Agent 效能、專案使用分析與任務歷程。沿用頂列範圍與搜尋，總覽保留原有管理提醒。比較數值時並列統計單位、分母與期間，缺資料和零值須可區分。這是 Corgi 專屬流程，沿用產品線 1.0.0 側欄、色票與元件。詳見[監控工作台](ui/admin/DESIGN.md#監控與分析)。
+「監控與分析」在成本之後依序放即時監控、Agent 效能、專案使用分析與任務歷程。沿用頂列範圍與搜尋，總覽保留原有管理提醒。比較數值時並列統計單位、分母與期間，缺資料和零值須可區分。這是 Corgi 專屬流程，詳見[監控工作台](ui/admin/DESIGN.md#監控與分析)。
 
 ### 產品側欄共用規則 / Product sidebar
 
@@ -50,7 +62,7 @@ Desktop uses a 64px header and a 248px or 68px sidebar. Center the first 36px sq
 
 ## 重建工作台
 
-主內容採單欄網格，靠左，區塊間距 20px。桌面含內距最大 1228px，扣除左右各 24px 後可用 1180px。第一列是頁名和主要操作，接著放範圍說明與白底面板。表單、明細和一次性憑證使用對話框或抽屜，保留原清單位置。
+主內容單欄靠左，依序為頁首、分頁、工具列與內容，間距由 DogStack 元件提供。桌面含內距最大 1228px，扣除左右各 24px 後可用 1180px。表單、明細和一次性憑證使用對話框或抽屜，保留原清單位置。
 
 依下表由上到下排列。括號內為網址頁面鍵。總覽不帶頁面鍵。[頁面定義](ui/admin/src/pages.ts)列出欄位順序、篩選、列動作及對應的 REST operationId。
 
@@ -61,8 +73,8 @@ Desktop uses a 64px header and a 248px or 68px sidebar. Center the first 36px sq
 | 監控與分析 | 預算（budgets）、成本（costs）、即時監控（monitor-live）、Agent 效能（agent-performance）、專案使用分析（project-usage）、任務歷程（task-history） |
 | 系統管理 | 事件訂閱（events）、成員（members）、管理者帳號（users）、稽核（audit） |
 
-- 以 `#agents?ws=demo&project=alpha&q=reader&filter=status%3Doffline&item=a1` 核對深連結。搜尋與篩選取代目前歷史紀錄，換頁只帶範圍。開啟詳情後按上一頁應回到原清單。分頁與一般表格排序只留在元件內。
-- 一般清單從上至下為搜尋、篩選、筆數、重新整理、資料列及分頁。桌面點欄名依序升冪、降冪、原始順序，標示 `aria-sort`。容器寬度小於 640px 時，改用欄名在左的卡片及「排序」選單。只列可排序欄，切換方向回第一頁，數字依值、文字依台灣中文自然排序，同值保留原順序。監控報表另依其查詢條件排序。
+- 以 `#agents?ws=demo&project=alpha&q=reader&filter=status%3Doffline&item=a1` 核對深連結。搜尋與篩選取代目前歷史紀錄，換頁只帶範圍。開啟詳情後按上一頁應回到原清單。表格的頁碼與排序只留在元件內。監控分頁以 `filter` 內的 `tab` 保存，預設分頁省略。
+- 一般清單的工具列左側是筆數，右側依序為搜尋、篩選、重新整理，下方接表格與頁碼。沒有資料時以空狀態取代表格面板。桌面點欄名依序升冪、降冪、原始順序，標示 `aria-sort`。容器寬度小於 640px 時，改用欄名在左的卡片及「排序」選單。只列可排序欄，切換方向回第一頁，數字依值、文字依台灣中文自然排序，同值保留原順序。監控報表另依其查詢條件排序。
 - 清單每頁 50 筆，監控的比較與即時表 25 筆，分布表 10 筆。每個導覽項目使用不同圖示，圖形定義在[品牌元件](ui/admin/src/brand.tsx)。
 - 專案清單用「文件分析」「品質檢查」驗收三種順序，開啟第一筆、關閉、切換專案。再以快速選單搜尋上游 Agent，驗證無結果、中文狀態與英文別名。登出失敗要能重試，換成受限帳號後確認成員與管理者帳號入口消失。
 
@@ -76,7 +88,8 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 | `router.ts`、`scope.ts` | hash 網址與工作區、專案範圍 |
 | `resources.ts`、`api.ts` | 共用讀取快取、取消請求、CSRF 與錯誤 |
 | `form-schema.ts`、`form.tsx` | 由 OpenAPI 產生的表單結構 |
-| `components/` | 表格、對話框、選單與分頁 |
+| `components/` | 表格、對話框、選單與分頁。分頁輸出 `ds-tabs`，同一內容換格式用 `ds-switch` |
+| `styles/` | 管理台樣式，最後載入 `dogstack.css` |
 | `upstream/`、`monitoring/` | 上游 Agent 與監控的專屬畫面 |
 | `demo/`、`demoFetch.ts` | Demo 的合成資料與請求攔截。回應型別取自契約，每個讀取操作都要有資料，缺漏時編譯失敗 |
 | `generated/` | 由契約產生，不手改 |
@@ -85,7 +98,7 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 
 以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，另行驗證實際 Gateway 授權。
 
-共用字體、間距、色彩語意、登入及元件異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。
+登入與未收錄於 DogStack 的共用規則異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。
 
 ## 官網設計規範 / Website Design Specification
 

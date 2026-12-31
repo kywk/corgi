@@ -93,20 +93,22 @@ export function Export({ query, options }: { query: Query; options: (keyof typeo
     }
   }
   return (
-    <div className="mon-line">
+    <div className="ds-actions">
       {options.length > 1 && (
-        <select
-          aria-label="匯出報表"
-          disabled={busy}
-          value={report}
-          onChange={(e) => choose(e.target.value as keyof typeof reports)}
-        >
-          {options.map((key) => (
-            <option key={key} value={key}>
-              {reports[key]}
-            </option>
-          ))}
-        </select>
+        <label className="mon-export">
+          匯出報表
+          <select
+            disabled={busy}
+            value={report}
+            onChange={(e) => choose(e.target.value as keyof typeof reports)}
+          >
+            {options.map((key) => (
+              <option key={key} value={key}>
+                {reports[key]}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       <button disabled={busy} onClick={download}>
         {busy ? '匯出中…' : '匯出 CSV'}

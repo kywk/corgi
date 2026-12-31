@@ -146,12 +146,14 @@ export function Overview({ scope, actor }: { scope: Scope; actor: string }) {
   const inProject = scope.projectId !== '';
   return (
     <NamesContext value={names}>
-      <div className="heading">
-        <h1>總覽</h1>
+      <div className="ds-head">
+        <h1 className="ds-title">總覽</h1>
       </div>
       <Monitoring key={JSON.stringify(scope)} scope={scope} />
-      <section className="panel">
-        <h2>需要處理</h2>
+      <section className="ds-panel">
+        <div className="ds-panel-head">
+          <h2>需要處理</h2>
+        </div>
         {scope.workspaceId ? (
           <div className="tasks">
             {inProject && <ReviewTask scope={scope} actor={actor} />}
@@ -162,8 +164,10 @@ export function Overview({ scope, actor }: { scope: Scope; actor: string }) {
           <Empty title="請先選擇工作區">選擇後會列出待覆核申請、即將到期的 Key 與離線 Agent。</Empty>
         )}
       </section>
-      <section className="panel">
-        <h2>用戶端呼叫網址</h2>
+      <section className="ds-panel">
+        <div className="ds-panel-head">
+          <h2>用戶端呼叫網址</h2>
+        </div>
         <CallEndpoints scope={scope} />
       </section>
     </NamesContext>

@@ -58,7 +58,7 @@ export function Filters({ values, apply, mode, zone, sourceOption, shared: appli
     ));
   return (
     <form
-      className="mon-line"
+      className="mon-line mon-query"
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);

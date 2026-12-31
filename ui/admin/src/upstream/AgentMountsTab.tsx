@@ -154,7 +154,7 @@ export function AgentMountsTab(props: TabProps) {
   const saved = (item: Item) => detail.resources.find((mount) => mount.resourceId === item.resourceId && mount.revision === item.revision);
   return (
     <div className="mounts">
-      <p className="lead">
+      <p>
         Gateway 派工時會把這些版本的全文依序交給 Agent。變更會產生新版本，核准前用戶端仍使用原本的版本。
         {detail.connectionMode === 'direct' && '直連 Agent 的 Agent Card 必須宣告支援掛載。'}
       </p>

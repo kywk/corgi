@@ -125,9 +125,9 @@ function ReviewAgent({ page, agent, client, path, onClose }: DialogProps & { pag
   );
 }
 
-function CreateButton({ onClick }: { onClick: () => void }) {
+function CreateButton({ primary, onClick }: { primary?: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="primary" onClick={onClick}>
+    <button type="button" className={primary ? 'primary' : undefined} onClick={onClick}>
       新增上游 Agent
     </button>
   );
@@ -154,24 +154,24 @@ export default function UpstreamAgentsPage({ page, client, scope }: PageProps) {
     toast('已新增上游 Agent，送交覆核後才會發布');
     open(agent.id, agent.connectionMode === 'outbound' ? 'credentials' : 'runtime');
   }
-  const add = <CreateButton onClick={() => setCreating(true)} />;
+  const create = () => setCreating(true);
   const dialog = { client, path };
 
   return (
     <>
-      <PageHeading page={page}>{add}</PageHeading>
+      <PageHeading page={page}><CreateButton primary onClick={create} /></PageHeading>
+      <ListTools
+        page={page}
+        searchLabel="搜尋上游 Agent"
+        placeholder="搜尋名稱、別名或模型"
+        count={data && `${visible.length} 筆`}
+        refreshing={refreshing}
+        onReload={reload}
+      />
       <section className="panel" aria-busy={loading}>
-        <ListTools
-          page={page}
-          searchLabel="搜尋上游 Agent"
-          placeholder="搜尋名稱、別名或模型"
-          count={data && `${visible.length} 筆`}
-          refreshing={refreshing}
-          onReload={reload}
-        />
         <ListError error={error} onRetry={reload} />
         {loading && <SkeletonRows />}
-        {data?.items.length === 0 && <Empty title="還沒有上游 Agent" action={add}>{page.empty}</Empty>}
+        {data?.items.length === 0 && <Empty title="還沒有上游 Agent" action={<CreateButton onClick={create} />}>{page.empty}</Empty>}
         {!!data?.items.length && <AgentTable page={page} agents={visible} actions={{ open, review: setReviewing, remove: setRemoving }} />}
       </section>
       {route.item && (

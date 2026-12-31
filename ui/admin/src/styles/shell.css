@@ -16,50 +16,52 @@
   translate: none;
 }
 main#main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
   max-width: 1228px;
   padding: calc(6 * var(--spacing-unit));
 }
-.heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.heading h1 {
-  margin-right: auto;
-}
-.lead {
-  margin-top: -12px;
-}
+/* 清單頁的表格面板。表格自己處理左右留白，其餘內容用 .ds-panel。 */
 .panel {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
+  overflow: hidden;
 }
-.panel > :is(h2, p, .endpoints) {
-  margin: 16px 20px;
+.ds-panel {
+  --inset: 20px;
 }
-.panel > h2 + p {
-  margin-top: -8px;
+.ds-panel > p + .endpoints {
+  margin-top: 8px;
+}
+/* 分欄線畫在欄距中央，每列第一欄的線由容器裁掉。 */
+.tasks,
+.mon-grid {
+  --column-gap: 32px;
+  display: grid;
+  gap: 20px var(--column-gap);
+  overflow: clip;
+}
+:is(.tasks, .mon-grid) > * {
+  position: relative;
+}
+:is(.tasks, .mon-grid) > *::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(var(--column-gap) / -2);
+  border-left: 1px solid var(--line);
 }
 .tasks {
-  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 16px;
-  padding: 0 20px 20px;
 }
 .task {
-  padding: 16px;
-  overflow-wrap: anywhere;
-  border-radius: var(--radius-sm);
-  background: var(--ground);
   display: grid;
   align-content: start;
   gap: 8px;
+  overflow-wrap: anywhere;
+}
+.mon > .task {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 .task h3 {
   display: flex;
@@ -69,7 +71,7 @@ main#main {
 .task > a {
   justify-self: start;
   align-content: center;
-  min-height: 38px;
+  min-height: 36px;
 }
 .task li a {
   display: grid;
@@ -95,6 +97,6 @@ main#main {
   .starting { padding: 84px 16px 16px; }
 }
 @media (max-width: 760px) {
-  main#main { padding: 16px; gap: 16px; }
-  .tasks { padding: 0 16px 16px; }
+  main#main { padding: 16px; }
+  .ds-panel { --inset: 16px; }
 }

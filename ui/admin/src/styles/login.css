@@ -40,8 +40,8 @@
   width: min(400px, 100% - 48px);
   margin: 32px auto;
 }
-.login h1 { font-size: 28px; margin-bottom: 4px; }
-.login .field { gap: 8px; font-size: 15px; font-weight: 600; }
+.login h1 { font-size: 24px; margin-bottom: 4px; }
+.login .field { gap: 8px; font-weight: 600; }
 .login input, .login button { min-height: 48px; font-size: 16px; }
 .login input { width: 100%; font-weight: 400; }
 .login-input { position: relative; }

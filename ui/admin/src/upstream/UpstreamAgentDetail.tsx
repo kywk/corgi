@@ -4,7 +4,7 @@ import type { Client, Fields } from '../api';
 import { Badge, ErrorNotice, SkeletonRows } from '../components/feedback';
 import { renderCell } from '../cells';
 import { Modal } from '../components/Modal';
-import { Tabs } from '../components/Tabs';
+import { Tabs, type Tab } from '../components/Tabs';
 import { DataEndpoints } from '../endpoints';
 import { term } from '../format';
 import { reviewAction } from '../pages';
@@ -66,13 +66,13 @@ function usePending(onClose: () => void) {
   return { pending, fresh, leaving, setDirty, setFresh, setLeaving, discard, guard: (go: () => void) => (pending ? ask() : go()) };
 }
 
-const tabsFor = (detail: Detail): { id: DetailTab; title: string }[] => [
-  { id: 'runtime', title: '執行狀態' },
-  { id: 'performance', title: '執行效能' },
-  { id: 'history', title: '任務歷程' },
-  { id: 'mounts', title: '技能與 Harness' },
-  { id: 'settings', title: '設定' },
-  ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: '憑證與接入' }] : []),
+const tabsFor = (detail: Detail): Tab<DetailTab>[] => [
+  { id: 'runtime', title: '執行狀態', icon: 'tasks' },
+  { id: 'performance', title: '執行效能', icon: 'usage' },
+  { id: 'history', title: '任務歷程', icon: 'history' },
+  { id: 'mounts', title: '技能與 Harness', icon: 'agent-resources' },
+  { id: 'settings', title: '設定', icon: 'settings' },
+  ...(detail.connectionMode === 'outbound' ? [{ id: 'credentials' as const, title: '憑證與接入', icon: 'key' as const }] : []),
 ];
 
 export function UpstreamAgentDetail({
@@ -104,19 +104,21 @@ export function UpstreamAgentDetail({
         {detail && (
           <>
             <DataEndpoints projectId={path.projectId} alias={detail.alias} />
-            <Tabs label="Agent 詳情" tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
-              {tab === 'runtime' && <AgentRuntimeTab detail={detail} />}
-              {(tab === 'performance' || tab === 'history') && (
-                <ResourceMonitor scope={path} filter={{ agentId }} level="agent" history={tab === 'history'} />
-              )}
-              {tab === 'mounts' && (
-                <AgentMountsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
-              )}
-              {tab === 'settings' && (
-                <AgentSettingsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
-              )}
-              {tab === 'credentials' && <AgentCredentialsTab {...{ client, path }} agent={detail} onFresh={setFresh} />}
-            </Tabs>
+            <div>
+              <Tabs label="Agent 詳情" tabs={tabsFor(detail)} value={tab} onChange={(next) => guard(() => setTab(next))}>
+                {tab === 'runtime' && <AgentRuntimeTab detail={detail} />}
+                {(tab === 'performance' || tab === 'history') && (
+                  <ResourceMonitor scope={path} filter={{ agentId }} level="agent" history={tab === 'history'} />
+                )}
+                {tab === 'mounts' && (
+                  <AgentMountsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
+                )}
+                {tab === 'settings' && (
+                  <AgentSettingsTab key={detail.revision} {...{ client, path, detail }} onDirty={setDirty} onSaved={() => resources.invalidate()} />
+                )}
+                {tab === 'credentials' && <AgentCredentialsTab {...{ client, path }} agent={detail} onFresh={setFresh} />}
+              </Tabs>
+            </div>
             {!pending && (
               <button type="button" className="review" onClick={() => onRequestReview(detail)}>
                 {reviewAction(detail)[1]}

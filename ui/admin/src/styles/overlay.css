@@ -48,12 +48,15 @@ dialog.wide {
   color: var(--ink-soft);
 }
 .modal-body {
+  --inset: 24px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  padding: 4px 24px 24px;
+  padding: 4px var(--inset) 24px;
 }
 .modal-body section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -88,14 +91,21 @@ dialog.wide {
   border-radius: var(--radius-sm);
   background: var(--ground);
 }
+/* 切換鈕放不下時在自己的範圍橫向捲動。 */
+.switch-scroll {
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+/* 自製清單比照 DogStack 下拉選單。 */
 .menu {
   position: fixed;
   inset: auto;
   margin: 0;
   min-width: 152px;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   color: inherit;
   background: var(--surface);
   box-shadow: var(--shadow);
@@ -103,13 +113,23 @@ dialog.wide {
 .menu button {
   display: block;
   width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
   border: 0;
+  border-radius: 6px;
   text-align: start;
+}
+.menu button:not(.danger):hover {
+  background: var(--ds-hover);
+}
+.menu button:focus-visible {
+  outline-width: 2px;
+  outline-offset: -2px;
 }
 .palette {
   display: grid;
   gap: 8px;
-  padding: 0 16px 16px;
+  padding: 6px 16px 16px;
 }
 .palette ul {
   max-height: 50dvh;
@@ -119,17 +139,22 @@ dialog.wide {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
+  gap: 12px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 6px;
   cursor: pointer;
 }
 .palette li small {
   color: var(--ink-soft);
 }
 .palette [aria-selected='true'] {
-  background: var(--action-soft);
+  background: var(--ds-hover);
+}
+@media (pointer: coarse) {
+  .palette li {
+    min-height: 44px;
+  }
 }
 .toast {
   position: fixed;
@@ -236,23 +261,6 @@ fieldset > button {
 .checklist output {
   color: var(--ink-soft);
 }
-.tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-.tabs button {
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  background: none;
-}
-.tabs [aria-selected='true'] {
-  border-color: var(--action);
-  color: var(--action);
-  font-weight: 600;
-}
 @media (prefers-reduced-motion: no-preference) {
   dialog,
   dialog::backdrop,
@@ -278,13 +286,10 @@ fieldset > button {
     padding: 12px 8px 8px 16px;
   }
   .modal-body {
-    padding-inline: 16px;
+    --inset: 16px;
   }
   .modal-foot,
   .drawer-actions {
     padding-inline: 16px;
-  }
-  .tabs {
-    overflow-x: auto;
   }
 }

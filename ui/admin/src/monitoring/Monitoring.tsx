@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Modal } from '../components/Modal';
+import { Tabs, type Tab } from '../components/Tabs';
 import type { MonitorPage } from '../pages';
 import { formatRoute, navigate, useFilters, useRoute } from '../router';
 import { useReport } from './adapter';
@@ -8,13 +9,21 @@ import { Comparison, DistributionTable, narrow } from './Comparison';
 import { Filters, reportScope } from './Filters';
 import { Insights } from './Insights';
 import { Load } from './Live';
-import { Breakdown, Totals } from './Metrics';
+import { Breakdown, Totals, type Stats } from './Metrics';
 import { TaskDrawer, TaskList, taskKey, type Open } from './Tasks';
 import { Trends } from './Trends';
 import { outcomes, reasonText } from './format';
 import { range } from './period';
-import type { Level, Query, Scope, Row } from './types';
+import type { Level, Query, Responses, Scope, Row } from './types';
 import './monitoring.css';
+
+type Section = 'compare' | 'trend' | 'spread' | 'alerts';
+const sections: Tab<Section>[] = [
+  { id: 'compare', title: '比較', icon: 'overview' },
+  { id: 'trend', title: '趨勢', icon: 'usage' },
+  { id: 'spread', title: '結果與分布', icon: 'nodes' },
+  { id: 'alerts', title: '異常提示', icon: 'event-subscriptions' },
+];
 
 type View = { query: Query; level: Level; open: Open };
 function History({ query, level, open, failure }: View & { failure?: Row }) {
@@ -38,12 +47,14 @@ function History({ query, level, open, failure }: View & { failure?: Row }) {
     <>
       <h3>{attempt ? '嘗試' : '任務'}歷程</h3>
       {failure && (
-        <div className="mon-line">
-          {failures.map(([code, n]) => (
-            <button key={code} aria-pressed={code === outcome} onClick={() => choose(code)}>
-              {outcomes[code]} {n}
-            </button>
-          ))}
+        <div className="switch-scroll">
+          <div className="ds-switch" role="group" aria-label="失敗結果">
+            {failures.map(([code, n]) => (
+              <button type="button" className="ds-option" key={code} aria-pressed={code === outcome} onClick={() => choose(code)}>
+                {outcomes[code]} {n}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <div className="mon-line">
@@ -144,6 +155,59 @@ function ResourceContent({ scope, filter, level, history = false }: ResourceProp
   );
 }
 
+type ReportProps = {
+  title: string;
+  tab?: string;
+  data?: Responses['summary'];
+  stats?: Stats;
+  source?: string;
+  heat: boolean;
+  query: Query;
+  level: Level;
+  selected: string[];
+  show: (row: Row, failure: boolean) => void;
+  open: Open;
+  set: (key: string, value: string) => void;
+  toolbar: ReactNode;
+};
+/** 同一次查詢的四種閱讀任務。分頁記在網址，條件與摘要不隨切換重設。 */
+function ReportTabs({ title, tab, data, stats, source, heat, query, level, selected, show, open, set, toolbar }: ReportProps) {
+  const content = (section: Section) => {
+    if (!data || !stats) return null;
+    if (section === 'trend') return <Trends {...{ query, level, selected, heat }} />;
+    if (section === 'alerts') return <Insights {...{ query, open }} />;
+    if (section === 'spread')
+      return (
+        <>
+          <Breakdown {...stats} />
+          <DistributionTable items={data.breakdowns ?? []} />
+        </>
+      );
+    return (
+      <>
+        {source && <h3>同發布來源的已授權專案合計 · 發布來源 {source}</h3>}
+        <Totals {...stats} />
+        <Comparison
+          {...{ source, query, level, show, selected }}
+          rows={data.rows}
+          select={(keys) => set('selection', new URLSearchParams(keys.map((k) => ['key', k])).toString())}
+        />
+      </>
+    );
+  };
+  return (
+    <Tabs
+      label={`${title}分頁`}
+      tabs={sections.map((item) => (item.id === 'trend' ? { ...item, count: selected.length } : item))}
+      value={sections.find(({ id }) => id === tab)?.id ?? 'compare'}
+      onChange={(id) => set('tab', id === 'compare' ? '' : id)}
+      toolbar={toolbar}
+    >
+      {(id) => data && <section className="ds-panel mon">{content(id)}</section>}
+    </Tabs>
+  );
+}
+
 type MonitorProps = { page?: MonitorPage; scope: Scope };
 export function Monitoring(props: MonitorProps) {
   return (
@@ -194,6 +258,7 @@ function MonitorContent({ page, scope }: MonitorProps) {
   }
   function apply(params: Query) {
     anchor(Date.now());
+    if (values.tab) params = { ...params, tab: values.tab };
     navigate({ item: '', filter: new URLSearchParams(params).toString() }, { replace: true });
   }
   const liveData = load.data;
@@ -204,67 +269,88 @@ function MonitorContent({ page, scope }: MonitorProps) {
     zone: d.meta.timezone,
     level,
   };
+  const conditions = (
+    <Filters
+      key={JSON.stringify([now, values.period, values.groupBy, shared])}
+      {...{ mode, values, apply, zone, sourceOption, shared }}
+    />
+  );
+  const invalid = !live && !window.from && <p role="alert">請確認起訖日期，迄日須在起日當天或之後。</p>;
+  const totals = stats && (
+    <Totals {...stats} live={liveData?.live} incompleteCapacity={liveData?.meta.missingReason === 'incomplete_capacity'} />
+  );
   return (
     <>
       {page && (
-        <div className="heading">
-          <h1>{page.title}</h1>
-          {live && <button onClick={() => pause(!paused)}>{paused ? '恢復每 5 秒更新' : '暫停每 5 秒更新'}</button>}
-          {d && <Export query={query} options={[usage ? 'projects' : 'agents', 'series', 'failureReasons']} />}
+        <div className="ds-head">
+          <h1 className="ds-title">{page.title}</h1>
+          {(live || d) && (
+            <div className="ds-actions">
+              {live && <button onClick={() => pause(!paused)}>{paused ? '恢復每 5 秒更新' : '暫停每 5 秒更新'}</button>}
+              {d && <Export query={query} options={[usage ? 'projects' : 'agents', 'series', 'failureReasons']} />}
+            </div>
+          )}
         </div>
       )}
-      <section className="panel mon">
-        {overview && (
-          <div className="heading">
-            <h2>執行概況</h2>
-            <a href={formatRoute({ ...route, page: 'agent-performance', item: '' })}>比較 Agent 效能</a>
-            <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>專案使用分析</a>
-          </div>
-        )}
-        {!overview && <h2 className="sr-only">查詢條件與結果</h2>}
-        <Filters
-          key={JSON.stringify([now, values.period, values.groupBy, shared])}
-          {...{ mode, values, apply, zone, sourceOption, shared }}
-        />
-        {(live || (overview && load.error !== undefined && summary.error === undefined)) && <Status result={load} />}
-        {live && liveData && <Load live={liveData.live} zone={liveData.meta.timezone} open={open} />}
-        {!live && !window.from && <p role="alert">請確認起訖日期，迄日須在起日當天或之後。</p>}
-        {history && window.from && <TaskList key={JSON.stringify(query)} onZone={setZone} {...{ query, open }} />}
-        {!live && !history && window.from && <Status result={summary} />}
-        {stats && d && (
-          <>
-            {shared && <h3>同發布來源的已授權專案合計 · 發布來源 {scope.projectId}</h3>}
-            <Totals
-              {...stats}
-              live={liveData?.live}
-              incompleteCapacity={liveData?.meta.missingReason === 'incomplete_capacity'}
-            />
-            {!overview && (
-              <Comparison
-                source={shared ? scope.projectId : undefined}
-                rows={d.rows}
-                {...{ query, level, show, selected }}
-                select={(keys) => set('selection', new URLSearchParams(keys.map((k) => ['key', k])).toString())}
-              />
-            )}
-          </>
-        )}
-      </section>
-      {stats && d && (
+      {overview && (
         <>
-          <section className="panel mon">
-            <Trends {...{ query, level, selected }} heat={usage} />
+          <section className="ds-panel">
+            <div className="ds-panel-head">
+              <h2>執行概況</h2>
+              <div className="ds-actions">
+                <a href={formatRoute({ ...route, page: 'agent-performance', item: '' })}>比較 Agent 效能</a>
+                <a href={formatRoute({ ...route, page: 'project-usage', item: '' })}>專案使用分析</a>
+              </div>
+            </div>
+            <div className="mon">
+              {conditions}
+              {load.error !== undefined && summary.error === undefined && <Status result={load} />}
+              {invalid}
+              {window.from && <Status result={summary} />}
+              {totals}
+            </div>
           </section>
-          {!overview && (
-            <section className="panel mon">
-              <Breakdown {...stats} />
-              <DistributionTable items={d.breakdowns ?? []} />
-            </section>
+          {d && (
+            <>
+              <section className="ds-panel mon">
+                <Trends {...{ query, level, selected }} />
+              </section>
+              <section className="ds-panel mon">
+                <Insights {...{ query, open }} />
+              </section>
+            </>
           )}
-          <section className="panel mon">
-            <Insights {...{ query, open }} />
+        </>
+      )}
+      {(live || history) && (
+        <>
+          {conditions}
+          <section className="ds-panel mon">
+            <h2 className="sr-only">查詢條件與結果</h2>
+            {invalid}
+            {live && <Status result={load} />}
+            {live && liveData && <Load live={liveData.live} zone={liveData.meta.timezone} open={open} />}
+            {history && window.from && <TaskList key={JSON.stringify(query)} onZone={setZone} {...{ query, open }} />}
           </section>
         </>
+      )}
+      {!overview && !live && !history && (
+        <ReportTabs
+          title={page.title}
+          tab={values.tab}
+          source={shared ? scope.projectId : undefined}
+          heat={usage}
+          {...{ data: d, stats, query, level, selected, show, open, set }}
+          toolbar={
+            <>
+              {conditions}
+              <div className="mon-state">
+                {invalid}
+                {window.from && <Status result={summary} />}
+              </div>
+            </>
+          }
+        />
       )}
       {row && (
         <Modal variant="drawer" wide title={row.name || '未知'} subtitle={page?.title} onDismiss={close}>

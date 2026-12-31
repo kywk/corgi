@@ -89,6 +89,7 @@ function Durations({ summary: s }: { summary: Summary }) {
         {
           key: 'coverage',
           label: '涵蓋率',
+          numeric: true,
           render: (r) => (
             <>
               {rate(r.coverage)} · {sample(r.coverage)}

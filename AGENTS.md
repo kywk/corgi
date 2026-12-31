@@ -5,8 +5,12 @@
 - 先讀[系統規格](SPEC.md)的分工表與[對應需求](docs/requirements/README.md)，再核對程式與測試。`docs/history/` 只供追溯。
 - [OpenAPI](contracts/openapi-v1.json) 是唯一 REST 契約。RC1 起 v1 僅相容新增，不改已發布的 Flyway 檔，僅發布新版時更新 `contracts/baseline/`。
 - 依[開發規範](docs/guides/development.md)檢查規模、遷移與測試。外部行為變更同步核對三語 SDK、範例、文件與整合驗收。
-- 管理台先讀[設計](DESIGN.md)和[工作台細節](ui/admin/DESIGN.md)，改完執行 `ui/admin/scripts/alignment.cjs`。
+- 管理台依序讀 DogStack、[設計](DESIGN.md)和[工作台細節](ui/admin/DESIGN.md)，改完執行 `ui/admin/scripts/alignment.cjs`。
 - 測試環境、產物與 Docker 暫存放執行主機的 `~/workspace/`。交付分列通過、未驗與清理結果。
+
+## 共用設計
+
+> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
 
 ## 私有資料
 

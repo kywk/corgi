@@ -67,6 +67,7 @@ input[type='radio'] {
 }
 .snippet {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .snippet .copy {
