@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +32,7 @@ func TestProblem(t *testing.T) {
 	w := httptest.NewRecorder()
 	WriteProblem(w, ProblemDetail{Status: 404, Detail: "missing"})
 	var p ProblemDetail
-	if w.Code != 404 || w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || p != (ProblemDetail{Type: "about:blank", Title: "Not Found", Status: 404, Detail: "missing"}) {
+	if w.Code != 404 || w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || !reflect.DeepEqual(p, ProblemDetail{Type: "about:blank", Title: "Not Found", Status: 404, Detail: "missing"}) || strings.Contains(w.Body.String(), "code") {
 		t.Fatal(w)
 	}
 }

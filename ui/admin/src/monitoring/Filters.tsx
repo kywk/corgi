@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { t } from '../i18n/monitoring';
 import { outcomes } from './format';
 import { presets } from './period';
 import type { Query, Scope } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 export const groups = t.group('group.');
 const filters = t.group('filter.');
 export function reportScope(usage: boolean, scope: Scope, values: Query) {

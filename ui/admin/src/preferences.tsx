@@ -1,8 +1,9 @@
 import { useId, useSyncExternalStore } from 'react';
 import { NavIcon } from './brand';
-import { useLocale, type Locale } from './i18n/locale';
 import { Switch } from './components/Switch';
-import { t } from './i18n/shell';
+import { changeLocale, i18n, scope, useFailedLocale, useLocale } from './i18n';
+
+const t = scope('shell');
 
 type ThemeChoice = 'system' | 'light' | 'dark';
 declare global {
@@ -18,21 +19,43 @@ const themes: { id: ThemeChoice; title: string }[] = [
   { id: 'dark', get title() { return t('theme.dark'); } },
 ];
 
-/** 語言名稱固定以該語言書寫。 */
-const languages: { id: Locale; title: string }[] = [
-  { id: 'zh-TW', title: '繁體中文' },
-  { id: 'en', title: 'English' },
-];
-
 function subscribe(notify: () => void) {
   window.addEventListener('dogstack:theme', notify);
   return () => window.removeEventListener('dogstack:theme', notify);
 }
 
+/** 語言由語言包的 manifest.json 列出。超過三種時切換鈕放不下，改用下拉選單。 */
+function Languages({ labelledBy }: { labelledBy: string }) {
+  const language = useLocale();
+  if (i18n.locales.length <= 3) {
+    const options = i18n.locales.map(({ tag, name }) => ({ id: tag, title: name }));
+    return <Switch labelledBy={labelledBy} options={options} value={language} onChange={changeLocale} />;
+  }
+  return (
+    <select aria-labelledby={labelledBy} value={language} onChange={(event) => changeLocale(event.target.value)}>
+      {i18n.locales.map(({ tag, name }) => <option key={tag} value={tag}>{name}</option>)}
+    </select>
+  );
+}
+
+/**
+ * 語言包下載失敗時的提示，畫面維持目前語言。從選單切換時顯示在選單內，手機側欄是對話框，框外無法點選。
+ * 開啟頁面時就失敗則顯示在頁面下方。
+ */
+export function LocaleNotice({ menu = false }: { menu?: boolean }) {
+  const failed = useFailedLocale();
+  if (!failed || failed.chosen !== menu) return null;
+  return (
+    <div role="alert" className={menu ? 'alert' : 'locale-notice alert'}>
+      <span>{t('language.failed')}</span>
+      <button type="button" onClick={() => changeLocale(failed.tag)}>{t('retry')}</button>
+    </div>
+  );
+}
+
 /** 顯示設定的各列。登入頁與「更多功能」共用，主題在上、語言在下。 */
 export function Preferences() {
   const id = useId();
-  const language = useLocale();
   const theme = useSyncExternalStore(subscribe, () => window.dogstackTheme?.choice ?? 'system', () => 'system' as const);
   return (
     <>
@@ -42,8 +65,9 @@ export function Preferences() {
       </div>
       <div className="ds-pref">
         <span id={`${id}-language`}>{t('language')}</span>
-        <Switch labelledBy={`${id}-language`} options={languages} value={language} onChange={(value) => window.dogstackLocale?.set(value)} />
+        <Languages labelledBy={`${id}-language`} />
       </div>
+      <LocaleNotice menu />
     </>
   );
 }

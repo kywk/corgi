@@ -1,7 +1,8 @@
 import type { Fields, Operation, Session } from './api';
 import type { NavIconName } from './brand';
-import { rebuildOnLocale } from './i18n/locale';
-import { t } from './i18n/pages';
+import { rebuildOnLocale, scope } from './i18n';
+
+const t = scope('pages');
 
 /** 第三欄是表單送出按鈕的文字，省略時與動作同名。 */
 export type Action = [id: Operation, title: string, submit?: string];

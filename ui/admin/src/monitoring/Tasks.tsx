@@ -3,9 +3,11 @@ import { DataTable } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { useReport } from './adapter';
 import { Applied, Export, NamesContext, Status } from './Common';
-import { t } from '../i18n/monitoring';
 import { clock, duration as formatDuration, known, outcomes, reasonText } from './format';
 import type { Attempt, Query, TaskKey, TaskRecord } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 export const taskKey = ({ taskId, projectId, workspaceId }: TaskKey) =>
   new URLSearchParams({ workspaceId, projectId, taskId }).toString();
@@ -61,9 +63,9 @@ export function TaskDrawer({ id, open, close }: { id: string; open: Open; close:
               })}
             </p>
             <div className="mon-line">
-              {d.parent && <>{t.rich('task.parent', { task: link(d.parent) })}</>} {t('task.children', { n: d.children.length })} {d.children.map(link)}
+              {d.parent && <>{t.rich('task.parent', { task: link(d.parent) })}</>} {t('task.children', { count: d.children.length })} {d.children.map(link)}
             </div>
-            <h3>{t('dispatchOrder', { n: d.attempts.length })}</h3>
+            <h3>{t('dispatchOrder', { count: d.attempts.length })}</h3>
             <p>
               {t('task.occupancy', {
                 used: occupied.seconds === null ? t('unknown') : t('slotSeconds', { value: occupied.seconds }),
@@ -187,7 +189,7 @@ export function TaskList({ query, open, onZone }: { query: Query; open: Open; on
                 <button disabled={!cursors.length} onClick={() => set(cursors.slice(0, -1))}>
                   {t('previous')}
                 </button>
-                {t('page', { n: cursors.length + 1 })}
+                {t('page', { count: cursors.length + 1 })}
                 <button disabled={!d.nextCursor} onClick={() => set([...cursors, d.nextCursor!])}>
                   {t('next')}
                 </button>

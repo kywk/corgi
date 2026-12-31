@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { Client } from '../api';
-import { t } from '../i18n/upstream';
 import { ErrorNotice } from '../components/feedback';
 import { FormFooter } from '../components/FormFooter';
 import { Modal } from '../components/Modal';
@@ -9,6 +8,9 @@ import { leaveAfter, useLeaveGuard } from '../unsaved-changes';
 import { AuthFields, authConfig, authValues, type AgentPath, type AuthValues } from './auth-fields';
 import { CardProbe } from './CardProbe';
 import type { ProbeUpstreamAgentResponse, UpstreamAgentDetail, UpstreamAgentRole, UpstreamConnectionMode } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 interface Draft {
   mode: UpstreamConnectionMode;

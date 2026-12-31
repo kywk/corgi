@@ -2,9 +2,11 @@ import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
 import { NamesContext } from './Common';
 import { groups } from './Filters';
-import { t } from '../i18n/monitoring';
 import { duration, metrics, number, percent, rate, sample, countTitle } from './format';
 import type { Level, Row, Query, Breakdown } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 export function narrow(row: Row, query: Query) {
   const q = { ...query };
@@ -35,7 +37,7 @@ export function Comparison({ source, rows, query, level, show, selected, select 
   return (
     <>
       <h3 className="mon-comparison">
-        {t('groupCount', { name: project ? t('projectSpread') : groups[query.groupBy], n: rows.length })}
+        {t('groupCount', { name: project ? t('projectSpread') : groups[query.groupBy], count: rows.length })}
       </h3>
       {data.length ? (
         <DataTable
@@ -86,7 +88,7 @@ export function Comparison({ source, rows, query, level, show, selected, select 
                 r.results.failure.numerator ? (
                   <button
                     className="link"
-                    aria-label={t('failuresOf', { name: r.name, n: r.results.failure.numerator })}
+                    aria-label={t('failuresOf', { name: r.name, count: r.results.failure.numerator })}
                     onClick={() => show(r, true)}
                   >
                     {r.results.failure.numerator}

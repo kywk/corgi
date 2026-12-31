@@ -1,6 +1,7 @@
-import { t } from './i18n/common';
-import { perLocale } from './i18n/locale';
-import { terms } from './i18n/terms';
+import { perLocale, scope } from './i18n';
+
+const t = scope('common');
+const terms = scope('terms');
 
 // 列舉、時間與金額依介面語言顯示。畫面不直接輸出 API 原始值。
 
@@ -18,7 +19,7 @@ export const toneOf = (value: unknown): Tone =>
   (Object.keys(tones) as Tone[]).find((tone) => tones[tone].includes(String(value))) ?? 'muted';
 
 const dateTime = perLocale((locale) => new Intl.DateTimeFormat(locale, {
-  year: 'numeric', month: locale === 'en' ? 'short' : '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  year: 'numeric', month: t('format.month') as '2-digit' | 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 }));
 export function formatDate(iso: unknown): string {
   const time = typeof iso === 'string' ? Date.parse(iso) : NaN;

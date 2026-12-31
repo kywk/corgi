@@ -1,7 +1,9 @@
-import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { term, type Tone } from './format';
 import type { components } from './generated/api-types';
+import { scope } from './i18n';
+
+const t = scope('list');
 
 export type MountChange = components['schemas']['MountChange'];
 type Mounted = components['schemas']['MountedResource'];

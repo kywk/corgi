@@ -1,11 +1,9 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import type { Client, Session } from './api';
 import { Sidebar, useNavigation } from './sidebar';
-import { t } from './i18n/shell';
 import { Empty, ErrorNotice, SkeletonRows, Toast } from './components/feedback';
 import { deferred, whenIdle } from './deferred';
 import { Overview } from './overview';
-import { inline, useLocale } from './i18n/locale';
 import { pagesFor, type NavigationPage, type Page } from './pages';
 import { Monitoring } from './monitoring/Monitoring';
 import Palette from './palette';
@@ -13,6 +11,9 @@ import { Editor, ResourcePage } from './resource-page';
 import { pageLink, useRoute } from './router';
 import { useScope, type ActiveScope } from './scope';
 import { Topbar } from './topbar';
+import { inline, scope, useLocale } from './i18n';
+
+const t = scope('shell');
 
 const UpstreamAgentsPage = deferred(() => import('./upstream/UpstreamAgentsPage'));
 

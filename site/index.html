@@ -1,6 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script>
+    // Hide the default language until another saved language has loaded.
+    try {
+      const saved = localStorage.getItem('corgi.site.locale');
+      if (saved && saved !== document.documentElement.lang) document.documentElement.dataset.localePending = '';
+    } catch {}
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Corgi — Enterprise Agent Gateway (A2A v1.0 &amp; MCP)</title>
@@ -58,8 +65,7 @@
       </nav>
       <div class="frame-actions" id="site-actions">
         <div class="locale-switch" role="group" aria-label="Language switcher" data-i18n-aria="a11y.langSwitch">
-          <button type="button" class="locale-btn active" data-locale="en" aria-pressed="true">EN</button>
-          <button type="button" class="locale-btn" data-locale="zh-TW" aria-pressed="false">繁中</button>
+          <!-- locales: scripts/build-site.mjs lists locales/manifest.json here -->
         </div>
         <a class="nav-demo" href="./demo/" data-nav-demo="true">
           <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
@@ -70,7 +76,7 @@
           <span>GitHub</span>
         </a>
       </div>
-      <button class="frame-toggle" id="nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="site-nav site-actions">
+      <button class="frame-toggle" id="nav-toggle" type="button" aria-label="Open navigation menu" data-i18n-aria="a11y.openNav" aria-expanded="false" aria-controls="site-nav site-actions">
         <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
     </div>
@@ -143,7 +149,7 @@
         <div class="section-head section-head-row">
           <div>
             <h2 data-i18n="wb.title">Workbench preview</h2>
-            <p data-i18n="wb.desc">This preview uses synthetic data. Open Dual review, find the request from engineer.lin and select 核准 (Approve) to open the confirmation dialog.</p>
+            <p data-i18n="wb.desc">This preview uses synthetic data. Open Dual review, find the request from engineer.lin and select Approve to open the confirmation dialog.</p>
           </div>
           <div class="wb-head-actions">
             <button type="button" data-reset-preview data-i18n="wb.rvReset">Reset preview</button>
@@ -289,6 +295,7 @@
   </footer>
 
   <div class="toast" role="status" aria-live="polite" aria-atomic="true" data-toast hidden></div>
+  <span data-locale-failed data-i18n="locale.failed" hidden>Could not load that language. Try again.</span>
 
   <script type="module" src="./app.js"></script>
 </body>

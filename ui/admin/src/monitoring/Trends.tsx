@@ -3,10 +3,11 @@ import { DataTable } from '../components/DataTable';
 import { useReport } from './adapter';
 import { Chart } from './Chart';
 import { NamesContext, Status } from './Common';
-import { t } from '../i18n/monitoring';
 import { clock, duration, metrics, number, percent, rate, sample, countTitle, unit } from './format';
-import { inline, perLocale } from '../i18n/locale';
 import type { Level, Query, Row, Summary, HeatCell } from './types';
+import { inline, perLocale, scope } from '../i18n';
+
+const t = scope('monitoring');
 
 function Heatmap({ daily, weekly, zone }: { daily?: HeatCell[]; weekly?: HeatCell[]; zone: string }) {
   const [week, set] = useState(false);

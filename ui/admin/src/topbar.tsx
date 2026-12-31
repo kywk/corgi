@@ -1,8 +1,10 @@
 import { NavIcon, SidebarIcon } from './brand';
 import type { Navigation } from './sidebar';
-import { t } from './i18n/shell';
 import { navigate } from './router';
 import type { ActiveScope, Option } from './scope';
+import { scope } from './i18n';
+
+const t = scope('shell');
 
 /** 清單尚未載入時保留目前的值，避免選單先顯示成別的項目。 */
 function Unlisted({ id, options }: { id: string; options: Option[] }) {

@@ -28,10 +28,10 @@ function respond(method: string, url: URL, body: unknown): Response {
     return new Response(null, { status: 204 });
   }
   const role = roleOf(sessionStorage.getItem(storageKey));
-  if (!role) throw new DemoProblem(401, 'Unauthorized', '請選擇示範身分登入。');
+  if (!role) throw new DemoProblem(401, 'Unauthorized', 'sign_in_required');
   if (onSession) return session(role);
   const reading = method === 'GET' || url.pathname === '/v1/admin/monitoring/exports';
-  if (!reading && role === 'audit') throw new DemoProblem(403, 'Forbidden', '稽核角色僅具唯讀權限，無法異動資料。');
+  if (!reading && role === 'audit') throw new DemoProblem(403, 'Forbidden', 'read_only_role');
   return json(answer(method, url, role));
 }
 
@@ -49,8 +49,8 @@ function installDemoFetch() {
       return respond((init?.method ?? request?.method ?? 'GET').toUpperCase(), url, init?.body);
     } catch (error) {
       if (!(error instanceof DemoProblem)) throw error;
-      const { status, title, detail } = error;
-      return json({ status, title, detail }, status);
+      const { status, title, message, code } = error;
+      return json({ status, title, detail: message, code }, status);
     }
   };
 }

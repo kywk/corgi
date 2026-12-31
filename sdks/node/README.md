@@ -21,7 +21,7 @@ const { task } = await client.sendMessage(agent, {
 
 ## 探索與 A2A 1.0
 
-Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。
+Gateway URL 保留部署前綴，省略 /v1。預設請求逾時 30 秒，不跟隨重新導向、不自動重試。呼叫端管理 Bearer 權杖。HTTP 錯誤保留 RFC 9457 的 type、title、status、detail、instance 與原始 JSON，type 預設為 about:blank，status 取自 HTTP 回應。`code` 是原因代碼，`params` 是說明用到的值，兩者都可能沒有。
 
 - `listAgents(projectIdOrSlug, etag[, cursor])` 回傳 data、etag、notModified。首次省略條件值（Go 傳空字串，Java 傳 null）。304 沒有資料，沿用同一身分、專案與分頁的快取。下一頁使用 nextCursor。
 - `getAgent(projectIdOrSlug, alias)` 取得目標的 alias、狀態、各介面網址與輸入格式。`agent.resources` 列出它使用的 Skill 與 Harness 版本。呼叫端依[名片驗證](#名片驗證)核對 Agent Card 簽章，並確認支援 HTTP+JSON 介面。輔助方法依 Gateway 固定名片路徑檢查來源、部署前綴及別名，保留正式專案 ID。

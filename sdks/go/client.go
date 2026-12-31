@@ -51,6 +51,9 @@ type ProblemDetail struct {
 	Body                          Object
 	// RetryAfter is how long a 429 or 503 asks to wait, or zero.
 	RetryAfter time.Duration
+	// Code names the reason and stays stable, or is empty. Params holds the values that Detail uses.
+	Code   string
+	Params Object
 }
 
 func (p *ProblemDetail) Error() string {

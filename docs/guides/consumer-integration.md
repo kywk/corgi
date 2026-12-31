@@ -105,7 +105,7 @@ curl -fsS -H "Authorization: Bearer $CORGI_TOKEN" \
 
 ## 錯誤與重試
 
-[控制面](../../contracts/openapi-v1.json)以 application/problem+json 回報 RFC 9457 錯誤。記錄 status、type、instance。type 目前是 `about:blank`，之後可能提供更明確的 URI。避免記錄憑證及敏感輸入。400 的 detail 會指出不符規格的欄位。401 檢查憑證，403／404 核對授權與發布範圍，409 重新讀取版本或核對冪等鍵。429 依 Retry-After 退避，SDK 的 ProblemDetail 以 `RetryAfter`（Go）或 `retryAfter`（Node.js、Java）提供這個值。三語 SDK 預設每次請求 30 秒，不跟隨重新導向、不自動重試。逾時後若已有 taskId，先查任務，避免重複送件。
+[控制面](../../contracts/openapi-v1.json)以 application/problem+json 回報 RFC 9457 錯誤。記錄 status、type、instance。type 目前是 `about:blank`，之後可能提供更明確的 URI。避免記錄憑證及敏感輸入。400 的 detail 會指出不符規格的欄位。需要依原因處理或自行翻譯時使用 code 與 params，不要比對 detail 的文字。code 的意義不變，清單與原文見契約 ProblemDetail 的 `x-messages`。之後會新增代碼，部分錯誤沒有代碼，兩種情況都改用 status 與 detail。401 檢查憑證，403／404 核對授權與發布範圍，409 重新讀取版本或核對冪等鍵。429 依 Retry-After 退避，SDK 的 ProblemDetail 以 `RetryAfter`（Go）或 `retryAfter`（Node.js、Java）提供這個值。三語 SDK 預設每次請求 30 秒，不跟隨重新導向、不自動重試。逾時後若已有 taskId，先查任務，避免重複送件。
 
 建立子專案的呼叫最多送出一次。送出後連線中斷會回報錯誤，此時子專案可能已建立。以同一個 `Idempotency-Key` 再呼叫一次，或先依 externalProjectId 查回。Go SDK 先前會在重用的連線中斷時自動重送，現在與 Java、Node.js 一致，由呼叫端決定。請求尚未送出時，SDK 仍會改用其他連線。
 

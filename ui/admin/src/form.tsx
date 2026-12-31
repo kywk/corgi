@@ -3,12 +3,14 @@ import { internalFields, rules } from './action-rules';
 import type { Client, Fields, Operation } from './api';
 import { ResourceSelect, resourceKindForTarget, type ResourceKind } from './components/ResourceSelect';
 import { CheckboxGroup, Labelled, RepeatedGroup } from './form-controls';
-import { t } from './i18n/form';
 import { formOf } from './form-read';
 import { isMoney, isNullable, microsPerUnit, primaryType, resolve, type Schema } from './form-schema';
 import { term } from './format';
 import { routes } from './generated/admin-routes';
 import { label } from './labels';
+import { scope } from './i18n';
+
+const t = scope('form');
 
 interface FormContext {
   id: Operation;

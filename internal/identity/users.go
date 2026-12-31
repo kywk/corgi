@@ -78,7 +78,7 @@ func (s *Store) AddUser(ctx context.Context, issuer string, u AdminUser, actor s
 // UpdateUser ends every session of a user it disables.
 func (s *Store) UpdateUser(ctx context.Context, issuer string, q UserUpdate) (AdminUser, error) {
 	if q.Actor == q.ID && q.Enabled != nil && !*q.Enabled {
-		return AdminUser{}, explain.New(ErrProtected, "不能停用自己的帳號。")
+		return AdminUser{}, explain.New(ErrProtected, explain.CannotDisableSelf, nil)
 	}
 	return s.changeUser(ctx, issuer, q, func(tx pgx.Tx) error {
 		if err := lockSuperadmins(ctx, tx); err != nil {
@@ -125,7 +125,7 @@ func (q UserUpdate) linkDirectory(ctx context.Context, tx pgx.Tx, issuer string)
 		return nil
 	}
 	if issuer == "" {
-		return explain.New(ErrInvalid, "這個環境沒有設定公司目錄，不能指定 directorySubject。")
+		return explain.New(ErrInvalid, explain.DirectoryNotConfigured, nil)
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM identity_external_identities WHERE user_id=$1 AND issuer=$2", q.ID, issuer); err != nil {
 		return err
@@ -143,7 +143,7 @@ func (q UserUpdate) linkDirectory(ctx context.Context, tx pgx.Tx, issuer string)
 func userConflict(err error) error {
 	var db interface{ SQLState() string }
 	if errors.As(err, &db) && db.SQLState() == "23505" {
-		return explain.New(err, "帳號 ID、登入名稱或公司目錄的 DN 已被使用。")
+		return explain.New(err, explain.AccountIdentifierTaken, nil)
 	}
 	return err
 }

@@ -41,7 +41,7 @@ func createAdmin(ctx context.Context, args []string, out io.Writer) error {
 	defer pool.Close()
 	ctx = audit.With(ctx, governance.Recorder(governance.Actor{Kind: governance.ActorSystem, ID: "create-admin"}, "createAdmin"))
 	if err = identity.New(pool).CreateFirstAdmin(ctx, q); err != nil {
-		return errors.New(cmp.Or(explain.Detail(err), err.Error()))
+		return errors.New(cmp.Or(explain.Of(err).Detail, err.Error()))
 	}
 	_, err = fmt.Fprintf(out, "已建立 superadmin %s，工作區 %s。\n", q.User.ID, q.Workspace.ID)
 	return err

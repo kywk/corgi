@@ -159,6 +159,19 @@ dialog.wide {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.locale-notice {
+  position: fixed;
+  z-index: 5;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(480px, 100vw - 32px);
+  translate: -50% 0;
+  box-shadow: var(--shadow);
+}
+.locale-notice button { flex: none; }
 .toast span {
   display: block;
   padding: 10px 18px;

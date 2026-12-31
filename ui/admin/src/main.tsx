@@ -3,9 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { ApiError, createClient, type Session } from './api';
 import { DeploymentContext, loadDeployment, unknownDeployment } from './deployment';
 import { SkeletonRows } from './components/feedback';
-import { useLocale } from './i18n/locale';
-import { t } from './i18n/shell';
 import { Login } from './login';
+import { LocaleNotice } from './preferences';
 import { ResourcesContext, createResources } from './resources';
 import { Shell } from './shell';
 import './styles/base.css';
@@ -15,6 +14,9 @@ import './styles/navigation.css';
 import './styles/data.css';
 import './styles/overlay.css';
 import './styles/dogstack.css';
+import { i18n, scope, useLocale } from './i18n';
+
+const t = scope('shell');
 
 function App() {
   const [session, setSession] = useState<Session | null>();
@@ -73,4 +75,5 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+// 語言包就緒後才顯示，避免閃過其他語言。
+void i18n.start().then(() => createRoot(document.getElementById('root')!).render(<><App /><LocaleNotice /></>));

@@ -1,0 +1,30 @@
+{
+  "picked": "{count} selected",
+  "pickedRequired": "{count} selected, select at least one",
+  "copyName": "Copy {name}",
+  "finished": "{title}: done",
+  "copySecret": "Copy this now and store it in your secrets manager. You cannot view it again after closing. If you lose it, you must rotate it.",
+  "savedClose": "I saved it, close",
+  "queryResult": "Query result",
+  "removeRow": "Remove item {count}",
+  "addRow": "Add {name}",
+  "minItems": {
+    "one": "\"{name}\" needs at least {count} item",
+    "other": "\"{name}\" needs at least {count} items"
+  },
+  "unchanged": "No change",
+  "onePerLine": "One per line",
+  "clearCurrent": "Clear current setting",
+  "unsaved": "You have unsaved changes. Discard them?",
+  "keepEditing": "Keep editing",
+  "needs.workspace": "Select a workspace first",
+  "needs.project": "Select a workspace and project first",
+  "optionsFailed": "Could not load options",
+  "optionsLoading": "Loading options…",
+  "searchOptions": "Search options",
+  "noOptions": "No matching options",
+  "reloadOptions": "Reload options",
+  "copy": "Copy",
+  "copied": "Copied",
+  "copyFailed": "Could not copy. Select the text manually"
+}

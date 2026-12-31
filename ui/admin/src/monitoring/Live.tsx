@@ -1,20 +1,22 @@
 import { useContext } from 'react';
 import { DataTable } from '../components/DataTable';
-import { t } from '../i18n/monitoring';
 import { Badge } from '../components/feedback';
 import { NamesContext } from './Common';
 import { clock, duration, known, number, percent, rate, sample, period } from './format';
 import { taskKey, type Open } from './Tasks';
 import type { Live, Snapshot } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 export function OpenAttempts({ live }: { live: Live }) {
   const confirmed = live.running.length;
   const unknown = live.dispatched?.length;
   return (
     <div>
-      {t('dispatchedOpen')}<strong>{unknown == null ? t('unknown') : t('attemptCount', { n: confirmed + unknown })}</strong>
+      {t('dispatchedOpen')}<strong>{unknown == null ? t('unknown') : t('attemptCount', { count: confirmed + unknown })}</strong>
       <small>
-        {t('startConfirmed', { n: confirmed })} · {unknown == null ? t('unconfirmedUnknown') : t('startUnknown', { n: unknown })}
+        {t('startConfirmed', { count: confirmed })} · {unknown == null ? t('unconfirmedUnknown') : t('startUnknown', { count: unknown })}
       </small>
     </div>
   );
@@ -47,15 +49,15 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
     <>
       <div className="mon-grid">
         <div>
-          {t('queued')}<strong>{t('taskCount', { n: live.queued })}</strong>
+          {t('queued')}<strong>{t('taskCount', { count: live.queued })}</strong>
         </div>
         <div>
           {t('longestWait')}<strong>{duration(live.longestWaitSeconds * 1000)}</strong>
         </div>
         <div>
           {t('timeoutRisk')}
-          <strong>{unknownDeadlines && unknownDeadlines === live.activeTasks.length ? t('unknown') : t('taskCount', { n: risk.size })}</strong>
-          <small>{t('riskHelp', { n: unknownDeadlines })}</small>
+          <strong>{unknownDeadlines && unknownDeadlines === live.activeTasks.length ? t('unknown') : t('taskCount', { count: risk.size })}</strong>
+          <small>{t('riskHelp', { count: unknownDeadlines })}</small>
         </div>
         <OpenAttempts live={live} />
       </div>
@@ -178,13 +180,13 @@ export function Load({ live, zone, open, compact = false }: { live: Live; zone: 
                   const minutes = (Date.parse(s.window.end) - Date.parse(s.window.start)) / 60000;
                   return (
                     <>
-                      {t('lastMinutes', { value: number(minutes), n: minutes })}
+                      {t('lastMinutes', { value: number(minutes), count: minutes })}
                       <small>{period(s.window, zone)}</small>
                     </>
                   );
                 },
               },
-              { key: 'count', label: t('completed'), numeric: true, render: (s) => t('taskCount', { n: s.completed }) },
+              { key: 'count', label: t('completed'), numeric: true, render: (s) => t('taskCount', { count: s.completed }) },
               { key: 'throughput', label: t('completedPerMinute'), numeric: true, render: (s) => number(s.completedPerHour / 60) },
               {
                 key: 'rate',

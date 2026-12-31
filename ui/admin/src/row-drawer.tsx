@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { t } from './i18n/list';
 import { ResourceMonitor } from './monitoring/Monitoring';
 import type { Fields } from './api';
 import { renderCell } from './cells';
@@ -12,6 +11,9 @@ import { label } from './labels';
 import { MountChanges, type MountChange } from './mount-changes';
 import { context, isDanger, relatedActions, rowTitle, type Action, type Page, type Related } from './pages';
 import { useResource } from './resources';
+import { scope } from './i18n';
+
+const t = scope('list');
 
 function RelatedList({
   related,

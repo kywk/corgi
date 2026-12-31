@@ -1,11 +1,12 @@
 import { useContext, useState } from 'react';
 import { loginMessage, message, type Client, type Session } from './api';
-import splashSmall from './assets/brand/login-art-960.webp';
-import splash from './assets/brand/logo.webp';
+import hero from './assets/brand/hero.webp';
 import { NavIcon } from './brand';
 import { PreferencesButton } from './preferences';
 import { DeploymentContext } from './deployment';
-import { t } from './i18n/shell';
+import { scope } from './i18n';
+
+const t = scope('shell');
 
 function TokenFields({ demo }: { demo?: boolean }) {
   const demoFill = import.meta.env.VITE_DEMO_MODE === '1' && Boolean(demo);
@@ -82,15 +83,6 @@ function AccountFields({ demo, selectedRole }: { demo?: boolean; selectedRole?: 
   );
 }
 
-function Splash() {
-  return (
-    <picture>
-      <source type="image/webp" srcSet={`${splashSmall} 960w, ${splash} 1672w`} sizes="(max-width: 800px) 100vw, 55vw" />
-      <img className="splash" alt="" src="./brand/login-art.png" width={1672} height={941} fetchPriority="high" />
-    </picture>
-  );
-}
-
 export function Login({ client, login, notice }: { client: Client; login: (session: Session) => void; notice?: unknown }) {
   const deployment = useContext(DeploymentContext);
   const { tokenLogin, accountLogin } = deployment;
@@ -150,7 +142,7 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
     <main className="login">
       <PreferencesButton />
       <section className="login-brand ds-art">
-        <Splash />
+        <img className="splash" alt="" src={hero} width={1280} height={720} fetchPriority="high" />
         <strong>Corgi</strong>
         <span>{t('product')}</span>
       </section>

@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
 import type { Fields } from './api';
-import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { formatMicros, term } from './format';
 import { useResource } from './resources';
+import { scope } from './i18n';
+
+const t = scope('list');
 
 /** 專案清單本身沒有預算，從成本報表併入每一列。 */
 export function useCostBudgets(rows: Fields[], workspaceId: string, enabled: boolean): Fields[] {

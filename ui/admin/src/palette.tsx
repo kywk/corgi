@@ -1,8 +1,10 @@
 import { useId, useRef, useState, type RefObject } from 'react';
 import { Modal } from './components/Modal';
-import { t } from './i18n/shell';
 import type { NavigationPage as Page } from './pages';
 import { navigate, pageLink, type Route } from './router';
+import { scope } from './i18n';
+
+const t = scope('shell');
 
 interface Entry {
   id: string;

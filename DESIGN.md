@@ -1,5 +1,5 @@
 ---
-design-version: 1.5.0
+design-version: 1.6.0
 navigation-pattern: sidebar
 ---
 
@@ -13,9 +13,9 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 
 ## 品牌與登入
 
-[完整 logo](ui/admin/src/assets/brand/logo.webp) 與[登入原圖](ui/admin/public/brand/login-art.png)沿用同一幅正式插畫。圖上的數字僅屬插畫，總覽展示實際資料。[導覽 mark](ui/admin/public/brand/mark.svg) 與 [favicon](ui/admin/public/brand/favicon.svg) 都直接使用核准的 corgi.svg，不加白色外框。
+登入頁與 README 使用同一幅 HERO。[登入插畫](ui/admin/src/assets/brand/hero.webp)由[原圖](docs/assets/brand/hero.png)縮為寬 1280px 的 WebP，更換 HERO 時一併重新產生。[導覽 mark](ui/admin/public/brand/mark.svg) 與 [favicon](ui/admin/public/brand/favicon.svg) 都直接使用核准的 corgi.svg，不加白色外框。
 
-桌面左側 55% 淡品牌底色（`.ds-art`，插畫融入底色），完整顯示插畫、Corgi 與 Agent Gateway 管理台。右側用面板底色，表單最大 400px，欄位與按鈕至少 48px。800px 以下上下排列，窄版高度不足 741px 時收起插畫，保留品牌與表單。依部署設定提供企業帳號或管理權杖，錯誤在表單內說明。右上角「顯示設定」開啟主題選單，窄版在插畫上方預留按鈕位置。登入保留可用深連結。
+桌面左側 55% 為 `.ds-art`，兩種主題都用淡品牌底色與深色字，置中完整顯示插畫、Corgi 與 Agent Gateway 管理台。右側隨主題使用面板底色，表單最大 400px，欄位與按鈕至少 48px。800px 以下上下排列，窄版高度不足 741px 時收起插畫，保留品牌與表單。依部署設定提供企業帳號或管理權杖，錯誤在表單內說明。右上角「顯示設定」開啟主題選單，窄版在插畫上方預留按鈕位置。登入保留可用深連結。
 
 ## 色票與密度
 
@@ -29,7 +29,7 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 | --rail | 34% 品牌色與 66% #091629 混色 | #0C1B24，右側加分隔線 |
 | --sidebar-width、--sidebar-collapsed-width、--header-height | 248、68、64px | 相同 |
 | --control | #8291A3 | --ds-dark-field |
-| --ds-art-ground | 淡品牌底色 | 共用 `--ds-dark-art`，文字 #11161B |
+| --ds-art-ground | #ECF3F5 | 相同 |
 
 狀態色、焦點、字型、字級、圓角與控制項高度取自 DogStack。桌面內容外距 24px，760px 以下 16px。導覽圖示 20px，清單列至少 40px，多行資訊可增高。字型不從 CDN 下載。
 
@@ -44,12 +44,13 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 
 ### 介面語言
 
-- 管理台提供繁體中文與英文，規則見 DogStack 的雙語章節。語言狀態只讀寫 `window.dogstackLocale`，切換立即套用，選單保持開啟，未送出的輸入保留。
-- 文字放在 `src/i18n/`，依畫面分檔。每個檔案有 `zh` 與 `en` 兩份對照表，型別與測試確保鍵和參數一致。條件判斷與送出值只用代碼，不用譯文。
-- 契約的列舉值集中在 `i18n/terms.ts`，欄位名稱在 `i18n/labels.ts`。沒有收錄的代碼照原文顯示。
-- Gateway 的錯誤沒有代碼，`detail` 照原文顯示。使用者資料、Agent 產出、JSON 與 Demo 合成資料不翻譯。CSV 欄名維持契約欄位，不隨語言改變。
-- 監控報表的時間固定用 `YYYY-MM-DD HH:mm:ss` 並標示時區，其他日期依介面語言格式化。
-- Agent、Harness、Access Client、API Key、MCP、A2A、Token 兩種語言寫法相同。其他產品用語：
+- 管理台提供繁體中文與英文，規則見 DogStack 的語言章節。語言狀態只讀寫 `window.dogstackLocale`，切換立即套用，選單保持開啟，未送出的輸入保留。
+- 文字放在 `ui/admin/locales/<語言>/<功能>.json`，由 DogStack 的 `dogstack-i18n.js` 讀取。原文與預設語言是繁體中文。畫面以 `scope('功能')` 取得 `t()`，鍵先查該功能，再查 `common.json`。條件判斷與送出值只用代碼，不用譯文。
+- 新增語言時建立同名的檔案、加進 `manifest.json`，並在 `index.html` 與 `demo.html` 的 `data-locales` 列出，不必改程式。月份寫法、列舉分隔與句中名稱的大小寫由各語言包的 `common.json` 以 `format.` 開頭的鍵決定。`npm run check:locales` 核對鍵、參數與清單，已納入建置。
+- 預設語言隨主程式載入，其他語言各一個檔案，選用後才下載，載入完成才換畫面。失敗時維持目前語言並提供重試。
+- 契約的列舉值集中在 `terms.json`，欄位名稱在 `labels.json`。沒有收錄的代碼照原文顯示。
+- Gateway 的錯誤附 `code` 與 `params` 時，由 `server.json` 顯示譯文。沒有代碼或譯文時照原文顯示，中文介面一律用原文。代碼與原文定義在 `internal/platform/explain`，測試確保與契約的 `x-messages` 一致。Demo 的錯誤使用 `demo.json`。
+- 使用者資料、Agent 產出、JSON 與 Demo 合成資料不翻譯。CSV 欄名維持契約欄位，不隨語言改變。
 
 | 中文 | English | 中文 | English |
 |---|---|---|---|
@@ -121,19 +122,20 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 | `styles/` | 管理台樣式，最後載入 `dogstack.css` |
 | `upstream/`、`monitoring/` | 上游 Agent 與監控的專屬畫面 |
 | `demo/`、`demoFetch.ts` | Demo 的合成資料與請求攔截。回應型別取自契約，每個讀取操作都要有資料，缺漏時編譯失敗 |
+| `i18n/`、`../locales/` | 語言包的讀取與各語言的文字 |
 | `generated/` | 由契約產生，不手改 |
 
 ## 驗收與聯動
 
-以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，並在 1440 與 390px 核對主題切換、記住選擇、跟隨系統與深色文字對比，以及語言切換與逐頁英文介面（殘留中文、截斷），另行驗證實際 Gateway 授權。
+以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，並在 1440 與 390px 核對主題切換、記住選擇、跟隨系統與深色文字對比，以及語言切換、下載失敗重試與逐頁英文介面（殘留中文、截斷），另行驗證實際 Gateway 授權。
 
 登入與未收錄於 DogStack 的共用規則異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。
 
 ## 官網設計規範 / Website Design Specification
 
 ### 1. 原始碼與建置入口 / Source & Build Entrypoint
-- **繁體中文**：官方網站原始碼位於 `site/`（`index.html`、`styles.css`、`frame.css`、`app.js`、`assets/brand/`），建置入口為 `node scripts/build-site.mjs --out _site`，會一併建置 `ui/admin` 合成資料示範版（`ui/admin/vite.demo.config.ts`）至 `_site/demo/`；靜態檢查執行 `node scripts/verify-site.mjs --dir _site`。
-- **English**: The official website source lives in `site/` (`index.html`, `styles.css`, `frame.css`, `app.js`, `assets/brand/`). `node scripts/build-site.mjs --out _site` assembles the static site and bundles the isolated synthetic Admin Demo (`ui/admin/vite.demo.config.ts`) into `_site/demo/`; `node scripts/verify-site.mjs --dir _site` validates the built artifact.
+- **繁體中文**：官方網站原始碼位於 `site/`（`index.html`、`styles.css`、`frame.css`、`app.js`、`locales/`、`assets/brand/`），建置入口為 `node scripts/build-site.mjs --out _site`，會一併建置 `ui/admin` 合成資料示範版（`ui/admin/vite.demo.config.ts`）至 `_site/demo/`；靜態檢查執行 `node scripts/verify-site.mjs --dir _site`。
+- **English**: The official website source lives in `site/` (`index.html`, `styles.css`, `frame.css`, `app.js`, `locales/`, `assets/brand/`). `node scripts/build-site.mjs --out _site` assembles the static site and bundles the isolated synthetic Admin Demo (`ui/admin/vite.demo.config.ts`) into `_site/demo/`; `node scripts/verify-site.mjs --dir _site` validates the built artifact.
 
 - 使用 Playwright 與 Chrome，從本機伺服器驗證建置結果。With Playwright and Chrome, serve the build locally and run `node scripts/verify-site-browser.mjs http://127.0.0.1:8080/`.
 
@@ -161,16 +163,16 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
   - Viewports `< 1280px` collapse into a responsive menu (`#nav-toggle`) supporting click-outside and `Escape` dismissal with focus restoration and zero horizontal overflow at `1440x900` and `390x844`.
 
 ### 3. 首頁內容與順序 / Homepage content and order
-- **繁體中文**：保留五段錨點。首屏 `#top` 用短標題說明能控制哪些應用程式可用哪些 Agent，一句說明如何依專案授權路由。保留品牌插畫，主按鈕開啟 Demo，次按鈕前往快速開始。`#core-value` 最多三個短例，涵蓋專案隔離、雙人覆核與任務追蹤。省略重複徽章和痛點清單。`#workbench` 以雙語功能分頁切換同一個 iframe 內的管理台 Demo，Demo 語言跟著官網，隱藏側欄，保留專案切換、覆核與重設，預覽角色與完整 Demo 分開。`#architecture` 用預設收合的原生 `<details>` 說明路由、模型責任邊界與部署模式。`#quickstart` 提供三步驟、可複製指令與指南。初始 HTML 與英文詞典一致，繁中切換保留互動狀態。
+- **繁體中文**：保留五段錨點。首屏 `#top` 用短標題說明能控制哪些應用程式可用哪些 Agent，一句說明如何依專案授權路由。保留品牌插畫，主按鈕開啟 Demo，次按鈕前往快速開始。`#core-value` 最多三個短例，涵蓋專案隔離、雙人覆核與任務追蹤。省略重複徽章和痛點清單。`#workbench` 以雙語功能分頁切換同一個 iframe 內的管理台 Demo，Demo 語言跟著官網，隱藏側欄，保留專案切換、覆核與重設，預覽角色與完整 Demo 分開。`#architecture` 用預設收合的原生 `<details>` 說明路由、模型責任邊界與部署模式。`#quickstart` 提供三步驟、可複製指令與指南。初始 HTML 與英文語言包一致，繁中切換保留互動狀態。
 - **English**: Keep five anchors in order. At `#top`, state which agents an app can use and explain project authorization in one sentence. Keep the illustration, lead with Live Demo and offer Quick Start as the only secondary action. Limit `#core-value` to three short examples covering project isolation, peer approval and task tracing. Omit duplicate badges and pain lists. At `#workbench`, bilingual tabs switch views in one Demo iframe that follows the website language. Hide the sidebar, keep project selection, reviews and reset, and isolate the preview role from the full Demo. Put routing, model responsibilities and deployment modes in a closed native `<details>` at `#architecture`. End with three steps, copyable commands and guides at `#quickstart`. Initial HTML matches the English dictionary. Language changes preserve interaction state.
 
 ### 4. 雙語範圍、零外部 CDN 與多角色 Demo 登入 / Bilingual Scope, Zero CDN & Role-Selector Demo
 - **繁體中文**：
-  - 官網預設以英文載入（`<html lang="en">`），點擊頂列 `繁中` 即時切換全頁至繁體中文（`<html lang="zh-Hant-TW">`），雙語範圍涵蓋官網與本 `DESIGN.md`。內嵌 Demo 以 `?lang=` 固定語言並在切換時同步，不改動管理台自己的語言選擇。
+  - 官網預設以英文載入（`<html lang="en">`），點擊頂列 `繁中` 即時切換全頁至繁體中文（`<html lang="zh-TW">`），雙語範圍涵蓋官網與本 `DESIGN.md`。內嵌 Demo 以 `?lang=` 固定語言並在切換時同步，不改動管理台自己的語言選擇。官網文字放在 `site/locales/`，格式與管理台相同，語言按鈕由建置腳本依 `manifest.json` 產生（按鈕文字取 `short`），只下載目前語言。
   - 嚴禁載入任何外部 CDN 字體或腳本（`Inter`、`Noto Sans TC` 與系統字體依序備援）。
   - `Live Demo`（`./demo/`）採純前端合成資料攔截（`ui/admin/src/demoFetch.ts`），僅在傳入 `demoIdentities` 時於登入頁顯示 `<select id="demo-identity">`，提供 `Super Admin`（`superadmin`）、`Workspace Admin`（`workspace admin`）與 `Auditor (Read-Only)`（`audit`）三種 `WorkspaceRole` 登入體驗，不影響正式生產建置與其他管理台頁面。
 - **English**:
-  - The homepage loads in English (`<html lang="en">`) by default and switches all website sections, preview controls and website aria labels to Traditional Chinese (`zh-Hant-TW`) in-place when clicking `繁中`. Bilingual alignment is scoped to the homepage and `DESIGN.md`; the embedded Demo pins its language with `?lang=` and follows later switches without changing the console's saved choice.
+  - The homepage loads in English (`<html lang="en">`) by default and switches all website sections, preview controls and website aria labels to Traditional Chinese (`zh-TW`) in-place when clicking `繁中`. Bilingual alignment is scoped to the homepage and `DESIGN.md`; the embedded Demo pins its language with `?lang=` and follows later switches without changing the console's saved choice. Website text lives in `site/locales/` in the console's pack format. The build script generates the language buttons from `manifest.json`, using `short` as the label, and only the current language is downloaded.
   - Zero external CDN fonts or scripts are allowed.
   - `Live Demo` (`./demo/`) runs an isolated synthetic-data build (`ui/admin/src/demoFetch.ts`). Only when `demoIdentities` is supplied does `login.tsx` render `<select id="demo-identity">` for `superadmin`, `workspace admin`, and `audit` (`WorkspaceRole`), preserving production login and core admin pages untouched.
 

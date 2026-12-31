@@ -17,6 +17,9 @@ type ProblemDetail struct {
 	Status   int    `json:"status"`
 	Detail   string `json:"detail,omitempty"`
 	Instance string `json:"instance,omitempty"`
+	// Code and Params identify the reason, so clients can translate Detail.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func WriteProblem(w http.ResponseWriter, p ProblemDetail) {

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { localeChunks } from './scripts/locale-chunks.ts';
 import { precompress } from './scripts/precompress.ts';
 
 const proxy = {
@@ -11,7 +12,7 @@ const proxy = {
 
 export default defineConfig({
   plugins: [react(), precompress()],
-  build: { target: 'es2023', modulePreload: { polyfill: false } },
+  build: { target: 'es2023', modulePreload: { polyfill: false }, rolldownOptions: { output: localeChunks } },
   base: './',
   server: {
     port: 5174, strictPort: true, proxy,

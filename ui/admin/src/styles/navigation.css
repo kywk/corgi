@@ -105,6 +105,8 @@ body:has(#sidebar[open]) { overflow: hidden; }
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
+.utilities .alert { flex-direction: column; align-items: stretch; }
+.utilities .alert button { justify-content: center; }
 #sidebar .utilities small { padding-top: 6px; color: var(--ink-soft); }
 .utilities section { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .utilities :is(a, button:not(.ds-option), .identity) {

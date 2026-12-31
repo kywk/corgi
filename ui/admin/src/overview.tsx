@@ -1,4 +1,3 @@
-import { t } from './i18n/shell';
 import { Monitoring } from './monitoring/Monitoring';
 import type { ReactNode } from 'react';
 import type { Fields, KeyEntry } from './api';
@@ -10,6 +9,9 @@ import { matchesKeyLifecycle } from './keys/key-lifecycle';
 import { useResource } from './resources';
 import { formatRoute } from './router';
 import { useScopeNames } from './scope-names';
+import { scope } from './i18n';
+
+const t = scope('shell');
 
 type Scope = { workspaceId: string; projectId: string };
 const shownItems = 5;
@@ -54,7 +56,7 @@ function Task({
           );
         })}
       </ul>
-      {items.length > shownItems && <a href={formatRoute({ page, ...scope, filter })}>{t('viewAll', { n: items.length })}</a>}
+      {items.length > shownItems && <a href={formatRoute({ page, ...scope, filter })}>{t('viewAll', { count: items.length })}</a>}
     </section>
   );
 }

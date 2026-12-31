@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal } from '../components/Modal';
 import { Tabs, type Tab } from '../components/Tabs';
-import { t } from '../i18n/monitoring';
 import type { MonitorPage } from '../pages';
 import { formatRoute, navigate, useFilters, useRoute } from '../router';
 import { useReport } from './adapter';
@@ -17,6 +16,9 @@ import { outcomes, reasonText } from './format';
 import { range } from './period';
 import type { Level, Query, Responses, Scope, Row } from './types';
 import './monitoring.css';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 type Section = 'compare' | 'trend' | 'spread' | 'alerts';
 const sections: Tab<Section>[] = [
@@ -113,7 +115,7 @@ function Detail({ query, level, open }: View) {
           <h3>{t('failureReasons')}</h3>
           <p>
             {Object.entries(d.current.failureReasons)
-              .map(([reason, count]) => t('reasonCount', { reason: reasonText(reason), n: count }))
+              .map(([reason, count]) => t('reasonCount', { reason: reasonText(reason), count: count }))
               .join(' · ') || t('failureReasons.empty')}
           </p>
           <Insights query={query} open={open} />

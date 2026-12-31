@@ -1,8 +1,10 @@
 import { hasCapacity, OpenAttempts } from './Live';
 import { DataTable } from '../components/DataTable';
-import { t } from '../i18n/monitoring';
 import { basis, clock, duration, levels, metrics, missing, missingReason, number, outcomes, percent, period, rate, sample, countTitle } from './format';
 import type { Distribution, Level, Summary, Live } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 export type Stats = { current: Summary; previous?: Summary; level: Level; zone: string; completeSince?: Summary['completeSince'] };
 export function Totals({
@@ -131,7 +133,7 @@ export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
         {Object.entries(results.outcomes ?? {})
           .map(([key, n]) => (outcomes[key] ?? key) + ' ' + n)
           .join(' · ')}{' '}
-        · {t('consecutiveFailures', { n: s.consecutiveFailures })}
+        · {t('consecutiveFailures', { count: s.consecutiveFailures })}
       </p>
       <h3>{t('durations')}</h3>
       <Durations summary={s} />
@@ -147,7 +149,7 @@ export function Breakdown({ current: s, level, zone, completeSince }: Stats) {
             peak: c.peakConcurrency,
             idle: seconds(c.averageIdleSeconds),
             saturated: seconds(c.saturatedSeconds),
-            n: c.saturationPeriods,
+            count: c.saturationPeriods,
             longest: seconds(c.longestHighLoadSeconds),
           })}
         </p>

@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import type { Client } from '../api';
-import { t } from '../i18n/upstream';
 import { ErrorNotice, toast } from '../components/feedback';
 import { Labelled } from '../form-controls';
 import { AuthFields, authConfig, authValues, type AgentPath, type AuthValues } from './auth-fields';
 import { CardProbe } from './CardProbe';
 import type { ProbeUpstreamAgentResponse, UpstreamAgentDetail } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 const defaultCard = (endpoint: string) => (endpoint ? `${endpoint.replace(/\/+$/, '')}/.well-known/agent-card.json` : '');
 
@@ -119,7 +121,7 @@ function useSettings({ client, path, detail, onSaved, onDirty }: TabProps) {
       const updated = await client.call('updateUpstreamAgent', { path: { ...path, agentId: detail.id }, body });
       set({ credential: '', clear: false, reread: false });
       mark(false);
-      toast(t('settings.saved', { n: updated.revision }));
+      toast(t('settings.saved', { count: updated.revision }));
       onSaved(updated);
     } catch (err) {
       setError(err);

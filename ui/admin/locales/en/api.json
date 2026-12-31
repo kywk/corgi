@@ -1,0 +1,23 @@
+{
+  "paramRequired": "Enter {name}",
+  "status.400": "Check the fields and try again.",
+  "status.401": "Your session has expired. Sign in again.",
+  "status.403": "Your role does not have this permission. Contact your workspace admin.",
+  "status.404": "Item not found. It may have been deleted or may be outside the current scope.",
+  "status.409": "This item has changed. Refresh, review the content, and try again.",
+  "status.422": "Check the fields and try again.",
+  "status.429": "Too many requests. Try again shortly.",
+  "status.502": "The admin service is unavailable. Try again later.",
+  "status.503": "The admin service is unavailable. Try again later.",
+  "status.504": "The admin service did not respond in time. Try again later.",
+  "serverError": "The admin service ran into an error. Try again later.",
+  "withStatus": "{text}{detail} (HTTP {status})",
+  "offline": "Cannot reach the admin service. Check your network and try again.",
+  "login.invalid": "Incorrect account, password, or admin token. Check and try again.",
+  "login.tooMany": "Too many failed sign-ins. Try again later.",
+  "login.disabled": "This sign-in method is not enabled here. Use another method.",
+  "invalidId": "Invalid ID",
+  "aborted": "Request canceled",
+  "requestFailed": "Admin service request failed",
+  "badResponse": "The admin service returned an invalid response"
+}

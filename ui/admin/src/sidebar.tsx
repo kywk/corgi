@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message, type Client } from './api';
 import { CorgiMark, NavIcon } from './brand';
-import { t } from './i18n/shell';
 import type { NavigationPage as Page } from './pages';
 import { Preferences } from './preferences';
 import { pageLink, type Route } from './router';
+import { scope } from './i18n';
+
+const t = scope('shell');
 
 const preference = 'corgi.sidebar';
 function readPreference() {

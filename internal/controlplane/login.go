@@ -101,7 +101,7 @@ func (a Admin) verify(ctx context.Context, c credentials) (string, error) {
 	}
 	user, err := c.check(ctx)
 	if errors.Is(err, identity.ErrDenied) {
-		return "", explain.New(err, "帳號、密碼或管理權杖不正確。")
+		return "", explain.New(err, explain.LoginRejected, nil)
 	}
 	if a.Limits != nil {
 		settle := context.WithoutCancel(ctx)
@@ -140,7 +140,7 @@ func (a Admin) reserve(ctx context.Context, c credentials) error {
 	if source.First || account.First {
 		a.recordBlocked(ctx, c, wait)
 	}
-	return explain.New(loginBlocked{wait}, "登入失敗次數過多，請稍後再試。")
+	return explain.New(loginBlocked{wait}, explain.LoginBlocked, nil)
 }
 
 // recordBlocked runs once per limit and window. The Gateway is the actor,

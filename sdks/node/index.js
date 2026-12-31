@@ -18,6 +18,9 @@ export class ProblemDetail extends Error {
     this.title = body?.title
     this.detail = body?.detail
     this.instance = body?.instance
+    // Stable name of the reason, and the values that detail uses. Both can be absent.
+    this.code = body?.code
+    this.params = body?.params
     this.body = body
     // Seconds that a 429 or 503 asks to wait.
     this.retryAfter = /^\d+$/.test(retryAfter ?? '') ? Number(retryAfter) : undefined

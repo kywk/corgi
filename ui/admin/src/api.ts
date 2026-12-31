@@ -1,6 +1,8 @@
-import { t } from './i18n/api';
 import type { components, operations } from './generated/api-types';
 import { routes } from './generated/admin-routes';
+import { i18n, join, scope } from './i18n';
+
+const t = scope('api');
 
 export type Session = components['schemas']['AdminSession'];
 export type ProblemDetail = components['schemas']['ProblemDetail'];
@@ -25,9 +27,19 @@ export class ApiError extends Error {
 }
 const statusMessages = t.group('status.');
 
+/** Gateway 的說明。依代碼顯示目前語言，沒有代碼或譯文時照原文。 */
+function explanation({ code, params, detail }: ProblemDetail) {
+  if (!detail) return undefined;
+  // 展示站的模擬 API 使用自己的代碼，不在 Gateway 清單內。
+  if (import.meta.env.VITE_DEMO_MODE === '1' && code?.startsWith('demo.')) return i18n.t(code);
+  const values = Object.entries(params ?? {}).map(([name, value]) => [name, Array.isArray(value) ? join(value) : value]);
+  return i18n.server(code, Object.fromEntries(values), detail);
+}
+
 export function message(error: unknown) {
   if (error instanceof ApiError) {
-    const { status, detail } = error.problem;
+    const { status } = error.problem;
+    const detail = explanation(error.problem);
     const text = statusMessages[status] ?? t('serverError');
     return t('withStatus', { text, detail: detail ? ` ${detail}` : '', status });
   }
@@ -40,7 +52,7 @@ export function loginMessage(error: unknown) {
   if (!(error instanceof ApiError)) return message(error);
   const { status } = error.problem;
   if (status === 401 || status === 403) return t('login.invalid');
-  if (status === 429) return error.problem.detail ?? t('login.tooMany');
+  if (status === 429) return explanation(error.problem) ?? t('login.tooMany');
   if (status === 503) return t('login.disabled');
   return message(error);
 }
@@ -107,6 +119,8 @@ export function createClient(expired: () => void) {
         status: response.status,
         title: typeof problem?.title === 'string' ? problem.title : t('requestFailed'),
         detail: typeof problem?.detail === 'string' ? problem.detail : undefined,
+        code: typeof problem?.code === 'string' ? problem.code : undefined,
+        params: problem?.params,
       });
     }
     if (id === 'logoutAdminSession' || id === 'getAdminSession' || id.startsWith('login')) {

@@ -1,3 +1,4 @@
+import demo from '../../locales/zh-TW/demo.json';
 import type { Operation, Session } from '../api';
 import type { DemoIdentity } from '../deployment';
 import type { operations } from '../generated/api-types';
@@ -21,9 +22,13 @@ type Handler<T> = (request: DemoRequest) => T;
 /** 每個讀取操作都要有回應，新增 API 時漏寫會編譯失敗。監控報表另由 monitoring.ts 對照畫面型別。 */
 type Reads = { [K in Exclude<ReadOperation, 'getAdminSession' | Monitoring>]: Handler<Reply<K>> };
 
+type Reason = keyof typeof demo;
+/** 與 Gateway 相同，附上原文與代碼。 */
 export class DemoProblem extends Error {
-  constructor(readonly status: number, readonly title: string, readonly detail: string) {
-    super(detail);
+  readonly code: string;
+  constructor(readonly status: number, readonly title: string, reason: Reason) {
+    super(demo[reason]);
+    this.code = `demo.${reason}`;
   }
 }
 
@@ -38,8 +43,8 @@ export const sessionFor = (role: DemoRole): Session => ({
   assignments: [{ workspaceId: 'ws_ops', role }],
 });
 
-function allow(role: DemoRole, roles: DemoRole[], detail: string) {
-  if (!roles.includes(role)) throw new DemoProblem(403, 'Forbidden', detail);
+function allow(role: DemoRole, roles: DemoRole[], reason: Reason) {
+  if (!roles.includes(role)) throw new DemoProblem(403, 'Forbidden', reason);
 }
 
 const reads: Reads = {
@@ -65,11 +70,11 @@ const reads: Reads = {
   listConsumerEventDeliveries: () => ({ deliveries: data.deliveries }),
   listAuditEvents: () => ({ events: data.auditEvents }),
   listWorkspaceMembers: ({ role }) => {
-    allow(role, ['superadmin', 'workspace admin'], '此角色無法存取工作區成員管理。');
+    allow(role, ['superadmin', 'workspace admin'], 'members_forbidden');
     return { members: data.members };
   },
   listAdminUsers: ({ role }) => {
-    allow(role, ['superadmin'], '僅平台超級管理員可管理帳號。');
+    allow(role, ['superadmin'], 'accounts_forbidden');
     return { users: data.adminUsers };
   },
 };
@@ -86,7 +91,7 @@ const reports: Record<Monitoring, Handler<unknown>> = {
 
 function decide({ path, role }: DemoRequest, status: 'approved' | 'rejected') {
   const review = data.releaseReviews.find((item) => item.reviewId === path.reviewId);
-  if (!review) throw new DemoProblem(404, 'Not Found', '找不到這筆覆核申請。');
+  if (!review) throw new DemoProblem(404, 'Not Found', 'review_not_found');
   return Object.assign(review, { status, reviewedBy: actors[role], reviewedAt: new Date().toISOString() });
 }
 const writes: Partial<Record<Operation, Handler<unknown>>> = {
@@ -109,5 +114,5 @@ export function answer(method: string, url: URL, role: DemoRole): unknown {
     const path = Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)]));
     return handlers[route.id]?.({ role, path, query: url.searchParams }) ?? { ok: true };
   }
-  throw new DemoProblem(404, 'Not Found', '示範環境沒有這個操作。');
+  throw new DemoProblem(404, 'Not Found', 'unsupported');
 }

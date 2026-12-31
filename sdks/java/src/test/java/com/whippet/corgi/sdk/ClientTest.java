@@ -82,7 +82,7 @@ class ClientTest {
                 } else {
                     status = 403;
                     exchange.getResponseHeaders().set("Retry-After", "7");
-                    body = "{\"title\":\"Denied\",\"status\":403,\"detail\":\"scope\"}";
+                    body = "{\"title\":\"Denied\",\"status\":403,\"detail\":\"scope\",\"code\":\"fields_missing\",\"params\":{\"fields\":[\"id\"]}}";
                 }
                 exchange.sendResponseHeaders(status, body.getBytes(UTF_8).length);
                 exchange.getResponseBody().write(body.getBytes(UTF_8));
@@ -103,6 +103,8 @@ class ClientTest {
             assertEquals(403, error.status);
             assertEquals("Denied", error.title);
             assertEquals("scope", error.detail);
+            assertEquals("fields_missing", error.code);
+            assertEquals("id", error.params.at("/fields/0").asText());
             assertEquals("about:blank", error.type);
             assertEquals(java.time.Duration.ofSeconds(7), error.retryAfter);
         } finally {

@@ -12,18 +12,13 @@
   align-items: center;
   justify-content: center;
   padding: 32px;
-  --ds-art-ground: light-dark(var(--action-soft), var(--ds-dark-art));
+  /* 建置時 light-dark() 會在 :root 展開，這裡直接寫淺色值，兩種主題才會相同。 */
+  --ds-art-ground: #ecf3f5;
   font-size: 16px;
-}
-.login-brand picture {
-  width: min(100%, 88svh, 680px);
 }
 .splash {
   display: block;
-  width: 100%;
-  height: auto;
   object-fit: contain;
-  border-radius: var(--radius-lg);
 }
 .login-brand strong {
   margin: 20px 0 8px;
@@ -32,7 +27,7 @@
   letter-spacing: -.04em;
 }
 .login-brand > span {
-  color: light-dark(var(--action-strong), #11161b);
+  color: #10546a;
 }
 .login form {
   align-self: center;
@@ -62,13 +57,13 @@
   .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   /* 上方留給「顯示設定」，不遮住插畫。 */
   .login-brand { padding: 60px 20px 20px; font-size: 14px; }
-  .login-brand picture { width: min(100%, 34svh, 360px); }
+  .login-brand .splash { width: min(100%, 44svh, 400px); }
   .login-brand strong { font-size: 28px; margin: 10px 0 4px; }
   .login form { align-self: start; }
 }
 @media (max-width: 800px) and (max-height: 740px) {
   .login-brand { flex-direction: row; gap: 12px; padding: 12px; flex-wrap: wrap; }
-  .login-brand picture { display: none; }
+  .login-brand .splash { display: none; }
   .login-brand strong { margin: 0; font-size: 22px; }
   .login form { margin: 20px auto; gap: 16px; }
 }

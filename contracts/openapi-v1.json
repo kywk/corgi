@@ -8470,6 +8470,52 @@
           "instance": {
             "type": "string",
             "format": "uri-reference"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "原因代碼，供用戶端選擇譯文。意義不變，之後會新增。遇到不認得或沒有代碼時顯示 detail。",
+            "x-messages": {
+              "cannot_disable_self": "不能停用自己的帳號。",
+              "directory_not_configured": "這個環境沒有設定公司目錄，不能指定 directorySubject。",
+              "account_identifier_taken": "帳號 ID、登入名稱或公司目錄的 DN 已被使用。",
+              "admin_account_not_found": "沒有這個管理者帳號，請先由 superadmin 建立。",
+              "cannot_change_own_role": "不能調整自己的角色，請其他管理者處理。",
+              "superadmin_only": "只有 superadmin 能授予或變更 superadmin。",
+              "project_outside_workspace": "專案角色中有不屬於這個工作區的專案。",
+              "last_superadmin": "至少要保留一位可登入的 superadmin。",
+              "superadmin_exists": "已有可登入的 superadmin，請由對方在管理台新增管理者。",
+              "mount_limit_exceeded": "每個 Agent 最多掛載 {max} 項資源。",
+              "mount_duplicated": "同一資源只能掛載一個版本。",
+              "mount_too_large": "掛載的全文合計 {total} bytes，超過上限 {max} bytes。",
+              "mount_version_not_found": "這個專案沒有已發布的資源 {resourceId} 第 {revision} 版。",
+              "mount_version_revoked": "「{name}」第 {revision} 版已撤銷，請改掛其他版本。",
+              "mount_resource_archived": "「{name}」已封存，不能新增掛載。",
+              "mount_unsupported": "這個直連 Agent 的 Agent Card 沒有宣告支援 {extension}，送出的 Skill 與 Harness 會被忽略，因此不能掛載。請由 Agent 宣告支援後，以 cardUrl 重新讀取 Card。",
+              "invalid_json": "請求內容不是有效的 JSON。",
+              "body_malformed": "請求內容不符合 API 規格：格式不正確。",
+              "fields_missing": "請求內容不符合 API 規格：缺少 {fields}。",
+              "nested_fields_missing": "請求內容不符合 API 規格：缺少 {parent} 的 {fields}。",
+              "fields_unknown": "請求內容不符合 API 規格：不接受 {fields}。",
+              "nested_fields_unknown": "請求內容不符合 API 規格：不接受 {parent} 的 {fields}。",
+              "field_invalid": "請求內容不符合 API 規格：{field} 的值不正確。",
+              "login_rejected": "帳號、密碼或管理權杖不正確。",
+              "login_blocked": "登入失敗次數過多，請稍後再試。"
+            }
+          },
+          "params": {
+            "type": "object",
+            "description": "detail 用到的值，鍵為 x-messages 中大括號內的名稱。",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [

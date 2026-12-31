@@ -1,13 +1,14 @@
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../i18n/monitoring';
 import { ErrorNotice, SkeletonRows } from '../components/feedback';
 import { useResources } from '../resources';
 import { useScopeNames } from '../scope-names';
 import { ApiError } from '../api';
 import { AccessDenied, pathFor } from './adapter';
 import { clock, missingReason, period } from './format';
-import { useLocale } from '../i18n/locale';
 import type { AgentKey, Meta, Query, Responses, Scope } from './types';
+import { scope, useLocale } from '../i18n';
+
+const t = scope('monitoring');
 
 type Names = { project: (id?: string) => string; agent: (key: AgentKey) => string };
 export const NamesContext = createContext<Names>({ project: (id) => id || t('unknown'), agent: (key) => key.agentId });

@@ -80,7 +80,7 @@ func (s *Store) PutMember(ctx context.Context, q MemberChange) (Member, error) {
 			return err
 		}
 		if !known {
-			return explain.New(pgx.ErrNoRows, "沒有這個管理者帳號，請先由 superadmin 建立。")
+			return explain.New(pgx.ErrNoRows, explain.AdminAccountNotFound, nil)
 		}
 		if err = setRole(ctx, tx, q.UserID, Assignment{Scope{q.WorkspaceID, ""}, q.Role}); err != nil {
 			return err
@@ -126,7 +126,7 @@ func (s *Store) DeleteMember(ctx context.Context, q MemberChange) error {
 // guard returns the current role of the target, or an empty string.
 func (q MemberChange) guard(ctx context.Context, tx pgx.Tx) (string, error) {
 	if q.Actor == q.UserID {
-		return "", explain.New(ErrProtected, "不能調整自己的角色，請其他管理者處理。")
+		return "", explain.New(ErrProtected, explain.CannotChangeOwnRole, nil)
 	}
 	if err := lockSuperadmins(ctx, tx); err != nil {
 		return "", err
@@ -142,7 +142,7 @@ func (q MemberChange) guard(ctx context.Context, tx pgx.Tx) (string, error) {
 	}
 	before := roles[q.UserID]
 	if (q.Role == RoleSuperadmin || before == RoleSuperadmin) && roles[q.Actor] != RoleSuperadmin {
-		return "", explain.New(ErrDenied, "只有 superadmin 能授予或變更 superadmin。")
+		return "", explain.New(ErrDenied, explain.SuperadminOnly, nil)
 	}
 	return before, nil
 }
@@ -162,7 +162,7 @@ func (q MemberChange) saveProjects(ctx context.Context, tx pgx.Tx) error {
  SELECT p.workspace_id,p.project_id,$2,x->>'role' FROM jsonb_array_elements($3::jsonb) x
  JOIN catalog_projects p ON p.workspace_id=$1 AND p.project_id=x->>'projectId'`, q.WorkspaceID, q.UserID, string(data))
 	if err == nil && tag.RowsAffected() != int64(len(q.Projects)) {
-		return explain.New(ErrInvalid, "專案角色中有不屬於這個工作區的專案。")
+		return explain.New(ErrInvalid, explain.ProjectOutsideWorkspace, nil)
 	}
 	return err
 }
@@ -185,7 +185,7 @@ func requireSuperadminLeft(ctx context.Context, tx pgx.Tx) error {
 	var left bool
 	err := tx.QueryRow(ctx, usableSuperadmin).Scan(&left)
 	if err == nil && !left {
-		return explain.New(ErrProtected, "至少要保留一位可登入的 superadmin。")
+		return explain.New(ErrProtected, explain.LastSuperadmin, nil)
 	}
 	return err
 }

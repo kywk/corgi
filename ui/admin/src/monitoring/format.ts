@@ -1,6 +1,7 @@
-import { perLocale } from '../i18n/locale';
-import { t } from '../i18n/monitoring';
 import type { Level, Rate, Summary, WindowRange } from './types';
+import { perLocale, scope } from '../i18n';
+
+const t = scope('monitoring');
 export const missing = () => t('noData');
 const decimal = perLocale((locale) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }));
 export const number = (value?: number | null, unit = '') => (value == null ? missing() : decimal().format(value) + unit);

@@ -1673,6 +1673,12 @@ export interface components {
             detail?: string;
             /** Format: uri-reference */
             instance?: string;
+            /** @description 原因代碼，供用戶端選擇譯文。意義不變，之後會新增。遇到不認得或沒有代碼時顯示 detail。 */
+            code?: string;
+            /** @description detail 用到的值，鍵為 x-messages 中大括號內的名稱。 */
+            params?: {
+                [key: string]: string | number | string[];
+            };
         };
         JsonWebKeySet: {
             keys: components["schemas"]["JsonWebKey"][];

@@ -29,9 +29,17 @@ fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 fs.cpSync(siteDir, outDir, { recursive: true });
 
+// The website uses the same language pack runtime as the console.
+fs.copyFileSync(path.join(adminDir, 'src/i18n/dogstack-i18n.js'), path.join(outDir, 'dogstack-i18n.js'));
+const manifest = JSON.parse(fs.readFileSync(path.join(siteDir, 'locales/manifest.json'), 'utf8'));
+const switcher = manifest.locales.map(({ tag, short }) => {
+  const active = tag === manifest.default;
+  return `<button type="button" class="locale-btn${active ? ' active' : ''}" data-locale="${tag}" aria-pressed="${active}">${short}</button>`;
+}).join('\n          ');
+
 // Keep stable filenames for direct links and version each homepage asset by its bytes.
 const homepage = path.join(outDir, 'index.html');
-const html = fs.readFileSync(homepage, 'utf8').replace(
+const html = fs.readFileSync(homepage, 'utf8').replace(/<!-- locales:.*?-->/, switcher).replace(
   /(?:href|src)="\.\/([^"?#]+\.(?:css|js))"/g,
   (attribute, file) => {
     const hash = createHash('sha256').update(fs.readFileSync(path.join(outDir, file))).digest('hex');

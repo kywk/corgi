@@ -1,11 +1,12 @@
 import { Children, useDeferredValue, useMemo, type ReactNode } from 'react';
 import { ApiError } from './api';
-import { t } from './i18n/list';
 import { ErrorNotice } from './components/feedback';
 import { searchText } from './format';
-import { useLocale } from './i18n/locale';
 import type { Page } from './pages';
 import { navigate, useFilters, useRoute } from './router';
+import { scope, useLocale } from './i18n';
+
+const t = scope('list');
 
 /** 空查詢略過全文索引。輸入下一個字時沿用同一份資料的索引。 */
 export function useRowSearch(rows: readonly unknown[] | undefined, query: string) {

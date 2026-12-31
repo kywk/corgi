@@ -23,7 +23,7 @@ test('Discovery ETag, A2A send and ProblemDetail', async t => {
       assert.equal(JSON.parse(data).message.messageId, 'm')
       return res.end('{"task":{"id":"t"}}')
     }
-    res.writeHead(403, { 'Retry-After': '7' }).end('{"title":"Denied","status":403,"detail":"scope"}')
+    res.writeHead(403, { 'Retry-After': '7' }).end('{"title":"Denied","status":403,"detail":"scope","code":"fields_missing","params":{"fields":["id"]}}')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -36,7 +36,8 @@ test('Discovery ETag, A2A send and ProblemDetail', async t => {
   const result = await client.sendMessage(data.items[0], { message: { messageId: 'm' } })
   assert.equal(result.task.id, 't')
   await assert.rejects(client.getAgent('slug', 'other'), e =>
-    e instanceof ProblemDetail && e.status === 403 && e.detail === 'scope' && e.type === 'about:blank' && e.title === 'Denied' && e.retryAfter === 7)
+    e instanceof ProblemDetail && e.status === 403 && e.detail === 'scope' && e.type === 'about:blank' && e.title === 'Denied' && e.retryAfter === 7 &&
+    e.code === 'fields_missing' && e.params.fields[0] === 'id')
 })
 
 test('receipt binds claims, task and exact output', () => {

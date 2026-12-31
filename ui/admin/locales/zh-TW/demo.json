@@ -1,0 +1,8 @@
+{
+  "sign_in_required": "請選擇示範身分登入。",
+  "read_only_role": "稽核角色僅具唯讀權限，無法異動資料。",
+  "members_forbidden": "此角色無法存取工作區成員管理。",
+  "accounts_forbidden": "僅平台超級管理員可管理帳號。",
+  "review_not_found": "找不到這筆覆核申請。",
+  "unsupported": "示範環境沒有這個操作。"
+}

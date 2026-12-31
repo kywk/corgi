@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type { Client, Fields, Operation } from '../api';
-import { t } from '../i18n/form';
 import { term } from '../format';
 import { useResource } from '../resources';
+import { scope } from '../i18n';
+
+const t = scope('form');
 
 export type ResourceKind = 'workspaces' | 'projects' | 'upstreamAgents' | 'groups' | 'accessClients';
 
@@ -124,7 +126,7 @@ function CheckList({
         {!shown.length && <p>{options.length ? t('noOptions') : empty}</p>}
       </div>
       <output>
-        {t(required && !picked.size ? 'pickedRequired' : 'picked', { n: picked.size })}
+        {t(required && !picked.size ? 'pickedRequired' : 'picked', { count: picked.size })}
       </output>
     </div>
   );

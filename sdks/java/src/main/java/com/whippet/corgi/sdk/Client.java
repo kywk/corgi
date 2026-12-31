@@ -63,6 +63,10 @@ public final class Client {
         public final int status;
         public final String type, title, detail, instance;
         public final JsonNode body;
+        /** Stable name of the reason, or null. */
+        public final String code;
+        /** Values that detail uses. A missing node when there are none. */
+        public final JsonNode params;
         /** How long a 429 or 503 asks to wait, or null. */
         public final Duration retryAfter;
 
@@ -74,6 +78,8 @@ public final class Client {
             title = body.path("title").asText(null);
             detail = body.path("detail").asText(null);
             instance = body.path("instance").asText(null);
+            code = body.path("code").asText(null);
+            params = body.path("params");
             retryAfter = headers.firstValue("Retry-After").filter(value -> value.matches("\\d{1,9}"))
                     .map(value -> Duration.ofSeconds(Long.parseLong(value))).orElse(null);
         }

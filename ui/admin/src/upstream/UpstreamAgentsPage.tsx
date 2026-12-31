@@ -2,7 +2,6 @@ import { Suspense, useMemo, useState } from 'react';
 import type { Client, Fields } from '../api';
 import { renderCell } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
-import { t } from '../i18n/upstream';
 import { Confirm, Empty, SkeletonRows, toast } from '../components/feedback';
 import { searchText } from '../format';
 import { label } from '../labels';
@@ -17,6 +16,9 @@ import { CreateUpstreamModal } from './CreateUpstreamModal';
 import type { UpstreamAgentSummary } from './helpers';
 import { UpstreamAgentDetail, type DetailTab } from './UpstreamAgentDetail';
 import './upstream.css';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 const pollMs = 15_000;
 const fields = (agent: UpstreamAgentSummary) => agent as unknown as Fields;
@@ -165,7 +167,7 @@ export default function UpstreamAgentsPage({ page, client, scope }: PageProps) {
         page={page}
         searchLabel={t('list.search')}
         placeholder={t('list.placeholder')}
-        count={data && t('count', { n: visible.length })}
+        count={data && t('count', { count: visible.length })}
         refreshing={refreshing}
         onReload={reload}
       />

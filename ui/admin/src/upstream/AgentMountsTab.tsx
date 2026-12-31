@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import type { Client } from '../api';
 import { Time } from '../cells';
-import { t } from '../i18n/upstream';
 import { Badge, ErrorNotice, toast } from '../components/feedback';
 import { Labelled } from '../form-controls';
 import { term } from '../format';
 import { useResource } from '../resources';
 import type { AgentPath } from './auth-fields';
 import type { AgentMount, AgentResource, AgentResourceVersion, MountResource, UpstreamAgentDetail } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 export const maxMounts = 16;
 
@@ -30,7 +32,7 @@ function VersionSelect({ item, path, onChange }: { item: Item; path: AgentPath; 
     <select aria-label={t('mount.versionOf', { name: item.name })} value={item.revision} onChange={(e) => onChange(Number(e.target.value))}>
       {options.map((revision) => (
         <option key={revision} value={revision}>
-          {t(revision === item.latestRevision ? 'versionLatest' : 'version', { n: revision })}
+          {t(revision === item.latestRevision ? 'versionLatest' : 'version', { count: revision })}
         </option>
       ))}
     </select>
@@ -89,7 +91,7 @@ function AddMount({ items, path, onAdd }: { items: Item[]; path: AgentPath; onAd
   const free = data?.resources.filter((r) => r.latestRevision > 0 && !items.some((item) => item.resourceId === r.resourceId)) ?? [];
   const chosen = free.find((resource) => resource.resourceId === picked);
   if (error !== undefined) return <ErrorNotice error={error} retry={reload} />;
-  if (items.length >= maxMounts) return <p className="faint">{t('mount.max', { n: maxMounts })}</p>;
+  if (items.length >= maxMounts) return <p className="faint">{t('mount.max', { count: maxMounts })}</p>;
   if (data && !free.length) return <p className="faint">{t('mount.noneFree')}</p>;
   function add() {
     if (!chosen) return;

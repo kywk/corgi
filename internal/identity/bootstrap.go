@@ -32,7 +32,7 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, q FirstAdmin) error {
 			return err
 		}
 		if usable {
-			return explain.New(ErrProtected, "已有可登入的 superadmin，請由對方在管理台新增管理者。")
+			return explain.New(ErrProtected, explain.SuperadminExists, nil)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO identity_workspaces(workspace_id,name,enabled) VALUES($1,$2,true)
  ON CONFLICT(workspace_id) DO UPDATE SET enabled=true`, q.Workspace.ID, q.Workspace.Name); err != nil {

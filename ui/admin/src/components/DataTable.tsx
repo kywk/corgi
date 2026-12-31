@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { inline, perLocale } from '../i18n/locale';
 import { Menu, type MenuItem } from './Menu';
-import { t } from '../i18n/list';
+import { inline, perLocale, scope } from '../i18n';
+
+const t = scope('list');
 
 export interface Column<T> {
   key: string;

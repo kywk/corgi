@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { Client } from '../api';
 import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
-import { t } from '../i18n/upstream';
 import { Badge, Confirm, CopyButton, CopyLine, ErrorNotice, SkeletonRows, toast } from '../components/feedback';
 import { Switch } from '../components/Switch';
 import { useGatewayUrl } from '../deployment';
@@ -19,6 +18,9 @@ import {
   type UpstreamAgentCredential,
   type UpstreamAgentDetail,
 } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 type Snippet = 'mcp' | 'proxy' | 'skill';
 const snippets: { id: Snippet; title: string }[] = [

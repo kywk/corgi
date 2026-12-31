@@ -2,9 +2,10 @@ import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
 import { RawJson } from '../details';
 import { CardCheckResult } from './CardCheck';
-import { join } from '../i18n/locale';
 import type { UpstreamAgentDetail, UpstreamCrewMember } from './helpers';
-import { t } from '../i18n/upstream';
+import { join, scope } from '../i18n';
+
+const t = scope('upstream');
 
 const crewColumns: Column<UpstreamCrewMember>[] = [
   { key: 'name', get label() { return t('crew.member'); }, render: (member) => member.name },

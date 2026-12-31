@@ -7,6 +7,8 @@
 在 ui 目錄執行 npm ci，再執行 npm run generate:api、npm run build 和 npm test。
 [產生器](admin/scripts/generate-api.mjs) 從 [OpenAPI v1](../contracts/openapi-v1.json) 建立型別、首屏路由與表單結構三份檔案，放在 admin/src/generated/。路由收錄監控端點及管理台原始碼引用的操作。契約調整或管理台新增操作後，重新產生並一併提交差異。CI 會重新產生三份檔案並檢查差異。
 
+介面文字放在 `admin/locales/`，建置時由 `npm run check:locales` 核對，規則見[介面語言](../DESIGN.md#介面語言)。管理台與官網各有一份語言包。獨立樣板與 `@agent-gateway/ui` 是單一語言的範例與元件，文字由宿主提供。
+
 登入後從頂列選取工作區與專案。在 Agent 或群組清單送交發布申請，由另一位管理者到「雙人覆核」確認。技能在技能頁儲存草稿後發布。
 
 建置時會為靜態檔預先產生 gzip 與 brotli 版本，由 Gateway 依瀏覽器支援的格式直接回傳。

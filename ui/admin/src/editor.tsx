@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { rules } from './action-rules';
 import type { Client, Fields } from './api';
-import { t } from './i18n/form';
 import { CopyLine, ErrorNotice, SkeletonRows, toast } from './components/feedback';
 import { FormFooter } from './components/FormFooter';
 import { Modal } from './components/Modal';
@@ -13,6 +12,9 @@ import { MountChanges, type MountChange } from './mount-changes';
 import type { Action } from './pages';
 import { useResources } from './resources';
 import { useLeaveGuard } from './unsaved-changes';
+import { scope } from './i18n';
+
+const t = scope('form');
 
 const secretOf = (result: unknown) => {
   const { token, secret } = (result ?? {}) as Fields;

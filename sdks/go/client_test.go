@@ -36,7 +36,7 @@ func TestDiscoveryAndSend(t *testing.T) {
 		default:
 			w.Header().Set("Retry-After", "7")
 			w.WriteHeader(403)
-			w.Write([]byte(`{"title":"Denied","detail":"scope","status":403}`))
+			w.Write([]byte(`{"title":"Denied","detail":"scope","code":"fields_missing","params":{"fields":["id"]},"status":403}`))
 		}
 	}))
 	defer s.Close()
@@ -56,7 +56,8 @@ func TestDiscoveryAndSend(t *testing.T) {
 	}
 	_, err = c.GetAgent(ctx, "slug", "other")
 	var p *ProblemDetail
-	if !errors.As(err, &p) || p.Status != 403 || p.Title != "Denied" || p.Detail != "scope" || p.Type != "about:blank" || p.RetryAfter != 7*time.Second {
+	if !errors.As(err, &p) || p.Status != 403 || p.Title != "Denied" || p.Detail != "scope" || p.Type != "about:blank" || p.RetryAfter != 7*time.Second ||
+		p.Code != "fields_missing" || len(p.Params["fields"].([]any)) != 1 {
 		t.Fatal(err)
 	}
 }

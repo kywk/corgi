@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { message } from '../api';
-import { t } from '../i18n/form';
 import { term, toneOf, type Tone } from '../format';
-import { inline } from '../i18n/locale';
 import { Modal } from './Modal';
+import { inline, scope } from '../i18n';
+
+const t = scope('form');
 
 const statusTones: Record<Tone, string | undefined> = { good: 'success', warn: 'warning', bad: 'danger', info: 'info', muted: undefined };
 

@@ -874,3 +874,11 @@ tbody th small {
     transition: none !important;
   }
 }
+
+/* Shown after three seconds at the latest, in case the script does not load. */
+[data-locale-pending] body {
+  animation: locale-pending 3s step-end;
+}
+@keyframes locale-pending {
+  from { visibility: hidden; }
+}

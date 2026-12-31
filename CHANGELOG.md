@@ -18,6 +18,7 @@ v1 契約自 `1.0.0-rc.1` 起[凍結](docs/adr/0021-freeze-v1-contract-at-rc1.md
 - `/healthz` 與 `/readyz`，四種模式都提供。
 - 所有環境設定都可用 `GATEWAY_` 變數指定，敏感值可改用 `_FILE` 從檔案讀取。
 - 請求不符規格時，400 的 `detail` 指出欄位。
+- 控制面錯誤可附上原因代碼 `code` 與 `params`，原有說明與狀態碼不變。三語 SDK 的 ProblemDetail 提供這兩個欄位。
 - 三語 SDK 可離線驗證 Agent Card 簽章，也可設定公鑰，在名片未通過驗證時停止查件。預設不檢查，行為不變。見[驗證名片與成果](docs/guides/consumer-integration.md#驗證名片與成果)。
 - 三語 SDK 可取得送件、查件、取消與串流的原始回應，並取出成果的原始位元組來驗證回條。原方法的回傳型別不變。
 - 消費端可用 `usage/v1` 讀取每件任務最近一次執行的模型、Token 數與估計費用，由 Agent 自行回報。三語 SDK 預設請求，並提供 `ReportedUsage`（Go）、`Usage.reported`（Java）與 `reportedUsage`（Node.js）。見[讀取任務用量](docs/guides/consumer-integration.md#讀取任務用量)。上游 Agent 回報的內容因此會交給任務的消費端。

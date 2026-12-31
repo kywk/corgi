@@ -1,4 +1,3 @@
-import { t } from '../i18n/upstream';
 import { ResourceMonitor } from '../monitoring/Monitoring';
 import { useCallback, useState } from 'react';
 import type { Client, Fields } from '../api';
@@ -18,6 +17,9 @@ import { AgentSettingsTab } from './AgentSettingsTab';
 import type { AgentPath } from './auth-fields';
 import { CardBadge } from './CardCheck';
 import type { UpstreamAgentDetail as Detail } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 export type DetailTab = 'runtime' | 'performance' | 'history' | 'mounts' | 'settings' | 'credentials';
 

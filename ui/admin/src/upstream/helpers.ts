@@ -1,5 +1,7 @@
 import type { components } from '../generated/api-types';
-import { t } from '../i18n/upstream';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 export type UpstreamAgentSummary = components['schemas']['UpstreamAgentSummary'];
 export type UpstreamAgentDetail = components['schemas']['UpstreamAgentDetail'];

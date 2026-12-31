@@ -36,6 +36,7 @@ const requiredFiles = [
   'app.js',
   'preview.js',
   'preview.css',
+  'locales/manifest.json',
   '.nojekyll',
   'assets/brand/mark.svg',
   'assets/brand/favicon.svg',
@@ -43,12 +44,12 @@ const requiredFiles = [
 ];
 if (!isRawSite) {
   requiredFiles.push(
+    'dogstack-i18n.js',
     'demo/index.html',
     'demo/preview.html',
     'demo/theme.js',
     'demo/brand/mark.svg',
     'demo/brand/favicon.svg',
-    'demo/brand/login-art.png',
   );
 }
 
@@ -60,7 +61,6 @@ for (const rel of requiredFiles) {
 const brandPairs = [
   ['assets/brand/mark.svg', 'ui/admin/public/brand/mark.svg'],
   ['assets/brand/favicon.svg', 'ui/admin/public/brand/favicon.svg'],
-  ['assets/brand/login-art-960.webp', 'ui/admin/src/assets/brand/login-art-960.webp'],
 ];
 for (const [siteFile, srcFile] of brandPairs) {
   const a = path.join(targetDir, siteFile);
@@ -93,7 +93,12 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
   assert((html.match(/<h1\b/g) || []).length === 1, 'index.html must contain exactly one <h1>');
   assert(/<title>Corgi\s+—/i.test(html), 'index.html <title> must default to English');
   assert(/class="skip-link"/.test(html), 'index.html must provide a skip-link');
-  assert(/data-locale="en"/.test(html) && /data-locale="zh-TW"/.test(html), 'Navbar must include EN and zh-TW switcher buttons');
+  const readJSON = (file) => JSON.parse(fs.readFileSync(path.join(targetDir, file), 'utf8'));
+  const manifest = readJSON('locales/manifest.json');
+  const buttons = [...html.matchAll(/data-locale="([^"]+)"/g)].map(([, tag]) => tag);
+  assert(isRawSite ? html.includes('<!-- locales:') : buttons.join() === manifest.locales.map(({ tag }) => tag).join(),
+    'Navbar must list every language of locales/manifest.json');
+  assert(manifest.default === 'en', 'The website must default to English');
   assert(/data-nav-demo="true"/.test(html), 'Navbar must include Live Demo link with data-nav-demo="true"');
 
   // Verify 5-section order: Hero -> Core Value -> Workbench -> Architecture -> Quick Start
@@ -131,20 +136,16 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
     const embed = fs.readFileSync(path.join(targetDir, 'demo/preview.html'), 'utf8');
     const entry = demo.match(/src="(\.\/assets\/[^"]+\.js)"/)?.[1];
     assert(entry && embed.includes(entry), 'Preview must share the actual Demo bundle');
-    const styled = /<meta name="color-scheme" content="light dark" \/>\s*<script src="\.\/theme\.js"><\/script>/;
+    const styled = /<meta name="color-scheme" content="light dark" \/>\s*<script src="\.\/theme\.js" data-locales="[^"]+"><\/script>/;
     assert(styled.test(demo) && styled.test(embed), 'Apply the theme before the Demo renders');
     assert(!demo.includes('preview.js') && embed.includes('../preview.js'), 'Isolate the preview role');
   }
 
-  // Compare the static page with both locale blocks without running browser code.
-  const [english, chinese] = js.split('let currentLocale')[0].split("  'zh-TW': {");
-  const messages = (source = '') => Object.fromEntries(
-    [...source.matchAll(/^    '([\w.]+)': ['"](.*)['"],$/gm)].map(([, key, value]) => [key, value]),
-  );
-  const en = messages(english);
-  const zh = messages(chinese);
+  // Compare the static page with the packs without running browser code.
+  const packs = Object.fromEntries(manifest.locales.map(({ tag }) => [tag, readJSON(`locales/${tag}/site.json`)]));
+  const en = packs[manifest.default];
   for (const [, key] of html.matchAll(/data-i18n(?:-\w+)?="([^"]+)"/g)) {
-    assert(en[key] && zh[key], `Missing translation for ${key}`);
+    for (const [tag, pack] of Object.entries(packs)) assert(pack[key], `Missing ${tag} translation for ${key}`);
   }
   for (const [, key, value] of html.matchAll(/data-i18n="([^"]+)"[^>]*>([^<]*)</g)) {
     assert(value.trim().replaceAll('&amp;', '&') === en[key], `Initial copy differs from English for ${key}`);

@@ -44,6 +44,8 @@ async function checkLocale(browser, width, height, { mock, capture, known }) {
   page.setDefaultTimeout(4000);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const language = () => page.evaluate(() => document.documentElement.lang);
+  // 語言包下載完成後才切換。
+  const ready = (tag) => page.waitForFunction((tag) => document.documentElement.lang === tag, tag);
   const shot = async (scene) => {
     await checkEnglish(page, scene, [...known, '繁體中文']);
     await capture(page, 'en-' + scene);
@@ -56,7 +58,7 @@ async function checkLocale(browser, width, height, { mock, capture, known }) {
   // 立即套用、選單不關閉、已輸入的內容保留，重新載入後沿用。
   await button('顯示設定').click();
   await button('English').click();
-  assert.equal(await language(), 'en');
+  await ready('en');
   assert.equal(await page.title(), 'Corgi console');
   assert.equal(await button('English').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('[name=username]').inputValue(), 'demo');
@@ -75,6 +77,7 @@ async function checkLocale(browser, width, height, { mock, capture, known }) {
   await page.getByRole('alert').filter({ hasText: '帳號、密碼或管理權杖不正確' }).waitFor();
   assert.equal(await page.locator('[name=password]').inputValue(), 'invalid');
   await button('English').click();
+  await ready('en');
   await page.keyboard.press('Escape');
   await page.locator('[name=password]').fill('demo');
   await button('Sign in').click();
@@ -104,6 +107,7 @@ async function checkLocale(browser, width, height, { mock, capture, known }) {
   await button('More').click();
   await shot('menu');
   await button('繁體中文').click();
+  await ready('zh-TW');
   assert.ok(await page.locator('.utilities').isVisible(), '切換後選單保持開啟');
   assert.equal(await page.title(), 'Agent 效能 · Corgi 管理台');
   assert.equal(await page.locator('main [name=granularity]').inputValue(), 'day');
@@ -113,6 +117,21 @@ async function checkLocale(browser, width, height, { mock, capture, known }) {
   await page.getByRole('heading', { name: 'Projects' }).waitFor();
   await page.goto('https://corgi.example/#projects?ws=lab&project=demo');
   await page.getByRole('heading', { name: '專案' }).waitFor();
+  // 語言包下載失敗時維持目前語言，重試成功後切換。
+  await page.reload();
+  const pack = '**/locale-en-*.js';
+  await page.route(pack, (route) => route.abort());
+  if (width <= 960) await button('開啟導覽').click();
+  await button('更多功能').click();
+  await button('English').click();
+  const notice = page.getByRole('alert').filter({ hasText: '無法載入這個語言' });
+  await notice.waitFor();
+  assert.equal(await language(), 'zh-TW');
+  await capture(page, 'locale-failed');
+  await page.unroute(pack);
+  await notice.getByRole('button', { name: '重試' }).click();
+  await ready('en');
+  assert.equal(await notice.count(), 0);
   assert.deepEqual(errors, []);
   await page.close();
   console.log(width, height, 'EN PASS');

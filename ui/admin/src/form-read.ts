@@ -1,10 +1,12 @@
 import type { Fields, Operation } from './api';
 import { rules } from './action-rules';
-import { t } from './i18n/form';
 import { isMoney, isNullable, microsPerUnit, primaryType, resolve, type Schema } from './form-schema';
 import { forms } from './generated/admin-forms';
 import { routes } from './generated/admin-routes';
 import { label } from './labels';
+import { scope } from './i18n';
+
+const t = scope('form');
 
 export interface Form {
   parameters: Record<string, Schema>;
@@ -27,7 +29,7 @@ function readList(data: FormData, name: string, schema: Schema, required: boolea
     .map((value) => value.trim())
     .filter(Boolean);
   if (schema.minItems && list.length < schema.minItems)
-    throw Error(t('minItems', { name: label(name.split('.').pop()!), n: schema.minItems }));
+    throw Error(t('minItems', { name: label(name.split('.').pop()!), count: schema.minItems }));
   return list;
 }
 

@@ -74,25 +74,32 @@ func TestMemberRules(t *testing.T) {
 	const users, members = "/v1/admin/users", "/v1/admin/workspaces/w/members"
 	root, local, dev := as["root"], as["local"], as["dev"]
 
+	refused := func(got map[string]any, code, detail string) {
+		t.Helper()
+		if got["code"] != code || got["detail"] != detail || got["params"] != nil {
+			t.Errorf("problem = %+v, want %s", got, code)
+		}
+	}
+
 	local.call("GET", users, "", 403)
 	local.call("POST", users, `{"id":"x","login":"x"}`, 403)
-	root.call("POST", users, `{"id":"dev","login":"other"}`, 409)
-	root.call("POST", users, `{"id":"x","login":"x","directorySubject":"cn=x"}`, 400) // No directory is configured.
-	local.call("PUT", members+"/nobody", `{"role":"member"}`, 404)
-	local.call("PUT", members+"/dev", `{"role":"superadmin"}`, 403)
+	refused(root.call("POST", users, `{"id":"dev","login":"other"}`, 409), "account_identifier_taken", "帳號 ID、登入名稱或公司目錄的 DN 已被使用。")
+	refused(root.call("POST", users, `{"id":"x","login":"x","directorySubject":"cn=x"}`, 400), "directory_not_configured", "這個環境沒有設定公司目錄，不能指定 directorySubject。") // No directory is configured.
+	refused(local.call("PUT", members+"/nobody", `{"role":"member"}`, 404), "admin_account_not_found", "沒有這個管理者帳號，請先由 superadmin 建立。")
+	refused(local.call("PUT", members+"/dev", `{"role":"superadmin"}`, 403), "superadmin_only", "只有 superadmin 能授予或變更 superadmin。")
 	local.call("PUT", members+"/dev", `{"role":"owner"}`, 400)
 	local.call("PUT", members+"/root", `{"role":"member"}`, 403)
 	local.call("DELETE", members+"/root", "", 403)
 	local.call("PUT", members+"/local", `{"role":"audit"}`, 409)
-	root.call("DELETE", members+"/root", "", 409)
-	root.call("PATCH", users+"/root", `{"enabled":false}`, 409)
+	refused(root.call("DELETE", members+"/root", "", 409), "cannot_change_own_role", "不能調整自己的角色，請其他管理者處理。")
+	refused(root.call("PATCH", users+"/root", `{"enabled":false}`, 409), "cannot_disable_self", "不能停用自己的帳號。")
 	dev.call("GET", members, "", 403)
 
 	// A member works only in the projects assigned to it.
 	list := func(c console) int {
 		return len(c.call("GET", "/v1/admin/workspaces/w/projects", "", 200)["projects"].([]any))
 	}
-	local.call("PUT", members+"/dev", `{"role":"member","projects":[{"projectId":"missing","role":"project admin"}]}`, 400)
+	refused(local.call("PUT", members+"/dev", `{"role":"member","projects":[{"projectId":"missing","role":"project admin"}]}`, 400), "project_outside_workspace", "專案角色中有不屬於這個工作區的專案。")
 	if n := list(dev); n != 0 {
 		t.Fatalf("a new member sees %d projects", n)
 	}

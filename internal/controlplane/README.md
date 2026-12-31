@@ -8,6 +8,7 @@
 - `Admin.Authorize` 必須核對 actor、操作、路徑、查詢及 body 中的範圍。依 operationId 將領域操作註冊至 `Admin.Operations`。可使用 `CatalogOperations`、`ReviewDecision`、`AuditEvents`、`SubscriptionOperations`。領域服務須回傳契約 DTO。未綁定的操作回 503。Key 寫入先核對修訂、譜系與細部授權，再用 `Command.ReplaceProjects` 同步專案權限。
 - 管理操作與消費端子專案操作執行前，會在 context 放入稽核記錄器。領域儲存層在寫入交易的最後呼叫 `audit.Record`，內容不得含憑證。新增寫入操作時一併在 `TestEveryAdminWriteIsAudited` 加入呼叫。
 - 執行端以 WebSocket 或長輪詢連入，處理程式在 `internal/scheduler/outbound`。
+- 要給使用者看的拒絕原因以 `explain.New` 建立。代碼與原文集中在 [messages.go](../platform/explain/messages.go)。新增時同步契約的 `x-messages` 與管理台各語言的 `server.json`，測試會核對。`params` 只放原文已寫出的值，登入錯誤不得區分帳號是否存在。
 - 未預期的錯誤回 500，並以 `operation` 與 `error` 寫入結構化日誌。回應不符契約時，日誌只記欄位位置，不含內容。
 - 管理端的 JSON 回應在用戶端支援時以 gzip 傳送。靜態資產有預先壓縮的檔案時直接使用。
 - `AdminDir` 只放公開靜態資產。`AdminBasePath` 設為 `/admin` 時只在該路徑提供 SPA。

@@ -1,0 +1,8 @@
+{
+  "sign_in_required": "Choose a demo identity to sign in.",
+  "read_only_role": "The auditor role is read-only and cannot change data.",
+  "members_forbidden": "This role cannot manage workspace members.",
+  "accounts_forbidden": "Only platform admins can manage accounts.",
+  "review_not_found": "This review request was not found.",
+  "unsupported": "The demo does not support this action."
+}

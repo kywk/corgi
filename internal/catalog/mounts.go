@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -115,12 +114,12 @@ func checkMounts(ctx context.Context, tx pgx.Tx, a UpstreamAgent, kept []mount.R
 		return nil
 	}
 	if len(a.Mounts) > mount.MaxItems {
-		return explain.New(ErrInvalid, fmt.Sprintf("每個 Agent 最多掛載 %d 項資源。", mount.MaxItems))
+		return explain.New(ErrInvalid, explain.MountLimitExceeded, explain.Params{"max": mount.MaxItems})
 	}
 	ids := make([]string, len(a.Mounts))
 	for i, m := range a.Mounts {
 		if slices.Contains(ids[:i], m.ResourceID) {
-			return explain.New(ErrInvalid, "同一資源只能掛載一個版本。")
+			return explain.New(ErrInvalid, explain.MountDuplicated, nil)
 		}
 		ids[i] = m.ResourceID
 	}
@@ -133,7 +132,7 @@ func checkMounts(ctx context.Context, tx pgx.Tx, a UpstreamAgent, kept []mount.R
 		total += size
 	}
 	if total > mount.MaxBytes {
-		return explain.New(ErrInvalid, fmt.Sprintf("掛載的全文合計 %d bytes，超過上限 %d bytes。", total, mount.MaxBytes))
+		return explain.New(ErrInvalid, explain.MountTooLarge, explain.Params{"total": total, "max": mount.MaxBytes})
 	}
 	return nil
 }
@@ -149,13 +148,13 @@ func mountable(ctx context.Context, tx pgx.Tx, q Scope, m mount.Ref, kept bool) 
  WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.resource_id=$3 AND v.version=$4 FOR SHARE`, q.WorkspaceID, q.ProjectID, m.ResourceID, m.Revision).Scan(&name, &size, &archived, &revoked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return 0, explain.New(ErrInvalid, fmt.Sprintf("這個專案沒有已發布的資源 %s 第 %d 版。", m.ResourceID, m.Revision))
+		return 0, explain.New(ErrInvalid, explain.MountVersionNotFound, explain.Params{"resourceId": m.ResourceID, "revision": m.Revision})
 	case err != nil:
 		return 0, err
 	case revoked:
-		return 0, explain.New(ErrInvalid, fmt.Sprintf("「%s」第 %d 版已撤銷，請改掛其他版本。", name, m.Revision))
+		return 0, explain.New(ErrInvalid, explain.MountVersionRevoked, explain.Params{"name": name, "revision": m.Revision})
 	case archived && !kept:
-		return 0, explain.New(ErrInvalid, fmt.Sprintf("「%s」已封存，不能新增掛載。", name))
+		return 0, explain.New(ErrInvalid, explain.MountResourceArchived, explain.Params{"name": name})
 	}
 	return size, nil
 }
@@ -165,7 +164,7 @@ func checkMountSupport(a UpstreamAgent) error {
 	if len(a.Mounts) == 0 || a.ConnectionMode != "direct" || mount.Supported(a.AgentCard) {
 		return nil
 	}
-	return explain.New(ErrInvalid, "這個直連 Agent 的 Agent Card 沒有宣告支援 "+mount.URI+"，送出的 Skill 與 Harness 會被忽略，因此不能掛載。請由 Agent 宣告支援後，以 cardUrl 重新讀取 Card。")
+	return explain.New(ErrInvalid, explain.MountUnsupported, explain.Params{"extension": mount.URI})
 }
 
 func insertMounts(ctx context.Context, tx pgx.Tx, a UpstreamAgent) error {

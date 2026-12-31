@@ -1,11 +1,12 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { Fields } from './api';
-import { t } from './i18n/list';
 import { Badge } from './components/feedback';
 import { CostBudgets } from './cost-budgets';
 import { formatDate, formatMicros, formatRelative, term } from './format';
-import { join } from './i18n/locale';
 import { millisecondsPerDay } from './keys/key-lifecycle';
+import { join, scope } from './i18n';
+
+const t = scope('list');
 
 /** 識別碼對應名稱，讓清單顯示人看得懂的對象。 */
 export const NamesContext = createContext<ReadonlyMap<string, string>>(new Map());
@@ -51,7 +52,7 @@ const list = (value: unknown) => (Array.isArray(value) ? value : []);
 function Events({ value }: { value: unknown }) {
   const names = list(value).map(term);
   if (!names.length) return '—';
-  return <span title={join(names)}>{names.length > 2 ? t('eventTypes', { names: join(names.slice(0, 2)), n: names.length }) : join(names)}</span>;
+  return <span title={join(names)}>{names.length > 2 ? t('eventTypes', { names: join(names.slice(0, 2)), count: names.length }) : join(names)}</span>;
 }
 
 type Render = (value: unknown, row: Fields) => ReactNode;
@@ -61,7 +62,7 @@ const ago: Render = (value) => <Time value={value} ago />;
 const badge: Render = (value) => (value == null ? '—' : <Badge value={value} />);
 const words: Render = (value) => (value == null || value === '' ? '—' : <span className="word">{term(value)}</span>);
 const named: Render = (value) => <Named id={value} />;
-const version: Render = (value) => (value ? t('version', { n: value }) : t('notPublished'));
+const version: Render = (value) => (value ? t('version', { count: value }) : t('notPublished'));
 
 const renderers: Record<string, Render> = {
   id: code,
@@ -98,7 +99,7 @@ const renderers: Record<string, Render> = {
   kind: words,
   serving: (value) => (value ? <Badge tone="good">{t('inUse')}</Badge> : '—'),
   current: (value) => (value ? t('yes') : t('no')),
-  projects: (value, row) => (row.role === 'member' ? t('projects', { n: list(value).length }) : t('allProjects')),
+  projects: (value, row) => (row.role === 'member' ? t('projects', { count: list(value).length }) : t('allProjects')),
   directorySubject: code,
   action: words,
   workspaceId: named,
@@ -107,8 +108,8 @@ const renderers: Record<string, Render> = {
   accessClient: named,
   revision: version,
   latestRevision: version,
-  grants: (value) => (list(value).length ? t('projects', { n: list(value).length }) : t('noProjects')),
-  agentIds: (value) => t('agents', { n: list(value).length }),
+  grants: (value) => (list(value).length ? t('projects', { count: list(value).length }) : t('noProjects')),
+  agentIds: (value) => t('agents', { count: list(value).length }),
   eventTypes: (value) => <Events value={value} />,
   request: (value) => <ReviewRequest value={value as Fields} />,
   actor: (value) => String((value as Fields | undefined)?.id ?? '—'),

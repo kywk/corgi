@@ -1,8 +1,9 @@
 import { cloneElement, useId, useState, type ReactElement, type ReactNode } from 'react';
-import { t } from './i18n/form';
 import { term } from './format';
-import { inline } from './i18n/locale';
 import { label } from './labels';
+import { inline, scope } from './i18n';
+
+const t = scope('form');
 
 type Described = { 'aria-describedby'?: string };
 
@@ -106,7 +107,7 @@ export function RepeatedGroup<T>({
           <input type="hidden" name={name} value={i} />
           {children(i, value)}
           <button type="button" className="quiet" onClick={() => setRows(rows.filter((row) => row.key !== key))}>
-            {t('removeRow', { n: i + 1 })}
+            {t('removeRow', { count: i + 1 })}
           </button>
         </div>
       ))}

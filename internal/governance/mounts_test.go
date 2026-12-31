@@ -47,10 +47,10 @@ func (p publishing) outbound(id string, mounts ...mount.Ref) error {
 	return p.cat.CreateUpstreamAgent(p.t.Context(), catalog.UpstreamAgent{Agent: catalog.Agent{Scope: p.q, AgentID: id, Name: id}, Alias: id, ConnectionMode: "outbound", Mounts: mounts})
 }
 
-func (p publishing) refused(err error, words string) {
+func (p publishing) refused(err error, code explain.Code, words string) {
 	p.t.Helper()
-	if !errors.Is(err, catalog.ErrInvalid) || !strings.Contains(explain.Detail(err), words) {
-		p.t.Errorf("error = %v, want one that mentions %q", err, words)
+	if why := explain.Of(err); !errors.Is(err, catalog.ErrInvalid) || why.Code != code || !strings.Contains(why.Detail, words) {
+		p.t.Errorf("error = %v, want %s that mentions %q", err, code, words)
 	}
 }
 
@@ -71,29 +71,29 @@ func TestMountRules(t *testing.T) {
 	for i := range 9 {
 		big = append(big, p.resource(fmt.Sprint("big-", i), strings.Repeat("x", 32768)))
 	}
-	p.refused(p.outbound("a", make([]mount.Ref, mount.MaxItems+1)...), "最多")
-	p.refused(p.outbound("a", one, one), "一個版本")
-	p.refused(p.outbound("a", mount.Ref{ResourceID: one.ResourceID, Revision: 2}), "沒有已發布")
-	p.refused(p.outbound("a", big...), "超過上限")
+	p.refused(p.outbound("a", make([]mount.Ref, mount.MaxItems+1)...), explain.MountLimitExceeded, "最多")
+	p.refused(p.outbound("a", one, one), explain.MountDuplicated, "一個版本")
+	p.refused(p.outbound("a", mount.Ref{ResourceID: one.ResourceID, Revision: 2}), explain.MountVersionNotFound, "沒有已發布")
+	p.refused(p.outbound("a", big...), explain.MountTooLarge, "超過上限")
 	p.must(p.outbound("a", big[:8]...))
 
 	p.must(p.cat.CreateProject(ctx, catalog.Project{Scope: catalog.Scope{WorkspaceID: "w", ProjectID: "other"}, Slug: "other", Name: "Other", Enabled: true}))
 	foreign := p
 	foreign.q.ProjectID = "other"
-	p.refused(foreign.outbound("b", one), "沒有已發布")
+	p.refused(foreign.outbound("b", one), explain.MountVersionNotFound, "沒有已發布")
 
 	direct := catalog.UpstreamAgent{Agent: catalog.Agent{Scope: p.q, AgentID: "d", Name: "d"}, Alias: "d", ConnectionMode: "direct", Endpoint: "https://d.example", Mounts: []mount.Ref{one}}
-	p.refused(p.cat.CreateUpstreamAgent(ctx, direct), mount.URI)
+	p.refused(p.cat.CreateUpstreamAgent(ctx, direct), explain.MountUnsupported, mount.URI)
 	direct.AgentCard = json.RawMessage(`{"capabilities":{"extensions":[{"uri":"` + mount.URI + `"}]}}`)
 	p.must(p.cat.CreateUpstreamAgent(ctx, direct))
 	_, err := p.cat.UpdateUpstreamAgent(ctx, catalog.UpstreamAgentUpdate{Scope: p.q, AgentID: "d", ExpectedVersion: 1, AgentCard: json.RawMessage(`{"name":"plain"}`)})
-	p.refused(err, mount.URI)
+	p.refused(err, explain.MountUnsupported, mount.URI)
 
 	// Archiving keeps what is mounted and refuses new mounts.
 	_, err = p.cat.ArchiveResource(ctx, p.command(one, 9))
 	p.must(err)
 	p.edit(catalog.UpstreamAgentUpdate{AgentID: "d", Mounts: &[]mount.Ref{one, big[0]}})
-	p.refused(p.outbound("late", one), "封存")
+	p.refused(p.outbound("late", one), explain.MountResourceArchived, "封存")
 	if list, err := p.cat.AgentMounts(ctx, p.q, "d", 2); err != nil || len(list) != 2 || !list[0].Archived || list[0].Ref != one || list[1].Archived {
 		t.Fatalf("mounts = %+v, %v", list, err)
 	}
@@ -181,7 +181,7 @@ func TestRevokedVersionPausesItsTargets(t *testing.T) {
 	if _, err := catalog.PinnedMounts(ctx, p.cat.Pool, catalog.Member{Scope: p.q, Alias: "g", Revision: 1, AgentID: "a"}); !errors.Is(err, mount.ErrRevoked) {
 		t.Fatalf("mounts of a revoked member: %v", err)
 	}
-	p.refused(p.outbound("late", rules), "撤銷")
+	p.refused(p.outbound("late", rules), explain.MountVersionRevoked, "撤銷")
 
 	// Other settings stay editable. The target recovers with the next approval.
 	name := "Renamed"

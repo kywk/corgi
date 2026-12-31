@@ -199,7 +199,8 @@ func problem(w http.ResponseWriter, err error) {
 	if errors.As(err, &blocked) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(blocked.wait.Seconds()))))
 	}
-	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err), Detail: explain.Detail(err)})
+	why := explain.Of(err)
+	httpkit.WriteProblem(w, httpkit.ProblemDetail{Status: statusOf(err), Detail: why.Detail, Code: string(why.Code), Params: why.Params})
 }
 
 // Check projections before writing headers. A store struct is not a wire DTO.
@@ -233,29 +234,29 @@ func mismatch(err error) string {
 	return "/" + strings.Join(v.InstanceLocation, "/")
 }
 
-// invalidField tells the caller which field to correct, without its value.
-func invalidField(err error) string {
+// violation tells the caller which field to correct, without its value.
+func violation(err error) (explain.Code, explain.Params) {
 	v := firstViolation(err)
 	if v == nil {
-		return "格式不正確"
+		return explain.BodyMalformed, nil
 	}
 	parent := strings.Join(v.InstanceLocation, ".")
-	names := func(list []string) string {
-		if parent != "" {
-			return parent + " 的 " + strings.Join(list, "、")
+	fields := func(top, nested explain.Code, names []string) (explain.Code, explain.Params) {
+		if parent == "" {
+			return top, explain.Params{"fields": names}
 		}
-		return strings.Join(list, "、")
+		return nested, explain.Params{"parent": parent, "fields": names}
 	}
 	switch k := v.ErrorKind.(type) {
 	case *kind.Required:
-		return "缺少 " + names(k.Missing)
+		return fields(explain.FieldsMissing, explain.NestedFieldsMissing, k.Missing)
 	case *kind.AdditionalProperties:
-		return "不接受 " + names(k.Properties)
+		return fields(explain.FieldsUnknown, explain.NestedFieldsUnknown, k.Properties)
 	}
 	if parent == "" {
-		return "格式不正確"
+		return explain.BodyMalformed, nil
 	}
-	return parent + " 的值不正確"
+	return explain.FieldInvalid, explain.Params{"field": parent}
 }
 
 func firstViolation(err error) *jsonschema.ValidationError {
@@ -364,13 +365,14 @@ func (op route) validateJSON(b []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
 	if !utf8.Valid(b) || !json.Valid(b) || decoder.Decode(&v) != nil || v == nil {
-		return explain.New(status(400), "請求內容不是有效的 JSON。")
+		return explain.New(status(400), explain.InvalidJSON, nil)
 	}
 	if op.schema == nil {
 		return nil
 	}
 	if err := op.schema.Validate(v); err != nil {
-		return explain.New(status(400), "請求內容不符合 API 規格："+invalidField(err)+"。")
+		code, params := violation(err)
+		return explain.New(status(400), code, params)
 	}
 	return nil
 }

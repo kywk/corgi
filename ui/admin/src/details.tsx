@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import type { Fields } from './api';
 import { Named, renderCell } from './cells';
-import { t } from './i18n/list';
 import { CopyButton } from './components/feedback';
 import { formatDate, formatMicros, formatRelative, isTimestamp, term } from './format';
-import { locale } from './i18n/locale';
 import { label } from './labels';
+import { i18n, scope } from './i18n';
+
+const t = scope('list');
 
 const identifiers = /(?:^id|Id|accessClient|alias|slug|maskedKey|url|Sha256|directorySubject)$/;
 const resolvable = new Set(['projectId', 'workspaceId', 'parentProjectId', 'targetId', 'accessClient', 'agentId', 'sourceWorkspaceId']);
@@ -18,7 +19,7 @@ const isEmpty = (value: unknown) => value == null || value === '';
 function Scalar({ name, value }: { name: string; value: string | number | boolean }) {
   if (typeof value === 'boolean') return value ? t('yes') : t('no');
   if (value === 0 && unlimitedAtZero.has(name)) return t('unlimited');
-  if (typeof value === 'number') return value.toLocaleString(locale());
+  if (typeof value === 'number') return i18n.number(value);
   if (isTimestamp(value)) return t('timeWithRelative', { time: formatDate(value), relative: formatRelative(value) });
   if (name.endsWith('Micros')) return formatMicros(value);
   if (!identifiers.test(name)) return term(value);

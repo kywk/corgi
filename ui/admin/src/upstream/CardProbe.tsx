@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { Client } from '../api';
-import { t } from '../i18n/upstream';
 import { Badge, ErrorNotice } from '../components/feedback';
 import { RawJson } from '../details';
-import { join } from '../i18n/locale';
 import { Labelled } from '../form-controls';
 import { authConfig, type AgentPath, type AuthValues } from './auth-fields';
 import type { ProbeUpstreamAgentResponse } from './helpers';
+import { join, scope } from '../i18n';
+
+const t = scope('upstream');
 
 function ProbeResult({ result }: { result: ProbeUpstreamAgentResponse }) {
   return (

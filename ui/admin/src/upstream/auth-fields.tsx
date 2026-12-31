@@ -1,7 +1,9 @@
 import { Labelled } from '../form-controls';
-import { t } from '../i18n/upstream';
 import { term } from '../format';
 import type { UpstreamAuthConfig, UpstreamAuthType } from './helpers';
+import { scope } from '../i18n';
+
+const t = scope('upstream');
 
 const authTypes: UpstreamAuthType[] = ['none', 'bearer', 'api_key_header', 'oauth2_client_credentials'];
 

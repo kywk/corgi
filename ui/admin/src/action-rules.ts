@@ -1,6 +1,7 @@
 import { ApiError, type Client, type Fields, type Operation } from './api';
-import { rebuildOnLocale } from './i18n/locale';
-import { t } from './i18n/rules';
+import { rebuildOnLocale, scope } from './i18n';
+
+const t = scope('rules');
 
 /** 補上契約無法表達的操作知識：後果、預設值、不需要使用者處理的欄位。 */
 export interface ActionRule {

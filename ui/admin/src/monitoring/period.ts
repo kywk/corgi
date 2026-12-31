@@ -1,5 +1,7 @@
-import { t } from '../i18n/monitoring';
 import type { Query } from './types';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 export const presets = t.group('period.');
 const day = 86400000;
 const iso = (time: number) => new Date(time).toISOString();

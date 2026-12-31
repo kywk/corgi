@@ -1,5 +1,7 @@
 import { useState, type PointerEvent } from 'react';
-import { t } from '../i18n/monitoring';
+import { scope } from '../i18n';
+
+const t = scope('monitoring');
 
 type Values = (number | null)[];
 const width = 300;

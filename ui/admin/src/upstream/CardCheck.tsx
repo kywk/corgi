@@ -1,8 +1,9 @@
 import { Time } from '../cells';
-import { t } from '../i18n/upstream';
 import { Badge } from '../components/feedback';
-import { join } from '../i18n/locale';
 import type { UpstreamAgentSummary, UpstreamCardCheck } from './helpers';
+import { join, scope } from '../i18n';
+
+const t = scope('upstream');
 
 const reasons = t.group('card.error.');
 

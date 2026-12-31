@@ -1,5 +1,7 @@
 import type { LeaveGuard } from '../unsaved-changes';
-import { t } from '../i18n/form';
+import { scope } from '../i18n';
+
+const t = scope('form');
 
 /** 表單底部：平時是取消與送出，有未儲存內容要離開時改為確認。 */
 export function FormFooter({

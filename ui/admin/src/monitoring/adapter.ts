@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ApiError } from '../api';
-import { t } from '../i18n/monitoring';
 import { ResourcesContext } from '../resources';
 import type { Meta, Query, Responses } from './types';
+import { scope as texts } from '../i18n';
+
+const t = texts('monitoring');
 
 // 同一監控畫面有多支請求。任一支回報撤權時，一併卸載原範圍的報表及抽屜。
 export const AccessDenied = createContext<((error: ApiError) => void) | null>(null);
