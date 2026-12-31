@@ -3,7 +3,7 @@ import type { Client } from '../api';
 import { Time } from '../cells';
 import { DataTable, type Column } from '../components/DataTable';
 import { Badge, Confirm, CopyButton, CopyLine, ErrorNotice, SkeletonRows, toast } from '../components/feedback';
-import { Tabs } from '../components/Tabs';
+import { Switch } from '../components/Switch';
 import { useGatewayUrl } from '../deployment';
 import { Labelled } from '../form-controls';
 import { millisecondsPerDay } from '../keys/key-lifecycle';
@@ -20,7 +20,7 @@ import {
 } from './helpers';
 
 type Snippet = 'mcp' | 'proxy' | 'skill';
-const snippetTabs: { id: Snippet; title: string }[] = [
+const snippets: { id: Snippet; title: string }[] = [
   { id: 'mcp', title: 'corgi-bridge mcp' },
   { id: 'proxy', title: 'corgi-bridge a2a-proxy' },
   { id: 'skill', title: 'SKILL.md' },
@@ -39,12 +39,11 @@ function Setup({ agent, token }: { agent: UpstreamAgentDetail; token?: string })
   return (
     <section>
       <h3>接入設定</h3>
-      <Tabs variant="switch" label="接入方式" tabs={snippetTabs} value={kind} onChange={setKind}>
-        <div className="snippet">
-          <CopyButton text={text} label="複製設定" />
-          <pre>{text}</pre>
-        </div>
-      </Tabs>
+      <Switch label="接入方式" options={snippets} value={kind} onChange={setKind} />
+      <div className="snippet">
+        <CopyButton text={text} label="複製設定" />
+        <pre>{text}</pre>
+      </div>
     </section>
   );
 }

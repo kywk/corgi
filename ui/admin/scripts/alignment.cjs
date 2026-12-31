@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const { chromium } = require('playwright');
 
 const { checkRail, checkMenu } = require('./rail.cjs');
+const { checkTheme } = require('./theme.cjs');
 const sizes = [[1440, 900], [390, 844], [1920, 1080], [1280, 800], [1024, 768], [720, 450], [320, 568]];
 const date = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 const project = { id: 'demo', name: '文件分析', slug: 'demo', status: 'active', createdAt: date(-500) };
@@ -321,6 +322,7 @@ async function run(browser, [width, height]) {
     await Promise.all([1, 2, 3].map(async () => {
       for (let size; (size = queue.shift());) await run(browser, size);
     }));
+    await Promise.all([[1440, 900], [390, 844]].map((size) => checkTheme(browser, ...size, { mock, capture })));
   } finally {
     await browser.close();
   }

@@ -45,6 +45,7 @@ if (!isRawSite) {
   requiredFiles.push(
     'demo/index.html',
     'demo/preview.html',
+    'demo/theme.js',
     'demo/brand/mark.svg',
     'demo/brand/favicon.svg',
     'demo/brand/login-art.png',
@@ -123,13 +124,15 @@ if (fs.existsSync(indexPath) && fs.existsSync(cssPath) && fs.existsSync(jsPath))
   const routes = [...preview.matchAll(/data-wb-view="([^"]*)"/g)].map((match) => match[1]);
   assert(['', 'agents', 'reviews', 'monitor-live', 'task-history'].every((route) => routes.includes(route)),
     'Keep all five functional Demo routes');
-  assert(preview.includes('src="./demo/preview.html#') && preview.includes('href="./demo/"'),
+  assert(preview.includes('src="./demo/preview.html?theme=light#') && preview.includes('href="./demo/"'),
     'Keep both the embedded and standalone Demo');
   if (!isRawSite && !errors.length) {
     const demo = fs.readFileSync(path.join(targetDir, 'demo/index.html'), 'utf8');
     const embed = fs.readFileSync(path.join(targetDir, 'demo/preview.html'), 'utf8');
     const entry = demo.match(/src="(\.\/assets\/[^"]+\.js)"/)?.[1];
     assert(entry && embed.includes(entry), 'Preview must share the actual Demo bundle');
+    const styled = /<meta name="color-scheme" content="light dark" \/>\s*<script src="\.\/theme\.js"><\/script>/;
+    assert(styled.test(demo) && styled.test(embed), 'Apply the theme before the Demo renders');
     assert(!demo.includes('preview.js') && embed.includes('../preview.js'), 'Isolate the preview role');
   }
 

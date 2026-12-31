@@ -11,6 +11,7 @@
   padding: 0 14px;
   color: white;
   background: var(--rail);
+  box-shadow: 1px 0 light-dark(transparent, var(--ds-line));
   transition: width 180ms ease;
   overflow: visible;
 }
@@ -106,7 +107,7 @@ body:has(#sidebar[open]) { overflow: hidden; }
 }
 #sidebar .utilities small { padding-top: 6px; color: var(--ink-soft); }
 .utilities section { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
-.utilities :is(a, button, .identity) {
+.utilities :is(a, button:not(.ds-option), .identity) {
   min-height: 34px;
   width: 100%;
   padding: 6px 10px;
@@ -130,7 +131,7 @@ body:has(#sidebar[open]) { overflow: hidden; }
   left: calc(var(--nav-width) + 8px);
   z-index: 1;
   color: white;
-  background: var(--rail);
+  background: var(--rail-float);
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   font-size: 14px;

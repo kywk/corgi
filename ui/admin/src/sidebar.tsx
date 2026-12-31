@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message, type Client } from './api';
 import { CorgiMark, NavIcon } from './brand';
 import type { NavigationPage as Page } from './pages';
+import { Preferences } from './preferences';
 import { pageLink, type Route } from './router';
 
 const preference = 'corgi.sidebar';
@@ -124,6 +125,7 @@ function More({ pages, route, navigation, actor, signOut }: MoreProps) {
       {open && (
         <div className="utilities">
           <Shortcuts pages={pages} route={route} onSelect={() => { dismiss(); navigation.close(); }} />
+          <section><Preferences /></section>
           <Account actor={actor} signOut={signOut} />
         </div>
       )}

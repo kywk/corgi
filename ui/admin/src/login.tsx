@@ -3,6 +3,7 @@ import { loginMessage, type Client, type Session } from './api';
 import splashSmall from './assets/brand/login-art-960.webp';
 import splash from './assets/brand/logo.webp';
 import { NavIcon } from './brand';
+import { PreferencesButton } from './preferences';
 import { DeploymentContext } from './deployment';
 
 function TokenFields({ demo }: { demo?: boolean }) {
@@ -146,7 +147,8 @@ export function Login({ client, login, notice }: { client: Client; login: (sessi
 
   return (
     <main className="login">
-      <section className="login-brand">
+      <PreferencesButton />
+      <section className="login-brand ds-art">
         <Splash />
         <strong>Corgi</strong>
         <span>Agent Gateway 管理台</span>

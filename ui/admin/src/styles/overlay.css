@@ -9,7 +9,7 @@ dialog:focus-visible {
   outline: none;
 }
 dialog::backdrop {
-  background: rgb(20 47 64 / 0.45);
+  background: light-dark(rgb(20 47 64 / 0.45), #000a);
 }
 dialog.dialog {
   width: min(560px, calc(100vw - 32px));
@@ -91,12 +91,6 @@ dialog.wide {
   border-radius: var(--radius-sm);
   background: var(--ground);
 }
-/* 切換鈕放不下時在自己的範圍橫向捲動。 */
-.switch-scroll {
-  margin-bottom: 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
 /* 自製清單比照 DogStack 下拉選單。 */
 .menu {
   position: fixed;
@@ -170,7 +164,7 @@ dialog.wide {
   padding: 10px 18px;
   border-radius: var(--radius-sm);
   color: #fff;
-  background: var(--rail);
+  background: var(--rail-float);
   box-shadow: var(--shadow);
 }
 

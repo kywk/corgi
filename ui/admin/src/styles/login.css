@@ -1,4 +1,5 @@
 .login {
+  position: relative;
   display: grid;
   grid-template-columns: 55% minmax(0, 1fr);
   min-height: 100dvh;
@@ -11,8 +12,7 @@
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: var(--action-soft);
-  color: var(--action-strong);
+  --ds-art-ground: light-dark(var(--action-soft), var(--ds-dark-art));
   font-size: 16px;
 }
 .login-brand picture {
@@ -27,10 +27,12 @@
 }
 .login-brand strong {
   margin: 20px 0 8px;
-  color: var(--ink);
   font-size: 40px;
   line-height: 1.2;
   letter-spacing: -.04em;
+}
+.login-brand > span {
+  color: light-dark(var(--action-strong), #11161b);
 }
 .login form {
   align-self: center;
@@ -42,7 +44,7 @@
 }
 .login h1 { font-size: 24px; margin-bottom: 4px; }
 .login .field { gap: 8px; font-weight: 600; }
-.login input, .login button { min-height: 48px; font-size: 16px; }
+.login input, .login form button { min-height: 48px; font-size: 16px; }
 .login input { width: 100%; font-weight: 400; }
 .login-input { position: relative; }
 .login-input svg {
@@ -53,12 +55,13 @@
   pointer-events: none;
 }
 .login-input input { padding-left: 44px; }
-.login button { display: flex; align-items: center; justify-content: center; gap: 10px; }
-.login .quiet { margin-top: -12px; font-size: 14px; }
+.login form button { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.login form .quiet { margin-top: -12px; font-size: 14px; }
 
 @media (max-width: 800px) {
   .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .login-brand { padding: 20px; font-size: 14px; }
+  /* 上方留給「顯示設定」，不遮住插畫。 */
+  .login-brand { padding: 60px 20px 20px; font-size: 14px; }
   .login-brand picture { width: min(100%, 34svh, 360px); }
   .login-brand strong { font-size: 28px; margin: 10px 0 4px; }
   .login form { align-self: start; }

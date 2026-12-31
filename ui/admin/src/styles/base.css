@@ -1,14 +1,13 @@
 /* 主色與 Corgi 專屬變數。狀態色、焦點與等寬字取自 dogstack.css。頁面只引用變數，不另寫色碼。 */
 :root {
-  color-scheme: light;
-  --color-brand-primary: #176b83;
-  --color-brand-hover: #10546a;
-  --color-brand-subtle: #ecf3f5;
-  --color-surface: #fff;
-  --color-background: #f5f7fa;
-  --color-text-primary: #1c293b;
-  --color-text-secondary: #58677a;
-  --color-border: #dfe5ec;
+  --color-brand-primary: light-dark(#176b83, #6fc0d8);
+  --color-brand-hover: light-dark(#10546a, color-mix(in srgb, #6fc0d8 70%, #fff));
+  --color-brand-subtle: light-dark(#ecf3f5, color-mix(in srgb, #6fc0d8 16%, var(--ds-dark-surface)));
+  --color-surface: light-dark(#fff, var(--ds-dark-surface));
+  --color-background: light-dark(#f5f7fa, var(--ds-dark-ground));
+  --color-text-primary: light-dark(#1c293b, var(--ds-dark-text));
+  --color-text-secondary: light-dark(#58677a, var(--ds-dark-muted));
+  --color-border: light-dark(#dfe5ec, var(--ds-dark-line));
   --sidebar-width: 248px;
   --sidebar-collapsed-width: 68px;
   --header-height: 64px;
@@ -19,7 +18,8 @@
   --font-size-body: 14px;
   font: var(--font-size-body)/22px Inter, 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
-  --rail: color-mix(in srgb, var(--color-brand-primary) 34%, #091629);
+  --rail: light-dark(color-mix(in srgb, #176b83 34%, #091629), #0c1b24);
+  --rail-float: light-dark(var(--rail), var(--ds-dark-neutral));
   --rail-active: #ffffff25;
   --rail-text: #f1f5fbe6;
   --rail-faint: #ffffffb8;
@@ -28,7 +28,7 @@
   --action: var(--color-brand-primary);
   --action-strong: var(--color-brand-hover);
   --action-soft: var(--color-brand-subtle);
-  --control: #8291a3;
+  --control: light-dark(#8291a3, var(--ds-dark-field));
   --line: var(--color-border);
   --ground: var(--color-background);
   --surface: var(--color-surface);
@@ -40,7 +40,7 @@
   --bad-soft: var(--ds-danger-soft);
   --focus: var(--ds-focus);
   --mono: var(--ds-mono);
-  --shadow: 0 8px 24px #0f1f3326;
+  --shadow: 0 8px 24px light-dark(#0f1f3326, #0009);
   color: var(--ink);
   background: var(--ground);
 }
@@ -138,7 +138,7 @@ button:hover:not(:disabled) {
   cursor: not-allowed;
 }
 .primary {
-  color: #fff;
+  color: var(--ds-on-accent);
   background: var(--action);
   border-color: var(--action);
   font-weight: 600;
@@ -154,7 +154,7 @@ button:hover:not(:disabled) {
   border-color: var(--bad);
 }
 .primary.danger {
-  color: #fff;
+  color: var(--ds-on-accent);
   background: var(--bad);
   border-color: var(--bad);
 }
@@ -203,6 +203,9 @@ input[type='checkbox'] {
   margin: 0;
   flex: none;
   accent-color: var(--action);
+}
+::placeholder {
+  color: light-dark(#757575, var(--ds-dark-muted));
 }
 textarea {
   resize: vertical;

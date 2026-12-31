@@ -47,14 +47,12 @@ function History({ query, level, open, failure }: View & { failure?: Row }) {
     <>
       <h3>{attempt ? '嘗試' : '任務'}歷程</h3>
       {failure && (
-        <div className="switch-scroll">
-          <div className="ds-switch" role="group" aria-label="失敗結果">
-            {failures.map(([code, n]) => (
-              <button type="button" className="ds-option" key={code} aria-pressed={code === outcome} onClick={() => choose(code)}>
-                {outcomes[code]} {n}
-              </button>
-            ))}
-          </div>
+        <div className="ds-switch" role="group" aria-label="失敗結果">
+          {failures.map(([code, n]) => (
+            <button type="button" className="ds-option" key={code} aria-pressed={code === outcome} onClick={() => choose(code)}>
+              {outcomes[code]} {n}
+            </button>
+          ))}
         </div>
       )}
       <div className="mon-line">

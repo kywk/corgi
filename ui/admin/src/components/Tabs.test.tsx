@@ -25,9 +25,3 @@ test('以函式提供內容時，未選取的面板仍掛載但隱藏', () => {
   assert.doesNotMatch(html, /hidden=""><input name="rows"/);
   for (const [, id] of html.matchAll(/aria-controls="([^"]+)"/g)) assert.ok(html.includes(`role="tabpanel" id="${id}"`));
 });
-
-test('格式切換使用切換鈕外觀，保留分頁語意', () => {
-  const html = renderToStaticMarkup(<Tabs {...props} variant="switch">內容</Tabs>);
-  assert.match(html, /class="ds-switch" role="tablist"/);
-  assert.match(html, /role="tab" class="ds-option"/);
-});

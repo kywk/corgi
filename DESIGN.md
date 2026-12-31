@@ -1,11 +1,11 @@
 ---
-design-version: 1.3.0
+design-version: 1.4.0
 navigation-pattern: sidebar
 ---
 
 # Corgi 管理台設計
 
-> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
+> **共用設計以 [DogStack](https://github.com/kywk/DogStack) 為準。** 任何介面、版型或樣式工作開始前，必須先讀 DogStack 的 [DESIGN.md](https://github.com/kywk/DogStack/blob/main/DESIGN.md)（本機位於 `~/workspace/DogStack`）。嚴格共用層與本檔衝突時，以 DogStack 為準。本專案的 `ui/admin/src/styles/dogstack.css` 與 `ui/admin/public/theme.js` 由 DogStack 同步，禁止直接修改；共用元件的異動先改 DogStack，再同步回來。主色由本專案的 `--color-brand-*` 覆寫。
 
 本檔只記 Corgi 的規則、保留差異與官網規格。
 
@@ -15,22 +15,32 @@ Corgi 是企業 Agent Gateway。管理者在工作區內切換專案，查看待
 
 [完整 logo](ui/admin/src/assets/brand/logo.webp) 與[登入原圖](ui/admin/public/brand/login-art.png)沿用同一幅正式插畫。圖上的數字僅屬插畫，總覽展示實際資料。[導覽 mark](ui/admin/public/brand/mark.svg) 與 [favicon](ui/admin/public/brand/favicon.svg) 都直接使用核准的 corgi.svg，不加白色外框。
 
-桌面左側 55% 淡品牌底色，完整顯示插畫、Corgi 與 Agent Gateway 管理台。右側白底，表單最大 400px，欄位與按鈕至少 48px。800px 以下上下排列，窄版高度不足 741px 時收起插畫，保留品牌與表單。依部署設定提供企業帳號或管理權杖，錯誤在表單內說明。登入保留可用深連結。
+桌面左側 55% 淡品牌底色（`.ds-art`，插畫融入底色），完整顯示插畫、Corgi 與 Agent Gateway 管理台。右側用面板底色，表單最大 400px，欄位與按鈕至少 48px。800px 以下上下排列，窄版高度不足 741px 時收起插畫，保留品牌與表單。依部署設定提供企業帳號或管理權杖，錯誤在表單內說明。右上角「顯示設定」開啟主題選單，窄版在插畫上方預留按鈕位置。登入保留可用深連結。
 
 ## 色票與密度
 
 [樣式來源](ui/admin/src/styles/base.css)限管理台使用，避免影響獨立樣板與嵌入套件的宿主主題。
 
-| CSS 變數 | 數值 |
-| --- | --- |
-| --color-brand-primary、--color-brand-hover、--color-brand-subtle | #176B83、#10546A、#ECF3F5 |
-| --color-surface、--color-background | #FFFFFF、#F5F7FA |
-| --color-text-primary、--color-text-secondary、--color-border | #1C293B、#58677A、#DFE5EC |
-| --rail | 34% 品牌色與 66% #091629 混色 |
-| --sidebar-width、--sidebar-collapsed-width、--header-height | 248、68、64px |
-| --control | #8291A3 |
+| CSS 變數 | 淺色 | 深色 |
+| --- | --- | --- |
+| --color-brand-primary、--color-brand-hover、--color-brand-subtle | #176B83、#10546A、#ECF3F5 | #6FC0D8、混 30% 白、16% 混面板底色 |
+| --color-surface、--color-background | #FFFFFF、#F5F7FA | DogStack 深色底盤 |
+| --color-text-primary、--color-text-secondary、--color-border | #1C293B、#58677A、#DFE5EC | DogStack 深色底盤 |
+| --rail | 34% 品牌色與 66% #091629 混色 | #0C1B24，右側加分隔線 |
+| --sidebar-width、--sidebar-collapsed-width、--header-height | 248、68、64px | 相同 |
+| --control | #8291A3 | --ds-dark-field |
+| --ds-art-ground | 淡品牌底色 | 共用 `--ds-dark-art`，文字 #11161B |
 
 狀態色、焦點、字型、字級、圓角與控制項高度取自 DogStack。桌面內容外距 24px，760px 以下 16px。導覽圖示 20px，清單列至少 40px，多行資訊可增高。字型不從 CDN 下載。
+
+### 深色主題
+
+- 顏色寫成 `light-dark(淺色, 深色)`，集中在 `base.css`，元件只引用變數。主色實心按鈕的文字用 `--ds-on-accent`。
+- `index.html` 與 `demo.html` 在 `<head>` 載入 `public/theme.js`（由 DogStack 同步，禁止直接修改）。它不帶雜湊檔名，Gateway 以 `no-cache` 提供。
+- [顯示設定](ui/admin/src/preferences.tsx)由登入頁與「更多功能」共用，主題在第一列，之後的語言列接在下方。
+- 收合側欄的名稱提示與成功通知在深色下改用中性底色，避免與頁面底混在一起。
+- 趨勢圖與熱力圖用 `--action`、`--surface` 混色，切換時由 CSS 直接換色。
+- 官網與可嵌入的 `ui/packages/design-system`、`ui/starter` 維持淺色。官網內嵌預覽以 `?theme=light` 固定。
 
 ### 與 DogStack 的差異
 
@@ -88,7 +98,7 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 | `router.ts`、`scope.ts` | hash 網址與工作區、專案範圍 |
 | `resources.ts`、`api.ts` | 共用讀取快取、取消請求、CSRF 與錯誤 |
 | `form-schema.ts`、`form.tsx` | 由 OpenAPI 產生的表單結構 |
-| `components/` | 表格、對話框、選單與分頁。分頁輸出 `ds-tabs`，同一內容換格式用 `ds-switch` |
+| `components/` | 表格、對話框、選單與分頁。`Tabs` 輸出 `ds-tabs`，`Switch` 輸出 `ds-switch` |
 | `styles/` | 管理台樣式，最後載入 `dogstack.css` |
 | `upstream/`、`monitoring/` | 上游 Agent 與監控的專屬畫面 |
 | `demo/`、`demoFetch.ts` | Demo 的合成資料與請求攔截。回應型別取自契約，每個讀取操作都要有資料，缺漏時編譯失敗 |
@@ -96,7 +106,7 @@ React 與 TypeScript 以 Vite 建置，不使用路由、狀態或圖表套件�
 
 ## 驗收與聯動
 
-以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，另行驗證實際 Gateway 授權。
+以 WCAG 2.2 AA 為目標，檢查一般文字對比 4.5:1、鍵盤順序、焦點回復、200% 縮放與頁面水平溢位。於 ui 執行 npm run build、npm test。備妥 Playwright 及 Chromium 後執行 node admin/scripts/alignment.cjs。CHROME 指定執行檔，SCREENS 指向既有截圖目錄。使用合成資料檢查 1920、1440、1280、1024、390px 及低高度、窄版，並在 1440 與 390px 核對主題切換、記住選擇、跟隨系統與深色文字對比，另行驗證實際 Gateway 授權。
 
 登入與未收錄於 DogStack 的共用規則異動須核對 Airedale、Collie、Bloodhound、Charlotte、Corgi、Husky、Pointer、Whippet。側欄異動核對 Whippet、Husky、Corgi、Charlotte、Collie。品牌資產及專屬流程由產品維護。同步修改受影響實作、規格與回歸，記錄例外原因。重大架構或視覺語言變更升主版，新增規範升次版，一致性修正升修訂版。
 
