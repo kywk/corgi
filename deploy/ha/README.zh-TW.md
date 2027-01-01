@@ -4,7 +4,7 @@
 
 從儲存庫根目錄執行。需要本機 Docker Engine、Compose v2、Bash、OpenSSL、Python 3 與 curl。首次建置需下載基礎映像、Go 與 npm 相依套件。
 
-預設的 MinIO 映像已無法從 quay.io 下載。本機沒有這份映像時，先以 `HA_MINIO_IMAGE` 指定可取得且內含 `mc` 指令的 MinIO 映像。只想試用時，改用[本機試用](../README.zh-TW.md#本機試用)，不需要 MinIO。
+物件儲存使用 MinIO 的社群維護分支 [Silo](https://github.com/pgsty/silo)，沿用 `MINIO_*` 設定與 `mc` 指令。要改用其他映像時，以 `HA_MINIO_IMAGE` 指定內含 `mc` 的映像。只想試用時，改用[本機試用](../README.zh-TW.md#本機試用)，不需要物件儲存。
 
 ## 一次性驗收
 

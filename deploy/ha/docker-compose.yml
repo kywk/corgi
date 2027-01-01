@@ -115,8 +115,9 @@ services:
       - ${HA_MINIO_CERTS:-minio-certs}:/certs
       - ${HA_MINIO_CA:-minio-ca}:/ca
 
+  # Silo 是 MinIO 的社群維護分支，沿用 MINIO_* 設定與 mc 指令。
   minio:
-    image: ${HA_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z}
+    image: ${HA_MINIO_IMAGE:-pgsty/silo:RELEASE.2026-12-26T00-00-00Z}
     restart: unless-stopped
     command: [server, /data, --certs-dir, /certs, --console-address, ":9001"]
     environment:
@@ -137,7 +138,7 @@ services:
       retries: 30
 
   minio-init:
-    image: ${HA_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-08-29T01-40-52Z}
+    image: ${HA_MINIO_IMAGE:-pgsty/silo:RELEASE.2026-12-26T00-00-00Z}
     entrypoint: [mc]
     command: [mb, --ignore-existing, "local/${HA_S3_BUCKET:-corgi-artifacts}"]
     environment: *minio-client

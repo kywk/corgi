@@ -4,7 +4,7 @@ English | [繁體中文](README.zh-TW.md)
 
 Run these from the repository root. You need a local Docker Engine, Compose v2, Bash, OpenSSL, Python 3 and curl. The first build downloads base images and Go and npm dependencies.
 
-The default MinIO image can no longer be downloaded from quay.io. If this machine does not have it, first set `HA_MINIO_IMAGE` to a MinIO image you can pull that includes the `mc` command. If you only want to try Corgi, use the [local trial](../README.md#try-it-locally), which does not need MinIO.
+Object storage uses [Silo](https://github.com/pgsty/silo), a community-maintained fork of MinIO, and keeps the `MINIO_*` settings and the `mc` command. To use another image, set `HA_MINIO_IMAGE` to one that includes `mc`. If you only want to try Corgi, use the [local trial](../README.md#try-it-locally), which does not need object storage.
 
 ## One-time verification
 
